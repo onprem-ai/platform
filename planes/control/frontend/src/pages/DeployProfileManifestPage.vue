@@ -274,7 +274,7 @@
         :decision-benchmarks="downloadProfile?.decision_benchmarks ?? null"
         :shown-decision-benchmark-path="downloadProfile?.shown_decision_benchmark_path ?? null"
         :agentic-benchmarks="downloadProfile?.agentic_benchmarks ?? null"
-        :shown-agentic-benchmark-path-by-suite="downloadProfile?.shown_agentic_benchmark_path_by_suite ?? null"
+        :shown-agentic-results-by-suite="downloadProfile?.shown_agentic_results_by_suite ?? null"
         @open-check="checkDialogOpen = true"
         @open-journal="openInFiles"
       />
@@ -412,6 +412,7 @@ import DeployProfileOverview from '@/components/DeployProfileOverview.vue'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type {
   DeployProfileAgenticBenchmark,
+  ShownAgenticResult,
   DeployProfileBenchmark,
   DeployProfileDecisionBenchmark,
   DeployProfileEmbeddingBenchmark,
@@ -528,9 +529,9 @@ type ListedProfile = InferenceNodeTargetDialogProfile & {
   shown_decision_benchmark_path: string | null
   /** Every agentic benchmark file of the profile, newest first, with its figures. */
   agentic_benchmarks: DeployProfileAgenticBenchmark[]
-  /** The agentic benchmark file the page shows for each suite, by suite; empty when
-   * the profile has none. */
-  shown_agentic_benchmark_path_by_suite: Record<string, string>
+  /** The results the page shows for each suite, by suite: the newest of each benchmark,
+   * with the file that holds it; empty when the profile has none. */
+  shown_agentic_results_by_suite: Record<string, ShownAgenticResult[]>
 }
 
 /** The listing's entry for this profile; null until the control plane answered. */

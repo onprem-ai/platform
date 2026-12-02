@@ -1262,8 +1262,12 @@ async def _indexed_deploy_profiles(
             )
             summary.setdefault("shown_decision_benchmark_path", None)
             # A summary stored before profiles kept agentic benchmark files has none.
-            summary.update(listed_agentic_benchmark_figures(summary.get("agentic_benchmarks") or []))
-            summary.setdefault("shown_agentic_benchmark_path_by_suite", {})
+            # The results shown per suite are computed here too; a summary stored by the
+            # release that showed one file per suite still carries that file's key.
+            summary.update(
+                listed_agentic_benchmark_figures(summary.get("agentic_benchmarks") or [], summary.get("tested_on") or [])
+            )
+            summary.pop("shown_agentic_benchmark_path_by_suite", None)
             # Where the browser loads the card's logo from: the profile's own file at
             # the revision this row was read from.
             summary["display"] = {

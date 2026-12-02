@@ -553,3 +553,11 @@ export interface DeployProfileAgenticBenchmark {
     problems: { rule_id: string; benchmark: string; message: string; next_step: string }[]
   }
 }
+
+/** A result the profile page shows in a suite's section: the newest result of its
+ * benchmark, by its versioned id and the path of the file that holds it
+ * (`shown_agentic_results_by_suite` of the catalog listing). */
+export interface ShownAgenticResult {
+  benchmark: string
+  path: string
+}

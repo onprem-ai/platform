@@ -3,8 +3,11 @@
 Status: the coding bundle runs from `dev/agentic-benchmarks/` (first comparison of six
 deploy profiles, 2026-11-28; results in the profiles' journals). The control plane reads a
 profile's agentic benchmark files, checks them against their schema
-(`benchmark.file-schema`), and the profile page shows the newest file of each suite below
-the performance view. The office bundle is planned.
+(`benchmark.file-schema`), and the profile page shows, for each suite, the newest result of
+each of its benchmarks below the performance view (`shown_agentic_results_by_suite` of the
+catalog listing): a later run of one benchmark replaces only that benchmark's result, and a
+section whose results come from more than one run names each result's run. The office
+bundle is planned.
 
 ## Why
 

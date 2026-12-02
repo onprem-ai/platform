@@ -270,7 +270,7 @@
     <AgenticBenchmarks
       v-if="agenticBenchmarks && agenticBenchmarks.length > 0"
       :benchmarks="agenticBenchmarks"
-      :shown-path-by-suite="shownAgenticBenchmarkPathBySuite ?? {}"
+      :shown-results-by-suite="shownAgenticResultsBySuite ?? {}"
     />
 
     <!-- The facts, last: what the checker found, then the journal entries. -->
@@ -386,6 +386,7 @@ import {
   type BenchmarkSeries,
   type DecisionBenchmarkLevels,
   type DeployProfileAgenticBenchmark,
+  type ShownAgenticResult,
   type DeployProfileBenchmark,
   type DeployProfileDecisionBenchmark,
   type DeployProfileEmbeddingBenchmark,
@@ -432,8 +433,9 @@ const props = defineProps<{
   /** The profile's agentic benchmark files, newest first, with the control plane's
    * figures; null until the listing answered. */
   agenticBenchmarks?: DeployProfileAgenticBenchmark[] | null
-  /** The agentic benchmark file shown for each suite, by suite. */
-  shownAgenticBenchmarkPathBySuite?: Record<string, string> | null
+  /** The results shown for each suite, by suite: the newest of each benchmark, with the
+   * file that holds it. */
+  shownAgenticResultsBySuite?: Record<string, ShownAgenticResult[]> | null
 }>()
 
 const emit = defineEmits<{

@@ -58,7 +58,7 @@ from control_plane.deploy_profile_benchmarks import (
     decision_peak_figures,
     read_agentic_benchmark_files,
     read_decision_benchmark_files,
-    shown_agentic_benchmark_path_by_suite,
+    shown_agentic_results_by_suite,
     ocr_benchmark_summary,
     ocr_card_figures,
     ocr_peak_figures,
@@ -1253,9 +1253,11 @@ def deployment_profile_summary(
                       each with its ``path`` and ``figures``: per benchmark the pass
                       rate and the pass rate of each task group, and the suite's
                       ``radar_axes``
-    ``shown_agentic_benchmark_path_by_suite`` the agentic benchmark the profile page
-                      shows for each suite the profile has one of (the newest on the
-                      qualified GPUs), by suite; empty without one
+    ``shown_agentic_results_by_suite`` the results the profile page shows for
+                      each suite the profile has a file of: the newest result of each
+                      benchmark (from the newest file on the qualified GPUs that holds
+                      it), each with its ``benchmark`` id and file ``path``; empty
+                      without one
     ``release_date``  ``model.released_at``
     ``runtime``       ``runtime.engine``
     ``sources``       the weights as model weight sources, by provider and id
@@ -1419,7 +1421,7 @@ def deployment_profile_summary(
                 agentic_benchmarks, key=lambda entry: (entry[1].measured_on, entry[0]), reverse=True
             )
         ],
-        "shown_agentic_benchmark_path_by_suite": shown_agentic_benchmark_path_by_suite(
+        "shown_agentic_results_by_suite": shown_agentic_results_by_suite(
             agentic_benchmarks, tested_on_products
         ),
         "release_date": document.model.released_at,

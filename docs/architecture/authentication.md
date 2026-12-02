@@ -68,7 +68,9 @@ What an account may do is decided by its roles (`control_plane/permissions.py`):
 - A **permission** is the smallest right, one per API domain and verb, named in the
   route's own words: `inference-services:write` allows every route of
   `/api/v1/inference-services` that changes something, `metrics:read` every route of
-  `/api/v1/usage` and `/api/v1/time-series` that changes nothing, whatever its HTTP method.
+  `/api/v1/usage` and `/api/v1/time-series` that changes nothing, whatever its HTTP method,
+  and `prometheus:read` every route of `/api/v1/prometheus`, the Prometheus HTTP API a
+  Grafana data source reads (`docs/architecture/metrics-and-observability.md`).
 - Every route asks for its one permission as its dependency:
   `Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE))`, the one way a
   route asks for a permission. The dependency is both the declaration and the check; a refusal is a 403 naming the

@@ -4,7 +4,7 @@ order: 7
 description: Where the control plane's metrics come from, how they are named, and how to look up which metrics exist and which labels each carries, with the commands that answer them.
 ---
 
-The control plane keeps 30 days of metrics in its metrics store: what the API gateway counts for every request, what each inference node measures on its machine and its GPUs, what each model's containers use, and what the control plane measures itself, such as its test requests to every model. The Usage page, the alerts and the DevOps agent's charts read them.
+The control plane keeps 30 days of metrics in its metrics store: what the API gateway counts for every request, what each inference node measures on its machine and its GPUs, what each model's containers use, and what the control plane measures itself, such as its test requests to every model. The Usage page, the alerts and the DevOps agent's charts read them, and so can your own Grafana.
 
 This page lists no metric. The metrics store answers which metrics exist now, with the commands below, so the answer always matches the running system.
 
@@ -44,3 +44,9 @@ curl -G -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 Each entry of `series` has `labels` and its latest point. To see the label values without the samples, group by the label: `count by (inference_node_id) (onprem_ai_gpu_temperature_celsius)`. Over MCP, the command is `time_series_read`, operation `query`; `query_range` answers a window (`start`, `end`, `step`).
 
 The commands need the permission `metrics:read`. A query the metrics store refuses answers with the store's reason.
+
+## Read the metrics in Grafana
+
+The metrics store's reads are also served in the Prometheus HTTP API, at `https://<control-plane-address>/api/v1/prometheus`, so your own Grafana reads them as a Prometheus data source with a key that holds only the scope `prometheus:read`. See [Grafana](../guides/grafana.md).
+
+For dashboards and every other reader outside the platform, the metric names and labels are experimental: an update can rename, remove or relabel a metric, without notice ahead. Look the names up with the commands above, and correct a dashboard's queries after an update.

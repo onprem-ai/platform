@@ -239,6 +239,14 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/time-series/query",
         "/api/v1/time-series/query-range",
         "/api/v1/time-series/list-names",
+        # Added with Grafana access: the same reads in the Prometheus HTTP API.
+        "/api/v1/prometheus/api/v1/query",
+        "/api/v1/prometheus/api/v1/query_range",
+        "/api/v1/prometheus/api/v1/series",
+        "/api/v1/prometheus/api/v1/labels",
+        "/api/v1/prometheus/api/v1/label/{label_name}/values",
+        "/api/v1/prometheus/api/v1/metadata",
+        "/api/v1/prometheus/api/v1/status/buildinfo",
         "/api/v1/devops-agent/threads/list",
         "/api/v1/devops-agent/threads/get",
         "/api/v1/devops-agent/threads/delete",
@@ -411,6 +419,18 @@ def test_all_of_account_reaches_everything_but_the_privileged_permissions() -> N
     assert Permission.USERS_WRITE not in narrowed_by_key_scopes(
         operator, ["all-of-account", "users:write"]
     )
+
+
+def test_prometheus_read_is_every_readers_and_alone_opens_only_itself() -> None:
+    """The scope of a Grafana data source's key: every role that reads holds it, a key
+    with ``all-of-account`` reaches it, and a key naming only it holds nothing else."""
+    for role in (Role.ADMINISTRATOR, Role.OPERATOR, Role.VIEWER):
+        assert Permission.PROMETHEUS_READ in permissions_of_roles({role})
+    assert Permission.PROMETHEUS_READ not in permissions_of_roles({Role.ERROR_REPORT_SUBMITTER})
+    assert Permission.PROMETHEUS_READ not in PRIVILEGED_PERMISSIONS
+    held = permissions_of_roles({Role.ADMINISTRATOR})
+    assert Permission.PROMETHEUS_READ in narrowed_by_key_scopes(held, ["all-of-account"])
+    assert narrowed_by_key_scopes(held, ["prometheus:read"]) == {Permission.PROMETHEUS_READ}
 
 
 def test_every_privileged_permission_says_what_it_opens() -> None:

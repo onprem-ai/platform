@@ -920,7 +920,11 @@ jobs:
     needs: [assemble, gate-inference-node, gate-inference-node-quality, gate-control-plane, gate-control-plane-checks, gate-control-plane-frontend, context]
     if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
     runs-on: ubuntu-latest
-    environment: production
+    # The environment gives this job the publisher token; the deployment
+    # record is written only by stable-release, after a successful promote.
+    environment:
+      name: production
+      deployment: false
     env:
       TAG: ${{ needs.context.outputs.tag }}
       RELEASE_KEY: ${{ needs.context.outputs.release_key }}
@@ -1678,7 +1682,11 @@ jobs:
     needs: [context]
     if: needs.context.outputs.mode == 'promote'
     runs-on: ubuntu-latest
-    environment: production
+    # The environment gives this job the publisher token; the deployment
+    # record is written only by stable-release, after a successful promote.
+    environment:
+      name: production
+      deployment: false
     permissions:
       id-token: write
       contents: write
@@ -2145,3 +2153,18 @@ jobs:
           label: Latest release
           message: v${{ needs.context.outputs.version }}
           color: blue
+
+  # The repository's Deployments page lists stable releases only: this job runs
+  # after a successful promote and writes the one deployment record of the
+  # release. Every other job sets deployment: false, so a release candidate, a
+  # failed run or a failed promote never appears there.
+  stable-release:
+    needs: [context, promote]
+    if: needs.context.outputs.mode == 'promote' && needs.promote.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ github.server_url }}/${{ github.repository }}/tree/v${{ needs.context.outputs.version }}
+    permissions: {}
+    steps:
+      - run: echo "Stable release v${{ needs.context.outputs.version }} is published."

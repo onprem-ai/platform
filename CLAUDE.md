@@ -622,6 +622,12 @@ calling it.
 - Do not use `dataclasses.dataclass` in handwritten Python application packages. Generated code is the only exception.
 - Use SQLAlchemy models only for persistence and Protobuf messages only for gRPC transport.
 - Validate data with Pydantic when it crosses provider, transport, persistence, or API boundaries.
+- Read every SQL result through a typed accessor, never as a bare SQLAlchemy `Row`:
+  `.scalars()` (one column, or `select(Model)` for typed attributes) or `.tuples()`
+  (typed tuples, unpacked by position). `row.name` on a `Row` is typed `Any`, so a
+  column the select never named passes pyright and fails only at runtime; that
+  skipped every model's smoke test for two weeks. The `backend-typed-query-results`
+  gate enforces it.
 
 ## Non-negotiable operator surface
 

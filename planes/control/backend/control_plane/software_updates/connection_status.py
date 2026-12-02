@@ -396,14 +396,13 @@ async def operator_connection_status_of_inference_node(
             .order_by(InferenceNodeSessionRow.connected_at.desc())
             .limit(1)
         )
-    ).first()
+    ).tuples().first()
     # When the connection ended: the moment the session was closed, or -- for a
     # lease that ran out without a close -- the last moment it was renewed.
-    connection_ended_at = (
-        None
-        if newest_session is None
-        else as_utc(newest_session.ended_at or newest_session.lease_renewed_at)
-    )
+    connection_ended_at = None
+    if newest_session is not None:
+        ended_at, lease_renewed_at = newest_session
+        connection_ended_at = as_utc(ended_at or lease_renewed_at)
     latest_notice_row = await database_session.scalar(
         select(SoftwareUpdateNoticeRow)
         .where(

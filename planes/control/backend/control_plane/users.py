@@ -318,7 +318,7 @@ async def _active_administrator_count(database_session: AsyncSession) -> int:
 async def _roles_by_account(database_session: AsyncSession) -> dict[uuid.UUID, frozenset[Role]]:
     rows = await database_session.execute(select(UserRoleRow.user_id, UserRoleRow.role))
     held: dict[uuid.UUID, set[Role]] = {}
-    for user_id, role in rows.all():
+    for user_id, role in rows.tuples().all():
         held.setdefault(user_id, set()).add(Role(role))
     return {user_id: frozenset(roles) for user_id, roles in held.items()}
 
@@ -331,7 +331,7 @@ async def _active_control_plane_api_key_counts(
         .where(ControlPlaneApiKeyRow.revoked_at.is_(None))
         .group_by(ControlPlaneApiKeyRow.user_id)
     )
-    return {user_id: int(count) for user_id, count in rows.all()}
+    return {user_id: int(count) for user_id, count in rows.tuples().all()}
 
 
 def _user_view(

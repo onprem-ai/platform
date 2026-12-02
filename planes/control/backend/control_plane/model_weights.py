@@ -530,13 +530,13 @@ async def _load_inventories(
     if not inference_node_ids:
         return {}, []
     storage_by_inference_node_id = {
-        row.inference_node_id: row.storage_inventory
-        for row in (
+        inference_node_id: storage_inventory
+        for inference_node_id, storage_inventory in (
             await database_session.execute(
                 select(InferenceNodeRow.inference_node_id, InferenceNodeRow.storage_inventory)
                 .where(InferenceNodeRow.inference_node_id.in_(inference_node_ids))
             )
-        ).all()
+        ).tuples().all()
     }
     desired_by_inference_node_id: dict[uuid.UUID, list[DesiredInferenceNodeCachedFileSetRow]] = {}
     for desired in (
@@ -1247,15 +1247,15 @@ async def require_space_for_model_artifacts(
     inference_node_id = inference_node.inference_node_id
     node = _node_storage_facts(inference_node)
     already_requested_weight_keys = {
-        (row.provider, row.cache_key)
-        for row in (
+        (provider, cache_key)
+        for provider, cache_key in (
             await database_session.execute(
                 select(
                     DesiredInferenceNodeCachedFileSetRow.provider,
                     DesiredInferenceNodeCachedFileSetRow.cache_key,
                 ).where(DesiredInferenceNodeCachedFileSetRow.inference_node_id == inference_node_id)
             )
-        ).all()
+        ).tuples().all()
     }
     already_requested_image_ids = set(
         (
@@ -1425,8 +1425,8 @@ async def add_desired_model_weights(
     if not sources_by_key:
         return [], []
     already_requested_keys = {
-        (row.provider, row.cache_key)
-        for row in (
+        (provider, cache_key)
+        for provider, cache_key in (
             await database_session.execute(
                 select(
                     DesiredInferenceNodeCachedFileSetRow.provider,
@@ -1438,7 +1438,7 @@ async def add_desired_model_weights(
                     ),
                 )
             )
-        ).all()
+        ).tuples().all()
     } & set(sources_by_key)
     added_keys: list[str] = []
     for (provider, model_weights_cache_key), source in sources_by_key.items():

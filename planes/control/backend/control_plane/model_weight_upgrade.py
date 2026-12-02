@@ -49,8 +49,8 @@ async def _replicas_with_renamed_weights(
     """Every running replica whose plan mounts a directory no desired model weight of
     its inference node names, grouped by inference service."""
     desired = {
-        (row.inference_node_id, f"{row.provider}/{row.cache_key}")
-        for row in (
+        (inference_node_id, f"{provider}/{cache_key}")
+        for inference_node_id, provider, cache_key in (
             await database_session.execute(
                 select(
                     DesiredInferenceNodeCachedFileSetRow.inference_node_id,
@@ -58,7 +58,7 @@ async def _replicas_with_renamed_weights(
                     DesiredInferenceNodeCachedFileSetRow.cache_key,
                 )
             )
-        ).all()
+        ).tuples().all()
     }
     replicas = {
         replica.inference_service_replica_id: replica
@@ -78,7 +78,7 @@ async def _replicas_with_renamed_weights(
                 DesiredInferenceServiceReplicaCachedFileSetMountRow.cached_file_set_path,
             )
         )
-    ).all():
+    ).tuples().all():
         replica = replicas.get(replica_id)
         if replica is None or (replica.inference_node_id, directory) in desired:
             continue

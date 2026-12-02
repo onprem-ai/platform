@@ -480,3 +480,60 @@ async def test_a_service_stopped_by_its_nodes_maintenance_is_recorded_as_mainten
     async with sessions() as session:
         assert (await session.scalars(sa.select(SmokeTestFailureRow))).all() == []
     await engine.dispose()
+
+
+async def test_every_deployed_service_is_a_target_read_from_its_snapshot(
+    tmp_path, monkeypatch
+) -> None:
+    """The runner's own target listing, not a stand-in: a deployed service is read
+    from its deployed profile snapshot with the reference its row records, and
+    becomes a target. A reference built from a column the listing did not select
+    raised inside the per-service guard, so every service was skipped every cycle
+    and the Status page had no checks at all."""
+    import uuid
+    from types import SimpleNamespace
+
+    from control_plane import catalog, document_object_store, smoke_tests
+    from tests.control_plane.model_weight_test_support import (
+        add_connected_inference_node,
+        add_desired_inference_service,
+    )
+    from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+
+    engine, sessions = await create_sqlite_sessions(tmp_path / "targets.sqlite")
+    inference_node_id = uuid.uuid4()
+    await add_connected_inference_node(sessions, inference_node_id)
+    async with sessions() as session:
+        service, _replica = await add_desired_inference_service(session, inference_node_id)
+        service.deploy_profile_digest = "tree-" + "1" * 64
+        await session.commit()
+    monkeypatch.setattr(smoke_tests, "session_factory", sessions)
+
+    class _ObjectStore:
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(document_object_store, "build_document_object_store", _ObjectStore)
+    read: list[tuple[str, catalog.DeployProfileReference]] = []
+
+    async def load_snapshot_profile(_store, snapshot_digest, reference):
+        read.append((snapshot_digest, reference))
+        return SimpleNamespace(
+            document=SimpleNamespace(
+                api=SimpleNamespace(entries=lambda: [_entry("openai")]),
+                model=SimpleNamespace(capabilities=SimpleNamespace(decisions=False)),
+            ),
+            profile_files={},
+        )
+
+    monkeypatch.setattr(catalog, "load_snapshot_profile", load_snapshot_profile)
+
+    runner = SmokeTestRunner(service_api_keys=_ServiceApiKeys(), series_writer=None)  # type: ignore[arg-type]
+    targets = await runner._service_targets()
+
+    assert [target.inference_service_id for target in targets] == [service.inference_service_id]
+    (snapshot_digest, reference), = read
+    assert snapshot_digest == service.deployed_profile_snapshot_digest
+    assert reference.deploy_profile_digest == "tree-" + "1" * 64
+    assert reference.deploy_profile_path == service.deploy_profile_path
+    await engine.dispose()

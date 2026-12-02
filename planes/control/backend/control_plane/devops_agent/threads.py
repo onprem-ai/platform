@@ -157,7 +157,7 @@ class DevopsAgentThreadStore:
                     .where(DevopsAgentThreadRow.owner_user_id == owner_user_id)
                     .order_by(DevopsAgentThreadRow.last_activity_at.desc())
                 )
-            ).all()
+            ).tuples().all()
         return [
             DevopsAgentThreadSummary(
                 devops_agent_thread_id=str(row.devops_agent_thread_id),

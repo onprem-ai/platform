@@ -868,7 +868,7 @@ async def read_software_update_history(
                     UserRow.user_id.in_(requester_ids)
                 )
             )
-        ).all()
+        ).tuples().all()
         requester_names = {
             row[0]: row[1] for row in rows
         }

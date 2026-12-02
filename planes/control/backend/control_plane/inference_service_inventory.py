@@ -900,7 +900,7 @@ async def _replica_views_and_stage_verdicts(
                 DesiredInferenceServiceReplicaRow.inference_service_replica_id,
             )
         )
-    ).all()
+    ).tuples().all()
     if not rows:
         return {}, {}, None
     observed_by_replica_id = {

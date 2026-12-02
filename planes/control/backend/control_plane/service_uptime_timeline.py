@@ -665,7 +665,7 @@ async def _replica_failure_events(
             .where(ObservedInferenceServiceReplicaEventRow.occurred_at >= since)
             .where(ObservedInferenceServiceReplicaEventRow.phase_to == FAILED_REPLICA_PHASE)
         )
-    ).all()
+    ).tuples().all()
     events: list[_Event] = []
     for row, routing_model_id in rows:
         occurred_at = as_utc(row.occurred_at)
@@ -993,7 +993,7 @@ async def service_uptime_timeline(
                 await database_session.execute(
                     sa.select(InferenceNodeRow.inference_node_id, InferenceNodeRow.display_name)
                 )
-            ).all()
+            ).tuples().all()
         }
         events: list[_Event] = await _audit_action_events(database_session, since, node_names)
         checks_unavailable_reason: str | None = None

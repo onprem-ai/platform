@@ -150,7 +150,7 @@ async def own_model_services(
                     DesiredInferenceServiceReplicaRow.inference_service_replica_id,
                 )
             )
-        ).all()
+        ).tuples().all()
     services: dict[str, OwnModelService] = {}
     for service_id, profile_path, snapshot_digest, replica_id in rows:
         service = services.setdefault(

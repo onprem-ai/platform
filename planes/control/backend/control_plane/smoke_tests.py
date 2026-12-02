@@ -843,7 +843,7 @@ class SmokeTestRunner:
     async def _service_targets(self) -> list[_ServiceTarget]:
         """Every deployed service with at least one wanted replica, with its deploy
         profile's APIs."""
-        from control_plane.catalog import DeployProfileReference, load_snapshot_profile
+        from control_plane.catalog import deployed_service_profile_reference, load_snapshot_profile
         from control_plane.document_object_store import (
             build_document_object_store,
         )
@@ -852,15 +852,11 @@ class SmokeTestRunner:
         async with session_factory() as database_session:
             rows = (
                 (
-                    await database_session.execute(
-                        sa.select(
-                            DesiredInferenceServiceRow.inference_service_id,
-                            DesiredInferenceServiceRow.routing_model_id,
-                            DesiredInferenceServiceRow.model_catalog_id,
-                            DesiredInferenceServiceRow.deploy_profile_path,
-                            DesiredInferenceServiceRow.model_catalog_revision_id,
-                            DesiredInferenceServiceRow.deployed_profile_snapshot_digest,
-                        )
+                    # The whole row: the deployed profile's reference is built from
+                    # it by the one helper every snapshot reader shares, so a column
+                    # it needs can never be missing from a hand-picked list.
+                    await database_session.scalars(
+                        sa.select(DesiredInferenceServiceRow)
                         # A service being undeployed (every replica removed, waiting
                         # for its stops) is not tested: it is gone on purpose.
                         .where(
@@ -899,15 +895,7 @@ class SmokeTestRunner:
                         loaded = await load_snapshot_profile(
                             object_store,
                             row.deployed_profile_snapshot_digest,
-                            DeployProfileReference(
-                                model_catalog_id=row.model_catalog_id,
-                                deploy_profile_path=row.deploy_profile_path,
-                                model_catalog_revision_id=row.model_catalog_revision_id,
-                                deploy_profile_digest=row.deploy_profile_digest,
-                                deploy_profile_display_name=None,
-                                deploy_profile_display_subtitle=None,
-                                deploy_profile_display_logo_url=None,
-                            ),
+                            deployed_service_profile_reference(row),
                         )
                     except Exception as exc:  # noqa: BLE001 -- one profile must not stop the cycle
                         logger.warning(

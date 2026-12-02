@@ -284,7 +284,7 @@ async def console_log_archives_beyond_newest(
             )
             .offset(keep)
         )
-    ).all()
+    ).tuples().all()
     return [
         (uuid.UUID(console_log_stream_id), archive_object_key)
         for console_log_stream_id, archive_object_key in reversed(rows)

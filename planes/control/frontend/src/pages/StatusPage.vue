@@ -7,11 +7,7 @@
       <InfoHint :text="STATUS_INFO" data-testid="status-info" />
       <div class="ml-auto flex items-center gap-2">
         <span class="text-[10px] text-muted-foreground font-mono">{{ timezone ?? 'N/A' }}</span>
-        <ToggleGroup v-model="viewDays" type="single" variant="outline" size="sm">
-          <ToggleGroupItem :value="1">24h</ToggleGroupItem>
-          <ToggleGroupItem :value="3">3d</ToggleGroupItem>
-          <ToggleGroupItem :value="30">30d</ToggleGroupItem>
-        </ToggleGroup>
+        <ViewDaysTabs v-model="viewDays" />
         <button
           class="control inline-flex items-center justify-center px-2.5 h-8 disabled:pointer-events-none disabled:opacity-50"
           :disabled="loading"
@@ -204,7 +200,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { Activity, RefreshCw, AlertCircle, ChevronRight, AlertTriangle } from 'lucide-vue-next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge, type BadgeVariants } from '@/components/ui/badge'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import ViewDaysTabs from '@/components/ViewDaysTabs.vue'
 import UptimeBar from '@/components/UptimeBar.vue'
 import type { UptimeDay as BarDay, UptimeSegment as BarSegment } from '@/components/UptimeBar.vue'
 import LatencyBar from '@/components/LatencyBar.vue'

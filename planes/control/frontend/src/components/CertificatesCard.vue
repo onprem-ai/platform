@@ -45,7 +45,8 @@
         <p class="text-xs text-muted-foreground">
           Install the root CA in your browsers to trust this control plane. Verify the
           fingerprint through a trusted channel first. Only the public certificate is
-          downloaded.
+          downloaded or copied; a client that takes it pasted, such as a Grafana data
+          source, takes the copied text.
         </p>
         <div class="flex flex-wrap justify-end gap-2">
           <span class="inline-flex items-center gap-1">
@@ -64,6 +65,15 @@
               <BookOpen class="h-4 w-4 mr-2" />
               Installation Instructions
             </RouterLink>
+          </Button>
+          <Button
+            variant="outline"
+            data-testid="certificates-root-copy"
+            title="Copy the root CA as PEM text, for a client that takes it pasted, such as a Grafana data source"
+            @click="copyRootCertificate"
+          >
+            <Copy class="h-4 w-4 mr-2" />
+            Copy Root CA
           </Button>
           <Button as-child>
             <a href="/api/certificates/ca.crt" :download="view?.root.download_filename ?? 'onprem-ai-root-ca.crt'">
@@ -569,6 +579,7 @@ import { errorReportDetailPath } from '@/utils/errorReports'
 import { apiFailureWithDiagnosticsOf, showFailureToast, type ApiFailure } from '@/utils/error'
 import {
   getCertificates,
+  getRootCertificatePem,
   rotateRootCertificate,
   setAdditionalCertificateNames,
   setCertificateSource,
@@ -811,6 +822,16 @@ async function load(): Promise<void> {
     loadError.value = apiFailureWithDiagnosticsOf(error, 'The certificates could not be read')
   } finally {
     answered.value = true
+  }
+}
+
+/** Copy the root CA's PEM text, read from the same address Download Root CA saves. */
+async function copyRootCertificate(): Promise<void> {
+  const failureTitle = 'The root CA could not be copied'
+  try {
+    await copyToClipboard(await getRootCertificatePem(), 'Root CA copied')
+  } catch (error) {
+    showFailureToast(failureTitle, error, failureTitle)
   }
 }
 

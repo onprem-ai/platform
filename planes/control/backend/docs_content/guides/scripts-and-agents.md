@@ -16,7 +16,7 @@ There are three ways in, all with the same key and the same operations:
 
 `<control-plane-address>` is the address you open these pages at, for example `10.0.4.10:3443`.
 
-**Trusting the certificate.** Unless you gave the control plane a certificate from your company's or a public certificate authority, it uses its own. Download its root CA under **Configuration → Certificates** and hand it to your client: `curl --cacert onprem-ai-root-ca.crt`, `verify="onprem-ai-root-ca.crt"` in Python, or `onprem-ai-ctl login --control-plane-ca-file onprem-ai-root-ca.crt` for the command line. Do not switch certificate checking off. See [Browser Certificate Trust](browser-certificate-trust.md).
+**Trusting the certificate.** Unless you gave the control plane a certificate from your company's or a public certificate authority, it uses its own. Download its root CA under **[Configuration → Security → Certificates](/config/security#certificates)** and hand it to your client: `curl --cacert onprem-ai-root-ca.crt`, `verify="onprem-ai-root-ca.crt"` in Python, or `onprem-ai-ctl login --control-plane-ca-file onprem-ai-root-ca.crt` for the command line. Do not switch certificate checking off. See [Browser Certificate Trust](browser-certificate-trust.md).
 
 ## Create a control plane API key
 

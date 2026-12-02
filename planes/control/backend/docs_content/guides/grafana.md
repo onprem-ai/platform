@@ -25,11 +25,11 @@ In Grafana, open **Connections → Data sources → Add data source → Promethe
 | Prometheus server URL | `https://<control-plane-address>/api/v1/prometheus` |
 | Authentication | No Authentication |
 | HTTP headers | Header `Authorization`, value `Bearer <the key>` |
-| TLS settings | **Add self-signed certificate**, and paste the control plane's root CA, unless the control plane uses a certificate your Grafana already trusts |
+| TLS settings | Turn on **Add self-signed certificate**, and paste the control plane's root CA into **CA Certificate** (see below) |
 | HTTP method | POST |
 | Manage alerts via Alerting UI | off |
 
-`<control-plane-address>` is the address you open these pages at, for example `10.0.4.10:3443`. Download the root CA under **Configuration → Certificates** (see [Browser Certificate Trust](browser-certificate-trust.md)). Do not choose **Skip TLS certificate validation**: the key travels in every request.
+`<control-plane-address>` is the address you open these pages at, for example `10.0.4.10:3443`. To get the root CA, open **[Configuration → Security → Certificates](/config/security#certificates)** and choose **Copy Root CA**: it copies the certificate as text, ready to paste into Grafana's **CA Certificate** field. The certificate goes into this data source's own settings in Grafana, not into the operating system Grafana runs on. You can skip it only when Grafana trusts the control plane's certificate already: the control plane presents a certificate from your company's or a public certificate authority, or an administrator added the root CA to the trust store of Grafana's machine or container (see [Browser Certificate Trust](browser-certificate-trust.md)). Do not choose **Skip TLS certificate validation**: the key travels in every request.
 
 No configuration file or environment variable is needed, in Grafana or in the control plane: the data source's settings above are all.
 

@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import CertificatesCard from '@/components/CertificatesCard.vue'
 import {
   getCertificates,
+  getRootCertificatePem,
   rotateRootCertificate,
   setAdditionalCertificateNames,
   setCertificateSource,
@@ -17,10 +18,13 @@ import {
   type UnusableTrustedFileView,
 } from '@/utils/certificateCommands'
 import { downloadTextFile } from '@/utils/downloadTextFile'
+import { copyToClipboard } from '@/utils/clipboard'
+import { showFailureToast } from '@/utils/error'
 
 vi.mock('@/utils/certificateCommands', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/certificateCommands')>()),
   getCertificates: vi.fn(),
+  getRootCertificatePem: vi.fn(),
   rotateRootCertificate: vi.fn(),
   uploadCertificate: vi.fn(),
   setCertificateSource: vi.fn(),
@@ -28,6 +32,7 @@ vi.mock('@/utils/certificateCommands', async (importOriginal) => ({
   setMinimumTlsVersion: vi.fn(),
 }))
 vi.mock('@/utils/downloadTextFile', () => ({ downloadTextFile: vi.fn() }))
+vi.mock('@/utils/clipboard', () => ({ copyToClipboard: vi.fn() }))
 vi.mock('@/utils/error', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/error')>()),
   showFailureToast: vi.fn(() => '___probe___'),
@@ -198,6 +203,31 @@ afterEach(() => {
 })
 
 describe('CertificatesCard', () => {
+  it('copies the root CA as the PEM text the control plane serves', async () => {
+    const pem = '-----BEGIN CERTIFICATE-----\n___probe___\n-----END CERTIFICATE-----\n'
+    vi.mocked(getRootCertificatePem).mockResolvedValue(pem)
+    const wrapper = await mountCard()
+    byTestId('certificates-root-copy')!.click()
+    await flushPromises()
+    expect(copyToClipboard).toHaveBeenCalledWith(pem, 'Root CA copied')
+    wrapper.unmount()
+  })
+
+  it('says why the root CA could not be copied', async () => {
+    const failure = new Error('___probe___ unreachable')
+    vi.mocked(getRootCertificatePem).mockRejectedValue(failure)
+    const wrapper = await mountCard()
+    byTestId('certificates-root-copy')!.click()
+    await flushPromises()
+    expect(copyToClipboard).not.toHaveBeenCalled()
+    expect(showFailureToast).toHaveBeenCalledWith(
+      'The root CA could not be copied',
+      failure,
+      'The root CA could not be copied',
+    )
+    wrapper.unmount()
+  })
+
   it('draws every part with absence markers when there is nothing to show', async () => {
     const wrapper = await mountCard()
     expect(byTestId('certificates-root-name')?.textContent).toBe('___probe___ root')

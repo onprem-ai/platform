@@ -188,6 +188,13 @@ async function mountCard() {
   return wrapper
 }
 
+/** Choose a port's minimum TLS version in its dropdown, as a person does. */
+function chooseTls(port: string, version: string): void {
+  const select = byTestId(`certificates-minimum-tls-${port}-select`) as HTMLSelectElement
+  select.value = version
+  select.dispatchEvent(new Event('change'))
+}
+
 function byTestId(testId: string): HTMLElement | null {
   return document.body.querySelector(`[data-testid="${testId}"]`)
 }
@@ -462,13 +469,13 @@ describe('CertificatesCard', () => {
     await flushPromises()
     for (const port of ['inference_port', 'control_plane_port']) {
       expect(byTestId(`certificates-minimum-tls-${port}-loading`)).not.toBeNull()
-      expect(byTestId(`certificates-minimum-tls-${port}-1.2`)).toBeNull()
+      expect(byTestId(`certificates-minimum-tls-${port}-select`)).toBeNull()
     }
     answer(viewFixture())
     await flushPromises()
     for (const port of ['inference_port', 'control_plane_port']) {
       expect(byTestId(`certificates-minimum-tls-${port}-loading`)).toBeNull()
-      expect(byTestId(`certificates-minimum-tls-${port}-1.2`)?.getAttribute('aria-pressed')).toBe('true')
+      expect((byTestId(`certificates-minimum-tls-${port}-select`) as HTMLSelectElement).value).toBe('1.2')
     }
     wrapper.unmount()
   })
@@ -479,7 +486,7 @@ describe('CertificatesCard', () => {
       message: '___probe___ TLS 1.3 only on the control plane port',
     })
     const wrapper = await mountCard()
-    ;(byTestId('certificates-minimum-tls-control_plane_port-1.3') as HTMLButtonElement).click()
+    chooseTls('control_plane_port', '1.3')
     await flushPromises()
     expect(setMinimumTlsVersion).toHaveBeenCalledWith('control_plane_port', '1.3')
     const { toast } = await import('vue-sonner')
@@ -493,7 +500,7 @@ describe('CertificatesCard', () => {
       response: { status: 409, data: { detail: REFUSAL } },
     })
     const wrapper = await mountCard()
-    ;(byTestId('certificates-minimum-tls-inference_port-1.3') as HTMLButtonElement).click()
+    chooseTls('inference_port', '1.3')
     await flushPromises()
     expect(byTestId('certificates-minimum-tls-error')?.textContent).toContain(REFUSAL)
     wrapper.unmount()
@@ -509,20 +516,21 @@ describe('CertificatesCard', () => {
       }),
     )
     const wrapper = await mountCard()
-    expect((byTestId('certificates-minimum-tls-inference_port-1.2') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-minimum-tls-inference_port-1.3')?.getAttribute('aria-pressed')).toBe('true')
+    const inference = byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement
+    expect(inference.disabled).toBe(true)
+    expect(inference.value).toBe('1.3')
     expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toContain(
       'MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3',
     )
     // The other port stays the page's.
-    expect((byTestId('certificates-minimum-tls-control_plane_port-1.3') as HTMLButtonElement).disabled).toBe(false)
+    expect((byTestId('certificates-minimum-tls-control_plane_port-select') as HTMLSelectElement).disabled).toBe(false)
     wrapper.unmount()
   })
 
   it('draws the minimum TLS version for an operator, disabled with the reason', async () => {
     authState.permissions = []
     const wrapper = await mountCard()
-    expect((byTestId('certificates-minimum-tls-inference_port-1.3') as HTMLButtonElement).disabled).toBe(true)
+    expect((byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement).disabled).toBe(true)
     expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )

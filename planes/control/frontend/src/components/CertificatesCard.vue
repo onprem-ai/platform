@@ -48,7 +48,7 @@
           downloaded or copied; a client that takes it pasted, such as a Grafana data
           source, takes the copied text.
         </p>
-        <div class="flex flex-wrap justify-end gap-2">
+        <div class="flex flex-wrap gap-2">
           <Button as-child variant="outline">
             <RouterLink :to="{ name: RouteNames.Docs, query: { page: BROWSER_TRUST_DOCS } }">
               <BookOpen class="h-4 w-4" />
@@ -131,19 +131,20 @@
             class="h-3.5 w-3.5 animate-spin text-muted-foreground"
             :data-testid="`certificates-minimum-tls-${port}-loading`"
           />
-          <span v-else class="inline-flex items-center gap-1" role="radiogroup" :aria-label="`Minimum TLS version for ${PORT_TITLES[port]}`">
-            <Button
-              v-for="option in TLS_OPTIONS"
-              :key="option.version"
-              size="sm"
-              :variant="minimumTlsOf(port)?.minimum_tls_version === option.version ? 'default' : 'outline'"
-              :aria-pressed="minimumTlsOf(port)?.minimum_tls_version === option.version"
-              :data-testid="`certificates-minimum-tls-${port}-${option.version}`"
+          <span v-else class="inline-flex items-center gap-1">
+            <select
+              :value="minimumTlsOf(port)?.minimum_tls_version ?? ''"
+              :aria-label="`Minimum TLS version for ${PORT_TITLES[port]}`"
+              :data-testid="`certificates-minimum-tls-${port}-select`"
               :disabled="minimumTlsDisabledReason(port) !== null || busy"
-              @click="chooseMinimumTls(port, option.version)"
+              class="h-8 rounded-md border border-input bg-background px-2 text-xs disabled:opacity-50"
+              @change="chooseMinimumTls(port, ($event.target as HTMLSelectElement).value as MinimumTlsVersion)"
             >
-              {{ option.label }}
-            </Button>
+              <option v-if="minimumTlsOf(port) === null" value="" disabled>N/A</option>
+              <option v-for="option in TLS_OPTIONS" :key="option.version" :value="option.version">
+                {{ option.label }}
+              </option>
+            </select>
             <TitleHint
               v-if="minimumTlsDisabledReason(port) !== null"
               :data-testid="`certificates-minimum-tls-${port}-why`"

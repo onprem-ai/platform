@@ -1,0 +1,242 @@
+plans:
+  single-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  single-engine-v2:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: an-unclassified-start-failure-keeps-the-reconcilers-own-code
+    steps:
+      - fail:
+          operation: start
+          error: {message: "Cannot connect to the Docker daemon at unix:///var/run/docker.sock"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-reconciler-error
+                retryable: true
+                message_contains: ["Cannot connect to the Docker daemon"]
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->FAILED inference-service-replica-reconciler-error
+          container_runtime_calls:
+            r1: [start]
+          store:
+            r1: {phase: FAILED, network: false, containers: []}
+
+  - name: a-classified-start-failure-keeps-its-own-code-and-context
+    steps:
+      - fail:
+          operation: start
+          error:
+            code: inference-service-replica-image-pull-failed
+            message: "Could not pull registry.example/vllm-openai:v1: the registry refused the credentials"
+            context: {image_reference: "registry.example/vllm-openai:v1"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-image-pull-failed
+                retryable: true
+                message_contains: ["the registry refused the credentials"]
+                context: {image_reference: "registry.example/vllm-openai:v1"}
+                report: true
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-image-pull-failed]
+
+  - name: a-missing-image-is-pulled-in-image-pulling-before-anything-starts
+    steps:
+      - set_missing_images: ["registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          image_pulls: ["registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->IMAGE_PULLING
+              - IMAGE_PULLING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-failed-pull-of-the-successors-image-never-stops-the-serving-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - set_missing_images: ["registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]
+      - fail:
+          operation: pull
+          error:
+            code: inference-service-replica-image-pull-failed
+            message: "Could not pull registry.example/vllm-openai:v2: manifest unknown"
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine-v2}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-image-pull-failed
+                message_contains: ["manifest unknown"]
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->IMAGE_PULLING
+              - IMAGE_PULLING->FAILED inference-service-replica-image-pull-failed
+
+  - name: the-image-check-failing-fails-the-replica-with-its-reason
+    steps:
+      - fail:
+          operation: missing_images
+          error: {message: "the Docker daemon answered HTTP 500 to GET /images/json"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-reconciler-error
+                message_contains: ["HTTP 500 to GET /images/json"]
+      - expect:
+          container_runtime_calls:
+            r1: []
+          image_pulls: []
+
+  - name: a-stop-that-fails-during-removal-fails-the-replica-and-keeps-its-row
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - fail:
+          operation: stop
+          replica: r1
+          error:
+            code: inference-service-replica-docker-call-failed
+            message: "Docker refused to stop the container: device or resource busy"
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-docker-call-failed
+                message_contains: ["device or resource busy"]
+                report: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop]
+          store:
+            r1: {phase: FAILED, network: true, containers: [engine]}
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->STOPPING
+              - STOPPING->FAILED inference-service-replica-docker-call-failed
+      - clear_failure: {operation: stop, replica: r1}
+      - apply:
+          revision: 3
+          replicas: []
+      - observe:
+          replicas: []
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, stop, remove]
+          store:
+            r1: null
+
+  - name: a-failed-inspect-while-ready-keeps-the-last-known-ports
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              ports:
+                - {container: engine, container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - fail:
+          operation: inspect
+          replica: r1
+          error: {message: "the Docker daemon did not answer"}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              ports:
+                - {container: engine, container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - expect:
+          error_reports:
+            r1: []

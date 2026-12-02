@@ -1,0 +1,1008 @@
+# The deployed control plane: one release, one machine. Rendered per release by
+# planes/control/deploy/render-compose.sh, published as
+# platform/components/control-plane/vX.Y.Z/compose.yaml and listed with its
+# digest in the release manifest.
+#
+# Every image is referenced by digest only, so this file is byte-identical
+# between a release candidate and the stable release it is promoted to, and
+# names exactly the images the candidate was tested with. The tag in the
+# registry is cosmetic; the digest is the identity.
+#
+# The state components are public images, pinned here by tag and digest: the
+# digest decides what runs, the tag says what it is. They move only as a
+# deliberate change to planes/control/deploy/compose.template.yaml.
+#
+# The files this compose file reads are in the data folder,
+# /var/lib/onprem-ai/control-plane, the compose project's directory: every
+# path to them is relative and resolves there. onprem-ai-ctl gives compose the
+# two folders as layout facts on every command, never from a file:
+# CONTROL_PLANE_INSTALL_DIRECTORY and CONTROL_PLANE_DATA_DIRECTORY (the folder
+# the data belongs in), which container-admission-control hands to the update
+# job. The administrator's settings are in
+# /etc/onprem-ai/control-plane/config.env; onprem-ai-ctl generates the files
+# below from it and from the machine's own facts, at install, apply, restart
+# and update. Every file it generates has ".generated" in its name; none is
+# edited by hand.
+#   config.generated.env  the compose file's own variables (--env-file): the
+#                  install directory, the distribution service's address,
+#                  the two published ports (INFERENCE_PORT,
+#                  CONTROL_PLANE_PORT), the shared router's addresses per
+#                  port (TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT,
+#                  TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, empty by
+#                  default), the forward proxy (HTTPS_PROXY, HTTP_PROXY,
+#                  NO_PROXY, ALL_PROXY, read by the services that connect
+#                  outside the machine) and the update job's extra hosts
+#                  (UPDATE_JOB_EXTRA_HOSTS)
+#   backend.generated.env  DATABASE_URL (it carries the generated database
+#                  owner's password), the API gateway public base URL the
+#                  first start adopts into its settings
+#                  (API_GATEWAY_PUBLIC_BASE_URL, from the installer's gateway
+#                  address), and the administrator's settings the control
+#                  plane's services read (single sign-on, sessions, the
+#                  minimum TLS versions, the provisioned API key, catalogs,
+#                  object storage). Only init and backend read it: the API
+#                  gateway connects as its own read-only role with the
+#                  password in secrets/api_gateway_database_password, and
+#                  never receives the owner's credentials.
+#   machine-identity.generated.env  CONTROL_PLANE_NODE_ID (a container's
+#                  hostname changes on every recreate, so the default derived
+#                  from it would too), written once
+#   secrets/       one file per secret below, mounted read-only at
+#                  /run/secrets/<name>. oidc_client_secret is the one that
+#                  may be empty: it holds the single sign-on client secret
+#                  only when the config file sets OIDC_ISSUER_URL and
+#                  OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc_client_secret.
+#                  control_plane_api_key_digest may be empty too: it holds a
+#                  control plane API key's digest only when the config file sets
+#                  PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE=
+#                  /run/secrets/control_plane_api_key_digest (and the key's
+#                  account and name), for a provisioning system that operates
+#                  the control plane with nobody signing in.
+#   state/         what the update-job writes and the update-sidecar reads:
+#                  the installed release, the update's status and logs
+#
+# Published ports: the edge proxy's two, nothing else
+# (docs/architecture/network-requirements.md, R2):
+#   ${INFERENCE_PORT:-443}        the inference port: the inference API, and every
+#                                 inference node connection (joining, the
+#                                 management stream, file transfer, leaving, the
+#                                 inference API tunnel, metrics writes); the edge
+#                                 terminates TLS and routes by path
+#   ${CONTROL_PLANE_PORT:-3443}   the control plane port: the admin UI, the control
+#                                 plane's API and MCP, over HTTPS
+# The services' own ports (the backend's 8437 and its plain gRPC 8451 and 8453,
+# the API gateway's 8450 and its plain gRPC 8452, VictoriaMetrics' 8428) and the
+# state components stay on the compose network.
+#
+# What keeps the stack running is onprem-ai-ctl's keeper, the systemd unit
+# onprem-ai-control-plane.service (onprem-ai-ctl run,
+# docs/architecture/keep-running.md): it starts the installed release
+# at every boot in dependency order, starts again a service that is missing or
+# stopped, and restarts a service that stays unhealthy when its label
+# ai.onprem.keep-running is restart-when-unhealthy (the stateless services; the
+# stateful ones are reported instead). Every long-running service has
+# restart: on-failure, the engine's fast path for a process that crashes: the
+# engine never starts a cleanly stopped container on its own, so after
+# onprem-ai-ctl stop the plane stays stopped, also across a reboot or a restart
+# of Docker. The render gate refuses unless-stopped and always, and a
+# long-running service without restart: on-failure.
+#
+# This machine's addresses are detected at runtime, on the machine, by the
+# machine-address-detector service, the one service with the machine's network
+# (network_mode: host), and written to the machine-addresses volume, which the
+# backend and the edge certificate writer mount read-only. The render gate
+# refuses host networking for any other service, and for this one without its
+# hardening.
+#
+# The client's address: the edge proxy replaces X-Forwarded-For with the
+# address the connection came from, and the services believe that header from
+# any address on the compose network (FORWARDED_ALLOW_IPS). That is safe
+# because their ports (8437, the gateway's 8450 behind the edge) are
+# published by no service: only containers of this stack can reach them, and
+# the render gate refuses a file that publishes one. A fixed address for the
+# edge would need a fixed subnet, which can collide with the networks of the
+# machine it is installed on. The same ground carries the inference node's
+# identity: the edge verifies the node's client certificate and passes it in a
+# header it always replaces (X-Inference-Node-Certificate).
+#
+# Behind a shared router that forwards connections to this machine still
+# encrypted and announces each client's address in a PROXY protocol header,
+# one setting per port in the config file names the router:
+# TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
+# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, IP addresses or CIDR networks
+# separated by commas or spaces. A port with the setting accepts only
+# connections that start with that header, and the address the router
+# announces is the client's. `0.0.0.0/0,::/0` trusts every address, which is
+# safe only when nothing but the router can reach that port. Empty (the
+# default): clients connect to that port directly. Any other value keeps the
+# edge from starting, and its log names the setting and the value.
+
+name: onprem-ai-control-plane
+
+# Every service's log is capped, so a service that logs without end cannot
+# fill the disk (a full disk stops the database): on Docker three files of at
+# most 50 MB, the oldest removed first; on Podman one file of at most 50 MB
+# (Podman ignores max-file). The json-file driver keeps the cap on both, and
+# docker compose logs reads it on both.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "3"
+
+x-control-plane-image: &control-plane-image "@@IMAGE_BACKEND@@"
+
+x-control-plane-environment: &control-plane-environment
+  REDIS_URL: redis://redis:6379/0
+  VICTORIA_METRICS_QUERY_URL: http://victoria-metrics:8428
+  VICTORIA_METRICS_IMPORT_URL: http://victoria-metrics:8428/api/v1/import/prometheus
+  VMALERT_URL: http://vmalert:8080
+  ALERTMANAGER_URL: http://vmalertmanager:9093
+  API_GATEWAY_HTTP_URL: http://api-gateway:8450
+  OBJECT_STORAGE_ENDPOINT_URL: http://object-storage:9000
+  OBJECT_STORAGE_BUCKET: onprem-ai-control-plane
+  OBJECT_STORAGE_REGION: us-east-1
+  SESSION_SECRET_FILE: /run/secrets/session_key
+  CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+  OBJECT_STORAGE_ACCESS_KEY_FILE: /run/secrets/object_storage_access_key
+  OBJECT_STORAGE_SECRET_KEY_FILE: /run/secrets/object_storage_secret_key
+  FORWARDED_ALLOW_IPS: "*"
+  # Browsers reach the control plane over HTTPS only (the edge's control plane
+  # port), so the session cookie is never sent over plain HTTP.
+  SECURE_COOKIES: "true"
+  # The machine's two published ports, as clients dial them: the control plane
+  # builds the addresses it shows and sends (the inference node install command,
+  # the inference API's URL) with them.
+  INFERENCE_PORT: ${INFERENCE_PORT:-443}
+  CONTROL_PLANE_PORT: ${CONTROL_PLANE_PORT:-3443}
+  UPDATE_SIDECAR_URL: http://update-sidecar:8460
+  DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+
+# The operator's forward proxy, from config.generated.env (issue #348): the
+# HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY of the administrator's
+# config file, in whichever case it wrote them (onprem-ai-ctl reads both and
+# writes one). The services that connect outside the
+# machine read both spellings of each setting from this one block (the
+# libraries in their images read either case). The services that never
+# connect outside the machine carry none of them: the state components, the
+# catalog git server (its one endpoint is this stack's object storage), the
+# edge, the one-shot steps and the machine-address-detector, which sends
+# nothing. None of them can send the stack's internal traffic to the
+# operator's proxy by accident.
+#
+# NO_PROXY is the operator's exceptions plus, always, the loopback addresses
+# and every service of this compose file, written once here, so a library
+# the control plane does not build itself never sends the stack's internal
+# traffic to the proxy. With no exceptions saved the list starts with one
+# empty entry; every reader of the variable skips an empty entry (httpx,
+# urllib and Go's httpproxy do).
+# The shared trust bundle: the system roots plus the operator's own
+# certificate authorities, published once per start by
+# trusted-certificate-authorities-bundle-writer. Every service that runs the
+# backend, API gateway or update-sidecar image mounts it read-only where the
+# image's SSL_CERT_FILE and the other TLS variables point, and starts only after
+# the writer exited cleanly.
+x-trusted-certificate-authorities-bundle-mount: &trusted-certificate-authorities-bundle-mount trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
+
+x-outbound-proxy-environment: &outbound-proxy-environment
+  HTTPS_PROXY: &outbound-proxy-url ${HTTPS_PROXY:-}
+  https_proxy: *outbound-proxy-url
+  HTTP_PROXY: &outbound-plain-proxy-url ${HTTP_PROXY:-}
+  http_proxy: *outbound-plain-proxy-url
+  ALL_PROXY: &outbound-all-proxy-url ${ALL_PROXY:-}
+  all_proxy: *outbound-all-proxy-url
+  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,postgres,redis,object-storage,object-storage-init,garage,object-storage-copy,catalog-git,victoria-metrics,vmalert,vmalertmanager,directory-preparation,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,update-sidecar,container-admission-control,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge
+  no_proxy: *outbound-no-proxy
+
+services:
+  postgres:
+    logging: *logging
+    image: "postgres:17.11-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24"
+    # The image's own postgres user (alpine's uid 70), from the start: the
+    # image would start as root and drop to it.
+    user: "70:70"
+    environment:
+      POSTGRES_DB: onprem_ai
+      POSTGRES_USER: onprem_ai
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U onprem_ai -d onprem_ai"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: on-failure
+    stop_grace_period: 60s
+
+  redis:
+    logging: *logging
+    image: "redis:8.2-alpine@sha256:b51665e66f00759be7c3152ad5ac3c66fb2f619c13ef62dea7cc1f9914524635"
+    # The image's own redis user, from the start: the image would start as
+    # root and drop to it.
+    user: "999:1000"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: on-failure
+    stop_grace_period: 30s
+
+  # RustFS: S3-compatible object storage with conditional writes (If-Match,
+  # If-None-Match), which the catalog git server needs for its compare-and-swap.
+  # The access key pair is the store's own, from the secrets; nothing else
+  # configures it.
+  object-storage:
+    logging: *logging
+    image: "rustfs/rustfs:1.0.4@sha256:e287e99762a4a3e7b706526e01f2ff755f67db165e9be9f6b907adc6fb6d6ee1"
+    # The data directory is one the image does not have: mounted over the
+    # image's own /data (uid 10001's), an engine copies that directory's owner
+    # into an empty volume when the container starts, after
+    # directory-preparation gave the volume to uid 1000, and RustFS then cannot
+    # write it.
+    command: ["/var/lib/object-storage"]
+    # The image's own user is 10001; the data volume is uid 1000's, prepared by
+    # directory-preparation, and the secrets are uid 1000's, so it runs as 1000.
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/object_storage_access_key
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/object_storage_secret_key
+      RUSTFS_OBS_LOG_DIRECTORY: /tmp/rustfs-logs
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - object-storage-data:/var/lib/object-storage
+    depends_on:
+      directory-preparation:
+        condition: service_completed_successfully
+    restart: on-failure
+    stop_grace_period: 60s
+
+  # Object storage's one-shot setup: every bucket the control plane writes to,
+  # checked to be reachable with the key pair. Idempotent; a second start
+  # changes nothing. The store's own image runs it: it ships curl.
+  object-storage-init:
+    logging: *logging
+    image: "rustfs/rustfs:1.0.4@sha256:e287e99762a4a3e7b706526e01f2ff755f67db165e9be9f6b907adc6fb6d6ee1"
+    user: "1000:1000"
+    # Not read_only: compose writes the script (an inline config) into the
+    # container, which a read-only container refuses.
+    entrypoint: ["sh", "/usr/local/bin/initialize-object-storage.sh"]
+    environment:
+      OBJECT_STORAGE_ENDPOINT_URL: http://object-storage:9000
+      OBJECT_STORAGE_BUCKETS: onprem-ai-control-plane onprem-ai-catalog-git
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    configs:
+      - source: initialize-object-storage
+        target: /usr/local/bin/initialize-object-storage.sh
+    depends_on:
+      object-storage:
+        condition: service_healthy
+    restart: "no"
+
+  # Garage, the object storage of releases before RustFS, and the one-time
+  # service that copies its stored files into object-storage
+  # (control_plane.object_storage_copy). Both run at every start, however the
+  # release was started (the Updates page, onprem-ai-ctl update with an earlier
+  # release's program, an install, a restart), and the control plane's services
+  # start only after the copy ended well. The first start copies everything and
+  # records it in object-storage; later starts copy only what Garage changed
+  # since, which is nothing unless an update went back to the earlier release.
+  # Nothing is deleted from either store. On a machine installed with RustFS,
+  # Garage holds no key and the copy ends at once. Garage stays idle meanwhile
+  # (a few megabytes); the next major release removes both.
+  garage:
+    logging: *logging
+    image: "dxflrs/garage:v1.3.1@sha256:58e68794286868230708803e50495bfe7d1d1c7b696e0c2dee99b03c524fc960"
+    environment:
+      GARAGE_RPC_SECRET_FILE: /run/secrets/object_storage_rpc_secret
+    secrets:
+      - object_storage_rpc_secret
+    configs:
+      - source: garage
+        target: /etc/garage.toml
+    # The image is FROM scratch: no shell, so the exec form and the absolute path.
+    healthcheck:
+      test: ["CMD", "/garage", "-c", "/etc/garage.toml", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # The previous release ran it as uid 1000 on this volume.
+    user: "1000:1000"
+    volumes:
+      - garage-data:/var/lib/garage
+    depends_on:
+      directory-preparation:
+        condition: service_completed_successfully
+    restart: on-failure
+
+  object-storage-copy:
+    logging: *logging
+    image: *control-plane-image
+    user: "1000:1000"
+    command:
+      - python
+      - -m
+      - control_plane.object_storage_copy
+      - --source-endpoint-url
+      - http://garage:3900
+      - --source-region
+      - garage
+      - --source-bucket
+      - onprem-ai-error-reports
+      - --destination-endpoint-url
+      - http://object-storage:9000
+      - --destination-region
+      - us-east-1
+      - --destination-bucket
+      - onprem-ai-control-plane
+    environment:
+      OBJECT_STORAGE_ACCESS_KEY_FILE: /run/secrets/object_storage_access_key
+      OBJECT_STORAGE_SECRET_KEY_FILE: /run/secrets/object_storage_secret_key
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    volumes:
+      - *trusted-certificate-authorities-bundle-mount
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      garage:
+        condition: service_healthy
+      object-storage-init:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # The catalog git server (walgit, built from a pinned commit of its source;
+  # release/built-once-images.txt). Every catalog is a git repository here; its
+  # only durable state is its bucket in object-storage. No port is published:
+  # the control plane forwards git requests to it with its own token, after
+  # checking the person's control plane API key.
+  catalog-git:
+    logging: *logging
+    image: "@@IMAGE_CATALOG_GIT@@"
+    # The image's own user.
+    user: "1000:1000"
+    entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    configs:
+      - source: catalog-git
+        target: /etc/walgit/walgit.toml
+      - source: start-catalog-git
+        target: /usr/local/bin/start-catalog-git.sh
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - catalog-git-cache:/var/lib/walgit
+    depends_on:
+      object-storage-init:
+        condition: service_completed_successfully
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  victoria-metrics:
+    logging: *logging
+    image: "victoriametrics/victoria-metrics:v1.150.0@sha256:54467c7764a3e6579199af1914bb779f01ce32265cd552eb5ae0d4f8a2b80a97"
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=30d
+      - -promscrape.config=/etc/victoria-metrics/scrape.yaml
+    configs:
+      - source: victoria-metrics-scrape
+        target: /etc/victoria-metrics/scrape.yaml
+    # The image is the upstream's and names no user; the data volume is uid
+    # 1000's, prepared by directory-preparation.
+    user: "1000:1000"
+    volumes:
+      - victoria-metrics-data:/victoria-metrics-data
+    depends_on:
+      directory-preparation:
+        condition: service_completed_successfully
+    restart: on-failure
+    stop_grace_period: 60s
+
+  vmalert:
+    logging: *logging
+    image: "victoriametrics/vmalert:v1.150.0@sha256:c6e6c1ef6e43c09510dd0aff264bf0ea319c1bdfced1ccc79dad1545950a7989"
+    command:
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -notifier.url=http://vmalertmanager:9093
+      - -rule=/etc/vmalert/rules/*.yaml
+      - -evaluationInterval=30s
+      - -httpListenAddr=:8080
+    # Stateless; the image names no user.
+    user: "1000:1000"
+    configs:
+@@ALERT_RULE_MOUNTS@@
+    depends_on:
+      - victoria-metrics
+      - vmalertmanager
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # Alertmanager reads the configuration the control plane writes into the
+  # alertmanager-config volume (control_plane/alertmanager_delivery.py), and runs
+  # as the control plane's user so it can read that file (mode 0600). It starts
+  # after the backend, which writes the file before it reports healthy.
+  vmalertmanager:
+    logging: *logging
+    image: "prom/alertmanager:v0.34.2@sha256:39d8bb3966c694a124428a3a88fbcffd40bd069129ecd47c059f8a3f17c55f3b"
+    user: "1000:1000"
+    command:
+      - --config.file=/etc/alertmanager/generated/alertmanager.yaml
+      - --storage.path=/var/lib/alertmanager
+      - --web.listen-address=:9093
+    volumes:
+      - vmalertmanager-data:/var/lib/alertmanager
+      - alertmanager-config:/etc/alertmanager/generated:ro
+    depends_on:
+      directory-preparation:
+        condition: service_completed_successfully
+      backend:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # Once per start, before the services that use them: the directories the
+  # services running without root need, with their owner, mode and SELinux
+  # label (the list is in its image: deploy/directory-preparation.list). Root, no
+  # network, and only the capabilities to create directories and give them to
+  # another user; it never deletes, moves or follows a link, and a directory
+  # that is already right is left as it is. Every path it may change is under
+  # /prepared.
+  directory-preparation:
+    logging: *logging
+    image: "@@IMAGE_DIRECTORY_PREPARATION@@"
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    # label=disable: it creates folders in the data folder, which is not
+    # labelled for containers (and must not be relabelled whole: it holds the
+    # secrets), and it gives the folders it creates the label containers read.
+    # The same choice as container-admission-control's, for its socket.
+    security_opt: ["no-new-privileges:true", "label=disable"]
+    volumes:
+      - .:/prepared/data
+      # The machine's trusted-certificate-authorities folder (onprem-ai-ctl
+      # names it in config.generated.env and creates it, root's, 0755): it keeps the folder
+      # root's and 0755 and gives it the label containers read.
+      - ${TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY:-/etc/onprem-ai/trusted-certificate-authorities}:/prepared/trusted-certificate-authorities
+      - object-storage-data:/prepared/volumes/object-storage-data
+      - garage-data:/prepared/volumes/garage-data
+      - victoria-metrics-data:/prepared/volumes/victoria-metrics-data
+      - vmalertmanager-data:/prepared/volumes/vmalertmanager-data
+      - alertmanager-config:/prepared/volumes/alertmanager-config
+      - trusted-certificate-authorities-bundle:/prepared/volumes/trusted-certificate-authorities-bundle
+    restart: "no"
+
+  # Once per start, after directory-preparation: merges the image's system roots,
+  # the machine's own trust store (the operating system's bundle, with every
+  # certificate authority the machine's administrator added to it; its folder
+  # mounted read-only, named in config.generated.env by onprem-ai-ctl), and every usable
+  # certificate in the machine's trusted-certificate-authorities folder
+  # (/etc/onprem-ai/trusted-certificate-authorities, shared with an inference
+  # node on the machine) into ca-bundle.pem on the
+  # trusted-certificate-authorities-bundle volume, then writes ca-bundle.ready
+  # (control_plane/trusted_certificate_authorities_bundle.py). A file it cannot
+  # use is named in its log and skipped; it exits non-zero only when it cannot
+  # write the bundle, and then no service that reads the bundle starts. No
+  # network, no secret, no database.
+  trusted-certificate-authorities-bundle-writer:
+    logging: *logging
+    image: *control-plane-image
+    user: "1000:1000"
+    command: ["python", "-m", "control_plane.trusted_certificate_authorities_bundle"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # It keeps SELinux labelling: the machine's trust store is labelled
+    # cert_t by the operating system, which containers may read, so its folder
+    # is never relabelled.
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
+      MACHINE_TRUST_STORE_FILE: "${MACHINE_TRUST_STORE_FILE:-}"
+      MACHINE_TRUST_STORE_HOST_DIRECTORY: "${MACHINE_TRUST_STORE_DIRECTORY:-}"
+    volumes:
+      - ${TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY:-/etc/onprem-ai/trusted-certificate-authorities}:/var/lib/onprem-ai/trusted-certificate-authorities:ro
+      - ${MACHINE_TRUST_STORE_DIRECTORY:-./state/no-machine-trust-store}:/var/lib/onprem-ai/machine-trust-store:ro
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle
+    depends_on:
+      directory-preparation:
+        condition: service_completed_successfully
+    restart: "no"
+
+  # The database migrations, once, before any control-plane backend instance
+  # starts: the backend waits for this to exit cleanly. A failed migration stops
+  # the start with the reason in this container's log. It also makes the root
+  # certificate when none exists.
+  init:
+    logging: *logging
+    image: *control-plane-image
+    # The control plane's user, as the image's USER line says.
+    user: "1000:1000"
+    command: ["python", "-m", "control_plane.initialize"]
+    env_file: backend.generated.env
+    environment: *control-plane-environment
+    # api_gateway_database_password: the init step creates the API gateway's
+    # read-only database role with it and grants the role exactly what the
+    # gateway reads (control_plane/api_gateway_database_role.py).
+    secrets:
+      - api_gateway_database_password
+      - session_key
+      - config_encryption_key
+      - object_storage_access_key
+      - object_storage_secret_key
+    volumes:
+      - *trusted-certificate-authorities-bundle-mount
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    logging: *logging
+    image: *control-plane-image
+    # The control plane's user, as the image's USER line says.
+    user: "1000:1000"
+    env_file:
+      - backend.generated.env
+      - machine-identity.generated.env
+    environment:
+      <<:
+        - *control-plane-environment
+        - *outbound-proxy-environment
+      # This machine's addresses, as the machine-address-detector writes them
+      # (the Configuration page names the ones an uploaded certificate does not
+      # cover), and the installer's certificate files, read when an
+      # administrator chooses Installer files.
+      MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
+      PROVISIONED_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/provisioned-certificate
+      # The installed release's record, the exact release this control plane
+      # reports (control_plane/build_version.py).
+      INSTALLED_RELEASE_FILE: /var/lib/onprem-ai/installed-release/release.json
+      # The operator's own certificate authorities (mounted below), read for
+      # the Configuration page's Certificates card and its restart notice;
+      # outbound connections trust the shared bundle instead.
+      TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
+      # The API gateway's own key, by its digest (the installer writes both).
+      API_GATEWAY_CONTROL_PLANE_API_KEY_DIGEST_FILE: /run/secrets/api_gateway_control_plane_api_key_digest
+      ALERTMANAGER_CONFIG_DIRECTORY: /etc/alertmanager/generated
+    secrets:
+      - session_key
+      - config_encryption_key
+      - object_storage_access_key
+      - object_storage_secret_key
+      - oidc_client_secret
+      - control_plane_api_key_digest
+      - api_gateway_control_plane_api_key_digest
+    volumes:
+      - ./tls:/var/lib/onprem-ai/provisioned-certificate:ro
+      # The installed release's record alone, read-only: its own directory in
+      # the state directory (onprem-ai-ctl replaces the file by renaming a new
+      # one into place, which a bind of the file itself would not follow). The
+      # rest of state/ (the lock, update logs, the keeper's records) is not
+      # mounted into a service that answers the network.
+      - ./state/installed-release:/var/lib/onprem-ai/installed-release:ro
+      # The operator's own certificate authorities as the machine's folder
+      # holds them now, read-only, and the shared bundle every outbound
+      # connection trusts.
+      - ${TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY:-/etc/onprem-ai/trusted-certificate-authorities}:/var/lib/onprem-ai/trusted-certificate-authorities:ro
+      - *trusted-certificate-authorities-bundle-mount
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      # Where this machine's backend writes the alert notification configuration
+      # Alertmanager reads (control_plane/alertmanager_delivery.py).
+      - alertmanager-config:/etc/alertmanager/generated
+    depends_on:
+      # The volume it writes the Alertmanager configuration into, and the trusted
+      # certificate authorities folder, are prepared first.
+      directory-preparation:
+        condition: service_completed_successfully
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      object-storage-init:
+        condition: service_completed_successfully
+      object-storage-copy:
+        condition: service_completed_successfully
+      machine-address-detector:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8437/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Every port (HTTP 8437, and the plain gRPC listeners: the management
+    # stream, file transfer and leaving on 8451, joining on 8453) is reached
+    # through the edge proxy only.
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # Not backend.generated.env: it carries the database owner's credentials, and the
+  # gateway, which serves the internet-facing inference API, connects as its own
+  # read-only role instead. machine-identity.generated.env names the machine the gateway runs on,
+  # which identifies the gateway to inference nodes.
+  api-gateway:
+    logging: *logging
+    image: "@@IMAGE_API_GATEWAY@@"
+    # The image's USER line says the same.
+    user: "1000:1000"
+    env_file: machine-identity.generated.env
+    environment:
+      <<: *outbound-proxy-environment
+      API_GATEWAY_DATABASE_URL: postgresql://postgres:5432/onprem_ai
+      API_GATEWAY_DATABASE_PASSWORD_FILE: /run/secrets/api_gateway_database_password
+      REDIS_URL: redis://redis:6379/0
+      VICTORIA_METRICS_IMPORT_URL: http://victoria-metrics:8428/api/v1/import/prometheus
+      METRICS_PUSH_INTERVAL_SECONDS: "15"
+      ANTHROPIC_REQUEST_TRANSLATION: auto
+      API_GATEWAY_ALLOW_BROWSER_REQUESTS: "true"
+      FORWARDED_ALLOW_IPS: "*"
+      # Where the gateway hands its error reports, with its own key, which may only
+      # submit them. The gateway starts and serves whether or not the control plane
+      # answers; a report waits in memory and is retried.
+      API_GATEWAY_CONTROL_PLANE_URL: http://backend:8437
+      API_GATEWAY_CONTROL_PLANE_API_KEY_FILE: /run/secrets/api_gateway_outbound_control_plane_api_key
+    # In-flight requests finish for up to 600 seconds when the gateway stops
+    # (api_gateway/request_timing.py, SHUTDOWN_GRACE_SECONDS); Docker waits
+    # longer than that before it kills the process.
+    stop_grace_period: 610s
+    secrets:
+      - api_gateway_database_password
+      - api_gateway_outbound_control_plane_api_key
+    volumes:
+      # The shared trust bundle the gateway's outbound connections read.
+      - *trusted-certificate-authorities-bundle-mount
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8450/healthz', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # The gateway serves without the control plane: it never waits for the
+    # backend. It waits for the init step, because it signs in with the database
+    # role init creates and reads the columns init migrates and grants; started
+    # before init finished, its first database connection is refused and it
+    # exits. It needs Redis for its traffic window and the shared trust bundle.
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    # Both ports (HTTP 8450, and the inference API tunnel 8452 as plain gRPC)
+    # are reached through the edge proxy only.
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The control plane's own updates. The update-sidecar is the trigger the
+  # control plane calls; it holds no Docker socket and no secret (it mounts
+  # the install directory's state/ and the shared trust bundle only,
+  # read-only: it writes nothing). The container-admission-control is the one
+  # service holding the host's Docker socket, and it creates, starts and
+  # reads update-jobs only (planes/inference/container-admission-control/updatejob.go).
+  # The update-job it starts is not a compose service, so recreating this
+  # stack never stops an update in flight.
+  update-sidecar:
+    logging: *logging
+    image: "@@IMAGE_UPDATE_SIDECAR@@"
+    # nobody: it only reads (the state directory, the shared trust bundle).
+    # The image says the same.
+    user: "65534:65534"
+    environment:
+      <<: *outbound-proxy-environment
+      CONTROL_PLANE_STATE_DIRECTORY: /state
+      CONTAINER_ADMISSION_CONTROL_ADDRESS: container-admission-control:2375
+      DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+    volumes:
+      - ./state:/state:ro
+      # The shared trust bundle the release manifest's download reads (issue
+      # #350).
+      - *trusted-certificate-authorities-bundle-mount
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      container-admission-control:
+        condition: service_started
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  container-admission-control:
+    logging: *logging
+    image: "@@IMAGE_CONTAINER_ADMISSION_CONTROL@@"
+    # Root, deliberately: the container engine's socket is root's, and this is
+    # the one service that reaches it, for the update job only.
+    user: "0:0"
+    command:
+      - -policy
+      - control-plane
+      - -listen
+      - :2375
+      - -install-directory
+      - ${CONTROL_PLANE_INSTALL_DIRECTORY:-/opt/onprem-ai/control-plane}
+      - -data-directory
+      - ${CONTROL_PLANE_DATA_DIRECTORY:?the data folder of the control plane is not set, install or update it with onprem-ai-ctl}
+      - -update-job-repository
+      - "@@UPDATE_JOB_REPOSITORY@@"
+      - -distribution-base-url
+      - ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+      - -update-job-extra-hosts
+      - ${UPDATE_JOB_EXTRA_HOSTS:-}
+      # The container engine's socket on the host, which the update job is
+      # given at the same path inside its container: Docker's, or Podman's
+      # Docker-compatible one (onprem-ai-ctl writes CONTAINER_ENGINE_SOCKET).
+      - -docker-socket-host-path
+      - ${CONTAINER_ENGINE_SOCKET:-/var/run/docker.sock}
+    # This service connects nowhere itself; it holds the forward proxy only
+    # to hand it on. The update job is no compose service: its container is
+    # the description the admission control writes (updatejob.go), so it
+    # reads the proxy from the two variables this service passes it (issue
+    # #348). NO_PROXY keeps the loopback and every service of this compose
+    # file out of the proxy, as everywhere; the job drives the stack on this
+    # machine. Two spellings, not four: the job's program is Go, which reads
+    # HTTPS_PROXY and NO_PROXY and needs no other case.
+    environment:
+      HTTPS_PROXY: *outbound-proxy-url
+      NO_PROXY: *outbound-no-proxy
+    volumes:
+      - ${CONTAINER_ENGINE_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    # The engine's socket on an SELinux machine carries a label a container may
+    # not use (Podman's is var_run_t): without label=disable every update fails
+    # with "permission denied". This is the one service that holds the socket,
+    # behind its allowlist; on a machine without SELinux it changes nothing.
+    security_opt: ["label=disable"]
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The machine address detector (planes/control/ctl/cmd/machine-address-detector):
+  # it detects this machine's LAN address and all its addresses at start and
+  # every 30 seconds, and writes them to the machine-addresses volume when they
+  # change. Host networking, because a container on a bridge network sees only
+  # its own interfaces, never the machine's. Hardened for that: not root, no
+  # capabilities, no new privileges, a read-only root file system, no port and
+  # no secret. It listens on nothing and sends nothing (the default route's
+  # source address comes from a UDP connect, which sends no packet). The render
+  # gate refuses this service without these settings.
+  machine-address-detector:
+    logging: *logging
+    image: "@@IMAGE_MACHINE_ADDRESS_DETECTOR@@"
+    network_mode: host
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses
+    healthcheck:
+      test: ["CMD", "/machine-address-detector", "-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The edge proxy's certificate writer: issues the edge's server certificates
+  # from the control plane's root for this machine's addresses (the
+  # machine-address-detector's file, followed when it changes), renews them, and
+  # writes them with the trust bundle and the serials of revoked inference node
+  # certificates into edge-certificates, a volume only it and the edge mount
+  # (control_plane/edge_certificate_writer.py). It reads the edge's keys, stored
+  # encrypted, so it holds the configuration encryption key. Healthy once the
+  # first set is written; the edge starts after that. The installer's
+  # certificate files (<install directory>/tls/, written from the settings
+  # TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE) are mounted read-only as
+  # a directory, so a renewal tool that renames a new file into place is seen;
+  # the writer imports them when they change.
+  edge-certificate-writer:
+    logging: *logging
+    image: *control-plane-image
+    # The control plane's user, as the image's USER line says.
+    user: "1000:1000"
+    command: ["python", "-m", "control_plane.edge_certificate_writer"]
+    env_file:
+      - backend.generated.env
+      - machine-identity.generated.env
+    environment:
+      CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+      EDGE_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/edge-certificates
+      MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
+      PROVISIONED_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/provisioned-certificate
+    secrets:
+      - config_encryption_key
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates
+      - ./tls:/var/lib/onprem-ai/provisioned-certificate:ro
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      - *trusted-certificate-authorities-bundle-mount
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/lib/onprem-ai/edge-certificates/certificates.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      machine-address-detector:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The inference node transport endpoint
+  # (planes/control/inference-node-transport-endpoint): the edge proxy passes
+  # every inference node connection's WebSocket upgrade here, and it ends the
+  # inner TLS with the node's certificate and forwards each call to the
+  # backend, the API gateway or VictoriaMetrics' write path. On a node's
+  # inference API tunnel it carries the API gateway's requests to the node
+  # (its port 8461, the compose network only). It reads its own
+  # certificate, the trust bundle and the revoked serials from the certificate
+  # writer's volume, as the edge does. Publishes no port.
+  inference-node-transport-endpoint:
+    logging: *logging
+    image: "@@IMAGE_INFERENCE_NODE_TRANSPORT_ENDPOINT@@"
+    # The image's USER line says the same.
+    user: "1000:1000"
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The one entry point (planes/control/frontend/edge/nginx.conf): the inference
+  # port (the inference API, and inference nodes' connections, routed by path
+  # after TLS) and the control plane port (the UI, the control plane's API,
+  # MCP and Socket.IO). It reloads itself when the certificate writer delivers
+  # new certificates.
+  edge:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    # Not root: uid 1000, the certificate writer's, because it writes the keys
+    # nginx reads with mode 0600. Binding 443 and 3443 needs no capability: the
+    # edge's own network namespace lets every user bind every port, which
+    # reaches nothing outside this container.
+    user: "1000:1000"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      # The shared router's addresses, per port (see the top of this file);
+      # empty by default.
+      TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}
+      TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      # Sends the PROXY protocol header itself when the control plane port
+      # requires one.
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${INFERENCE_PORT:-443}:443"
+      - "${CONTROL_PLANE_PORT:-3443}:3443"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      api-gateway:
+        condition: service_healthy
+      inference-node-transport-endpoint:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+volumes:
+  postgres-data:
+  object-storage-data:
+  # walgit's cache: repositories it materialized from its bucket. Disposable.
+  catalog-git-cache:
+  # The previous release's Garage data: read by the object-storage-copy step
+  # only, and never deleted by an update.
+  garage-data:
+  victoria-metrics-data:
+  vmalertmanager-data:
+  alertmanager-config:
+  edge-certificates:
+  machine-addresses:
+  # The shared trust bundle: the image's public roots plus the operator's own
+  # certificate authorities, never the operator's alone. Disposable: the writer
+  # rebuilds it from the machine's trusted-certificate-authorities folder at
+  # every start, so nothing in this volume needs a backup. The update job, which no
+  # compose service creates, mounts it by its full name,
+  # onprem-ai-control-plane_trusted-certificate-authorities-bundle.
+  trusted-certificate-authorities-bundle:
+
+secrets:
+  postgres_password:
+    file: secrets/postgres_password
+  api_gateway_database_password:
+    file: secrets/api_gateway_database_password
+  session_key:
+    file: secrets/session_key
+  config_encryption_key:
+    file: secrets/config_encryption_key
+  object_storage_access_key:
+    file: secrets/object_storage_access_key
+  object_storage_secret_key:
+    file: secrets/object_storage_secret_key
+  # The previous release's Garage node secret; garage needs it to start for the
+  # object-storage-copy step.
+  object_storage_rpc_secret:
+    file: secrets/object_storage_rpc_secret
+  # Empty unless the deployment manages single sign-on (the config file names it in
+  # OIDC_CLIENT_SECRET_FILE); declared here so no machine needs an override file
+  # to mount it.
+  oidc_client_secret:
+    file: secrets/oidc_client_secret
+  # Empty unless the deployment provides a control plane API key (the config file
+  # names it in PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE); declared here for
+  # the same reason.
+  control_plane_api_key_digest:
+    file: secrets/control_plane_api_key_digest
+  # The API gateway's own control plane API key (the gateway's copy), and its digest
+  # (the control plane's copy); the installer writes both together.
+  api_gateway_outbound_control_plane_api_key:
+    file: secrets/api_gateway_outbound_control_plane_api_key
+  api_gateway_control_plane_api_key_digest:
+    file: secrets/api_gateway_control_plane_api_key_digest
+
+# The configuration files the state components read, inlined from the
+# repository at render time (the files are the source of truth; this file
+# carries their bytes so a release is one document).
+configs:
+@@CONFIGS@@

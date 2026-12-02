@@ -1,0 +1,449 @@
+{
+  "gpu-verification": {
+    "AttachStderr": true,
+    "AttachStdout": true,
+    "Cmd": [
+      "sh",
+      "-c",
+      "for path in /dev/nvidia*; do [ -e \"$path\" ] \u0026\u0026 echo \"$path\"; done"
+    ],
+    "HostConfig": {
+      "DeviceRequests": [
+        {
+          "Capabilities": [
+            [
+              "gpu"
+            ]
+          ],
+          "DeviceIDs": [
+            "GPU-1"
+          ],
+          "Driver": "nvidia"
+        }
+      ],
+      "Runtime": "nvidia"
+    },
+    "Image": "registry.example.com/cuda@sha256:abc",
+    "Labels": {
+      "ai.onprem.inference-node-id": "node-1"
+    }
+  },
+  "network": {
+    "Driver": "bridge",
+    "Labels": {
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "svc-1",
+      "ai.onprem.inference-service-replica-id": "replica-1"
+    },
+    "Name": "onprem-ai-replica-replica-1"
+  },
+  "replica-amd": {
+    "Cmd": [
+      "vllm",
+      "serve"
+    ],
+    "Env": [
+      "A=1",
+      "B=2"
+    ],
+    "ExposedPorts": {
+      "8080/tcp": {},
+      "9090/udp": {}
+    },
+    "HostConfig": {
+      "CpuShares": 1000,
+      "Devices": [
+        {
+          "CgroupPermissions": "rwm",
+          "PathInContainer": "/dev/kfd",
+          "PathOnHost": "/dev/kfd"
+        },
+        {
+          "CgroupPermissions": "rwm",
+          "PathInContainer": "/dev/dri",
+          "PathOnHost": "/dev/dri"
+        }
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Memory": 17179869184,
+      "MemoryReservation": 1073741824,
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/model-a",
+          "Target": "/models/model-a",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/sha256-0000/container-files",
+          "Target": "/opt/profile-files",
+          "Type": "bind"
+        }
+      ],
+      "NanoCpus": 4000000000,
+      "NetworkMode": "onprem-ai-replica-replica-1",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ],
+        "9090/udp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "ShmSize": 17179869184
+    },
+    "Image": "registry.example.com/img@sha256:abc",
+    "Labels": {
+      "ai.onprem.container-name": "engine",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "svc-1",
+      "ai.onprem.inference-service-replica-id": "replica-1",
+      "ai.onprem.spec-fingerprint": "fp-abc"
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-1": {
+          "Aliases": [
+            "engine"
+          ]
+        }
+      }
+    }
+  },
+  "replica-every-field": {
+    "Cmd": [
+      "python3 -m vllm.entrypoints.openai.api_server --model /models/model-a"
+    ],
+    "Entrypoint": [
+      "bash",
+      "-c"
+    ],
+    "Env": [
+      "A=1",
+      "B=2"
+    ],
+    "ExposedPorts": {
+      "8080/tcp": {},
+      "9090/udp": {}
+    },
+    "HostConfig": {
+      "CpuShares": 1000,
+      "DeviceRequests": [
+        {
+          "Capabilities": [
+            [
+              "gpu"
+            ]
+          ],
+          "DeviceIDs": [
+            "GPU-1"
+          ],
+          "Driver": "nvidia"
+        }
+      ],
+      "GroupAdd": [
+        "989"
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "k8s-file"
+      },
+      "Memory": 17179869184,
+      "MemoryReservation": 1073741824,
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/model-a",
+          "Target": "/models/model-a",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/sha256-0000/container-files",
+          "Target": "/opt/profile-files",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/.env-files/replica-a/hf-token.txt",
+          "Target": "/run/secrets/hf-token.txt",
+          "Type": "bind"
+        }
+      ],
+      "NanoCpus": 4000000000,
+      "NetworkMode": "onprem-ai-replica-replica-1",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ],
+        "9090/udp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "Runtime": "nvidia",
+      "ShmSize": 34359738368
+    },
+    "Image": "registry.example.com/img@sha256:abc",
+    "Labels": {
+      "ai.onprem.container-name": "engine",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "svc-1",
+      "ai.onprem.inference-service-replica-id": "replica-1",
+      "ai.onprem.spec-fingerprint": "fp-abc"
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-1": {
+          "Aliases": [
+            "engine"
+          ]
+        }
+      }
+    }
+  },
+  "replica-job": {
+    "Cmd": [
+      "run"
+    ],
+    "Env": [
+      "WORKLOAD=coding-greedy/1.0.0"
+    ],
+    "HostConfig": {
+      "GroupAdd": [
+        "989"
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/onprem-ai--coding-prompts--v1",
+          "Target": "/benchmark-files",
+          "Type": "bind"
+        }
+      ],
+      "NetworkMode": "onprem-ai-replica-replica-a",
+      "RestartPolicy": {
+        "Name": "no"
+      }
+    },
+    "Image": "registry.example.com/load-generator@sha256:abc",
+    "Labels": {
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-replica-job-id": "job-a"
+    }
+  },
+  "replica-nvidia-cdi": {
+    "Cmd": [
+      "vllm",
+      "serve"
+    ],
+    "Env": [
+      "A=1",
+      "B=2"
+    ],
+    "ExposedPorts": {
+      "8080/tcp": {},
+      "9090/udp": {}
+    },
+    "HostConfig": {
+      "CpuShares": 1000,
+      "DeviceRequests": [
+        {
+          "DeviceIDs": [
+            "nvidia.com/gpu=GPU-1"
+          ],
+          "Driver": "cdi"
+        }
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Memory": 17179869184,
+      "MemoryReservation": 1073741824,
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/model-a",
+          "Target": "/models/model-a",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/sha256-0000/container-files",
+          "Target": "/opt/profile-files",
+          "Type": "bind"
+        }
+      ],
+      "NanoCpus": 4000000000,
+      "NetworkMode": "onprem-ai-replica-replica-1",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ],
+        "9090/udp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "ShmSize": 17179869184
+    },
+    "Image": "registry.example.com/img@sha256:abc",
+    "Labels": {
+      "ai.onprem.container-name": "engine",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "svc-1",
+      "ai.onprem.inference-service-replica-id": "replica-1",
+      "ai.onprem.spec-fingerprint": "fp-abc"
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-1": {
+          "Aliases": [
+            "engine"
+          ]
+        }
+      }
+    }
+  },
+  "replica-nvidia-runtime": {
+    "Cmd": [
+      "vllm",
+      "serve"
+    ],
+    "Env": [
+      "A=1",
+      "B=2"
+    ],
+    "ExposedPorts": {
+      "8080/tcp": {},
+      "9090/udp": {}
+    },
+    "HostConfig": {
+      "CpuShares": 1000,
+      "DeviceRequests": [
+        {
+          "Capabilities": [
+            [
+              "gpu"
+            ]
+          ],
+          "DeviceIDs": [
+            "GPU-1"
+          ],
+          "Driver": "nvidia"
+        }
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Memory": 17179869184,
+      "MemoryReservation": 1073741824,
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/model-a",
+          "Target": "/models/model-a",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/sha256-0000/container-files",
+          "Target": "/opt/profile-files",
+          "Type": "bind"
+        }
+      ],
+      "NanoCpus": 4000000000,
+      "NetworkMode": "onprem-ai-replica-replica-1",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ],
+        "9090/udp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "Runtime": "nvidia",
+      "ShmSize": 17179869184
+    },
+    "Image": "registry.example.com/img@sha256:abc",
+    "Labels": {
+      "ai.onprem.container-name": "engine",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "svc-1",
+      "ai.onprem.inference-service-replica-id": "replica-1",
+      "ai.onprem.spec-fingerprint": "fp-abc"
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-1": {
+          "Aliases": [
+            "engine"
+          ]
+        }
+      }
+    }
+  }
+}

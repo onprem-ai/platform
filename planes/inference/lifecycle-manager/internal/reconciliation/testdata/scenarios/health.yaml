@@ -1,0 +1,453 @@
+plans:
+  checked-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  engine-with-sidecar:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+          x-ai-deploy:
+            liveness:
+              service: helper
+              httpGet:
+                path: /health
+                port: 8090
+        helper:
+          image: "registry.example/helper:v1@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          expose: ["8090"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8090/health"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/helper:v1
+        digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: a-checked-container-is-ready-once-its-probe-passes
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RUNNING, health: HEALTHY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: probe-failures-inside-the-start-period-do-not-fail-the-replica
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: MODEL_LOADING
+              message_contains: ["Waiting for health checks", "engine: GET /health failed: connection refused"]
+      - advance: 600
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_LOADING}
+      - set_probe: {replica: r1, container: engine, healthy: true, detail: "GET /health returned HTTP 200"}
+      - advance: 10
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          error_reports:
+            r1: []
+
+  - name: a-probe-still-failing-after-the-start-period-fails-the-replica
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 503"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - advance: 960
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-health-check-timeout
+                retryable: true
+                message_contains: ["failed its health check 3 times in a row", "HTTP 503"]
+                context: {container_name: engine}
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-health-check-timeout
+          error_reports:
+            r1: [inference-service-replica-health-check-timeout]
+          store:
+            r1: {phase: FAILED, network: true}
+
+  - name: a-ready-replica-that-fails-three-observed-checks-is-demoted
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RUNNING, health: UNHEALTHY}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["has now failed 3 checks in a row", "HTTP 500"]
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-health-check-timeout
+                context: {container_name: engine}
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-health-check-timeout
+          error_reports:
+            r1: [inference-service-replica-health-check-timeout]
+
+  - name: one-recovered-check-resets-the-ready-failure-count
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - set_probe: {replica: r1, container: engine, healthy: true, detail: "GET /health returned HTTP 200"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          error_reports:
+            r1: []
+
+  - name: a-ready-container-that-exits-demotes-the-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 137}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["exited with exit code 137"]
+              containers:
+                - {name: engine, state: EXITED, health: HEALTHY}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-container-exited
+                retryable: true
+                context: {container_name: engine}
+                report: true
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-container-exited}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-container-exited
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+
+  - name: a-demotion-is-recorded-once-however-often-it-is-observed
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: DEAD, exit_code: 1}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-container-exited
+
+  - name: a-restarting-ready-container-reports-unhealthy-with-its-restart-count
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: RESTARTING, exit_code: 2, restart_count: 4}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RESTARTING, health: UNHEALTHY}
+      - set_container: {replica: r1, container: engine, state: RUNNING}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RUNNING, health: HEALTHY}
+      - expect:
+          error_reports:
+            r1: []
+
+  - name: a-failed-replica-is-retried-by-a-newer-revision-only
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          revision: 2
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-container-exited
+              - FAILED->PENDING
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-sidecar-and-its-engine-both-become-ready
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: engine-with-sidecar}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RUNNING, health: HEALTHY}
+                - {name: helper, state: RUNNING, health: HEALTHY}
+              ports:
+                - {container: engine, container_port: 8080, exposure: GATEWAY, protocol: TCP}
+                - {container: helper, container_port: 8090, exposure: NONE, protocol: TCP}
+      - expect:
+          store:
+            r1: {phase: READY, containers: [engine, helper]}
+
+  - name: a-sustained-liveness-coupling-failure-demotes-the-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: engine-with-sidecar}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - set_probe: {replica: r1, container: helper, healthy: false, detail: "GET /health returned HTTP 502"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["liveness coupling to container \"helper\"", "failed 3 times in a row"]
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-liveness-coupling-failed
+                context: {container_name: engine, target_container: helper}
+                report: true
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-liveness-coupling-failed]
+
+  # -------------------------------------------------------------------------
+  # A probe held mid-inspect (the inspect hold) while what it reads changes
+  # underneath, and two observations overlapping.
+
+  - name: a-probe-held-mid-inspect-applies-the-state-at-its-release
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - hold: {operation: inspect, replica: r1}
+      # The observation starts and its probe of r1 is caught mid-inspect; the
+      # container exits underneath while the probe is in flight.
+      - start_observe: held-probe
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - release: {operation: inspect, replica: r1}
+      - await_observe:
+          name: held-probe
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["exited with exit code 1"]
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-container-exited
+          container_runtime_calls:
+            r1: [start]
+          store:
+            r1: {phase: FAILED}
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+
+  - name: an-observation-overlapping-a-demotion-in-flight-neither-requeues-nor-recounts-it
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      # The third failing observation decides the demotion and its FAILED
+      # record is caught mid-write; the observation overlapping that record
+      # neither re-derives the demotion nor recounts the failure.
+      - hold: {operation: update_phase, replica: r1}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["has now failed 3 checks in a row", "HTTP 500"]
+      - start_observe: overlapping
+      - await_observe:
+          name: overlapping
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-health-check-timeout
+                context: {container_name: engine}
+                report: true
+      - release: {operation: update_phase, replica: r1}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-health-check-timeout
+          store:
+            r1: {phase: FAILED}
+          error_reports:
+            r1: [inference-service-replica-health-check-timeout]

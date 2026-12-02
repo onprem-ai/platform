@@ -1,0 +1,138 @@
+[project]
+name = "onprem-ai-control-plane"
+version = "5.10.1"
+description = "onprem.ai control-plane backend"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "aiobotocore>=3.9,<4",
+    "alembic>=1.14,<2",
+    "asyncpg>=0.30,<1",
+    "fastapi>=0.115,<1",
+    "grpcio>=1.76,<2",
+    "httpx>=0.27,<1",
+    "itsdangerous>=2.2,<3",
+    "pwdlib[argon2]>=0.3,<1",
+    "protobuf>=6.31,<8",
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+    "python-multipart>=0.0.20,<1",
+    "python-socketio>=5.11,<6",
+    "pyyaml>=6,<7",
+    "redis>=6.4,<7",
+    "sqlalchemy[asyncio]>=2.0,<3",
+    "uvicorn[standard]>=0.34,<1",
+    "cryptography>=50,<51",
+    "uuid6>=2025.0.1,<2026",
+    "mcp>=2.2,<3",
+    "jsonschema>=4.26,<5",
+    "rfc3986-validator>=0.1.1,<0.2",
+    "authlib>=1.9.1,<2",
+    "joserfc>=1.7.5,<2",
+    # Authlib's HTTP client, used directly by the single sign-on flow for its
+    # transport and errors; already locked through mcp.
+    "httpx2>=2.13,<3",
+    "grpcio-status==1.83.1",
+    # The DevOps agent's tool-calling loop (control_plane/devops_agent): LangGraph runs
+    # the ReAct loop, langchain-openai speaks the API gateway's OpenAI-compatible API.
+    "langgraph>=1.2.17,<1.2.18",
+    "langchain-openai>=1.7.2,<1.7.3",
+    # The model errors the DevOps agent tells apart (openai.APIStatusError, ...);
+    # langchain-openai's own client.
+    "openai>=3.39.0,<3.40",
+    # The pattern of logs/read (control_plane/logs.py): a regular expression with a time
+    # limit, so a pattern that backtracks without end is refused instead of holding the
+    # event loop's worker. Already locked through tiktoken.
+    "regex>=2026.9.29,<2027",
+    # The ssl-module backstop of issue #350, injected at the very start of
+    # control_plane/__init__.py: libraries that build their own SSL context (requests,
+    # urllib3, aiohttp, botocore, authlib, openai) ignore SSL_CERT_FILE, so every
+    # ssl.SSLContext this process makes must verify against OpenSSL's default paths.
+    # Already locked through httpx2.
+    "truststore>=0.10.4,<0.11",
+    # The optional `jmespath` argument of MCP read operations (issue #455,
+    # control_plane/jmespath_selection.py): the JMESPath reference implementation,
+    # pure Python. Already locked through botocore.
+    "jmespath>=1.1,<2",
+]
+
+[dependency-groups]
+dev = [
+    "aiosqlite>=0.20,<1",
+    "grpcio-tools>=1.76,<2",
+    "httpx>=0.27,<1",
+    "pip-audit>=2.10.1,<3",
+    "pyright>=1.1.414",
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "pytest-cov>=6,<8",
+    "ruff>=0.9,<1",
+]
+
+# The 7-day supply-chain rule (SECURITY.md, supply-chain policy): these
+# pip-audit transitive dependencies release faster than the window, so the
+# resolution is held to the newest version past it (filelock 4.2.4,
+# platformdirs 4.11.12). Raise each bound deliberately, in its own update,
+# once the excluded release is 7 days old.
+[tool.uv]
+constraint-dependencies = ["filelock<4.2.5", "platformdirs<4.11.13"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["control_plane", "onprem_ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/control_plane"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+# Deploy profile test fixtures carry the profiles' own container scripts.
+extend-exclude = ["tests/fixtures"]
+
+[tool.ruff.lint]
+extend-select = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"dataclasses" = { msg = "Use a strict Pydantic BaseModel for structured application data." }
+# Issue #350: one module builds every outbound HTTP client of the control
+# plane, control_plane/outbound_http.py, so every client trusts the same
+# certificate authorities (the system store plus trusted-certificate-authorities/)
+# and follows the same proxy rule. A client built any other way trusts a
+# different set of authorities than the rest of the control plane.
+"httpx.AsyncClient" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
+"httpx.Client" = { msg = "Build it with control_plane.outbound_http: external_http_client() for a destination outside the machine, internal_service_http_client() for one of the control plane's own services. Issue #350." }
+"ssl.create_default_context" = { msg = "Take the context from control_plane.outbound_http (external_http_client() loads it) or control_plane.trusted_certificate_authorities.ssl_context(), so the operator's trusted-certificate-authorities/ folder is trusted too. Issue #350." }
+"urllib.request.urlopen" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
+"requests" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
+"aiohttp" = { msg = "Build the client with control_plane.outbound_http: external_http_client() or internal_service_http_client(). Issue #350." }
+
+# Where a banned API above is legitimate (issue #350). An entry lifts TID251
+# for the whole file, so it also lifts the dataclasses ban in it; the two
+# control_plane files below construct the client or the context themselves and
+# use no dataclasses, so the dataclasses ban loses nothing it covered, and the
+# tests build their clients against in-process transports. Every file not
+# listed keeps both bans: a file that only annotates a client imports the
+# AsyncHttpClient type alias from control_plane/outbound_http.py, and the one
+# client built outside the builders (control_plane/mcp_endpoint.py, in process
+# through httpx.ASGITransport) carries an inline noqa with its reason.
+[tool.ruff.lint.per-file-ignores]
+# The one module that builds the control plane's outbound HTTP clients. It
+# uses no dataclasses.
+"control_plane/outbound_http.py" = ["TID251"]
+# ssl_context() starts from ssl.create_default_context() and adds every
+# certificate authority in trusted-certificate-authorities/ to it. It uses no
+# dataclasses.
+"control_plane/trusted_certificate_authorities.py" = ["TID251"]
+# Tests drive the control plane and its fakes through in-process transports
+# (httpx.ASGITransport, httpx.MockTransport), never a real connection.
+"tests/**" = ["TID251"]
+
+[tool.pyright]
+include = ["control_plane", "tests"]
+exclude = ["**/*_pb2.py", "**/*_pb2_grpc.py", "onprem_ai", "tests/fixtures"]
+typeCheckingMode = "standard"

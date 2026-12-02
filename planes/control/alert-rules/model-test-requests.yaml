@@ -1,0 +1,77 @@
+# Model outage alerting over the control plane's own test request series.
+#
+# The smoke test (control_plane/smoke_tests.py) sends one real test request
+# through the API gateway for every deployed model, once per minute, and
+# writes one onprem_ai_control_plane_smoke_test_ok sample per check, labelled
+# (inference_service_id, routing_model_id, request_target) and, on a failed
+# check, reason. A passing check has no reason label, so one service's
+# passes and failures land in different series: the pass share is summed
+# across them per service (passes over checks), never a per-series share.
+# This rule aggregates by routing model id: a model is failing when its
+# worst serving service fails too much over 5 minutes.
+#
+# Deploying services, and services stopped by their inference node's
+# maintenance, are left out: a service with no replica ready (its weights
+# download, its engine starts, or its node is in maintenance) gets no test
+# request, and the smoke test writes its sample with reason="deploying" or
+# reason="maintenance" instead. Those samples are no failure, so the rule
+# reads only the checks that were sent. A model that does not answer after
+# its node's maintenance ended is sent checks and fires as usual.
+# A deploy that downloads for hours stays quiet for as long as it
+# downloads; a replica that became ready and does not answer is sent checks
+# and fires as usual.
+#
+# Clients answered: a model whose clients got 2xx answers in the same 5
+# minutes serves, whatever its test requests say. Under load the test request
+# can be turned away or time out while clients are served; that is
+# saturation, which the APIs page and the Status page show as such, not an
+# outage. The smoke test's own key (service-smoke-test) is left out, so the
+# test request never vouches for itself.
+#
+# Operator-action suppression: a restart or undeploy makes test requests
+# fail on purpose for minutes (the engine stops and starts again, or the
+# model goes away). The backend writes one onprem_ai_control_plane_operator_action
+# sample per action, and the expression excludes a model with a restart or
+# undeploy in the last 15 minutes, so a planned action never pages as an
+# outage. After the lookback the alert fires normally, even if the model
+# still fails -- suppression delays, it never hides.
+#
+# keep_firing_for: 15m debounces restart-loop flapping into one continuous
+# outage instead of dozens of start/end pairs.
+groups:
+  - name: model-test-requests
+    rules:
+      - alert: ModelTestRequestsFailing
+        expr: >-
+          min by (routing_model_id) (
+            sum by (routing_model_id, inference_service_id) (
+              sum_over_time(onprem_ai_control_plane_smoke_test_ok{reason!~"deploying|maintenance"}[5m])
+            )
+            /
+            sum by (routing_model_id, inference_service_id) (
+              count_over_time(onprem_ai_control_plane_smoke_test_ok{reason!~"deploying|maintenance"}[5m])
+            )
+          ) < 0.7
+          unless on (routing_model_id)
+          present_over_time(onprem_ai_control_plane_operator_action{action=~"restart|undeploy"}[15m])
+          unless on (routing_model_id)
+          sum by (routing_model_id) (
+            increase(onprem_ai_api_gateway_requests_total{status_class="2xx",api_gateway_key_name!="service-smoke-test"}[5m])
+          ) > 0
+        for: 1m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Test requests to model {{ $labels.routing_model_id }} are failing"
+          description: >-
+            Less than 70% of the test requests to model
+            {{ $labels.routing_model_id }} succeeded over 5 minutes. The
+            test request travels the full chain: control plane, API gateway,
+            inference node, engine. A pass means the whole chain serves, so
+            this failure is somewhere on that chain. The model's page and
+            the status page show the complete failure reason of the last
+            checks. A model that is still deploying gets no test request and
+            does not fire this alert; neither does a model whose clients got
+            answers in the same 5 minutes (it is busy, not down); a restart or
+            undeploy suppresses it for 15 minutes.

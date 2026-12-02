@@ -1,0 +1,32 @@
+# The metric store's self-scrape: the control plane's own services into the
+# store, so the alerting rules (alert-rules/alerting.yaml) can watch the
+# pipeline that carries every other alert. VictoriaMetrics' single binary
+# scrapes Prometheus endpoints natively; no separate collector is needed.
+#
+# Targets, each 30 seconds, with an instance label that names the service:
+# - this store itself (ingestion rejections, the silent-drop signal);
+# - vmalert (evaluation errors, notifier and ALERTS-series write failures);
+# - Alertmanager (its own health and queue state).
+global:
+  scrape_interval: 30s
+
+scrape_configs:
+  - job_name: onprem_ai_control_plane_self
+    static_configs:
+      - targets:
+          - victoria-metrics:8428
+        labels:
+          service: victoria-metrics
+      - targets:
+          - vmalert:8080
+        labels:
+          service: vmalert
+      - targets:
+          - vmalertmanager:9093
+        labels:
+          service: vmalertmanager
+    # The instance label (host:port) says little to an operator; the service
+    # label added above is what the rules and dashboards group by.
+    metric_relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance

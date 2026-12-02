@@ -1,0 +1,2666 @@
+# The engine scenarios: a replica running as an engine host process, the
+# direct-process execution path, in the same boundary terms as the container
+# scenarios (their format is this directory's README). The sections follow
+# the scenario families: what each family decides for the engine path is
+# decided here.
+#
+# The fake engine's facts, deterministic so every row and call record can be
+# asserted exactly: the Nth process a scenario's engine runtime mints
+# (a launch, or the stranger a reused pid lands on) carries pid 6000000+N
+# and start ticks 100*N; the first engine's assigned port is 19317 (one
+# above the diagnostics port, the floor the node allocates from); the stop
+# grace the reconciler hands its stops is 10s.
+
+scenarios:
+  # -------------------------------------------------------------------------
+  # The dependencies family: which engines the node answers for. A
+  # container-path engine is refused as a direct-process engine with the
+  # reason it belongs in a model container.
+
+  - name: a-container-path-engine-is-refused-as-a-direct-process-engine
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_VLLM, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-engine-not-supported}
+      - expect:
+          engine_calls:
+            r1: []
+          store:
+            r1: null
+
+  # -------------------------------------------------------------------------
+  # The lifecycle family: the launch to READY, and the removal whose stop
+  # crosses the grace. The engine path never enters IMAGE_PULLING (a process
+  # workload has no images) and never reaches MODEL_STARTING (no log-phase
+  # markers), so the phases run PENDING -> DEPENDENCIES_LOADING ->
+  # CONTAINER_STARTING -> MODEL_LOADING -> READY.
+
+  - name: an-engine-replica-launches-to-ready-through-its-health-check
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              engine: INFERENCE_ENGINE_LLAMA_SERVER
+              weights: [onprem-ai/model-a]
+              args: ["--ctx-size", "4096"]
+              health_check: {path: /health, port: 8080}
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              progress: 0
+              message: ""
+              containers: []
+              ports:
+                - {container: "", container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a args=--ctx-size 4096"]
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+
+  - name: an-engine-that-ignores-the-graceful-stop-is-stopped-after-the-grace
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - set_engine: {replica: r1, state: RUNNING, ignores_graceful_stop: true}
+      - apply:
+          revision: 2
+          replicas: []
+      # The removal's stop is in flight, waiting out its grace: the call
+      # record already carries the grace the reconciler handed it, and the
+      # row still stands.
+      - expect:
+          engine_calls:
+            r1:
+              - "launch port=19317 model=/model-weights/onprem-ai/model-a"
+              - "stop grace=10"
+          store:
+            r1: {phase: STOPPING, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+      # The grace passes and the forced stop ends the engine; the removal
+      # finishes and the row goes.
+      - advance: 10
+      - observe:
+          revision: 2
+          replicas: []
+      - expect:
+          engine_calls:
+            r1:
+              - "launch port=19317 model=/model-weights/onprem-ai/model-a"
+              - "stop grace=10"
+          store:
+            r1: null
+
+  # The lifecycle family's replacement in place: a changed spec stops the
+  # engine the record holds inline (its own materialization, the stop grace
+  # the phase hands its stops) and launches the successor, which is
+  # assigned the port the predecessor's stop freed — 19317 again, never one
+  # above it, because the stop ran before the port was asked for.
+
+  - name: a-changed-spec-replaces-the-engine-and-the-freed-port-is-reassigned
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], args: ["--ctx-size", "4096"], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], args: ["--ctx-size", "8192"], health_check: {path: /health, port: 8080}}
+      - observe:
+          revision: 2
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          engine_calls:
+            r1:
+              - "launch port=19317 model=/model-weights/onprem-ai/model-a args=--ctx-size 4096"
+              - "stop grace=10"
+              - "launch port=19317 model=/model-weights/onprem-ai/model-a args=--ctx-size 8192"
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000002, engine_start_ticks: 200}
+
+  # -------------------------------------------------------------------------
+  # The model_loading family: the health wait's exit rules. The engine's
+  # liveness is checked before every probe, so a process that has exited
+  # fails the wait at once with its exit code and its own standard error,
+  # never a health-check timeout that hides them; a process that keeps
+  # failing its probe fails after the retries with the last probe detail.
+
+  - name: an-engine-that-exits-during-its-health-wait-fails-with-its-exit-code-and-stderr
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET http://127.0.0.1:19317/health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas:
+            - id: r1
+              phase: MODEL_LOADING
+              progress: 60
+              message_contains: ["Waiting for health checks"]
+      - set_engine: {replica: r1, state: EXITED, exit_code: 3, stderr: "could not bind the assigned port"}
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains: ["exited with code 3", "engine stderr: could not bind the assigned port"]
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-engine-exited
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  - name: an-engine-whose-health-wait-exhausts-its-retries-fails-with-the-last-probe-detail
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET http://127.0.0.1:19317/health returned HTTP 503"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080, interval: 1, timeout: 1, retries: 3}}
+      - advance: 2
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-health-check-timeout
+                retryable: true
+                message_contains: ["failed its health check 3 times in a row", "HTTP 503"]
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-health-check-timeout
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-health-check-timeout]
+
+  # -------------------------------------------------------------------------
+  # The health family: the exit demotion. A READY engine that is no longer
+  # running fails at once — nothing is going to answer on its port — with
+  # the exit code in the reason and its own standard error carried whole.
+
+  - name: a-ready-engine-that-exits-is-demoted-at-once-with-its-exit-code-and-stderr
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - set_engine: {replica: r1, state: EXITED, exit_code: 3, stderr: "the weights directory is corrupt"}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["the engine exited with code 3", "engine stderr: the weights directory is corrupt"]
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains: ["the engine exited with code 3", "engine stderr: the weights directory is corrupt"]
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-engine-exited
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  # -------------------------------------------------------------------------
+  # The output family: what the engine wrote, cited by the failures that
+  # name it. The engine's writes land in its captured output (the ring a
+  # console log follow reads, each line cut at the capture's line bound)
+  # and in its standard error tail (the newest bytes, the same bound the
+  # real diagnostics keep), and the failure surfaces that cite an engine's
+  # output — the demotion's `engine stderr:`, the launch phase's exit —
+  # cite that raw tail, never the ring's cut lines: the line bound bounds
+  # the captured output, not the diagnostics' citation, so a line longer
+  # than the bound is cited whole.
+
+  - name: a-ready-engine-that-exits-is-demoted-citing-what-it-wrote-and-its-last-message
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - append_engine_output:
+          replica: r1
+          text: |
+            loading the weights from the model directory
+            listening on the assigned port
+      - set_engine: {replica: r1, state: EXITED, exit_code: 3, stderr: "the weights directory is corrupt"}
+      # The demotion lands at the first observation, its failure at the
+      # next: the same two-observation shape the health family's demotion
+      # scenario keeps.
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains:
+                - "the engine exited with code 3"
+                - "engine stderr: loading the weights from the model directory\nlistening on the assigned port\nthe weights directory is corrupt"
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains:
+                  - "the engine exited with code 3"
+                  - "engine stderr: loading the weights from the model directory\nlistening on the assigned port\nthe weights directory is corrupt"
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-engine-exited
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  - name: an-engine-that-exits-during-its-health-wait-fails-citing-what-it-wrote
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET http://127.0.0.1:19317/health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080, interval: 1, timeout: 1, retries: 3}}
+      - observe:
+          replicas:
+            - id: r1
+              phase: MODEL_LOADING
+              progress: 60
+              message_contains: ["Waiting for health checks"]
+      - append_engine_output:
+          replica: r1
+          text: |
+            could not mmap the weights file
+      - set_engine: {replica: r1, state: EXITED, exit_code: 3}
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains:
+                  - "exited with code 3"
+                  - "engine stderr: could not mmap the weights file"
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-engine-exited
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  # The output family's bounds drive: the engine writes more lines than the
+  # capture's ring keeps (2100 writes against a 2000-line ring) and one
+  # line longer than the capture's line bound, whose marker spans the
+  # bound itself; the citation still holds the whole raw stream — the
+  # first write, the newest write, and the long line's marker whole —
+  # because the ring's bounds bound the captured output the follow reads,
+  # never the standard error the diagnostics cite. The counts the
+  # citation cannot name (which lines the ring evicted, where exactly the
+  # cut landed) are pinned by the engines implementation's own tests (this
+  # directory's README, "Not pinned here").
+
+  - name: the-diagnostics-cite-the-whole-raw-stream-past-the-captures-bounds
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - append_engine_output:
+          replica: r1
+          text: |
+            w-0
+            w-1
+            w-2
+            w-3
+            w-4
+            w-5
+            w-6
+            w-7
+            w-8
+            w-9
+            w-10
+            w-11
+            w-12
+            w-13
+            w-14
+            w-15
+            w-16
+            w-17
+            w-18
+            w-19
+            w-20
+            w-21
+            w-22
+            w-23
+            w-24
+            w-25
+            w-26
+            w-27
+            w-28
+            w-29
+            w-30
+            w-31
+            w-32
+            w-33
+            w-34
+            w-35
+            w-36
+            w-37
+            w-38
+            w-39
+            w-40
+            w-41
+            w-42
+            w-43
+            w-44
+            w-45
+            w-46
+            w-47
+            w-48
+            w-49
+            w-50
+            w-51
+            w-52
+            w-53
+            w-54
+            w-55
+            w-56
+            w-57
+            w-58
+            w-59
+            w-60
+            w-61
+            w-62
+            w-63
+            w-64
+            w-65
+            w-66
+            w-67
+            w-68
+            w-69
+            w-70
+            w-71
+            w-72
+            w-73
+            w-74
+            w-75
+            w-76
+            w-77
+            w-78
+            w-79
+            w-80
+            w-81
+            w-82
+            w-83
+            w-84
+            w-85
+            w-86
+            w-87
+            w-88
+            w-89
+            w-90
+            w-91
+            w-92
+            w-93
+            w-94
+            w-95
+            w-96
+            w-97
+            w-98
+            w-99
+            w-100
+            w-101
+            w-102
+            w-103
+            w-104
+            w-105
+            w-106
+            w-107
+            w-108
+            w-109
+            w-110
+            w-111
+            w-112
+            w-113
+            w-114
+            w-115
+            w-116
+            w-117
+            w-118
+            w-119
+            w-120
+            w-121
+            w-122
+            w-123
+            w-124
+            w-125
+            w-126
+            w-127
+            w-128
+            w-129
+            w-130
+            w-131
+            w-132
+            w-133
+            w-134
+            w-135
+            w-136
+            w-137
+            w-138
+            w-139
+            w-140
+            w-141
+            w-142
+            w-143
+            w-144
+            w-145
+            w-146
+            w-147
+            w-148
+            w-149
+            w-150
+            w-151
+            w-152
+            w-153
+            w-154
+            w-155
+            w-156
+            w-157
+            w-158
+            w-159
+            w-160
+            w-161
+            w-162
+            w-163
+            w-164
+            w-165
+            w-166
+            w-167
+            w-168
+            w-169
+            w-170
+            w-171
+            w-172
+            w-173
+            w-174
+            w-175
+            w-176
+            w-177
+            w-178
+            w-179
+            w-180
+            w-181
+            w-182
+            w-183
+            w-184
+            w-185
+            w-186
+            w-187
+            w-188
+            w-189
+            w-190
+            w-191
+            w-192
+            w-193
+            w-194
+            w-195
+            w-196
+            w-197
+            w-198
+            w-199
+            w-200
+            w-201
+            w-202
+            w-203
+            w-204
+            w-205
+            w-206
+            w-207
+            w-208
+            w-209
+            w-210
+            w-211
+            w-212
+            w-213
+            w-214
+            w-215
+            w-216
+            w-217
+            w-218
+            w-219
+            w-220
+            w-221
+            w-222
+            w-223
+            w-224
+            w-225
+            w-226
+            w-227
+            w-228
+            w-229
+            w-230
+            w-231
+            w-232
+            w-233
+            w-234
+            w-235
+            w-236
+            w-237
+            w-238
+            w-239
+            w-240
+            w-241
+            w-242
+            w-243
+            w-244
+            w-245
+            w-246
+            w-247
+            w-248
+            w-249
+            w-250
+            w-251
+            w-252
+            w-253
+            w-254
+            w-255
+            w-256
+            w-257
+            w-258
+            w-259
+            w-260
+            w-261
+            w-262
+            w-263
+            w-264
+            w-265
+            w-266
+            w-267
+            w-268
+            w-269
+            w-270
+            w-271
+            w-272
+            w-273
+            w-274
+            w-275
+            w-276
+            w-277
+            w-278
+            w-279
+            w-280
+            w-281
+            w-282
+            w-283
+            w-284
+            w-285
+            w-286
+            w-287
+            w-288
+            w-289
+            w-290
+            w-291
+            w-292
+            w-293
+            w-294
+            w-295
+            w-296
+            w-297
+            w-298
+            w-299
+            w-300
+            w-301
+            w-302
+            w-303
+            w-304
+            w-305
+            w-306
+            w-307
+            w-308
+            w-309
+            w-310
+            w-311
+            w-312
+            w-313
+            w-314
+            w-315
+            w-316
+            w-317
+            w-318
+            w-319
+            w-320
+            w-321
+            w-322
+            w-323
+            w-324
+            w-325
+            w-326
+            w-327
+            w-328
+            w-329
+            w-330
+            w-331
+            w-332
+            w-333
+            w-334
+            w-335
+            w-336
+            w-337
+            w-338
+            w-339
+            w-340
+            w-341
+            w-342
+            w-343
+            w-344
+            w-345
+            w-346
+            w-347
+            w-348
+            w-349
+            w-350
+            w-351
+            w-352
+            w-353
+            w-354
+            w-355
+            w-356
+            w-357
+            w-358
+            w-359
+            w-360
+            w-361
+            w-362
+            w-363
+            w-364
+            w-365
+            w-366
+            w-367
+            w-368
+            w-369
+            w-370
+            w-371
+            w-372
+            w-373
+            w-374
+            w-375
+            w-376
+            w-377
+            w-378
+            w-379
+            w-380
+            w-381
+            w-382
+            w-383
+            w-384
+            w-385
+            w-386
+            w-387
+            w-388
+            w-389
+            w-390
+            w-391
+            w-392
+            w-393
+            w-394
+            w-395
+            w-396
+            w-397
+            w-398
+            w-399
+            w-400
+            w-401
+            w-402
+            w-403
+            w-404
+            w-405
+            w-406
+            w-407
+            w-408
+            w-409
+            w-410
+            w-411
+            w-412
+            w-413
+            w-414
+            w-415
+            w-416
+            w-417
+            w-418
+            w-419
+            w-420
+            w-421
+            w-422
+            w-423
+            w-424
+            w-425
+            w-426
+            w-427
+            w-428
+            w-429
+            w-430
+            w-431
+            w-432
+            w-433
+            w-434
+            w-435
+            w-436
+            w-437
+            w-438
+            w-439
+            w-440
+            w-441
+            w-442
+            w-443
+            w-444
+            w-445
+            w-446
+            w-447
+            w-448
+            w-449
+            w-450
+            w-451
+            w-452
+            w-453
+            w-454
+            w-455
+            w-456
+            w-457
+            w-458
+            w-459
+            w-460
+            w-461
+            w-462
+            w-463
+            w-464
+            w-465
+            w-466
+            w-467
+            w-468
+            w-469
+            w-470
+            w-471
+            w-472
+            w-473
+            w-474
+            w-475
+            w-476
+            w-477
+            w-478
+            w-479
+            w-480
+            w-481
+            w-482
+            w-483
+            w-484
+            w-485
+            w-486
+            w-487
+            w-488
+            w-489
+            w-490
+            w-491
+            w-492
+            w-493
+            w-494
+            w-495
+            w-496
+            w-497
+            w-498
+            w-499
+            w-500
+            w-501
+            w-502
+            w-503
+            w-504
+            w-505
+            w-506
+            w-507
+            w-508
+            w-509
+            w-510
+            w-511
+            w-512
+            w-513
+            w-514
+            w-515
+            w-516
+            w-517
+            w-518
+            w-519
+            w-520
+            w-521
+            w-522
+            w-523
+            w-524
+            w-525
+            w-526
+            w-527
+            w-528
+            w-529
+            w-530
+            w-531
+            w-532
+            w-533
+            w-534
+            w-535
+            w-536
+            w-537
+            w-538
+            w-539
+            w-540
+            w-541
+            w-542
+            w-543
+            w-544
+            w-545
+            w-546
+            w-547
+            w-548
+            w-549
+            w-550
+            w-551
+            w-552
+            w-553
+            w-554
+            w-555
+            w-556
+            w-557
+            w-558
+            w-559
+            w-560
+            w-561
+            w-562
+            w-563
+            w-564
+            w-565
+            w-566
+            w-567
+            w-568
+            w-569
+            w-570
+            w-571
+            w-572
+            w-573
+            w-574
+            w-575
+            w-576
+            w-577
+            w-578
+            w-579
+            w-580
+            w-581
+            w-582
+            w-583
+            w-584
+            w-585
+            w-586
+            w-587
+            w-588
+            w-589
+            w-590
+            w-591
+            w-592
+            w-593
+            w-594
+            w-595
+            w-596
+            w-597
+            w-598
+            w-599
+            w-600
+            w-601
+            w-602
+            w-603
+            w-604
+            w-605
+            w-606
+            w-607
+            w-608
+            w-609
+            w-610
+            w-611
+            w-612
+            w-613
+            w-614
+            w-615
+            w-616
+            w-617
+            w-618
+            w-619
+            w-620
+            w-621
+            w-622
+            w-623
+            w-624
+            w-625
+            w-626
+            w-627
+            w-628
+            w-629
+            w-630
+            w-631
+            w-632
+            w-633
+            w-634
+            w-635
+            w-636
+            w-637
+            w-638
+            w-639
+            w-640
+            w-641
+            w-642
+            w-643
+            w-644
+            w-645
+            w-646
+            w-647
+            w-648
+            w-649
+            w-650
+            w-651
+            w-652
+            w-653
+            w-654
+            w-655
+            w-656
+            w-657
+            w-658
+            w-659
+            w-660
+            w-661
+            w-662
+            w-663
+            w-664
+            w-665
+            w-666
+            w-667
+            w-668
+            w-669
+            w-670
+            w-671
+            w-672
+            w-673
+            w-674
+            w-675
+            w-676
+            w-677
+            w-678
+            w-679
+            w-680
+            w-681
+            w-682
+            w-683
+            w-684
+            w-685
+            w-686
+            w-687
+            w-688
+            w-689
+            w-690
+            w-691
+            w-692
+            w-693
+            w-694
+            w-695
+            w-696
+            w-697
+            w-698
+            w-699
+            w-700
+            w-701
+            w-702
+            w-703
+            w-704
+            w-705
+            w-706
+            w-707
+            w-708
+            w-709
+            w-710
+            w-711
+            w-712
+            w-713
+            w-714
+            w-715
+            w-716
+            w-717
+            w-718
+            w-719
+            w-720
+            w-721
+            w-722
+            w-723
+            w-724
+            w-725
+            w-726
+            w-727
+            w-728
+            w-729
+            w-730
+            w-731
+            w-732
+            w-733
+            w-734
+            w-735
+            w-736
+            w-737
+            w-738
+            w-739
+            w-740
+            w-741
+            w-742
+            w-743
+            w-744
+            w-745
+            w-746
+            w-747
+            w-748
+            w-749
+            w-750
+            w-751
+            w-752
+            w-753
+            w-754
+            w-755
+            w-756
+            w-757
+            w-758
+            w-759
+            w-760
+            w-761
+            w-762
+            w-763
+            w-764
+            w-765
+            w-766
+            w-767
+            w-768
+            w-769
+            w-770
+            w-771
+            w-772
+            w-773
+            w-774
+            w-775
+            w-776
+            w-777
+            w-778
+            w-779
+            w-780
+            w-781
+            w-782
+            w-783
+            w-784
+            w-785
+            w-786
+            w-787
+            w-788
+            w-789
+            w-790
+            w-791
+            w-792
+            w-793
+            w-794
+            w-795
+            w-796
+            w-797
+            w-798
+            w-799
+            w-800
+            w-801
+            w-802
+            w-803
+            w-804
+            w-805
+            w-806
+            w-807
+            w-808
+            w-809
+            w-810
+            w-811
+            w-812
+            w-813
+            w-814
+            w-815
+            w-816
+            w-817
+            w-818
+            w-819
+            w-820
+            w-821
+            w-822
+            w-823
+            w-824
+            w-825
+            w-826
+            w-827
+            w-828
+            w-829
+            w-830
+            w-831
+            w-832
+            w-833
+            w-834
+            w-835
+            w-836
+            w-837
+            w-838
+            w-839
+            w-840
+            w-841
+            w-842
+            w-843
+            w-844
+            w-845
+            w-846
+            w-847
+            w-848
+            w-849
+            w-850
+            w-851
+            w-852
+            w-853
+            w-854
+            w-855
+            w-856
+            w-857
+            w-858
+            w-859
+            w-860
+            w-861
+            w-862
+            w-863
+            w-864
+            w-865
+            w-866
+            w-867
+            w-868
+            w-869
+            w-870
+            w-871
+            w-872
+            w-873
+            w-874
+            w-875
+            w-876
+            w-877
+            w-878
+            w-879
+            w-880
+            w-881
+            w-882
+            w-883
+            w-884
+            w-885
+            w-886
+            w-887
+            w-888
+            w-889
+            w-890
+            w-891
+            w-892
+            w-893
+            w-894
+            w-895
+            w-896
+            w-897
+            w-898
+            w-899
+            w-900
+            w-901
+            w-902
+            w-903
+            w-904
+            w-905
+            w-906
+            w-907
+            w-908
+            w-909
+            w-910
+            w-911
+            w-912
+            w-913
+            w-914
+            w-915
+            w-916
+            w-917
+            w-918
+            w-919
+            w-920
+            w-921
+            w-922
+            w-923
+            w-924
+            w-925
+            w-926
+            w-927
+            w-928
+            w-929
+            w-930
+            w-931
+            w-932
+            w-933
+            w-934
+            w-935
+            w-936
+            w-937
+            w-938
+            w-939
+            w-940
+            w-941
+            w-942
+            w-943
+            w-944
+            w-945
+            w-946
+            w-947
+            w-948
+            w-949
+            w-950
+            w-951
+            w-952
+            w-953
+            w-954
+            w-955
+            w-956
+            w-957
+            w-958
+            w-959
+            w-960
+            w-961
+            w-962
+            w-963
+            w-964
+            w-965
+            w-966
+            w-967
+            w-968
+            w-969
+            w-970
+            w-971
+            w-972
+            w-973
+            w-974
+            w-975
+            w-976
+            w-977
+            w-978
+            w-979
+            w-980
+            w-981
+            w-982
+            w-983
+            w-984
+            w-985
+            w-986
+            w-987
+            w-988
+            w-989
+            w-990
+            w-991
+            w-992
+            w-993
+            w-994
+            w-995
+            w-996
+            w-997
+            w-998
+            w-999
+            w-1000
+            w-1001
+            w-1002
+            w-1003
+            w-1004
+            w-1005
+            w-1006
+            w-1007
+            w-1008
+            w-1009
+            w-1010
+            w-1011
+            w-1012
+            w-1013
+            w-1014
+            w-1015
+            w-1016
+            w-1017
+            w-1018
+            w-1019
+            w-1020
+            w-1021
+            w-1022
+            w-1023
+            w-1024
+            w-1025
+            w-1026
+            w-1027
+            w-1028
+            w-1029
+            w-1030
+            w-1031
+            w-1032
+            w-1033
+            w-1034
+            w-1035
+            w-1036
+            w-1037
+            w-1038
+            w-1039
+            w-1040
+            w-1041
+            w-1042
+            w-1043
+            w-1044
+            w-1045
+            w-1046
+            w-1047
+            w-1048
+            w-1049
+            w-1050
+            w-1051
+            w-1052
+            w-1053
+            w-1054
+            w-1055
+            w-1056
+            w-1057
+            w-1058
+            w-1059
+            w-1060
+            w-1061
+            w-1062
+            w-1063
+            w-1064
+            w-1065
+            w-1066
+            w-1067
+            w-1068
+            w-1069
+            w-1070
+            w-1071
+            w-1072
+            w-1073
+            w-1074
+            w-1075
+            w-1076
+            w-1077
+            w-1078
+            w-1079
+            w-1080
+            w-1081
+            w-1082
+            w-1083
+            w-1084
+            w-1085
+            w-1086
+            w-1087
+            w-1088
+            w-1089
+            w-1090
+            w-1091
+            w-1092
+            w-1093
+            w-1094
+            w-1095
+            w-1096
+            w-1097
+            w-1098
+            w-1099
+            w-1100
+            w-1101
+            w-1102
+            w-1103
+            w-1104
+            w-1105
+            w-1106
+            w-1107
+            w-1108
+            w-1109
+            w-1110
+            w-1111
+            w-1112
+            w-1113
+            w-1114
+            w-1115
+            w-1116
+            w-1117
+            w-1118
+            w-1119
+            w-1120
+            w-1121
+            w-1122
+            w-1123
+            w-1124
+            w-1125
+            w-1126
+            w-1127
+            w-1128
+            w-1129
+            w-1130
+            w-1131
+            w-1132
+            w-1133
+            w-1134
+            w-1135
+            w-1136
+            w-1137
+            w-1138
+            w-1139
+            w-1140
+            w-1141
+            w-1142
+            w-1143
+            w-1144
+            w-1145
+            w-1146
+            w-1147
+            w-1148
+            w-1149
+            w-1150
+            w-1151
+            w-1152
+            w-1153
+            w-1154
+            w-1155
+            w-1156
+            w-1157
+            w-1158
+            w-1159
+            w-1160
+            w-1161
+            w-1162
+            w-1163
+            w-1164
+            w-1165
+            w-1166
+            w-1167
+            w-1168
+            w-1169
+            w-1170
+            w-1171
+            w-1172
+            w-1173
+            w-1174
+            w-1175
+            w-1176
+            w-1177
+            w-1178
+            w-1179
+            w-1180
+            w-1181
+            w-1182
+            w-1183
+            w-1184
+            w-1185
+            w-1186
+            w-1187
+            w-1188
+            w-1189
+            w-1190
+            w-1191
+            w-1192
+            w-1193
+            w-1194
+            w-1195
+            w-1196
+            w-1197
+            w-1198
+            w-1199
+            w-1200
+            w-1201
+            w-1202
+            w-1203
+            w-1204
+            w-1205
+            w-1206
+            w-1207
+            w-1208
+            w-1209
+            w-1210
+            w-1211
+            w-1212
+            w-1213
+            w-1214
+            w-1215
+            w-1216
+            w-1217
+            w-1218
+            w-1219
+            w-1220
+            w-1221
+            w-1222
+            w-1223
+            w-1224
+            w-1225
+            w-1226
+            w-1227
+            w-1228
+            w-1229
+            w-1230
+            w-1231
+            w-1232
+            w-1233
+            w-1234
+            w-1235
+            w-1236
+            w-1237
+            w-1238
+            w-1239
+            w-1240
+            w-1241
+            w-1242
+            w-1243
+            w-1244
+            w-1245
+            w-1246
+            w-1247
+            w-1248
+            w-1249
+            w-1250
+            w-1251
+            w-1252
+            w-1253
+            w-1254
+            w-1255
+            w-1256
+            w-1257
+            w-1258
+            w-1259
+            w-1260
+            w-1261
+            w-1262
+            w-1263
+            w-1264
+            w-1265
+            w-1266
+            w-1267
+            w-1268
+            w-1269
+            w-1270
+            w-1271
+            w-1272
+            w-1273
+            w-1274
+            w-1275
+            w-1276
+            w-1277
+            w-1278
+            w-1279
+            w-1280
+            w-1281
+            w-1282
+            w-1283
+            w-1284
+            w-1285
+            w-1286
+            w-1287
+            w-1288
+            w-1289
+            w-1290
+            w-1291
+            w-1292
+            w-1293
+            w-1294
+            w-1295
+            w-1296
+            w-1297
+            w-1298
+            w-1299
+            w-1300
+            w-1301
+            w-1302
+            w-1303
+            w-1304
+            w-1305
+            w-1306
+            w-1307
+            w-1308
+            w-1309
+            w-1310
+            w-1311
+            w-1312
+            w-1313
+            w-1314
+            w-1315
+            w-1316
+            w-1317
+            w-1318
+            w-1319
+            w-1320
+            w-1321
+            w-1322
+            w-1323
+            w-1324
+            w-1325
+            w-1326
+            w-1327
+            w-1328
+            w-1329
+            w-1330
+            w-1331
+            w-1332
+            w-1333
+            w-1334
+            w-1335
+            w-1336
+            w-1337
+            w-1338
+            w-1339
+            w-1340
+            w-1341
+            w-1342
+            w-1343
+            w-1344
+            w-1345
+            w-1346
+            w-1347
+            w-1348
+            w-1349
+            w-1350
+            w-1351
+            w-1352
+            w-1353
+            w-1354
+            w-1355
+            w-1356
+            w-1357
+            w-1358
+            w-1359
+            w-1360
+            w-1361
+            w-1362
+            w-1363
+            w-1364
+            w-1365
+            w-1366
+            w-1367
+            w-1368
+            w-1369
+            w-1370
+            w-1371
+            w-1372
+            w-1373
+            w-1374
+            w-1375
+            w-1376
+            w-1377
+            w-1378
+            w-1379
+            w-1380
+            w-1381
+            w-1382
+            w-1383
+            w-1384
+            w-1385
+            w-1386
+            w-1387
+            w-1388
+            w-1389
+            w-1390
+            w-1391
+            w-1392
+            w-1393
+            w-1394
+            w-1395
+            w-1396
+            w-1397
+            w-1398
+            w-1399
+            w-1400
+            w-1401
+            w-1402
+            w-1403
+            w-1404
+            w-1405
+            w-1406
+            w-1407
+            w-1408
+            w-1409
+            w-1410
+            w-1411
+            w-1412
+            w-1413
+            w-1414
+            w-1415
+            w-1416
+            w-1417
+            w-1418
+            w-1419
+            w-1420
+            w-1421
+            w-1422
+            w-1423
+            w-1424
+            w-1425
+            w-1426
+            w-1427
+            w-1428
+            w-1429
+            w-1430
+            w-1431
+            w-1432
+            w-1433
+            w-1434
+            w-1435
+            w-1436
+            w-1437
+            w-1438
+            w-1439
+            w-1440
+            w-1441
+            w-1442
+            w-1443
+            w-1444
+            w-1445
+            w-1446
+            w-1447
+            w-1448
+            w-1449
+            w-1450
+            w-1451
+            w-1452
+            w-1453
+            w-1454
+            w-1455
+            w-1456
+            w-1457
+            w-1458
+            w-1459
+            w-1460
+            w-1461
+            w-1462
+            w-1463
+            w-1464
+            w-1465
+            w-1466
+            w-1467
+            w-1468
+            w-1469
+            w-1470
+            w-1471
+            w-1472
+            w-1473
+            w-1474
+            w-1475
+            w-1476
+            w-1477
+            w-1478
+            w-1479
+            w-1480
+            w-1481
+            w-1482
+            w-1483
+            w-1484
+            w-1485
+            w-1486
+            w-1487
+            w-1488
+            w-1489
+            w-1490
+            w-1491
+            w-1492
+            w-1493
+            w-1494
+            w-1495
+            w-1496
+            w-1497
+            w-1498
+            w-1499
+            w-1500
+            w-1501
+            w-1502
+            w-1503
+            w-1504
+            w-1505
+            w-1506
+            w-1507
+            w-1508
+            w-1509
+            w-1510
+            w-1511
+            w-1512
+            w-1513
+            w-1514
+            w-1515
+            w-1516
+            w-1517
+            w-1518
+            w-1519
+            w-1520
+            w-1521
+            w-1522
+            w-1523
+            w-1524
+            w-1525
+            w-1526
+            w-1527
+            w-1528
+            w-1529
+            w-1530
+            w-1531
+            w-1532
+            w-1533
+            w-1534
+            w-1535
+            w-1536
+            w-1537
+            w-1538
+            w-1539
+            w-1540
+            w-1541
+            w-1542
+            w-1543
+            w-1544
+            w-1545
+            w-1546
+            w-1547
+            w-1548
+            w-1549
+            w-1550
+            w-1551
+            w-1552
+            w-1553
+            w-1554
+            w-1555
+            w-1556
+            w-1557
+            w-1558
+            w-1559
+            w-1560
+            w-1561
+            w-1562
+            w-1563
+            w-1564
+            w-1565
+            w-1566
+            w-1567
+            w-1568
+            w-1569
+            w-1570
+            w-1571
+            w-1572
+            w-1573
+            w-1574
+            w-1575
+            w-1576
+            w-1577
+            w-1578
+            w-1579
+            w-1580
+            w-1581
+            w-1582
+            w-1583
+            w-1584
+            w-1585
+            w-1586
+            w-1587
+            w-1588
+            w-1589
+            w-1590
+            w-1591
+            w-1592
+            w-1593
+            w-1594
+            w-1595
+            w-1596
+            w-1597
+            w-1598
+            w-1599
+            w-1600
+            w-1601
+            w-1602
+            w-1603
+            w-1604
+            w-1605
+            w-1606
+            w-1607
+            w-1608
+            w-1609
+            w-1610
+            w-1611
+            w-1612
+            w-1613
+            w-1614
+            w-1615
+            w-1616
+            w-1617
+            w-1618
+            w-1619
+            w-1620
+            w-1621
+            w-1622
+            w-1623
+            w-1624
+            w-1625
+            w-1626
+            w-1627
+            w-1628
+            w-1629
+            w-1630
+            w-1631
+            w-1632
+            w-1633
+            w-1634
+            w-1635
+            w-1636
+            w-1637
+            w-1638
+            w-1639
+            w-1640
+            w-1641
+            w-1642
+            w-1643
+            w-1644
+            w-1645
+            w-1646
+            w-1647
+            w-1648
+            w-1649
+            w-1650
+            w-1651
+            w-1652
+            w-1653
+            w-1654
+            w-1655
+            w-1656
+            w-1657
+            w-1658
+            w-1659
+            w-1660
+            w-1661
+            w-1662
+            w-1663
+            w-1664
+            w-1665
+            w-1666
+            w-1667
+            w-1668
+            w-1669
+            w-1670
+            w-1671
+            w-1672
+            w-1673
+            w-1674
+            w-1675
+            w-1676
+            w-1677
+            w-1678
+            w-1679
+            w-1680
+            w-1681
+            w-1682
+            w-1683
+            w-1684
+            w-1685
+            w-1686
+            w-1687
+            w-1688
+            w-1689
+            w-1690
+            w-1691
+            w-1692
+            w-1693
+            w-1694
+            w-1695
+            w-1696
+            w-1697
+            w-1698
+            w-1699
+            w-1700
+            w-1701
+            w-1702
+            w-1703
+            w-1704
+            w-1705
+            w-1706
+            w-1707
+            w-1708
+            w-1709
+            w-1710
+            w-1711
+            w-1712
+            w-1713
+            w-1714
+            w-1715
+            w-1716
+            w-1717
+            w-1718
+            w-1719
+            w-1720
+            w-1721
+            w-1722
+            w-1723
+            w-1724
+            w-1725
+            w-1726
+            w-1727
+            w-1728
+            w-1729
+            w-1730
+            w-1731
+            w-1732
+            w-1733
+            w-1734
+            w-1735
+            w-1736
+            w-1737
+            w-1738
+            w-1739
+            w-1740
+            w-1741
+            w-1742
+            w-1743
+            w-1744
+            w-1745
+            w-1746
+            w-1747
+            w-1748
+            w-1749
+            w-1750
+            w-1751
+            w-1752
+            w-1753
+            w-1754
+            w-1755
+            w-1756
+            w-1757
+            w-1758
+            w-1759
+            w-1760
+            w-1761
+            w-1762
+            w-1763
+            w-1764
+            w-1765
+            w-1766
+            w-1767
+            w-1768
+            w-1769
+            w-1770
+            w-1771
+            w-1772
+            w-1773
+            w-1774
+            w-1775
+            w-1776
+            w-1777
+            w-1778
+            w-1779
+            w-1780
+            w-1781
+            w-1782
+            w-1783
+            w-1784
+            w-1785
+            w-1786
+            w-1787
+            w-1788
+            w-1789
+            w-1790
+            w-1791
+            w-1792
+            w-1793
+            w-1794
+            w-1795
+            w-1796
+            w-1797
+            w-1798
+            w-1799
+            w-1800
+            w-1801
+            w-1802
+            w-1803
+            w-1804
+            w-1805
+            w-1806
+            w-1807
+            w-1808
+            w-1809
+            w-1810
+            w-1811
+            w-1812
+            w-1813
+            w-1814
+            w-1815
+            w-1816
+            w-1817
+            w-1818
+            w-1819
+            w-1820
+            w-1821
+            w-1822
+            w-1823
+            w-1824
+            w-1825
+            w-1826
+            w-1827
+            w-1828
+            w-1829
+            w-1830
+            w-1831
+            w-1832
+            w-1833
+            w-1834
+            w-1835
+            w-1836
+            w-1837
+            w-1838
+            w-1839
+            w-1840
+            w-1841
+            w-1842
+            w-1843
+            w-1844
+            w-1845
+            w-1846
+            w-1847
+            w-1848
+            w-1849
+            w-1850
+            w-1851
+            w-1852
+            w-1853
+            w-1854
+            w-1855
+            w-1856
+            w-1857
+            w-1858
+            w-1859
+            w-1860
+            w-1861
+            w-1862
+            w-1863
+            w-1864
+            w-1865
+            w-1866
+            w-1867
+            w-1868
+            w-1869
+            w-1870
+            w-1871
+            w-1872
+            w-1873
+            w-1874
+            w-1875
+            w-1876
+            w-1877
+            w-1878
+            w-1879
+            w-1880
+            w-1881
+            w-1882
+            w-1883
+            w-1884
+            w-1885
+            w-1886
+            w-1887
+            w-1888
+            w-1889
+            w-1890
+            w-1891
+            w-1892
+            w-1893
+            w-1894
+            w-1895
+            w-1896
+            w-1897
+            w-1898
+            w-1899
+            w-1900
+            w-1901
+            w-1902
+            w-1903
+            w-1904
+            w-1905
+            w-1906
+            w-1907
+            w-1908
+            w-1909
+            w-1910
+            w-1911
+            w-1912
+            w-1913
+            w-1914
+            w-1915
+            w-1916
+            w-1917
+            w-1918
+            w-1919
+            w-1920
+            w-1921
+            w-1922
+            w-1923
+            w-1924
+            w-1925
+            w-1926
+            w-1927
+            w-1928
+            w-1929
+            w-1930
+            w-1931
+            w-1932
+            w-1933
+            w-1934
+            w-1935
+            w-1936
+            w-1937
+            w-1938
+            w-1939
+            w-1940
+            w-1941
+            w-1942
+            w-1943
+            w-1944
+            w-1945
+            w-1946
+            w-1947
+            w-1948
+            w-1949
+            w-1950
+            w-1951
+            w-1952
+            w-1953
+            w-1954
+            w-1955
+            w-1956
+            w-1957
+            w-1958
+            w-1959
+            w-1960
+            w-1961
+            w-1962
+            w-1963
+            w-1964
+            w-1965
+            w-1966
+            w-1967
+            w-1968
+            w-1969
+            w-1970
+            w-1971
+            w-1972
+            w-1973
+            w-1974
+            w-1975
+            w-1976
+            w-1977
+            w-1978
+            w-1979
+            w-1980
+            w-1981
+            w-1982
+            w-1983
+            w-1984
+            w-1985
+            w-1986
+            w-1987
+            w-1988
+            w-1989
+            w-1990
+            w-1991
+            w-1992
+            w-1993
+            w-1994
+            w-1995
+            w-1996
+            w-1997
+            w-1998
+            w-1999
+            w-2000
+            w-2001
+            w-2002
+            w-2003
+            w-2004
+            w-2005
+            w-2006
+            w-2007
+            w-2008
+            w-2009
+            w-2010
+            w-2011
+            w-2012
+            w-2013
+            w-2014
+            w-2015
+            w-2016
+            w-2017
+            w-2018
+            w-2019
+            w-2020
+            w-2021
+            w-2022
+            w-2023
+            w-2024
+            w-2025
+            w-2026
+            w-2027
+            w-2028
+            w-2029
+            w-2030
+            w-2031
+            w-2032
+            w-2033
+            w-2034
+            w-2035
+            w-2036
+            w-2037
+            w-2038
+            w-2039
+            w-2040
+            w-2041
+            w-2042
+            w-2043
+            w-2044
+            w-2045
+            w-2046
+            w-2047
+            w-2048
+            w-2049
+            w-2050
+            w-2051
+            w-2052
+            w-2053
+            w-2054
+            w-2055
+            w-2056
+            w-2057
+            w-2058
+            w-2059
+            w-2060
+            w-2061
+            w-2062
+            w-2063
+            w-2064
+            w-2065
+            w-2066
+            w-2067
+            w-2068
+            w-2069
+            w-2070
+            w-2071
+            w-2072
+            w-2073
+            w-2074
+            w-2075
+            w-2076
+            w-2077
+            w-2078
+            w-2079
+            w-2080
+            w-2081
+            w-2082
+            w-2083
+            w-2084
+            w-2085
+            w-2086
+            w-2087
+            w-2088
+            w-2089
+            w-2090
+            w-2091
+            w-2092
+            w-2093
+            w-2094
+            w-2095
+            w-2096
+            w-2097
+            w-2098
+            w-2099
+      - append_engine_output:
+          replica: r1
+          text: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxBOUNDARY-MARKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      - set_engine: {replica: r1, state: EXITED, exit_code: 3}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains:
+                - "the engine exited with code 3"
+                - "engine stderr: w-0\nw-1"
+                - "w-2099"
+                - "BOUNDARY-MARK"
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains:
+                  - "the engine exited with code 3"
+                  - "engine stderr: w-0\nw-1"
+                  - "w-2099"
+                  - "BOUNDARY-MARK"
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-engine-exited
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a"]
+          store:
+            r1: {phase: FAILED, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  # -------------------------------------------------------------------------
+  # The restarts family: the adoption. A live engine was spawned in its own
+  # process group, so it survives the restart of the lifecycle manager's
+  # process; the new process's startup sweep adopts it in its row's phase,
+  # with the stand-in spec the first unchanged revision refreshes in place,
+  # the port recovered from the row's allocations, and no second transition
+  # against a live engine.
+
+  - name: a-live-engine-is-adopted-across-a-restart-in-its-rows-phase
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], args: ["--ctx-size", "4096"], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - restart:
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+      - observe:
+          revision: 0
+          replicas:
+            - id: r1
+              phase: READY
+              containers: []
+              ports:
+                - {container: "", container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], args: ["--ctx-size", "4096"], health_check: {path: /health, port: 8080}}
+      - observe:
+          revision: 1
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          engine_calls:
+            r1: ["launch port=19317 model=/model-weights/onprem-ai/model-a args=--ctx-size 4096"]
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+
+  # The restarts family's removal: an adopted engine, no longer desired,
+  # is stopped through the escalation. The runner's adopted stop is its
+  # scripted fake (the escalation's own internals keep their unit-level
+  # pins: this directory's README, "Not pinned here"). The stop completes,
+  # the row goes, and the engine the row recorded is never left running
+  # behind a replica that is gone.
+
+  - name: an-adopted-engine-no-longer-desired-is-stopped-and-its-row-is-deleted
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - restart:
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000001, engine_start_ticks: 100}
+      - observe:
+          revision: 0
+          replicas:
+            - id: r1
+              phase: READY
+              containers: []
+              ports:
+                - {container: "", container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - apply:
+          revision: 2
+          replicas: []
+      # One second of advance crosses the stop's grace.
+      - advance: 1
+      - observe:
+          revision: 2
+          replicas: []
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->STOPPING
+              - STOPPING->STOPPED
+          store:
+            r1: null
+
+  # -------------------------------------------------------------------------
+  # The races family: the reused pid at the restart. The engine died and the
+  # kernel handed its pid to a different process: the pid is alive again
+  # carrying a different start identity, and the adoption's identity gate
+  # refuses it, because the engine this row recorded did not survive. The
+  # replica lands FAILED, retryable, and a newer revision retries it through
+  # the ordinary replacement path.
+
+  - name: a-pid-the-kernel-reused-is-refused-at-the-restart-adoption
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - reuse_engine_pid: {replica: r1}
+      - restart: {}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-exited
+                retryable: true
+                message_contains: ["did not survive the restart", "now names a different process", "the recorded start identity is 100", "the current one is 200"]
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          revision: 2
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          store:
+            r1: {phase: READY, network: false, containers: [], engine_pid: 6000003, engine_start_ticks: 300}

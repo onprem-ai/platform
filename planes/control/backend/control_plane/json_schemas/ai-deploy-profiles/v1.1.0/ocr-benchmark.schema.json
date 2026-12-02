@@ -1,0 +1,411 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ocr-benchmark.schema.json",
+  "title": "Deploy profile OCR benchmark",
+  "description": "One OCR benchmark of a deploy profile: how fast and, when the run made a full pass, how correctly its model read page images (one page per POST /v1/chat/completions, answered with the page's text) on one set of GPUs. A profile keeps every benchmark as a file of its own in its benchmarks/ directory; an OCR benchmark is named <YYYY-MM-DD>-<HHMM>Z-ocrperfbench.yaml after the UTC date, hour and minute its run started (such as 2026-11-20-0912Z-ocrperfbench.yaml); a second file of the same minute adds a short id of its own before .yaml. Each workload id fixes the pages, the page images, the request and the order the pages are sent in, so results compare when their workload ids share a name and a major version; the load generator defines every workload and every figure (onprem-ai-load-generator, its WORKLOADS.md). Version 1.1.0 adds full_pass to a result: every page of the workload's set read once after the levels, with the accuracy of the page texts as the olmOCR-Bench checker scores them. A file written for 1.0.0 has none.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "measured_on",
+    "subject",
+    "run",
+    "results"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ocr-benchmark.schema.json",
+      "description": "The schema this file is written against, by its ID.",
+      "errorMessage": "must be https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ocr-benchmark.schema.json, the ID of the OCR benchmark file schema this control plane validates"
+    },
+    "measured_on": {
+      "type": "string",
+      "anyOf": [
+        {
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        {
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        }
+      ],
+      "description": "When the benchmark ran: the UTC time its run started, written YYYY-MM-DDTHH:MM:SSZ in quotes (such as '2026-11-08T10:00:00Z'), the moment the file name carries to the minute; where the two differ, this field is the record. A file written before the time was recorded holds only the day the run finished, YYYY-MM-DD in UTC.",
+      "errorMessage": "must be a UTC time written as a quoted string YYYY-MM-DDTHH:MM:SSZ, such as '2026-11-08T10:00:00Z', or a calendar date YYYY-MM-DD, such as '2026-11-08'"
+    },
+    "measured_by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Who ran it: a person or an organisation, as they want to be credited."
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hardware",
+        "engine",
+        "compose_sha256"
+      ],
+      "description": "What was measured.",
+      "properties": {
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gpu"
+          ],
+          "description": "The GPUs the replica ran on. They may differ from the GPUs the profile is qualified on: a benchmark on other hardware is how a profile learns how it runs there.",
+          "properties": {
+            "gpu": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "product",
+                "count"
+              ],
+              "properties": {
+                "product": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The hardware catalog's product id of the GPUs, such as nvidia-rtx-pro-6000-blackwell."
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many GPUs the replica ran on."
+                }
+              }
+            }
+          }
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The engine image the replica ran, as the profile names it."
+            }
+          }
+        },
+        "compose_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 of the profile's compose file as it was deployed: the engine's settings these figures belong to."
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "load_generator"
+      ],
+      "properties": {
+        "load_generator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The load generator image, by digest."
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "The load generator's own version."
+            }
+          }
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/result"
+      },
+      "description": "One result per workload that was measured, in the order they ran."
+    },
+    "not_run": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/notRun"
+      },
+      "description": "Every workload of the run that was not measured, and why, so a workload missing from results is a stated fact. Left out or null: every workload asked for was measured."
+    },
+    "journal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$",
+      "description": "The journal entry that records the run, a file of the profile such as journal/2026-11-08-benchmark.md."
+    }
+  },
+  "$defs": {
+    "series": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "description": "One value per level, in the order of concurrency; null where the level could not measure it."
+    },
+    "workload": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*/[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "The versioned workload id, name/major.minor.patch, such as ocr-pages/1.1.0. Results compare only when name and major version match."
+    },
+    "notRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "reason"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the workload was not measured, such as: the deploy profile's model takes no image input."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "stop_reason",
+        "levels"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "stop_reason": {
+          "enum": [
+            "plateau",
+            "request-failed",
+            "max-concurrency",
+            "cancelled"
+          ],
+          "description": "Why the workload stopped raising the concurrency."
+        },
+        "plateau_concurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The lowest level whose pages_per_minute reached 95 percent of the workload's best. Null unless stop_reason is plateau."
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "concurrency"
+          ],
+          "description": "One array per series, each with one value per level in the order of concurrency.",
+          "properties": {
+            "concurrency": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "window_seconds": {
+              "$ref": "#/$defs/series"
+            },
+            "requests": {
+              "$ref": "#/$defs/series",
+              "description": "The level's sample, in pages: one request is one page."
+            },
+            "requests_failed": {
+              "$ref": "#/$defs/series"
+            },
+            "pages_truncated": {
+              "$ref": "#/$defs/series",
+              "description": "The sample's answers that stopped at the workload's answer limit: finished pages, counted in pages_per_minute, whose text may be cut. Many of them make the figure too good."
+            },
+            "pages_per_minute": {
+              "$ref": "#/$defs/series",
+              "description": "Pages answered inside the window, per minute."
+            },
+            "seconds_per_page_p50": {
+              "$ref": "#/$defs/series",
+              "description": "From sending a page to its whole answer: what one page costs a caller."
+            },
+            "seconds_per_page_p90": {
+              "$ref": "#/$defs/series"
+            },
+            "seconds_per_page_p95": {
+              "$ref": "#/$defs/series"
+            },
+            "time_to_first_token_seconds_p50": {
+              "$ref": "#/$defs/series",
+              "description": "From sending a page to the first token of its answer: the cost of reading the image."
+            },
+            "time_to_first_token_seconds_p95": {
+              "$ref": "#/$defs/series"
+            },
+            "prompt_tokens_mean": {
+              "$ref": "#/$defs/series",
+              "description": "The mean prompt length in the engine's tokens: almost all of it is the page image."
+            },
+            "completion_tokens_mean": {
+              "$ref": "#/$defs/series",
+              "description": "The mean answer length in the engine's tokens."
+            }
+          }
+        },
+        "full_pass": {
+          "$ref": "#/$defs/fullPass"
+        }
+      }
+    },
+    "accuracyGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tests",
+        "score"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The group's name, as the olmOCR-Bench checker names it: a test definition file (such as arxiv_math or table_tests), or baseline."
+        },
+        "tests": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many tests the group holds."
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The share of the group's tests that pass, from 0 to 1."
+        }
+      }
+    },
+    "accuracy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "groups"
+      ],
+      "description": "How right the full pass's page texts are, as the olmOCR-Bench checker scores them.",
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The mean of the groups' scores, from 0 to 1: the score olmOCR-Bench publishes (there as a percentage), so it compares with published results. It is not the share of all tests that pass: every group counts the same, whatever its number of tests."
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/accuracyGroup"
+          },
+          "description": "The checker's groups, sorted by name."
+        }
+      }
+    },
+    "fullPass": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "concurrency",
+        "requests"
+      ],
+      "description": "The workload's full pass: every page of its set read once, at one concurrency, after the levels. Left out or null: the run made none (ocr-pages/1.0.0 makes none).",
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The requests in flight during the pass: the workload's plateau concurrency."
+        },
+        "window_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "From the first page sent to the last answered."
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Every page of the set: one request is one page."
+        },
+        "requests_failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The pages whose request failed. A failed request does not end the pass: its page has no text, so every test of it fails in accuracy."
+        },
+        "pages_truncated": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The pass's answers that stopped at the workload's answer limit: their text may be cut, and the checker scores what is there."
+        },
+        "pages_per_minute": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "The pass's answered pages per minute of it, its start and its end included: below the best level's figure."
+        },
+        "accuracy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/accuracy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pass's accuracy. Left out or null: no page was answered, or the checker could not score."
+        }
+      }
+    }
+  }
+}

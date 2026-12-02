@@ -1,0 +1,326 @@
+"""The files of a catalog's repository over the API: list, read, change, duplicate.
+
+Against a real git server standing in for the catalog git server (git http-backend,
+the control plane's token required): a change is a real commit pushed to it, a
+duplicate copies a real directory, and a change against an old revision is refused.
+The import that follows a change is recorded, not run: it is tested on its own.
+"""
+
+import subprocess
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+
+from control_plane.auth import require_user
+from control_plane.catalog_git import catalog_git_token
+from control_plane.config import settings
+from control_plane.database import get_session
+from control_plane.document_object_store import MemoryDocumentObjectStore
+from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRow
+from control_plane.permissions import Role
+from tests.control_plane.catalog_test_support import patch_catalog_modules
+from tests.control_plane.git_https_server import git_http_server
+from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.accounts import account
+
+pytestmark = pytest.mark.asyncio
+
+FILES = "/api/v1/model-catalog/catalogs/files"
+DRAFTS = "0199e1a2-0000-7000-8000-0000000d4af7"
+OTHER = "0199e1a2-0000-7000-8000-00000000074e"
+FOLLOWED = "0199e1a2-0000-7000-8000-0000000f0110"
+
+
+def _bare(root: Path, model_catalog_id: str) -> Path:
+    bare = root / "catalogs" / f"{model_catalog_id}.git"
+    subprocess.run(["git", "init", "--quiet", "--bare", "--initial-branch", "main", str(bare)], check=True)
+    subprocess.run(["git", "--git-dir", str(bare), "config", "http.receivepack", "true"], check=True)
+    return bare
+
+
+def _log(bare: Path, *arguments: str) -> str:
+    return subprocess.run(
+        ["git", "--git-dir", str(bare), "log", "-1", *arguments], check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+async def files_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    secret_key_file = tmp_path / "object_storage_secret_key"
+    secret_key_file.write_text("___probe___-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "object_storage_secret_key_file", str(secret_key_file))
+    session_secret_path = tmp_path / "session-key"
+    session_secret_path.write_text("___probe___-session-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
+    engine, sessions = await create_sqlite_sessions(tmp_path / "files.sqlite")
+    root = tmp_path / "walgit"
+    with git_http_server(root, catalog_git_token()) as server:
+        monkeypatch.setattr(settings, "catalog_git_url", f"http://127.0.0.1:{server.port}")
+        bares = {catalog_id: _bare(root, catalog_id) for catalog_id in (DRAFTS, OTHER, FOLLOWED)}
+        async with sessions() as database_session:
+            for catalog_id, source, subdirectory in (
+                (DRAFTS, None, "profiles"),
+                (OTHER, None, None),
+                (FOLLOWED, "https://10.0.4.12/acme/catalog.git", None),
+            ):
+                database_session.add(
+                    ModelCatalogRow(
+                        model_catalog_id=catalog_id,
+                        source_location=source,
+                        git_ref="main",
+                        git_subdirectory=subdirectory,
+                        retained_revisions=3,
+                        enabled=True,
+                        created_at=datetime.now(UTC),
+                    )
+                )
+            await database_session.commit()
+
+        async def override_get_session():
+            async with sessions() as database_session:
+                yield database_session
+
+        from control_plane.main import fastapi_app
+
+        fastapi_app.dependency_overrides[require_user] = lambda: account(
+            "___probe___-admin", Role.ADMINISTRATOR, user_id=uuid.uuid4()
+        )
+        fastapi_app.dependency_overrides[get_session] = override_get_session
+        fastapi_app.state.document_object_store = MemoryDocumentObjectStore()
+        imported: list[tuple[str, str | None]] = []
+
+        async def record_fetch(model_catalog_id: str, _store, git_commit: str | None = None) -> bool:
+            imported.append((model_catalog_id, git_commit))
+            return True
+
+        async def finished(_model_catalog_id: str, _timeout: float) -> bool:
+            return True
+
+        patch_catalog_modules(monkeypatch, "start_model_catalog_fetch", record_fetch)
+        import control_plane.catalog_files_api as catalog_files_api
+
+        monkeypatch.setattr(catalog_files_api, "start_model_catalog_fetch", record_fetch)
+        monkeypatch.setattr(catalog_files_api, "wait_for_model_catalog_import", finished)
+        try:
+            async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
+                yield client, sessions, bares, imported
+        finally:
+            fastapi_app.dependency_overrides.clear()
+            await engine.dispose()
+
+
+async def _change(client, model_catalog_id: str, base_revision, writes=(), deletes=(), message="___probe___ change"):
+    return await client.post(
+        f"{FILES}/commit",
+        json={
+            "model_catalog_id": model_catalog_id,
+            "base_model_catalog_revision_id": base_revision,
+            "write_files": [{"path": path, "content": content} for path, content in writes],
+            "delete_paths": list(deletes),
+            "message": message,
+        },
+    )
+
+
+async def test_files_are_created_listed_read_and_deleted_as_commits(files_api) -> None:
+    client, _sessions, bares, imported = files_api
+    empty = (await client.get(f"{FILES}/list", params={"model_catalog_id": DRAFTS})).json()
+    assert (empty["model_catalog_revision_id"], empty["files"], empty["changes_accepted"]) == (None, [], True)
+
+    created = await _change(
+        client,
+        DRAFTS,
+        None,
+        writes=[
+            ("profiles/rtx6k/my-model/compose.yaml", "services: {}\n"),
+            ("profiles/rtx6k/my-model/journal/2026-11-08.md", "# ___probe___ first try\n"),
+        ],
+    )
+
+    assert created.status_code == 200, created.text
+    first = created.json()["model_catalog_revision_id"]
+    assert imported == [(DRAFTS, first)]
+    # The commit is by the person who asked, with their message.
+    assert _log(bares[DRAFTS], "--format=%H %an %s") == f"{first} ___probe___-admin ___probe___ change"
+    listing = (await client.get(f"{FILES}/list", params={"model_catalog_id": DRAFTS})).json()
+    assert listing["model_catalog_revision_id"] == first
+    assert [entry["path"] for entry in listing["files"]] == [
+        "profiles/rtx6k/my-model/compose.yaml",
+        "profiles/rtx6k/my-model/journal/2026-11-08.md",
+    ]
+    read = (
+        await client.get(f"{FILES}/read", params={"model_catalog_id": DRAFTS, "path": "profiles/rtx6k/my-model/compose.yaml"})
+    ).json()
+    assert (read["content"], read["model_catalog_revision_id"]) == ("services: {}\n", first)
+
+    deleted = await _change(client, DRAFTS, first, deletes=["profiles/rtx6k/my-model/journal"])
+    assert deleted.status_code == 200, deleted.text
+    remaining = (await client.get(f"{FILES}/list", params={"model_catalog_id": DRAFTS})).json()["files"]
+    assert [entry["path"] for entry in remaining] == ["profiles/rtx6k/my-model/compose.yaml"]
+
+
+async def test_a_change_against_an_old_revision_is_refused_and_writes_nothing(files_api) -> None:
+    client, _sessions, bares, _imported = files_api
+    first = (await _change(client, DRAFTS, None, writes=[("a.txt", "one")])).json()["model_catalog_revision_id"]
+    await _change(client, DRAFTS, first, writes=[("a.txt", "two")])
+
+    stale = await _change(client, DRAFTS, first, writes=[("a.txt", "three")])
+
+    assert stale.status_code == 409
+    assert "moved since the change was made" in stale.json()["detail"]
+    assert "Read the files again" in stale.json()["detail"]
+    read = (await client.get(f"{FILES}/read", params={"model_catalog_id": DRAFTS, "path": "a.txt"})).json()
+    assert read["content"] == "two"
+
+
+async def test_a_catalog_that_follows_an_upstream_refuses_changes_naming_the_way(files_api) -> None:
+    client, *_ = files_api
+    refused = await _change(client, FOLLOWED, None, writes=[("a.txt", "one")])
+    assert refused.status_code == 422
+    assert "duplicate the deploy profile into a catalog without an upstream" in refused.json()["detail"]
+    listing = (await client.get(f"{FILES}/list", params={"model_catalog_id": FOLLOWED})).json()
+    assert listing["changes_accepted"] is False
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../outside.txt", ".git/config", "a/../../b"])
+async def test_a_path_outside_the_repository_is_refused(files_api, path: str) -> None:
+    client, *_ = files_api
+    refused = await _change(client, DRAFTS, None, writes=[(path, "___probe___")])
+    assert refused.status_code == 422, refused.text
+
+
+async def test_a_profile_is_duplicated_into_its_own_catalog_and_into_another(files_api) -> None:
+    client, sessions, bares, _imported = files_api
+    source = (
+        await _change(
+            client,
+            DRAFTS,
+            None,
+            writes=[
+                ("profiles/rtx6k/my-model/ai-deploy.yaml", "api: {}\n"),
+                ("profiles/rtx6k/my-model/container-files/chat.jinja", "{{ ___probe___ }}\n"),
+            ],
+        )
+    ).json()["model_catalog_revision_id"]
+    # The index the import would have written for it.
+    async with sessions() as database_session:
+        database_session.add(
+            ModelCatalogDeployProfileRow(
+                model_catalog_id=DRAFTS,
+                deploy_profile_path="rtx6k/my-model",
+                marker_path="rtx6k/my-model/ai-deploy.yaml",
+                valid=True,
+                error=None,
+                summary=None,
+                model_catalog_revision_id=source,
+                deploy_profile_digest="tree-" + "0" * 64,
+                imported_at=datetime.now(UTC),
+            )
+        )
+        await database_session.commit()
+
+    same = await client.post(
+        f"{FILES}/duplicate-deploy-profile",
+        json={
+            "model_catalog_id": DRAFTS,
+            "deploy_profile_path": "rtx6k/my-model",
+            "target_model_catalog_id": DRAFTS,
+            "target_directory": "profiles/rtx6k/my-model-tuned",
+            "target_base_model_catalog_revision_id": source,
+        },
+    )
+    assert same.status_code == 200, same.text
+    paths = [entry["path"] for entry in (await client.get(f"{FILES}/list", params={"model_catalog_id": DRAFTS})).json()["files"]]
+    assert "profiles/rtx6k/my-model-tuned/container-files/chat.jinja" in paths
+    assert "profiles/rtx6k/my-model/ai-deploy.yaml" in paths
+
+    other = await client.post(
+        f"{FILES}/duplicate-deploy-profile",
+        json={
+            "model_catalog_id": DRAFTS,
+            "deploy_profile_path": "rtx6k/my-model",
+            "target_model_catalog_id": OTHER,
+            "target_directory": "my-model",
+            "target_base_model_catalog_revision_id": None,
+        },
+    )
+    assert other.status_code == 200, other.text
+    copied = (await client.get(f"{FILES}/read", params={"model_catalog_id": OTHER, "path": "my-model/ai-deploy.yaml"})).json()
+    assert copied["content"] == "api: {}\n"
+    assert "Duplicate deploy profile rtx6k/my-model" in _log(bares[OTHER], "--format=%s")
+
+    # A directory that exists already is refused, and so is a catalog with an upstream.
+    taken = await client.post(
+        f"{FILES}/duplicate-deploy-profile",
+        json={
+            "model_catalog_id": DRAFTS,
+            "deploy_profile_path": "rtx6k/my-model",
+            "target_model_catalog_id": OTHER,
+            "target_directory": "my-model",
+            "target_base_model_catalog_revision_id": other.json()["model_catalog_revision_id"],
+        },
+    )
+    assert taken.status_code == 422
+    assert "already holds 'my-model'" in taken.json()["detail"]
+    followed = await client.post(
+        f"{FILES}/duplicate-deploy-profile",
+        json={
+            "model_catalog_id": DRAFTS,
+            "deploy_profile_path": "rtx6k/my-model",
+            "target_model_catalog_id": FOLLOWED,
+            "target_directory": "my-model",
+            "target_base_model_catalog_revision_id": None,
+        },
+    )
+    assert followed.status_code == 422
+
+
+async def test_a_copy_outside_the_target_catalogs_subdirectory_is_refused(files_api) -> None:
+    client, sessions, _bares, _imported = files_api
+    source = (await _change(client, OTHER, None, writes=[("m/ai-deploy.yaml", "api: {}\n")])).json()["model_catalog_revision_id"]
+    async with sessions() as database_session:
+        database_session.add(
+            ModelCatalogDeployProfileRow(
+                model_catalog_id=OTHER,
+                deploy_profile_path="m",
+                marker_path="m/ai-deploy.yaml",
+                valid=True,
+                error=None,
+                summary=None,
+                model_catalog_revision_id=source,
+                deploy_profile_digest="tree-" + "0" * 64,
+                imported_at=datetime.now(UTC),
+            )
+        )
+        await database_session.commit()
+    refused = await client.post(
+        f"{FILES}/duplicate-deploy-profile",
+        json={
+            "model_catalog_id": OTHER,
+            "deploy_profile_path": "m",
+            "target_model_catalog_id": DRAFTS,
+            "target_directory": "elsewhere/m",
+            "target_base_model_catalog_revision_id": None,
+        },
+    )
+    assert refused.status_code == 422
+    assert "Put it under profiles/" in refused.json()["detail"]
+
+
+async def test_every_change_is_audited_with_its_paths(files_api) -> None:
+    client, sessions, *_ = files_api
+    from control_plane.models import ControlPlaneAuditLogRow
+
+    await _change(client, DRAFTS, None, writes=[("a.txt", "one")])
+    async with sessions() as database_session:
+        record = (
+            await database_session.scalars(
+                select(ControlPlaneAuditLogRow).where(ControlPlaneAuditLogRow.action == "model-catalog.commit-files")
+            )
+        ).one()
+    assert record.parameters["written_paths"] == ["a.txt"]
+    assert record.outcome == "succeeded"

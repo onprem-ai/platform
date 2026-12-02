@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "rules": [
+    {
+      "from_below": "4.3.0",
+      "to_at_least": "4.3.0",
+      "kind": "reinstall",
+      "reason": "the inference node's files and its command moved in 4.3.0"
+    },
+    {
+      "from_below": "4.4.0",
+      "to_at_least": "4.4.0",
+      "kind": "reinstall",
+      "reason": "4.4.0 connects inference nodes to the control plane in a new way, which an inference node on an earlier release cannot reach"
+    },
+    {
+      "from_below": "4.5.0",
+      "to_at_least": "4.5.0",
+      "kind": "reinstall",
+      "reason": "4.5.0 renames the inference node's program to onprem-ai-node and its Docker access service to docker-admission-control, and the services that start them are only rewritten by an install"
+    },
+    {
+      "from_below": "4.6.0",
+      "to_at_least": "5.0.0",
+      "kind": "reinstall",
+      "reason": "5.0.0 updates an inference node from release 4.6.0 or later; a node on an earlier release is reinstalled with the 5.0.0 installer"
+    }
+  ]
+}

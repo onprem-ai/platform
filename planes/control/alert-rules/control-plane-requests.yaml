@@ -1,0 +1,237 @@
+# Alert rules over the requests the control plane itself refused or failed.
+#
+# The series is onprem_ai_control_plane_requests_refused_total, a counter each
+# control-plane backend instance keeps in memory and pushes, cumulative, once
+# a minute with the inference node liveness series
+# (control_plane/refused_request_series.py). Labels: caller (ui, api, mcp),
+# authentication (authenticated, unauthenticated, rejected), status_class
+# (4xx, 5xx), route (the matched route's template, "unrouted" for a request
+# no route serves) and cp_backend_instance_id. Which failed requests are
+# counted is the error trace policy's metric action
+# (docs/architecture/error-trace-policy.md); every shipped default counts.
+#
+# Every rule sums increase() over the instances, so two control-plane backend
+# instances add up and a restarted instance (a counter reset) is read
+# correctly. VictoriaMetrics counts a series' first sample from zero, so the
+# first refusal after a start is not lost.
+#
+# API and MCP are separate, and so are authenticated and anonymous requests:
+# an integration sends deterministic requests and a refusal is a bug in it; an
+# agent guesses and corrects itself, so its refusals are normal at a rate an
+# integration's never are; an anonymous or rejected request is whoever can
+# reach the control plane.
+groups:
+  - name: control-plane-requests
+    rules:
+      # Threshold: 5 refusals on one route in 15 minutes. An integration that
+      # works gets no refusals at all; one mistaken request retried a few
+      # times stays below 5, a request that is wrong every time crosses it
+      # within minutes.
+      - alert: ControlPlaneRequestsRefusedForApiKey
+        expr: >-
+          sum by (route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller="api",authentication="authenticated",status_class="4xx"}[15m])
+          ) >= 5
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An integration keeps sending requests the control plane refuses on {{ $labels.route }}"
+          description: >-
+            Requests made with a control plane API key were refused
+            {{ $value | humanize }} times in 15 minutes on {{ $labels.route }}.
+            An integration or script is sending a request the control plane
+            does not accept. Check the client that uses this API key: the
+            refusal reason is in each answer, and an error report was written
+            for each distinct refusal: open Error reports and look for this
+            route.
+
+      # Threshold: any 5xx at all. The control plane failing a request from its
+      # own pages or from an API key is a defect, whatever the count.
+      - alert: ControlPlaneRequestsFailing
+        expr: >-
+          sum by (caller, route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller=~"ui|api",authentication="authenticated",status_class="5xx"}[10m])
+          ) > 0
+        for: 1m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The control plane is failing requests on {{ $labels.route }}"
+          description: >-
+            The control plane failed {{ $value | humanize }} requests from
+            {{ if eq $labels.caller "ui" }}its own pages{{ else }}control plane
+            API keys{{ end }} on {{ $labels.route }} in the last 10 minutes.
+            This is a defect, not something the caller did. Open Error reports
+            and send the newest error report for this route to support.
+
+      # Sustained: failures in every 10-minute window for 30 minutes. One
+      # failed request resolves the warning above after 10 minutes; a route
+      # that keeps failing is a part of the control plane that does not work.
+      - alert: ControlPlaneRequestsFailingSustained
+        expr: >-
+          sum by (caller, route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller=~"ui|api",authentication="authenticated",status_class="5xx"}[10m])
+          ) > 0
+        for: 30m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The control plane has been failing requests on {{ $labels.route }} for 30 minutes"
+          description: >-
+            Requests from {{ if eq $labels.caller "ui" }}the control plane's
+            own pages{{ else }}control plane API keys{{ end }} on
+            {{ $labels.route }} have kept failing for 30 minutes. This is a
+            defect, and whatever depends on this route does not work. Open
+            Error reports and send the newest error report for this route to
+            support.
+
+      # Threshold: 30 refusals on one route in 15 minutes, informational. An
+      # agent guesses an argument, reads the reason and the schema, and
+      # corrects itself; a handful of refusals per task is its normal
+      # working loop and is never alerted on.
+      - alert: ControlPlaneRequestsRefusedForAgent
+        expr: >-
+          sum by (route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller="mcp",authentication="authenticated",status_class="4xx"}[15m])
+          ) >= 30
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "An agent's calls are often refused on {{ $labels.route }}"
+          description: >-
+            Calls through the MCP endpoint were refused
+            {{ $value | humanize }} times in 15 minutes on {{ $labels.route }}.
+            Agents correct their calls from the refusal's reason, so this is
+            informational: an agent is working hard on this operation. No
+            error report is written for an agent's refused call by default;
+            the audit log lists each refusal with its reason.
+
+      # Threshold: 100 refusals on one route in 15 minutes, held for 15
+      # minutes: more than one call every 9 seconds on one operation for half
+      # an hour is no longer correcting itself, it is an agent stuck in a loop.
+      - alert: ControlPlaneRequestsRefusedForAgentSustained
+        expr: >-
+          sum by (route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller="mcp",authentication="authenticated",status_class="4xx"}[15m])
+          ) >= 100
+        for: 15m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "An agent is stuck in a loop of refused calls on {{ $labels.route }}"
+          description: >-
+            Calls through the MCP endpoint have been refused
+            {{ $value | humanize }} times in 15 minutes on {{ $labels.route }},
+            for at least 15 minutes. An agent keeps repeating a call the
+            control plane refuses. Stop the agent that uses this control plane
+            API key and look at the refusal reasons in the audit log
+            (action request.refused).
+
+      # Threshold: any 5xx, like the API: a tool call the control plane fails
+      # is a defect, not the agent's guess.
+      - alert: ControlPlaneRequestsFailingForAgent
+        expr: >-
+          sum by (route) (
+            increase(onprem_ai_control_plane_requests_refused_total{caller="mcp",authentication="authenticated",status_class="5xx"}[10m])
+          ) > 0
+        for: 1m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The control plane is failing an agent's calls on {{ $labels.route }}"
+          description: >-
+            The control plane failed {{ $value | humanize }} calls made through
+            the MCP endpoint on {{ $labels.route }} in the last 10 minutes.
+            This is a defect, not the agent's mistake. Open Error reports and
+            send the newest error report for this route to support.
+
+      # Threshold: 50 requests without a credential in 15 minutes. A browser
+      # whose session ended makes a few before its sign-in page opens, and a
+      # client set up without its API key is refused once and fixed; 50 is
+      # someone trying paths from the network.
+      - alert: ControlPlaneRequestsAnonymous
+        expr: >-
+          sum by (caller) (
+            increase(onprem_ai_control_plane_requests_refused_total{authentication="unauthenticated"}[15m])
+          ) >= 50
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Requests without a credential are reaching the control plane"
+          description: >-
+            {{ $value | humanize }} requests without a credential were refused
+            in 15 minutes ({{ $labels.caller }} paths). Someone on the network
+            is trying the control plane's addresses. The audit log lists each
+            one (action request.refused) with its source address.
+
+      # Threshold: 500 in 15 minutes, a scan rather than a stray client.
+      - alert: ControlPlaneRequestsAnonymousHigh
+        expr: >-
+          sum by (caller) (
+            increase(onprem_ai_control_plane_requests_refused_total{authentication="unauthenticated"}[15m])
+          ) >= 500
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Many requests without a credential are reaching the control plane"
+          description: >-
+            {{ $value | humanize }} requests without a credential were refused
+            in 15 minutes ({{ $labels.caller }} paths): the control plane is
+            being scanned. Look up the source addresses in the audit log
+            (action request.refused) and block them in your network, or limit
+            who can reach the control plane.
+
+      # Threshold: 10 in 15 minutes. A mistyped password or one expired
+      # session is a few; 10 is a client still using a revoked or expired
+      # control plane API key, or someone guessing keys or passwords.
+      - alert: ControlPlaneRequestsRejectedCredentials
+        expr: >-
+          sum by (caller) (
+            increase(onprem_ai_control_plane_requests_refused_total{authentication="rejected"}[15m])
+          ) >= 10
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests with a credential that is not valid are reaching the control plane"
+          description: >-
+            {{ $value | humanize }} requests with a revoked, expired or unknown
+            control plane API key, a password that is wrong or an ended
+            session were refused in 15 minutes ({{ $labels.caller }} paths).
+            A client may still be using a revoked key, or someone is guessing.
+            Look up the source addresses in the audit log (actions
+            request.refused and auth.login-failed) and replace the key on the
+            client, or block the address.
+
+      # Threshold: 200 in 15 minutes: no forgotten client retries that often;
+      # this is someone guessing credentials.
+      - alert: ControlPlaneRequestsRejectedCredentialsHigh
+        expr: >-
+          sum by (caller) (
+            increase(onprem_ai_control_plane_requests_refused_total{authentication="rejected"}[15m])
+          ) >= 200
+        for: 5m
+        keep_firing_for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Someone may be guessing credentials for the control plane"
+          description: >-
+            {{ $value | humanize }} requests with a credential that is not
+            valid were refused in 15 minutes ({{ $labels.caller }} paths).
+            Someone may be guessing control plane API keys or passwords. Look
+            up the source addresses in the audit log (actions request.refused
+            and auth.login-failed) now and block them in your network.

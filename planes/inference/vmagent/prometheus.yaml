@@ -1,0 +1,11 @@
+# The lifecycle manager owns this local scrape target and supplies remote-write endpoints from desired state.
+# vmagent scrapes the node's /metrics on its health and status socket in the data directory.
+global:
+  scrape_interval: 2s
+
+scrape_configs:
+  - job_name: onprem_ai_inference_node
+    static_configs:
+      - targets: ['inference-node']
+        labels:
+          __unix_socket__: "/var/lib/onprem-ai/inference-node/diagnostics.sock"

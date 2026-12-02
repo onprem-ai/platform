@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package onprem_ai.platform.v1;
+
+option go_package = "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1;platformv1";
+
+import "onprem_ai/platform/v1/inference_management.proto";
+
+// The inference node opens and maintains this outbound connection.
+service InferenceTunnelService {
+  rpc ConnectInference(stream NodeTunnelMessage) returns (stream GatewayTunnelMessage);
+}
+
+// The tunnel's control stream (contracts/inference-node-transport.md, "Inference API
+// tunnel"). Requests to replicas are not messages here: each is its own HTTP/2 stream
+// on the inference node's tunnel connection.
+message NodeTunnelMessage {
+  reserved 2, 3, 4, 5;
+  reserved "response_start", "response_body", "response_end", "error";
+  oneof payload {
+    TunnelHello hello = 1;
+    TunnelHeartbeat heartbeat = 6;
+    InferenceGatewayRouteSet route_set = 7;
+  }
+}
+
+message GatewayTunnelMessage {
+  reserved 2, 3, 4, 5;
+  reserved "request_start", "request_body", "request_end", "cancel";
+  oneof payload {
+    TunnelWelcome welcome = 1;
+    TunnelHeartbeat heartbeat = 6;
+    InferenceGatewayRouteSetResult route_set_result = 7;
+  }
+}
+
+message TunnelHello {
+  string inference_node_id = 1;
+  string lifecycle_manager_version = 2;
+  // The API gateway the inference node meant to reach, by the control-plane machine it
+  // runs on: the `control_plane_node_id` of the `ControlPlaneEndpoint` the node dialled.
+  // Empty when the node dialled an address it knows no machine for (an install address
+  // before any topology arrived). An API gateway on another machine refuses the tunnel
+  // with `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`: the address led elsewhere
+  // (a virtual IP, a router, an address moved to another machine).
+  string dialed_control_plane_node_id = 3;
+}
+
+message TunnelWelcome {
+  string inference_gateway_session_id = 1;
+  uint32 max_concurrent_requests = 2;
+  uint64 max_message_bytes = 3;
+  // Which API gateway answered: the `control_plane_node_id` of the control-plane
+  // machine it runs on (one API gateway per machine). Not the inference node's identity.
+  // The inference node keeps one inference API tunnel per API gateway: a welcome naming
+  // an API gateway it already has a tunnel to ends the new tunnel (a tunnel that died
+  // ends within 3 missed heartbeats, after which the next one is accepted). Empty from
+  // an API gateway that does not name itself: the node then keeps that one inference
+  // API tunnel and opens none to any other address.
+  string api_gateway_control_plane_node_id = 4;
+}
+
+// Complete replacement for every route previously advertised by this inference node.
+message InferenceGatewayRouteSet {
+  uint64 route_set_revision = 1;
+  repeated InferenceGatewayRoute routes = 2;
+}
+
+message InferenceGatewayRoute {
+  string inference_service_id = 1;
+  string inference_service_replica_id = 2;
+  repeated ApiProtocol protocols = 3;
+  repeated string paths = 4;
+  // The model name clients send as `model` to reach this replica, as the inference service
+  // was deployed with it. Several replicas of several inference services may advertise the
+  // same name, and the gateway then picks one per request; empty means this inference
+  // service has no model name and is reached only by its inference service id. A routing
+  // label, never an identity: routes are keyed by `inference_service_replica_id`.
+  string routing_model_id = 5;
+  // The replica's passthrough API path prefixes, as its spec carries them
+  // (`InferenceServiceReplicaSpec.gateway_path_prefixes`), each naming the container
+  // and port that answer it.
+  repeated GatewayPathPrefix gateway_path_prefixes = 6;
+  // The container and port that answer each API family routed by the request's `model`
+  // (OpenAI, Anthropic), as the replica's spec carries them
+  // (`InferenceServiceReplicaSpec.api_family_upstreams`).
+  repeated ApiFamilyUpstream api_family_upstreams = 7;
+}
+
+message InferenceGatewayRouteSetResult {
+  uint64 route_set_revision = 1;
+  repeated InferenceGatewayRouteResult routes = 2;
+}
+
+message InferenceGatewayRouteResult {
+  string inference_service_id = 1;
+  string inference_service_replica_id = 2;
+  InferenceGatewayRoutePhase phase = 3;
+  string message = 4;
+  TunnelError error = 5;
+}
+
+message TunnelError {
+  string request_id = 1;
+  string code = 2;
+  string message = 3; // Complete, actionable, and sanitized.
+  bool retryable = 4;
+}
+
+// Liveness of the inference API tunnel, sent by each side every 3 seconds whatever
+// else the stream carries. A side that receives no message of any kind from its peer
+// for 3 heartbeat intervals treats the stream as dead and ends it. A message, not an
+// HTTP/2 PING frame, because PING frames end at the edge proxy that terminates TLS.
+message TunnelHeartbeat {
+  // Counts from 1 per stream and per side, so a log shows a gap.
+  uint64 sequence = 1;
+}

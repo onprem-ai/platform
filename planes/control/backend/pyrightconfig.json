@@ -1,0 +1,7 @@
+{
+  "include": ["control_plane", "tests"],
+  "exclude": ["**/onprem_ai/**", "**/*_pb2.py", "tests/fixtures"],
+  "stubPath": "stubs",
+  "typeCheckingMode": "standard",
+  "reportAttributeAccessIssue": true
+}

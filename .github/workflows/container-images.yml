@@ -1,0 +1,212 @@
+name: Container Images
+
+# The control plane images, built, started and scanned outside a release
+# (issue #465), with release/build-image.sh and release/scan-image.sh, the
+# scripts the publish workflow's images-arch jobs run.
+#
+#   pull request: when it changes what an image is made of (a Dockerfile, a
+#     lockfile, the OCR checker, the image list or these scripts) or which
+#     findings are accepted (.trivyignore.yaml), every image is built for amd64,
+#     started and scanned. A known HIGH or CRITICAL vulnerability with a fix
+#     shows on the pull request, never first on a release candidate.
+#   main and twice a week: every image is built for both architectures and its
+#     layers are stored in the GitHub Actions cache, the cache the publish
+#     workflow reads. A release candidate then rebuilds only the layers its own
+#     commit changed (the OCR checker's browser layer alone took 17 minutes
+#     uncached). The schedule keeps the entries alive (the cache drops an entry
+#     unused for 7 days) and scans the images against the newest advisories
+#     between releases.
+#
+# Nothing is pushed: this workflow holds no registry session.
+
+on:
+  pull_request:
+    paths: &image-inputs
+      - "**/Dockerfile*"
+      - "**/Containerfile"
+      - "**/uv.lock"
+      - "**/package-lock.json"
+      - "**/go.sum"
+      - "planes/inference/load-generator/**"
+      - ".trivyignore.yaml"
+      - "release/control-plane-images.txt"
+      - "release/built-once-images.*"
+      - "release/build-image.sh"
+      - "release/scan-image.sh"
+      - "release/install-trivy.sh"
+      - ".github/actions/expose-actions-runtime/**"
+      - ".github/workflows/container-images.yml"
+  push:
+    branches: [main]
+    paths: *image-inputs
+  schedule:
+    - cron: "17 3 * * 1,4"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # The lists, and the folder whose tree id and Dockerfiles name the
+          # built-once images' tags.
+          sparse-checkout: |
+            release
+            planes/inference/load-generator
+      # One job per image and architecture: a pull request checks amd64 only
+      # (what it shows is the change's own finding, which both architectures
+      # share); main and the schedule fill the cache for both.
+      #
+      # The release images are all checked. A built-once image of this
+      # repository (the load generators) is checked on a pull request and on main
+      # only when the registry holds no image of its tag yet, which is when its
+      # source changed and the next release will build it; the schedule and a
+      # manual run check it always, against the newest advisories.
+      - name: List the images and architectures to build
+        id: plan
+        env:
+          REGISTRY: platform.registry.onprem.ai
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == pull_request ]]; then
+            architectures='[{"arch":"amd64","runner":"ubuntu-latest"}]'
+          else
+            architectures='[{"arch":"amd64","runner":"ubuntu-latest"},{"arch":"arm64","runner":"ubuntu-24.04-arm"}]'
+          fi
+          components="$(
+            {
+              grep -v '^#' release/control-plane-images.txt | grep -v '^$' | cut -d'|' -f1
+              while IFS= read -r component; do
+                [[ "$(release/built-once-images.sh field "$component" source)" == this-repository ]] || continue
+                tag="$(release/built-once-images.sh tag "$component")"
+                if [[ "${{ github.event_name }}" == schedule || "${{ github.event_name }}" == workflow_dispatch ]] ||
+                   ! docker buildx imagetools inspect "$REGISTRY/platform/control-plane/$component:$tag" >/dev/null 2>&1; then
+                  printf '%s\n' "$component"
+                else
+                  echo "$component $tag is in the registry; its source did not change" >&2
+                fi
+              done < <(release/built-once-images.sh components)
+            } | jq -R . | jq -cs .
+          )"
+          matrix="$(jq -cn --argjson c "$components" --argjson a "$architectures" \
+            '{include: [$c[] as $component | $a[] | {component: $component, arch, runner}]}')"
+          echo "matrix=$matrix" >>"$GITHUB_OUTPUT"
+          jq . <<<"$matrix"
+
+  image:
+    name: ${{ matrix.component }} (${{ matrix.arch }})
+    needs: [plan]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    env:
+      # A pull request reads the cache and never writes it: its entries would
+      # be visible to that pull request only and push main's out of the space.
+      IMAGE_CACHE: ${{ github.event_name == 'pull_request' && 'read' || 'write' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/expose-actions-runtime
+      # A builder that can read and write the layer cache (Docker's own driver
+      # cannot), its BuildKit image pinned by digest (v0.35.1, published
+      # 2026-11-19), as in the publish workflow.
+      - name: Start the image builder
+        run: |
+          docker buildx create --name images --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          docker buildx inspect --bootstrap >/dev/null
+      - name: Cache the pinned trivy
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/onprem-ai-trivy-0.75.0
+          key: trivy-0.75.0-${{ runner.arch }}
+      - name: Build ${{ matrix.component }} for ${{ matrix.arch }} and check that it starts
+        run: release/build-image.sh "${{ matrix.component }}" "${{ matrix.arch }}" "onprem-ai-image-check/${{ matrix.component }}:${{ matrix.arch }}"
+      - name: Scan the image for known vulnerabilities
+        run: |
+          set -euo pipefail
+          trivy="$(release/install-trivy.sh ~/.cache/onprem-ai-trivy-0.75.0)"
+          {
+            echo "### Known vulnerabilities in ${{ matrix.component }} (${{ matrix.arch }}), HIGH and CRITICAL with a fix"
+            echo
+            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|"
+          } >>"$GITHUB_STEP_SUMMARY"
+          status=0
+          release/scan-image.sh "$trivy" "onprem-ai-image-check/${{ matrix.component }}:${{ matrix.arch }}" \
+            "${{ matrix.component }}" "$RUNNER_TEMP/trivy.json" >>"$GITHUB_STEP_SUMMARY" || status=$?
+          if (( status == 1 )); then
+            echo "::error::The ${{ matrix.component }} image (${{ matrix.arch }}) carries a known HIGH or CRITICAL vulnerability with a fixed version, and the next release candidate would fail on it. Take the fixed version (a base image digest, the Debian snapshot date, a copied binary), or, where no fix can be taken, record the finding in .trivyignore.yaml for that one binary with its reason and an expiry date, approved by a person."
+          fi
+          exit "$status"
+
+  # The built-once images from an upstream source (catalog-git): built only when
+  # their pin or Dockerfile changes, so nothing above rebuilds them. The schedule
+  # and a manual run scan the published image of their current tag, straight from
+  # the registry, for both architectures, against the newest advisories: every
+  # image a release ships is checked at least twice a week.
+  published-image-scan:
+    name: published ${{ matrix.arch }} built-once images
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      REGISTRY: platform.registry.onprem.ai
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Cache the pinned trivy
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/onprem-ai-trivy-0.75.0
+          key: trivy-0.75.0-${{ runner.arch }}
+      - name: Scan the published images for known vulnerabilities
+        run: |
+          set -euo pipefail
+          trivy="$(release/install-trivy.sh ~/.cache/onprem-ai-trivy-0.75.0)"
+          {
+            echo "### Known vulnerabilities in the published built-once images ($ARCH), HIGH and CRITICAL with a fix"
+            echo
+            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|"
+          } >>"$GITHUB_STEP_SUMMARY"
+          failing=()
+          while IFS= read -r component; do
+            [[ "$(release/built-once-images.sh field "$component" source)" != this-repository ]] || continue
+            reference="$REGISTRY/platform/control-plane/$component:$(release/built-once-images.sh tag "$component")-$ARCH"
+            if ! docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then
+              echo "$reference is not published yet (its pin or Dockerfile changed); the next release builds and scans it."
+              continue
+            fi
+            status=0
+            release/scan-image.sh "$trivy" "$reference" "$component" "$RUNNER_TEMP/trivy-$component.json" \
+              >>"$GITHUB_STEP_SUMMARY" || status=$?
+            if (( status == 2 )); then exit 2; fi
+            if (( status == 1 )); then failing+=("$component"); fi
+          done < <(release/built-once-images.sh components)
+          if (( ${#failing[@]} > 0 )); then
+            echo "::error::The published images ${failing[*]} ($ARCH) carry a known HIGH or CRITICAL vulnerability with a fixed version, and the next release candidate ships them unchanged. Take the fixed version (move the pin, a base image digest), which builds the image again, or record the finding in .trivyignore.yaml for that one binary with its reason and an expiry date, approved by a person."
+            exit 1
+          fi

@@ -1,0 +1,78 @@
+# Whether the inference nodes' metrics keep arriving: the silent-node and
+# the silent-GPU detectors.
+#
+# InferenceNodeMetricsSilent compares windows: a node whose series appeared
+# within the last hour but not the last 5 minutes has stopped sending
+# metrics. A node that never sent metrics is absent from both windows and
+# does not alert here (the control plane's own connection state covers it);
+# a node silent for more than the hour window drops out of the left side
+# too, so the alert self-resolves about an hour after the last sample --
+# keep_firing_for stretches visibility past that.
+#
+# The node series carry only the inference node's id. Every rule joins the
+# display name from onprem_ai_control_plane_inference_node_connected so the alert
+# names the machine the way the Servers page does.
+groups:
+  - name: metrics-delivery
+    rules:
+      - alert: InferenceNodeMetricsSilent
+        expr: >-
+          (
+            count by (inference_node_id) (
+              present_over_time(onprem_ai_inference_node_cpu_utilization_percent[1h])
+            )
+            unless on (inference_node_id)
+            count by (inference_node_id) (
+              present_over_time(onprem_ai_inference_node_cpu_utilization_percent[5m])
+            )
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 5m
+        keep_firing_for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} stopped sending metrics"
+          description: >-
+            The inference node {{ $labels.display_name }} sent no metric
+            samples for more than 5 minutes, after sending them within the
+            last hour. The node or its metrics connection is down. The
+            Servers page shows the node's connection to the control plane; a
+            node the control plane has not heard from for 15 minutes is
+            marked lost there.
+
+      # One GPU that vanished while its node keeps sending metrics. A GPU
+      # that falls off the bus or loses its driver disappears from the
+      # node's series entirely: absent, never zero, so no threshold rule can
+      # catch it. The window comparison does: seen within the last hour, not
+      # in the last 5 minutes. Complements GpuHealthMonitorSilent (the
+      # health monitor went silent on a GPU that still exists) and
+      # InferenceNodeMetricsSilent (the whole node went silent).
+      - alert: GpuMetricsSilent
+        expr: >-
+          (
+            count by (inference_node_id, gpu_uuid) (
+              present_over_time(onprem_ai_gpu_temperature_celsius[1h])
+            )
+            unless on (inference_node_id, gpu_uuid)
+            count by (inference_node_id, gpu_uuid) (
+              present_over_time(onprem_ai_gpu_temperature_celsius[5m])
+            )
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 5m
+        keep_firing_for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GPU {{ $labels.gpu_uuid }} stopped sending metrics"
+          description: >-
+            The GPU {{ $labels.gpu_uuid }} on the inference node
+            {{ $labels.display_name }} sent no metric samples for more than
+            5 minutes, after sending them within the last hour, while the
+            node itself keeps sending metrics. The GPU fell off the bus, or
+            the driver lost it. Check the node's GPU list on the Servers
+            page; the recovery ladder is in the GPU alert reference
+            (Documentation → Reference).

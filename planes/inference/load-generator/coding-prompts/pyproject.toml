@@ -1,0 +1,13 @@
+[project]
+name = "coding-prompts-build"
+version = "1.0.0"
+description = "Builds the prompt set of the coding workloads from pinned public datasets, once, by a person"
+requires-python = ">=3.12"
+dependencies = [
+    "pyarrow==22.0.0",
+]
+
+[tool.uv]
+package = false
+# SECURITY.md (supply chain): no version published less than 7 days before the lock.
+exclude-newer = "2026-11-15T00:00:00Z"

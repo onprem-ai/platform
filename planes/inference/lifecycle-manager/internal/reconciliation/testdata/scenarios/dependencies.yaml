@@ -1,0 +1,253 @@
+plans:
+  single-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  arrives-later:
+    gateway_upstream: {container: engine, port: 8081}
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8081"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+    held: false
+
+scenarios:
+  - name: a-replica-waits-in-dependencies-loading-while-its-weights-transfer
+    steps:
+      - set_artifacts:
+          weights: {onprem-ai/model-a: IN_PROGRESS}
+          messages: {onprem-ai/model-a: "downloading, 40%"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: DEPENDENCIES_LOADING
+              progress: 5
+              message: "Waiting for model weights: 0 of 1 ready, images 1 of 1 ready (onprem-ai/model-a: downloading, 40%)"
+          resource_results:
+            - {id: r1, phase: PENDING}
+      - advance: 3600
+      - observe:
+          replicas:
+            - {id: r1, phase: DEPENDENCIES_LOADING}
+      - set_artifacts:
+          weights: {onprem-ai/model-a: READY}
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+          error_reports:
+            r1: []
+
+  - name: a-replica-whose-every-unready-dependency-failed-is-blocked-until-one-moves
+    steps:
+      - set_artifacts:
+          weights: {onprem-ai/model-a: FAILED}
+          messages: {onprem-ai/model-a: "the download failed: HTTP 403"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: DEPENDENCIES_BLOCKED
+              progress: 5
+              message_contains: ["onprem-ai/model-a: the download failed: HTTP 403"]
+      - set_artifacts:
+          weights: {onprem-ai/model-a: IN_PROGRESS}
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r1, phase: DEPENDENCIES_LOADING}
+      - set_artifacts:
+          weights: {onprem-ai/model-a: READY}
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->DEPENDENCIES_BLOCKED
+              - DEPENDENCIES_BLOCKED->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-blocked-wait-is-never-failed-by-a-clock
+    steps:
+      - set_artifacts:
+          images: {registry.example/vllm-openai:v1: FAILED}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - advance: 86400
+      - observe:
+          replicas:
+            - {id: r1, phase: DEPENDENCIES_BLOCKED}
+      - expect:
+          error_reports:
+            r1: []
+          container_runtime_calls:
+            r1: []
+
+  - name: a-plan-still-being-fetched-is-waited-for
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: arrives-later}
+      - observe:
+          replicas:
+            - id: r1
+              phase: DEPENDENCIES_LOADING
+              message_contains: ["Receiving the deployment plan"]
+      - advance: 120
+      - observe:
+          replicas:
+            - {id: r1, phase: DEPENDENCIES_LOADING}
+      - hold_plan: arrives-later
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: READY
+              ports:
+                - {container: engine, container_port: 8081, exposure: GATEWAY, protocol: TCP}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+
+  - name: a-replica-mounting-weights-the-revision-does-not-desire-is-refused
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+          model_weights: []
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-model-weight-not-desired}
+      # The refusal writes the one report support asks for; the same
+      # refusal in the next revision names it again and writes no second.
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+          model_weights: []
+      - expect:
+          container_runtime_calls:
+            r1: []
+          store:
+            r1: null
+          events:
+            r1: []
+          error_reports:
+            r1: [inference-service-replica-model-weight-not-desired]
+
+  - name: a-replica-running-an-image-the-revision-does-not-desire-is-refused
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+          model_images: []
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-model-image-not-desired}
+
+  - name: a-replica-id-listed-twice-is-refused-and-the-other-replicas-still-run
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+            - {id: r1, service: svc, plan: single-engine}
+            - {id: r2, service: svc-b, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r2, phase: READY}
+          resource_results:
+            - {id: r2, phase: READY}
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-spec-invalid}
+
+  - name: a-mig-request-is-refused
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine, gpu_mode: MIG}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-gpu-mode-not-supported}
+
+  - name: a-node-without-a-container-runtime-refuses-container-replicas
+    node:
+      container_runtime: false
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-direct-process-execution-not-supported}
+
+  - name: a-refused-replica-is-reported-until-a-revision-fixes-it
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+          model_weights: []
+      - observe:
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-model-weight-not-desired}
+          replicas: []
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+          resource_results:
+            - {id: r1, phase: READY}

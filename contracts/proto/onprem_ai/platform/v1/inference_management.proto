@@ -1,0 +1,2987 @@
+syntax = "proto3";
+
+package onprem_ai.platform.v1;
+
+option go_package = "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1;platformv1";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+// Compatibility: the control plane and the inference nodes ship as one release,
+// and its major version is the promise that they understand each other. A minor
+// or patch release only adds to this file (new fields, messages, enum values);
+// removing or renumbering a field, or changing its type or meaning, requires a
+// major release. The messages the software update depends on (the hello
+// messages, the connection status reports, a desired state that changes only
+// the software update pin, and the software update notices) never break, not
+// even in a major. The rule: docs/architecture/inference-mesh-connectivity.md
+// (Version compatibility).
+
+// Refusals: when the control plane refuses an RPC of these two services, the
+// status follows gRPC's richer error model (AIP-193). The status code is the
+// class; the status message is the operator's message, with no code in it; the
+// status details hold one google.rpc.ErrorInfo with domain
+// "management.control-plane.onprem-ai.invalid", the refusal as `reason`
+// (UPPER_SNAKE_CASE, e.g. INFERENCE_NODE_REMOVED), and every value the message
+// names in `metadata`. Clients read the reason, never the message. The reasons:
+// contracts/management.md, "Refusals".
+
+// The inference node opens and maintains this outbound stream.
+service InferenceManagementService {
+  rpc Connect(stream InferenceNodeMessage) returns (stream ControlPlaneMessage);
+}
+
+// An inference node's membership in the control plane: joining with a join token,
+// and leaving. Both arrive on the control-plane machine's inference port, where the
+// edge proxy terminates TLS 1.3 and routes by path. EnrollInferenceNode needs no
+// client certificate: the join token is its proof. LeaveInferenceNode, like the
+// management stream, requires the inference node certificate, and the node it removes
+// is the one the certificate names. docs/architecture/certificate-management.md.
+service InferenceNodeEnrollmentService {
+  rpc EnrollInferenceNode(EnrollInferenceNodeRequest) returns (EnrollInferenceNodeResponse);
+  rpc LeaveInferenceNode(LeaveInferenceNodeRequest) returns (LeaveInferenceNodeResponse);
+}
+
+message EnrollInferenceNodeRequest {
+  // The join token from the install command: single use, valid for 15 minutes.
+  string join_token = 1;
+  // A PEM certificate signing request over the key the node generated on the
+  // machine. The key never leaves the machine.
+  string certificate_signing_request_pem = 2;
+  // The id a removed inference node asks to come back as; empty for a new node.
+  // Accepted only for a node the control plane holds as removed, and only together
+  // with previous_inference_node_certificate_pem and previous_inference_node_proof
+  // proving that the caller holds that node's private key.
+  string previous_inference_node_id = 3;
+  // The last inference node certificate the node held, PEM: one this control plane
+  // issued to previous_inference_node_id (revoked is fine: it proves past
+  // membership), naming that id in its URI SAN. Empty for a new node.
+  string previous_inference_node_certificate_pem = 4;
+  // An ECDSA P-256 signature (ASN.1 DER, over SHA-256) by the private key of
+  // previous_inference_node_certificate_pem over the message
+  //   "onprem-ai inference node rejoin v1" || SHA-256(join_token) (32 raw bytes) ||
+  //   DER SubjectPublicKeyInfo of the key in certificate_signing_request_pem,
+  // so the proof is bound to this join token and this new key and cannot be
+  // replayed for another. Empty for a new node.
+  bytes previous_inference_node_proof = 5;
+}
+
+message EnrollInferenceNodeResponse {
+  // The id this node runs as from now on; its certificate names it.
+  string inference_node_id = 1;
+  // The inference node certificate, PEM.
+  string inference_node_certificate_pem = 2;
+  // The root certificates the node verifies the control plane with, PEM.
+  repeated string trust_bundle_pem = 3;
+}
+
+// Empty: the node it removes is the one the calling certificate names.
+message LeaveInferenceNodeRequest {}
+
+message LeaveInferenceNodeResponse {}
+
+message InferenceNodeMessage {
+  string message_id = 1;
+  google.protobuf.Timestamp sent_at = 2;
+  reserved 14, 17, 22;
+  reserved "heartbeat", "change_model_weights_directory_result";
+
+  oneof payload {
+    NodeHello hello = 10;
+    NodeSnapshot snapshot = 11;
+    DesiredStateResult desired_state_result = 12;
+    NodeEvent event = 13;
+    NodeTelemetry telemetry = 15;
+    ModelStorageRequest model_storage_request = 16;
+    FileTransferCompleted file_transfer_completed = 18;
+    ComputeDeviceProcessResult compute_device_process_result = 19;
+    TerminateComputeDeviceProcessResult terminate_compute_device_process_result = 20;
+    // Console output of one operation running on this inference node, batched and
+    // sequenced (docs/proposals/console-log-streaming.md).
+    ConsoleLogChunk console_log_chunk = 21;
+    // The answer to one ChangeCachedFileSetDirectoryRequest.
+    ChangeCachedFileSetDirectoryResult change_cached_file_set_directory_result = 29;
+    // The answer to one RestartLifecycleManagerRequest, sent before the restart begins.
+    RestartLifecycleManagerResult restart_lifecycle_manager_result = 23;
+    // The answer to one ContainerInspectRequest.
+    ContainerInspectResult container_inspect_result = 24;
+    // A request for a new inference node certificate before the current one expires.
+    InferenceNodeCertificateRenewal inference_node_certificate_renewal = 25;
+    // The node's liveness signal on this stream, every 3 seconds.
+    ManagementStreamHeartbeat management_stream_heartbeat = 26;
+    // The answer to one InferenceServiceReplicaJobRequest.
+    InferenceServiceReplicaJobResult inference_service_replica_job_result = 27;
+    MaintenanceResult maintenance_result = 28;
+    // The answer to one HostLogReadRequest.
+    HostLogReadResult host_log_read_result = 30;
+  }
+}
+
+message ControlPlaneMessage {
+  string message_id = 1;
+  google.protobuf.Timestamp sent_at = 2;
+  reserved 13, 16, 21;
+  reserved "heartbeat", "change_model_weights_directory_request";
+
+  oneof payload {
+    ControlHello hello = 10;
+    DesiredState desired_state = 11;
+    SnapshotRequest snapshot_request = 12;
+    ControlPlaneTopology topology = 14;
+    ModelStorageResponse model_storage_response = 15;
+    FileTransferRequest file_transfer_request = 17;
+    ComputeDeviceProcessRequest compute_device_process_request = 18;
+    TerminateComputeDeviceProcessRequest terminate_compute_device_process_request = 19;
+    AdoptIdentity adopt_identity = 20;
+    ChangeCachedFileSetDirectoryRequest change_cached_file_set_directory_request = 30;
+    RestartLifecycleManagerRequest restart_lifecycle_manager_request = 22;
+    ConsoleLogFollowRequest console_log_follow_request = 23;
+    ConsoleLogFollowStop console_log_follow_stop = 24;
+    ContainerInspectRequest container_inspect_request = 25;
+    // The answer to one InferenceNodeCertificateRenewal.
+    InferenceNodeCertificateIssued inference_node_certificate_issued = 26;
+    // The control plane's liveness signal on this stream, every 3 seconds.
+    ManagementStreamHeartbeat management_stream_heartbeat = 27;
+    // Start, read or cancel a one-off job next to one inference service replica.
+    InferenceServiceReplicaJobRequest inference_service_replica_job_request = 28;
+    MaintenanceRequest maintenance_request = 29;
+    // Read one log of the machine the inference node runs on, over a time window.
+    HostLogReadRequest host_log_read_request = 31;
+  }
+}
+
+// Liveness of the management stream, sent by each side every 3 seconds whatever else
+// the stream carries. A side that receives no message of any kind from its peer for 3
+// heartbeat intervals treats the stream as dead and ends it. The liveness travels as
+// a message, not as HTTP/2 PING frames, because the edge proxy terminates TLS and
+// HTTP/2 between the inference node and the control plane, and PING frames end at
+// the edge. docs/architecture/timeouts-and-liveness.md.
+message ManagementStreamHeartbeat {
+  // Counts from 1 per stream and per side, so a log shows a gap.
+  uint64 sequence = 1;
+}
+
+// The node asks for a new certificate at two-thirds of the current one's lifetime,
+// or when the control plane's desired state carries a new root it is not yet signed
+// by. The key is new and generated on the machine.
+message InferenceNodeCertificateRenewal {
+  string request_id = 1;
+  string certificate_signing_request_pem = 2;
+}
+
+message InferenceNodeCertificateIssued {
+  string request_id = 1;
+  // Empty when the control plane refused; error says why.
+  string inference_node_certificate_pem = 2;
+  ErrorDetail error = 3;
+}
+
+// The control plane hands a re-recognized machine its previous identity: the
+// hardware fingerprint matched this registration's signals to a dead
+// registration, an operator confirmed the match, and this message tells the
+// node to persist and use that previous `inference_node_id` again, so the
+// machine's history stays under one id across a node-software reinstall
+// (the hardware-fingerprint-reidentification proposal). The node accepts it
+// only when its own identity was minted (a configured INFERENCE_NODE_ID was
+// an operator's deliberate decision and is never overridden) and only once
+// per process; it persists the adopted id and reconnects, and the
+// reconnecting hello naming the adopted id is the completion signal.
+message AdoptIdentity {
+  string inference_node_id = 1;
+}
+
+// Part of the contract that never breaks (see the compatibility note at the top of
+// this file): the control plane judges compatibility from lifecycle_manager_version
+// alone, by its major version.
+message NodeHello {
+  string inference_node_id = 1;
+  string boot_id = 2;
+  // The release this inference node runs, in the release vocabulary (X.Y.Z or
+  // X.Y.Z-rc.N; a development checkout reports its development stamp). Its major
+  // version decides whether the node and the control plane work together.
+  string lifecycle_manager_version = 3;
+  reserved 4;
+  reserved "supported_contract_versions";
+  uint64 observed_state_revision = 5;
+  uint64 applied_desired_state_revision = 6;
+  NodeCapabilities capabilities = 7;
+}
+
+message NodeCapabilities {
+  string hostname = 1;
+  reserved 2, 3;
+  reserved "operating_system", "architecture";
+  ExecutionClass execution_class = 4;
+  string container_runtime = 5;
+  string container_runtime_version = 6;
+  repeated GpuMode supported_gpu_modes = 7;
+  bool supports_dynamic_mig = 8;
+  reserved 9;
+  reserved "available_inference_engines";
+  ErrorDetail container_runtime_error = 10;
+  // What the container-runtime probe ran and what came back, one entry per
+  // ordered check — the same evidence shape the engine detections carry, so
+  // the panel's runtime dialog shows why a machine with Docker installed
+  // reports no container runtime without an operator logging into the node.
+  repeated ProbeEvidence container_runtime_probe_evidence = 13;
+  // How this node's software is running: "installed" when it runs from a
+  // release directory its current symlink names (the version above is that
+  // directory's release), "development" when it runs from a working tree
+  // (the version is then the development stamp). Empty when a release
+  // before this field reports — the honest pre-contract absence.
+  string installation = 14;
+  // One detection result per known hardware provider
+  // (docs/architecture/hardware-detection.md): the provider's
+  // overall verdict, the devices it found even when unusable, and every
+  // capability with one of four states — available, unavailable (tested, does
+  // not work, with the reason and operator action), not_checked (blocked by a
+  // prerequisite that failed), not_applicable (wrong platform, will never
+  // apply). A provider the platform cannot host reports the not_applicable
+  // verdict with its platform reason, so every machine reports the same set.
+  repeated ProviderDetection provider_detections = 11;
+  // One presence check per inference engine this node can start as a host
+  // process (the direct-process engines; the container engines arrive as
+  // model images and are never host processes): every registered engine is
+  // checked, detected or not, so the panel answers "which engines were
+  // looked for and which were found" — with the installed version whenever
+  // the engine reports one.
+  repeated InferenceEngineDetection inference_engine_detections = 12;
+  // The deployment plan format versions this node can run (DeploymentPlanReference).
+  // The control plane refuses to deploy a plan of any other version to this node,
+  // naming the update the node needs; empty from a release that runs no plans.
+  repeated uint32 supported_deployment_plan_format_versions = 15;
+  // Why this inference node cannot run a software update now, in operator words with
+  // the next step: for example a data or update cache directory the node cannot write
+  // (the path, its owner and mode, and the command that fixes it). Empty when nothing
+  // on the node stands in the way. The node reports it at every start, so a fixed
+  // node clears it with its next hello; the control plane prefers it over the reason
+  // it derives itself and refuses the update request with it.
+  string software_update_unavailable_reason = 16;
+}
+
+// One probe a detection ran, with what came back — the transparency record
+// every detection carries, always. The operator sees it in the panel's
+// detection details and in `onprem-ai-node doctor`, so a detection whose verdict looks
+// wrong can be inspected from the exact raw answer the node read, never from
+// a guess about what some command would print.
+message ProbeEvidence {
+  // What the node ran: the command line for a command probe, or the read
+  // described as one line for a kernel-list or device-node probe.
+  string probe = 1;
+  // What came back — for a command probe, its combined stdout and stderr —
+  // redacted and bounded. A failed probe still carries whatever it printed.
+  string output = 2;
+  // The probe's own failure text (the exit error, the permission refusal);
+  // empty when the probe succeeded.
+  string error = 3;
+}
+
+// One inference engine's presence-check outcome: whether the engine is
+// installed on this node as a launchable host process, and — when it is —
+// the version the engine itself reports. `reason` is the complete
+// operator-facing text: for `not_detected`, what was looked for and the next
+// step; for `unspecified`, the note that the check itself did not complete
+// (a defect in this node's software or a wedged engine install, never an
+// absence); empty when detected.
+message InferenceEngineDetection {
+  // The contract engine name, "INFERENCE_ENGINE_LLAMA_SERVER".
+  string engine_name = 1;
+  InferenceEngineDetectionStatus status = 2;
+  // When detected: the engine's own version spelling ("0.22.0", "b1234");
+  // empty when the installed engine reports no version.
+  string version = 3;
+  string reason = 4;
+  // What the node ran to find this engine and what came back, always.
+  repeated ProbeEvidence probe_evidence = 5;
+}
+
+enum InferenceEngineDetectionStatus {
+  INFERENCE_ENGINE_DETECTION_STATUS_UNSPECIFIED = 0;
+  // The engine is installed and launchable as a host process.
+  INFERENCE_ENGINE_DETECTION_STATUS_DETECTED = 1;
+  // The engine is not installed on this node; `reason` says what was looked
+  // for and how to install it.
+  INFERENCE_ENGINE_DETECTION_STATUS_NOT_DETECTED = 2;
+}
+
+// One hardware provider's detection outcome (the capability-based detection
+// contract). `overall` is the operator-facing verdict; the capabilities carry
+// the per-capability detail with reasons an operator can act on.
+message ProviderDetection {
+  // "nvidia", "amd", "apple-metal", "intel".
+  string provider_name = 1;
+  DetectionStatus overall = 2;
+  // Why a provider the platform knows carries no hardware on this
+  // machine (for example no NVIDIA display controllers on this
+  // machine's PCI bus). Every known provider reports on every machine,
+  // so the row set is identical everywhere and only the verdicts differ;
+  // this field is how the absent provider says why. UI strings never
+  // contain em dashes.
+  string not_applicable_reason = 7;
+  // The devices the provider found, even when they are unusable — a broken
+  // driver still names the GPUs it saw through the PCI scan.
+  repeated DetectedHardware devices = 3;
+  repeated ProviderCapability capabilities = 4;
+  // The versions of the vendor's dependency stack the chain settled on —
+  // for NVIDIA: "driver", "nvml-library" (the userspace library the node's
+  // binding talks to), "cuda", "nvidia-container-toolkit", and
+  // "dcgm-exporter" (the pinned exporter image's tag, when the health gate
+  // answered through it); for Apple: "metal" (the Metal generation the
+  // framework gate read, "4"). Reported as the
+  // gates read them, so the panel, `onprem-ai-node doctor`, and any debugging record
+  // (correlating a behavior with a binding or driver change) all read the
+  // same values the detection itself used. A dependency whose gate failed
+  // or whose backend cannot report it is simply absent.
+  repeated ProviderDependencyVersion dependency_versions = 5;
+  // What the node ran for this detection and what came back, always — one
+  // entry per probe, in the order the chain ran them.
+  repeated ProbeEvidence probe_evidence = 6;
+}
+
+// One dependency's version, as the detection chain read it. The name is the
+// dependency's canonical name; the version is the vendor's own spelling
+// ("595.71.05", "13.0.0", "1.19.1", "4.8.3"), never normalized.
+message ProviderDependencyVersion {
+  // "driver", "nvml-library", "cuda" (the driver's CUDA ceiling), "cuda-
+  // toolkit" (a host installation), "nvidia-container-toolkit",
+  // "dcgm-exporter", "metal" — one stable name per dependency, the same
+  // words the doctor and the panel render.
+  string name = 1;
+  // The version when the state is AVAILABLE; empty otherwise.
+  string version = 2;
+  // The gate's verdict. Every expected dependency carries a row whatever
+  // the verdict: a dependency that is absent from the list leaves the
+  // operator guessing, and the absent row is often the diagnostic itself
+  // (a container-gated dependency disappears exactly when the container
+  // runtime probe failed).
+  ProviderDependencyState state = 3;
+  // The operator-facing reason when the state is anything but AVAILABLE:
+  // what blocked it and what to fix. UI strings never contain em dashes.
+  string reason = 4;
+  // The dependency's form, host or containerized, as the node's detection
+  // determined it from what it actually found: the boundary that decides
+  // the maintenance and modularity profile, a property of the finding and
+  // never of the name (one dependency can be found as a host binary or as
+  // a pinned image under the same name). UNSPECIFIED when the gate could
+  // not run, and from releases before this field; the panel renders what
+  // traveled, never re-derives.
+  ProviderDependencyForm form = 5;
+}
+
+enum ProviderDependencyForm {
+  PROVIDER_DEPENDENCY_FORM_UNSPECIFIED = 0;
+  // Lives on the machine: machine state, reboots, one version at a time.
+  PROVIDER_DEPENDENCY_FORM_HOST = 1;
+  // Packaged as an image: atomic to swap, side by side, no drift.
+  PROVIDER_DEPENDENCY_FORM_CONTAINERIZED = 2;
+}
+
+enum ProviderDependencyState {
+  PROVIDER_DEPENDENCY_STATE_UNSPECIFIED = 0;
+  // The gate passed and the version is serving.
+  PROVIDER_DEPENDENCY_STATE_AVAILABLE = 1;
+  // A prerequisite failed before this gate could run; the reason names the
+  // prerequisite (for example the container runtime probe).
+  PROVIDER_DEPENDENCY_STATE_NOT_CHECKED = 2;
+  // Tested and failed; the reason says what to fix.
+  PROVIDER_DEPENDENCY_STATE_UNAVAILABLE = 3;
+  // Wrong platform; the dependency will never apply here.
+  PROVIDER_DEPENDENCY_STATE_NOT_APPLICABLE = 4;
+}
+
+// One capability of one provider. `reason` is the complete operator-facing
+// text: for `unavailable`, what was tested, why it failed, and the next step;
+// for `not_checked`, which prerequisite blocked the check; for
+// `not_applicable`, the platform reason.
+message ProviderCapability {
+  // "inference_direct_process", "inference_container",
+  // "monitoring_per_process", "monitoring_device_health", or a
+  // vendor-specific name.
+  string name = 1;
+  CapabilityStatus status = 2;
+  string reason = 3;
+}
+
+enum CapabilityStatus {
+  CAPABILITY_AVAILABLE = 0;
+  // Tested and does not work; `reason` carries the operator action.
+  CAPABILITY_UNAVAILABLE = 1;
+  // Blocked by a prerequisite that failed; `reason` names the prerequisite.
+  CAPABILITY_NOT_CHECKED = 2;
+  // Wrong platform; will never apply here. `reason` carries the platform
+  // reason.
+  CAPABILITY_NOT_APPLICABLE = 3;
+}
+
+enum DetectionStatus {
+  DETECTION_STATUS_UNSPECIFIED = 0;
+  // Every applicable capability is available.
+  DETECTION_STATUS_FULLY_CAPABLE = 1;
+  // The hardware is usable; at least one applicable capability is not.
+  DETECTION_STATUS_PARTIALLY_CAPABLE = 2;
+  // Hardware was found but the driver stack failed, so nothing can run.
+  DETECTION_STATUS_HARDWARE_PRESENT_BUT_UNUSABLE = 3;
+  // No hardware of this vendor exists in this machine.
+  DETECTION_STATUS_NOT_PRESENT = 4;
+  // The provider never applies on this platform (Apple Metal on Linux, for
+  // example): it will never report hardware here, and the detection's
+  // not_applicable_reason says why. Every known provider reports on every
+  // machine with one of these verdicts, so the row set is identical
+  // everywhere.
+  DETECTION_STATUS_NOT_APPLICABLE = 5;
+}
+
+// One piece of hardware the detection chain found, reported even when the
+// device cannot be used, so the operator sees what is in the machine.
+message DetectedHardware {
+  // The compute device id: the GPU UUID when the driver named it, the PCI
+  // address otherwise.
+  string device_identifier = 1;
+  // "nvidia", "amd", "apple", "intel".
+  string vendor = 2;
+  // "NVIDIA RTX PRO 6000 Blackwell"; empty when no name source existed
+  // (a driver-failed card named only by its PCI ids).
+  string model_name = 3;
+  // PCI "vendor:device" ids, "10de:26b5", when the device is PCI-visible;
+  // empty otherwise (Apple Silicon is not PCI-visible).
+  string pci_identifier = 4;
+  HardwareUsability usability = 5;
+  // The exact driver error when usability is DRIVER_FAILED, the reason and the
+  // next step when it is NOT_SUPPORTED; empty otherwise.
+  string usability_detail = 6;
+  // The GPU core count the platform stated for this device in its own
+  // hardware report — Apple Silicon's report carries it in the GPU's entry
+  // ("14"); 0 when the platform states none.
+  uint32 gpu_core_count = 7;
+}
+
+enum HardwareUsability {
+  HARDWARE_USABILITY_UNSPECIFIED = 0;
+  // The device answered the driver stack and can be used.
+  HARDWARE_USABILITY_USABLE = 1;
+  // The device exists but the driver stack failed on it; `usability_detail`
+  // carries the exact error.
+  HARDWARE_USABILITY_DRIVER_FAILED = 2;
+  // The device was found without a usable driver, so usability could not be
+  // tested.
+  HARDWARE_USABILITY_UNKNOWN = 3;
+  // The device was found, but this release does not include support for its
+  // vendor; `usability_detail` carries the reason and the next step.
+  HARDWARE_USABILITY_NOT_SUPPORTED = 4;
+}
+
+enum ExecutionClass {
+  EXECUTION_CLASS_UNSPECIFIED = 0;
+  EXECUTION_CLASS_CONTAINER = 1;
+  EXECUTION_CLASS_DIRECT_PROCESS = 2;
+}
+
+enum InferenceEngine {
+  INFERENCE_ENGINE_UNSPECIFIED = 0;
+  // vLLM and SGLang are Linux datacenter engines: they run through the
+  // container execution path (their model images) and are never launched
+  // as native processes by an inference node.
+  INFERENCE_ENGINE_VLLM = 1;
+  INFERENCE_ENGINE_SGLANG = 2;
+  // The direct-process engines: native processes on hosts without GPU
+  // containers, chiefly macOS (Apple Metal). They serve the model weights
+  // the node's model-weight loop already placed on disk — an engine never
+  // downloads anything itself.
+  INFERENCE_ENGINE_LLAMA_SERVER = 3;
+  INFERENCE_ENGINE_MLX_LM = 4;
+  INFERENCE_ENGINE_OMLX = 5;
+  INFERENCE_ENGINE_OLLAMA = 6;
+}
+
+// Part of the contract that never breaks (see the compatibility note at the top of
+// this file).
+message ControlHello {
+  string inference_node_session_id = 1;
+  reserved 2;
+  reserved "contract_version";
+  reserved 3;
+  reserved "heartbeat_interval";
+  uint64 desired_state_revision = 4;
+  string control_plane_node_id = 5;
+  string cp_backend_instance_id = 6;
+  reserved 7;
+  reserved "last_received_event_sequence";
+  // The node's durable events travel as three independent event streams, one per kind:
+  // replica events, error reports, and software update notices. Each stream has its own
+  // per-node monotonic event_sequence, so one stream can never hold up another. Each
+  // field below is the highest event_sequence the control plane has stored in that
+  // stream for this node; 0 when it has none. The node replays every retained event of
+  // the stream with a higher sequence, in order, before sending new ones. If its
+  // retention has already dropped part of that range it sends one
+  // InferenceServiceReplicaEvent of kind `events-lost` whose context names the stream and
+  // the missing range, so a gap is always visible rather than silent.
+  uint64 last_received_inference_service_replica_event_sequence = 8;
+  uint64 last_received_error_report_event_sequence = 9;
+  uint64 last_received_software_update_event_sequence = 10;
+  // The release this control plane runs, in the release vocabulary (X.Y.Z or
+  // X.Y.Z-rc.N); empty when the control plane cannot name its own release. The
+  // inference node logs it beside its own, and says so when its own major version
+  // is older (the node is then in the update_required state on the control plane).
+  string control_plane_version = 11;
+}
+
+message ControlPlaneTopology {
+  uint64 topology_revision = 1;
+  repeated ControlPlaneEndpoint endpoints = 2;
+}
+
+// One control-plane machine an inference node connects to. Every connection the node
+// opens (the management stream, file transfers, leaving, joining, the inference API
+// tunnel, and the metrics writes) dials this address on this port, the machine's
+// inference port (443 by default). A host name in the address is the TLS server name
+// (SNI) the node sends and the name the server certificate must carry; an IP address
+// sends no server name and must be in the certificate's IP addresses. The edge proxy
+// there terminates TLS and routes by path. The list of endpoints is the node's list of
+// control-plane machines.
+message ControlPlaneEndpoint {
+  string control_plane_node_id = 1;
+  // The machine's address: an IP address (IPv6 without brackets) or a host name.
+  string address = 2;
+  // The machine's inference port, where every inference node connection arrives.
+  uint32 management_port = 3;
+  bool enabled = 4;
+}
+
+// A revision is a complete replacement for all older desired state.
+message DesiredState {
+  string inference_node_id = 1;
+  uint64 desired_state_revision = 2;
+  google.protobuf.Timestamp created_at = 3;
+  // The model weights to keep, read by inference nodes of an earlier release of this
+  // major version. The control plane fills it from the same records as
+  // cached_file_sets, with the cached file sets whose content kind is model weights.
+  repeated ModelWeightSpec model_weights = 10;
+  repeated ModelImageSpec model_images = 11;
+  repeated InferenceServiceReplicaSpec inference_service_replicas = 12;
+  ConnectionSpec connections = 13;
+  ModelStorageSpec model_storage = 14;
+  // Where and how much the inference node keeps of its error report packages. The node
+  // defaults (<data directory>/error-reports, 2 GiB) apply until a revision names them.
+  ErrorReportSettings error_reports = 15;
+  // The lifecycle manager release the inference node's updater resolves: an exact
+  // version and the SHA-256 of that release's manifest, never "latest". Absent means
+  // no update is requested and the node keeps its running version; the updater treats
+  // a pin equal to the running version as already satisfied. This field is not one of
+  // the reconciliation resources: the switch is restart-by-exit, the completion
+  // signal is the reconnecting NodeHello.lifecycle_manager_version, and progress is
+  // reported as node events (see the management contract document).
+  LifecycleManagerReleaseSpec lifecycle_manager_release = 16;
+  // True: this message changes only the software update pin. The inference node
+  // hands lifecycle_manager_release to its updater and keeps everything else it runs
+  // exactly as it is: it ignores every other field, does not replace its accepted
+  // desired state, and answers with no DesiredStateResult. The control plane sends it
+  // to an inference node in the update_required state (an older major version), and
+  // only after an operator requested the update. inference_node_id,
+  // desired_state_revision, lifecycle_manager_release and this field are part of the
+  // contract that never breaks.
+  bool lifecycle_manager_release_only = 17;
+  // How long a removed replica's running requests may take to finish before its
+  // workload is stopped. Every removal (fewer replicas, an undeploy, a replaced
+  // replica) first takes the replica out of the API gateway's routes and waits for the
+  // API gateway to confirm it (at most 5 seconds, a node constant), then waits for the
+  // requests already running on the replica, at most this long, then stops it. Absent:
+  // the node default, 30 seconds; zero or negative: no wait for running requests; above
+  // 600 seconds the node uses 600 (the control plane refuses such values before they
+  // reach a node). Set by an administrator (Configuration, Network tab; GET/PUT
+  // /api/config/replica-removal). Node-wide, not per replica, so changing it restarts no
+  // replica; a removal already under way keeps the value it started with. A node of a
+  // release before this field ignores it and stops a removed replica without waiting.
+  google.protobuf.Duration replica_removal_request_grace = 18;
+  // When set, the complete list of cached file sets the inference node keeps: a node
+  // that reads this field acts on it alone, ignores model_weights, and removes from its
+  // disk every cached file set it holds that is not listed and that no replica or job of
+  // this revision names. When unset (a control plane of an earlier release), the node
+  // acts on model_weights and keeps every cached file set of another content kind.
+  CachedFileSets cached_file_sets = 19;
+}
+
+// An exact lifecycle-manager release pin: the version the inference node
+// should run and the SHA-256 of the release manifest that version's artifacts
+// are verified against. The control plane fills both from the release it
+// offers; the node verifies the manifest digest before trusting anything
+// inside it.
+message LifecycleManagerReleaseSpec {
+  // The clean release version, e.g. "3.1.0"; an rc number never appears here.
+  string version = 1;
+  // SHA-256 (hex, 64 characters) of the release manifest at
+  // releases/v<version>/manifest.json on the distribution service.
+  string manifest_sha256 = 2;
+  // Set by the control plane when the release server's update API answers
+  // update_method in-place-with-maintenance for this node's update, and only
+  // with the operator's consent; never by an operator directly. The node enters maintenance (reason SOFTWARE_UPDATE, the
+  // default grace period of 3 minutes) before it switches to
+  // the release, and switches once it is in maintenance; the switched-to
+  // release, or the previous one after a rollback, ends it, and so does an
+  // update that fails before the switch. A maintenance an operator started
+  // earlier stays, and the update does not wait for a grace period. False:
+  // replicas, jobs and downloads keep running through the switch.
+  bool enter_maintenance_before_switch = 3;
+}
+
+// How an inference node verifies model weights it downloads from OnPrem AI model
+// storage: the signing policy of the model catalog the node's weights came from.
+// The node verifies every SHA256SUMS.sigstore.json against the OnPrem AI trusted
+// root its release carries. The identity and issuer are not secrets.
+message ModelStorageSpec {
+  bool verify_signatures = 1;
+  // The exact subject alternative name the signing certificate must carry; required
+  // when verify_signatures is set.
+  string sigstore_identity = 2;
+  // The OIDC issuer the signing certificate must carry; empty pins the identity
+  // alone. The OnPrem AI Signing Root CA's certificates carry no issuer, and only
+  // certificates chaining to the trusted root the node carries verify at all.
+  string sigstore_issuer = 3;
+}
+
+// Settings for the inference node's error report packages, edited by the operator on the
+// control plane and delivered through desired state so no node-side setting is needed.
+message ErrorReportSettings {
+  string package_directory = 1;   // absolute; empty means "<data directory>/error-reports"
+  uint64 package_cap_bytes = 2;   // total bytes kept before the oldest packages are evicted; 0 means the node default, 2 GiB
+}
+
+message ModelWeightSpec {
+  // The model weights cache key: the name computed from the source by its provider's
+  // rule, the same on every inference node, and the directory name of the cached files
+  // (`<INFERENCE_NODE_DATA_DIRECTORY>/cached-file-sets/<provider>/<model_weights_cache_key>`).
+  // Nobody chooses it; both sides refuse a key that differs from their own derivation. It
+  // is unique only together with `provider`. The files behind it are a cache: a deleted
+  // directory is downloaded again.
+  // - OnPrem AI: `<repository>`, followed by `--sel-<7 hex>` when the source has a file
+  //   selection.
+  // - Hugging Face: `<org>--<repo>--commit-<7 hex>`, followed by `--sel-<7 hex>` when
+  //   the source has a file selection; the commit part is the first seven characters of
+  //   the pinned commit.
+  // `<7 hex>` of a selection is the start of the SHA-256 of the selected paths, sorted
+  // and joined with newlines: it covers the list of paths only, never their content, so
+  // a publisher's correction of a file keeps the key.
+  string model_weights_cache_key = 1;
+  reserved 2, 3;
+  reserved "directory_name", "sources";
+  RetentionPolicy retention = 4;
+  CachedFileSetSource source = 5;
+}
+
+// The cached file sets an inference node keeps, as one list (DesiredState.cached_file_sets).
+message CachedFileSets {
+  repeated CachedFileSetSpec specs = 1;
+}
+
+// What the files of a cached file set are used for. The download, the cache and the
+// directory on disk are the same for every content kind; it decides which mounts may
+// name the set and the list an operator sees it in.
+enum ContentKind {
+  CONTENT_KIND_UNSPECIFIED = 0;
+  // An inference engine loads them; a replica mounts them.
+  CONTENT_KIND_MODEL_WEIGHTS = 1;
+  // A benchmark load generator reads them; a replica job mounts them.
+  CONTENT_KIND_BENCHMARKS = 2;
+}
+
+// A pinned set of files from one source that the inference node keeps in its file
+// cache, at <file cache directory>/<provider>/<cache_key>, downloaded once and mounted
+// read-only by whoever names it. The files are required state: a lost file is
+// downloaded again.
+message CachedFileSetSpec {
+  // The directory name in the cache, derived from the source by its provider's rule
+  // (the rules of ModelWeightSpec.model_weights_cache_key); unique together with the
+  // provider. Both sides refuse a key that differs from their own derivation.
+  string cache_key = 1;
+  ContentKind content_kind = 2;
+  // When the control plane drops the set from the desired state once no replica or job
+  // names it: RETAIN never, REMOVE_WHEN_UNUSED then.
+  RetentionPolicy retention = 3;
+  CachedFileSetSource source = 4;
+}
+
+// Where to download one cached file set from. Exactly one provider.
+message CachedFileSetSource {
+  oneof provider {
+    OnpremAiModelSource onprem_ai = 1;
+    HuggingFaceModelSource huggingface = 2;
+  }
+}
+
+// The files of a source the inference node downloads. An unset selection (the field
+// absent on the source) downloads every file of the repository; a set one downloads
+// exactly `files`, and none when `files` is empty.
+message FileSelection {
+  repeated string files = 1;
+}
+
+// A signed repository in OnPrem AI model storage, by its published name, one safe path
+// component (<org>--<model>[--<variant>]). The cache key is that name. Every
+// selected path must be named by the repository's signed SHA256SUMS, which the node
+// keeps on disk unchanged beside its signature.
+message OnpremAiModelSource {
+  reserved 1, 2;
+  reserved "model_dir_name", "files";
+  string repository = 3;
+  FileSelection selection = 4;
+}
+
+// A Hugging Face repository at a pinned commit.
+message HuggingFaceModelSource {
+  string repository = 1;         // org/repo
+  string revision = 2;           // 40-character commit; branches and tags are rejected
+  reserved 3, 4, 5;
+  reserved "subdirectory", "files", "exclude";
+  FileSelection selection = 6;
+}
+
+message ModelImageSpec {
+  string model_image_id = 1;
+  string image_reference = 2;
+  string expected_digest = 3;
+  RetentionPolicy retention = 4;
+}
+
+enum RetentionPolicy {
+  RETENTION_POLICY_UNSPECIFIED = 0;
+  RETENTION_POLICY_RETAIN = 1;
+  RETENTION_POLICY_REMOVE_WHEN_UNUSED = 2;
+}
+
+message ConnectionSpec {
+  reserved 1, 2;
+  reserved "inference_gateway", "victoria_metrics_remote_write";
+  // Every connection an inference node opens goes to the control-plane machine its
+  // management stream is connected to, on that machine's inference port, and moves with
+  // the management stream to another machine. So the desired state names no address:
+  // these two fields only switch two of those connections on or off. The management
+  // stream and file transfers have no switch; they always run.
+  //
+  // The control plane sets both to true once a control-plane address for inference nodes
+  // is in effect (Configuration page), and both to false while there is none. An operator
+  // does not set them one by one.
+  //
+  // true: the node opens the inference API tunnel, which carries the inference requests
+  // the control plane's API gateway routes to this node's replicas. false: the node
+  // closes it, and the API gateway routes no requests to this node.
+  bool inference_api_tunnel_enabled = 5;
+  // true: the node sends its metrics (GPU, host and replica samples) to the control
+  // plane's metrics store. false: the node stops its metrics agent and takes no samples
+  // for the store; samples it took but could not send yet stay in its queue on disk.
+  bool metrics_forwarding_enabled = 6;
+  // The root certificates the node verifies every control-plane endpoint with, PEM.
+  // It travels in the desired state so that a root rotation reaches every node the
+  // way every other change does; during a rotation it carries both roots.
+  repeated string trust_bundle_pem = 3;
+  // The control plane's admin address (the admin UI, the control-plane API and MCP, on
+  // the control plane port): https://<address>[:port]. The node never connects to it;
+  // `onprem-ai-ctl login` offers it as the default address to sign in to.
+  // Empty until the control plane has an address for inference nodes.
+  string control_plane_api_url = 4;
+}
+
+message DesiredStateResult {
+  uint64 desired_state_revision = 1;
+  ApplyState state = 2;
+  repeated ResourceResult resources = 3;
+  ErrorDetail error = 4;
+}
+
+enum ApplyState {
+  APPLY_STATE_UNSPECIFIED = 0;
+  APPLY_STATE_ACCEPTED = 1;
+  APPLY_STATE_RECONCILING = 2;
+  APPLY_STATE_APPLIED = 3;
+  APPLY_STATE_REJECTED = 4;
+}
+
+message ResourceResult {
+  string resource_id = 1;
+  ResourceKind kind = 2;
+  ResourcePhase phase = 3;
+  ErrorDetail error = 4;
+}
+
+enum ResourceKind {
+  RESOURCE_KIND_UNSPECIFIED = 0;
+  RESOURCE_KIND_MODEL_WEIGHT = 1;
+  RESOURCE_KIND_MODEL_IMAGE = 2;
+  RESOURCE_KIND_INFERENCE_SERVICE_REPLICA = 3;
+  RESOURCE_KIND_CONNECTION = 4;
+}
+
+// Per-resource state inside a DesiredStateResult. Internal aggregation only: it decides
+// when a revision is APPLIED and is never shown to an operator. PENDING means no work
+// on this resource has started, whatever the reason; IN_PROGRESS means the node is
+// actively changing it.
+enum ResourcePhase {
+  RESOURCE_PHASE_UNSPECIFIED = 0;
+  RESOURCE_PHASE_PENDING = 1;
+  RESOURCE_PHASE_IN_PROGRESS = 2;
+  RESOURCE_PHASE_READY = 3;
+  RESOURCE_PHASE_REMOVING = 4;
+  RESOURCE_PHASE_FAILED = 5;
+}
+
+// One running copy of an inference service on this node: a fixed set of GPUs, one
+// container set with its network, one unit of reconciliation. The inference service
+// (the group of replicas serving one catalog entry) exists on the control plane only.
+message InferenceServiceReplicaSpec {
+  string inference_service_replica_id = 1;
+  // Opaque names relative to the node's model weights root, `<provider>/<model_weights_cache_key>`.
+  // The node checks each for READY through the model weight loop and bind-mounts it;
+  // it never parses the name and never learns a provider or source.
+  // Read by inference nodes of an earlier release of this major version; the control
+  // plane fills it with the same names as cached_file_set_mounts.
+  repeated string model_weight_directories = 2;
+  GpuRequest gpu = 3;
+  ReplicaTransitionPolicy transition = 4;
+  string inference_service_id = 5;
+  // Stamped by the control plane on a restart request. Part of the spec fingerprint, so
+  // a change makes the replica a replacement of itself: stop, drain, start, same id.
+  google.protobuf.Timestamp restarted_at = 6;
+  // The model name this replica serves under: what clients send as `model`, and what the
+  // API gateway routes on. Empty means the inference service has no model name and is
+  // reached only through the gateway by `inference_service_id`. It is a routing label and
+  // never an identity; the node passes it to the API gateway unchanged and never parses it.
+  string routing_model_id = 8;
+  // The API gateway path prefixes this replica answers under for its passthrough APIs, each
+  // a path with the routing model id filled in (`/ocr-prod/ocr`), matched by whole
+  // path segments: the gateway removes the prefix and forwards the rest. Empty when the
+  // inference service has no passthrough API. The node passes them to the API gateway
+  // unchanged (`InferenceGatewayRoute.paths`) and never parses them.
+  repeated GatewayPathPrefix gateway_path_prefixes = 14;
+  // The port that answers each API family routed by the request's `model` (OpenAI,
+  // Anthropic). The node passes them with the replica's route
+  // (`InferenceGatewayRoute.api_family_upstreams`).
+  repeated ApiFamilyUpstream api_family_upstreams = 15;
+  // The ports the engine publishes its event streams on (the deploy profile's
+  // `engine_events`): the API gateway reaches them only by a byte stream.
+  repeated GatewayUpstream byte_stream_upstreams = 16;
+  // Together, `gateway_path_prefixes`, `api_family_upstreams` and
+  // `byte_stream_upstreams` are every port of the replica the API gateway reaches;
+  // every other exposed port is reachable only by the replica's own containers.
+
+  // Phase time limits are the node's own, resolved per inference engine.
+  reserved 7, 10, 12;
+  reserved "phase_time_limits", "container", "assets";
+
+  oneof execution {
+    DirectProcessExecutionSpec direct_process = 11;
+    // The deployment plan this replica runs as written: the node fetches its files
+    // over the file transfer, verifies them, and executes its compose.yaml.
+    DeploymentPlanReference deployment_plan = 13;
+  }
+  // <provider>/<cache_key> of the cached file sets the inference node waits for until
+  // they are ready, then bind-mounts read-only into the replica. A node that reads this
+  // field acts on it and ignores model_weight_directories.
+  repeated string cached_file_set_mounts = 17;
+}
+
+// A port of one of the replica's containers that the API gateway connects to (the
+// container listens; the gateway connects), as the deploy profile names it (the
+// `container` and `port` of an API or engine event). The node reaches no other
+// port of the replica on the gateway's behalf.
+message GatewayUpstream {
+  // The container's name: the compose service's name in the replica's deployment plan.
+  string container = 1;
+  // The port inside the container, one the compose service lists in `expose`.
+  uint32 port = 2;
+}
+
+// One passthrough API's path on the API gateway: the prefix clients call under, the prefix
+// the engine receives in its place, and the port that answers it.
+message GatewayPathPrefix {
+  // `/ocr-prod/ocr`: whole path segments, no trailing `/`.
+  string path_prefix = 1;
+  // `/api/v2`, or `/` (the prefix is removed and nothing put in its place).
+  string upstream_path_prefix = 2;
+  GatewayUpstream gateway_upstream = 3;
+}
+
+// The API families the API gateway speaks to a replica.
+enum ApiProtocol {
+  API_PROTOCOL_UNSPECIFIED = 0;
+  API_PROTOCOL_OPENAI = 1;
+  API_PROTOCOL_ANTHROPIC = 2;
+  // The deploy profile's `proxy` API family: requests forwarded under a path prefix.
+  API_PROTOCOL_PROXY = 3;
+}
+
+// The port that answers one API family routed by the request's `model`. One entry per
+// family a replica serves; never API_PROTOCOL_UNSPECIFIED, never a family twice. A proxy
+// API is routed by its path instead (`GatewayPathPrefix`).
+message ApiFamilyUpstream {
+  ApiProtocol api_protocol = 1;
+  GatewayUpstream gateway_upstream = 2;
+}
+
+// One deployment plan: an immutable directory the control plane rendered once from a
+// deploy profile and this replica's placement, content-addressed by its tree digest.
+// The spec carries the plan's file list, never its bytes; the bytes travel over the
+// file transfer as
+// `inference-nodes/<inference_node_id>/deployment-plans/<deployment_plan_digest>/<relative_path>`
+// (contracts/file-transfer.md). The replica waits in DEPENDENCIES_LOADING until the node
+// holds every file with the size and SHA-256 listed here and the tree digest matches.
+//
+// Two facts of the plan also ride the spec, because the node needs them before the
+// plan's bytes arrive: the GPU UUIDs (`GpuRequest.device_ids`, for the transition locks
+// and the drain) and the model weight directories (`model_weight_directories`, for the
+// model weight loop's in-use guard). They are an index of the plan, derived when it was
+// rendered, and the node refuses a plan that disagrees with them.
+message DeploymentPlanReference {
+  // `tree-<sha256>`: SHA-256 over every file's relative path, a NUL byte, the file's
+  // lowercase hex SHA-256 and a newline, in byte order of the paths -- the tree digest
+  // directory model catalogs use for their revision ids.
+  string deployment_plan_digest = 1;
+  // The plan format: which compose subset the plan's compose.yaml is written in and
+  // which render-time fields it carries. Checked against the node's
+  // NodeCapabilities.supported_deployment_plan_format_versions.
+  uint32 deployment_plan_format_version = 2;
+  repeated DeploymentPlanFile files = 3;
+  // The env files this replica runs with, at the versions it is pinned to, in the
+  // operator's attachment order. Without `container_path`, an env file is one the plan
+  // names in its services' `env_file:` lists (a later file overrides an earlier one for
+  // the same key). With `container_path`, it is mounted: every container of the replica
+  // gets the file read-only at that path, and no `env_file:` list names it. The node
+  // writes the bytes into the replica's env files directory with mode 0600 and refuses
+  // a plan naming an env file not pinned here.
+  // SECRET: `env_file_bytes` is never logged, never written into an error report
+  // package, and never echoed in a result or event.
+  repeated PinnedEnvFile pinned_env_files = 4;
+}
+
+// One env file version a replica is pinned to. The control plane decrypts exactly the
+// pinned version and sends it inline, so the desired-state fingerprint covers its bytes
+// and a changed value is a changed desired state.
+message PinnedEnvFile {
+  // The env file's control-plane id (a UUID).
+  string env_file_id = 1;
+  // The pinned version of that env file, counted from 1.
+  uint64 env_file_version_number = 2;
+  // The env file's filename: the name the plan's `env_file:` lists use, and the name of
+  // the file the node writes. In deployment plan format 4, `<name>.env` with `<name>`
+  // of `a-z0-9-_`; from format 5, 1 to 128 of `A-Za-z0-9._-`, never `.` or `..`. No
+  // path separators. Fixed when the plan was rendered; renaming the env file later
+  // changes future renders only.
+  string env_file_name_as_rendered = 3;
+  // SECRET. The env file version's bytes, verbatim: dotenv text (`KEY=value` lines) for
+  // an env file the `env_file:` lists name, any text for a mounted one. Their SHA-256 is
+  // `env_file_sha256`. Empty when `env_file_version_deleted` is set.
+  bytes env_file_bytes = 4;
+  // The pinned version was deleted on the control plane (an operator removed it, for
+  // example after a leak), so its bytes no longer exist anywhere to send. The node runs
+  // no container of this replica and fails it, naming the env file and version; a
+  // restart pins the env file's current version. Never an empty file in its place.
+  bool env_file_version_deleted = 5;
+  // SHA-256 of the env file version's bytes as 64 lowercase hex characters, computed
+  // when the version was saved. Not secret: a hash of the file cannot be turned back
+  // into its values, so this, never `env_file_bytes`, is what logs, error reports,
+  // results and the UI show to identify a pinned version. The node verifies
+  // `env_file_bytes` against it before writing the file. Set also when
+  // `env_file_version_deleted` is, so the failure names exactly which version is gone.
+  string env_file_sha256 = 6;
+  // Set for a mounted env file: the absolute path inside every container of the replica
+  // where the file appears, read-only. Plain segments only (no `.` or `..`), at most 512
+  // characters, and never a path the plan's own volumes mount. Empty for an env file the
+  // plan's `env_file:` lists name. Only plans of deployment plan format 5 or newer pin a
+  // mounted env file.
+  string container_path = 7;
+}
+
+message DeploymentPlanFile {
+  // Relative to the plan directory, for example "compose.yaml" or
+  // "container-files/chat_template.jinja": no leading '/', no '.' or '..' components.
+  string relative_path = 1;
+  uint64 size_bytes = 2;
+  // SHA-256 of the file's bytes as 64 lowercase hex characters.
+  string sha256 = 3;
+}
+
+message DirectProcessExecutionSpec {
+  InferenceEngine engine = 1;
+  repeated string args = 2;
+  repeated EnvironmentVariable environment = 3;
+  HealthCheckSpec health_check = 4;
+}
+
+message EnvironmentVariable {
+  string name = 1;
+  oneof source {
+    string value = 2;
+    string secret_id = 3;
+  }
+}
+
+message HealthCheckSpec {
+  oneof probe {
+    HttpHealthCheck http = 1;
+    TcpHealthCheck tcp = 2;
+  }
+  google.protobuf.Duration interval = 3;
+  google.protobuf.Duration timeout = 4;
+  google.protobuf.Duration start_period = 5;
+  uint32 retries = 6;
+}
+
+message HttpHealthCheck {
+  string path = 1;
+  uint32 port = 2;
+}
+
+message TcpHealthCheck {
+  uint32 port = 1;
+}
+
+message ReplicaTransitionPolicy {
+  string exclusive_resource_group = 1;
+  ReplacementStrategy replacement_strategy = 2;
+  GpuDrainPolicy gpu_drain = 3;
+}
+
+enum ReplacementStrategy {
+  REPLACEMENT_STRATEGY_UNSPECIFIED = 0;
+  REPLACEMENT_STRATEGY_STOP_BEFORE_START = 1;
+}
+
+message GpuDrainPolicy {
+  uint64 maximum_used_vram_bytes = 1;
+  google.protobuf.Duration stable_for = 2;
+  google.protobuf.Duration timeout = 3;
+  google.protobuf.Duration poll_interval = 4;
+}
+
+message GpuRequest {
+  uint32 count = 1;
+  // Reserved for MIG partitions, which are not implemented yet; GPU_MODE_MIG is
+  // refused until they are. Nodes ignore this field for admission.
+  GpuMode mode = 2;
+  string product = 3;
+  string mig_profile = 4;
+  // GPU UUIDs; they take precedence over `count` and `product` when set.
+  repeated string device_ids = 5;
+  // A replica is admitted to its GPUs by UUID alone and its engine sizes itself to
+  // them; there is no requested share of a GPU's memory.
+  reserved 6;
+  reserved "vram_allocation_bytes";
+}
+
+enum GpuMode {
+  GPU_MODE_UNSPECIFIED = 0;
+  GPU_MODE_FULL = 1;
+  GPU_MODE_MIG = 2;
+}
+
+enum IngressExposure {
+  INGRESS_EXPOSURE_UNSPECIFIED = 0;
+  INGRESS_EXPOSURE_NONE = 1;
+  INGRESS_EXPOSURE_HOST_LOCAL = 2;
+  // The API gateway sends client requests here; a replica has exactly one such port.
+  INGRESS_EXPOSURE_GATEWAY = 3;
+  // Reachable by a byte stream the control plane opens through the inference API tunnel
+  // (contracts/inference-node-transport.md, "Byte streams"), never by a client request:
+  // a replica's port that speaks its own protocol, such as a KV cache event port.
+  INGRESS_EXPOSURE_BYTE_STREAM = 4;
+}
+
+enum TransportProtocol {
+  TRANSPORT_PROTOCOL_UNSPECIFIED = 0;
+  TRANSPORT_PROTOCOL_TCP = 1;
+  TRANSPORT_PROTOCOL_UDP = 2;
+}
+
+// A snapshot fully replaces the control plane's previous observed state for
+// this node.
+message NodeSnapshot {
+  string snapshot_id = 1;
+  string inference_node_id = 2;
+  string boot_id = 3;
+  uint64 observed_state_revision = 4;
+  uint64 applied_desired_state_revision = 5;
+  google.protobuf.Timestamp observed_at = 6;
+  repeated StorageInventory storage = 7;
+  reserved 8;
+  reserved "gpu_devices";
+  repeated ModelWeightDirectory model_weights = 9;
+  repeated ModelImage model_images = 10;
+  repeated TransferProgress transfers = 11;
+  repeated InferenceServiceReplicaStatus inference_service_replicas = 12;
+  repeated ConnectionStatus connections = 13;
+  NodeHardwareInventory hardware_inventory = 14;
+  NodeDataDirectories data_directories = 15;
+  // Every deployment plan this node holds complete and verified, by
+  // `deployment_plan_digest`, sorted. The control plane uploads a desired plan missing
+  // here again; a plan is never sent to a node that lists it.
+  repeated string held_deployment_plan_digests = 16;
+  // The address the internet sees for this node's egress, as the license server observed
+  // it. Absent until the node has had one answer: an air-gapped node, a node whose
+  // license server has no such endpoint, or one that never reached it. Diagnostic only;
+  // nothing ever connects to it.
+  ObservedPublicAddress observed_public_address = 17;
+  // The state of this node's GPU health monitoring (the DCGM exporter container the
+  // node runs beside its replicas). Absent on a node that has not reported one yet.
+  GpuHealthMonitoringStatus gpu_health_monitoring = 18;
+  // Whether the management stream this snapshot travels on is connected through an
+  // address of the recovery list: an address this node connected through before that the
+  // control plane no longer announces, tried only after every announced address failed
+  // (docs/architecture/inference-mesh-connectivity.md). The address itself is the
+  // management connection status's endpoint. False while connected through an announced
+  // address.
+  optional bool management_stream_through_recovery_endpoint = 19;
+  // While management_stream_through_recovery_endpoint is true: the announced addresses
+  // (`host:port`, as dialled) this node could not reach, sorted, and when the first of
+  // the consecutive failed rounds over them began. Empty and absent otherwise.
+  repeated string unreachable_announced_control_plane_endpoints = 20;
+  google.protobuf.Timestamp announced_control_plane_endpoints_unreachable_since = 21;
+  // The latest check of each announced address (`host:port`, as dialled), sorted by
+  // endpoint: whether this node can open a new connection to it. The address its
+  // management stream runs through is listed as passed while it is announced (the stream
+  // proves it; it is not checked again). Every other announced address is checked once
+  // per round: a connection through the outer TLS (the certificate must name the
+  // address), the WebSocket and the inner TLS, closed before any registration, so the
+  // stream in use is never replaced. Empty means no check has run yet, not that nothing
+  // is reachable. The control plane retires an address it announced before only once
+  // every inference node that is not removed reports the address that replaces it as
+  // passed (docs/architecture/control-plane-address.md).
+  repeated AnnouncedControlPlaneEndpointCheck announced_control_plane_endpoint_checks = 22;
+  // The node's maintenance. Unset from a node of an earlier release, which takes work.
+  NodeMaintenance maintenance = 23;
+  // Every cached file set the inference node holds, of every content kind. Read by a
+  // control plane of this release; model_weights carries those whose content kind is
+  // model weights for a control plane of an earlier release.
+  repeated CachedFileSet cached_file_sets = 24;
+}
+
+// The state of this node's GPU health monitoring: running, not applicable, or
+// failed. Not applicable: this node has no NVIDIA GPU or no container runtime, so
+// it does not collect GPU health metrics by design. Failed: the exporter should
+// run but does not, and `failure_reason` carries the complete operator-facing
+// reason, including the exporter's own error when it stated one. `error_report_id`
+// names the error report the failure wrote, when it wrote one; empty when it did
+// not.
+message GpuHealthMonitoringStatus {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    RUNNING = 1;
+    NOT_APPLICABLE = 2;
+    FAILED = 3;
+  }
+  State state = 1;
+  string failure_reason = 2;
+  string error_report_id = 3;
+}
+
+// This inference node's own source address as a server on the far side of its NAT saw it:
+// the node asks the license server's `GET /v1/network/get-source-address` and reports the
+// latest answer with when it was received.
+message ObservedPublicAddress {
+  // An IPv4 or IPv6 address, in its canonical text form.
+  string address = 1;
+  // When the node received the license server's answer.
+  google.protobuf.Timestamp observed_at = 2;
+}
+
+// Where this inference node keeps its files. The data directory is set at installation
+// through an environment variable and only reported; the cached file set directory
+// defaults to `<data_directory>/cached-file-sets` and is changed through
+// ChangeCachedFileSetDirectoryRequest (or the node's local CLI).
+message NodeDataDirectories {
+  string data_directory = 1; // INFERENCE_NODE_DATA_DIRECTORY, resolved
+  reserved 2, 3, 4, 5;
+  reserved "database_path", "error_report_package_directory", "model_weights_directory";
+  // The absolute directory holding this node's cached file sets (model weights and
+  // benchmark files) and their download records.
+  string cached_file_set_directory = 6;
+}
+
+message NodeHardwareInventory {
+  uint32 schema_version = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  OperatingSystemIdentity operating_system = 3;
+  SystemIdentity system = 4;
+  repeated ProcessorIdentity processors = 5;
+  repeated ComputeDevice compute_devices = 6;
+  BaseboardIdentity baseboard = 7;
+  FirmwareIdentity firmware = 8;
+  // The machine-identity signals of the hardware fingerprint (the
+  // hardware-fingerprint-reidentification proposal): the TPM endorsement key's
+  // public half as one opaque string (the security chip's own identity; absent
+  // on a machine with no TPM or without the read), the physical network
+  // interfaces' MAC addresses, and the local disks' serial numbers with
+  // removable disks excluded -- each sorted, each an honest absence when the
+  // node cannot read it. Collected so the control plane can recognize a machine
+  // whose node software was removed and reinstalled; stripped from every
+  // published tested-system snapshot.
+  optional string tpm_ek_public_key = 9;
+  repeated string network_interface_mac_addresses = 10;
+  repeated string disk_serial_numbers = 11;
+  // The machine's local disks and the filesystems on them. What each one is
+  // travels here, with the inventory; how full each filesystem is travels in
+  // HostTelemetry.filesystem_usage, with CPU and memory.
+  repeated DiskIdentity disks = 12;
+  repeated FilesystemIdentity filesystems = 13;
+  // The machine's CPUs and memory as installed: the hardware threads the
+  // operating system schedules on, the physical cores behind them, the memory,
+  // and the swap space. Facts of the machine, sent with the inventory; how much of
+  // each is in use travels in HostTelemetry. Absent when the node cannot read one.
+  optional uint32 logical_cpu_count = 14;
+  optional uint32 physical_cpu_core_count = 15;
+  optional uint64 memory_total_bytes = 16;
+  optional uint64 swap_total_bytes = 17;
+  // The addresses on the machine's network interfaces, in canonical text
+  // form (IPv4 dotted, IPv6 as RFC 5952 writes it), sorted: the interfaces
+  // that are up and physical (the same rule as the MAC addresses above:
+  // bridges, veths, bonds, tun/tap and containers' interfaces are not listed),
+  // loopback and link-local addresses excluded. A diagnostic fact of where the
+  // machine sits on its networks; nothing connects to it, because inference
+  // nodes dial out. An empty list when the node can read none.
+  repeated string network_interface_addresses = 18;
+  // How the machine's GPUs are connected to each other: one entry per pair.
+  // Empty with fewer than two GPUs, and when the node cannot read it (the
+  // nvidia-smi fallback, another vendor).
+  repeated GpuPairConnection gpu_pair_connections = 19;
+}
+
+// One local block device the machine stores data on: a whole disk, never a
+// partition or a logical volume (those carry filesystems).
+message DiskIdentity {
+  // The kernel's name for the disk ("nvme0n1", "sda").
+  string name = 1;
+  optional string model = 2;
+  optional string vendor = 3;
+  optional uint64 size_bytes = 4;
+  // "nvme", "ssd", or "hdd"; absent when the node cannot tell.
+  optional string media = 5;
+  optional bool removable = 6;
+}
+
+// One local filesystem, once however many times it is mounted: the device it
+// lives on names it. Pseudo and in-memory filesystems (tmpfs, overlay,
+// squashfs, proc, ...) are not listed.
+message FilesystemIdentity {
+  // The device the filesystem lives on ("/dev/nvme0n1p1",
+  // "/dev/mapper/vg--system-lv--persistent"); the key its usage is reported by.
+  string device = 1;
+  // The filesystem type ("ext4", "xfs", "btrfs", "vfat").
+  string type = 2;
+  // The mount point an operator reads it by: the shortest one it is mounted at.
+  string mount_point = 3;
+  // Every other mount point of the same filesystem, sorted.
+  repeated string other_mount_points = 4;
+  bool read_only = 5;
+  // The disk it lives on, by DiskIdentity.name; absent when the node cannot
+  // trace it to one (a network or virtual device).
+  optional string disk_name = 6;
+  // The Kubernetes volume's name ("pvc-46be18c8-3a1c-4618-99ea-4759252cb3d9")
+  // when the filesystem is a volume Kubernetes mounted for one of its pods:
+  // every mount point of it is a pod volume's
+  // (".../pods/<pod uid>/volumes/kubernetes.io~<plugin>/<volume name>[/mount]").
+  // Absent for the machine's own filesystems.
+  optional string kubernetes_volume_name = 7;
+}
+
+message OperatingSystemIdentity {
+  optional string id = 1;
+  optional string name = 2;
+  optional string version = 3;
+  optional string build_id = 4;
+  optional string architecture = 5;
+  // Opaque diagnostic metadata only; consumers must use the structured fields.
+  optional string description = 6;
+  optional string kernel_name = 7;
+  optional string kernel_version = 8;
+  optional string libc_name = 9;
+  optional string libc_version = 10;
+  // The operating system installation's own identity (/etc/machine-id on
+  // Linux, MachineGuid on Windows; macOS has none). An identity signal of the
+  // hardware fingerprint: it survives a node reinstall and changes on an
+  // operating system reinstall, which is why the fingerprint ranks it below
+  // every hardware tier.
+  optional string machine_id = 11;
+}
+
+message SystemIdentity {
+  optional string vendor = 1;
+  optional string model = 2;
+  optional string model_identifier = 3;
+  optional string display_name = 4;
+  optional string sku = 5;
+  optional string environment_type = 6;
+  IdentitySource identity_source = 7;
+  optional string vendor_display_name = 8;
+  optional string product_name = 9;
+  optional string product_version = 10;
+  optional string product_family = 11;
+  // The DMI identity facts of the hardware fingerprint: the SMBIOS system UUID
+  // and the system and chassis serials. They identify one machine, not just its
+  // model; root-only reads on Linux, so a node without the install-time grant
+  // reports them as absences.
+  optional string product_uuid = 12;
+  optional string serial = 13;
+  optional string chassis_serial = 14;
+}
+
+message BaseboardIdentity {
+  optional string vendor = 1;
+  optional string vendor_display_name = 2;
+  optional string model = 3;
+  optional string model_identifier = 4;
+  optional string version = 5;
+  // The board serial, an identity signal of the hardware fingerprint.
+  optional string serial = 6;
+}
+
+message FirmwareIdentity {
+  optional string vendor = 1;
+  optional string vendor_display_name = 2;
+  optional string version = 3;
+  optional string release_date = 4;
+}
+
+message ProcessorIdentity {
+  optional string processor_id = 1;
+  optional string kind = 2;
+  optional string vendor = 3;
+  optional string model = 4;
+  optional string display_name = 5;
+  optional string architecture = 6;
+  optional string instruction_set = 7;
+  IdentitySource identity_source = 8;
+}
+
+message ComputeDevice {
+  string compute_device_id = 1;
+  optional string kind = 2;
+  optional string vendor = 3;
+  optional string model = 4;
+  optional string display_name = 5;
+  string provider = 6;
+  optional string provider_device_id = 7;
+  PciIdentity pci = 8;
+  optional string parent_compute_device_id = 9;
+  optional string partition_profile = 10;
+  ComputeDeviceMemory memory = 11;
+  repeated ComputeDeviceAccessBackend access_backends = 12;
+  repeated string capabilities = 13;
+  IdentitySource identity_source = 14;
+  // The GPU's CUDA compute capability as the driver states it, major.minor
+  // ("12.0"): which instructions and number formats the GPU's kernels can
+  // use. Absent when the provider has no such notion or the driver could not
+  // report it.
+  optional string compute_capability = 15;
+  // The power limits the GPU allows, in watts: the one it starts with, and the
+  // range an administrator may set (nvidia-smi -pl). The limit enforced now is
+  // GpuTelemetry.power_limit_enforced_watts. Absent when not reported.
+  optional double power_limit_default_watts = 16;
+  optional double power_limit_settable_min_watts = 17;
+  optional double power_limit_settable_max_watts = 18;
+  // The GPU temperatures at which the driver slows the GPU down and at which
+  // it shuts the GPU off, in degrees Celsius. Absent when not reported.
+  optional double temperature_slowdown_celsius = 19;
+  optional double temperature_shutdown_celsius = 20;
+  // The video BIOS version as the driver states it ("98.02.2E.00.0B");
+  // absent when not reported.
+  optional string vbios_version = 21;
+  // The highest SM and memory clocks the GPU can run at, in MHz: the top of
+  // GpuTelemetry's sm_clock_megahertz and memory_clock_megahertz. Absent
+  // when not reported.
+  optional uint32 sm_clock_max_megahertz = 22;
+  optional uint32 memory_clock_max_megahertz = 23;
+  // How the GPU is attached to the machine, read once when the node starts and
+  // not again while it runs (a link that drops later is not seen here). The
+  // connections between two GPUs are in NodeHardwareInventory.gpu_pair_connections.
+  //
+  // The NUMA nodes whose memory is closest to the GPU, and the CPUs closest to
+  // it as a kernel CPU list ("0-23,48-71"): NVML's memory and CPU affinity,
+  // which walks the PCI bridges itself. Not NVML's own NUMA node id of the GPU,
+  // which exists only where the GPU is its own NUMA node (Grace systems), and
+  // not sysfs numa_node, which is -1 on machines whose firmware publishes no
+  // PCIe-to-NUMA table. Empty and absent when not reported.
+  repeated uint32 numa_node_ids = 24;
+  optional string cpu_affinity_list = 25;
+  // NVLink: the links the GPU has (the driver answers a state for them),
+  // the ones active, and the NVLink version of the active links ("4.0"; two
+  // versions comma-separated, "3.0, 4.0", when the active links differ).
+  // A PCIe card that takes an NVLink bridge has links with no bridge fitted,
+  // so only nvlink_active_link_count says NVLink is in use. A GPU without
+  // NVLink reports nvlink_link_count 0 and none of the others. Absent when
+  // not reported.
+  optional uint32 nvlink_link_count = 26;
+  optional uint32 nvlink_active_link_count = 27;
+  optional string nvlink_version = 28;
+  // The active links that lead to an NVSwitch (HGX and DGX boards), and the
+  // ones that lead straight to another GPU (an NVLink bridge).
+  optional uint32 nvlink_active_links_to_nvswitch = 29;
+  optional uint32 nvlink_active_links_to_gpu = 30;
+  // The NVLink fabric on NVSwitch systems, as the driver reported it when the
+  // node started: "not-started", "in-progress" or "completed". A GPU stuck in
+  // "in-progress" has no working NVLink: the fabric manager did not finish,
+  // and CUDA fails on it. Its health once completed: "healthy", "unhealthy"
+  // or "limited-capacity"; and the driver's error when the registration
+  // completed with one. Absent on a GPU without an NVLink fabric.
+  optional string nvlink_fabric_state = 31;
+  optional string nvlink_fabric_health = 32;
+  optional string nvlink_fabric_error = 33;
+  // The IOMMU mode of the GPU's PCI device on Linux: "off" (no IOMMU group),
+  // "passthrough" (identity) or "translated" (the kernel's DMA domains); any
+  // other kernel domain type as the kernel names it, lowercased ("unmanaged"
+  // for a device given to VFIO). On Linux bare metal, translated mode breaks
+  // direct copies between GPUs even where the driver allows them. Absent when
+  // not reported.
+  optional string iommu_mode = 34;
+}
+
+// How two GPUs of the machine are connected, as the driver reports it when
+// the node starts: one entry per unordered pair, never a second one for the
+// pair in the other order. compute_device_id_a is the GPU first in the
+// driver's order. Inside a virtual machine this is the hypervisor's
+// layout, not the machine's (SystemIdentity.environment_type says which).
+message GpuPairConnection {
+  // The two GPUs' compute device ids (the GPU UUIDs).
+  string compute_device_id_a = 1;
+  string compute_device_id_b = 2;
+  // The PCIe path between them, nearest shared point first, NVIDIA's
+  // nvidia-smi topo legend in brackets: "same-board" (one board with two
+  // GPUs), "single-pcie-switch" (PIX), "multiple-pcie-switches" (PXB),
+  // "host-bridge" (PHB, through the CPU), "numa-node-interconnect" (NODE,
+  // between host bridges in one NUMA node) or "cpu-interconnect" (SYS,
+  // between NUMA nodes: two sockets, or one socket split into several NUMA
+  // nodes). It is the PCIe path even when NVLink connects them too.
+  optional string pcie_path = 3;
+  // The active NVLink links that join the two GPUs directly (an NVLink
+  // bridge), and whether both reach an NVSwitch (HGX: every pair of the
+  // board); 0 and false for GPUs without NVLink. Absent when not reported.
+  optional uint32 nvlink_direct_link_count = 4;
+  optional bool nvlink_through_nvswitch = 5;
+  // Whether the driver allows direct copies from GPU a to GPU b, by kind (read
+  // in that one direction; the pair has no entry for b to a):
+  // read, write, atomics, over NVLink, over PCIe. Each is "ok" or the
+  // driver's reason: "chipset-not-supported", "gpu-not-supported",
+  // "topology-not-supported", "disabled-by-registry-key", "not-supported" or
+  // "driver-unknown". "ok" is the driver's view only: an IOMMU in translated
+  // mode (ComputeDevice.iommu_mode) or PCI ACS can still break or slow the
+  // copies. Absent when not reported.
+  optional string p2p_read = 6;
+  optional string p2p_write = 7;
+  optional string p2p_atomics = 8;
+  optional string p2p_nvlink = 9;
+  optional string p2p_pcie = 10;
+}
+
+message PciIdentity {
+  optional string address = 1;
+  optional string vendor_id = 2;
+  optional string device_id = 3;
+  optional string subsystem_vendor_id = 4;
+  optional string subsystem_device_id = 5;
+}
+
+message ComputeDeviceMemory {
+  optional string model = 1;
+  optional uint64 capacity_bytes = 2;
+  // The part of capacity_bytes the driver keeps for itself, which no program can
+  // allocate (NVIDIA: NVML's reserved, nvidia-smi's memory.reserved). capacity_bytes
+  // minus this is the most a program can hold on the device -- the base CUDA engines
+  // compute their memory share from -- before each process's own CUDA context and other
+  // programs' use. Absent when the node could not read it, and for vendors that report
+  // none.
+  optional uint64 driver_reserved_bytes = 3;
+}
+
+message ComputeDeviceAccessBackend {
+  string id = 1;
+  string status = 2;
+  optional string version = 3;
+}
+
+message IdentitySource {
+  string provider = 1;
+  string confidence = 2;
+}
+
+message StorageInventory {
+  StorageKind kind = 1;
+  string storage_id = 2;
+  uint64 capacity_bytes = 3;
+  uint64 used_bytes = 4;
+  uint64 available_bytes = 5;
+  bool writable = 6;
+  ErrorDetail error = 7;
+}
+
+enum StorageKind {
+  STORAGE_KIND_UNSPECIFIED = 0;
+  STORAGE_KIND_MODEL_WEIGHTS = 1;
+  STORAGE_KIND_MODEL_REGISTRY = 2;
+}
+
+message ModelWeightDirectory {
+  string resource_id = 1;      // model_weights_cache_key when the lifecycle manager created it, else empty
+  string directory_name = 2;   // directory name under the provider directory
+  string provider = 7;         // "onprem-ai" | "huggingface"; empty when not under a known provider directory
+  uint64 size_bytes = 3;
+  repeated LocalArtifact files = 4;
+  ResourcePhase phase = 5;
+  ErrorDetail error = 6;
+}
+
+// One cached file set as the inference node holds it.
+message CachedFileSet {
+  // The provider directory it is under; empty when it is under no known provider.
+  string provider = 1;
+  // Empty for a directory the lifecycle manager did not create.
+  string cache_key = 2;
+  // The directory's name under its provider directory.
+  string directory_name = 3;
+  // UNSPECIFIED for a directory the lifecycle manager did not create.
+  ContentKind content_kind = 4;
+  // The bytes on disk now: while it downloads, what has arrived.
+  uint64 size_bytes = 5;
+  repeated LocalArtifact files = 6;
+  ResourcePhase phase = 7;
+  ErrorDetail error = 8;
+  // The bytes of size_bytes that no other cached file set shares: files whose every
+  // name on disk is inside this set's directory (the node's own blob store aside,
+  // which lets go of a file with its last name). What removing this set frees.
+  // Unset when the node did not measure it (a node of an earlier release).
+  optional uint64 unshared_size_bytes = 9;
+}
+
+message LocalArtifact {
+  string relative_path = 1;
+  uint64 size_bytes = 2;
+  string sha256 = 3;
+}
+
+message ModelImage {
+  string resource_id = 1;
+  string image_reference = 2;
+  string digest = 3;
+  uint64 size_bytes = 4;
+  ResourcePhase phase = 5;
+  ErrorDetail error = 6;
+}
+
+message TransferProgress {
+  string transfer_id = 1;
+  string resource_id = 2;
+  ResourceKind resource_kind = 3;
+  TransferPhase phase = 4;
+  uint64 completed_bytes = 5;
+  uint64 total_bytes = 6;
+  uint32 progress_percent = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  ErrorDetail error = 10;
+  // Brief operator-facing line for the current phase, for example
+  // "Downloading 3 of 12 files". Complete failure detail belongs in `error`.
+  string status_message = 11;
+  // Recent throughput; 0 when unknown.
+  uint64 bytes_per_second = 12;
+  // When the next attempt of this transfer starts, set only while the node
+  // waits out a retry backoff between attempts (the phase stays
+  // TRANSFER_PHASE_DOWNLOADING and `status_message` says "Waiting to retry");
+  // unset in every other phase. The node retries on its own at this time;
+  // a newer desired-state revision retries the transfer immediately.
+  google.protobuf.Timestamp next_retry_at = 13;
+}
+
+enum TransferPhase {
+  TRANSFER_PHASE_UNSPECIFIED = 0;
+  TRANSFER_PHASE_QUEUED = 1;
+  TRANSFER_PHASE_DOWNLOADING = 2;
+  TRANSFER_PHASE_VERIFYING = 3;
+  TRANSFER_PHASE_COMPLETED = 4;
+  TRANSFER_PHASE_CANCEL_REQUESTED = 5;
+  TRANSFER_PHASE_CANCELLED = 6;
+  TRANSFER_PHASE_FAILED = 7;
+}
+
+enum GpuHealth {
+  GPU_HEALTH_UNSPECIFIED = 0;
+  GPU_HEALTH_HEALTHY = 1;
+  GPU_HEALTH_DEGRADED = 2;
+  GPU_HEALTH_UNHEALTHY = 3;
+  GPU_HEALTH_UNKNOWN = 4;
+}
+
+message InferenceServiceReplicaStatus {
+  string inference_service_replica_id = 1;
+  InferenceServiceReplicaPhase phase = 2;
+  uint32 progress_percent = 3;
+  string status_message = 4;
+  repeated GpuAllocation gpu_allocations = 5;
+  repeated PortAllocation port_allocations = 6;
+  ErrorDetail error = 7;
+  string inference_service_id = 8;
+  // One entry per container of the replica, the way `kubectl get pods` shows containers.
+  repeated ContainerStatus containers = 9;
+  // Independent of runtime readiness: whether requests can reach this replica through
+  // the API gateways, all of them taken together. ROUTABLE when at least one API
+  // gateway accepted the replica's route; otherwise the phase and error of the API
+  // gateway that came closest. Each API gateway's own acknowledgement is in
+  // `inference_gateway_routes`; this field is the one a reader that does not know the
+  // list reads, and the two never disagree: it is derived from the list.
+  InferenceGatewayRouteStatus inference_gateway_route = 10;
+  // The console log stream of this replica's current or most recent deployment run:
+  // the containers' output from their start until the replica reached a terminal
+  // phase. The id stays after the run ended — a failed deploy's output remains
+ // reachable — until the next deployment mints a fresh one. Empty while this node
+  // process never ran a deployment stream (a direct-process replica, or a replica the
+  // node adopted without running its deployment).
+  string console_log_stream_id = 11;
+  // One entry per API gateway the inference node has an inference API tunnel to, or is
+  // trying to reach: that API gateway's acknowledgement of this replica's route, its
+  // `api_gateway_control_plane_node_id` naming the API gateway; at most one entry per
+  // API gateway. Empty while the node knows no API gateway by its machine (an API
+  // gateway that does not name itself in its welcome).
+  repeated InferenceGatewayRouteStatus inference_gateway_routes = 12;
+}
+
+message InferenceGatewayRouteStatus {
+  InferenceGatewayRoutePhase phase = 1;
+  string inference_gateway_session_id = 2;
+  google.protobuf.Timestamp changed_at = 3;
+  ErrorDetail error = 4;
+  // The API gateway this acknowledgement is from, by the control-plane machine it runs
+  // on. Set on each entry of `InferenceServiceReplicaStatus.inference_gateway_routes`;
+  // empty on the replica's combined `inference_gateway_route`.
+  string api_gateway_control_plane_node_id = 5;
+}
+
+enum InferenceGatewayRoutePhase {
+  INFERENCE_GATEWAY_ROUTE_PHASE_UNSPECIFIED = 0;
+  INFERENCE_GATEWAY_ROUTE_PHASE_NOT_ADVERTISED = 1;
+  INFERENCE_GATEWAY_ROUTE_PHASE_REGISTERING = 2;
+  INFERENCE_GATEWAY_ROUTE_PHASE_ROUTABLE = 3;
+  INFERENCE_GATEWAY_ROUTE_PHASE_DRAINING = 4;
+  INFERENCE_GATEWAY_ROUTE_PHASE_NOT_ROUTABLE = 5;
+  INFERENCE_GATEWAY_ROUTE_PHASE_FAILED = 6;
+}
+
+message GpuAllocation {
+  string gpu_uuid = 1;
+  string pci_bus_id = 2;
+  string mig_device_uuid = 3;
+  string mig_profile = 4;
+  // There is no requested share of a GPU's memory: the GPU's capacity is in the
+  // node's compute device inventory, and its use is measured below.
+  reserved 5;
+  reserved "vram_allocation_bytes";
+  // Measured: the GPU's per-process memory attributed to this replica's own
+  // processes — the sum over the processes of its containers (its engine process
+  // for a direct-process replica). Replicas that share one GPU each report their
+  // own use. 0 when the node could not attribute per-process memory.
+  uint64 vram_used_bytes = 6;
+  // A per-GPU value, repeated on every replica holding the GPU: the whole GPU's
+  // sampled used memory minus the sum attributed to this node's replicas — the
+  // memory other processes hold. 0 when the node could not attribute per-process
+  // memory.
+  uint64 vram_used_by_other_processes_bytes = 7;
+  // Measured per-process utilization attributed to this replica's processes on
+  // this GPU, summed over its processes and capped at 100. 0 when this sample
+  // carries none for those processes.
+  double sm_utilization_percent = 8;
+  double memory_bandwidth_utilization_percent = 9;
+  double encoder_utilization_percent = 10;
+  double decoder_utilization_percent = 11;
+}
+
+message PortAllocation {
+  uint32 container_port = 1;
+  uint32 host_port = 2;
+  string host_address = 3;
+  TransportProtocol protocol = 4;
+  // Copied from the desired container port so consumers can distinguish a gateway
+  // target from a host-local diagnostics or sidecar port.
+  IngressExposure exposure = 5;
+  // The `ContainerStatus.name` of the container publishing this port: the join key
+  // that puts the port on its container. Empty when no container can be named: a
+  // direct-process engine's port, which belongs to no container, or a container
+  // replica the node adopted without a container runtime to inspect.
+  string container_name = 6;
+}
+
+// One container of a replica: the one record everything known about that container
+// hangs off. A new single-valued fact about a container is a new field here; a
+// repeated one stays in its own list on InferenceServiceReplicaStatus and names its
+// container by `container_name`, the way PortAllocation does, so the per-replica
+// lists keep serving consumers that do not care which container a fact belongs to.
+message ContainerStatus {
+  // The compose service name the container runs, unique within its replica.
+  string name = 1;
+  ContainerState state = 2;
+  ContainerHealth health = 3;
+  // Meaningful when state is EXITED or DEAD.
+  int32 exit_code = 4;
+  uint32 restart_count = 5;
+  google.protobuf.Timestamp started_at = 6;
+  string status_message = 7;
+  // The `ModelImageSpec.model_image_id` the container runs, from the replica's
+  // deployment plan. Empty when the node holds no plan entry for this container.
+  string model_image_id = 8;
+  // What the container runtime itself calls the container, for an operator reading
+  // `docker ps` or the runtime's log on the node: its name there (without Docker's
+  // leading "/") and its full id. Empty when the workload is not a container (a
+  // direct-process replica) or the runtime no longer knows it.
+  string runtime_container_name = 9;
+  string runtime_container_id = 10;
+  // The image the runtime created the container from, by the id it holds
+  // ("sha256:..."); empty when not reported.
+  string runtime_image_id = 11;
+  // When the container last stopped; unset while it has not stopped since it started.
+  google.protobuf.Timestamp finished_at = 12;
+  // Whether the kernel killed the container's process for running out of memory.
+  bool oom_killed = 13;
+  // Everything else about the container (its command, mounts, limits, networks, and
+  // environment variable names) is read on request, never reported here:
+  // ContainerInspectRequest.
+}
+
+// Mirrors Docker's `State.Status`.
+enum ContainerState {
+  CONTAINER_STATE_UNSPECIFIED = 0;
+  CONTAINER_STATE_CREATED = 1;
+  CONTAINER_STATE_RUNNING = 2;
+  CONTAINER_STATE_RESTARTING = 3;
+  CONTAINER_STATE_EXITED = 4;
+  CONTAINER_STATE_DEAD = 5;
+}
+
+// Result of the lifecycle manager's own host-side probe, not Docker HEALTHCHECK.
+enum ContainerHealth {
+  CONTAINER_HEALTH_UNSPECIFIED = 0;
+  CONTAINER_HEALTH_STARTING = 1;
+  CONTAINER_HEALTH_HEALTHY = 2;
+  CONTAINER_HEALTH_UNHEALTHY = 3;
+}
+
+// Operator-facing state of one replica. Every transition is driven by observed
+// evidence (artifact readiness, Docker container state, GPU memory samples, a log
+// marker, a health probe); time limits only fail a phase, never advance it.
+enum InferenceServiceReplicaPhase {
+  INFERENCE_SERVICE_REPLICA_PHASE_UNSPECIFIED = 0;
+  // Accepted; the transition task has not started.
+  INFERENCE_SERVICE_REPLICA_PHASE_PENDING = 1;
+  reserved 2, 5;
+  reserved "INFERENCE_JOB_PHASE_WAITING_FOR_DEPENDENCIES", "INFERENCE_JOB_PHASE_STARTING";
+  // A predecessor holding this replica's GPUs is being stopped; ends when its containers are gone.
+  INFERENCE_SERVICE_REPLICA_PHASE_STOPPING_PREDECESSOR = 3;
+  // Released GPUs are polled until below the drain threshold for the stability period.
+  INFERENCE_SERVICE_REPLICA_PHASE_DRAINING_VRAM = 4;
+  // Every container is healthy and ports are allocated.
+  INFERENCE_SERVICE_REPLICA_PHASE_READY = 6;
+  INFERENCE_SERVICE_REPLICA_PHASE_STOPPING = 7;
+  INFERENCE_SERVICE_REPLICA_PHASE_STOPPED = 8;
+  // Terminal until a newer desired-state revision retries it.
+  INFERENCE_SERVICE_REPLICA_PHASE_FAILED = 9;
+  // A referenced model weight directory or image is not READY yet; weights and images
+  // are fetched in parallel by their own loops, so this is one phase.
+  INFERENCE_SERVICE_REPLICA_PHASE_DEPENDENCIES_LOADING = 10;
+  // Fallback: an image reported READY is missing from the daemon at start time and the
+  // node pulls it itself. Should never occur in normal operation; kept observable.
+  INFERENCE_SERVICE_REPLICA_PHASE_IMAGE_PULLING = 11;
+  // From the first Docker create call until every container is running.
+  INFERENCE_SERVICE_REPLICA_PHASE_CONTAINER_STARTING = 12;
+  // Containers running; ends when a MODEL_STARTING log-phase marker matches, when the
+  // health probe passes if the spec carries no marker, or failing fast when a container
+  // exits or a FAILED log-phase marker matches.
+  INFERENCE_SERVICE_REPLICA_PHASE_MODEL_LOADING = 13;
+  // Weights loaded per the marker; the engine warms up until the health probe passes,
+  // failing fast when a container exits.
+  INFERENCE_SERVICE_REPLICA_PHASE_MODEL_STARTING = 14;
+  // Every unready referenced model weight directory or image is FAILED: no automatic
+  // retry moves any of them, so the wait is stuck rather than working. Each dependency's
+  // own resource result carries its complete reason; entered from and left back to
+  // DEPENDENCIES_LOADING the moment any unready dependency stops being FAILED.
+  INFERENCE_SERVICE_REPLICA_PHASE_DEPENDENCIES_BLOCKED = 15;
+  // Every dependency is READY and another replica's transition holds one of this
+  // replica's GPUs or its exclusive resource group. Ends when that transition ends;
+  // the wait is bounded by that transition's own phase time limits. The GPUs are
+  // taken only after the dependencies are ready, so downloads of several replicas
+  // that share a GPU run in parallel.
+  INFERENCE_SERVICE_REPLICA_PHASE_WAITING_FOR_GPUS = 16;
+}
+
+// One check of an announced control-plane address by an inference node.
+message AnnouncedControlPlaneEndpointCheck {
+  // `host:port` as the node dials it.
+  string endpoint = 1;
+  // When the check ended.
+  google.protobuf.Timestamp checked_at = 2;
+  // Absent when the check passed; otherwise the complete reason the connection could
+  // not be opened (a certificate that does not name the address, a refused or timed-out
+  // connection), with code `announced-endpoint-unreachable`.
+  ErrorDetail error = 3;
+}
+
+message ConnectionStatus {
+  ConnectionKind kind = 1;
+  ConnectionPhase phase = 2;
+  string endpoint = 3;
+  google.protobuf.Timestamp changed_at = 4;
+  ErrorDetail error = 5;
+  // The API gateway this connection goes to, by the control-plane machine it runs on:
+  // set on each entry of `inference_gateway_connections`, empty on every other status.
+  string api_gateway_control_plane_node_id = 6;
+  // Kind CONNECTION_KIND_INFERENCE_GATEWAY only, on the one status of that kind that
+  // stands for all of the node's inference API tunnels: one entry per API gateway, of
+  // the same kind, with its `api_gateway_control_plane_node_id` and its own phase,
+  // endpoint and error. An entry carries no list of its own, and every other kind
+  // leaves the list empty. The status that holds the list is the entry closest to
+  // connected (CONNECTED before CONNECTING before FAILED before DISCONNECTED), its phase,
+  // endpoint, changed_at and error taken whole, so it is CONNECTED while requests can
+  // reach the node through at least one API gateway, and a reader that knows no list
+  // reads one tunnel's status as before. Which API gateways cannot reach the node, and
+  // why, is in the entries; a reader never parses it out of the summary's text.
+  repeated ConnectionStatus inference_gateway_connections = 7;
+}
+
+enum ConnectionKind {
+  CONNECTION_KIND_UNSPECIFIED = 0;
+  CONNECTION_KIND_MANAGEMENT = 1;
+  CONNECTION_KIND_INFERENCE_GATEWAY = 2;
+  CONNECTION_KIND_VICTORIA_METRICS = 3;
+  // The connection a file transfer opens to the control plane (a deployment plan file
+  // fetched, an error report package or a console log sent). Its phase and error are
+  // those of the latest transfer's last attempt: FAILED with the complete reason while
+  // new connections fail (a certificate that no longer names the address, for example)
+  // although the management stream, opened earlier, stays connected.
+  CONNECTION_KIND_FILE_TRANSFERS = 4;
+}
+
+enum ConnectionPhase {
+  CONNECTION_PHASE_UNSPECIFIED = 0;
+  CONNECTION_PHASE_DISCONNECTED = 1;
+  CONNECTION_PHASE_CONNECTING = 2;
+  CONNECTION_PHASE_CONNECTED = 3;
+  CONNECTION_PHASE_FAILED = 4;
+}
+
+message NodeEvent {
+  string event_id = 1;
+  uint64 observed_state_revision = 2;
+  google.protobuf.Timestamp occurred_at = 3;
+
+  oneof payload {
+    TransferProgress transfer = 10;
+    InferenceServiceReplicaStatus inference_service_replica = 11;
+    ConnectionStatus connection = 12;
+    InferenceServiceReplicaEvent inference_service_replica_event = 13;
+    // An error report written on this inference node (spec: error reports design). Only
+    // the metadata travels; the error report package stays on the node until an operator
+    // retrieves it. Carries its event_sequence in the error report event stream.
+    ErrorReport error_report = 14;
+    // Progress of this inference node's own software update (the lifecycle manager
+    // release pin in desired state). The phase is stable vocabulary -- downloading,
+    // verifying, installing, switching, healthy, rolled-back, failed -- and the
+    // message is operator wording; the completing signal is not an event but the
+    // reconnecting NodeHello naming the pinned lifecycle_manager_version. Carries its
+    // event_sequence in the software update event stream.
+    SoftwareUpdateNotice software_update = 15;
+  }
+}
+
+// One progress line of an inference node's software update: what the node is
+// doing with its own software, in operator terms.
+message SoftwareUpdateNotice {
+  // Stable phase vocabulary: downloading, verifying, installing, switching,
+  // healthy, rolled-back, failed.
+  string phase = 1;
+  // The operator-facing line, e.g. "Downloading the new version (2 of 2
+  // files)". Never credentials, signed URLs, or tokens.
+  string message = 2;
+  // Per-node monotonic sequence within the software update event stream, resumed through
+  // ControlHello.last_received_software_update_event_sequence.
+  uint64 event_sequence = 3;
+}
+
+message NodeTelemetry {
+  string inference_node_id = 1;
+  uint64 telemetry_sequence = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  HostTelemetry host = 4;
+  repeated GpuTelemetry gpu_devices = 5;
+  // Every running inference service replica's containers, measured in the same
+  // sample: the kernel's own counters for each container (its control group and
+  // its network namespace). Cumulative counters are totals since the container
+  // started; the control plane computes rates.
+  repeated ContainerTelemetry containers = 6;
+  // Every running inference service replica's measured use of the GPUs it is
+  // allocated, in the same sample, so the control plane keeps a short history of
+  // it beside the GPUs' own. Measured use, not a reservation. A replica the node
+  // holds no GPU for is absent; the order is by replica id.
+  repeated ReplicaGpuUsage replica_gpu_usage = 7;
+}
+
+// One inference service replica's measured use of its GPUs at a telemetry
+// sample's moment.
+message ReplicaGpuUsage {
+  string inference_service_replica_id = 1;
+  // One line per GPU allocated to the replica, in the replica's allocation
+  // order: the lines its InferenceServiceReplicaStatus.gpu_allocations carries,
+  // measured now, with the same conventions (the replica's own processes' memory
+  // and utilization, summed and capped at 100 percent; 0 when the node could not
+  // attribute them; vram_used_by_other_processes_bytes is the GPU's, repeated on
+  // every replica holding it, so it is never summed across replicas).
+  repeated GpuAllocation gpu_allocations = 2;
+}
+
+// One container's resource use at the sample's moment. A value the kernel does
+// not offer on this machine is absent, never zero.
+message ContainerTelemetry {
+  string inference_service_replica_id = 1;
+  // The compose service name, ContainerStatus.name.
+  string container_name = 2;
+  optional double cpu_usage_seconds = 3;
+  // The memory the container needs now: the kernel's memory.current less the
+  // page cache and slab it reclaims before it kills anything.
+  optional uint64 memory_used_bytes = 4;
+  // Absent when the container has no memory limit.
+  optional uint64 memory_limit_bytes = 5;
+  optional uint64 network_receive_bytes = 6;
+  optional uint64 network_transmit_bytes = 7;
+  optional uint64 disk_read_bytes = 8;
+  optional uint64 disk_written_bytes = 9;
+  // Processes and threads it runs now.
+  optional uint64 tasks = 10;
+}
+
+message HostTelemetry {
+  double cpu_utilization_percent = 1;
+  uint64 memory_total_bytes = 2;
+  uint64 memory_used_bytes = 3;
+  double memory_utilization_percent = 4;
+  // How full each filesystem of NodeHardwareInventory.filesystems is now.
+  repeated FilesystemUsage filesystem_usage = 5;
+  // Swap space in use now; absent when the node cannot read it. Its total is
+  // NodeHardwareInventory.swap_total_bytes.
+  optional uint64 swap_used_bytes = 6;
+}
+
+// One filesystem's usage, named by its FilesystemIdentity.device. A filesystem
+// the node could not measure carries the reason, never zeroes.
+message FilesystemUsage {
+  string device = 1;
+  uint64 total_bytes = 2;
+  uint64 used_bytes = 3;
+  uint64 available_bytes = 4;
+  double used_percent = 5;
+  ErrorDetail error = 6;
+  // How many files the filesystem can hold, and how many more it can take: a
+  // filesystem can run out of these before it runs out of bytes. Absent when the
+  // filesystem does not count them (some filesystems allocate them on demand).
+  optional uint64 inodes_total = 7;
+  optional uint64 inodes_free = 8;
+}
+
+message GpuTelemetry {
+  string gpu_uuid = 1;
+  string pci_bus_id = 2;
+  string vendor = 3;
+  string model_name = 4;
+  uint64 vram_total_bytes = 5;
+  uint64 vram_used_bytes = 6;
+  double gpu_utilization_percent = 7;
+  double temperature_celsius = 8;
+  double power_usage_watts = 9;
+  GpuHealth health = 10;
+  repeated MigDeviceTelemetry mig_devices = 11;
+  // The NVML health counters (the per-card telemetry of
+  // docs/architecture/hardware-detection.md): ECC error counts, row-remapping state,
+  // energy, clocks, and the throttle reasons. Zero-count semantics follow
+  // this message's existing convention: a counter the card does not expose
+  // (NVML answers NOT_SUPPORTED — a fact, not a failure) or a backend that
+  // cannot read it (the nvidia-smi fallback reports none of these) is zero,
+  // and a card that reports a zero counter is genuinely at zero.
+  uint64 ecc_corrected_volatile_count = 12;
+  uint64 ecc_uncorrected_volatile_count = 13;
+  uint64 ecc_corrected_aggregate_count = 14;
+  uint64 ecc_uncorrected_aggregate_count = 15;
+  // Row remapping (Ampere+ datacenter cards): the rows remapped after
+  // correctable and after uncorrectable memory errors, whether a remap is
+  // still pending, and whether the row remapper failed (ran out of spare
+  // rows — the card must be serviced).
+  uint32 row_remapping_corrected_rows = 16;
+  uint32 row_remapping_uncorrectable_rows = 17;
+  bool row_remapping_pending = 18;
+  bool row_remapping_failure = 19;
+  // The card's cumulative energy counter, NVML's millijoule total.
+  uint64 total_energy_millijoules = 20;
+  uint32 sm_clock_megahertz = 21;
+  uint32 memory_clock_megahertz = 22;
+  // The raw NVML throttle-reason bitmask; `throttle_reason_names` is the
+  // node's rendering of the same bits, so the panel never re-derives them.
+  uint64 throttle_reasons_bitmask = 23;
+  repeated string throttle_reason_names = 24;
+  // The power limit the driver enforces now, in watts: an administrator's cap
+  // (nvidia-smi -pl) and a limit the machine's BMC sets out of band included
+  // (NVML's enforced limit, not the configured one, which misses the BMC's).
+  // The most power_usage_watts settles at; a short peak may still exceed it,
+  // because the draw is a one-second average on Ampere and later. Absent when
+  // the GPU or the reading path does not report it.
+  optional double power_limit_enforced_watts = 25;
+  // The PCIe link now and at most: its generation (1 to 6) and its width in
+  // lanes. An idle GPU lowers the current generation to save power (Gen1 at
+  // P8 is normal), so a low generation alone is no fault; a current width
+  // below the maximum is, because the width does not drop at idle. The
+  // maximums are the link's, the lower of the GPU's and the slot's. Absent
+  // when not reported.
+  optional uint32 pcie_link_generation_current = 26;
+  optional uint32 pcie_link_generation_max = 27;
+  optional uint32 pcie_link_width_current = 28;
+  optional uint32 pcie_link_width_max = 29;
+  // The fan speed the driver asks for, 0 to 100 percent of the fan's maximum
+  // (the first fan's on a GPU with several). Absent on a passively cooled GPU,
+  // which has no fan of its own and is cooled by the machine's fans.
+  optional uint32 fan_speed_percent = 30;
+  // The performance state, 0 (P0, full performance) to 15 (P15, lowest);
+  // absent when the driver does not report it.
+  optional uint32 performance_state = 31;
+  // The GPU memory's temperature in degrees Celsius, separate from the GPU
+  // chip's temperature_celsius: HBM memory (H100, H200) can run hotter than
+  // the chip, and the GPU slows down for it. The same reading as the node's
+  // onprem_ai_gpu_memory_temperature_celsius series, from the GPU health
+  // monitor (DCGM). Absent on GDDR GPUs (RTX PRO 6000), which do not report
+  // it, and where the GPU health monitor does not run.
+  optional double memory_temperature_celsius = 32;
+  // The NVLink links active now: the live counterpart of
+  // ComputeDevice.nvlink_active_link_count, which is read only when the node
+  // starts. A drop is a link that went down. Absent on a GPU without NVLink.
+  optional uint32 nvlink_active_link_count = 33;
+  // The NVLink fabric on NVSwitch systems now: the live counterpart of
+  // ComputeDevice.nvlink_fabric_state and nvlink_fabric_health, with the same
+  // words. Absent on a GPU without an NVLink fabric.
+  optional string nvlink_fabric_state = 34;
+  optional string nvlink_fabric_health = 35;
+}
+
+message MigDeviceTelemetry {
+  string mig_device_uuid = 1;
+  string profile_name = 2;
+  uint64 vram_total_bytes = 3;
+  uint64 vram_used_bytes = 4;
+}
+
+// The inference node asks the control plane to resolve OnPrem AI model storage on
+// its behalf. The license key stays on the control plane, which exchanges it for
+// file listings and short-lived signed URLs. The inference node uses a signed URL
+// immediately for one transfer and never persists or logs it.
+message ModelStorageRequest {
+  string request_id = 1;
+
+  oneof request {
+    ModelStorageListFilesRequest list_files = 10;
+    ModelStorageAccessRequest access = 11;
+  }
+}
+
+// Lists every object below `prefix` in the model weight directory; the control
+// plane follows pagination so one response is complete.
+message ModelStorageListFilesRequest {
+  string directory_name = 1;
+  string prefix = 2;
+}
+
+// Requests a short-lived signed URL for one file in the model weight directory.
+message ModelStorageAccessRequest {
+  string directory_name = 1;
+  string relative_path = 2;
+}
+
+message ModelStorageResponse {
+  string request_id = 1;
+  // Set when the control plane could not serve the request: no license key is
+  // configured, the license server rejected the key, or it was unreachable.
+  // `retryable` tells the inference node whether to back off and retry.
+  ErrorDetail error = 2;
+
+  oneof response {
+    ModelStorageFileList file_list = 10;
+    ModelStorageAccess access = 11;
+  }
+}
+
+message ModelStorageFileList {
+  string directory_name = 1;
+  string prefix = 2;
+  repeated ModelStorageFile objects = 3;
+  repeated string prefixes = 4;
+}
+
+message ModelStorageFile {
+  string relative_path = 1;
+  uint64 size_bytes = 2;
+}
+
+// One short-lived grant. `url` is the only place a signed URL may appear in this
+// contract.
+message ModelStorageAccess {
+  string relative_path = 1;
+  string url = 2;
+  uint64 size_bytes = 3;
+  string source_id = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  map<string, string> checksums = 6;
+  map<string, string> required_headers = 7;
+  string etag = 8;
+  string version_id = 9;
+}
+
+// One row of the reconciliation event log. Sent automatically for every phase change,
+// failed Docker call, time-limit expiry, cancellation by a newer revision, counted
+// probe failure, and unexpected exception. Small metadata only; logs never travel here.
+message InferenceServiceReplicaEvent {
+  string event_id = 1;
+  string inference_service_replica_id = 2;
+  uint64 desired_state_revision = 3;
+  string spec_fingerprint = 4;
+  // One id per transition attempt; every log line about the attempt carries it too.
+  string transition_id = 5;
+  google.protobuf.Timestamp occurred_at = 6;
+  InferenceServiceReplicaPhase phase_from = 7;
+  InferenceServiceReplicaPhase phase_to = 8;
+  // Canonical id: phase-changed, docker-call-failed, time-limit-exceeded,
+  // cancelled-by-newer-revision, probe-failed, unexpected-exception.
+  string kind = 9;
+  ErrorDetail error = 10;
+  map<string, string> context = 11;
+  // Set when the node wrote an error report for this event (a replica ending FAILED);
+  // empty otherwise. The error report package stays on the node until an operator
+  // retrieves it through the inference node file transfer (FileTransferRequest).
+  string error_report_id = 12;
+  // Per-node monotonic sequence within the replica event stream, so the control plane
+  // can detect events lost across a reconnect and resume the stream through
+  // ControlHello.last_received_inference_service_replica_event_sequence. The node's local
+  // event table is the durable record and snapshots never replay events. An `events-lost`
+  // event reports a gap in any of the node's event streams and carries 0: it is a
+  // statement about missing sequences, not one of them.
+  uint64 event_sequence = 13;
+  // The inference service the replica belongs to, taken from the replica's desired state;
+  // a replica never moves to another service, so every event of one replica carries the
+  // same value. Information only: it lets the control plane read a service's replica
+  // events after its replicas are removed, and triggers nothing. Empty on an
+  // `events-lost` event (whose inference_service_replica_id is empty too), and on every
+  // event from an inference node of a release before this field; the control plane then
+  // takes the service its own record of the replica names, when it still holds one.
+  string inference_service_id = 14;
+}
+
+message SnapshotRequest {
+  string request_id = 1;
+  string reason = 2;
+}
+
+// The inference node file transfer moves files between an inference node and the control
+// plane without bulk bytes on this stream. The bytes travel over the ByteStream service
+// (contracts/proto/onprem_ai/platform/v1/bytestream.proto, service
+// google.bytestream.ByteStream) hosted by the control-plane backend; the inference node is
+// always the gRPC client, so it stays outbound-only. This stream carries only the request
+// and the completion. Resource names are paths, e.g.
+// "inference-nodes/<inference_node_id>/error-reports/<error_report_id>/package.zip" or
+// "inference-nodes/<inference_node_id>/deployment-plans/<deployment_plan_digest>/compose.yaml"
+// or "inference-nodes/<inference_node_id>/console-log-archives/<console_log_stream_id>/console.log";
+// a new kind of file is a new path, not a contract change.
+enum FileTransferDirection {
+  FILE_TRANSFER_DIRECTION_UNSPECIFIED = 0;
+  FILE_TRANSFER_DIRECTION_INFERENCE_NODE_TO_CONTROL_PLANE = 1;  // the node uploads with ByteStream.Write
+  FILE_TRANSFER_DIRECTION_CONTROL_PLANE_TO_INFERENCE_NODE = 2;  // the node downloads with ByteStream.Read
+}
+
+// Asks the inference node to perform one transfer. Only an operator action or a
+// control-plane workflow sends this; never unsolicited bulk data.
+message FileTransferRequest {
+  string file_transfer_id = 1;                 // UUIDv7
+  FileTransferDirection direction = 2;
+  string resource_name = 3;
+  google.protobuf.Timestamp deadline = 4;      // after it the control plane treats the transfer as failed
+  // CONTROL_PLANE_TO_INFERENCE_NODE only: the file's exact size and the hex SHA-256 of
+  // its bytes. The node keeps the file only when both match what it read.
+  uint64 expected_size_bytes = 5;
+  string expected_sha256 = 6;
+}
+
+// The inference node's answer once the transfer finished or could not be done. `sha256`
+// is the hex digest of the whole file; `error` is set when the node could not complete
+// (unknown resource, package evicted, direction not supported) with a complete, actionable,
+// redacted reason.
+message FileTransferCompleted {
+  string file_transfer_id = 1;
+  string resource_name = 2;
+  uint64 byte_size = 3;
+  string sha256 = 4;
+  ErrorDetail error = 5;
+}
+
+message ErrorDetail {
+  string code = 1;
+  string message = 2;
+  bool retryable = 3;
+  map<string, string> context = 4;
+}
+
+// Where an error report was written.
+enum ErrorReportPlane {
+  ERROR_REPORT_PLANE_UNSPECIFIED = 0;
+  ERROR_REPORT_PLANE_CONTROL_PLANE = 1;
+  ERROR_REPORT_PLANE_INFERENCE_NODE = 2;
+  // The API gateway, which hands its reports to the control plane
+  // (POST /api/v1/error-reports/submit); an inference node never sends it.
+  ERROR_REPORT_PLANE_API_GATEWAY = 3;
+  // The control plane's pages in a browser, which hand their crashes to the control
+  // plane (POST /api/v1/error-reports/submit); an inference node never sends it.
+  ERROR_REPORT_PLANE_FRONTEND = 4;
+  // The control plane's command line, onprem-ai-ctl, on the machine a person ran it
+  // on; it hands its defects to the control plane it is signed in to
+  // (POST /api/v1/error-reports/submit). An inference node never sends it.
+  ERROR_REPORT_PLANE_CLI_CTL = 5;
+}
+
+// One file inside an error report package, listed so an operator sees what the package
+// holds before downloading it. `description` is written by the collector and shown verbatim.
+message ErrorReportPackageFile {
+  string path = 1;         // relative to the package directory, e.g. "containers/vllm.log"
+  uint64 byte_size = 2;
+  string description = 3;
+}
+
+// The metadata of one unexpected failure: the row the control plane lists, and the
+// manifest inside the error report package. The debugging material itself (stack trace
+// with locals, log tail, timeline, state snapshot, metrics history, request, container
+// logs) lives in the package files, never in this message.
+//
+// "Was it our code?" is answered by `error.code`: an unexpected exception always carries
+// `unexpected-exception` with `exception_class_name` naming the class; a handled failure
+// carries the specific code its reconciler or handler assigned (`container-exited`,
+// `container-oom-killed`, `docker-call-failed`, `time-limit-exceeded`, `unclean-shutdown`).
+// There is no separate kind field; field 5 was that field and stays reserved.
+message ErrorReport {
+  reserved 5;
+  string error_report_id = 1;                   // UUIDv7, minted where the failure happened
+  google.protobuf.Timestamp occurred_at = 2;
+  ErrorReportPlane plane = 3;
+  string inference_node_id = 4;                 // empty for control-plane reports
+  // The API domain the failure belongs to: "inference-services", "model-weights",
+  // "model-images", "inference-nodes", "auth", ...
+  string domain = 6;
+  // "POST /api/v1/inference-services/deploy", "reconcile inference service replica",
+  // "management stream: snapshot".
+  string operation = 7;
+  ErrorDetail error = 8;                        // code, redacted message (<= 4 kB), retryable, context
+  string exception_class_name = 9;              // fully qualified, e.g. "sqlalchemy.exc.IntegrityError"; empty when no exception was raised
+  string source_file = 10;                      // repository-relative path of the innermost frame in our code
+  string source_function = 11;
+  uint32 source_line = 12;
+  // Ids of the platform objects the failure involves, keyed by their id name:
+  // "inference_service_replica_id", "deploy_profile_path", "model_weight_directory", ...
+  map<string, string> involved_object_ids = 13;
+  string correlation_id = 14;                   // slice 3 correlation id; empty until that lands
+  uint64 package_size_bytes = 15;
+  repeated ErrorReportPackageFile package_files = 16;
+  // Per-node monotonic sequence within the error report event stream, resumed through
+  // ControlHello.last_received_error_report_event_sequence.
+  uint64 event_sequence = 17;
+  // Coalescing: the same failure repeating within 60 seconds does not create a new report;
+  // the writer increments occurrence_count and moves last_occurred_at, and an inference node
+  // resends the report (a new event_sequence) so the control plane's row follows.
+  uint32 occurrence_count = 18;
+  google.protobuf.Timestamp last_occurred_at = 19;
+  // State of the package where it was written. An inference node resends the report on
+  // every state change (PENDING -> AVAILABLE or PARTIAL, later EVICTED) so the control plane
+  // knows before an operator asks for the package. RETRIEVING/RETRIEVED are control-plane
+  // states and never travel.
+  ErrorReportPackageState package_state = 20;
+  string package_state_reason = 21;             // complete, redacted reason for PARTIAL or EVICTED; empty otherwise
+}
+
+// State of an error report package on the plane that wrote it.
+enum ErrorReportPackageState {
+  ERROR_REPORT_PACKAGE_STATE_UNSPECIFIED = 0;
+  ERROR_REPORT_PACKAGE_STATE_PENDING = 1;    // seed written, collector still running
+  ERROR_REPORT_PACKAGE_STATE_AVAILABLE = 2;  // complete
+  ERROR_REPORT_PACKAGE_STATE_PARTIAL = 3;    // seed present, collector failed; reason in package_state_reason
+  ERROR_REPORT_PACKAGE_STATE_EVICTED = 4;    // deleted to stay under the cap; row kept
+}
+
+// ===========================================================================
+// Compute-device processes: which process holds which GPU, and stopping one
+// ===========================================================================
+//
+// A GPU that refuses an allocation is usually not broken: something is holding its
+// memory, and the occupant is frequently the inference node's own leftover -- an engine
+// whose lifecycle manager was replaced, a container that outlived the state that
+// described it. The device reports host-wide PIDs and nothing else, so ownership is the
+// answer worth asking for, and the inference node is the only process positioned to give
+// it: it can read the container runtime's labels, its own local state, and `/proc`.
+//
+// These are the first hardware-level control the control plane may exercise. They are
+// deliberately request/response over the existing management stream rather than a polling
+// subscription: an operator asks when they are debugging, and the answer is a fresh
+// observation rather than a cache the control plane could be wrong about.
+
+// Ask an inference node who holds its compute devices right now.
+message ComputeDeviceProcessRequest {
+  // UUIDv7 minted by the control plane; the result carries it back unchanged.
+  string request_id = 1;
+  // Limit the answer to one device (its contract-level compute device id). Empty means
+  // every device the node can see.
+  string compute_device_id = 2;
+}
+
+// One process one compute device named, attributed by the inference node.
+message ComputeDeviceProcess {
+  string compute_device_id = 1;
+  DeviceProcessAttribution attribution = 2;
+  uint32 process_id = 3;
+  // Absent when the driver would not say. Zero is a real reading and is not the same fact.
+  optional uint64 used_device_memory_bytes = 4;
+  // What the device called the process. Survives a `/proc` entry that has already gone.
+  string reported_process_name = 5;
+  optional uint32 effective_uid = 6;
+  string effective_user_name = 7;
+  optional uint32 parent_process_id = 8;
+  string command_line = 9;
+  string container_id = 10;
+  string container_name = 11;
+  // The runtime's own state string (`running`, `exited`, ...).
+  string container_state = 12;
+  // Set when the container's labels name the replica that owns it.
+  string inference_service_replica_id = 13;
+  google.protobuf.Timestamp started_at = 14;
+  ComputeDeviceProcessOwnership ownership = 15;
+  // Why it landed in that class, in the node's own words. Not decoration: an operator
+  // deciding whether to kill something reads this, and a class without its evidence is
+  // an assertion.
+  string ownership_evidence = 16;
+  // Empty means the node may try to stop it. Non-empty is the complete reason it will
+  // not, and `force_overridable` says whether `force` would change that.
+  string termination_blocker = 17;
+  bool force_overridable = 18;
+}
+
+// Which table named the process. Compute, MPS compute, and graphics hold device memory
+// through different mechanisms and the remedy differs; a provider that reads only one of
+// them says so in `source_notes` rather than reporting an idle GPU.
+enum DeviceProcessAttribution {
+  DEVICE_PROCESS_ATTRIBUTION_UNSPECIFIED = 0;
+  DEVICE_PROCESS_ATTRIBUTION_COMPUTE = 1;
+  DEVICE_PROCESS_ATTRIBUTION_MPS_COMPUTE = 2;
+  DEVICE_PROCESS_ATTRIBUTION_GRAPHICS = 3;
+}
+
+// What the inference node could prove about a PID. The classes are about evidence, not
+// about blame: `UNTRACKED_BY_THIS_NODE` is the orphan case in both its shapes -- a
+// container labelled for this node that nothing supervises, and a bare process running as
+// this node's own account. `NOT_VISIBLE` is not "not running": the PID may already belong
+// to an unrelated process, which is why it is never signalled.
+enum ComputeDeviceProcessOwnership {
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_UNSPECIFIED = 0;
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_MANAGED_BY_THIS_NODE = 1;
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_UNTRACKED_BY_THIS_NODE = 2;
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_OTHER_NODE = 3;
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_OTHER_USER = 4;
+  COMPUTE_DEVICE_PROCESS_OWNERSHIP_NOT_VISIBLE = 5;
+}
+
+message ComputeDeviceProcessResult {
+  string request_id = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  repeated ComputeDeviceProcess processes = 3;
+  // What could not be asked, and therefore what is missing from the list. An empty
+  // `processes` with a note here is not an idle GPU.
+  repeated string source_notes = 4;
+  // Which state database and which container runtime the verdicts were read from, and
+  // what the node thinks its own id is. A node pointed at the wrong data directory
+  // reaches confidently wrong conclusions, and an operator can only see that if the
+  // answer says where it looked.
+  repeated string evidence_sources = 5;
+  // Set when the node could not inspect at all (no provider available, NVML failed).
+  // Per-source failures belong in `source_notes`; this is for the whole observation.
+  ErrorDetail error = 6;
+}
+
+// Ask an inference node to stop one process that holds a compute device.
+message TerminateComputeDeviceProcessRequest {
+  string request_id = 1;
+  uint32 process_id = 2;
+  // Overridden by the operator's explicit choice, and only for a refusal the node marked
+  // `force_overridable`. Structural refusals -- a kernel thread, the lifecycle manager
+  // itself, a PID `/proc` cannot see -- stand regardless.
+  bool force = 3;
+  // Why the operator is stopping it. Logged on the inference node beside the result.
+  string reason = 4;
+  // Grace between SIGTERM and SIGKILL, and how long to wait after SIGKILL before
+  // reporting the process as unkillable. Unset means the node's own defaults.
+  google.protobuf.Duration term_grace = 5;
+  google.protobuf.Duration kill_grace = 6;
+}
+
+// What happened. REFUSED means no signal was sent and nothing was stopped; FAILED means
+// an attempt was made and did not succeed.
+enum TerminationOutcome {
+  TERMINATION_OUTCOME_UNSPECIFIED = 0;
+  TERMINATION_OUTCOME_TERMINATED = 1;
+  TERMINATION_OUTCOME_ALREADY_GONE = 2;
+  TERMINATION_OUTCOME_REFUSED = 3;
+  TERMINATION_OUTCOME_FAILED = 4;
+}
+
+// How the stop was delivered. An engine inside a container runs as root whatever the
+// node's service account is, so a signal from the lifecycle manager cannot reach it while
+// stopping the container can: which mechanism ran is part of the operator's answer.
+enum TerminationMechanism {
+  TERMINATION_MECHANISM_UNSPECIFIED = 0;
+  TERMINATION_MECHANISM_NONE = 1;
+  TERMINATION_MECHANISM_SIGNAL = 2;
+  TERMINATION_MECHANISM_CONTAINER = 3;
+}
+
+message TerminateComputeDeviceProcessResult {
+  string request_id = 1;
+  uint32 process_id = 2;
+  TerminationOutcome outcome = 3;
+  TerminationMechanism mechanism = 4;
+  repeated string signals_sent = 5;
+  // Complete, actionable, redacted. On a refusal this is the blocker itself, not a
+  // status word: an operator who cannot stop a process needs the reason in the same
+  // breath as the refusal.
+  string message = 6;
+  optional double waited_seconds = 7;
+  string note = 8;
+  // A fresh observation of the device the process was holding, so "we sent a signal" is
+  // never the last thing an operator sees. Absent when nothing was attempted.
+  ComputeDeviceProcessResult device_after = 9;
+  // Set when the node itself could not act (no provider, unknown process id).
+  ErrorDetail error = 10;
+}
+
+// Ask an inference node to keep its cached file sets (model weights and benchmark files)
+// in another directory. The node refuses unless its current cached file set directory
+// holds no cached file set and no download is queued or running, so no file is ever
+// moved or lost. On success the node creates (or adopts an empty, writable) new
+// directory, persists it, switches to it, and deletes the previous directory.
+message ChangeCachedFileSetDirectoryRequest {
+  string request_id = 1;
+  // Absolute path on the inference node.
+  string cached_file_set_directory = 2;
+}
+
+message ChangeCachedFileSetDirectoryResult {
+  string request_id = 1;
+  // The cached file set directory in effect after the request: the new one on success,
+  // the unchanged one on a refusal.
+  string cached_file_set_directory = 2;
+  // Set when the node refused or failed; nothing changed. Codes:
+  //   cached-file-set-directory-invalid           the path is not absolute, is the
+  //                                               current directory, or nests inside or
+  //                                               around it
+  //   cached-file-set-directory-target-not-empty  the new directory exists and holds files
+  //   cached-file-set-directory-not-empty         the current directory holds cached
+  //                                               file sets
+  //   cached-file-set-directory-downloads-active  a download is queued or running
+  //   cached-file-set-directory-not-writable      the new directory cannot be created or
+  //                                               written by the node's service account
+  //   cached-file-set-directory-not-persisted     the node could not record the change
+  ErrorDetail error = 3;
+  // Set when the switch succeeded but the previous directory could not be deleted;
+  // complete and actionable. The change stands.
+  string previous_directory_removal_error = 4;
+}
+
+// Ask an inference node to restart its lifecycle manager: the same restart-by-exit the
+// software update's switch uses. The node answers first, puts the answer on the wire, and
+// then stops gracefully; its service manager starts it again, and the reconnecting
+// NodeHello is the completion signal. Replicas the node runs keep running and are adopted
+// by the restarted process.
+message RestartLifecycleManagerRequest {
+  string request_id = 1;
+}
+
+message RestartLifecycleManagerResult {
+  string request_id = 1;
+  // Set when the node refused, and did not restart. Codes:
+  //   lifecycle-manager-restart-unsupervised  the node runs without a service manager
+  //                                           that starts it again (a development
+  //                                           checkout), so stopping it would leave it
+  //                                           stopped
+  ErrorDetail error = 2;
+}
+
+// Ask an inference node to inspect one container of a replica it runs, on request: what
+// the container runtime holds about it, the processes running in it, and the filesystem
+// each of its mounts lives on. Read on demand and never reported periodically, because it
+// is large and nothing acts on it; the node answers on the same management stream.
+message ContainerInspectRequest {
+  string request_id = 1;
+  string inference_service_replica_id = 2;
+  // The compose service name of the container: `ContainerStatus.name`.
+  string container_name = 3;
+}
+
+message ContainerInspectResult {
+  string request_id = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  // The container runtime's inspect of the container, as JSON text, with every
+  // environment variable value in `Config.Env` replaced by the literal "<redacted>"
+  // (the names are kept); nothing else is removed.
+  string inspect_json = 3;
+  // The processes running in the container, as the runtime lists them: the column
+  // titles, and one row per process with a value per title.
+  repeated string process_titles = 4;
+  repeated ContainerProcessRow processes = 5;
+  // Every mount of the container, joined with the node's own measurement of the host
+  // filesystem its source lives on.
+  repeated ContainerMount mounts = 6;
+  // Set when the node could not inspect the container at all; complete reason. Codes:
+  //   container-inspect-container-not-found   the node runs no such replica, or the
+  //                                           replica has no such container
+  //   container-inspect-runtime-unreachable   the container runtime did not answer
+  ErrorDetail error = 7;
+}
+
+// Ask an inference node to read one log of the machine it runs on, over a time window, on
+// request: the node's own service, the kernel, or the out-of-memory daemon. Read on
+// demand and never reported periodically; nothing of it is stored on either plane. The
+// node reads the system journal (journalctl) as its own service account, redacts every
+// line the way it redacts every log it sends, and answers on the same management stream
+// with one HostLogReadResult carrying the same request_id.
+message HostLogReadRequest {
+  string request_id = 1;
+  HostLog host_log = 2;
+  // The window: the lines logged at or after `since` and before `until`. `since` is
+  // required; an unset `until` reads up to the moment the node reads.
+  google.protobuf.Timestamp since = 3;
+  google.protobuf.Timestamp until = 4;
+  // The most lines, and the most bytes of line text, the answer holds. Zero asks for the
+  // node's own bound (10000 lines, 2 MiB), and a larger value is lowered to it. When the
+  // window holds more, the newest lines are answered and `HostLogReadResult.cropped` is
+  // set: a wide window that ends long after an event can leave the event out. The node
+  // gives the read 30 seconds before it answers host-log-read-failed.
+  uint32 max_lines = 5;
+  uint32 max_bytes = 6;
+}
+
+// Which log of the machine an inference node runs on a HostLogReadRequest reads.
+enum HostLog {
+  HOST_LOG_UNSPECIFIED = 0;
+  // The inference node's own service: the lines of every process of its service unit,
+  // an earlier process that crashed or was killed included, and the service manager's
+  // lines about the unit (started, killed by a signal, exited with a status).
+  HOST_LOG_INFERENCE_NODE_SERVICE = 1;
+  // The kernel's log, across boots: the out-of-memory killer's lines, GPU driver
+  // messages, hardware errors.
+  HOST_LOG_KERNEL = 2;
+  // The log of the out-of-memory daemons installed on the machine (earlyoom,
+  // systemd-oomd): the processes they stopped before the kernel's own killer did.
+  // `HostLogReadResult.units` names the daemons read.
+  HOST_LOG_OOM_DAEMON = 3;
+}
+
+message HostLogReadResult {
+  string request_id = 1;
+  google.protobuf.Timestamp observed_at = 2;
+  // The lines of the window, oldest first, each one log entry written as
+  // "<time in RFC 3339, UTC> <identifier>[<process id>]: <message>" (the process id
+  // left out when the entry has none), redacted on the node (credentials, tokens,
+  // license keys and signed URLs removed; process ids and names kept) and capped to one
+  // line.
+  repeated string lines = 3;
+  // Whether lines of the window were left out to stay within max_lines and max_bytes:
+  // the oldest ones. A narrower window reads them.
+  bool cropped = 4;
+  // The service units the lines were read from, for example
+  // "onprem-ai-inference-node.service" or "earlyoom.service". Empty for the kernel log.
+  repeated string units = 5;
+  // Set when the node could not read the log; complete reason, and no lines. Codes:
+  //   host-log-permission-denied             the node's service account may not read
+  //                                          the system journal (it is not in the
+  //                                          systemd-journal group)
+  //   host-log-oom-daemon-not-installed      no out-of-memory daemon is installed on
+  //                                          the machine; the kernel log holds the
+  //                                          kernel's own out-of-memory kills
+  //   host-log-not-a-service                 the node does not run as its installed
+  //                                          service (a development checkout), so the
+  //                                          service's log holds none of its lines
+  //   host-log-unsupported-operating-system  the machine's operating system keeps no
+  //                                          such log the node can read
+  //   host-log-read-failed                   the journal reader failed or did not
+  //                                          answer in time
+  //   host-log-request-invalid               the request names no log or no `since`,
+  //                                          or a window that ends before it starts
+  ErrorDetail error = 6;
+}
+
+// One process running in a container: a value per `ContainerInspectResult.process_titles`.
+message ContainerProcessRow {
+  repeated string values = 1;
+}
+
+// One mount of a container, joined with the host filesystem its source lives on.
+message ContainerMount {
+  // The host path, as the container runtime reports it (for a named volume, the path
+  // the runtime keeps the volume's data under).
+  string source = 1;
+  // The path inside the container.
+  string destination = 2;
+  bool read_only = 3;
+  // The runtime's mount type: bind, volume, tmpfs, ...
+  string type = 4;
+  // The host filesystem the source lives on, measured by the node from the operating
+  // system (statfs and the mount table), never through the container runtime. Empty
+  // or unset when the node could not measure it, with the reason in filesystem_error.
+  string filesystem_device = 5;
+  string filesystem_mount_point = 6;
+  optional uint64 filesystem_total_bytes = 7;
+  optional uint64 filesystem_available_bytes = 8;
+  string filesystem_error = 9;
+}
+
+// Which kind of operation a console log stream observes. A new producer is a new value
+// here plus the producer wiring on the inference node; the console log path itself does
+// not change.
+enum ConsoleLogSource {
+  CONSOLE_LOG_SOURCE_UNSPECIFIED = 0;
+  // A node software update: the updater's own console output, start to finish.
+  CONSOLE_LOG_SOURCE_NODE_SOFTWARE_UPDATE = 1;
+  // A verification run: the verification container's console output.
+  CONSOLE_LOG_SOURCE_VERIFICATION_RUN = 2;
+  // A model image cleanup job.
+  CONSOLE_LOG_SOURCE_MODEL_IMAGE_CLEANUP = 3;
+  // One inference service replica's deployment: the containers' console output from
+  // their start until the replica reaches a terminal phase — READY ends it SUCCEEDED,
+  // a failure ends it FAILED, a cancellation or stop ends it INTERRUPTED. The
+  // replica's `console_log_stream_id` names the stream while the node process lives.
+  CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_DEPLOYMENT = 4;
+  // A followed inference service replica's output, on request: the recent output of
+  // every process the replica runs, then new output while the follow lasts
+  // (ConsoleLogFollowRequest). It writes no log file on the node and has no archive.
+  CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_OUTPUT = 5;
+}
+
+// How a console log stream ended. INTERRUPTED is not FAILED: the operation could not
+// finish — the node stopped, the run was abandoned — and the archive still holds every
+// line the node wrote before the interruption.
+enum ConsoleLogStreamOutcome {
+  CONSOLE_LOG_STREAM_OUTCOME_UNSPECIFIED = 0;
+  CONSOLE_LOG_STREAM_OUTCOME_SUCCEEDED = 1;
+  CONSOLE_LOG_STREAM_OUTCOME_FAILED = 2;
+  CONSOLE_LOG_STREAM_OUTCOME_INTERRUPTED = 3;
+  // An observation ended because it was no longer wanted: a follow was stopped or its
+  // lease passed. Not a verdict on what was observed.
+  CONSOLE_LOG_STREAM_OUTCOME_STOPPED = 4;
+}
+
+// One batch of console output from one operation running on an inference node
+// (docs/proposals/console-log-streaming.md). One console log stream is one run of one
+// operation; `console_log_stream_id` is a node-minted UUID, fresh per run, so a new run
+// is a new stream and no side ever detects a rewritten log. `sequence` starts at 1 and
+// increases by exactly 1 per chunk; the node is the stream's only producer, so it
+// assigns sequences with no coordination, and the control plane tells a gap (lines
+// dropped under backpressure) from a duplicate (at-least-once redelivery after a
+// management-stream reconnect) by number alone.
+//
+// `lines` is a coalesced batch, bounded by the producer's time, line-count, and byte
+// bounds. Lines are redacted on the node before they enter a chunk — no credentials,
+// tokens, license keys, or signed URLs, one line each, capped — and keep ANSI escape
+// sequences, which the operator's terminal renders natively. `omitted_line_count` names
+// the lines dropped by backpressure since the previous chunk, so a gap is a visible
+// fact, never a silent hole. `stream_started` marks the first chunk; `stream_finished`
+// marks the last, which may carry no lines at all — UNSPECIFIED means the stream is
+// still running.
+message ConsoleLogChunk {
+  string console_log_stream_id = 1;
+  string inference_node_id = 2;
+  ConsoleLogSource console_log_source = 3;
+  // The operation's own identifier, verbatim; the console log stream never interprets
+  // it. Empty when the producing operation has no identifier of its own.
+  string operation_reference = 4;
+  uint64 sequence = 5;
+  repeated string lines = 6;
+  bool stream_started = 7;
+  ConsoleLogStreamOutcome stream_finished = 8;
+  uint32 omitted_line_count = 9;
+  // The process the chunk's lines came from, when the observed operation runs more than
+  // one: a container's name from the deploy profile, or "engine" for a direct process.
+  // Empty when the operation has a single output. The producer starts a new chunk
+  // whenever the source changes, so every line of a chunk shares it.
+  string output_source = 10;
+}
+
+// Asks the inference node to follow a target's output as a console log stream
+// (docs/proposals/console-log-follow.md): the recent output of each of the target's
+// output sources, then new output while the follow lasts, as ConsoleLogChunk payloads
+// with source CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_OUTPUT. The control plane
+// mints `console_log_stream_id`, so a browser subscribes before the first chunk. A
+// repeat of the request for a stream the node already follows renews `follow_until`
+// and changes nothing else. The node answers with the stream alone: a follow it cannot
+// serve is a terminal chunk, outcome FAILED, whose line gives the reason in operator
+// words.
+message ConsoleLogFollowRequest {
+  string console_log_stream_id = 1;
+  oneof target {
+    InferenceServiceReplicaOutputTarget inference_service_replica = 2;
+  }
+  // Recent lines per output source written before following; the node clamps it to its
+  // own bound and says so in the stream.
+  uint32 history_line_count = 3;
+  // The follow's lease. Past it the node ends the stream STOPPED; the control plane
+  // renews it by repeating the request while someone watches.
+  google.protobuf.Timestamp follow_until = 4;
+}
+
+// The output of one inference service replica: every process it runs. The node resolves
+// the processes itself (containers through the container engine, a direct process
+// through its captured output); the contract never names how the replica runs.
+message InferenceServiceReplicaOutputTarget {
+  string inference_service_replica_id = 1;
+}
+
+// Ends one follow: the node finishes the stream STOPPED. A stop for a stream the node
+// does not follow is a no-op.
+message ConsoleLogFollowStop {
+  string console_log_stream_id = 1;
+}
+
+// Start, read or cancel a one-off job next to one inference service replica. A job is a
+// deployment plan (DeploymentPlanReference) whose compose file runs once instead of being
+// kept running: the node fetches and verifies the plan as it does a replica's, reads its
+// compose file in the AI Deploy Compose subset, and starts its one service on the
+// replica's own network (the plan names it as an external network), so it reaches the
+// replica's containers by their names. The service runs under the same node rules as a
+// replica's containers. The node knows nothing of what the job does: it keeps the job's
+// output lines and how it ended, and answers them. The node holds each replica's latest
+// job in memory until the replica is removed or the node's service restarts; nothing of
+// it is stored on either plane. The node answers every command with one
+// InferenceServiceReplicaJobResult carrying the same request_id.
+message InferenceServiceReplicaJobRequest {
+  string request_id = 1;
+  oneof command {
+    StartInferenceServiceReplicaJob start = 2;
+    ReadInferenceServiceReplicaJob read = 3;
+    CancelInferenceServiceReplicaJob cancel = 4;
+  }
+}
+
+// Start a job. Refused while the replica's latest job is still running, so a start sent
+// again after a lost answer is refused with the running job's id rather than run twice;
+// a start after the job ended replaces it, so read a job before starting the next. The
+// answer carries the new job in state RUNNING, before its plan and image are on the node:
+// the node fetches the plan's files (the control plane sends them with the file transfer,
+// as for a replica) and pulls the image when it does not hold it, and keeps both for the
+// next run. A plan that does not arrive within 10 minutes, a plan outside the job subset,
+// or an image that cannot be pulled ends the job FAILED with the reason. The job has no
+// time limit of its own; cancel ends it. It removes the job's container when the job
+// ends. A replica that is stopped or replaced while its job runs ends the job first, as
+// CANCELLED.
+message StartInferenceServiceReplicaJob {
+  string inference_service_replica_id = 1;
+  // The job's plan, format 6: its compose file declares exactly one service, with its
+  // image pinned by digest, joining the replica's network and nothing else: no GPU, no
+  // volume, no published port. Its env files are read through the service's env_file
+  // list only; the replica's own env files are not touched. Format 7 adds volumes: each
+  // declared volume names one cached file set (x-ai-deploy cached_file_set_path,
+  // <provider>/<cache_key>), and the service mounts it with read_only: true. The node
+  // binds the set's directory in its cache there; it creates no volume and binds no
+  // other host path.
+  DeploymentPlanReference deployment_plan = 2;
+  // <provider>/<cache_key> of the cached file sets the job reads, of any content kind
+  // (a benchmark's pages, a model's weights for a job that inspects them): the list of
+  // what the job waits for, as the replica spec's field of the same name. Every one must
+  // be a volume of the plan and every volume of the plan must be one of them; the node
+  // fails the job with the difference otherwise. The node does not read their content
+  // kind for the job: what a job uses its files for is the control plane's business.
+  // The control plane requests them in the node's desired state first; the node waits
+  // until each is ready, with no time limit (the job's output says what it waits for,
+  // and a cancel ends the wait), then starts the job. A set whose download FAILED ends
+  // the job FAILED with the download's reason.
+  repeated string cached_file_set_mounts = 3;
+}
+
+// Read the replica's latest job, with every output line from first_output_line on.
+// A node that holds none answers without a job and without an error.
+message ReadInferenceServiceReplicaJob {
+  string inference_service_replica_id = 1;
+  // The index of the first output line to answer, from 0; lines before it are left
+  // out, so a reader that follows a running job asks only for what is new.
+  uint32 first_output_line = 2;
+}
+
+// Cancel the replica's running job: the node stops its container (the container gets
+// 10 seconds to end on its own), keeps its output, and the job ends CANCELLED. A job
+// that already ended is answered as it is.
+message CancelInferenceServiceReplicaJob {
+  string inference_service_replica_id = 1;
+}
+
+message InferenceServiceReplicaJobResult {
+  string request_id = 1;
+  // The job the command started, read or cancelled. Absent when the node holds none for
+  // the replica, and when the command was refused.
+  InferenceServiceReplicaJob job = 2;
+  // Set when the node refused the command; complete reason. Codes:
+  //   replica-job-replica-not-found    the node runs no such replica, or not as
+  //                                    containers
+  //   replica-job-already-running      the replica's latest job still runs
+  //   replica-job-runtime-unreachable  the node runs no container runtime
+  //   replica-job-invalid-request      a field breaks the rules above
+  //   replica-job-node-in-maintenance  the node is entering or in maintenance and starts
+  //                                    no new job until it ends
+  ErrorDetail error = 3;
+}
+
+enum InferenceServiceReplicaJobState {
+  INFERENCE_SERVICE_REPLICA_JOB_STATE_UNSPECIFIED = 0;
+  INFERENCE_SERVICE_REPLICA_JOB_STATE_RUNNING = 1;
+  // The container ended with exit code 0.
+  INFERENCE_SERVICE_REPLICA_JOB_STATE_SUCCEEDED = 2;
+  // The container ended with another exit code, or could not run (the image, the
+  // container runtime); `failure` holds the complete reason.
+  INFERENCE_SERVICE_REPLICA_JOB_STATE_FAILED = 3;
+  // Someone cancelled the job, its replica was stopped or replaced, or the node entered
+  // maintenance; `cancellation` holds why.
+  INFERENCE_SERVICE_REPLICA_JOB_STATE_CANCELLED = 4;
+}
+
+// One job as the node holds it now: its output grows while it runs.
+message InferenceServiceReplicaJob {
+  // Minted by the node when the job starts.
+  string inference_service_replica_job_id = 1;
+  string inference_service_replica_id = 2;
+  InferenceServiceReplicaJobState state = 3;
+  google.protobuf.Timestamp started_at = 4;
+  // Unset while the job runs.
+  google.protobuf.Timestamp finished_at = 5;
+  string image = 6;
+  // Set once the container ended.
+  optional int32 exit_code = 7;
+  // The container's output lines from first_output_line on, standard output and
+  // standard error in the order they arrived, each redacted and cut to 64 KiB. The
+  // node keeps at most the last 100,000 lines of a job; output_lines_dropped counts the
+  // older ones it let go.
+  uint32 first_output_line = 8;
+  repeated InferenceServiceReplicaJobOutputLine output_lines = 9;
+  uint32 output_lines_dropped = 10;
+  // Set when the job FAILED: the complete reason.
+  ErrorDetail failure = 11;
+  // Set when the job is CANCELLED: why it was stopped, with the next step. Codes:
+  //   cancel-requested         someone asked to cancel the job
+  //   replica-stopped          its replica was stopped (undeployed, or no longer desired)
+  //   replica-replaced         its replica was replaced by a new one
+  //   stopped-for-maintenance  the node entered maintenance (its reason in the message);
+  //                            start the job again once maintenance ends
+  //   stopped-for-restart      the node's software stops (a restart, an update, or a
+  //                            stop of its service). Jobs live in the node's process,
+  //                            which stops them after its connection closed: no reader
+  //                            sees this today; after the restart the node holds no job.
+  ErrorDetail cancellation = 12;
+}
+
+message InferenceServiceReplicaJobOutputLine {
+  // stdout or stderr.
+  string stream = 1;
+  string text = 2;
+}
+
+// The node's maintenance: a temporary state in which it takes no work and stops what ran
+// on it. Maintenance never changes the desired state: the replicas stay desired, a
+// replica placed during maintenance starts when it ends, and paused downloads continue.
+// The node owns the state and keeps it across restarts. Reported in every NodeSnapshot.
+message NodeMaintenance {
+  MaintenancePhase phase = 1;
+  // Unset while ACCEPTING_WORK.
+  MaintenanceReason reason = 2;
+  // Free text from the operator; cropped at 500 characters, never refused.
+  string note = 3;
+  // Unset while ACCEPTING_WORK.
+  MaintenanceRequester requester = 4;
+  // Set while ENTERING_MAINTENANCE: when the node stops the replicas and jobs that still
+  // run.
+  google.protobuf.Timestamp grace_period_ends_at = 5;
+  // When the phase last changed.
+  google.protobuf.Timestamp changed_at = 6;
+}
+
+enum MaintenancePhase {
+  // A node of an earlier release, which does not report maintenance: it takes work.
+  MAINTENANCE_PHASE_UNSPECIFIED = 0;
+  // Replicas run and serve; jobs and downloads run; new work starts.
+  MAINTENANCE_PHASE_ACCEPTING_WORK = 1;
+  // Downloads are paused at once; replicas keep serving and jobs keep running until they
+  // end or the grace period ends, when the node stops them. No new work starts.
+  MAINTENANCE_PHASE_ENTERING_MAINTENANCE = 2;
+  // Nothing runs. Ending maintenance starts the desired replicas again and continues the
+  // paused downloads; a stopped job is not run again.
+  MAINTENANCE_PHASE_IN_MAINTENANCE = 3;
+}
+
+enum MaintenanceReason {
+  MAINTENANCE_REASON_UNSPECIFIED = 0;
+  // An operator, through the control plane or on the machine; an operator ends it.
+  MAINTENANCE_REASON_OPERATOR_REQUESTED = 1;
+  // A software update that must stop what runs; the update ends it.
+  MAINTENANCE_REASON_SOFTWARE_UPDATE = 2;
+  // The node's service stopping or the machine shutting down; the node's next start
+  // ends it.
+  MAINTENANCE_REASON_MACHINE_SHUTDOWN = 3;
+}
+
+// Who started the maintenance. A node of this release sets one whenever a reason is set.
+message MaintenanceRequester {
+  oneof requester {
+    // A person through the control plane (the Servers page, the API, MCP). The control
+    // plane's audit record of the request names the account and the API key; its
+    // request_id is this one.
+    ControlPlaneMaintenanceRequest control_plane_request = 1;
+    // A person on the machine, with onprem-ai-node maintenance start: the user the
+    // command ran as (SUDO_USER when run with sudo), as the system reports it.
+    string node_command_user = 2;
+    // The node with no command to it: its service stopping or the machine shutting down,
+    // whoever caused that.
+    NodeAutomaticMaintenance node_automatic = 3;
+  }
+}
+
+message ControlPlaneMaintenanceRequest {
+  // The MaintenanceRequest.request_id that started the maintenance.
+  string request_id = 1;
+}
+
+message NodeAutomaticMaintenance {}
+
+// Start or end the node's maintenance. The node answers with a MaintenanceResult.
+message MaintenanceRequest {
+  string request_id = 1;
+  oneof command {
+    StartMaintenance start = 2;
+    EndMaintenance end = 3;
+  }
+}
+
+// Enter maintenance with the reason OPERATOR_REQUESTED. Refused while the node is
+// entering or in maintenance.
+message StartMaintenance {
+  // Cropped at 500 characters.
+  string note = 1;
+  // How long replicas keep serving and jobs keep running before the node stops them.
+  // Unset: 3 minutes. Zero: stop them at once.
+  google.protobuf.Duration grace_period = 2;
+}
+
+// End maintenance: the node takes work again, starts its desired replicas and continues
+// the paused downloads. Refused while the node accepts work, and while a software update
+// owns the maintenance.
+message EndMaintenance {}
+
+message MaintenanceResult {
+  string request_id = 1;
+  // The node's maintenance after the command: the new one, or the unchanged one on a
+  // refusal.
+  NodeMaintenance maintenance = 2;
+  // Set when the node refused; nothing changed. Codes:
+  //   maintenance-already-started            the node is entering or in maintenance
+  //   maintenance-not-started                the node accepts work
+  //   maintenance-ended-by-software-update   a software update owns the maintenance
+  //   maintenance-invalid-request            a field breaks the rules above
+  //   maintenance-not-persisted              the node could not record the change
+  ErrorDetail error = 3;
+}
+

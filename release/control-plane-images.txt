@@ -1,0 +1,18 @@
+# The control plane's release images: component | build context | Dockerfile, both
+# paths from the repository root. Every release builds them all (publish.yml, with
+# release/build-image.sh); dev/build-control-plane-images.sh builds them before a
+# release and fails when the machine e2e or render-compose.sh's COMPONENTS name
+# another set.
+#
+# Images that change far less often than the release are not here: they are built
+# once per change of their source (release/built-once-images.txt), the load
+# generators among them.
+backend|planes/control/backend|planes/control/backend/Dockerfile
+frontend|planes/control/frontend|planes/control/frontend/Dockerfile
+api-gateway|planes/control/api-gateway|planes/control/api-gateway/Dockerfile
+update-sidecar|planes/control/update-sidecar|planes/control/update-sidecar/Dockerfile
+update-job|.|planes/control/update-job/Dockerfile
+container-admission-control|planes/inference/container-admission-control|planes/inference/container-admission-control/Dockerfile
+inference-node-transport-endpoint|.|planes/control/inference-node-transport-endpoint/Dockerfile
+machine-address-detector|.|planes/control/machine-address-detector/Dockerfile
+directory-preparation|.|planes/control/directory-preparation/Dockerfile

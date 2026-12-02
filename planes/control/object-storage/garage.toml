@@ -1,0 +1,19 @@
+# Garage, the object storage of releases before RustFS replaced it. A release
+# starts it only for its object-storage-copy step, which copies its objects into
+# the object storage the release runs (compose.template.yaml). Its node secret
+# is GARAGE_RPC_SECRET_FILE, never this file.
+replication_factor = 1
+
+metadata_dir = "/var/lib/garage/meta"
+data_dir = "/var/lib/garage/data"
+db_engine = "lmdb"
+
+rpc_bind_addr = "[::]:3901"
+# The compose service name, so the one-shot setup container reaches this node
+# with the same configuration file the node itself uses.
+rpc_public_addr = "garage:3901"
+
+[s3_api]
+api_bind_addr = "[::]:3900"
+s3_region = "garage"
+root_domain = ".s3.garage.localhost"

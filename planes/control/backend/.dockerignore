@@ -1,0 +1,13 @@
+.venv
+dev
+tests
+__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.git
+.data
+.secrets
+example.env
+coverage.json
+Dockerfile

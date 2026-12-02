@@ -1,0 +1,125 @@
+# Inference node resource rules over the node's own series
+# (telemetry/prometheus.go: onprem_ai_inference_node_*), labeled
+# inference_node_id. These apply to every inference node whatever its GPUs
+# -- including unified-memory parts (DGX Spark, AMD AI Max, Apple Silicon),
+# where GPU memory IS the node's memory and the memory rule is the
+# GPU-memory rule.
+#
+# The node series carry only the inference node's id. Every rule joins the
+# display name from onprem_ai_control_plane_inference_node_connected so the alert
+# names the machine the way the Servers page does.
+groups:
+  - name: inference-node-resources
+    rules:
+      # Evidence: docs/learnings/260720-paddleocr-node-memory-eviction-cascade.md
+      # -- one container pinned at its limit cascaded into node-wide memory
+      # eviction. Sustained 90% is the warning band while the kernel can
+      # still reclaim; past it the OOM killer picks victims.
+      - alert: InferenceNodeMemoryPressure
+        expr: >-
+          (
+            onprem_ai_inference_node_memory_used_bytes
+            / onprem_ai_inference_node_memory_total_bytes > 0.9
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} memory above 90%"
+          description: >-
+            The inference node {{ $labels.display_name }} has kept more than
+            90% of its memory in use for 15 minutes. A container pinned at
+            its limit can cascade into node-wide eviction, and on
+            unified-memory machines the model's memory comes out of this
+            same pool. Check the memory holders on the Servers page and
+            raise the offending container's limit or remove workload.
+
+      # Sustained saturation, not a burst: a GPU node's CPUs feed the
+      # engines, and half an hour at 95%+ means the engines' transport and
+      # schedulers are starving. Low likelihood on a healthy node, which is
+      # exactly why the window is long.
+      - alert: InferenceNodeCpuSaturated
+        expr: >-
+          (onprem_ai_inference_node_cpu_utilization_percent > 95)
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} CPU above 95% for 30 minutes"
+          description: >-
+            The inference node {{ $labels.display_name }} has kept its CPU
+            above 95% for 30 minutes. The CPUs feed the inference engines;
+            sustained saturation starves them even when the GPUs are idle.
+            Check what holds the CPU on the Servers page.
+
+      # Model weights are hundreds of gigabytes; a filesystem that fills up
+      # fails the next download and, when the container images share it, the
+      # next deploy. Series: onprem_ai_inference_node_filesystem_*_bytes, one
+      # per local filesystem, measured by the node from the operating system.
+      - alert: InferenceNodeDiskSpaceLow
+        expr: >-
+          (
+            onprem_ai_inference_node_filesystem_available_bytes
+            / onprem_ai_inference_node_filesystem_total_bytes < 0.10
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} below 10% free"
+          description: >-
+            The disk {{ $labels.device }} of the inference node
+            {{ $labels.display_name }} has had less than 10% of its space
+            free for 15 minutes. New model downloads and deploys can fail
+            once it is full. Delete cached models the node no longer needs
+            on the Servers page (Models tab, Cached models), or add storage.
+
+      - alert: InferenceNodeDiskSpaceCritical
+        expr: >-
+          (
+            onprem_ai_inference_node_filesystem_available_bytes
+            / onprem_ai_inference_node_filesystem_total_bytes < 0.05
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} almost full"
+          description: >-
+            The disk {{ $labels.device }} of the inference node
+            {{ $labels.display_name }} has less than 5% of its space free.
+            Downloads, deploys, and the models' own logs will fail when it
+            fills up. Delete cached models the node no longer needs on the
+            Servers page (Models tab, Cached models) now, or add storage.
+
+      # A disk can run out of room for files before it runs out of bytes:
+      # model repositories and container image layers are many small files.
+      # Only filesystems that count their inodes have the series.
+      - alert: InferenceNodeDiskFilesExhausted
+        expr: >-
+          (
+            onprem_ai_inference_node_filesystem_inodes_free
+            / onprem_ai_inference_node_filesystem_inodes_total < 0.05
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} can hold almost no more files"
+          description: >-
+            The disk {{ $labels.device }} of the inference node
+            {{ $labels.display_name }} has room for less than 5% more files,
+            although it may still have free space. Writing new files fails
+            once it has none, which stops downloads and deploys. Delete
+            cached models the node no longer needs on the Servers page
+            (Models tab, Cached models).

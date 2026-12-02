@@ -1,0 +1,9 @@
+# The image builds from the repository root; only the program, the container
+# admission control module it imports, and the release's list are its context
+# (BuildKit reads this file next to the Dockerfile).
+*
+!planes/inference/directory-preparation/
+!planes/inference/container-admission-control/
+planes/inference/container-admission-control/testdata/
+!planes/control/deploy/directory-preparation.list
+**/*_test.go

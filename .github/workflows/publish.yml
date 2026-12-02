@@ -1,0 +1,2109 @@
+name: publish
+
+# The release publishing workflow, per the license server's publisher contract
+# and docs/architecture/release-and-distribution.md.
+#
+# Two modes, one file (the server's publisher policy pins this exact workflow
+# path, so the promote flow lives here rather than in a second workflow):
+#
+#   tag push (v*): publish a release. The vocabulary is exactly two forms --
+#     a bare vX.Y.Z (stable, created only by the promote mode) or a
+#     vX.Y.Z-rc.N (candidate, cut with release.sh); any other tag is refused
+#     before anything runs. Candidates publish immutable versioned files
+#     only; a bare stable release additionally publishes the replaceable
+#     pointers (install.sh, and for a 5.7.x release latest.json, frozen on the
+#     newest 5.7.x: docs/proposals/update-api.md) after the versioned
+#     files succeed. The update path records are frozen as published and no
+#     longer written --
+#     the gate is fail-closed, so no mistagged release can become what the
+#     one-line installer hands out. Versioned paths are
+#     immutable server-side: a re-run against an already-published version is
+#     detected up front and verified green instead of re-uploading, and a
+#     version published from a different source revision fails loudly.
+#   workflow_dispatch (rc_tag): promote a tested candidate to stable. The
+#     candidate's own bytes are downloaded from the public routes, verified
+#     against its manifest digests, and re-published under the stable prefix
+#     -- byte-identical, no rebuild -- then the stable tag is created (the only
+#     writer of stable tags) and the version's rc tags are deleted.
+#
+# Credentials: none are stored. Every run exchanges a single-use GitHub OIDC
+# token (audience https://license.api.onprem.ai/publisher) for one upload
+# session with the license server, and a separate one-hour session for the
+# platform registry. Session tokens, registry passwords, and presigned URLs
+# are masked and never logged or persisted.
+#
+# Concurrency: the publisher allows exactly one active upload session per
+# releases root, so every run of this workflow serializes in one group.
+#
+# The control-plane images (backend, frontend, api-gateway,
+# update-sidecar, update-job, container-admission-control,
+# inference-node-transport-endpoint, machine-address-detector,
+# directory-preparation, named
+# platform/control-plane/<component>: the host carries the brand, the first
+# path segment names the product, the second names the plane -- these are
+# control-plane components, and the inference node distributes as files under
+# the download service's platform/ prefix, not as images) are built once, for
+# the candidate. The release's compose file
+# (platform/components/control-plane/vX.Y.Z/compose.yaml, rendered by
+# planes/control/deploy/render-compose.sh) runs them by digest; promotion adds
+# the stable tag to the same digests and copies the compose file byte for
+# byte, so a stable release runs exactly what its candidate was tested with.
+# Their suites gate every publish here (gate-control-plane), and also run in
+# the component-tests workflow on every push, including the bump commit each
+# release tag sits on.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      rc_tag:
+        description: "The release-candidate tag to promote, e.g. v3.1.0-rc.1"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+  # Each job cancels the run when it fails (its last step).
+  actions: write
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+env:
+  LICENSE_API_BASE: https://license.api.onprem.ai
+  OIDC_AUDIENCE: https://license.api.onprem.ai/publisher
+  REGISTRY: platform.registry.onprem.ai
+
+jobs:
+  # Parse the release identity, validate it against the declared release, and
+  # pre-flight the publisher state. Every other job keys off these outputs.
+  context:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.parse.outputs.mode }}
+      tag: ${{ steps.parse.outputs.tag }}
+      release: ${{ steps.parse.outputs.release }}
+      version: ${{ steps.parse.outputs.version }}
+      release_key: ${{ steps.parse.outputs.release_key }}
+      revision: ${{ steps.parse.outputs.revision }}
+      already_published: ${{ steps.parse.outputs.already_published }}
+      image_components: ${{ steps.parse.outputs.image_components }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.rc_tag || github.ref }}
+      - name: Parse and pre-flight the release
+        id: parse
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            tag="${{ inputs.rc_tag }}"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+              echo "::error::the promote input must be an rc tag like v3.1.0-rc.1 (got '$tag'); stable vX.Y.Z tags are created by promotion, never by hand."
+              exit 1
+            fi
+            mode=promote
+          else
+            tag="${GITHUB_REF_NAME}"
+            # The release vocabulary is exactly two forms: a bare stable
+            # vX.Y.Z (created only by the promote mode) or a candidate
+            # vX.Y.Z-rc.N (created only by release.sh). Anything else -- a
+            # test, beta, mistyped, or suffixed tag -- names no release this
+            # pipeline knows how to treat, so it is refused up front rather
+            # than classified by a suffix heuristic.
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
+              echo "::error::'$tag' is not a release tag this pipeline publishes: the vocabulary is vX.Y.Z (stable, created only by the promote mode) or vX.Y.Z-rc.N (candidate, cut with release/release.sh). Delete the tag; a mistagged push must never reach the publisher."
+              exit 1
+            fi
+            mode=tag
+          fi
+          release="${tag#v}"
+          version="${release%%-*}"
+          declared="$(awk -F'"' '/^version = /{print $2; exit}' VERSION.toml)"
+          if [[ "$declared" != "$version" ]]; then
+            echo "::error::the tag $tag does not match the declared release in VERSION.toml ($declared). The bump commit and its tag land together; if the tag is right, VERSION.toml is wrong -- fix it before publishing."
+            exit 1
+          fi
+          revision="$(git rev-parse HEAD)"
+          # The release's key under the download service's root: it starts
+          # with its own platform/ segment, and downloads_url is the only
+          # place that joins it to the route root.
+          release_key="platform/releases/v$release"
+          downloads_root="$LICENSE_API_BASE/v1/downloads"
+          downloads_url() {
+            local key="$1"
+            case "$key" in
+              platform/platform/*)
+                echo "::error::doubled platform segment in the download key '$key'; a key starts with one platform/ only."
+                exit 1
+                ;;
+            esac
+            printf '%s/%s' "$downloads_root" "$key"
+          }
+
+          already=false
+          if [[ "$mode" == "tag" ]]; then
+            code="$(curl -s -L -o preflight-manifest.json -w '%{http_code}' \
+              "$(downloads_url "$release_key/manifest.json")" || true)"
+            if [[ "$code" == "200" ]]; then
+              published_revision="$(jq -r .revision preflight-manifest.json)"
+              if [[ "$published_revision" == "$revision" ]]; then
+                already=true
+                echo "$release_key is already published from this same source revision; this run verifies and skips."
+              else
+                echo "::error::$release_key is already published from source revision $published_revision, and versioned paths are immutable. A vX.Y.Z tag names one release forever; to ship this code again, cut the next release with release/release.sh."
+                exit 1
+              fi
+            elif [[ "$code" != "404" ]]; then
+              echo "::error::the publisher pre-flight for $release_key/manifest.json answered HTTP $code, which is neither published (200) nor absent (404). Retry, and if it persists, check the license server."
+              exit 1
+            fi
+            # A bare stable tag arriving by push is either the promote mode's
+            # own tag -- in which case the manifest is already published and
+            # verified above -- or a hand push. Stable releases are published
+            # only by the promote mode, so a bare tag with nothing published
+            # is refused: no hand-pushed tag may ever move the pointers.
+            if [[ "$already" == false && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::$tag is a bare stable tag with nothing published under $release_key, and stable releases are published only by this workflow's promote mode. Promote the tested candidate instead (dispatch this workflow with its rc tag). If promote just completed, the manifest may still be propagating -- re-run in a moment."
+              exit 1
+            fi
+            rm -f preflight-manifest.json
+          fi
+
+          {
+            echo "mode=$mode"
+            echo "tag=$tag"
+            echo "release=$release"
+            echo "version=$version"
+            echo "release_key=$release_key"
+            echo "revision=$revision"
+            echo "already_published=$already"
+            # The control plane images, one images-arch job each per
+            # architecture, from the one list of them.
+            echo "image_components=$(grep -v '^#' release/control-plane-images.txt | grep -v '^$' | cut -d'|' -f1 | jq -R . | jq -cs .)"
+          } >>"$GITHUB_OUTPUT"
+
+  # The quality gates. Everything this workflow publishes is gated here:
+  # the inference-node tarballs by the Go gate, the control-plane images by
+  # the control-plane gate (the same suites the component-tests workflow
+  # runs on every push -- a release must verify what it ships by itself, not
+  # through another workflow's history). They run for a candidate tag only:
+  # a promotion runs no test (see the promote job).
+  # The gate's tests and its scanners run as parallel jobs: the scanners
+  # used to run sequentially after the race suite inside one job, so the
+  # gate cost the sum (4m03s + 2m23s on the last measured run) where it now
+  # costs the longer of the two. Same steps, same rules: every downstream
+  # job that waited on gate-inference-node waits on both halves, so a
+  # failure of either still stops the pipeline exactly where it did.
+  gate-inference-node:
+    name: Inference node race tests
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+      - name: Run this shard of the test suite under the race detector
+        working-directory: planes/inference/lifecycle-manager
+        run: |
+          # Deterministic package sharding (dev/shard-go-packages.sh): every
+          # package lands in exactly one shard, balanced by the size of its
+          # tests, so the union of the shards is always the whole suite --
+          # same tests, same rules. The alternate pick it replaces left one
+          # shard at 6.6 minutes and the other at 3.7.
+          mapfile -t packages < <(../../../dev/shard-go-packages.sh "${{ matrix.shard }}" 4)
+          (( ${#packages[@]} > 0 )) || { echo "::error::shard ${{ matrix.shard }} has no package to test; dev/shard-go-packages.sh said why above."; exit 1; }
+          go test -race "${packages[@]}"
+      # The container-admission-control ships in both planes (on the node, and as the
+      # control plane's container-admission-control image): one shard runs its suite.
+      - name: The container-admission-control suite
+        if: matrix.shard == 0
+        working-directory: planes/inference/container-admission-control
+        run: go test -race ./...
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  gate-inference-node-quality:
+    name: Quality scanners
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+      # go-quality.sh provisions its pinned scanners under
+      # .dev-runtime/toolchains/<tool>/<version>/, content-addressed by
+      # exactly those pins -- a cache hit is the same bytes the download
+      # would fetch.
+      - name: Cache the pinned scanners
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .dev-runtime/toolchains
+          key: go-quality-scanners-golangci-v2.14.0-govulncheck-v1.8.0
+      - name: Run the pinned quality scanners
+        run: ./dev/go-quality.sh
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # The control plane's suites, as parallel jobs: they used to run one after
+  # another in one job (20.6 minutes on v5.10.0-rc.1, 13.5 of them the backend's
+  # tests). The backend's tests run in shards (dev/shard_tests.py puts every test
+  # file in exactly one shard, so the shards together are the whole suite); its
+  # static checks, the API gateway, the update-sidecar and the compose renderer
+  # run in one job beside them, and the frontend in another. Same commands, same
+  # rules: upload waits for every one of these jobs, so a failure of any still
+  # stops the pipeline where it did.
+  gate-control-plane:
+    name: Control plane backend tests (shard ${{ matrix.shard }} of 8)
+    # Bounds a hang (the intermittent management-port refusal hang) without
+    # cutting a healthy shard, which takes 2 to 4 minutes.
+    timeout-minutes: 15
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    runs-on: ubuntu-latest
+    env:
+      # The init step's tests need a scratch PostgreSQL, as in component-tests.
+      ONPREMAI_INIT_TEST_DATABASE_URL: postgresql+asyncpg://probe:probe@localhost:5432/probe
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_USER: probe
+          POSTGRES_PASSWORD: probe
+          POSTGRES_DB: probe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U probe -d probe"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/backend/uv.lock
+      - name: Control plane backend tests, shard ${{ matrix.shard }}
+        working-directory: planes/control/backend
+        run: |
+          uv sync --frozen
+          mapfile -t files < <(uv run --frozen --no-sync python dev/shard_tests.py "${{ matrix.shard }}" 8)
+          (( ${#files[@]} > 0 )) || { echo "::error::shard ${{ matrix.shard }} has no test file; dev/shard_tests.py said why above."; exit 1; }
+          uv run --frozen --no-sync pytest -q "${files[@]}"
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  gate-control-plane-checks:
+    name: Control plane checks, API gateway, update-sidecar
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            planes/control/backend/uv.lock
+            planes/control/api-gateway/uv.lock
+      - name: Control plane backend checks
+        working-directory: planes/control/backend
+        run: |
+          uv sync --frozen
+          uv run --frozen --no-sync bash pyright-gate.sh
+          uv run --frozen --no-sync python dev/no_invented_values.py
+          uv run --frozen --no-sync ruff check --select TID251 control_plane tests
+          uv run --frozen --no-sync pip-audit
+      - name: Control plane API gateway suite
+        working-directory: planes/control/api-gateway
+        run: |
+          uv sync --frozen
+          uv run --frozen --no-sync pytest -q
+          uv run --frozen --no-sync ruff check api_gateway tests
+          uv run --frozen --no-sync pip-audit
+      # The control plane's own install and update: the update-sidecar's tests
+      # and the compose renderer's gate (the release's compose file is rendered
+      # by the script this gate tests).
+      - name: Control plane update-sidecar and compose renderer
+        run: |
+          (cd planes/control/update-sidecar && python -m unittest -v test_update_sidecar)
+          ./planes/control/deploy/test-render-compose.sh
+      # The first failed job decides the run (see gate-control-plane).
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  gate-control-plane-frontend:
+    name: Control plane frontend suite
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: planes/control/frontend/package-lock.json
+      - name: Control plane frontend suite
+        working-directory: planes/control/frontend
+        run: |
+          npm ci
+          npm audit --omit=dev --audit-level=high
+          npm run lint
+          bash vtsc-gate.sh
+          npm run test:coverage
+      # The first failed job decides the run (see gate-control-plane).
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # One matrix leg per target on a native builder (linux-arm64 needs cgo for
+  # the NVML binding; darwin-arm64 cross-compiles pure Go). If arm64 runners
+  # are unavailable to this repository, build the arm64 leg on ubuntu-latest
+  # with the documented cross-cgo fallback: CC=aarch64-linux-gnu-gcc.
+  build:
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    strategy:
+      matrix:
+        include:
+          - target: linux-amd64
+            runner: ubuntu-latest
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+      - name: Build and package the ${{ matrix.target }} release target
+        env:
+          # The candidate this build is (5.9.0-rc.2), compiled into the
+          # programs beside the stable release version. The stable release
+          # is this same build, promoted, so it carries the candidate's.
+          RELEASE_CANDIDATE_VERSION: ${{ contains(needs.context.outputs.release, '-rc.') && needs.context.outputs.release || '' }}
+        run: ./planes/inference/deploy/build.sh ${{ matrix.target }}
+      - name: Hand the artifacts to the assembler
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: target-${{ matrix.target }}
+          path: planes/inference/dist/go/
+          if-no-files-found: error
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # Merge the per-target fragments and the pushed image digests into the
+  # release's binding record, render the control plane's compose file from
+  # those digests, write the release notes beside it, and lay out the agreed
+  # tree -- components/inference-node, components/vmagent,
+  # components/control-plane-cli, components/control-plane, releases/vX.Y.Z --
+  # with exact byte sizes.
+  assemble:
+    needs: [build, context, images]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE: ${{ needs.context.outputs.release }}
+      VERSION: ${{ needs.context.outputs.version }}
+      TAG: ${{ needs.context.outputs.tag }}
+      REVISION: ${{ needs.context.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # Full history: the release notes list the commits since the
+          # previous tag and quote the annotated tag's message.
+          fetch-depth: 0
+      # actions/checkout@v4 rewrites the tag that triggered the run as a
+      # lightweight tag pointing at its commit (actions/checkout#290), which
+      # would lose the operator section the release notes quote. Fetching the
+      # tag by its ref restores the annotated tag object.
+      - name: Restore the annotated release tag
+        run: git fetch --force origin "+refs/tags/${{ needs.context.outputs.tag }}:refs/tags/${{ needs.context.outputs.tag }}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: target-*
+          path: planes/inference/dist/go
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: image-digests
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: image-sboms
+          path: image-sboms
+      # The software bill of materials tool, pinned by version and by the digest
+      # its publisher lists for the archive (published 2026-07-16, past the
+      # 72-hour rule; SECURITY.md, supply-chain policy).
+      - name: Install syft, the software bill of materials tool
+        shell: bash
+        env:
+          SYFT_VERSION: 1.48.0
+          SYFT_SHA256: 6cef9a7f37220d9067eaf9cfaaa2fce986e9f320a8d42cbc36658c99af78ea04
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "$SYFT_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/syft"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/syft" syft
+          echo "$RUNNER_TEMP/syft" >>"$GITHUB_PATH"
+      - name: Build the binding record, the notes, and the upload set
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The download URL builder: defined here because shell functions do
+          # not persist across GitHub Actions steps, and the pointer repair
+          # below needs to read the current latest.json from the service.
+          downloads_root="$LICENSE_API_BASE/v1/downloads"
+          downloads_url() {
+            local key="$1"
+            printf '%s/%s' "$downloads_root" "$key"
+          }
+          BUNDLE="$GITHUB_WORKSPACE/bundle"
+          RELEASE_DIR="$BUNDLE/platform/releases/v$RELEASE"
+          mkdir -p "$RELEASE_DIR" "$BUNDLE/platform/components/inference-node/v$RELEASE" \
+            "$BUNDLE/platform/components/vmagent/v$RELEASE" "$BUNDLE/platform/components/sbom/v$RELEASE" \
+            "$BUNDLE/platform/components/control-plane-cli/v$RELEASE" "$BUNDLE/platform"
+          cd planes/inference/dist/go
+
+          # Every fragment must agree with the tag.
+          for fragment in manifest-*.json; do
+            fragment_version="$(jq -r .version "$fragment")"
+            if [[ "$fragment_version" != "$VERSION" ]]; then
+              echo "::error::$fragment reports version $fragment_version but the release tag says $VERSION; the build and the tag disagree."
+              exit 1
+            fi
+          done
+
+          # Every component file lands in its component directory beside its
+          # sidecar, and the manifest's files list grows the entries the
+          # consumers verify against.
+          files='[]'
+          for fragment in manifest-*.json; do
+            target="$(jq -r .target "$fragment")"
+            while IFS= read -r entry; do
+              component="$(jq -r .component <<<"$entry")"
+              file="$(jq -r .file <<<"$entry")"
+              sha="$(jq -r .sha256 <<<"$entry")"
+              cp "$file" "$BUNDLE/platform/components/$component/v$RELEASE/$file"
+              cp "$file.sha256" "$BUNDLE/platform/components/$component/v$RELEASE/$file.sha256"
+              size="$(stat -c%s "$BUNDLE/platform/components/$component/v$RELEASE/$file")"
+              files="$(jq -c --arg component "$component" --arg target "$target" --arg file "$file" \
+                --arg sha "$sha" --argjson size "$size" \
+                '. + [{component: $component, target: $target, file: $file, sha256: $sha, size: $size}]' <<<"$files")"
+            done < <(jq -c '.files[]' "$fragment")
+          done
+
+          # The deployed control plane's compose file, rendered from the
+          # images this run pushed: every image by digest, no tag, so the
+          # file is the same bytes when the candidate is promoted. It is a
+          # file of the release like the node's builds, under its own
+          # component, with target "compose" (no inference node has that
+          # build target, so a node's updater never fetches it).
+          compose_dir="$BUNDLE/platform/components/control-plane/v$RELEASE"
+          mkdir -p "$compose_dir"
+          "$GITHUB_WORKSPACE/planes/control/deploy/render-compose.sh" \
+            --images "$GITHUB_WORKSPACE/image-digests.json" --output "$compose_dir/compose.yaml"
+          compose_sha="$(cd "$compose_dir" && sha256sum compose.yaml | tee compose.yaml.sha256 | cut -d' ' -f1)"
+          compose_size="$(stat -c%s "$compose_dir/compose.yaml")"
+          files="$(jq -c --arg sha "$compose_sha" --argjson size "$compose_size" \
+            '. + [{component: "control-plane", target: "compose", file: "compose.yaml", sha256: $sha, size: $size}]' <<<"$files")"
+
+          # The software bill of materials: one CycloneDX document per
+          # published program archive and per image, made from the very bytes
+          # this release ships (the archives above, the images by digest).
+          # They are files of the release like the others, under the
+          # component "sbom" (no inference node or control plane reads it),
+          # so the promotion carries them unchanged with the rest.
+          sbom_dir="$BUNDLE/platform/components/sbom/v$RELEASE"
+          mkdir -p "$sbom_dir"
+          export SYFT_CHECK_FOR_APP_UPDATE=false
+          add_sbom() { # add_sbom <file> <target>
+            local sbom_sha sbom_size
+            sbom_sha="$(cd "$sbom_dir" && sha256sum "$1" | tee "$1.sha256" | cut -d' ' -f1)"
+            sbom_size="$(stat -c%s "$sbom_dir/$1")"
+            files="$(jq -c --arg file "$1" --arg target "$2" --arg sha "$sbom_sha" --argjson size "$sbom_size" \
+              '. + [{component: "sbom", target: $target, file: $file, sha256: $sha, size: $size}]' <<<"$files")"
+          }
+          while IFS= read -r archive_entry; do
+            component="$(jq -r .component <<<"$archive_entry")"
+            target="$(jq -r .target <<<"$archive_entry")"
+            file="$(jq -r .file <<<"$archive_entry")"
+            unpacked="$RUNNER_TEMP/sbom-$component-$target"
+            rm -rf "$unpacked" && mkdir -p "$unpacked"
+            tar -xzf "$BUNDLE/platform/components/$component/v$RELEASE/$file" -C "$unpacked"
+            syft scan "dir:$unpacked" --source-name "$component" --source-version "$RELEASE" \
+              -o "cyclonedx-json=$sbom_dir/$component-$target.cdx.json" -q
+            add_sbom "$component-$target.cdx.json" "$target"
+          done < <(jq -c '.[] | select(.file | endswith(".tar.gz"))' <<<"$files")
+          # The images' bills of materials, made by the images job, which
+          # holds the registry session (image-sboms below). An on-demand image's
+          # SBOM is listed with target "image-on-demand": shipped with the
+          # release, run only when something starts it.
+          for document in "$GITHUB_WORKSPACE"/image-sboms/image-*.cdx.json; do
+            cp "$document" "$sbom_dir/"
+            sbom_target=image
+            if jq -e '[.metadata.properties[]? | select(.name == "onprem-ai:on-demand" and .value == "true")] | length > 0' \
+                "$document" >/dev/null; then
+              sbom_target=image-on-demand
+            fi
+            add_sbom "$(basename "$document")" "$sbom_target"
+          done
+
+          # The binding record: identity facts, every file with its digest,
+          # and the pushed image references. One record answers which node
+          # build, which vmagent, and which images combine; first installs,
+          # node updates, and the control-plane deployment all read it.
+          images="$(cat "$GITHUB_WORKSPACE/image-digests.json")"
+          jq -n \
+            --arg release "$RELEASE" --arg version "$VERSION" --arg tag "$TAG" --arg revision "$REVISION" \
+            --arg vmagent_version "$(jq -r .vmagent_version manifest-linux-amd64.json)" \
+            --arg go_version "$(jq -r .go_version manifest-linux-amd64.json)" \
+            --argjson files "$files" --argjson images "$images" \
+            --arg built_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{release: $release, version: $version, tag: $tag, revision: $revision,
+              vmagent_version: $vmagent_version, go_version: $go_version, built_at: $built_at,
+              files: $files, images: $images}' >"$RELEASE_DIR/manifest.json"
+          # The manifest's own digest, published beside it: a first install
+          # that has no control-plane pin verifies the manifest against this
+          # separately fetched value before trusting anything inside it.
+          (cd "$RELEASE_DIR" && sha256sum manifest.json >manifest.json.sha256)
+
+          # The release notes, generated from the same place as the record
+          # and never hand-maintained
+          # (docs/architecture/release-and-distribution.md): the
+          # candidate tag's operator section (release.sh --notes-file), then
+          # every commit since the previous tag of any kind, grouped by
+          # commit type. The renderer refuses to write notes that miss or
+          # repeat a commit of the range, which fails this publish.
+          release_notes="$GITHUB_WORKSPACE/release/release-notes.sh"
+          previous_tag="$(git -C "$GITHUB_WORKSPACE" describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          operator_notes="$RUNNER_TEMP/operator-notes.md"
+          (cd "$GITHUB_WORKSPACE" && "$release_notes" tag-body "$TAG") >"$operator_notes"
+          (cd "$GITHUB_WORKSPACE" && "$release_notes" render \
+            --heading "$TAG" \
+            --identity "$(git for-each-ref --format='%(contents:subject)' "refs/tags/$TAG")" \
+            --from "$previous_tag" --to "$REVISION" \
+            --operator-notes "$operator_notes" \
+            --output "$RELEASE_DIR/notes.md")
+
+          # The pointer gate is fail-closed: only a bare vX.Y.Z release may
+          # move the stable pointer (version, install.sh, latest.json's
+          # version field), and both pointers move together or not at all.
+          # A suffixed release -- rc, beta, any -suffix.N in the vocabulary
+          # -- publishes immutable versioned files plus one addition to the
+          # pointer's suffixedVersions map, so the control plane's offer can
+          # name the newest candidate without a separate discovery API. The
+          # version field itself is never touched by a candidate.
+          pointer_paths=()
+          # The release pointer latest.json is frozen on the newest 5.7.x
+          # (docs/proposals/update-api.md, D3): from 5.7.1 on the release server's
+          # update API names every update, and only control planes up to 5.7.0
+          # still read the pointer. So only a 5.7.x release writes it, stable
+          # or candidate; every other release leaves it as it is.
+          writes_pointer=false
+          [[ "$RELEASE" == 5.7.* ]] && writes_pointer=true
+          if [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            cp "$GITHUB_WORKSPACE/release/install.sh" "$BUNDLE/platform/install.sh"
+            pointer_paths+=(platform/install.sh)
+            # The pointer carries the stable manifest's digest, so the
+            # bootstrap and `onprem-ai-node install` verify the manifest
+            # against the pointer, not against itself.
+            "$writes_pointer" && jq --arg manifest_sha256 "$(cut -d' ' -f1 "$RELEASE_DIR/manifest.json.sha256")" \
+              '{version, release, tag, revision, manifest_sha256: $manifest_sha256,
+                 targets: (.files | map(select(.component == "inference-node") |
+                          {key: .target, value: {file: .file, sha256: .sha256}}) | from_entries)}' \
+              "$RELEASE_DIR/manifest.json" >"$BUNDLE/platform/latest.json"
+            "$writes_pointer" && pointer_paths+=(platform/latest.json)
+            # get.onprem.ai/node and /control-plane serve their namespace's
+            # install.sh: the same file with its mode word set, and the same
+            # latest.json, whose release files stay under platform/. The
+            # script downloads everything after its start from the canonical
+            # base, so the namespaces hold only these replaceable pointers.
+            for namespace in node control-plane; do
+              mkdir -p "$BUNDLE/$namespace"
+              sed "s/^MODE=both # .*/MODE=$namespace/" "$GITHUB_WORKSPACE/release/install.sh" >"$BUNDLE/$namespace/install.sh"
+              grep -qx "MODE=$namespace" "$BUNDLE/$namespace/install.sh" ||
+                { echo "::error::release/install.sh has no 'MODE=both # ...' line to set for $namespace."; exit 1; }
+              pointer_paths+=("$namespace/install.sh")
+              if "$writes_pointer"; then
+                cp "$BUNDLE/platform/latest.json" "$BUNDLE/$namespace/latest.json"
+                pointer_paths+=("$namespace/latest.json")
+              fi
+            done
+          elif "$writes_pointer" && [[ "$RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+-([a-z]+)\.[0-9]+$ ]]; then
+            suffix="${BASH_REMATCH[1]}"
+            # Fetch the current pointer (it may not exist before the first
+            # stable), carry its version and targets forward whole, and add
+            # this candidate to the suffixedVersions map.
+            # Fetch the current pointer. Two failure modes, two responses:
+            # an unreadable pointer (network error, 404) is a hard error,
+            # because a candidate publish must never replace a pointer it
+            # could not read; a readable pointer that lost its version
+            # field (a previous publish's damage) is repaired from the
+            # latest stable tag, the fact the version field should carry,
+            # and this publish writes the repaired pointer.
+            if ! current="$(curl -fsSL "$(downloads_url platform/latest.json)" 2>/dev/null)"; then
+              echo "::error::could not read the current latest.json pointer; refusing to overwrite a pointer this publish could not read"
+              exit 1
+            fi
+            if ! jq -e 'has("version")' >/dev/null 2>&1 <<<"$current"; then
+              latest_stable="$(git -C "$GITHUB_WORKSPACE" tag -l 'v[0-9]*.[0-9]*.[0-9]*' |
+                { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } |
+                sort -V | tail -n 1)"
+              if [[ -z "$latest_stable" ]]; then
+                echo "::error::the current latest.json pointer lost its version field and no stable v tag exists to repair it from; refusing to guess"
+                exit 1
+              fi
+              echo "::warning::the current latest.json pointer lost its version field; repairing it from the latest stable tag $latest_stable"
+              current="$(jq --arg v "${latest_stable#v}" '.version = $v' <<<"$current")"
+            fi
+            suffix_key="$(printf '%s' "$RELEASE" | sed -n 's/^[0-9]*\.[0-9]*\.[0-9]*-\([a-z]*\)\.[0-9]*$/\1/p')"
+            jq --arg version "$RELEASE" --arg suffix "$suffix_key" \
+              ".suffixedVersions[\$suffix] = \$version" \
+              <<<"$current" >"$BUNDLE/platform/latest.json"
+            pointer_paths+=(platform/latest.json)
+          fi
+          # The update path records (update-paths.json, update-steps.json) are
+          # frozen as published (docs/proposals/update-api.md, D3): no release
+          # writes them any more.
+
+          # This release's own install scripts, one per namespace, every
+          # release (candidates included): get.onprem.ai/<namespace>/v<release>
+          # serves them, so a release is installed with its own bootstrap the
+          # way a customer runs it. Each has its mode word and its release
+          # written in, so it installs this release without --release.
+          # Immutable, like every versioned file.
+          release_scripts=()
+          for namespace in platform node control-plane; do
+            mode="$namespace"
+            [[ "$namespace" == platform ]] && mode=both
+            script_dir="$RELEASE_DIR/$namespace"
+            mkdir -p "$script_dir"
+            sed -e "s/^MODE=both # .*/MODE=$mode/" -e "s/^RELEASE= # .*/RELEASE=$RELEASE/" \
+              "$GITHUB_WORKSPACE/release/install.sh" >"$script_dir/install.sh"
+            grep -qx "MODE=$mode" "$script_dir/install.sh" ||
+              { echo "::error::release/install.sh has no 'MODE=both # ...' line to set for $namespace."; exit 1; }
+            grep -qx "RELEASE=$RELEASE" "$script_dir/install.sh" ||
+              { echo "::error::release/install.sh has no 'RELEASE= # ...' line to write the release into."; exit 1; }
+            (cd "$script_dir" && sha256sum install.sh >install.sh.sha256)
+            release_scripts+=("platform/releases/v$RELEASE/$namespace/install.sh" "platform/releases/v$RELEASE/$namespace/install.sh.sha256")
+          done
+
+          # The upload list, ordered: component files first, the notes, the
+          # manifest LAST among the versioned set (it is the release's
+          # completion marker -- the pre-flight, the promote mode, and
+          # installers all key on its existence, so a visible manifest
+          # guarantees the files it names), the replaceable pointers after.
+          files_json='[]'
+          add_path() {
+            local path="$1" size
+            size="$(stat -c%s "$BUNDLE/$path")"
+            files_json="$(jq -c --arg path "$path" --argjson size "$size" \
+              '. + [{path: $path, size: $size}]' <<<"$files_json")"
+          }
+          while IFS= read -r entry; do
+            component="$(jq -r .component <<<"$entry")"
+            file="$(jq -r .file <<<"$entry")"
+            add_path "platform/components/$component/v$RELEASE/$file"
+            add_path "platform/components/$component/v$RELEASE/$file.sha256"
+          done < <(jq -c '.files[]' "$RELEASE_DIR/manifest.json")
+          add_path "platform/releases/v$RELEASE/notes.md"
+          for path in "${release_scripts[@]}"; do
+            add_path "$path"
+          done
+          add_path "platform/releases/v$RELEASE/manifest.json"
+          add_path "platform/releases/v$RELEASE/manifest.json.sha256"
+          for path in "${pointer_paths[@]}"; do
+            add_path "$path"
+          done
+          jq . <<<"$files_json" >"$BUNDLE/files.json"
+          echo "Upload set:"
+          jq -r '.[] | "  \(.path) (\(.size) bytes)"' "$BUNDLE/files.json"
+      - name: Hand the bundle to the uploader
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-bundle
+          path: bundle/
+          if-no-files-found: error
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # The candidate's tree, installed for both planes on a clean Ubuntu machine
+  # with the one-line installer and updated between builds of the tree, without
+  # and with a change to the programs the inference node runs as root
+  # (machine-e2e.yml, the way fresh-install). It runs beside the upload (see
+  # upload.needs).
+  #
+  # Main runs the same test on every commit, and the test builds its own
+  # releases with the version lines a release bump writes. The candidate's tag
+  # sits on its bump commit, so the run of the commit before it tested exactly
+  # this tree (release/e2e/machine-e2e-reuse.sh decides, line by line). That run
+  # is reused: waited for while it runs, a failure of it fails this candidate,
+  # and only when no run of main tested the tree does this run test it itself.
+  # Before, every candidate spent 20 more minutes on a test its own commit had
+  # already passed.
+  machine-e2e-reuse:
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    outputs:
+      reused: ${{ steps.find.outputs.reused }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # The tag and the commits before it the search may compare it with.
+          fetch-depth: 12
+      - name: Find the run of main that tested this tree
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          release/e2e/machine-e2e-reuse.sh find "${{ needs.context.outputs.revision }}" 60 | tee find.log
+          tail -n 1 find.log >>"$GITHUB_OUTPUT"
+          { echo "### Machine e2e (fresh-install)"; echo; grep -v '^reused=' find.log; } >>"$GITHUB_STEP_SUMMARY"
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  machine-e2e:
+    needs: [context, machine-e2e-reuse]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true' && needs.machine-e2e-reuse.outputs.reused == 'false'
+    uses: ./.github/workflows/machine-e2e.yml
+    with:
+      way: fresh-install
+
+  # The published candidate, tested as customers will meet its release: the
+  # newest promoted release is installed as published on a clean Ubuntu
+  # machine, its control plane asks the release server, and the server must
+  # offer this candidate in the rc channel; the update to it must work
+  # (machine-e2e.yml, the way update-from-promoted-release;
+  # docs/architecture/updates.md, "Release candidates"). It starts with the
+  # run, not after the upload: installing the promoted release needs nothing of
+  # the candidate, so the machine is ready while the candidate builds, and the
+  # test then waits until the release server offers the candidate
+  # (wait_for_publication) before it takes the update. Only the update itself
+  # follows the upload (about 5 minutes instead of 19.5 on v5.9.0-rc.1). A
+  # failed upload cancels the run, this job included. A failure fails this run
+  # and unpublishes nothing: the candidate stays published and is not promoted
+  # (the promote job checks these jobs).
+  machine-e2e-update:
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true' && contains(needs.context.outputs.release, '-rc.')
+    uses: ./.github/workflows/machine-e2e.yml
+    with:
+      way: update-from-promoted-release
+      candidate: ${{ needs.context.outputs.release }}
+      channel: rc
+      wait_for_publication: true
+
+  # One upload session for the whole release, exactly as the publisher
+  # contract requires. Nothing here is logged: session tokens and presigned
+  # URLs are bearer credentials and are masked the moment they appear.
+  upload:
+    # machine-e2e runs beside the upload, not before it: it takes about 20
+    # minutes and would hold every candidate back that long (issue #256). A
+    # candidate is promoted only after its machine-e2e passed, in the same run
+    # or in the run of main that machine-e2e-reuse names and links in its
+    # summary: check it before running the promote mode. The promote mode itself refuses
+    # a candidate whose machine-e2e-update jobs, which take the update once
+    # this upload has published it, did not pass.
+    needs: [assemble, gate-inference-node, gate-inference-node-quality, gate-control-plane, gate-control-plane-checks, gate-control-plane-frontend, context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      TAG: ${{ needs.context.outputs.tag }}
+      RELEASE_KEY: ${{ needs.context.outputs.release_key }}
+      RELEASE: ${{ needs.context.outputs.release }}
+      VERSION: ${{ needs.context.outputs.version }}
+      REVISION: ${{ needs.context.outputs.revision }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-bundle
+          # The artifact was uploaded from bundle/ and is rooted there; this
+          # restores the bundle/platform/... layout the upload steps expect.
+          path: bundle
+      - name: Exchange the upload session and upload every file
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE="$GITHUB_WORKSPACE/bundle"
+
+          fresh_oidc_token() {
+            curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$OIDC_AUDIENCE" | jq -r .value
+          }
+
+          # The exchange is retried with a FRESH single-use token under the
+          # SAME Idempotency-Key: the publisher replays the session (200,
+          # rotated session token) instead of creating a second one.
+          exchange() {
+            local attempt=1 code wait_for token
+            while :; do
+              token="$(fresh_oidc_token)"
+              echo "::add-mask::$token"
+              jq -n --arg token "$token" --slurpfile files "$BUNDLE/files.json" \
+                '{token: $token, files: ($files[0] | map({path, size}))}' >exchange-body.json
+              code="$(curl -s -o exchange-response.json -w '%{http_code}' -X POST \
+                "$LICENSE_API_BASE/v1/downloads/publisher/github/exchange" \
+                -H "Idempotency-Key: release-$GITHUB_RUN_ID-$TAG" \
+                -H "Content-Type: application/json" \
+                --data @exchange-body.json)"
+              case "$code" in
+                200 | 201)
+                  SESSION_TOKEN="$(jq -r .session_token exchange-response.json)"
+                  UPLOAD_SESSION_ID="$(jq -r .upload_session_id exchange-response.json)"
+                  echo "::add-mask::$SESSION_TOKEN"
+                  # Persisted for the closing step: a session that outlives
+                  # its run is what wedged v3.1.0-rc.3 behind rc.2's.
+                  echo "SESSION_TOKEN=$SESSION_TOKEN" >> "$GITHUB_ENV"
+                  echo "UPLOAD_SESSION_ID=$UPLOAD_SESSION_ID" >> "$GITHUB_ENV"
+                  return 0
+                  ;;
+                429 | 500 | 502 | 503 | 504)
+                  wait_for="$(jq -r '.retry_after // 60' exchange-response.json 2>/dev/null || echo 60)"
+                  echo "the publisher exchange answered HTTP $code; attempt $attempt, retrying in ${wait_for}s with a fresh token (the error body: $(cat exchange-response.json))"
+                  sleep "$wait_for"
+                  attempt=$((attempt + 1))
+                  if [[ "$attempt" -gt 5 ]]; then
+                    echo "::error::the publisher exchange kept answering HTTP $code after 5 attempts; the last error body is in exchange-response.json."
+                    exit 1
+                  fi
+                  ;;
+                *)
+                  # The replaceable paths (install.sh, latest.json): the
+                  # service overwrites only the paths its
+                  # RELEASES_MUTABLE_PATHS_JSON setting lists.
+                  if [[ "$code" == 409 ]] && grep -qE '(platform|node|control-plane)/(install\.sh|latest\.json|update-paths\.json|update-steps\.json)' exchange-response.json; then
+                    echo "::error::the publisher exchange refused to overwrite a namespace pointer (HTTP 409): $(cat exchange-response.json). The license server must list install.sh, latest.json, update-paths.json and update-steps.json as replaceable paths in each of platform/, node/ and control-plane/ in its RELEASES_MUTABLE_PATHS_JSON setting; add them there and re-run this job."
+                    exit 1
+                  fi
+                  echo "::error::the publisher exchange refused this release (HTTP $code): $(cat exchange-response.json). 401/403 mean this repository is not granted in the publisher policy; 409 means an upload session is already active -- never run two publishes of one release at once, or, when the body names one of the namespace pointers (install.sh, latest.json, update-paths.json, update-steps.json under platform/, node/ or control-plane/), the license server's RELEASES_MUTABLE_PATHS_JSON does not list it as replaceable."
+                  exit 1
+                  ;;
+              esac
+            done
+          }
+
+          # Upload one session entry (single or multipart), verifying the
+          # local byte size against the declared size before anything moves.
+          upload_entry() {
+            local entry="$1" path type url declared actual
+            path="$(jq -r .path <<<"$entry")"
+            type="$(jq -r .upload_type <<<"$entry")"
+            url="$(jq -r .url <<<"$entry")"
+            declared="$(jq -r .size <<<"$entry")"
+            echo "::add-mask::$url"
+            actual="$(stat -c%s "$BUNDLE/$path")"
+            if [[ "$actual" != "$declared" ]]; then
+              echo "::error::$path declares $declared bytes but the file to upload has $actual; the bundle changed after assembly."
+              return 1
+            fi
+            # upload_entry runs where set -e does not apply (in an if or an &&),
+            # so every step that can fail returns its failure itself.
+            if [[ "$type" == "single" ]]; then
+              curl -fsS -T "$BUNDLE/$path" "$url" || { echo "::error::$path failed to upload."; return 1; }
+              echo "uploaded $path ($actual bytes)"
+            else
+              local part_count part_number part_url part_size start=0 etag etags i part_file headers_file
+              # Each file's parts get their own scratch files: several files
+              # upload at once (below).
+              part_file="$(mktemp)"
+              headers_file="$(mktemp)"
+              part_count="$(jq '.parts | length' <<<"$entry")"
+              etags='[]'
+              for ((i = 0; i < part_count; i++)); do
+                part_number="$(jq -r ".parts[$i].part_number" <<<"$entry")"
+                part_url="$(jq -r ".parts[$i].url" <<<"$entry")"
+                part_size="$(jq -r ".parts[$i].size" <<<"$entry")"
+                echo "::add-mask::$part_url"
+                dd if="$BUNDLE/$path" of="$part_file" bs=1M iflag=skip_bytes,count_bytes \
+                  skip="$start" count="$part_size" status=none || return 1
+                if ! curl -fsS -o /dev/null -D "$headers_file" -T "$part_file" "$part_url"; then
+                  curl -fsS -X POST "$LICENSE_API_BASE/v1/downloads/publisher/abort-multipart-upload" \
+                    -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \
+                    --data "$(jq -n --arg s "$UPLOAD_SESSION_ID" --arg p "$path" '{upload_session_id: $s, path: $p}')" || true
+                  echo "::error::multipart part $part_number of $path failed to upload; the multipart upload was aborted."
+                  return 1
+                fi
+                etag="$(awk 'tolower($1) == "etag:" {sub(/\r$/, ""); print $2}' "$headers_file")"
+                etags="$(jq -c --argjson n "$part_number" --arg e "$etag" '. + [{part_number: $n, etag: $e}]' <<<"$etags")"
+                start=$((start + part_size))
+              done
+              rm -f "$part_file" "$headers_file"
+              curl -fsS -X POST "$LICENSE_API_BASE/v1/downloads/publisher/complete-multipart-upload" \
+                -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \
+                --data "$(jq -n --arg s "$UPLOAD_SESSION_ID" --arg p "$path" --argjson parts "$etags" '{upload_session_id: $s, path: $p, parts: $parts}')" ||
+                { echo "::error::the publisher did not complete the multipart upload of $path."; return 1; }
+              echo "uploaded $path ($actual bytes, $part_count parts)"
+            fi
+          }
+
+          # The component files (platform/components/...) are versioned files no
+          # client reads before the release's manifest names them, so they upload
+          # side by side, at most UPLOAD_PARALLEL at a time: one upload runs at
+          # about 300 KB/s, and one after another they took 7 of the job's 8
+          # minutes on v5.9.0-rc.1. Every other file -- the release's notes,
+          # install scripts and manifest, and the pointers -- uploads after all of
+          # them, one at a time in the order the publisher listed, so the release
+          # becomes public last, exactly as before.
+          UPLOAD_PARALLEL=8
+          upload_marked() {
+            local entry="$1" marker="$2"
+            upload_entry "$entry" && touch "$marker"
+          }
+          exchange
+          mkdir -p done
+          attempt=1
+          while :; do
+            failed=0
+            running=0
+            while IFS= read -r entry; do
+              path="$(jq -r .path <<<"$entry")"
+              marker="done/$(printf '%s' "$path" | tr '/' '_')"
+              [[ "$path" == platform/components/* && ! -f "$marker" ]] || continue
+              if (( running >= UPLOAD_PARALLEL )); then
+                wait -n || failed=1
+                running=$((running - 1))
+              fi
+              upload_marked "$entry" "$marker" &
+              running=$((running + 1))
+            done < <(jq -c '.files[]' exchange-response.json)
+            while (( running > 0 )); do
+              wait -n || failed=1
+              running=$((running - 1))
+            done
+            if [[ "$failed" == 0 ]]; then
+              while IFS= read -r entry; do
+                path="$(jq -r .path <<<"$entry")"
+                marker="done/$(printf '%s' "$path" | tr '/' '_')"
+                if [[ -f "$marker" ]]; then
+                  continue
+                fi
+                if ! upload_marked "$entry" "$marker"; then
+                  failed=1
+                  break
+                fi
+              done < <(jq -c '.files[]' exchange-response.json)
+            fi
+            if [[ "$failed" == 0 ]]; then
+              break
+            fi
+            attempt=$((attempt + 1))
+            if [[ "$attempt" -gt 3 ]]; then
+              echo "::error::uploads kept failing after 3 attempts; the session stays valid for 12h -- re-run this job (it replays the session and skips finished files) before considering the release broken."
+              exit 1
+            fi
+            echo "an upload failed; re-exchanging (same Idempotency-Key, fresh token, rotated session token) and resuming from the first unfinished file."
+            exchange
+          done
+
+          echo "Every file is uploaded; the pointers went last, so the release is now public."
+      - name: Verify the published release
+        shell: bash
+        run: |
+          set -euo pipefail
+          # One construction point for download URLs, and the guard that
+          # makes a doubled platform/ segment stop the job before it can
+          # publish or verify anything.
+          downloads_root="$LICENSE_API_BASE/v1/downloads"
+          downloads_url() {
+            local key="$1"
+            case "$key" in
+              platform/platform/*)
+                echo "::error::doubled platform segment in the download key '$key'; a key starts with one platform/ only."
+                exit 1
+                ;;
+            esac
+            printf '%s/%s' "$downloads_root" "$key"
+          }
+          curl -fsSL "$(downloads_url "$RELEASE_KEY/manifest.json")" -o published-manifest.json
+          jq -e --arg revision "$REVISION" '.revision == $revision' published-manifest.json >/dev/null ||
+            { echo "::error::the published manifest does not name this source revision."; exit 1; }
+          # One component file, fetched through the component path the
+          # manifest itself names -- the same route installers use.
+          first_component="$(jq -r '.files[0].component' published-manifest.json)"
+          first_file="$(jq -r '.files[0].file' published-manifest.json)"
+          first_sha="$(jq -r '.files[0].sha256' published-manifest.json)"
+          curl -fsSL "$(downloads_url "platform/components/$first_component/v$RELEASE/$first_file")" -o published-first.tar.gz
+          echo "$first_sha  published-first.tar.gz" | shasum -a 256 -c -
+          # The control plane's compose file, the same way: the file the
+          # manifest names, at its component path, with its digest.
+          compose_sha="$(jq -r '.files[] | select(.component == "control-plane" and .target == "compose") | .sha256' published-manifest.json)"
+          [[ -n "$compose_sha" ]] ||
+            { echo "::error::the published manifest lists no control-plane compose file."; exit 1; }
+          curl -fsSL "$(downloads_url "platform/components/control-plane/v$RELEASE/compose.yaml")" -o published-compose.yaml
+          echo "$compose_sha  published-compose.yaml" | shasum -a 256 -c -
+          # The release notes: the published bytes are exactly the ones the
+          # renderer verified total over the release's commit range.
+          curl -fsSL "$(downloads_url "$RELEASE_KEY/notes.md")" -o published-notes.md
+          cmp published-notes.md "bundle/$RELEASE_KEY/notes.md" ||
+            { echo "::error::the published $RELEASE_KEY/notes.md differs from the notes this run rendered and verified."; exit 1; }
+          if [[ -f bundle/platform/latest.json ]]; then
+            # The pointer check knows both pointer shapes: a stable publish
+            # moves the version field to $VERSION; a candidate publish
+            # deliberately never touches it (the stable stays) and writes
+            # the full release spelling into suffixedVersions. Testing
+            # $VERSION against both fields can never pass a candidate --
+            # the exact failure that red-marked rc.4's publish after every
+            # file was already live.
+            curl -fsSL "$(downloads_url platform/latest.json)" |
+              jq -e --arg v "$VERSION" --arg r "$RELEASE" \
+                '((.version // "") == $v) or ((.suffixedVersions // {}) | to_entries | any(.value == $r))' >/dev/null
+          fi
+          # The namespaces get.onprem.ai serves: each one's install.sh is the
+          # bundle's bytes, and each install.sh reached through get.onprem.ai
+          # is the one this run published (HEAD records no install event).
+          if [[ -f bundle/node/install.sh ]]; then
+            for namespace in platform node control-plane; do
+              curl -fsSL "$(downloads_url "$namespace/install.sh")" -o "published-$namespace-install.sh"
+              cmp "published-$namespace-install.sh" "bundle/$namespace/install.sh" ||
+                { echo "::error::the published $namespace/install.sh differs from the one this run built."; exit 1; }
+              curl -fsSI "https://get.onprem.ai/$namespace" | head -n 1 | grep -q ' 30[27]' ||
+                { echo "::error::https://get.onprem.ai/$namespace does not redirect to the installer."; exit 1; }
+            done
+          fi
+          # This release's own install scripts, reached the way a customer
+          # reaches them: get.onprem.ai/<namespace>/v<release> follows its
+          # redirect to the bytes this run built.
+          for namespace in platform node control-plane; do
+            curl -fsSL "https://get.onprem.ai/$namespace/v$RELEASE" -o "published-v$RELEASE-$namespace-install.sh" ||
+              { echo "::error::https://get.onprem.ai/$namespace/v$RELEASE does not serve this release's install script."; exit 1; }
+            cmp "published-v$RELEASE-$namespace-install.sh" "bundle/platform/releases/v$RELEASE/$namespace/install.sh" ||
+              { echo "::error::https://get.onprem.ai/$namespace/v$RELEASE serves another install script than the one this run built."; exit 1; }
+          done
+          echo "Verified: the manifest, one component artifact's digest, the control plane's compose file, the release notes, the update-path record, (if moved) the latest pointer, the three install scripts and this release's own three install scripts are live."
+
+      - name: Close the upload session
+        # Finally-style: the session is closed whether the verification
+        # passed or failed, so a red run can never leave an active session
+        # wedging the next release (the v3.1.0-rc.3 lesson). Closing is
+        # hygiene, not correctness -- the service's exchange-time reaping
+        # also retires a fully-uploaded session -- so a failed close is a
+        # warning, never a red job: the release is already published.
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${UPLOAD_SESSION_ID:-}" || -z "${SESSION_TOKEN:-}" ]]; then
+            echo "No upload session was created in this run; nothing to close."
+            exit 0
+          fi
+          code="$(curl -s -o close-response.json -w '%{http_code}' -X POST \
+            "$LICENSE_API_BASE/v1/downloads/publisher/close-session" \
+            -H "Authorization: Bearer $SESSION_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -n --arg s "$UPLOAD_SESSION_ID" '{upload_session_id: $s}')")"
+          case "$code" in
+            200 | 204)
+              echo "Upload session closed; its presigned URLs are expired and the next release's exchange is free."
+              ;;
+            *)
+              echo "::warning::close-session answered HTTP $code: $(cat close-response.json); the session expires on its own and the next exchange reaps it."
+              ;;
+          esac
+
+  # The platform registry: the control-plane images, built only for a
+  # candidate. Each image is pushed under the candidate's tag, and its digest
+  # goes into the release manifest and into the rendered compose file, which
+  # references every image by digest alone. A promotion builds nothing: it
+  # adds the stable tag to the candidate's own images in the registry (the
+  # promote job), so the stable release runs the exact images the candidate
+  # was tested with. The images build at the same time as the gates, not after
+  # them, so a candidate does not wait for its tests and then for its images:
+  # nothing is published until upload, which needs every gate and the machine
+  # e2e test. A candidate whose gates fail leaves its images under its own
+  # vX.Y.Z-rc.N tags in the registry, never promoted (the next attempt is
+  # rc.N+1); the registry session can push but not delete, so they stay.
+  # The control-plane images, one build per architecture on a native runner
+  # (no emulation): each pushes a single-architecture image under a
+  # -<arch> tag. The images job below joins each component's two into one
+  # index, the digest the compose file pins; a machine pulls its own
+  # architecture from it.
+  # One job per image and architecture, all at once: the images used to be built
+  # one after another in one job per architecture (33 minutes on v5.10.0-rc.1, 18
+  # of them one OCR checker layer), so every image waited for all before it. Each
+  # job builds its image with release/build-image.sh (the same script the pull
+  # request check runs), takes layers from the GitHub Actions cache that main's
+  # container-images workflow keeps warm, checks that the image starts, scans it,
+  # and pushes it only then.
+  #
+  # The vulnerability scan runs here, right after the build (issue #465): a HIGH
+  # or CRITICAL finding with a fixed version fails the run minutes after the tag
+  # push instead of after every other build, and the image carrying it is never
+  # pushed. Each architecture is scanned, the arm64 image included, which the
+  # single scan of the joined images used to leave out. An accepted finding is
+  # listed in .trivyignore.yaml for one binary, with its reason and an expiry date,
+  # after which it fails the run again.
+  images-arch:
+    name: images-arch (${{ matrix.component }}, ${{ matrix.arch }})
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        component: ${{ fromJSON(needs.context.outputs.image_components) }}
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    environment: production
+    env:
+      IMAGE_TAG: v${{ needs.context.outputs.release }}
+      IMAGE_VERSION: ${{ needs.context.outputs.release }}
+      REVISION: ${{ needs.context.outputs.revision }}
+      # The release reads the cache and never writes it: a tag run's cache
+      # entries are visible only to that tag, so writing them would spend the
+      # repository's cache space on entries no later run can read.
+      IMAGE_CACHE: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/expose-actions-runtime
+      # A builder that can read the layer cache (Docker's own driver cannot),
+      # its BuildKit image pinned by digest (v0.35.1, published 2026-11-19).
+      - name: Start the image builder
+        run: |
+          docker buildx create --name images --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          docker buildx inspect --bootstrap >/dev/null
+      - name: Cache the pinned trivy
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/onprem-ai-trivy-0.75.0
+          key: trivy-0.75.0-${{ runner.arch }}
+      - name: Build ${{ matrix.component }} for ${{ matrix.arch }} and check that it starts
+        run: release/build-image.sh "${{ matrix.component }}" "${{ matrix.arch }}" "$REGISTRY/platform/control-plane/${{ matrix.component }}:$IMAGE_TAG-${{ matrix.arch }}"
+      - name: Scan the image for known vulnerabilities
+        run: |
+          set -euo pipefail
+          trivy="$(release/install-trivy.sh ~/.cache/onprem-ai-trivy-0.75.0)"
+          {
+            echo "### Known vulnerabilities in ${{ matrix.component }} (${{ matrix.arch }}), HIGH and CRITICAL with a fix"
+            echo
+            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|"
+          } >>"$GITHUB_STEP_SUMMARY"
+          mkdir -p image-scan
+          status=0
+          release/scan-image.sh "$trivy" "$REGISTRY/platform/control-plane/${{ matrix.component }}:$IMAGE_TAG-${{ matrix.arch }}" \
+            "${{ matrix.component }}" "image-scan/trivy-${{ matrix.component }}-${{ matrix.arch }}.json" >>"$GITHUB_STEP_SUMMARY" || status=$?
+          if (( status == 1 )); then
+            echo "::error::The ${{ matrix.component }} image (${{ matrix.arch }}) carries a known HIGH or CRITICAL vulnerability with a fixed version. Take the fixed version (a base image digest, the Debian snapshot date, a copied binary), or, where no fix can be taken, record the finding in .trivyignore.yaml for that one binary with its reason and an expiry date, approved by a person."
+          fi
+          exit "$status"
+      # The images job counts the accepted findings for the README's badge.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-scan-${{ matrix.component }}-${{ matrix.arch }}
+          path: image-scan
+          if-no-files-found: error
+      - name: Push the image
+        run: |
+          release/registry-login.sh
+          docker push "$REGISTRY/platform/control-plane/${{ matrix.component }}:$IMAGE_TAG-${{ matrix.arch }}"
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # The images built once per change of their source (release/built-once-images.txt):
+  # catalog-git from its pinned upstream commit, the load generators from their folder
+  # of this repository. Each is built only when the registry holds no image of its tag
+  # for this architecture yet (release/built-once-images.sh tag), so an unchanged one
+  # costs this job a registry lookup and nothing else. A missing one is built, started
+  # (release/build-image.sh, for a folder of this repository), scanned like the
+  # release images, and only then pushed.
+  images-built-once:
+    needs: [context]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    environment: production
+    env:
+      ARCH: ${{ matrix.arch }}
+      IMAGE_CACHE: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: ./.github/actions/expose-actions-runtime
+      - name: Start the image builder
+        run: |
+          docker buildx create --name images --driver docker-container --use \
+            --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          docker buildx inspect --bootstrap >/dev/null
+      - name: Cache the pinned trivy
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/onprem-ai-trivy-0.75.0
+          key: trivy-0.75.0-${{ runner.arch }}
+      - name: Build the images whose tag this registry does not hold yet
+        shell: bash
+        run: |
+          set -euo pipefail
+          release/registry-login.sh
+          trivy=""
+          while IFS= read -r component; do
+            tag="$(release/built-once-images.sh tag "$component")"
+            reference="$REGISTRY/platform/control-plane/$component:$tag-$ARCH"
+            if docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then
+              echo "$component $tag for $ARCH is in the registry; not built again"
+              continue
+            fi
+            source="$(release/built-once-images.sh field "$component" source)"
+            pin="$(release/built-once-images.sh field "$component" pin)"
+            echo "Building $component $tag for $ARCH (its source changed)"
+            if [[ "$source" == this-repository ]]; then
+              release/build-image.sh "$component" "$ARCH" "$reference"
+            else
+              dockerfile="$(release/built-once-images.sh field "$component" dockerfile)"
+              work="$RUNNER_TEMP/built-once-$component"
+              git init -q "$work"
+              git -C "$work" fetch -q --depth 1 "$source" "$pin"
+              git -C "$work" checkout -q FETCH_HEAD
+              [[ "$(git -C "$work" rev-parse HEAD)" == "$pin" ]] ||
+                { echo "::error::$source did not give the pinned commit $pin for $component."; exit 1; }
+              arguments=()
+              for argument in $(release/built-once-images.sh field "$component" build-arguments); do
+                arguments+=(--build-arg "$argument")
+              done
+              docker buildx build --provenance=false --platform "linux/$ARCH" --load "${arguments[@]}" \
+                --build-context "walgit=$work" -f "$dockerfile" -t "$reference" "$(dirname "$dockerfile")"
+            fi
+            [[ -n "$trivy" ]] || trivy="$(release/install-trivy.sh ~/.cache/onprem-ai-trivy-0.75.0)"
+            {
+              echo "### Known vulnerabilities in $component ($ARCH), HIGH and CRITICAL with a fix"
+              echo
+              echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
+              echo "|---|---|---|---|"
+            } >>"$GITHUB_STEP_SUMMARY"
+            status=0
+            release/scan-image.sh "$trivy" "$reference" "$component" "$RUNNER_TEMP/trivy-$component.json" \
+              >>"$GITHUB_STEP_SUMMARY" || status=$?
+            if (( status == 1 )); then
+              echo "::error::The $component image ($ARCH) carries a known HIGH or CRITICAL vulnerability with a fixed version. Take the fixed version, or record the finding in .trivyignore.yaml for that one binary with its reason and an expiry date, approved by a person."
+            fi
+            (( status == 0 )) || exit "$status"
+            docker push "$reference"
+          done < <(release/built-once-images.sh components)
+      # The first failed job decides the run (see images-arch).
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # One index per component over its two architectures, pushed under the
+  # release's tag; its digest is what the release manifest binds and the
+  # compose file pins. The images were scanned where they were built
+  # (images-arch); this job joins them, counts the accepted findings for the
+  # badge, and makes their bills of materials. The joins and the bills of
+  # materials run side by side, one per image: each is a few registry round trips
+  # that used to wait for every one before it (6 minutes on v5.9.0-rc.1).
+  images:
+    needs: [context, images-arch, images-built-once]
+    if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      IMAGE_TAG: v${{ needs.context.outputs.release }}
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      # The steps below run scripts from release/ and read the image lists: this
+      # job checks out exactly those, and the Dockerfiles the built-once images'
+      # tags hash, from this workflow's own revision, first, before any step
+      # writes into the workspace (a checkout prepares the workspace and may
+      # clear it).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            release
+            .trivyignore.yaml
+            planes/control/catalog-git
+            planes/inference/load-generator
+          sparse-checkout-cone-mode: false
+      - name: Join each component's architectures into one image
+        shell: bash
+        run: |
+          set -euo pipefail
+          release/registry-login.sh
+          # The release manifest binds the whole release, images included, so
+          # the index digests are captured here and merged into the binding
+          # record by the assembler: one record answers which node build,
+          # which vmagent, and which images combine. Each index must list
+          # exactly linux/amd64 and linux/arm64.
+          join_image() {
+            local component="$1" reference="$2" on_demand="$3" built_once="$4" raw platforms digest
+            if [[ "$built_once" == false ]] || ! docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then
+              docker buildx imagetools create -t "$reference" "$reference-amd64" "$reference-arm64"
+            fi
+            raw="$(docker buildx imagetools inspect --raw "$reference")"
+            platforms="$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")' <<<"$raw")"
+            [[ "$platforms" == "linux/amd64,linux/arm64" ]] ||
+              { echo "::error::$reference lists $platforms, not exactly linux/amd64 and linux/arm64."; return 1; }
+            digest="$(docker buildx imagetools inspect "$reference" --format '{{json .Manifest}}' | jq -r .digest)"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
+              { echo "::error::could not read the digest of $reference (got '$digest')."; return 1; }
+            # An on-demand image (release/built-once-images.txt) is in the
+            # manifest with "on_demand": true, and in no compose file.
+            jq -n --arg c "$component" --arg r "$reference" --arg d "$digest" --argjson o "$on_demand" \
+              '{component: $c, reference: $r, digest: $d} + (if $o then {on_demand: true} else {} end)' \
+              >"joined/$component.json"
+            echo "$component: $digest ($platforms)"
+          }
+          mkdir -p joined
+          components=()
+          pids=()
+          while IFS='|' read -r component _; do
+            components+=("$component")
+            join_image "$component" "$REGISTRY/platform/control-plane/$component:$IMAGE_TAG" false false &
+            pids+=("$!")
+          done < <(grep -v '^#' release/control-plane-images.txt | grep -v '^$')
+          # The built-once images: one index per tag, joined the first time
+          # only, and listed with the images above, so the compose file pins
+          # them by digest and the release manifest binds them.
+          on_demand_components="$(release/built-once-images.sh components --on-demand)"
+          while IFS= read -r component; do
+            components+=("$component")
+            on_demand=false
+            grep -qxF -- "$component" <<<"$on_demand_components" && on_demand=true
+            join_image "$component" "$REGISTRY/platform/control-plane/$component:$(release/built-once-images.sh tag "$component")" \
+              "$on_demand" true &
+            pids+=("$!")
+          done < <(release/built-once-images.sh components)
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          (( failed == 0 )) || { echo "::error::one or more images could not be joined; the lines above name each one and why."; exit 1; }
+          # The list keeps the order of the image lists, whatever order the
+          # joins finished in.
+          for component in "${components[@]}"; do cat "joined/$component.json"; done | jq -s . >image-digests.json
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: image-scan-*
+          path: image-scan
+          merge-multiple: true
+      # The README's image vulnerabilities badge: written only here, after every
+      # image of this release passed its scan in images-arch, so it never claims
+      # more than the release shows (a failed scan stops the run first and leaves
+      # the badge at the last release that passed). It counts the accepted
+      # findings too, so "0 open" never hides one .trivyignore.yaml lets through.
+      - name: Count the accepted findings of the image scans
+        id: image_scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(( $(grep -v '^#' release/control-plane-images.txt | grep -vc '^$') * 2 ))"
+          reports="$(find image-scan -name 'trivy-*.json' | wc -l)"
+          [[ "$reports" == "$expected" ]] ||
+            { echo "::error::$reports image scan reports arrived from images-arch, not the $expected (every image, both architectures) the badge must count."; exit 1; }
+          accepted="$(jq -s '[.[] | .Results[]?.ExperimentalModifiedFindings[]?] | length' image-scan/trivy-*.json)"
+          if [[ "$accepted" == 0 ]]; then
+            echo "badge_message=0 known" >>"$GITHUB_OUTPUT"
+          else
+            echo "badge_message=0 open, $accepted accepted" >>"$GITHUB_OUTPUT"
+          fi
+      - name: Update image vulnerabilities badge
+        if: env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-image-vulnerabilities.json
+          label: Image vulnerabilities
+          message: ${{ steps.image_scan.outputs.badge_message }}
+          color: green
+      # The software bill of materials tool, pinned by version and by the digest
+      # its publisher lists for the archive (published 2026-07-16, past the
+      # 72-hour rule; SECURITY.md, supply-chain policy).
+      - name: Install syft, the software bill of materials tool
+        shell: bash
+        env:
+          SYFT_VERSION: 1.48.0
+          SYFT_SHA256: 6cef9a7f37220d9067eaf9cfaaa2fce986e9f320a8d42cbc36658c99af78ea04
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/syft.tar.gz"
+          curl -fsSL -o "$archive" \
+            "https://github.com/anchore/syft/releases/download/v$SYFT_VERSION/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          echo "$SYFT_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/syft"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/syft" syft
+          echo "$RUNNER_TEMP/syft" >>"$GITHUB_PATH"
+      # One bill of materials per image, of the multi-architecture image this
+      # release records, by digest, made here where the registry session is.
+      - name: Make the images' software bills of materials
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SYFT_CHECK_FOR_APP_UPDATE=false
+          mkdir -p image-sboms
+          make_sbom() {
+            local image="$1" component reference digest
+            component="$(jq -r .component <<<"$image")"
+            reference="$(jq -r .reference <<<"$image")"
+            digest="$(jq -r .digest <<<"$image")"
+            # syft's log goes to a file that is printed when the scan fails, so
+            # the error names syft's own reason, never only that it failed.
+            if ! syft scan "registry:${reference%:*}@$digest" --source-name "$component" \
+              -o "cyclonedx-json=image-sboms/image-$component.cdx.json" >"syft-$component.log" 2>&1; then
+              echo "::group::syft output for $component"
+              cat "syft-$component.log"
+              echo "::endgroup::"
+              echo "::error::syft could not make the bill of materials of $component ($reference@$digest): $(grep -iE 'error|denied|unauthorized|too many|429|timeout' "syft-$component.log" | tail -n 1)"
+              return 1
+            fi
+            # An on-demand image is shipped but runs only when started: its SBOM
+            # says so, as the manifest does.
+            if [[ "$(jq -r '.on_demand // false' <<<"$image")" == true ]]; then
+              jq '.metadata.properties = ((.metadata.properties // []) + [{name: "onprem-ai:on-demand", value: "true"}])' \
+                "image-sboms/image-$component.cdx.json" >"image-sboms/image-$component.cdx.json.tmp"
+              mv "image-sboms/image-$component.cdx.json.tmp" "image-sboms/image-$component.cdx.json"
+            fi
+          }
+          # One scan at a time, every scan runs, and the step fails after the
+          # last one. Eleven scans in parallel failed together, with no reason
+          # printed, the first time a tag ran them.
+          failed=0
+          while IFS= read -r image; do
+            make_sbom "$image" || failed=1
+          done < <(jq -c '.[]' image-digests.json)
+          (( failed == 0 )) || exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-digests
+          path: image-digests.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-sboms
+          path: image-sboms
+          if-no-files-found: error
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # Promotion promotes, and only promotes: it runs no test, builds nothing and
+  # waits for no gate. The candidate's own publish run already ran every gate
+  # and the machine e2e test on this commit: its manifest exists only after
+  # upload, which needs all of them, and the step below refuses a candidate
+  # manifest that names another source revision. Re-running the same tests on
+  # the same commit proves nothing more and only makes the operator wait.
+  #
+  # Promote a tested candidate: re-publish the candidate's own bytes under the
+  # stable prefix, give the candidate's own images the stable tag in the
+  # registry (nothing is rebuilt: the stable release runs the digests the
+  # candidate was tested with), move the pointers, then create the stable tag
+  # (the only writer of stable tags) and delete the version's rc tags. The
+  # stable tag push triggers a publish run that pre-flights as
+  # already-published from the same revision and verifies green.
+  promote:
+    needs: [context]
+    if: needs.context.outputs.mode == 'promote'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: write
+      # Reads the jobs of the candidate's publish run (Validate the promotion state).
+      actions: read
+    env:
+      RC_TAG: ${{ needs.context.outputs.tag }}
+      RELEASE: ${{ needs.context.outputs.release }}
+      VERSION: ${{ needs.context.outputs.version }}
+      STABLE_TAG: v${{ needs.context.outputs.version }}
+      STABLE_RELEASE_KEY: platform/releases/v${{ needs.context.outputs.version }}
+      RC_RELEASE_KEY: platform/releases/v${{ needs.context.outputs.release }}
+      REVISION: ${{ needs.context.outputs.revision }}
+      RELEASE_NOTES: ${{ github.workspace }}/release-tooling/release/release-notes.sh
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.rc_tag }}
+          # Full history and every tag: the stable release notes cover the
+          # whole range since the previous stable tag, not one candidate's.
+          fetch-depth: 0
+      # The checked-out candidate tag comes back lightweight from
+      # actions/checkout@v4 (actions/checkout#290); fetching it by its ref
+      # restores the annotated tag object whose operator section the stable
+      # notes and the stable tag carry.
+      - name: Restore the annotated candidate tag
+        run: git fetch --force origin "+refs/tags/${{ inputs.rc_tag }}:refs/tags/${{ inputs.rc_tag }}"
+      # The release-notes renderer comes from this workflow's own revision,
+      # not the candidate's: a candidate cut before the renderer existed is
+      # still promoted with generated stable notes.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          path: release-tooling
+          sparse-checkout: release
+      - name: Validate the promotion state
+        id: promote_state
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$(git ls-remote --tags origin "$STABLE_TAG")" ]]; then
+            # Idempotent completion: a previous promote may have finished the
+            # uploads and created the tag but died before retiring the rc
+            # tags, so finish that retirement here and report, green, instead
+            # of refusing the rerun while candidate tags linger.
+            leftover_rcs="$(git ls-remote --tags origin "v$VERSION-rc.*" |
+              awk '{sub(/refs\/tags\//, "", $2); sub(/\^\{\}$/, "", $2); print $2}')"
+            if [[ -n "$leftover_rcs" ]]; then
+              for rc in $leftover_rcs; do
+                gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/tags/$rc"
+                echo "Retired the leftover candidate tag $rc."
+              done
+            fi
+            echo "already=true" >>"$GITHUB_OUTPUT"
+            echo "$STABLE_TAG already exists: this version is already promoted (leftover candidate tags, if any, are retired); nothing to do."
+            exit 0
+          fi
+          if [[ -z "$(git ls-remote --tags origin "$RC_TAG")" ]]; then
+            echo "::error::the candidate tag $RC_TAG does not exist on origin; push it before promoting."
+            exit 1
+          fi
+          # A candidate is promoted only when its update from the newest promoted
+          # release passed (docs/architecture/updates.md, "Release candidates"):
+          # the machine-e2e-update jobs of the candidate's own publish run, which
+          # take the update once its upload published it. A run without these
+          # jobs did not test the update.
+          publish_run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --event push --branch "$RC_TAG" --limit 1 \
+            --json databaseId --jq '.[0].databaseId // empty')"
+          if [[ -z "$publish_run" ]]; then
+            echo "::error::no publish run of $RC_TAG was found, so nothing says that its update from the newest promoted release passed. Push the candidate tag and let its publish run finish before promoting."
+            exit 1
+          fi
+          update_jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/$publish_run/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("machine-e2e-update / update-from-promoted-release")) | "\(.name): \(.conclusion // .status)"')"
+          # Only the update way counts: the called workflow also lists its
+          # other way's job, which a publish run skips.
+          if [[ -z "$update_jobs" ]]; then
+            echo "::error::the publish run $publish_run of $RC_TAG has no machine-e2e-update job, so its update from the newest promoted release was not tested. Cut the next candidate with release/release.sh: its publish run tests the update."
+            exit 1
+          fi
+          if grep -qv ': success$' <<<"$update_jobs"; then
+            echo "::error::the update of $RC_TAG from the newest promoted release did not pass in its publish run $publish_run: $(tr '\n' ';' <<<"$update_jobs") Read the job's log; correct the candidate and cut the next one, or re-run the failed job when the cause was outside the candidate."
+            exit 1
+          fi
+          echo "The update from the newest promoted release passed in the publish run $publish_run: $(tr '\n' ';' <<<"$update_jobs")"
+          echo "already=false" >>"$GITHUB_OUTPUT"
+          echo "Promoting $RC_TAG to $STABLE_TAG (byte-identical artifacts, stable identity)."
+      - name: Fetch the candidate's manifest and artifacts
+        if: steps.promote_state.outputs.already != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE="$GITHUB_WORKSPACE/bundle"
+          downloads_root="$LICENSE_API_BASE/v1/downloads"
+          downloads_url() {
+            local key="$1"
+            case "$key" in
+              platform/platform/*)
+                echo "::error::doubled platform segment in the download key '$key'; a key starts with one platform/ only."
+                exit 1
+                ;;
+            esac
+            printf '%s/%s' "$downloads_root" "$key"
+          }
+          curl -fsSL "$(downloads_url "$RC_RELEASE_KEY/manifest.json")" -o rc-manifest.json
+          jq -e --arg revision "$REVISION" '.revision == $revision' rc-manifest.json >/dev/null ||
+            { echo "::error::the candidate manifest at $RC_RELEASE_KEY does not name this source revision; the candidate was published from different code."; exit 1; }
+          STABLE_DIR="$BUNDLE/$STABLE_RELEASE_KEY"
+          mkdir -p "$STABLE_DIR" "$BUNDLE/platform"
+          # Every component file of the candidate downloads through its
+          # component path, is digest-verified against the candidate's
+          # manifest, and lands under the STABLE component directory --
+          # byte-identical, no rebuild.
+          file_count="$(jq '.files | length' rc-manifest.json)"
+          for ((i = 0; i < file_count; i++)); do
+            component="$(jq -r ".files[$i].component" rc-manifest.json)"
+            file="$(jq -r ".files[$i].file" rc-manifest.json)"
+            sha="$(jq -r ".files[$i].sha256" rc-manifest.json)"
+            stable_component_dir="$BUNDLE/platform/components/$component/v$VERSION"
+            rc_component_dir="platform/components/$component/v$RELEASE"
+            mkdir -p "$stable_component_dir"
+            curl -fsSL "$(downloads_url "$rc_component_dir/$file")" -o "$stable_component_dir/$file"
+            echo "$sha  $stable_component_dir/$file" | shasum -a 256 -c -
+            if ! curl -fsSL "$(downloads_url "$rc_component_dir/$file.sha256")" \
+                 -o "$stable_component_dir/$file.sha256"; then
+              printf '%s  %s\n' "$sha" "$file" >"$stable_component_dir/$file.sha256"
+            fi
+          done
+          # The stable release notes are regenerated, not copied from the
+          # candidate: the promoted candidate's operator section (the stable
+          # tag carries the same words), then every commit since the previous
+          # stable tag, so each candidate's commits land in the one stable
+          # record. The renderer refuses notes that are not total.
+          previous_stable="$("$RELEASE_NOTES" previous-stable "$STABLE_TAG")"
+          "$RELEASE_NOTES" tag-body "$RC_TAG" >"$RUNNER_TEMP/operator-notes.md"
+          "$RELEASE_NOTES" render \
+            --heading "$STABLE_TAG" \
+            --identity "lifecycle manager $VERSION (promoted from $RC_TAG)" \
+            --from "$previous_stable" --to "$REVISION" \
+            --operator-notes "$RUNNER_TEMP/operator-notes.md" \
+            --output "$STABLE_DIR/notes.md"
+          # The stable manifest: same file bytes and digests, the stable
+          # identity, and the candidate's own images under the stable tag the
+          # previous step gave them -- the digests are the candidate's,
+          # unchanged; only the tag in each reference is the stable one.
+          jq --arg release "$VERSION" --arg version "$VERSION" --arg tag "$STABLE_TAG" \
+            '.release = $release | .version = $version | .tag = $tag
+             | .images = (.images | map(.reference = ((.reference | sub(":[^:/]+$"; "")) + ":" + $tag)))' \
+            rc-manifest.json >"$STABLE_DIR/manifest.json"
+          jq -e --slurpfile rc rc-manifest.json \
+            '[.images[].digest] == [$rc[0].images[].digest]' "$STABLE_DIR/manifest.json" >/dev/null ||
+            { echo "::error::the stable manifest's image digests differ from the candidate's; nothing is published."; exit 1; }
+          (cd "$STABLE_DIR" && sha256sum manifest.json >manifest.json.sha256)
+          # The stable pointer: the version field from this promotion, the
+          # suffixedVersions map carried forward from the current pointer so
+          # candidates that published before this promotion stay
+          # discoverable, and the version field alone says what is stable.
+          # Only a 5.7.x promotion writes it: the pointer is frozen on the newest
+          # 5.7.x (docs/proposals/update-api.md, D3).
+          writes_pointer=false
+          [[ "$VERSION" == 5.7.* ]] && writes_pointer=true
+          current_pointer="$(curl -sL "$(downloads_url platform/latest.json)" 2>/dev/null || true)"
+          "$writes_pointer" && jq --arg manifest_sha256 "$(cut -d' ' -f1 "$STABLE_DIR/manifest.json.sha256")" \
+            '{version, release, tag, revision, manifest_sha256: $manifest_sha256,
+               targets: (.files | map(select(.component == "inference-node") |
+                        {key: .target, value: {file: .file, sha256: .sha256}}) | from_entries)}' \
+              "$STABLE_DIR/manifest.json" >"$BUNDLE/platform/latest.json"
+          if "$writes_pointer" && [[ -n "$current_pointer" ]] && jq -e . >/dev/null 2>&1 <<<"$current_pointer"; then
+            jq --argjson current "$current_pointer" \
+              '.suffixedVersions = ($current.suffixedVersions // {})' \
+              "$BUNDLE/platform/latest.json" >"$BUNDLE/platform/latest.json.tmp"
+            mv "$BUNDLE/platform/latest.json.tmp" "$BUNDLE/platform/latest.json"
+          fi
+          # install.sh, latest.json and update-paths.json are the download
+          # service's replaceable paths; every other path is written once.
+          # The bootstrap therefore has no digest file beside it: a digest of
+          # a file that changes with every stable release would be one more
+          # replaceable path the service refuses to overwrite.
+          cp release/install.sh "$BUNDLE/platform/install.sh"
+          # get.onprem.ai/node and /control-plane: the same bootstrap with its
+          # mode word set, and the same latest.json (see the assemble job).
+          for namespace in node control-plane; do
+            mkdir -p "$BUNDLE/$namespace"
+            sed "s/^MODE=both # .*/MODE=$namespace/" release/install.sh >"$BUNDLE/$namespace/install.sh"
+            grep -qx "MODE=$namespace" "$BUNDLE/$namespace/install.sh" ||
+              { echo "::error::the candidate's release/install.sh has no 'MODE=both # ...' line to set for $namespace; it predates the get.onprem.ai namespaces. Cut a new candidate."; exit 1; }
+            if "$writes_pointer"; then cp "$BUNDLE/platform/latest.json" "$BUNDLE/$namespace/latest.json"; fi
+          done
+          # The stable release's own install scripts, as every release has
+          # them (get.onprem.ai/<namespace>/v<version>): the candidate's
+          # bootstrap with this release's version written in.
+          for namespace in platform node control-plane; do
+            mode="$namespace"
+            [[ "$namespace" == platform ]] && mode=both
+            mkdir -p "$STABLE_DIR/$namespace"
+            sed -e "s/^MODE=both # .*/MODE=$mode/" -e "s/^RELEASE= # .*/RELEASE=$VERSION/" \
+              release/install.sh >"$STABLE_DIR/$namespace/install.sh"
+            if grep -qx "RELEASE=$VERSION" "$STABLE_DIR/$namespace/install.sh"; then
+              (cd "$STABLE_DIR/$namespace" && sha256sum install.sh >install.sh.sha256)
+            else
+              # A candidate cut before the bootstrap could carry its release
+              # has no versioned scripts: nothing to publish for it.
+              rm -rf "${STABLE_DIR:?}/$namespace"
+            fi
+          done
+
+          files_json='[]'
+          add_path() {
+            local path="$1" size
+            if [[ -f "$BUNDLE/$path" ]]; then
+              size="$(stat -c%s "$BUNDLE/$path")"
+              files_json="$(jq -c --arg path "$path" --argjson size "$size" \
+                '. + [{path: $path, size: $size}]' <<<"$files_json")"
+            fi
+          }
+          # Component files first, the notes, the manifest LAST among the
+          # versioned files (the completion marker), the pointers after.
+          while IFS= read -r entry; do
+            component="$(jq -r .component <<<"$entry")"
+            file="$(jq -r .file <<<"$entry")"
+            add_path "platform/components/$component/v$VERSION/$file"
+            add_path "platform/components/$component/v$VERSION/$file.sha256"
+          done < <(jq -c '.files[]' rc-manifest.json)
+          add_path "$STABLE_RELEASE_KEY/notes.md"
+          for namespace in platform node control-plane; do
+            add_path "$STABLE_RELEASE_KEY/$namespace/install.sh"
+            add_path "$STABLE_RELEASE_KEY/$namespace/install.sh.sha256"
+          done
+          add_path "$STABLE_RELEASE_KEY/manifest.json"
+          add_path "$STABLE_RELEASE_KEY/manifest.json.sha256"
+          for namespace in platform node control-plane; do
+            add_path "$namespace/install.sh"
+            if [[ -f "$BUNDLE/$namespace/latest.json" ]]; then add_path "$namespace/latest.json"; fi
+          done
+          jq . <<<"$files_json" >"$BUNDLE/files.json"
+          echo "Promotion upload set:"
+          jq -r '.[] | "  \(.path) (\(.size) bytes)"' "$BUNDLE/files.json"
+      - name: Give the candidate's images the stable tag
+        if: steps.promote_state.outputs.already != 'true'
+        shell: bash
+        env:
+          # crane, the registry client: pinned by version and verified by its
+          # published sha256 before it runs (never a floating download).
+          CRANE_VERSION: v0.22.1
+          CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+        run: |
+          set -euo pipefail
+          curl -fsSL -o crane.tar.gz \
+            "https://github.com/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz"
+          echo "$CRANE_SHA256  crane.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/crane"
+          tar -xzf crane.tar.gz -C "$RUNNER_TEMP/crane" crane
+          crane="$RUNNER_TEMP/crane/crane"
+
+          token="$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$OIDC_AUDIENCE" | jq -r .value)"
+          echo "::add-mask::$token"
+          code="$(curl -s -o registry-exchange.json -w '%{http_code}' -X POST \
+            "$LICENSE_API_BASE/v1/registry/publisher/github/exchange" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -n --arg t "$token" '{token: $t}')")"
+          if [[ "$code" != "200" && "$code" != "201" ]]; then
+            echo "::error::the registry exchange refused the promotion (HTTP $code): $(cat registry-exchange.json). 401/403 mean this repository is not granted for $REGISTRY in the publisher policy."
+            exit 1
+          fi
+          username="$(jq -r .username registry-exchange.json)"
+          password="$(jq -r .password registry-exchange.json)"
+          echo "::add-mask::$password"
+          rm -f registry-exchange.json
+          echo "$password" | "$crane" auth login "$REGISTRY" -u "$username" --password-stdin
+
+          # For each image the candidate's manifest binds: the registry must
+          # still serve the candidate's digest under its reference, the stable
+          # tag must be absent or already on that same digest (a re-run), and
+          # after tagging it must answer with exactly that digest. The tag is
+          # a registry-side operation on the manifest: no image bytes move.
+          count="$(jq '.images | length' rc-manifest.json)"
+          [[ "$count" -gt 0 ]] ||
+            { echo "::error::the candidate's manifest binds no images; a candidate without control-plane images cannot be promoted."; exit 1; }
+          for ((i = 0; i < count; i++)); do
+            reference="$(jq -r ".images[$i].reference" rc-manifest.json)"
+            digest="$(jq -r ".images[$i].digest" rc-manifest.json)"
+            repository="${reference%:*}"
+            stable_reference="$repository:$STABLE_TAG"
+            if ! served="$("$crane" digest "$repository@$digest" 2>&1)"; then
+              echo "::error::the registry does not serve the candidate's image $repository@$digest, so this candidate cannot be promoted: $served"
+              exit 1
+            fi
+            [[ "$served" == "$digest" ]] ||
+              { echo "::error::the registry answers $served for $repository@$digest; the candidate's image is not there as published."; exit 1; }
+            if existing="$("$crane" digest "$stable_reference" 2>/dev/null)"; then
+              if [[ "$existing" != "$digest" ]]; then
+                echo "::error::$stable_reference already names $existing, not the candidate's $digest; a stable tag names one image forever. Nothing was retagged."
+                exit 1
+              fi
+              echo "$stable_reference already names the candidate's $digest (a re-run)."
+              continue
+            fi
+            "$crane" tag "$repository@$digest" "$STABLE_TAG"
+            tagged="$("$crane" digest "$stable_reference")"
+            [[ "$tagged" == "$digest" ]] ||
+              { echo "::error::after tagging, $stable_reference names $tagged, not the candidate's $digest."; exit 1; }
+            echo "$stable_reference -> $digest"
+          done
+          "$crane" auth logout "$REGISTRY"
+      - name: Exchange the upload session and publish the stable files
+        if: steps.promote_state.outputs.already != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUNDLE="$GITHUB_WORKSPACE/bundle"
+          token="$(curl -fsSL -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$OIDC_AUDIENCE" | jq -r .value)"
+          echo "::add-mask::$token"
+          jq -n --arg token "$token" --slurpfile files "$BUNDLE/files.json" \
+            '{token: $token, files: ($files[0] | map({path, size}))}' >exchange-body.json
+          # The Idempotency-Key is deterministic per stable version, NOT per
+          # run: a promote that fails partway and is dispatched again must
+          # REPLAY the same upload session (200, rotated token) rather than
+          # open a second one -- versioned paths are immutable, so a fresh
+          # session re-uploading already-published files would 409 and wedge
+          # the version forever.
+          code="$(curl -s -o exchange-response.json -w '%{http_code}' -X POST \
+            "$LICENSE_API_BASE/v1/downloads/publisher/github/exchange" \
+            -H "Idempotency-Key: release-promote-$STABLE_TAG" \
+            -H "Content-Type: application/json" --data @exchange-body.json)"
+          # This exchange deliberately does NOT close its session when the
+          # promotion finishes: the deterministic key keeps its 12-hour
+          # replay window so a failed promote re-runs safely against the
+          # same session, and only sessions with unverified multipart work
+          # stay active after the service's exchange-time reaping.
+          if [[ "$code" != "200" && "$code" != "201" ]]; then
+            if [[ "$code" == 409 ]] && grep -qE '(platform|node|control-plane)/(install\.sh|latest\.json|update-paths\.json|update-steps\.json)' exchange-response.json; then
+              echo "::error::the publisher exchange refused to overwrite a namespace pointer (HTTP 409): $(cat exchange-response.json). The license server must list install.sh, latest.json, update-paths.json and update-steps.json as replaceable paths in each of platform/, node/ and control-plane/ in its RELEASES_MUTABLE_PATHS_JSON setting; add them there and re-run this job."
+              exit 1
+            fi
+            echo "::error::the publisher exchange refused the promotion (HTTP $code): $(cat exchange-response.json). 409 means an upload session is already active, or, when the body names platform/update-paths.json, the license server's RELEASES_MUTABLE_PATHS_JSON does not list it as replaceable; 401/403 mean the publisher policy does not grant this repository."
+            exit 1
+          fi
+          SESSION_TOKEN="$(jq -r .session_token exchange-response.json)"
+          UPLOAD_SESSION_ID="$(jq -r .upload_session_id exchange-response.json)"
+          echo "::add-mask::$SESSION_TOKEN"
+          while IFS= read -r entry; do
+            path="$(jq -r .path <<<"$entry")"
+            url="$(jq -r .url <<<"$entry")"
+            echo "::add-mask::$url"
+            declared="$(jq -r .size <<<"$entry")"
+            actual="$(stat -c%s "$BUNDLE/$path")"
+            if [[ "$actual" != "$declared" ]]; then
+              echo "::error::$path declares $declared bytes but the file has $actual."
+              exit 1
+            fi
+            upload_type="$(jq -r .upload_type <<<"$entry")"
+            if [[ "$upload_type" == "single" ]]; then
+              curl -fsS -T "$BUNDLE/$path" "$url"
+            else
+              part_count="$(jq '.parts | length' <<<"$entry")"
+              start=0
+              etags='[]'
+              for ((i = 0; i < part_count; i++)); do
+                part_size="$(jq -r ".parts[$i].size" <<<"$entry")"
+                part_url="$(jq -r ".parts[$i].url" <<<"$entry")"
+                echo "::add-mask::$part_url"
+                dd if="$BUNDLE/$path" of=part.bin bs=1M iflag=skip_bytes,count_bytes \
+                  skip="$start" count="$part_size" status=none
+                curl -fsS -o /dev/null -D part-headers.txt -T part.bin "$part_url"
+                etag="$(awk 'tolower($1) == "etag:" {sub(/\r$/, ""); print $2}' part-headers.txt)"
+                etags="$(jq -c --argjson n "$(jq -r ".parts[$i].part_number" <<<"$entry")" --arg e "$etag" \
+                  '. + [{part_number: $n, etag: $e}]' <<<"$etags")"
+                start=$((start + part_size))
+              done
+              curl -fsS -X POST "$LICENSE_API_BASE/v1/downloads/publisher/complete-multipart-upload" \
+                -H "Authorization: Bearer $SESSION_TOKEN" -H "Content-Type: application/json" \
+                --data "$(jq -n --arg s "$UPLOAD_SESSION_ID" --arg p "$path" --argjson parts "$etags" '{upload_session_id: $s, path: $p, parts: $parts}')"
+            fi
+            echo "published $path"
+          done < <(jq -c '.files[]' exchange-response.json)
+          # The stable release notes: the published bytes are exactly the
+          # ones the renderer verified total over the whole release.
+          curl -fsSL "$LICENSE_API_BASE/v1/downloads/$STABLE_RELEASE_KEY/notes.md" -o published-notes.md
+          cmp published-notes.md "$BUNDLE/$STABLE_RELEASE_KEY/notes.md" ||
+            { echo "::error::the published $STABLE_RELEASE_KEY/notes.md differs from the notes this promotion rendered and verified."; exit 1; }
+          # The stable release's own scripts, through get.onprem.ai.
+          for namespace in platform node control-plane; do
+            [[ -f "$BUNDLE/$STABLE_RELEASE_KEY/$namespace/install.sh" ]] || continue
+            curl -fsSL "https://get.onprem.ai/$namespace/v$VERSION" -o "published-v$VERSION-$namespace-install.sh"
+            cmp "published-v$VERSION-$namespace-install.sh" "$BUNDLE/$STABLE_RELEASE_KEY/$namespace/install.sh" ||
+              { echo "::error::https://get.onprem.ai/$namespace/v$VERSION serves another install script than the one this promotion built."; exit 1; }
+          done
+          # The three install scripts get.onprem.ai serves are this promotion's.
+          for namespace in platform node control-plane; do
+            curl -fsSL "$LICENSE_API_BASE/v1/downloads/$namespace/install.sh" -o "published-$namespace-install.sh"
+            cmp "published-$namespace-install.sh" "$BUNDLE/$namespace/install.sh" ||
+              { echo "::error::the published $namespace/install.sh differs from the one this promotion built."; exit 1; }
+            curl -fsSI "https://get.onprem.ai/$namespace" | head -n 1 | grep -q ' 30[27]' ||
+              { echo "::error::https://get.onprem.ai/$namespace does not redirect to the installer."; exit 1; }
+          done
+      - name: Create the stable tag and retire the rc tags
+        # Always runs, idempotent both ways: a re-run after a partial
+        # failure must still retire candidate tags the first attempt could
+        # not reach, and every operation tolerates the state it finds -- a
+        # stable tag that already exists is kept, a candidate tag already
+        # gone is celebrated, not fatal.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY}"
+          # git/ref (singular) is GitHub's exact lookup. git/refs/tags/<name>
+          # matches by prefix: with the candidates' vX.Y.Z-rc.N tags present it
+          # answers 200 for a vX.Y.Z that does not exist, and the tag was
+          # never created.
+          if gh api "repos/$repo/git/ref/tags/$STABLE_TAG" >/dev/null 2>&1; then
+            echo "The stable tag $STABLE_TAG already exists; keeping it."
+          else
+            # The stable tag's message: the identity line, then the promoted
+            # candidate's operator section, the same words its notes quote.
+            message="lifecycle manager $VERSION (promoted from $RC_TAG)"
+            operator_section="$("$RELEASE_NOTES" tag-body "$RC_TAG")"
+            if [[ -n "${operator_section//[[:space:]]/}" ]]; then
+              message="$message"$'\n\n'"$operator_section"
+            fi
+            # Created with git and pushed, not through the refs API: GitHub
+            # refuses the job token (403, "Resource not accessible by
+            # integration") when the refs API is asked for a tag on a commit
+            # whose .github/workflows differ from the default branch's -- the
+            # token can never hold the workflows permission. A tag push of a
+            # commit already on main is not subject to that check (v3.2.1's
+            # promotion hit the refusal after main had moved on).
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$STABLE_TAG" -m "$message" "$REVISION"
+            git push origin "refs/tags/$STABLE_TAG"
+            echo "Created the stable tag $STABLE_TAG at $REVISION."
+          fi
+          # An annotated tag lists twice in ls-remote (the tag and its peeled
+          # entry); the strip leaves both spelling the same ref, so the list
+          # is deduplicated or every deletion runs twice and the second
+          # answers 422.
+          for rc in $(git ls-remote --tags origin "v$VERSION-rc.*" \
+            | awk '{sub(/refs\/tags\//, "", $2); sub(/\^\{\}\$/, "", $2); print $2}' \
+            | sort -u); do
+            if gh api -X DELETE "repos/$repo/git/refs/tags/$rc" 2>/dev/null; then
+              echo "Deleted the candidate tag $rc."
+            else
+              echo "The candidate tag $rc is already retired."
+            fi
+          done
+          echo "Promotion complete: $STABLE_RELEASE_KEY is live; the release server's update API offers it by its rules."
+      # The stable version is public and the pointers moved, so the README's
+      # release badge follows here: the promote mode is the only writer of
+      # stable releases, so the badge names exactly what it published.
+      - name: Update release badge
+        if: env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-release.json
+          label: Latest release
+          message: v${{ needs.context.outputs.version }}
+          color: blue

@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { ref } from 'vue'
+import { createPinia } from 'pinia'
+
+import PlaygroundPage from '@/pages/PlaygroundPage.vue'
+import { usePlaygroundModels } from '@/composables/usePlaygroundModels'
+
+// The cold-load state: a full browser reload straight onto /playground mounts
+// the page before any gateway URL is known. The regression this file pins was
+// exactly that state crashing the render -- the page destructured two composable
+// exports under the inner composable's key spellings, so both refs were
+// undefined, and the configuration-error computed read them whenever no gateway
+// URL was populated yet.
+const playgroundModelsState = {
+  gatewayLanBaseUrl: ref<string | null>(null),
+  playgroundModels: ref<Array<{ aiModelId: string; playgroundType: string; schemas?: string[] }>>([]),
+}
+vi.mock('@/composables/usePlaygroundModels', () => ({
+  usePlaygroundModels: () => ({
+    playgroundModels: playgroundModelsState.playgroundModels,
+    gatewayLanBaseUrl: playgroundModelsState.gatewayLanBaseUrl,
+    gatewayPublicBaseUrl: ref(null),
+    gatewayLanBaseUrlMode: ref('automatic'),
+    gatewayLanUrlDetection: ref(null),
+    loading: ref(false),
+    modelListError: ref(null),
+    endpointError: ref(null),
+    refresh: vi.fn(async () => undefined),
+  }),
+}))
+
+const mocks = { useRoute: vi.fn(() => ({ query: {} })), useRouter: vi.fn(() => ({ push: vi.fn() })) }
+vi.mock('vue-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRoute: () => mocks.useRoute(),
+  useRouter: () => mocks.useRouter(),
+}))
+
+let wrapper: VueWrapper | null = null
+
+/** The rail and the video panel stubbed, with the selected model's id drawn instead. */
+const SELECTION_STUBS = {
+  RouterLink: { template: '<a><slot /></a>' },
+  PlaygroundModelRail: true,
+  PlaygroundH3VideoPanel: { props: ['model'], template: '<div>panel for {{ model.aiModelId }}</div>' },
+}
+
+afterEach(() => {
+  // The mocked composable's state is module-level: one test's LAN URL must
+  // not leak into the next test's cold-load state.
+  playgroundModelsState.gatewayLanBaseUrl.value = null
+  playgroundModelsState.playgroundModels.value = []
+  mocks.useRoute.mockImplementation(() => ({ query: {} }))
+  wrapper?.unmount()
+  wrapper = null
+  document.body.innerHTML = ''
+})
+
+describe('the playground page', () => {
+  it('renders its cold-load state: no gateway URL known yet, no model picked', () => {
+    // The whole point: this mount must not throw. The configuration-error
+    // computed evaluates with both gateway URLs null, the exact state a
+    // reload onto /playground renders first.
+    wrapper = mount(PlaygroundPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [createPinia()],
+        // The real RouterLink needs a router instance; the page's links are
+        // not what these tests read.
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('Playground')
+    expect(text).toContain('Select a model on the left to start.')
+  })
+
+  it('fills the gateway seat on its own once an endpoint exists', async () => {
+    wrapper = mount(PlaygroundPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [createPinia()],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+    // The cold-load order: the page renders with no URL, then the endpoints
+    // view answers. The seat fills without the operator touching anything.
+    playgroundModelsState.gatewayLanBaseUrl.value = 'http://192.168.0.240:8080'
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    const select = document.body.querySelector<HTMLSelectElement>('#playground-endpoint')
+    expect(select?.value).toBe('lan')
+  })
+
+  it('selects the first model it can open once the list has loaded', async () => {
+    wrapper = mount(PlaygroundPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [createPinia()],
+        // The rail and the panel are not what this reads: which model is selected is.
+        stubs: SELECTION_STUBS,
+      },
+    })
+    // A model the playground cannot open is drawn disabled; it is skipped.
+    playgroundModelsState.playgroundModels.value = [
+      { aiModelId: 'model-a', playgroundType: 'unsupported', schemas: [] },
+      { aiModelId: 'model-b', playgroundType: 'unsupported', schemas: [] },
+    ]
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.body.textContent).toContain('Select a model on the left to start.')
+
+    playgroundModelsState.playgroundModels.value = [
+      { aiModelId: 'model-a', playgroundType: 'unsupported', schemas: [] },
+      { aiModelId: 'model-b', playgroundType: 'h3-video' },
+    ]
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.body.textContent).toContain('panel for model-b')
+  })
+
+  it('leaves the selection to a ?model= handoff', async () => {
+    mocks.useRoute.mockImplementation(() => ({ query: { model: 'model-b' } }))
+    mocks.useRouter.mockImplementation(() => ({ push: vi.fn(), replace: vi.fn() }))
+    playgroundModelsState.playgroundModels.value = [
+      { aiModelId: 'model-a', playgroundType: 'unsupported', schemas: [] },
+      { aiModelId: 'model-b', playgroundType: 'unsupported', schemas: [] },
+    ]
+    wrapper = mount(PlaygroundPage, {
+      attachTo: document.body,
+      global: { plugins: [createPinia()], stubs: SELECTION_STUBS },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // The handoff named model-b, which is drawn as the unsupported-model notice.
+    expect(document.body.textContent).toContain('No playground exists for')
+    expect(document.body.textContent).toContain('model-b')
+    expect(document.body.textContent).not.toContain('Select a model on the left to start.')
+  })
+
+  it('names the unconfigured-gateway state to the operator', () => {
+    wrapper = mount(PlaygroundPage, {
+      attachTo: document.body,
+      global: {
+        plugins: [createPinia()],
+        // The real RouterLink needs a router instance; the page's links are
+        // not what these tests read.
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
+      },
+    })
+
+    const text = document.body.textContent ?? ''
+    expect(text).toContain('No API gateway endpoint is configured.')
+  })
+
+  it('exposes the composable it actually holds: the destructured keys exist', () => {
+    // The direct pin on the drift that caused the crash: every key the page
+    // destructures is a key the composable's contract returns.
+    const composableKeys = Object.keys(usePlaygroundModels())
+    const destructuredKeys = [
+      'playgroundModels',
+      'gatewayLanBaseUrl',
+      'gatewayPublicBaseUrl',
+      'gatewayLanBaseUrlMode',
+      'gatewayLanUrlDetection',
+      'loading',
+      'modelListError',
+      'endpointError',
+      'refresh',
+    ]
+    for (const key of destructuredKeys) {
+      expect(composableKeys, `usePlaygroundModels must return ${key}`).toContain(key)
+    }
+  })
+})

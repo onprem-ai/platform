@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "onprem-ai-dev": {
+      "type": "http",
+      "url": "https://localhost:3443/mcp",
+      "headersHelper": "dev/mcp-headers.sh"
+    }
+  }
+}

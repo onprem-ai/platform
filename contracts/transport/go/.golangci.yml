@@ -1,0 +1,82 @@
+# golangci-lint configuration for the inference node transport: the same rule
+# set as the lifecycle manager (planes/inference/lifecycle-manager/.golangci.yml),
+# because both planes run this code.
+#
+# The enabled set is deliberately small so the signal stays high: errcheck
+# (the repo's non-negotiable error transparency, machine-enforced),
+# staticcheck (bugs, dead code, simplifications), unused, gosec (security),
+# and revive (naming/style). Adding more linters is fine when a finding
+# class earns it, not before.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    # The transparency and bug classes.
+    - errcheck      # unchecked errors: the repo's non-negotiable rule
+    - staticcheck   # bugs, dead code, simplifications
+    - unused        # dead code
+    - gosec         # security (conversions, paths, subprocesses)
+    - revive        # naming/style that a machine can check
+    # The resource-lifecycle classes this codebase actually has: HTTP
+    # clients everywhere (probes, the Docker engine client, the Ollama
+    # API), SQL everywhere (the state store), and duration math on every
+    # timeout path.
+    - bodyclose     # HTTP response bodies closed
+    - noctx         # HTTP requests carry a context
+    - sqlclosecheck # SQL rows/statements closed
+    - rowserrcheck  # rows.Err() checked
+    - durationcheck # time.Duration multiplication mistakes
+    # The error-discipline classes.
+    - errorlint     # errors.Is/As instead of ==; %w wrapping
+    - nilerr        # returning nil after seeing a non-nil error
+    # Hygiene.
+    - misspell      # typos in operator-visible messages
+    - gocritic      # real bug patterns (appendAssign, sloppy len, ...)
+
+  settings:
+    revive:
+      # The repo's style rules that a machine can check.
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: indent-error-flow
+        - name: error-strings
+        - name: error-return
+        - name: unexported-return
+        - name: range
+
+  exclusions:
+    # The contract bindings are generated into a separate module; nothing
+    # generated is linted here. Tests are linted like production code:
+    # an unchecked error in a test hides a broken assertion, except the
+    # two deliberate relaxations below.
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+        # Tests legitimately bind 127.0.0.1:0, hash weakly for fixtures,
+        # and read files they just wrote; gosec's findings there are noise.
+      - linters:
+          - staticcheck
+        text: "ST1000:"
+        # Package-comment placement is checked by revive (package-comments)
+        # with better placement guidance than staticcheck's ST1000.
+
+formatters:
+  # Go has one canonical format and one tool that produces it; a file gofmt
+  # would rewrite is a finding here, so formatting drift fails the gate
+  # instead of arriving as noise in the next unrelated diff.
+  enable:
+    - gofmt
+
+issues:
+  # One finding per line is the unit an operator reviews; duplicates from
+  # overlapping linters are collapsed by golangci-lint itself.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+run:
+  # The pinned toolchain; CI and local runs both carry it in PATH.
+  timeout: 10m

@@ -1,0 +1,121 @@
+# The connection a client request travels from the API gateway to an
+# inference node, and the requests it loses when that connection ends. What
+# the API gateway sees of the models behind it is model-serving.yaml.
+#
+# The open-sessions gauge
+# (onprem_ai_api_gateway_inference_api_tunnel_sessions_open) is sampled every
+# 15 seconds, so a connection that drops and reconnects between two samples
+# never shows in it. These rules read counters the API gateway increments at
+# the moment a session ends or a read times out
+# (api_gateway/gateway_metrics.py), so a drop cannot fall between samples;
+# the connection and replica states come from the control plane's liveness
+# cycle (control_plane/node_liveness_series.py, every 60 seconds).
+#
+# The API gateway's series carry only the inference node's id. Every rule joins
+# the display name from onprem_ai_control_plane_inference_node_connected so the
+# alert names the machine the way the Servers page does.
+groups:
+  - name: api-gateway-connection
+    rules:
+      # Repeated drops. The API gateway's own shutdown and a node replacing its
+      # session with a newer one are not counted (they carry their own
+      # reasons); every other end is a connection the node had to rebuild,
+      # and requests in flight on it failed.
+      - alert: InferenceNodeApiGatewayConnectionUnstable
+        expr: >-
+          (
+            sum by (inference_node_id) (
+              increase(onprem_ai_api_gateway_inference_api_tunnel_sessions_ended_total{reason=~"connection_lost|inference_node_closed"}[30m])
+            ) >= 2
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        keep_firing_for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} keeps losing its connection to the API gateway"
+          description: >-
+            The connection between the API gateway and the inference node
+            {{ $labels.display_name }} ended {{ $value | printf "%.0f" }}
+            times in the last 30 minutes. Each time, requests to that node's
+            models failed or hung until the node reconnected. A connection
+            that ends on a fixed rhythm points at a connection setting on the
+            node or the API gateway; one that ends irregularly points at the
+            network between them. The API gateway's log names each end with
+            the reason it saw, and the inference node's log shows the reason
+            from its side.
+
+      # A connection that is up but carries nothing. The API gateway reads each
+      # engine's metrics page every 15 seconds through this same connection,
+      # and an engine answers that read in milliseconds -- even with an
+      # HTTP 404 -- so a read that times out means nothing on the path is
+      # answering. Two timed-out reads is about 30 seconds of silence.
+      - alert: InferenceNodeApiGatewayConnectionStalled
+        expr: >-
+          (
+            sum by (inference_node_id) (
+              increase(onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total[2m])
+            ) >= 2
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        keep_firing_for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }}'s connection to the API gateway is stalled"
+          description: >-
+            The API gateway's connection to the inference node
+            {{ $labels.display_name }} is open, but requests over it get no
+            answer: short reads that normally finish in milliseconds timed
+            out {{ $value | printf "%.0f" }} times in 2 minutes. Client
+            requests to this node's models hang while this lasts. If the
+            connection later drops and recovers on its own, the stall was the
+            connection failing; if it persists, check the inference node's
+            log and restart its model from the Servers page.
+
+      # The node is up but has no connection to the API gateway at all:
+      # nothing it serves is reachable by clients.
+      - alert: InferenceNodeApiGatewayDisconnected
+        expr: >-
+          onprem_ai_control_plane_inference_node_gateway_connected == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} has no connection to the API gateway"
+          description: >-
+            The inference node {{ $labels.display_name }} is connected to the
+            control plane but has had no connection to the API gateway for
+            over 2 minutes, so none of its models can be reached by clients.
+            The Servers page shows the node's connection error. Check that
+            the API gateway is running and that the node can reach the API
+            gateway address set under Configuration.
+
+      # Clients that got a failure because the connection ended under their
+      # request -- the damage, where the rules above are the cause.
+      - alert: ModelRequestsInterrupted
+        expr: >-
+          (
+            sum by (routing_model_id, inference_node_id) (
+              increase(onprem_ai_api_gateway_inference_api_tunnel_requests_interrupted_total[15m])
+            ) > 0
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        keep_firing_for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests to model {{ $labels.routing_model_id }} failed because a connection dropped"
+          description: >-
+            {{ $value | printf "%.0f" }} requests to model
+            {{ $labels.routing_model_id }} failed in the last 15 minutes
+            because the connection between the API gateway and the inference
+            node {{ $labels.display_name }} ended while they were running.
+            Those clients got an error and must retry. Check the connection
+            alerts for the same inference node for the cause.

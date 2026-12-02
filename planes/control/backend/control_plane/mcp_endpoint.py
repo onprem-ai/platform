@@ -1,0 +1,1831 @@
+"""The control plane as MCP tools, generated from what already exists.
+
+``/mcp`` and ``/mcp/flat`` speak the Model Context Protocol's streamable HTTP
+transport (the official ``mcp`` SDK, stateless, JSON responses) and are gated by
+the control plane API keys of ``control_plane.control_plane_api_keys``. Nothing here is
+written per operation: one catalog is generated from the application, and two
+views of it are served.
+
+**The catalog.** One operation per command route a control plane API key may
+reach -- its area from the path, its description from the route's docstring, its
+input schema from the route's own request model and query parameters, whether it
+only reads or takes something away from the route's verb -- plus one read-only
+operation per live channel snapshot, from the channel registry
+(``control_plane.live_channels``). Calling an operation calls the route in
+process, through the same ASGI app, with the caller's own ``Authorization``
+header, so authentication, the administrator check, validation, the audit record
+and the error text are the route's, identical to what the browser gets.
+
+**The hierarchical view, at /mcp** (the default). About 120 flat tools cost an
+agent some twenty thousand tokens before it has read a word of its task, and tool
+choice degrades well before that. So each area is two tools -- ``<area>_read``
+for the operations that only read, ``<area>_change`` for the ones that change
+state, marked destructive when any of them takes something away -- whose
+description lists the area's operations in a line each. One more tool,
+``describe_operation``, answers an operation's complete input schema. A call names
+its operation and passes its arguments:
+``inference_services_change {"operation": "undeploy", "arguments": {...}}``.
+
+**The flat view, at /mcp/flat.** One tool per operation, for clients that search
+their tools themselves. The same catalog, the same validation, the same calls.
+
+**Exactly these two paths, never a redirect.** Each view is one route at its exact
+path, answered directly. ``/mcp/`` and ``/mcp/flat/`` are not served: they answer
+404 naming the right path, because many clients do not follow a redirect for a POST
+(or drop its body), and two spellings of one endpoint are two names for one thing.
+
+**Arguments are checked against the operation's own schema** before the route is
+called, in both views. A wrong or missing argument is answered as a tool error
+(``isError``) naming each problem and carrying the operation's complete input
+schema, so the agent corrects the call in one step instead of guessing.
+
+**A read operation takes an optional ``jmespath`` expression** (issue #455), beside
+``arguments`` in the hierarchical view and as one more argument in the flat view. It
+is applied to the route's answer before it becomes the tool result, so only what the
+agent asked for enters its context; the route and the HTTP API are unchanged. The
+expression is checked before the route runs and applied in a limited child process
+(``control_plane.jmespath_selection``). ``describe_operation`` answers an operation's
+output schema, so an agent can write the expression without a blind first call.
+
+A route stays off the catalog because of what it already declares, never because
+it is written into a list here: a route that requires no signed-in user at all
+(sign-in, setup, health) is not a command an agent runs; a route whose answer is not JSON (a file download) is not
+a tool result, and a route whose request body is not JSON (an archive upload) is
+not a tool call. Adding a command route adds its operation -- one extension, one edit.
+
+The transport: MCP's streamable HTTP may answer with an SSE-shaped response
+stream. This endpoint runs with JSON responses, and in any case MCP is a
+protocol for agent clients -- not a frontend real-time transport; the frontend's
+one real-time transport stays Socket.IO (CLAUDE.md, transport boundaries).
+"""
+
+import json
+import logging
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from typing import Any, Literal
+
+import httpx
+import mcp_types as types
+from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.routing import APIRoute, iter_route_contexts
+from jsonschema import Draft202012Validator, FormatChecker
+from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from pydantic import BaseModel, ConfigDict
+from starlette.requests import Request
+from starlette.routing import BaseRoute, Route
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from control_plane.auth import require_user
+from control_plane.build_version import installed_build_version
+from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
+from control_plane.jmespath_selection import (
+    MAXIMUM_EXPRESSION_CHARACTERS,
+    JmespathSelectionError,
+    expression_problem,
+    select,
+    shape_of,
+    unquoted_value_hint,
+)
+from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
+from control_plane.outbound_http import AsyncHttpClient
+from control_plane.request_identity import mark_rejected, mark_unauthenticated, mcp_tool_call
+
+logger = logging.getLogger("uvicorn.error")
+
+#: The hierarchical view's path on the control plane, exactly (no trailing slash).
+MCP_PATH = "/mcp"
+
+#: The flat view's path on the control plane, exactly (no trailing slash).
+MCP_FLAT_PATH = f"{MCP_PATH}/flat"
+
+#: What a generated tool name may carry (MCP's own rule: letters, digits, ``_-.``).
+_TOOL_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_]+")
+
+#: The path prefixes stripped from a route path to name its operation: the
+#: version segment says nothing an agent needs, and the name stays short.
+_PATH_PREFIXES = ("/api/v1/", "/api/")
+
+#: The areas large enough that their second path segment opens an area of its own:
+#: ``/api/v1/inference-nodes/model-artifacts/...`` is the ``inference_nodes_model_artifacts``
+#: area, so no area lists more operations than an agent reads at a glance.
+_AREAS_SPLIT_BY_SECOND_SEGMENT = frozenset({"inference-nodes"})
+
+#: The area of the live channel snapshots.
+_LIVE_CHANNELS_AREA = "live_channels"
+
+#: The largest tool result returned whole. A tool answering more than this is
+#: truncated with the reason, so one oversized answer cannot exhaust the client's
+#: context -- the route itself is unchanged, and a narrower query answers in full.
+_MAXIMUM_RESULT_CHARACTERS = 200_000
+
+#: The final path segments of command routes that only read. The API is
+#: command-oriented, so a read may be a POST (``/get``, ``/list``); the verb in the
+#: path is the route's own declaration of what it does.
+_READ_ONLY_VERBS = frozenset(
+    {
+        "get",
+        "list",
+        # The short rows an agent reads first, next to a list (CLAUDE.md, overview methods).
+        "overview",
+        "inspect",
+        "inspect-processes",
+        "propose-replica-placement",
+        # Answers the file replacements for a chosen GPU memory amount; stores nothing.
+        "propose-gpu-memory-edit",
+        # Reads the files of the deploy profile an inference service runs.
+        "get-running-deploy-profile",
+        "begin-deploy",
+        "read-archive",
+        # logs/read: reads one log, filtered like grep, head and tail.
+        "read",
+        "retrieve-package",
+        "plan-push",
+        # The deploy profile checker: reads a profile and answers its report.
+        "check",
+    }
+)
+
+#: The verbs that take something away: a client asks before running them. A push
+#: replaces a catalog's content, so a file the pushed list leaves out is gone from it.
+_DESTRUCTIVE_VERBS = (
+    "undeploy", "remove", "revoke", "terminate", "delete", "restart", "clear", "push",
+)
+
+_OperationKind = Literal["read", "change"]
+
+
+class McpOperation(BaseModel):
+    """One operation of the catalog: what it is called, what it does, what it takes,
+    and how to call what it stands for."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    #: The area the operation belongs to, e.g. ``inference_services``.
+    area: str
+    #: The operation's name inside its area, e.g. ``undeploy``.
+    operation: str
+    #: The operation's flat tool name, e.g. ``inference_services_undeploy``.
+    flat_name: str
+    title: str
+    #: The route's own description, without the HTTP line.
+    summary: str
+    description: str
+    input_schema: dict[str, Any]
+    #: The route's success answer as JSON Schema, for an agent writing a ``jmespath``
+    #: expression; None when the route declares no response model, and for a live
+    #: channel snapshot.
+    output_schema: dict[str, Any] | None
+    kind: _OperationKind
+    destructive: bool
+    #: ``POST /api/v1/...`` for a route; None for a live channel snapshot.
+    method: str | None
+    path: str | None
+    #: The channel a snapshot operation reads; None for a route.
+    channel: str | None
+    #: Query parameter names, for routes that read their input from the query
+    #: string; a route with a request body sends the arguments as JSON instead.
+    query_parameter_names: list[str]
+    has_body: bool
+
+
+def _dependency_calls(dependant: Dependant) -> set[Callable[..., Any]]:
+    calls: set[Callable[..., Any]] = set()
+    for dependency in dependant.dependencies:
+        if dependency.call is not None:
+            calls.add(dependency.call)
+        calls |= _dependency_calls(dependency)
+    return calls
+
+
+def _snake(text: str) -> str:
+    return _TOOL_NAME_UNSAFE.sub("_", text).strip("_")
+
+
+def _area_and_operation(method: str, path: str) -> tuple[str, str]:
+    """The area and the operation name a route path gives: the first path segment
+    after the version (the second one too for the split areas) is the area, the rest
+    the operation. A method other than GET and POST joins the operation name, since
+    only the configuration paths answer several methods."""
+    trimmed = path
+    for prefix in _PATH_PREFIXES:
+        if trimmed.startswith(prefix):
+            trimmed = trimmed[len(prefix):]
+            break
+    segments = [segment for segment in trimmed.split("/") if segment]
+    area_length = 2 if segments[0] in _AREAS_SPLIT_BY_SECOND_SEGMENT and len(segments) > 2 else 1
+    area = _snake("_".join(segments[:area_length]))
+    operation = _snake("_".join(segments[area_length:])) or "get"
+    if method not in {"GET", "POST"}:
+        operation = f"{operation}_{method.lower()}" if segments[area_length:] else method.lower()
+    return area, operation
+
+
+def operation_kind_of(method: str, path: str) -> tuple[_OperationKind, bool]:
+    """Whether a route only reads, and whether it takes something away.
+
+    A GET, or a command whose verb only reads, only reads. Everything else changes
+    state, and the ones that take something away (undeploy, remove, revoke,
+    terminate, delete, restart) are destructive so a client asks before running
+    them.
+    """
+    verb = path.rstrip("/").rsplit("/", 1)[-1]
+    if method == "GET" or (method == "POST" and verb in _READ_ONLY_VERBS):
+        return "read", False
+    destructive = method == "DELETE" or any(word in verb for word in _DESTRUCTIVE_VERBS)
+    return "change", destructive
+
+
+def _resolve_references(schema: Any, definitions: dict[str, Any], seen: frozenset[str]) -> Any:
+    """The route's schema with every ``$ref`` inlined, so a client needs nothing
+    else to understand the input. A recursive model keeps its reference at the
+    point it would recurse."""
+    if isinstance(schema, dict):
+        reference = schema.get("$ref")
+        if isinstance(reference, str) and reference.startswith("#/components/schemas/"):
+            name = reference.rsplit("/", 1)[-1]
+            if name in seen or name not in definitions:
+                return {"type": "object"}
+            return _resolve_references(definitions[name], definitions, seen | {name})
+        return {key: _resolve_references(value, definitions, seen) for key, value in schema.items()}
+    if isinstance(schema, list):
+        return [_resolve_references(item, definitions, seen) for item in schema]
+    return schema
+
+
+def _input_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any]:
+    """The operation's input: the request body's schema, or the query parameters as
+    the properties of one object -- closed either way, so an argument the route does
+    not take is named as a mistake instead of being dropped."""
+    body = operation.get("requestBody", {}).get("content", {}).get("application/json")
+    if body is not None:
+        schema = _resolve_references(body["schema"], definitions, frozenset())
+        if schema.get("type") == "object":
+            return schema
+        return {
+            "type": "object",
+            "properties": {"body": schema},
+            "required": ["body"],
+            "additionalProperties": False,
+        }
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    for parameter in operation.get("parameters", []):
+        if parameter.get("in") != "query":
+            continue
+        properties[parameter["name"]] = _resolve_references(
+            parameter.get("schema", {}), definitions, frozenset()
+        )
+        if parameter.get("description"):
+            properties[parameter["name"]]["description"] = parameter["description"]
+        if parameter.get("required"):
+            required.append(parameter["name"])
+    schema: dict[str, Any] = {
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": False,
+    }
+    if required:
+        schema["required"] = required
+    return schema
+
+
+def _output_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dict[str, Any] | None:
+    """The schema of the operation's success answer, every ``$ref`` inlined; None when
+    the route declares none (OpenAPI then says only "any JSON")."""
+    for status_code, response in sorted(operation.get("responses", {}).items()):
+        if not str(status_code).startswith("2"):
+            continue
+        schema = response.get("content", {}).get("application/json", {}).get("schema")
+        if schema:
+            return _resolve_references(schema, definitions, frozenset())
+    return None
+
+
+def _takes_json_or_nothing(operation: dict[str, Any]) -> bool:
+    """Whether the operation's request body, if it has one, is JSON: an agent's tool call
+    carries JSON arguments, so a route that takes an archive or a file is not a tool."""
+    content = operation.get("requestBody", {}).get("content")
+    return not content or "application/json" in content
+
+
+def _returns_json(operation: dict[str, Any]) -> bool:
+    for response in operation.get("responses", {}).values():
+        content = response.get("content")
+        if content and "application/json" not in content:
+            return False
+    return True
+
+
+def _answers_a_file(route: APIRoute) -> bool:
+    """Whether the route answers with a file or a stream rather than JSON, as its
+    handler declares it -- OpenAPI describes such a route as JSON, so the
+    declaration is the only honest source."""
+    returned = route.endpoint.__annotations__.get("return")
+    response_classes = [route.response_class, returned]
+    return any(
+        isinstance(candidate, type) and issubclass(candidate, (FileResponse, StreamingResponse))
+        for candidate in response_classes
+    )
+
+
+def _route_operations(application: FastAPI) -> list[McpOperation]:
+    """Every command route a control plane API key may reach, as an operation.
+
+    Eligibility is read from what the route already declares -- its dependencies
+    and its response type -- so no route is ever listed here by name.
+    """
+    specification = application.openapi()
+    definitions = specification.get("components", {}).get("schemas", {})
+    operations: list[McpOperation] = []
+    for route_context in iter_route_contexts(application.router.routes):
+        route = route_context.route
+        if not isinstance(route, APIRoute) or not route.include_in_schema:
+            continue
+        if _answers_a_file(route):
+            # A file download is not a tool result.
+            continue
+        calls = _dependency_calls(route.dependant)
+        if require_user not in calls:
+            # No signed-in user required: sign-in, setup, health -- not a
+            # command an agent runs as an identity.
+            continue
+        path = route_context.path
+        methods = route_context.methods
+        if path is None or methods is None:
+            # An APIRoute always has both; their absence is a broken invariant
+            # in the router walk, never a route to skip quietly.
+            raise RuntimeError(
+                f"The route {route.name!r} has no path or methods in its route "
+                f"context (path={path!r}, methods={methods!r}); the MCP catalog "
+                "cannot be generated"
+            )
+        for method in sorted(methods - {"HEAD", "OPTIONS"}):
+            specification_operation = specification["paths"].get(path, {}).get(method.lower())
+            if (
+                specification_operation is None
+                or not _returns_json(specification_operation)
+                or not _takes_json_or_nothing(specification_operation)
+            ):
+                continue
+            area, name = _area_and_operation(method, path)
+            kind, destructive = operation_kind_of(method, path)
+            summary = (
+                specification_operation.get("description")
+                or specification_operation.get("summary")
+                or ""
+            ).strip()
+            title = specification_operation.get("summary") or name.replace("_", " ").capitalize()
+            operations.append(
+                McpOperation(
+                    area=area,
+                    operation=name,
+                    flat_name=f"{area}_{name}",
+                    title=title,
+                    summary=summary,
+                    # What it does first: a client that shows only a description's start
+                    # shows the purpose, not the route.
+                    description=f"{summary}\n\n{method} {path}".strip(),
+                    input_schema=_input_schema(specification_operation, definitions),
+                    output_schema=_output_schema(specification_operation, definitions),
+                    kind=kind,
+                    destructive=destructive,
+                    method=method,
+                    path=path,
+                    channel=None,
+                    query_parameter_names=[
+                        parameter["name"]
+                        for parameter in specification_operation.get("parameters", [])
+                        if parameter.get("in") == "query"
+                    ],
+                    has_body="requestBody" in specification_operation,
+                )
+            )
+    return operations
+
+
+def _snapshot_input_schema(entry: SnapshotChannel) -> dict[str, Any]:
+    """A live chart channel takes the window to read; every other snapshot, nothing."""
+    if entry.window_choices is None:
+        return {"type": "object", "properties": {}, "additionalProperties": False}
+    return {
+        "type": "object",
+        "properties": {
+            "window_minutes": {
+                "type": "integer",
+                "enum": entry.window_choices.window_minutes_choices,
+                "description": (
+                    "How many minutes back the charts reach; omitted, "
+                    f"{entry.window_choices.default_window_minutes}."
+                ),
+            }
+        },
+        "additionalProperties": False,
+    }
+
+
+def _snapshot_operations() -> list[McpOperation]:
+    """One read-only operation per live channel snapshot, from the channel registry."""
+    return [
+        McpOperation(
+            area=_LIVE_CHANNELS_AREA,
+            operation=f"snapshot_{entry.name}",
+            flat_name=f"{_LIVE_CHANNELS_AREA}_snapshot_{entry.name}",
+            title=f"Live snapshot: {entry.name}",
+            summary=entry.description,
+            description=(
+                f"{entry.description}. The current payload of the {entry.name!r} live "
+                "channel -- the same data the control plane's pages show, from the "
+                "same builder. null when the channel has nothing to say right now."
+            ),
+            input_schema=_snapshot_input_schema(entry),
+            output_schema=None,
+            kind="read",
+            destructive=False,
+            method=None,
+            path=None,
+            channel=entry.name,
+            query_parameter_names=[],
+            has_body=False,
+        )
+        for entry in SNAPSHOT_CHANNELS.values()
+    ]
+
+
+class McpCatalog:
+    """Every MCP operation of one application, by area -- the one source both views
+    and the operator surface table read."""
+
+    def __init__(self, operations: list[McpOperation]) -> None:
+        self.operations = operations
+        self.by_flat_name: dict[str, McpOperation] = {}
+        self.by_area: dict[str, dict[str, McpOperation]] = {}
+        for operation in operations:
+            if operation.flat_name in self.by_flat_name:
+                raise RuntimeError(
+                    f"Two operations generate the MCP tool name {operation.flat_name!r} "
+                    f"({operation.path or operation.channel}); rename one route so every "
+                    "operation name is unique"
+                )
+            self.by_flat_name[operation.flat_name] = operation
+            self.by_area.setdefault(operation.area, {})[operation.operation] = operation
+
+
+def generate_mcp_catalog(application: FastAPI) -> McpCatalog:
+    """The catalog of one application: its route operations and its live channel
+    snapshots."""
+    return McpCatalog(_route_operations(application) + _snapshot_operations())
+
+
+# ---------------------------------------------------------------------------
+# The two views
+# ---------------------------------------------------------------------------
+
+#: The one tool that answers an operation's complete description and input schema.
+DESCRIBE_OPERATION_TOOL = "describe_operation"
+
+#: The argument a read operation takes to select part of its answer, named after the
+#: language it takes so an agent never writes jq syntax into it.
+JMESPATH_ARGUMENT = "jmespath"
+
+#: The operation name of a collection's short rows (CLAUDE.md, overview methods): the
+#: one an agent reads first, marked so in every listing.
+OVERVIEW_OPERATION = "overview"
+
+#: A read answer longer than this carries a second text block telling the agent how to
+#: read less next time: the area's overview, and a jmespath expression built from the
+#: answer's own fields. Below it an answer is cheap enough to read whole.
+_LARGE_ANSWER_CHARACTERS = 20_000
+
+#: How a read tool's ``jmespath`` argument is described to the agent; ``example`` is an
+#: expression over the operation's own answer when one is known.
+#: The example a read takes when its own answer's shape is not known here: placeholders,
+#: never another collection's real fields.
+_GENERIC_JMESPATH_EXAMPLE = "<list>[?<field>=='<value>'].{a: <field_a>, b: <field_b>}"
+
+
+def _jmespath_property(
+    example: str | None = None, *, of_operation: str | None = None
+) -> dict[str, Any]:
+    """The ``jmespath`` argument, described in two sentences: what it does with an example
+    over real field names (this tool's own, or for an area tool one of its operations',
+    when known), and what a wrong path costs. The longer explanation is in the server
+    instructions, once."""
+    if example is None:
+        over = "the answer"
+    elif of_operation is None:
+        over = "this tool's answer"
+    else:
+        over = f"any operation's answer; for `{of_operation}`"
+    description = (
+        f"Optional. A JMESPath expression (jmespath.org, not jq) over {over}, so only what "
+        f"you need is returned, e.g. `{example or _GENERIC_JMESPATH_EXAMPLE}`. A wrong path "
+        "answers the answer's fields; omit it for the whole answer."
+    )
+    return {
+        "type": "string",
+        "maxLength": MAXIMUM_EXPRESSION_CHARACTERS,
+        "description": description,
+    }
+
+
+#: The fields an example selects first: the ones that name a record.
+_NAMING_FIELDS = ("display_name", "name", "title", "deploy_profile_path", "routing_model_id")
+
+#: How many fields an example selects: enough to show the syntax, few enough to stay short.
+_EXAMPLE_FIELDS = 3
+
+
+def _example_fields(names: list[str]) -> list[str]:
+    """The fields an example keeps: the record's id, then what names it, then the rest in
+    order -- the fields an agent most often wants from a list."""
+    ids = [name for name in names if name.endswith("_id")][:1]
+    naming = [name for name in _NAMING_FIELDS if name in names and name not in ids][:1]
+    rest = [name for name in names if name not in ids and name not in naming]
+    return (ids + naming + rest)[:_EXAMPLE_FIELDS]
+
+
+def _projection(collection: str, fields: list[str]) -> str:
+    return f"{collection}[].{{" + ", ".join(f"{field}: {field}" for field in fields) + "}"
+
+
+def _example_from_schema(schema: dict[str, Any] | None) -> str | None:
+    """A jmespath expression over an answer of this schema: the first list of records
+    projected to a few fields, or a few fields of the record itself; None when the
+    schema says nothing to select by."""
+    if not schema:
+        return None
+    if schema.get("type") == "array":
+        item_properties = list((schema.get("items") or {}).get("properties") or {})
+        return _projection("", _example_fields(item_properties)) if item_properties else None
+    properties: dict[str, Any] = schema.get("properties") or {}
+    for name, property_schema in properties.items():
+        item_properties = list(
+            ((property_schema or {}).get("items") or {}).get("properties") or {}
+        )
+        if (property_schema or {}).get("type") == "array" and item_properties:
+            return _projection(name, _example_fields(item_properties))
+    fields = _example_fields(list(properties))
+    if not fields:
+        return None
+    return "{" + ", ".join(f"{field}: {field}" for field in fields) + "}"
+
+
+def _example_from_answer(answer: Any) -> str | None:
+    """The same kind of expression, read off an answer itself: for a long answer of an
+    operation whose schema is not declared."""
+    if isinstance(answer, list) and answer and isinstance(answer[0], dict):
+        return _projection("", _example_fields(list(answer[0])))
+    if isinstance(answer, dict):
+        for name, value in answer.items():
+            if isinstance(value, list) and value and isinstance(value[0], dict):
+                return _projection(name, _example_fields(list(value[0])))
+        fields = _example_fields(list(answer))
+        if fields:
+            return "{" + ", ".join(f"{field}: {field}" for field in fields) + "}"
+    return None
+
+
+def _area_tool_name(area: str, kind: _OperationKind) -> str:
+    return f"{area}_{kind}"
+
+
+def _one_line(text: str) -> str:
+    first = text.strip().split("\n\n", 1)[0]
+    return " ".join(first.split())
+
+
+def _flat_input_schema(operation: McpOperation) -> dict[str, Any]:
+    """A flat tool's input: the operation's own, plus ``jmespath`` for a read."""
+    if operation.kind != "read":
+        return operation.input_schema
+    properties = operation.input_schema.get("properties", {})
+    if JMESPATH_ARGUMENT in properties:
+        raise RuntimeError(
+            f"The read operation {operation.flat_name!r} has an argument named "
+            f"{JMESPATH_ARGUMENT!r}, which the MCP endpoint adds to every read tool; "
+            "rename the route's argument"
+        )
+    return {
+        **operation.input_schema,
+        "properties": {
+            **properties,
+            JMESPATH_ARGUMENT: _jmespath_property(_example_from_schema(operation.output_schema)),
+        },
+    }
+
+
+def _is_overview(operation: McpOperation) -> bool:
+    """An overview: ``overview`` itself, or ``<collection>_overview`` in an area that holds
+    several collections (``deploy_profiles_overview`` of ``model_catalog``)."""
+    return operation.kind == "read" and (
+        operation.operation == OVERVIEW_OPERATION
+        or operation.operation.endswith(f"_{OVERVIEW_OPERATION}")
+    )
+
+
+def _overview_of_list(operation: McpOperation, catalog: McpCatalog) -> McpOperation | None:
+    """The overview beside a list (``list`` → ``overview``, ``deploy_profiles_list`` →
+    ``deploy_profiles_overview``); None for any other operation."""
+    if operation.kind != "read":
+        return None
+    if operation.operation == "list":
+        name = OVERVIEW_OPERATION
+    elif operation.operation.endswith("_list"):
+        name = operation.operation.removesuffix("_list") + f"_{OVERVIEW_OPERATION}"
+    else:
+        return None
+    return catalog.by_area.get(operation.area, {}).get(name)
+
+
+#: The most values of a vocabulary an answer's shape names: every value of the
+#: vocabularies the overviews carry (a replica's deploy stages included), so a filter
+#: never has to guess one.
+_SHAPE_ENUM_VALUES = 24
+
+
+def _non_null(schema: dict[str, Any] | None) -> dict[str, Any]:
+    """The schema of a value that may be null (``anyOf: [X, null]``), as X."""
+    schema = schema or {}
+    variants = [
+        each for each in schema.get("anyOf") or [] if (each or {}).get("type") != "null"
+    ]
+    return variants[0] if len(variants) == 1 else schema
+
+
+def _rows_of(schema: dict[str, Any] | None) -> tuple[str, dict[str, Any]] | None:
+    """The answer's list of records: its key and the schema of one record; None when the
+    answer has none."""
+    for name, property_schema in ((schema or {}).get("properties") or {}).items():
+        array = _non_null(property_schema)
+        items = _non_null(array.get("items"))
+        if array.get("type") == "array" and items.get("properties"):
+            return name, items
+    return None
+
+
+def _field_shape(name: str, schema: dict[str, Any] | None, *, depth: int = 1) -> str:
+    """One field as an agent writes a filter against it: its name, its values when it has
+    a vocabulary (``state (a|b|c)``), and one level of what it holds (``gpus[]{model,
+    memory}``)."""
+    value = _non_null(schema)
+    enum = value.get("enum")
+    if enum:
+        shown = "|".join(str(each) for each in enum[:_SHAPE_ENUM_VALUES])
+        more = "|..." if len(enum) > _SHAPE_ENUM_VALUES else ""
+        return f"{name} ({shown}{more})"
+    if value.get("type") == "boolean":
+        # A flag reads as one, so `[?flag]` is the filter an agent writes.
+        return f"{name} (bool)"
+    if value.get("type") == "array":
+        items = _non_null(value.get("items"))
+        if items.get("properties") and depth > 0:
+            inner = ", ".join(
+                _field_shape(each, sub, depth=depth - 1)
+                for each, sub in items["properties"].items()
+            )
+            return f"{name}[]{{{inner}}}"
+        return f"{name}[]"
+    if value.get("properties") and depth > 0:
+        inner = ", ".join(
+            _field_shape(each, sub, depth=depth - 1) for each, sub in value["properties"].items()
+        )
+        return f"{name}{{{inner}}}"
+    return name
+
+
+def _answer_shape(operation: McpOperation) -> str | None:
+    """The answer of an overview as one line: its list key, the fields of one row (with
+    vocabularies and one level of nesting), and its other top-level fields:
+    ``{inference_nodes: [{inference_node_id, connection_status (connected|lost), ...}],
+    total}``. None when the output schema declares no list of records."""
+    rows = _rows_of(operation.output_schema)
+    if rows is None:
+        return None
+    key, row = rows
+    fields = ", ".join(_field_shape(name, schema) for name, schema in row["properties"].items())
+    others = [
+        name for name in ((operation.output_schema or {}).get("properties") or {}) if name != key
+    ]
+    rest = "".join(f", {name}" for name in others)
+    return f"{{{key}: [{{{fields}}}]{rest}}}"
+
+
+def _arguments_of(operation: McpOperation) -> str:
+    """The operation's arguments as a listing names them: required ones bare, optional
+    ones with ``?``; empty for an operation without arguments."""
+    properties = operation.input_schema.get("properties") or {}
+    if set(properties) == {"body"}:
+        properties = (operation.input_schema["properties"]["body"] or {}).get("properties") or {}
+    required = set(operation.input_schema.get("required") or [])
+    if not properties:
+        return ""
+    names = [name if name in required else f"{name}?" for name in properties]
+    return f"Arguments: {', '.join(names)}. "
+
+
+def _overview_operations(area_operations: dict[str, McpOperation]) -> list[McpOperation]:
+    return sorted(
+        (each for each in area_operations.values() if _is_overview(each)),
+        key=lambda each: each.operation,
+    )
+
+
+def _named(operation: McpOperation, *, hierarchical: bool) -> str:
+    """How an agent calls an operation in this view."""
+    return f"operation `{operation.operation}`" if hierarchical else f"`{operation.flat_name}`"
+
+
+def _starts_here(operation: McpOperation, catalog: McpCatalog, *, hierarchical: bool) -> str:
+    """The note that steers an agent to the cheap read: an overview is where to start (with
+    the fields of its rows, so the first expression needs no lookup), and a list with an
+    overview beside it answers full records. Empty for any other operation."""
+    if _is_overview(operation):
+        shape = _answer_shape(operation)
+        answers = f" Answers {shape}." if shape else ""
+        return f"START HERE: one short row per record.{answers} "
+    overview = _overview_of_list(operation, catalog)
+    if overview is not None:
+        return f"Full records, long: start with {_named(overview, hierarchical=hierarchical)}. "
+    return ""
+
+
+def _flat_tools(catalog: McpCatalog) -> list[types.Tool]:
+    tools = [
+        types.Tool(
+            name=operation.flat_name,
+            title=operation.title,
+            description=_starts_here(operation, catalog, hierarchical=False)
+            + operation.description,
+            # No outputSchema: a client validates structured content against it, and a
+            # jmespath selection is by design not the declared shape. The output schema
+            # is describe_operation's answer instead.
+            input_schema=_flat_input_schema(operation),
+            annotations=types.ToolAnnotations(
+                read_only_hint=operation.kind == "read",
+                destructive_hint=None if operation.kind == "read" else operation.destructive,
+                open_world_hint=False,
+            ),
+        )
+        for operation in catalog.operations
+    ]
+    tools.append(
+        types.Tool(
+            name=DESCRIBE_OPERATION_TOOL,
+            title="Describe a tool",
+            description=(
+                "One tool in full: what it does, whether it only reads or takes something "
+                "away, the exact arguments it takes, the schema of its answer, and for a "
+                f"read a `{JMESPATH_ARGUMENT}` example over that answer."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "description": "The tool's name, as tools/list names it.",
+                    },
+                },
+                "required": ["tool"],
+                "additionalProperties": False,
+            },
+            annotations=types.ToolAnnotations(read_only_hint=True, open_world_hint=False),
+        )
+    )
+    return tools
+
+
+def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
+    tools: list[types.Tool] = []
+    for area in sorted(catalog.by_area):
+        for kind in ("read", "change"):
+            operations = [
+                operation
+                for operation in catalog.by_area[area].values()
+                if operation.kind == kind
+            ]
+            if not operations:
+                continue
+            listing = "\n".join(
+                f"- {operation.operation}"
+                + (" (destructive)" if operation.destructive else "")
+                + f": {_starts_here(operation, catalog, hierarchical=True)}"
+                + f"{_one_line(operation.summary) or operation.title}"
+                # The argument names, so a call needs no lookup first.
+                + (f" {_arguments_of(operation)}".rstrip() if _arguments_of(operation) else "")
+                # The overview first: the line an agent reads before any other.
+                for operation in sorted(
+                    operations, key=lambda each: (not _is_overview(each), each.operation)
+                )
+            )
+            verb = "Read" if kind == "read" else "Change"
+            properties: dict[str, Any] = {
+                "operation": {
+                    "type": "string",
+                    "enum": sorted(each.operation for each in operations),
+                    "description": "The operation to run, from the list above.",
+                },
+                "arguments": {
+                    "type": "object",
+                    "description": (
+                        "The operation's arguments, as its input schema names "
+                        f"them ({DESCRIBE_OPERATION_TOOL} answers it). An "
+                        "operation without arguments takes {}."
+                    ),
+                },
+            }
+            if kind == "read":
+                # The example comes from this area's own answers -- its overview's when it
+                # has one -- so it never shows another area's fields.
+                examples = [
+                    (each.operation, example)
+                    for each in sorted(
+                        operations, key=lambda each: (not _is_overview(each), each.operation)
+                    )
+                    if (example := _example_from_schema(each.output_schema)) is not None
+                ]
+                properties[JMESPATH_ARGUMENT] = (
+                    _jmespath_property(examples[0][1], of_operation=examples[0][0])
+                    if examples
+                    else _jmespath_property()
+                )
+                overviews = _overview_operations(catalog.by_area[area])
+                start = (
+                    "Start with "
+                    + " or ".join(f"`{each.operation}`" for each in overviews)
+                    + ": one short row per record, the shape of its answer on its line "
+                    "below. "
+                    if overviews
+                    else ""
+                )
+                guidance = (
+                    f" {start}Pass `{JMESPATH_ARGUMENT}` beside `arguments` to keep only the "
+                    f"fields you need. `{DESCRIBE_OPERATION_TOOL}` answers an operation's "
+                    f"arguments, the schema of its answer and a `{JMESPATH_ARGUMENT}` example; "
+                    "a call with wrong arguments answers its arguments too."
+                )
+            else:
+                guidance = (
+                    f" `{DESCRIBE_OPERATION_TOOL}` answers an operation's complete input "
+                    "schema, and a call with wrong arguments answers it too."
+                )
+            tools.append(
+                types.Tool(
+                    name=_area_tool_name(area, kind),
+                    title=f"{verb} {area.replace('_', ' ')}",
+                    description=(
+                        f"{verb} operations of the {area.replace('_', ' ')} area. Name one in "
+                        "`operation` and pass its arguments in `arguments`."
+                        f"{guidance}\n\n"
+                        f"Operations:\n{listing}"
+                    ),
+                    input_schema={
+                        "type": "object",
+                        "properties": properties,
+                        "required": ["operation"],
+                        "additionalProperties": False,
+                    },
+                    annotations=types.ToolAnnotations(
+                        read_only_hint=kind == "read",
+                        destructive_hint=(
+                            None if kind == "read" else any(each.destructive for each in operations)
+                        ),
+                        open_world_hint=False,
+                    ),
+                )
+            )
+    tools.append(
+        types.Tool(
+            name=DESCRIBE_OPERATION_TOOL,
+            title="Describe an operation",
+            description=(
+                "The complete description and input schema of one operation: what it does, "
+                "whether it only reads or takes something away, which tool runs it, the "
+                "exact arguments it takes, and the schema of its answer (to write a "
+                f"`{JMESPATH_ARGUMENT}` expression against)."
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "area": {
+                        "type": "string",
+                        "enum": sorted(catalog.by_area),
+                        "description": "The operation's area, the prefix of its tool name.",
+                    },
+                    "operation": {
+                        "type": "string",
+                        "description": "The operation's name, as its area tool lists it.",
+                    },
+                },
+                "required": ["area", "operation"],
+                "additionalProperties": False,
+            },
+            annotations=types.ToolAnnotations(read_only_hint=True, open_world_hint=False),
+        )
+    )
+    return tools
+
+
+def _description_of(
+    operation: McpOperation, *, hierarchical: bool, with_output_schema: bool = False
+) -> dict[str, Any]:
+    """What ``describe_operation`` and a refused call answer about one operation. The
+    output schema only on ``describe_operation`` itself: a refused call is about the
+    input, and the output schema of a large answer is long."""
+    description = {
+        "area": operation.area,
+        "operation": operation.operation,
+        "tool": (
+            _area_tool_name(operation.area, operation.kind) if hierarchical else operation.flat_name
+        ),
+        "title": operation.title,
+        "only_reads": operation.kind == "read",
+        "destructive": operation.destructive,
+        "route": f"{operation.method} {operation.path}" if operation.method else None,
+        "description": operation.summary,
+        "input_schema": operation.input_schema,
+    }
+    if with_output_schema:
+        description["output_schema"] = operation.output_schema
+        description["selects_with_jmespath"] = operation.kind == "read"
+        description["jmespath_example"] = (
+            _example_from_schema(operation.output_schema) if operation.kind == "read" else None
+        )
+    return description
+
+
+#: The one format checked before a route runs: an id. Other formats (date-time and
+#: the like) the routes parse more leniently than JSON Schema would, so they stay the
+#: route's to judge.
+_ID_FORMAT_CHECKER = FormatChecker(formats=("uuid",))
+
+
+def _argument_problems(operation: McpOperation, arguments: Any) -> list[str]:
+    """Every way ``arguments`` does not fit the operation's input schema, in words."""
+    if not isinstance(arguments, dict):
+        return [f"`arguments` must be an object, not {type(arguments).__name__}"]
+    problems: list[str] = []
+    properties = operation.input_schema.get("properties", {})
+    for error in sorted(
+        Draft202012Validator(
+            operation.input_schema, format_checker=_ID_FORMAT_CHECKER
+        ).iter_errors(arguments),
+        key=lambda each: list(each.absolute_path),
+    ):
+        location = "/".join(str(part) for part in error.absolute_path)
+        if error.validator == "additionalProperties" and not location:
+            unknown = sorted(set(arguments) - set(properties))
+            for name in unknown:
+                close = [known for known in properties if name in known or known in name]
+                hint = f"; did you mean {' or '.join(repr(each) for each in close)}?" if close else ""
+                problems.append(f"{name!r} is not an argument of this operation{hint}")
+            continue
+        if error.validator == "required" and not location:
+            # One error per missing argument, each carrying the whole required list.
+            for name in error.validator_value:
+                problem = _missing_argument_problem(name, properties)
+                if name not in arguments and problem not in problems:
+                    problems.append(problem)
+            continue
+        if error.validator == "format" and error.validator_value == "uuid":
+            # A name where an id belongs: the route would refuse it with a parser's
+            # words; this says what to pass and where it comes from.
+            problems.append(
+                f"{location}: {error.instance!r} is not an id (a UUID); a name is not "
+                "accepted here. The area's overview (or list) answers each record's id."
+            )
+            continue
+        problems.append(f"{location or 'arguments'}: {error.message}")
+    return problems
+
+
+def _missing_argument_problem(name: str, properties: dict[str, Any]) -> str:
+    """One missing required argument, with the values it takes when it has a vocabulary."""
+    vocabulary = properties.get(name, {}).get("enum")
+    if vocabulary:
+        return (
+            f"{name!r} is required; it takes "
+            f"{' or '.join(repr(each) for each in vocabulary)}"
+        )
+    return f"{name!r} is required"
+
+
+def _text_result(payload: Any, *, is_error: bool = False) -> types.CallToolResult:
+    # Compact JSON (issue #338, M2): indentation is a fifth to two fifths of an answer
+    # and tells a model nothing the brackets do not.
+    text = (
+        payload
+        if isinstance(payload, str)
+        else json.dumps(payload, separators=(",", ":"), ensure_ascii=False, default=str)
+    )
+    if len(text) > _MAXIMUM_RESULT_CHARACTERS:
+        text = (
+            text[:_MAXIMUM_RESULT_CHARACTERS]
+            + f"\n... truncated: the answer is {len(text)} characters, more than the "
+            f"{_MAXIMUM_RESULT_CHARACTERS} one tool result carries. Narrow the query "
+            f"(an id, a filter) or select the fields you need with `{JMESPATH_ARGUMENT}` "
+            "for the complete answer."
+        )
+    return types.CallToolResult(
+        content=[types.TextContent(type="text", text=text)], is_error=is_error
+    )
+
+
+_INSTRUCTIONS_HIERARCHICAL = (
+    "Tools for the onprem.ai control plane: every command the operator's pages use, "
+    "with the permissions of the user this control plane API key acts as. Each area "
+    "has a <area>_read tool for operations that only read and a <area>_change tool "
+    "for operations that change state; each tool's description lists its operations. "
+    "Call a tool with {\"operation\": ..., \"arguments\": {...}}. "
+    "Read little, because full records are long (an inference node is tens of thousands "
+    "of characters): 1. where an area has an \"overview\" operation (marked START HERE), "
+    "call it first, one short row per record; 2. read one record in full with \"get\"; "
+    "3. on any read, pass \"jmespath\" beside \"arguments\", a JMESPath expression that "
+    "keeps only the fields you need, e.g. inference_nodes_read {\"operation\": \"overview\", \"jmespath\": "
+    "\"inference_nodes[?connection_status=='lost'].display_name\"}; an overview's line in "
+    "its tool's operation list names its row fields. describe_operation "
+    "answers an operation's exact arguments, its answer's schema and a jmespath example; "
+    "a call with wrong arguments answers its arguments too. Operations marked destructive "
+    "take something away: confirm with the "
+    "user before running them. The live_channels_read operations answer everything one "
+    "page shows right now, in full and long: for a question about records, prefer an "
+    "overview. Before a task that changes something, or that an overview does not "
+    "answer, read the skills (agent_skills_read, "
+    "operation list): short steps for one kind of task, such as triaging an alert or "
+    "tuning a model; read the one that matches (operation get) and follow it. The "
+    "documentation the skills point to, and every guide and concept an operator reads, "
+    "is docs_read (operation index lists it, content reads one document). The same "
+    "commands are HTTP routes, called with "
+    "'Authorization: Bearer <control plane API key>'; the control plane's OpenAPI "
+    "document is GET /api/v1/openapi.json at the address of its pages, readable "
+    "without a key."
+)
+
+_INSTRUCTIONS_FLAT = (
+    "Tools for the onprem.ai control plane: every command the operator's pages use, "
+    "with the permissions of the user this control plane API key acts as, one tool "
+    "per operation. "
+    "Read little, because full records are long (an inference node is tens of thousands "
+    "of characters): 1. where a collection has an <area>_overview tool (marked START "
+    "HERE), call it first, one short row per record; 2. read one record in full with "
+    "<area>_get; 3. every read-only tool takes \"jmespath\", a JMESPath expression that "
+    "keeps only the fields you need, e.g. inference_nodes_overview {\"jmespath\": "
+    "\"inference_nodes[?connection_status=='lost'].display_name\"}; an overview tool's "
+    "description lists its row fields, and each read tool's jmespath description an "
+    "example over its own answer. tools/list carries no output schemas: describe_operation "
+    "{\"tool\": ...} answers a tool's arguments, its answer's schema and a jmespath "
+    "example. The live_channels_snapshot_* tools read everything one page shows right "
+    "now, in full and long: for a question about records, prefer the overview tools. "
+    "Tools marked destructive change or remove running state. A call with wrong "
+    "arguments answers the tool's exact input schema. Before a task that changes "
+    "something, or that an overview does not answer, read the skills "
+    "(agent_skills_list, then agent_skills_get for the one that matches) and the "
+    "documentation they point to (docs_index, docs_content). A skill names a command as "
+    "the hierarchical view does, <area>_read or <area>_change with an operation: here "
+    "that is the tool <area>_<operation> (alerts_read with operation rules is "
+    "alerts_rules). The same commands are HTTP "
+    "routes: the control plane's OpenAPI document is GET /api/v1/openapi.json at the "
+    "address of its pages, readable without a key."
+)
+
+
+class ControlPlaneMcpServer:
+    """The MCP server over one control-plane application, in one of the two views.
+
+    The catalog is generated once, on the first request, when every router is
+    included.
+    """
+
+    def __init__(
+        self, application: FastAPI, *, hierarchical: bool, client: AsyncHttpClient
+    ) -> None:
+        self._application = application
+        self._hierarchical = hierarchical
+        self._catalog: McpCatalog | None = None
+        self._client = client
+        self.server = Server(
+            "onprem-ai-control-plane",
+            version=installed_build_version(),
+            title="onprem.ai control plane",
+            instructions=_INSTRUCTIONS_HIERARCHICAL if hierarchical else _INSTRUCTIONS_FLAT,
+            on_list_tools=self._list_tools,
+            on_call_tool=self._call_tool,
+        )
+
+    @property
+    def client(self) -> AsyncHttpClient:
+        """The in-process client the tools' route calls travel on."""
+        return self._client
+
+    def catalog(self) -> McpCatalog:
+        if self._catalog is None:
+            self._catalog = generate_mcp_catalog(self._application)
+        return self._catalog
+
+    async def _list_tools(
+        self,
+        _context: ServerRequestContext[Any],
+        _params: types.PaginatedRequestParams | None,
+    ) -> types.ListToolsResult:
+        catalog = self.catalog()
+        tools = _hierarchical_tools(catalog) if self._hierarchical else _flat_tools(catalog)
+        return types.ListToolsResult(tools=tools)
+
+    async def _call_tool(
+        self,
+        context: ServerRequestContext[Any],
+        params: types.CallToolRequestParams,
+    ) -> types.CallToolResult:
+        tool_arguments = params.arguments or {}
+        client = getattr(context.request, "client", None)
+        with mcp_tool_call(getattr(client, "host", None)):
+            return await self._call_tool_as(context, params, tool_arguments)
+
+    async def _call_tool_as(
+        self,
+        context: ServerRequestContext[Any],
+        params: types.CallToolRequestParams,
+        tool_arguments: dict[str, Any],
+    ) -> types.CallToolResult:
+        """A tool call, with every route call it makes traced as the ``mcp`` caller's."""
+        headers = getattr(context.request, "headers", None)
+        authorization = headers.get("authorization") if headers is not None else None
+        if authorization is None:
+            return _text_result(
+                "This call carries no control plane API key; the MCP endpoint "
+                "only accepts calls with 'Authorization: Bearer <control plane API "
+                "key>'.",
+                is_error=True,
+            )
+        return await self.call_tool_with_credential(
+            params.name, tool_arguments, {"Authorization": authorization}
+        )
+
+    def tools(self) -> list[types.Tool]:
+        """Every tool this view offers, as tools/list answers them."""
+        catalog = self.catalog()
+        return _hierarchical_tools(catalog) if self._hierarchical else _flat_tools(catalog)
+
+    async def call_tool_with_credential(
+        self, name: str, tool_arguments: dict[str, Any], credential_headers: dict[str, str]
+    ) -> types.CallToolResult:
+        """Call one tool of this view, its route calls carrying ``credential_headers``.
+
+        The credential is the caller's own -- ``Authorization: Bearer`` for an MCP
+        client, the browser session's ``Cookie`` for the DevOps agent acting for the
+        signed-in account -- so every route checks it the way it checks the pages'
+        and the scripts' calls. The caller marks the calls as an agent's tool calls
+        (``mcp_tool_call``)."""
+        if not self._hierarchical:
+            if name == DESCRIBE_OPERATION_TOOL:
+                return self._describe_flat(tool_arguments)
+            operation = self.catalog().by_flat_name.get(name)
+            if operation is None:
+                return _text_result(
+                    f"There is no tool named {name!r}; tools/list names every "
+                    "tool this control plane offers.",
+                    is_error=True,
+                )
+            arguments = dict(tool_arguments)
+            expression = (
+                arguments.pop(JMESPATH_ARGUMENT, None) if operation.kind == "read" else None
+            )
+            return await self._run(operation, arguments, credential_headers, expression)
+        if name == DESCRIBE_OPERATION_TOOL:
+            return self._describe(tool_arguments)
+        return await self._call_area_tool(name, tool_arguments, credential_headers)
+
+    def _describe_flat(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
+        """The flat view's describe_operation: one tool, named as tools/list names it, or
+        by area and operation as the hierarchical view names it."""
+        if set(tool_arguments) == {"area", "operation"}:
+            named = self.catalog().by_area.get(str(tool_arguments["area"]), {}).get(
+                str(tool_arguments["operation"])
+            )
+            if named is not None:
+                return _text_result(
+                    _description_of(named, hierarchical=False, with_output_schema=True)
+                )
+        unknown = sorted(set(tool_arguments) - {"tool"})
+        name = tool_arguments.get("tool")
+        operation = self.catalog().by_flat_name.get(str(name)) if name is not None else None
+        if unknown or operation is None:
+            problems = [
+                f"{each!r} is not an argument of {DESCRIBE_OPERATION_TOOL}" for each in unknown
+            ]
+            if name is None:
+                problems.append("'tool' is required")
+            elif operation is None:
+                problems.append(f"there is no tool named {name!r}; tools/list names every tool")
+            return _text_result(
+                {
+                    "error": (
+                        f"{DESCRIBE_OPERATION_TOOL} takes exactly `tool`; nothing was described."
+                    ),
+                    "problems": problems,
+                },
+                is_error=True,
+            )
+        return _text_result(
+            _description_of(operation, hierarchical=False, with_output_schema=True)
+        )
+
+    def _describe(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
+        # The flat view's form ({"tool": "inference_nodes_list"}) names one operation as
+        # surely as area and operation do: answered, not refused (agents switch views).
+        if set(tool_arguments) == {"tool"}:
+            named = self.catalog().by_flat_name.get(str(tool_arguments["tool"]))
+            if named is not None:
+                return _text_result(
+                    _description_of(named, hierarchical=True, with_output_schema=True)
+                )
+        expected = ("area", "operation")
+        unknown = sorted(set(tool_arguments) - set(expected))
+        missing = [each for each in expected if tool_arguments.get(each) is None]
+        if unknown or missing:
+            # Named before the lookup, so a misnamed argument is answered as itself
+            # and never as an area named None.
+            problems = [
+                f"{each!r} is not an argument of {DESCRIBE_OPERATION_TOOL}" for each in unknown
+            ] + [f"{each!r} is required" for each in missing]
+            return _text_result(
+                {
+                    "error": (
+                        f"{DESCRIBE_OPERATION_TOOL} takes exactly `area` and `operation`; "
+                        "nothing was described."
+                    ),
+                    "problems": problems,
+                    "areas": sorted(self.catalog().by_area),
+                },
+                is_error=True,
+            )
+        area = tool_arguments["area"]
+        name = tool_arguments["operation"]
+        area_operations = self.catalog().by_area.get(str(area))
+        if area_operations is None:
+            return _text_result(
+                {
+                    "error": f"There is no area named {area!r}.",
+                    "areas": sorted(self.catalog().by_area),
+                },
+                is_error=True,
+            )
+        operation = area_operations.get(str(name))
+        if operation is None:
+            return _text_result(
+                {
+                    "error": f"The {area} area has no operation named {name!r}.",
+                    "operations": sorted(area_operations),
+                },
+                is_error=True,
+            )
+        return _text_result(
+            _description_of(operation, hierarchical=True, with_output_schema=True)
+        )
+
+    async def _call_area_tool(
+        self, tool_name: str, tool_arguments: dict[str, Any], credential_headers: dict[str, str]
+    ) -> types.CallToolResult:
+        catalog = self.catalog()
+        area, _, kind = tool_name.rpartition("_")
+        area_operations = catalog.by_area.get(area)
+        if area_operations is None or kind not in {"read", "change"}:
+            # A flat view's tool name (inference_nodes_overview) is an operation of an
+            # area tool here: say which tool and operation it is.
+            flat = catalog.by_flat_name.get(tool_name)
+            instead = (
+                f" In this view it is {_area_tool_name(flat.area, flat.kind)!r} with "
+                f'{{"operation": "{flat.operation}"}}.'
+                if flat is not None
+                else " Tools here are <area>_read and <area>_change, each taking an "
+                "`operation`."
+            )
+            return _text_result(
+                f"There is no tool named {tool_name!r}.{instead} tools/list names every "
+                "tool this control plane offers.",
+                is_error=True,
+            )
+        accepted_keys = {"operation", "arguments"} | (
+            {JMESPATH_ARGUMENT} if kind == "read" else set()
+        )
+        unknown_keys = sorted(set(tool_arguments) - accepted_keys)
+        name = tool_arguments.get("operation")
+        operation = area_operations.get(str(name))
+        if operation is None or operation.kind != kind:
+            offered = sorted(
+                each.operation for each in area_operations.values() if each.kind == kind
+            )
+            elsewhere = (
+                f" It is a {operation.kind} operation: call "
+                f"{_area_tool_name(area, operation.kind)!r}."
+                if operation is not None
+                else ""
+            )
+            return _text_result(
+                {
+                    "error": f"{tool_name!r} has no operation named {name!r}.{elsewhere}",
+                    "operations": offered,
+                },
+                is_error=True,
+            )
+        if unknown_keys == [JMESPATH_ARGUMENT]:
+            return _text_result(
+                {
+                    "error": (
+                        f"`{JMESPATH_ARGUMENT}` selects part of a read operation's answer; "
+                        f"{tool_name!r} changes state, so nothing was run. Read the result "
+                        f"with the area's read tool and select there."
+                    ),
+                },
+                is_error=True,
+            )
+        if unknown_keys:
+            takes = (
+                f"`operation`, `arguments` and `{JMESPATH_ARGUMENT}`"
+                if kind == "read"
+                else "`operation` and `arguments`"
+            )
+            return _text_result(
+                {
+                    "error": (
+                        f"{tool_name!r} takes only {takes}; "
+                        f"{', '.join(repr(each) for each in unknown_keys)} belong inside "
+                        "`arguments`."
+                    ),
+                    **_description_of(operation, hierarchical=True),
+                },
+                is_error=True,
+            )
+        return await self._run(
+            operation,
+            tool_arguments.get("arguments", {}),
+            credential_headers,
+            tool_arguments.get(JMESPATH_ARGUMENT),
+        )
+
+    async def _run(
+        self,
+        operation: McpOperation,
+        arguments: Any,
+        credential_headers: dict[str, str],
+        expression: Any = None,
+    ) -> types.CallToolResult:
+        """Run one operation; with ``expression`` (a read's ``jmespath``), answer only
+        the part of its answer the expression selects."""
+        problems = _argument_problems(operation, arguments)
+        if expression is not None:
+            # Checked before the route runs, so a wrong expression costs nothing.
+            problem = expression_problem(expression)
+            if problem is not None:
+                problems.append(problem)
+        if problems:
+            return _text_result(
+                {
+                    "error": "The arguments do not fit this operation; nothing was run.",
+                    "problems": problems,
+                    **_description_of(operation, hierarchical=self._hierarchical),
+                },
+                is_error=True,
+            )
+        request_headers = dict(credential_headers)
+        if operation.channel is not None:
+            # Through the live channel command, so the control plane API key is
+            # checked on the same path every other call takes.
+            response = await self._client.post(
+                "/api/v1/live-channels/get",
+                json={"channel": operation.channel, **arguments},
+                headers=request_headers,
+            )
+            return await self._selected_result_of(response, expression, operation)
+        if operation.method is None or operation.path is None:
+            raise RuntimeError(
+                f"The MCP operation {operation.flat_name!r} names neither a route nor a "
+                "channel; the catalog is broken"
+            )
+        if operation.has_body:
+            body = arguments["body"] if set(arguments) == {"body"} else arguments
+            response = await self._client.request(
+                operation.method, operation.path, json=body, headers=request_headers
+            )
+        else:
+            query = {
+                key: (json.dumps(value) if isinstance(value, (dict, list)) else value)
+                for key, value in arguments.items()
+                if value is not None
+            }
+            response = await self._client.request(
+                operation.method, operation.path, params=query, headers=request_headers
+            )
+        return await self._selected_result_of(response, expression, operation)
+
+    def _with_reading_hint(
+        self, result: types.CallToolResult, response: httpx.Response, operation: McpOperation
+    ) -> types.CallToolResult:
+        """A long read answer, with a second text block that says how to read less next
+        time: the area's overview, when it has one and this is not it, and a jmespath
+        expression over this answer's own fields. The answer's own block stays exactly
+        the route's JSON."""
+        text = "".join(
+            block.text for block in result.content if isinstance(block, types.TextContent)
+        )
+        if len(text) <= _LARGE_ANSWER_CHARACTERS:
+            return result
+        try:
+            payload: Any = response.json()
+        except ValueError:
+            payload = None
+        example = _example_from_answer(payload) or _example_from_schema(operation.output_schema)
+        ways: list[str] = []
+        if (
+            operation.operation != OVERVIEW_OPERATION
+            and OVERVIEW_OPERATION in self.catalog().by_area.get(operation.area, {})
+        ):
+            ways.append(
+                f"operation `{OVERVIEW_OPERATION}` of {_area_tool_name(operation.area, 'read')} "
+                "answers one short row per record"
+                if self._hierarchical
+                else f"`{operation.area}_{OVERVIEW_OPERATION}` answers one short row per record"
+            )
+        if example is not None:
+            ways.append(
+                f"`{JMESPATH_ARGUMENT}` keeps only the fields you need, for example "
+                f"{JMESPATH_ARGUMENT}: \"{example}\""
+            )
+        if not ways:
+            return result
+        hint = (
+            f"This answer is {len(text):,} characters. To read less next time: "
+            + "; ".join(ways)
+            + "."
+        )
+        return types.CallToolResult(
+            content=[*result.content, types.TextContent(type="text", text=hint)],
+            is_error=result.is_error,
+        )
+
+    async def _selected_result_of(
+        self, response: httpx.Response, expression: str | None, operation: McpOperation
+    ) -> types.CallToolResult:
+        """The route's answer as a tool result, reduced to what ``expression`` selects.
+
+        A refusal is never filtered: its reason is answered whole. An expression that
+        fails on the answer is a tool error naming why, with the answer's shape to write
+        the next expression from -- never the unfiltered answer, which is what the agent
+        asked not to receive. A selection that is empty says so, with the shape too,
+        so a wrong path is not mistaken for an empty result. A long read answered whole
+        says how to read less next time."""
+        if not response.is_success:
+            return self._result_of(response)
+        if expression is None:
+            result = self._result_of(response)
+            if operation.kind == "read":
+                return self._with_reading_hint(result, response, operation)
+            return result
+        try:
+            payload: Any = response.json()
+        except ValueError:
+            return _text_result(
+                {
+                    "error": (
+                        f"The operation ran, but its answer is not JSON, so `{JMESPATH_ARGUMENT}` "
+                        "cannot select from it. Call it again without the expression."
+                    ),
+                },
+                is_error=True,
+            )
+        try:
+            selected = await select(
+                payload, expression, maximum_characters=_MAXIMUM_RESULT_CHARACTERS
+            )
+        except JmespathSelectionError as error:
+            return _text_result(
+                {
+                    "error": (
+                        f"The operation ran (it only reads), but `{JMESPATH_ARGUMENT}` could not "
+                        f"be applied: {error}."
+                    ),
+                    "answer_shape": shape_of(payload),
+                },
+                is_error=True,
+            )
+        if selected is None or selected == [] or selected == {}:
+            nothing: dict[str, Any] = {
+                "selected": selected,
+                "note": (
+                    f"`{JMESPATH_ARGUMENT}` selected nothing: no item matched, or the "
+                    "expression names a field the answer does not have. The answer's "
+                    "shape is below."
+                ),
+            }
+            # The most common slip, named when the expression shows it.
+            hint = unquoted_value_hint(expression)
+            if hint is not None:
+                nothing["likely_cause"] = hint
+            nothing["answer_shape"] = shape_of(payload)
+            return _text_result(nothing)
+        return _text_result(selected)
+
+    @staticmethod
+    def _result_of(response: httpx.Response) -> types.CallToolResult:
+        """The route's answer as a tool result: the JSON body on success; on a
+        refusal, the status and the route's own complete reason, unchanged."""
+        try:
+            payload: Any = response.json()
+        except ValueError:
+            payload = response.text
+        if response.is_success:
+            return _text_result(payload)
+        detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
+        result: dict[str, Any] = {"status": response.status_code, "detail": detail}
+        # The refusal's stable code, which a route sends in the X-Refusal-Code
+        # header: an agent decides on it, not on the sentence.
+        refusal_code = response.headers.get(REFUSAL_CODE_HEADER)
+        if refusal_code:
+            result["refusal_code"] = refusal_code
+        error_report_id = payload.get("error_report_id") if isinstance(payload, dict) else None
+        if isinstance(error_report_id, str) and error_report_id:
+            # The report the route's failure wrote, so the agent can name it.
+            result["error_report_id"] = error_report_id
+        return _text_result(result, is_error=True)
+
+
+class _RequireBearerToken:
+    """Refuses a request without ``Authorization: Bearer`` before the MCP layer.
+
+    The route calls behind every tool check the control plane API key themselves;
+    this only turns a missing credential into the HTTP 401 an MCP client expects,
+    with the ``WWW-Authenticate`` challenge, instead of a protocol-level error. The
+    request is marked for the error trace policy: no Authorization header is
+    unauthenticated (a browser session is not a credential this endpoint takes), a
+    header with another scheme is a credential that does not verify.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            authorization = headers.get(b"authorization", b"").decode("latin-1")
+            if not authorization.lower().startswith("bearer "):
+                if authorization:
+                    mark_rejected(scope)
+                else:
+                    mark_unauthenticated(scope)
+                body = json.dumps(
+                    {
+                        "detail": (
+                            "The MCP endpoint requires 'Authorization: Bearer "
+                            "<control plane API key>'. Create a control plane "
+                            "API key under Settings → MCP access."
+                        )
+                    }
+                ).encode("utf-8")
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 401,
+                        "headers": [
+                            (b"content-type", b"application/json"),
+                            (b"www-authenticate", b"Bearer"),
+                            (b"content-length", str(len(body)).encode("ascii")),
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": body})
+                return
+        await self._app(scope, receive, send)
+
+
+class _NotServedWithTrailingSlash:
+    """Answers a view's path spelled with a trailing slash: 404, naming the path
+    that is served. Never a redirect -- a client that follows a redirect for a POST
+    may drop its body, and the client is told the one spelling to configure."""
+
+    def __init__(self, served_path: str, view_name: str) -> None:
+        self._body = json.dumps(
+            {"detail": f"The {view_name} is {served_path}, without a trailing slash."}
+        ).encode("utf-8")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 404,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(self._body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": self._body})
+
+
+#: The largest failure body read back to add an error report id to it; an MCP failure
+#: answer is one JSON object, far below this.
+_FAILURE_BODY_MAXIMUM_BYTES = 1 << 20
+
+
+class _TracedFailures:
+    """Sends every failed answer of an MCP path through the error trace policy.
+
+    A success streams through untouched. A failure (status 400 or above) is held until
+    it is complete, traced with its own sentence -- the 401 of a missing credential,
+    the 404 of a trailing slash, a request the protocol layer refused -- and sent with
+    ``error_report_id`` added to its JSON body when the policy wrote a report. Each
+    tool call's own route call is traced where it runs, as the ``mcp`` caller's.
+    """
+
+    def __init__(self, app: ASGIApp, route_label: str) -> None:
+        self._app = app
+        self._route_label = route_label
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        held_start: Message | None = None
+        held_body = bytearray()
+
+        async def holding_send(message: Message) -> None:
+            nonlocal held_start
+            if message["type"] == "http.response.start" and message["status"] >= 400:
+                held_start = message
+                return
+            if held_start is None:
+                await send(message)
+                return
+            if message["type"] == "http.response.body":
+                held_body.extend(message.get("body", b"")[: _FAILURE_BODY_MAXIMUM_BYTES])
+                if not message.get("more_body", False):
+                    await self._send_traced(scope, receive, send, held_start, bytes(held_body))
+
+        await self._app(scope, receive, holding_send)
+
+    async def _send_traced(
+        self, scope: Scope, receive: Receive, send: Send, start: Message, body: bytes
+    ) -> None:
+        # Imported here: the error report handlers import the authentication code,
+        # which this module's own imports reach first.
+        from control_plane.error_reports.http import trace_refusal
+
+        status_code = int(start["status"])
+        payload: Any = None
+        try:
+            payload = json.loads(body) if body else None
+        except ValueError:
+            payload = None
+        detail = payload.get("detail") if isinstance(payload, dict) else None
+        if detail is None and isinstance(payload, dict):
+            detail = payload.get("error")
+        reason = (
+            detail
+            if isinstance(detail, str)
+            else json.dumps(detail)
+            if detail is not None
+            else body.decode("utf-8", errors="replace")
+        ) or f"HTTP {status_code}"
+        error_report_id = await trace_refusal(
+            Request(scope, receive),
+            status_code=status_code,
+            message=reason,
+            route_label=self._route_label,
+        )
+        headers = list(start.get("headers") or [])
+        if error_report_id is not None and isinstance(payload, dict):
+            payload["error_report_id"] = error_report_id
+            body = json.dumps(payload).encode("utf-8")
+            headers = [
+                (name, value) for name, value in headers if name.lower() != b"content-length"
+            ] + [(b"content-length", str(len(body)).encode("ascii"))]
+        await send({**start, "headers": headers})
+        await send({"type": "http.response.body", "body": body})
+
+
+def build_mcp_application(
+    application: FastAPI,
+) -> tuple[
+    list[BaseRoute],
+    Callable[[], AbstractAsyncContextManager[None]],
+    Callable[[], Awaitable[None]],
+    ControlPlaneMcpServer,
+]:
+    """The MCP endpoint's routes, the context manager that runs its session managers,
+    the close for its in-process client, and the hierarchical view's server (the
+    DevOps agent calls its tools in process).
+
+    The routes serve exactly ``/mcp`` (the hierarchical view) and ``/mcp/flat`` (the
+    flat view), each a raw ASGI route at its exact path, and answer ``/mcp/`` and
+    ``/mcp/flat/`` with a 404 naming the right path. The SDK's streamable HTTP
+    transport reads only the request's method, headers and body, never its path, so
+    it serves the exact path as it is.
+
+    Stateless with JSON responses: every call carries its own control plane API key
+    and the control plane keeps no MCP session between requests, so any
+    control-plane backend instance answers any call -- the control plane stays
+    stateless. DNS-rebinding protection is left to the control plane's own host
+    handling: the endpoint answers only authenticated calls, and the in-process tool
+    calls never leave the process.
+    """
+    client = httpx.AsyncClient(  # noqa: TID251 -- in process over ASGI, never a network connection
+        # raise_app_exceptions=False: a route's unexpected failure is answered by the
+        # application's own handler with its 500 body (the reason and the error report
+        # id), which the tool result carries; re-raised, it reached the agent as a bare
+        # protocol-level "Internal server error".
+        transport=httpx.ASGITransport(app=application, raise_app_exceptions=False),
+        base_url="http://control-plane",
+    )
+    hierarchical_server = ControlPlaneMcpServer(application, hierarchical=True, client=client)
+    hierarchical = _SessionManagerEndpoint(hierarchical_server.server)
+    flat = _SessionManagerEndpoint(
+        ControlPlaneMcpServer(application, hierarchical=False, client=client).server
+    )
+
+    @asynccontextmanager
+    async def run() -> AsyncIterator[None]:
+        async with hierarchical.run(), flat.run():
+            yield
+
+    routes: list[BaseRoute] = [
+        Route(
+            MCP_PATH,
+            endpoint=_TracedFailures(_RequireBearerToken(hierarchical), MCP_PATH),
+            include_in_schema=False,
+        ),
+        Route(
+            MCP_FLAT_PATH,
+            endpoint=_TracedFailures(_RequireBearerToken(flat), MCP_FLAT_PATH),
+            include_in_schema=False,
+        ),
+        Route(
+            f"{MCP_PATH}/",
+            endpoint=_TracedFailures(
+                _NotServedWithTrailingSlash(MCP_PATH, "MCP endpoint"), f"{MCP_PATH}/"
+            ),
+            include_in_schema=False,
+        ),
+        Route(
+            f"{MCP_FLAT_PATH}/",
+            endpoint=_TracedFailures(
+                _NotServedWithTrailingSlash(MCP_FLAT_PATH, "flat view of the MCP endpoint"),
+                f"{MCP_FLAT_PATH}/",
+            ),
+            include_in_schema=False,
+        ),
+    ]
+    return routes, run, client.aclose, hierarchical_server
+
+
+class _SessionManagerEndpoint:
+    """The streamable HTTP endpoint, served by the session manager that is running.
+
+    The SDK's session manager runs exactly once per instance, and an application
+    lifespan may run more than once in one process (tests do; so would a restart
+    in place). Each run therefore builds a fresh manager over the same MCP server,
+    and requests go to whichever one is running -- a request outside a run is a
+    wiring mistake and is answered 503 with the reason, never left to hang.
+    """
+
+    def __init__(self, server: Server[Any]) -> None:
+        self._server = server
+        self._running: StreamableHTTPSessionManager | None = None
+
+    @asynccontextmanager
+    async def run(self) -> AsyncIterator[None]:
+        session_manager = StreamableHTTPSessionManager(
+            app=self._server,
+            json_response=True,
+            stateless=True,
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+        )
+        async with session_manager.run():
+            self._running = session_manager
+            try:
+                yield
+            finally:
+                self._running = None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self._running is None:
+            body = json.dumps(
+                {"detail": "The MCP endpoint is not running in this control-plane process."}
+            ).encode("utf-8")
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 503,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode("ascii")),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self._running.handle_request(scope, receive, send)

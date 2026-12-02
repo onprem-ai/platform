@@ -1,0 +1,11 @@
+# Messages renamed in a minor or patch release, one per line: "<old name> <new name>",
+# both unqualified, in package onprem_ai.platform.v1.
+#
+# A message's name is in neither its bytes nor its protobuf JSON: a field of a renamed
+# message type reads the same on both planes of every release. buf breaking compares
+# field types by their full name, so check.sh renames each listed message in the copy
+# of the last stable release before it compares; every other change is judged as
+# before. A line here needs a human's approval in the conversation, like a global
+# suppression (CLAUDE.md), and its reason below the line it adds. A line is removed
+# once a stable release carries the new name: that release is then the copy compared
+# with, and it no longer declares the old name.

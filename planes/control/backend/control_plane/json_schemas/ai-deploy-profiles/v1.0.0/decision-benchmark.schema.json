@@ -1,0 +1,401 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/decision-benchmark.schema.json",
+  "title": "Deploy profile decision benchmark",
+  "description": "One decision benchmark of a deploy profile: how fast and how correctly its model answered typed decisions (one input and one yes/no or choice question per POST /v1/decisions, answered with a probability for every allowed answer) on one set of GPUs. A profile keeps every benchmark as a file of its own in its benchmarks/ directory; a decision benchmark is named <YYYY-MM-DD>-<HHMM>Z-decisionperfbench.yaml after the UTC date, hour and minute its run started (such as 2026-12-02-0912Z-decisionperfbench.yaml); a second file of the same minute adds a short id of its own before .yaml. Each workload id fixes the cases, their gold answers, the request and the order the cases are sent in, so results compare when their workload ids share a name and a major version; the load generator defines every workload and every figure (onprem-ai-load-generator, its WORKLOADS.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "measured_on",
+    "subject",
+    "run",
+    "results"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/decision-benchmark.schema.json",
+      "description": "The schema this file is written against, by its ID.",
+      "errorMessage": "must be https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/decision-benchmark.schema.json, the ID of the decision benchmark file schema this control plane validates"
+    },
+    "measured_on": {
+      "type": "string",
+      "anyOf": [
+        {
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        {
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        }
+      ],
+      "description": "When the benchmark ran: the UTC time its run started, written YYYY-MM-DDTHH:MM:SSZ in quotes (such as '2026-11-08T10:00:00Z'), the moment the file name carries to the minute; where the two differ, this field is the record. A file written before the time was recorded holds only the day the run finished, YYYY-MM-DD in UTC.",
+      "errorMessage": "must be a UTC time written as a quoted string YYYY-MM-DDTHH:MM:SSZ, such as '2026-11-08T10:00:00Z', or a calendar date YYYY-MM-DD, such as '2026-11-08'"
+    },
+    "measured_by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Who ran it: a person or an organisation, as they want to be credited."
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hardware",
+        "engine",
+        "compose_sha256"
+      ],
+      "description": "What was measured.",
+      "properties": {
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gpu"
+          ],
+          "description": "The GPUs the replica ran on. They may differ from the GPUs the profile is qualified on: a benchmark on other hardware is how a profile learns how it runs there.",
+          "properties": {
+            "gpu": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "product",
+                "count"
+              ],
+              "properties": {
+                "product": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The hardware catalog's product id of the GPUs, such as nvidia-rtx-pro-6000-blackwell."
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many GPUs the replica ran on."
+                }
+              }
+            }
+          }
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The engine image the replica ran, as the profile names it."
+            }
+          }
+        },
+        "compose_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 of the profile's compose file as it was deployed: the engine's settings these figures belong to."
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "load_generator"
+      ],
+      "properties": {
+        "load_generator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The load generator image, by digest."
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "The load generator's own version."
+            }
+          }
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/result"
+      },
+      "description": "One result per workload that was measured, in the order they ran."
+    },
+    "not_run": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/notRun"
+      },
+      "description": "Every workload of the run that was not measured, and why, so a workload missing from results is a stated fact. Left out or null: every workload asked for was measured."
+    },
+    "journal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$",
+      "description": "The journal entry that records the run, a file of the profile such as journal/2026-11-08-benchmark.md."
+    }
+  },
+  "$defs": {
+    "series": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "description": "One value per level, in the order of concurrency; null where the level could not measure it."
+    },
+    "workload": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*/[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "The versioned workload id, name/major.minor.patch, such as decide-text/1.0.0. Results compare only when name and major version match."
+    },
+    "notRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "reason"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the workload was not measured, such as: the deploy profile's model takes no image input."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "stop_reason",
+        "levels"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "stop_reason": {
+          "enum": [
+            "plateau",
+            "request-failed",
+            "max-concurrency",
+            "cancelled"
+          ],
+          "description": "Why the workload stopped raising the concurrency."
+        },
+        "plateau_concurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The lowest level whose decisions_per_second reached 95 percent of the workload's best. Null unless stop_reason is plateau."
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "concurrency"
+          ],
+          "description": "One array per series, each with one value per level in the order of concurrency.",
+          "properties": {
+            "concurrency": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "window_seconds": {
+              "$ref": "#/$defs/series"
+            },
+            "requests": {
+              "$ref": "#/$defs/series",
+              "description": "The level's sample, in decisions: one request is one decision."
+            },
+            "requests_failed": {
+              "$ref": "#/$defs/series"
+            },
+            "decisions_correct": {
+              "$ref": "#/$defs/series",
+              "description": "The sample's answers that equal their case's gold answer. A refusal is an answer that is not correct. A level whose share falls below the other levels' answered fast and wrong."
+            },
+            "decisions_per_second": {
+              "$ref": "#/$defs/series",
+              "description": "Decisions answered inside the window, per second."
+            },
+            "seconds_per_decision_p50": {
+              "$ref": "#/$defs/series",
+              "description": "From sending a decision to its answer: what one decision costs a caller."
+            },
+            "seconds_per_decision_p90": {
+              "$ref": "#/$defs/series"
+            },
+            "seconds_per_decision_p95": {
+              "$ref": "#/$defs/series"
+            },
+            "prompt_tokens_mean": {
+              "$ref": "#/$defs/series",
+              "description": "The mean length of a request in the engine's tokens; null where the engine reported none."
+            }
+          }
+        },
+        "full_pass": {
+          "$ref": "#/$defs/fullPass"
+        }
+      }
+    },
+    "accuracyGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "cases",
+        "score"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The group's name: the source its cases come from, such as aegis2."
+        },
+        "cases": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many cases the group holds, answered or not."
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The share of the group's cases answered with their gold answer, from 0 to 1."
+        }
+      }
+    },
+    "accuracy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "groups"
+      ],
+      "description": "How right the full pass's answers are.",
+      "properties": {
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The share of the set's cases answered with their gold answer, from 0 to 1: the same kind of figure as a level's decisions_correct over its requests."
+        },
+        "expected_calibration_error": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "How far the answers' stated probability for their own selection is from their share of correct answers, over all cases together in 10 equal-width bins of that probability: 0 when a stated 80 percent is right 80 percent of the time. Left out or null: no answer stated one."
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/accuracyGroup"
+          },
+          "description": "The set's groups, sorted by name."
+        }
+      }
+    },
+    "fullPass": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "concurrency",
+        "requests"
+      ],
+      "description": "The workload's full pass: every case of its set sent once, at one concurrency, after the levels. Left out or null: the run made none.",
+      "properties": {
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The requests in flight during the pass: the workload's plateau concurrency."
+        },
+        "window_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "From the first case sent to the last answered."
+        },
+        "requests": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Every case of the set: one request is one decision."
+        },
+        "requests_failed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "description": "The cases whose request failed. A failed request does not end the pass: its case counts as not correct in accuracy."
+        },
+        "decisions_per_second": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "The pass's answered decisions per second of it, its start and its end included: below the best level's figure."
+        },
+        "accuracy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/accuracy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The pass's accuracy. Left out or null: no case was answered."
+        }
+      }
+    }
+  }
+}

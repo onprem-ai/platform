@@ -1,0 +1,335 @@
+# The known errors: every failure code an inference service replica, a model weight
+# download or a model image pull on an inference node can report, and the lost connection
+# of an inference node the control plane reports, with what both planes need to say it to
+# a person and to answer support from one error report
+# (docs/architecture/error-reports.md).
+#
+# This file is the one source. contracts/gen/generate.sh known-errors copies it byte for
+# byte into the inference node and the control plane, and each plane has a test that its
+# copy equals this file. Never edit a copy.
+#
+# Fields of an entry:
+#   code              The stable code, contract vocabulary. A minor release only adds codes;
+#                     a code is never renamed or removed (CLAUDE.md, version compatibility).
+#   headline          Two to four words the UI and the support text show.
+#   class             expected (an operator action or a wait resolves it) or unexpected (a
+#                     defect: nothing the operator does fixes it). It changes the wording
+#                     only: every failure writes its error report, whatever its class.
+#   evidence          The context keys the inference node collects at the failure and sends
+#                     with the report, so the report holds the cause (see "Evidence keys").
+#   engine_log_lines  Optional. RE2 patterns (Go regexp), grouped by the engine that prints
+#                     them. When a replica fails while it starts and its engine's log matches
+#                     one of them, whatever the engine, the failure reports this code.
+#                     Entries are tried in file order and patterns in list order; the first
+#                     match wins. Every pattern has a test with a real engine line.
+#
+# Evidence keys (values are redacted and cropped on the inference node; ids are never
+# shortened):
+#   engine_error_line                  the engine's own error line: the last line before the
+#                                      failure that names an exception or an error
+#   log_output                         the failing container's last log lines, at most 10,000
+#                                      characters; the crop keeps the newest lines, and
+#                                      identical lines in a row are folded with a count
+#   gpu_memory_at_failure              each GPU of the replica, by full id: memory used and
+#                                      total, read at the failure
+#   other_replicas_on_gpus_at_failure  the other replicas on those GPUs at the failure, by
+#                                      full id, with their phase
+#   engine_command                     the command the engine's container runs, redacted
+#   image_reference                    the engine's image as the deployment plan names it
+#   waiting_replicas                   the replicas that wait for this download or image, by
+#                                      full id, each with its inference service id
+#   download_source                    where the failing request went: scheme, host and path;
+#                                      a signed URL's query is removed
+#   download_http_response             the HTTP status and the response body (cropped) of
+#                                      the request that failed
+#   download_progress                  bytes and files done of the total at the failure
+#   proxy_in_use                       the proxy the request went through, credentials
+#                                      removed, or that no proxy is configured
+#   disk_space                         free and needed bytes on the directory that was
+#                                      written, named by path
+#   latest_cause                       the newest failure of a download's or a pull's retry
+#                                      streak, when it differs from the first one (a replica's
+#                                      restart streak writes one report per cause instead, and
+#                                      links the earlier one as previous_error_report_id)
+#   image_pull_progress                layers and bytes done of the total at the failure
+#   docker_disk_space                  free bytes on Docker's data root, named by path
+#   registry_sign_in                   how the pull signed in to the registry: anonymously or
+#                                      with the stored credentials for that registry
+#   gpu_memory_holders                 each process that held GPU memory: GPU id, PID,
+#                                      process name, its container or replica, and GiB
+#   container_state                    Docker's own state of the failed container: exit code,
+#                                      OOMKilled, its error text and when it finished
+#   last_status                        the replica's last status line before the failure:
+#                                      what it was waiting for
+#   host_memory_at_failure             the machine's RAM and swap at the failure (available and
+#                                      total, free and total), and the host RAM each replica of
+#                                      this inference node held, by full id
+#   previous_boot_kernel_lines         the kernel's out-of-memory and panic lines of the boot
+#                                      that ended, from the journal of the previous boot
+#   machine_restart_streak             the restarts of one streak, newest last (JSON): for each,
+#                                      when the next start found it, the boot and process that
+#                                      ended and the one that found it, whether the machine
+#                                      restarted, the cause, the replicas that were starting with
+#                                      their phase, and the replicas the inference node stopped
+#   out_of_memory_kill_lines           the kernel's and the out-of-memory daemons' log lines of
+#                                      the window that name the replica's processes or
+#                                      containers, newest kept, or why there are none
+#   vm_panic_on_oom                    the machine's vm.panic_on_oom when the restart was
+#                                      reported and every sysctl line that sets it, or why it
+#                                      could not be read
+#   previous_process_log_read_error    why the dead inference node process's own log lines could
+#                                      not be read at the next start, when they could not (the
+#                                      package then has no log_tail.txt)
+#
+# Every report the inference node writes also carries inference_node_release.
+
+errors:
+  - code: inference-service-replica-gpu-out-of-memory
+    headline: Not enough VRAM
+    class: expected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, host_memory_at_failure]
+    engine_log_lines:
+      vllm:
+        - 'Free memory on device \(.*\) on startup is less than desired GPU memory utilization'
+        - 'No available memory for the cache blocks'
+        - 'available KV cache memory'
+        - 'torch\.OutOfMemoryError'
+        - 'CUDA out of memory'
+        - 'CUDA error: out of memory'
+        - 'cudaErrorMemoryAllocation'
+      sglang:
+        - 'Not enough memory\. Please try to increase --mem-fraction-static'
+        - 'no GPU memory left for the KV cache'
+        - 'torch\.OutOfMemoryError'
+        - 'CUDA out of memory'
+        - 'CUDA error: out of memory'
+        - 'cudaErrorMemoryAllocation'
+
+  # An engine killed for lack of host memory: the machine's RAM or the container's memory
+  # limit ran out. Recognized from Docker's OOMKilled flag, from the out-of-memory kills
+  # the container's cgroup counted (a kernel kill of one process inside a container that
+  # keeps running), and from an engine process that ended without an error of its own
+  # while the machine's memory was exhausted (a kill by a userspace out-of-memory daemon
+  # such as earlyoom, which neither Docker nor the cgroup sees). Not a defect: fewer
+  # replicas loading at once, more RAM or a higher limit resolve it.
+  - code: inference-service-replica-host-out-of-memory
+    headline: Not enough RAM
+    class: expected
+    evidence: [host_memory_at_failure, out_of_memory_kill_lines, container_state, engine_error_line, log_output, other_replicas_on_gpus_at_failure, engine_command, image_reference]
+
+  - code: gpu-vram-drain-timeout
+    headline: VRAM not freed
+    class: expected
+    evidence: [gpu_memory_at_failure, other_replicas_on_gpus_at_failure, gpu_memory_holders]
+
+  - code: inference-service-replica-gpu-memory-sample-failed
+    headline: VRAM unreadable
+    class: unexpected
+    evidence: [gpu_memory_at_failure]
+
+  - code: inference-service-replica-gpu-unavailable
+    headline: GPU unavailable
+    class: expected
+    evidence: [gpu_memory_at_failure, other_replicas_on_gpus_at_failure]
+
+  - code: inference-service-replica-gpu-in-use
+    headline: GPU in use
+    class: expected
+    evidence: [gpu_memory_at_failure, other_replicas_on_gpus_at_failure]
+
+  - code: inference-service-replica-gpu-mode-not-supported
+    headline: GPU mode unsupported
+    class: expected
+    evidence: [gpu_memory_at_failure]
+
+  - code: inference-service-replica-gpu-drain-policy-missing
+    headline: GPU drain policy missing
+    class: unexpected
+    evidence: []
+
+  - code: inference-service-replica-container-exited
+    headline: Engine crashed
+    class: unexpected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, container_state, host_memory_at_failure]
+
+  - code: inference-service-replica-container-start-failed
+    headline: Container did not start
+    class: expected
+    evidence: [engine_command, image_reference, gpu_memory_at_failure, engine_error_line, log_output, container_state, host_memory_at_failure]
+
+  - code: inference-service-replica-docker-call-failed
+    headline: Docker error
+    class: expected
+    evidence: [image_reference]
+
+  - code: inference-service-replica-image-pull-failed
+    headline: Image download failed
+    class: expected
+    evidence: [image_reference, image_pull_progress, proxy_in_use, docker_disk_space, registry_sign_in, latest_cause]
+
+  - code: inference-service-replica-model-image-not-desired
+    headline: Image not available
+    class: unexpected
+    evidence: [image_reference]
+
+  - code: inference-service-replica-model-weight-not-desired
+    headline: Model weights not available
+    class: unexpected
+    evidence: []
+
+  - code: inference-service-replica-engine-log-declared-failure
+    headline: Engine reported failure
+    class: unexpected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, host_memory_at_failure, container_state]
+
+  - code: inference-service-replica-engine-launch-failed
+    headline: Engine did not start
+    class: expected
+    evidence: [engine_error_line, log_output, engine_command]
+
+  - code: inference-service-replica-engine-exited
+    headline: Engine crashed
+    class: unexpected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, engine_command, host_memory_at_failure]
+
+  - code: inference-service-replica-engine-stop-failed
+    headline: Engine did not stop
+    class: unexpected
+    evidence: [log_output]
+
+  - code: inference-service-replica-engine-not-supported
+    headline: Engine unsupported
+    class: expected
+    evidence: []
+
+  - code: inference-service-replica-stop-timeout
+    headline: Stop timed out
+    class: unexpected
+    evidence: [log_output]
+
+  - code: inference-service-replica-health-check-timeout
+    headline: Health check failed
+    class: expected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, other_replicas_on_gpus_at_failure, engine_command, image_reference, last_status, host_memory_at_failure, container_state]
+
+  - code: inference-service-replica-port-not-published
+    headline: Port not reachable
+    class: unexpected
+    evidence: [log_output]
+
+  - code: inference-service-replica-liveness-coupling-failed
+    headline: Liveness check failed
+    class: unexpected
+    evidence: [log_output]
+
+  - code: inference-service-replica-phase-time-limit-exceeded
+    headline: Start took too long
+    class: expected
+    evidence: [engine_error_line, log_output, gpu_memory_at_failure, engine_command, image_reference, last_status]
+
+  - code: inference-service-replica-spec-invalid
+    headline: Invalid deployment
+    class: unexpected
+    evidence: []
+
+  - code: inference-service-replica-secret-source-not-supported
+    headline: Secret source unsupported
+    class: expected
+    evidence: []
+
+  - code: inference-service-replica-direct-process-execution-not-supported
+    headline: Host processes unsupported
+    class: expected
+    evidence: []
+
+  - code: inference-service-replica-deployment-plan-unreadable
+    headline: Deployment plan unreadable
+    class: unexpected
+    evidence: []
+
+  - code: inference-service-replica-env-file-version-deleted
+    headline: Env file deleted
+    class: expected
+    evidence: []
+
+  - code: inference-service-replica-env-files-unwritable
+    headline: Env files not writable
+    class: expected
+    evidence: []
+
+  - code: inference-service-replica-not-routable
+    headline: Not routable
+    class: unexpected
+    evidence: []
+
+  - code: inference-service-replica-reconciler-error
+    headline: Internal error
+    class: unexpected
+    evidence: []
+
+  # Model weight downloads. The software updater reports download-failed too; its evidence
+  # is the download's own (source, response, proxy, disk).
+  - code: download-failed
+    headline: Download failed
+    class: expected
+    evidence: [waiting_replicas, download_source, download_http_response, download_progress, proxy_in_use, disk_space, latest_cause]
+
+  - code: model-weight-download-no-progress
+    headline: Download stalled
+    class: expected
+    evidence: [waiting_replicas, download_source, download_http_response, download_progress, proxy_in_use, disk_space, latest_cause]
+
+  - code: model-weights-storage-unavailable
+    headline: Model storage unavailable
+    class: expected
+    evidence: [waiting_replicas, disk_space]
+
+  - code: model-weights-download-queue-unavailable
+    headline: Downloader not started
+    class: unexpected
+    evidence: [waiting_replicas, disk_space]
+
+  # Model image pulls.
+  - code: model-image-pull-failed
+    headline: Image pull failed
+    class: expected
+    evidence: [waiting_replicas, image_reference, image_pull_progress, proxy_in_use, docker_disk_space, registry_sign_in, latest_cause]
+
+  - code: model-image-digest-mismatch
+    headline: Image digest mismatch
+    class: expected
+    evidence: [waiting_replicas, image_reference, registry_sign_in, proxy_in_use]
+
+  - code: model-image-removal-failed
+    headline: Image removal failed
+    class: unexpected
+    evidence: [image_reference]
+
+  - code: model-image-docker-call-failed
+    headline: Docker call failed
+    class: unexpected
+    evidence: [waiting_replicas, image_reference]
+
+  # The control plane reports it when an inference node that served replicas loses its
+  # connection; its context comes from the control plane's own records, not from the node.
+  - code: inference-node-connection-lost
+    headline: Connection lost
+    class: expected
+    evidence: []
+
+  # The inference node reports it at its next start when the machine's previous boot ended
+  # in a kernel panic because the machine ran out of memory (vm.panic_on_oom).
+  - code: inference-node-restarted-out-of-memory
+    headline: "Restarted: out of memory"
+    class: expected
+    evidence: [previous_boot_kernel_lines, host_memory_at_failure, vm_panic_on_oom, machine_restart_streak, previous_process_log_read_error]
+
+  # The inference node no longer starts a replica after the machine restarted three times in
+  # a row while that replica was in the same phase of its start (a model whose load takes the
+  # whole machine down). Expected: the operator checks the machine, then restarts the replica
+  # or deploys it again, and the inference node starts it again. The error report is the
+  # streak's own report of the restarts.
+  - code: inference-service-replica-stopped-after-machine-restarts
+    headline: "Stopped: machine restarts"
+    class: expected
+    evidence: [machine_restart_streak, previous_boot_kernel_lines, host_memory_at_failure]

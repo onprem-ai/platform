@@ -1,0 +1,7 @@
+services:
+  llm-bench:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    # Example: override command/args as needed
+    # command: ["--url", "http://inference:8080/v1", "--concurrency", "4"]

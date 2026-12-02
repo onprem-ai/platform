@@ -1,0 +1,7 @@
+# The image builds from the repository root; only these two directories are
+# its context (BuildKit reads this file next to the Dockerfile).
+*
+!contracts/transport/go/
+!planes/control/inference-node-transport-endpoint/
+planes/control/inference-node-transport-endpoint/inference-node-transport-endpoint
+**/*_test.go

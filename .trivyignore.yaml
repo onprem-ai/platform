@@ -1,0 +1,10 @@
+# Known vulnerabilities the release's image scan accepts (publish.yml, "Scan the
+# images"), each for one binary, with its reason and an expiry date. Past the date the
+# finding fails the release again, so an accepted finding comes back to a person on its
+# own; an entry is renewed only with a new reason, never by moving the date alone.
+#
+# Every entry is approved by a human in the conversation that adds it, like any
+# suppression (CLAUDE.md, static-analysis suppressions; SECURITY.md, supply-chain
+# policy). An entry is removed in the change that takes the fixed version.
+
+vulnerabilities: []

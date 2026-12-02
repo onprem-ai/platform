@@ -1,0 +1,349 @@
+plans:
+  engine-on-gpu-abc:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+          deploy:
+            resources:
+              reservations:
+                devices:
+                  - driver: nvidia
+                    capabilities: [gpu]
+                    device_ids: ["GPU-abc"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  other-engine-on-gpu-abc:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+          deploy:
+            resources:
+              reservations:
+                devices:
+                  - driver: nvidia
+                    capabilities: [gpu]
+                    device_ids: ["GPU-abc"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+  engine-asking-by-count:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+          deploy:
+            resources:
+              reservations:
+                devices:
+                  - driver: nvidia
+                    capabilities: [gpu]
+                    count: 1
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: a-gpu-replica-with-no-predecessor-starts-without-waiting-for-memory
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 40000000000}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->DRAINING_VRAM
+              - DRAINING_VRAM->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-gpu-replica-without-a-drain-policy-is-refused
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: engine-on-gpu-abc, gpus: [GPU-abc]}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-gpu-drain-policy-missing}
+
+  - name: a-gpu-the-node-does-not-have-fails-the-replica
+    node:
+      gpus:
+        - {uuid: GPU-other, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-gpu-unavailable
+                message_contains: ["GPU-abc"]
+      - expect:
+          container_runtime_calls:
+            r1: []
+
+  - name: a-node-without-its-gpu-inventory-fails-a-gpu-replica-as-a-defect
+    node:
+      hardware_sample: false
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-reconciler-error
+                message_contains: ["This is a defect in the node's software", "error report"]
+                report: true
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-reconciler-error]
+
+  - name: a-plan-that-names-other-gpus-than-the-placement-is-refused
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+        - {uuid: GPU-def, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              plan: engine-on-gpu-abc
+              gpus: [GPU-def]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-spec-invalid}
+
+  - name: a-plan-that-asks-for-gpus-by-count-is-refused
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc
+              plan: engine-asking-by-count
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas: []
+          resource_results:
+            - {id: r1, phase: FAILED, error_code: inference-service-replica-spec-invalid}
+
+  - name: a-successor-on-the-same-gpu-stops-its-predecessor-and-waits-for-the-memory
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc-a
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - set_gpus:
+          - {uuid: GPU-abc, used_bytes: 30000000000}
+      - apply:
+          revision: 2
+          replicas:
+            - id: r2
+              service: svc-b
+              plan: other-engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - id: r2
+              phase: DRAINING_VRAM
+              progress: 40
+              message_contains: ["GPU-abc"]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: []
+      - set_gpus:
+          - {uuid: GPU-abc, used_bytes: 0}
+      - advance: 4
+      - observe:
+          replicas:
+            - {id: r2, phase: DRAINING_VRAM}
+      - advance: 2
+      - observe:
+          replicas:
+            - {id: r2, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->DRAINING_VRAM
+              - DRAINING_VRAM->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->STOPPING
+              - STOPPING->STOPPED
+            r2:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->DRAINING_VRAM
+              - DRAINING_VRAM->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: [start]
+          store:
+            r1: null
+            r2: {phase: READY}
+
+  - name: a-predecessor-keeps-serving-until-the-successors-dependencies-are-ready
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc-a
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 1, timeout: 60, poll_interval: 1}
+      - set_artifacts:
+          images: {registry.example/vllm-openai:v2: IN_PROGRESS}
+      - apply:
+          revision: 2
+          replicas:
+            - id: r2
+              service: svc-b
+              plan: other-engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 1, timeout: 60, poll_interval: 1}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+            - {id: r2, phase: DEPENDENCIES_LOADING}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+      - set_artifacts:
+          images: {registry.example/vllm-openai:v2: READY}
+      - advance: 1
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r2, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: [start]
+
+  - name: a-drain-that-never-frees-the-gpu-fails-after-its-timeout-with-the-predecessor-stopped
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc-a
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 30, poll_interval: 1}
+      - set_gpus:
+          - {uuid: GPU-abc, used_bytes: 30000000000}
+      - apply:
+          revision: 2
+          replicas:
+            - id: r2
+              service: svc-b
+              plan: other-engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 30, poll_interval: 1}
+      - advance: 31
+      - observe:
+          replicas:
+            - id: r2
+              phase: FAILED
+              error:
+                code: gpu-vram-drain-timeout
+                message_contains: ["GPU-abc"]
+                report: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: []
+          store:
+            r1: null

@@ -1,0 +1,49 @@
+openapi: 3.1.0
+info:
+  title: Anthropic-compatible inference API
+  version: 1.0.0
+  description: Initial public compatibility surface. Request and response objects pass through to the selected inference engine.
+paths:
+  /v1/models:
+    get:
+      operationId: listModels
+      responses:
+        '200':
+          description: Available models
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JsonObject' }
+  /v1/messages:
+    post:
+      operationId: createMessage
+      requestBody: { $ref: '#/components/requestBodies/JsonBody' }
+      responses: { '200': { $ref: '#/components/responses/JsonOrEventStream' } }
+  /v1/messages/count_tokens:
+    post:
+      operationId: countMessageTokens
+      requestBody: { $ref: '#/components/requestBodies/JsonBody' }
+      responses:
+        '200':
+          description: Token count
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JsonObject' }
+components:
+  schemas:
+    JsonObject:
+      type: object
+      additionalProperties: true
+  requestBodies:
+    JsonBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JsonObject' }
+  responses:
+    JsonOrEventStream:
+      description: A JSON response or an SSE stream when streaming is requested
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/JsonObject' }
+        text/event-stream:
+          schema: { type: string }

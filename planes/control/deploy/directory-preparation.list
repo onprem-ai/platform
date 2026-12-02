@@ -1,0 +1,30 @@
+# The directories the control plane's services running without root need,
+# prepared by directory-preparation at every start, before those services
+# start (planes/inference/directory-preparation, its control-plane policy; -h
+# for the format). The directory-preparation image carries this file.
+# Every path is under /prepared, the only area the compose file hands it.
+#
+#   <path> <owner>:<group> <mode> [<selinux-type>] [contents]
+#
+# contents gives what is inside the directory the owner too: for a data volume an
+# earlier release, or a restore, wrote as another user. A volume that is already
+# right is only read.
+
+# The machine's own certificate authorities
+# (/etc/onprem-ai/trusted-certificate-authorities, shared with an inference
+# node on the machine), read by trusted-certificate-authorities-bundle-writer,
+# which merges them into the shared bundle, and by the backend for the
+# Configuration page. The operator copies PEM files into it as root; it stays
+# root's and 0755, because every reader refuses a folder others may write, and
+# the containers read it through the SELinux type containers may read.
+/prepared/trusted-certificate-authorities 0:0 0755 container_file_t
+
+# The data of the services the release runs as uid 1000.
+/prepared/volumes/object-storage-data 1000:1000 0700 contents
+/prepared/volumes/garage-data 1000:1000 0700 contents
+/prepared/volumes/victoria-metrics-data 1000:1000 0700 contents
+/prepared/volumes/vmalertmanager-data 1000:1000 0700 contents
+/prepared/volumes/alertmanager-config 1000:1000 0700 contents
+# The shared trust bundle the writer (uid 1000) writes and every other service,
+# whatever its user, reads.
+/prepared/volumes/trusted-certificate-authorities-bundle 1000:1000 0755 contents

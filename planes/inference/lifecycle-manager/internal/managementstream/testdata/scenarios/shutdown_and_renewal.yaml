@@ -1,0 +1,181 @@
+scenarios:
+  # -------------------------------------------------------------------------
+  # The ordered shutdown: what is in flight finishes while the stream is
+  # still up, and the stream ends after its last message.
+
+  # The stop's half-close is queued and then the stream is cancelled, so
+  # whether the control plane reads a clean end or a reset is a race the
+  # scenarios do not pin (see README, What is not pinned); the messages
+  # themselves arrive.
+  - name: a-stop-delivers-every-message-sent-before-it
+    steps:
+      - send: {kind: desired_state, revision: 1}
+      - advance: 2
+      - stop: {}
+      - expect:
+          sent: [hello, desired_state_result ACCEPTED 1, desired_state_result RECONCILING 1, desired_state_result APPLIED 1]
+      - observe:
+          stopped: true
+          stop_reason: none
+          connected: false
+
+  - name: a-transfer-that-finishes-during-the-drain-reaches-the-control-plane
+    node:
+      transfers_take_seconds: 3
+    steps:
+      - send: {kind: file_transfer_request, id: t1}
+      - stop: {}
+      - expect:
+          sent_kinds: [file_transfer_completed]
+          sent: [file_transfer_completed t1]
+
+  - name: a-transfer-still-running-when-the-drain-gives-up-does-not-hold-the-stop-open
+    steps:
+      - send: {kind: file_transfer_request, id: t1}
+      # Nothing finishes t1: the drain waits its bound, then the stop goes on
+      # without it, and the control plane's deadline fails the transfer.
+      - stop: {}
+      - expect:
+          sent_kinds: [file_transfer_completed]
+          sent: []
+      - observe:
+          stopped: true
+
+  - name: a-new-transfer-is-not-taken-on-once-the-stop-began
+    node:
+      transfers_take_seconds: 1
+    steps:
+      - send: {kind: file_transfer_request, id: t1}
+      - advance: 1
+      - expect:
+          sent_kinds: [file_transfer_completed]
+          sent: [file_transfer_completed t1]
+      - stop: {}
+      - observe:
+          stopped: true
+
+  - name: a-stop-while-disconnected-ends-the-retries
+    control_plane:
+      addresses: {}
+    steps:
+      - advance: 5
+      - stop: {}
+      - observe:
+          stopped: true
+          stop_reason: none
+      - advance: 60
+      - expect:
+          registrations: 0
+
+  # -------------------------------------------------------------------------
+  # The certificate renews itself on the live connection.
+
+  - name: the-certificate-renews-at-two-thirds-of-its-lifetime
+    node:
+      certificate_lifetime_days: 3
+    steps:
+      # Issued an hour before the start, three days long: due at 48 hours
+      # after issue, 47 hours from now.
+      - advance: 169000
+      - expect:
+          renewals: 0
+      - advance: 300
+      - expect:
+          renewals: 1
+      - observe:
+          certificate_renewals: 1
+          connected: true
+
+  # The control plane sends the new root and signs renewals with it from
+  # then on: one renewal, and the renewed certificate is current.
+  - name: a-new-root-in-the-trust-bundle-renews-the-certificate-at-once
+    steps:
+      - send: {kind: desired_state, revision: 1, trust_bundle: new_root}
+      - expect:
+          renewals: 1
+      - advance: 3600
+      - expect:
+          renewals: 1
+      - observe:
+          certificate_renewals: 1
+
+  - name: a-certificate-naming-another-node-is-renewed-for-this-one-at-once
+    node:
+      certificate_names_other_node: true
+    steps:
+      - expect:
+          renewals: 1
+      - observe:
+          certificate_renewals: 1
+
+  - name: a-renewal-not-answered-before-the-connection-breaks-is-asked-again-on-the-next
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+    steps:
+      - expect:
+          renewals: 1
+      - break_stream: {}
+      - advance: 1.2
+      - observe:
+          connected: true
+
+  # A renewal the control plane never answers is asked for again on the
+  # same connection after the retry delay (five minutes), and only then.
+  - name: an-unanswered-renewal-is-asked-for-again-after-the-retry-delay
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+      holds: [renewal_answer]
+    steps:
+      - expect:
+          renewals: 1
+      - advance: 299
+      - expect:
+          renewals: 1
+      - advance: 2
+      - expect:
+          renewals: 2
+
+  # A refused renewal keeps the current certificate and is asked for again
+  # after the retry delay (five minutes), not at once: the certificate is
+  # still due, and asking in a loop would only repeat the refusal.
+  - name: a-refused-renewal-is-asked-for-again-only-after-the-retry-delay
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+      refuse_renewals: true
+    steps:
+      - expect:
+          renewals: 1
+      - advance: 299
+      - expect:
+          renewals: 1
+      - observe:
+          certificate_renewals: 0
+          connected: true
+      - advance: 2
+      - expect:
+          renewals: 2
+
+  # A node that does not report its workloads still takes desired states
+  # (ACCEPTED, RECONCILING with no resources; never APPLIED, as nothing
+  # observes them), stays connected, and stops cleanly.
+  - name: a-node-that-reports-no-workloads-stays-connected-and-stops-cleanly
+    node:
+      workloads: false
+    steps:
+      - send: {kind: desired_state, revision: 1}
+      - advance: 60
+      - observe:
+          connected: true
+          stopped: false
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1]
+      - stop: {}
+      - observe:
+          stopped: true
+          stop_reason: none

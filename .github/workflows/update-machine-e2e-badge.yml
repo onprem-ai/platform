@@ -1,0 +1,36 @@
+name: Update Machine E2E Badge
+
+# The README's machine end-to-end badge: passing or failing, from the latest
+# completed run of the machine end-to-end test (machine-e2e.yml) on its own:
+# a push to an e2e/** branch, or a run started by hand. A release runs the same
+# test inside its publish run (publish.yml, machine-e2e job), which does not
+# move this badge: GitHub starts workflow_run only for a workflow's own runs,
+# and the release's result is the release itself (no upload without a pass).
+# Start machine-e2e by hand on main to refresh the badge for main.
+
+on:
+  workflow_run:
+    workflows: [machine-e2e]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  update-badge:
+    # A cancelled run says nothing about the software: the next run decides.
+    if: github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - name: Update machine end-to-end badge
+        if: env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-machine-e2e-status.json
+          label: Machine end-to-end
+          message: ${{ github.event.workflow_run.conclusion == 'success' && 'passing' || 'failing' }}
+          color: ${{ github.event.workflow_run.conclusion == 'success' && 'green' || 'red' }}

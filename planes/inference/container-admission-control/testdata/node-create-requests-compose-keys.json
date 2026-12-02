@@ -1,0 +1,152 @@
+{
+  "compose-keys-container-0": {
+    "Cmd": [
+      "vllm serve /models/model --port 8080"
+    ],
+    "Entrypoint": [
+      "bash",
+      "-c"
+    ],
+    "Env": [
+      "___PROBE___=1",
+      "___PROBE___SHARED=1"
+    ],
+    "ExposedPorts": {
+      "8080/tcp": {}
+    },
+    "HostConfig": {
+      "CpuShares": 1500,
+      "DeviceRequests": [
+        {
+          "Capabilities": [
+            [
+              "gpu"
+            ]
+          ],
+          "DeviceIDs": [
+            "GPU-3c1f07e2-0000-4000-8000-000000000001",
+            "GPU-881a2a35-0000-4000-8000-000000000002"
+          ],
+          "Driver": "nvidia"
+        }
+      ],
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Memory": 17179869184,
+      "MemoryReservation": 8589934592,
+      "Mounts": [
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/cached-file-sets/onprem-ai/org--Pair-Model--model",
+          "Target": "/models/model",
+          "Type": "bind"
+        },
+        {
+          "ReadOnly": true,
+          "Source": "/var/lib/onprem-ai/inference-node/deployment-plans/sha256-0000/container-files",
+          "Target": "/opt/profile-files",
+          "Type": "bind"
+        }
+      ],
+      "NanoCpus": 4000000000,
+      "NetworkMode": "onprem-ai-replica-replica-plan",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8080/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "Runtime": "nvidia",
+      "ShmSize": 17179869184
+    },
+    "Image": "registry.example/vllm-openai:v0.11@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Labels": {
+      "ai.onprem.container-name": "engine",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "",
+      "ai.onprem.inference-service-replica-id": "replica-plan",
+      "ai.onprem.spec-fingerprint": ""
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-plan": {
+          "Aliases": [
+            "engine"
+          ]
+        }
+      }
+    }
+  },
+  "compose-keys-container-1": {
+    "Cmd": [
+      "helper",
+      "--port",
+      "8090"
+    ],
+    "Env": null,
+    "ExposedPorts": {
+      "8090/tcp": {}
+    },
+    "HostConfig": {
+      "LogConfig": {
+        "Config": {
+          "max-file": "5",
+          "max-size": "20m"
+        },
+        "Type": "local"
+      },
+      "Mounts": null,
+      "NetworkMode": "onprem-ai-replica-replica-plan",
+      "OomScoreAdj": 1000,
+      "PortBindings": {
+        "8090/tcp": [
+          {
+            "HostIp": "127.0.0.1",
+            "HostPort": ""
+          }
+        ]
+      },
+      "RestartPolicy": {
+        "Name": "no"
+      },
+      "ShmSize": 34359738368
+    },
+    "Image": "registry.example/vllm-openai:v0.11@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "Labels": {
+      "ai.onprem.container-name": "helper",
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "",
+      "ai.onprem.inference-service-replica-id": "replica-plan",
+      "ai.onprem.spec-fingerprint": ""
+    },
+    "NetworkingConfig": {
+      "EndpointsConfig": {
+        "onprem-ai-replica-replica-plan": {
+          "Aliases": [
+            "helper"
+          ]
+        }
+      }
+    }
+  },
+  "compose-keys-network": {
+    "Driver": "bridge",
+    "Labels": {
+      "ai.onprem.inference-node-id": "node-1",
+      "ai.onprem.inference-service-id": "",
+      "ai.onprem.inference-service-replica-id": "replica-plan"
+    },
+    "Name": "onprem-ai-replica-replica-plan"
+  }
+}

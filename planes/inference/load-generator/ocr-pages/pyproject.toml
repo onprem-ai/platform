@@ -1,0 +1,12 @@
+[project]
+name = "ocr-pages-render"
+version = "1.0.0"
+description = "Renders the olmOCR-Bench PDFs into the page images of the ocr-pages workload, once, by a person"
+requires-python = ">=3.12"
+dependencies = [
+    "pypdfium2==5.15.2",
+    "pillow==13.0.0",
+]
+
+[tool.uv]
+package = false

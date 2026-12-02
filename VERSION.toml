@@ -1,0 +1,9 @@
+# The repository's declared release: the number an annotated v<version> release
+# tag names, and the source dev/build-version.sh stamps onto a working tree
+# (APP_VERSION) because a working tree is not a built artifact. It lives at the
+# repository root, owned by the repository rather than any component — the
+# placement the Python-node retirement plan made permanent. Each built
+# artifact carries this same number in its own distribution metadata; a
+# package's metadata is a copy for artifact identity, not a second
+# declaration.
+version = "5.10.1"

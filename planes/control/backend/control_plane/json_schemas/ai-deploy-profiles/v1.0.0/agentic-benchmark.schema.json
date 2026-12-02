@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/agentic-benchmark.schema.json",
+  "title": "Deploy profile agentic benchmark",
+  "description": "One agentic benchmark run of a deploy profile: how many tasks of a benchmark suite it solved with the files and tools each task gives, why the others failed, and what each result cost in tokens and time. A profile keeps every run as a file of its own in its benchmarks/ directory, named <YYYY-MM-DD>-<HHMM>Z-agentbench-<suite>.yaml after the UTC date, hour and minute its run started (such as 2026-11-28-0943Z-agentbench-coding.yaml). subject has the same meaning as in a benchmark file (benchmark.schema.json). Results compare when their benchmark ids share a name and a major version; run.concurrency states how many agents ran at once, which time values and timeouts depend on.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "measured_on",
+    "suite",
+    "model",
+    "subject",
+    "run",
+    "results"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/agentic-benchmark.schema.json",
+      "description": "The schema this file is written against, by its ID."
+    },
+    "measured_on": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "description": "When the run started, UTC, YYYY-MM-DDTHH:MM:SSZ in quotes."
+    },
+    "measured_by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Who ran it: a person or an organisation, as they want to be credited."
+    },
+    "suite": {
+      "enum": [
+        "coding",
+        "office"
+      ],
+      "description": "Which bundle the run belongs to: coding or office (docs/proposals/agentic-accuracy-benchmarks.md)."
+    },
+    "subject": {
+      "$ref": "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/benchmark.schema.json#/properties/subject",
+      "description": "What was measured: the GPUs, the engine image and the compose file, as in a benchmark file."
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "settings",
+        "concurrency",
+        "retry_policy",
+        "token_source"
+      ],
+      "properties": {
+        "settings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "temperature",
+            "reasoning_effort"
+          ],
+          "description": "The sampling the requests used: the model's own recommendation, never tuned for the benchmark.",
+          "properties": {
+            "temperature": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0
+            },
+            "top_p": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 1
+            },
+            "reasoning_effort": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "The reasoning setting the requests named, as the model's API spells it (such as high, xhigh). Null when the model has none."
+            }
+          }
+        },
+        "concurrency": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "agents_configured",
+            "replica_agents_observed_max",
+            "replica_request_limit"
+          ],
+          "description": "How many agents this run was set to run at once, and the counts observed on the replica. How many of this run's agents ran at once is computed from the task lines' started_at and finished_at. The file states the counts, not a verdict: time values and timeouts include the time agents waited for each other when more agents ran against the replica than it serves at once.",
+          "properties": {
+            "agents_configured": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "How many agents this run was set to run at once."
+            },
+            "replica_agents_observed_max": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The most agents actually running at once against the replica, counted across every run that used it at the same time (this run's agents included)."
+            },
+            "replica_request_limit": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "The most requests the replica's engine runs at once, as the deploy profile sets it; null where the engine sets no limit."
+            }
+          }
+        },
+        "retry_policy": {
+          "const": "harness-errors-once",
+          "description": "A harness error is repeated once; a model error never."
+        },
+        "token_source": {
+          "enum": [
+            "gateway",
+            "harness"
+          ],
+          "description": "Where the token counts come from: the API gateway's usage record of each request (complete), or the harness's own logs (they miss timed-out tasks and reasoning)."
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "benchmark",
+          "harness",
+          "dataset",
+          "tasks_total",
+          "attempts_per_task",
+          "duration",
+          "tasks"
+        ],
+        "properties": {
+          "benchmark": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*/[0-9]+\\.[0-9]+\\.[0-9]+$",
+            "description": "The versioned benchmark id, name/major.minor.patch, such as swe-bench-verified-mini/1.0.0 or aider-polyglot-pass1/1.0.0 (Aider Polyglot scored on the first attempt, without the second attempt with test feedback). The id fixes the task set, its order and the grading; results compare only when name and major version match."
+          },
+          "harness": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "version",
+              "agent_timeout_seconds",
+              "max_model_calls"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The agent harness, such as mini-swe-agent."
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The harness's release or commit."
+              },
+              "agent_timeout_seconds": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "description": "The time limit of one task's agent; null where the benchmark sets it per task (then each task line carries it) or the harness sets none."
+              },
+              "max_model_calls": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "description": "The most requests one task may send; null where the harness sets no limit."
+              }
+            }
+          },
+          "dataset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "revision"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The dataset the tasks come from."
+              },
+              "revision": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The dataset's commit or release."
+              }
+            }
+          },
+          "tasks_total": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many tasks the benchmark has. The control plane checks the task lines against it: a task with no line, or a line beyond tasks_total x attempts_per_task, is a check problem."
+          },
+          "attempts_per_task": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many attempts each task got. The pass rate is the mean over all attempts."
+          },
+          "duration": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "started_at",
+              "finished_at"
+            ],
+            "description": "When the benchmark's own run started and ended. Its wall time depends on the concurrency; agent_seconds is the value that compares.",
+            "properties": {
+              "started_at": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+              },
+              "finished_at": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+              }
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "task",
+                "attempt",
+                "harness_retries",
+                "outcome",
+                "started_at",
+                "finished_at",
+                "agent_seconds",
+                "model_calls",
+                "input_tokens",
+                "cached_input_tokens",
+                "output_tokens",
+                "reasoning_tokens"
+              ],
+              "properties": {
+                "task": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The benchmark's own id of the task."
+                },
+                "attempt": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Which of the task's attempts_per_task independent attempts this is, from 1."
+                },
+                "outcome": {
+                  "enum": [
+                    "passed",
+                    "wrong_answer",
+                    "timeout",
+                    "context_exceeded",
+                    "tool_call_parse_error",
+                    "compile_error",
+                    "harness_error"
+                  ],
+                  "description": "How the task ended. passed: the benchmark's own check passed. wrong_answer: the check failed. timeout: the agent or the task hit its time limit. context_exceeded: a request was longer than the replica's context. tool_call_parse_error: a tool call the harness could not parse ended the task. compile_error: the code did not build. harness_error: the harness, the gateway, the container engine or the network failed, not the model."
+                },
+                "started_at": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+                  "description": "When the task started, UTC."
+                },
+                "finished_at": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+                  "description": "When the task ended, UTC."
+                },
+                "agent_seconds": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "How long the agent worked: from its first to its last model call's end, the wait in the engine's queue included."
+                },
+                "model_calls": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "How many requests the task sent to the model; null where the harness did not record them (a task that ended before its answers were logged)."
+                },
+                "input_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The prompt tokens of all the task's requests."
+                },
+                "output_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The generated tokens of all the task's requests, reasoning included."
+                },
+                "reasoning_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The part of output_tokens the engine reported as reasoning. Null where it does not report them, never 0."
+                },
+                "max_prompt_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The longest single prompt of the task: how close it came to the context."
+                },
+                "harness_retries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "How often this attempt was started again after a harness error (at most once). The entry holds only the last start: its tokens, calls and times; the failed start shows only in the gateway totals of the model."
+                },
+                "engine_queue_seconds": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "How long this attempt's requests waited in the engine's queue, summed. Null where not measured."
+                },
+                "cached_input_tokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0,
+                  "description": "The part of input_tokens the engine took from its prefix cache."
+                },
+                "agent_timeout_seconds": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 1,
+                  "description": "The time limit of this task's agent, where the benchmark sets one per task (Terminal-Bench); null where the harness value in harness.agent_timeout_seconds applies."
+                },
+                "group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "minLength": 1,
+                  "description": "The task's group within the benchmark, of the kind grouped_by names (such as software-engineering, django, python). Null or absent when the benchmark defines none."
+                }
+              }
+            },
+            "description": "One entry per attempt, one line each (YAML flow style), in the benchmark's task order. The file holds the measurements only: how many passed, the outcomes by kind, the means and totals of the tokens and times, and how many agents ran at once are computed from these lines when the file is read."
+          },
+          "settings_deviation": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "temperature",
+              "top_p",
+              "reasoning_effort",
+              "reason"
+            ],
+            "description": "Set only when this benchmark's requests did not use run.settings: what they used instead and why. A field that is null was not sent, so the engine's default applied. A result with a deviation does not compare with results that used run.settings.",
+            "properties": {
+              "temperature": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "description": "The temperature the requests sent; null: not sent, the engine's default applied."
+              },
+              "top_p": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 1,
+                "description": "The top_p the requests sent; null: not sent, the engine's default applied."
+              },
+              "reasoning_effort": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The reasoning setting the requests sent; null: not sent, the engine's default applied."
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Why the requests differed, such as: the harness sent its own defaults."
+              }
+            }
+          },
+          "grouped_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "description": "What the tasks' group field names, as the benchmark defines its groups: the task category (Terminal-Bench), the repository (SWE-bench), the language (Aider Polyglot). Null or absent when the tasks carry no group."
+          }
+        }
+      }
+    },
+    "journal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "The journal entry that records the run, a file of the profile."
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "routing_model_id",
+        "deploy_profile_path"
+      ],
+      "description": "Which deploy profile was measured; the file lives in that profile's benchmarks/ directory.",
+      "properties": {
+        "routing_model_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The model name the requests named, as the profile's api.routing_model_id sets it."
+        },
+        "deploy_profile_path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The profile's path in its catalog, such as nvidia-rtx-pro-6000-blackwell/deepseek-v4-1-flash-1017-prune210-coder."
+        }
+      }
+    }
+  }
+}

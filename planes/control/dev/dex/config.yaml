@@ -1,0 +1,64 @@
+# Dex: the identity provider the development stack and the single sign-on
+# integration test sign in against (docs/architecture/authentication.md).
+# Development and testing only: in-memory storage, plain HTTP, test users.
+#
+# Every value here is a test value. The client secret is a fixed string on purpose:
+# it protects nothing and must match the one the test and the dev stack configure.
+#
+# Test users (password for each: ___probe___-dex-password):
+#   ___probe___-alice  groups: platform, platform-admins
+#   ___probe___-bob    groups: platform
+#   ___probe___-eve    groups: (none)
+# The same address for the browser and the control-plane backend container:
+# browsers resolve *.localhost to this machine, and the compose file maps
+# dex.localhost to the host inside the backend container.
+issuer: http://dex.localhost:5556/dex
+
+storage:
+  type: memory
+
+web:
+  http: 0.0.0.0:5556
+
+oauth2:
+  # The test signs in without a browser: Dex's password grant is not used. The
+  # authorization code flow is driven by following the login form.
+  skipApprovalScreen: true
+
+staticClients:
+  - id: ___probe___-control-plane
+    name: onprem.ai control plane (development)
+    secret: ___probe___-dex-client-secret
+    # The browser's, through the dev edge proxy's control plane port; and the
+    # single sign-on integration test's, which drives the control plane's
+    # application directly (backend/tests/control_plane/test_single_sign_on_dex.py).
+    redirectURIs:
+      - https://localhost:3443/api/auth/oidc/callback
+      - https://127.0.0.1:3443/api/auth/oidc/callback
+      - http://localhost:8437/api/auth/oidc/callback
+      - http://127.0.0.1:8437/api/auth/oidc/callback
+
+enablePasswordDB: true
+
+# bcrypt of "___probe___-dex-password" (cost 10).
+staticPasswords:
+  - email: alice@___probe___.invalid
+    hash: "$2y$10$YW50FQBuNIDV/IaPJjrHauKGJ3FqKH4ws2K7IJ8PHIuNbLHVMdE9W"
+    username: ___probe___-alice
+    preferredUsername: ___probe___-alice
+    userID: 7d2f0c55-5b39-4f5e-9e59-000000000a11
+    groups:
+      - platform
+      - platform-admins
+  - email: bob@___probe___.invalid
+    hash: "$2y$10$YW50FQBuNIDV/IaPJjrHauKGJ3FqKH4ws2K7IJ8PHIuNbLHVMdE9W"
+    username: ___probe___-bob
+    preferredUsername: ___probe___-bob
+    userID: 7d2f0c55-5b39-4f5e-9e59-000000000b0b
+    groups:
+      - platform
+  - email: eve@___probe___.invalid
+    hash: "$2y$10$YW50FQBuNIDV/IaPJjrHauKGJ3FqKH4ws2K7IJ8PHIuNbLHVMdE9W"
+    username: ___probe___-eve
+    preferredUsername: ___probe___-eve
+    userID: 7d2f0c55-5b39-4f5e-9e59-000000000e0e

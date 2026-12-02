@@ -1,0 +1,5 @@
+schema_version: "1.0"
+display:
+  name: "LLM Benchmark"
+  description: "Performance benchmarking tool for LLM inference APIs"
+  icon: "chart-bar"

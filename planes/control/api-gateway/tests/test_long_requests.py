@@ -1,0 +1,289 @@
+"""Long requests through a real gateway: a real HTTP server, a real tunnel session.
+
+These are the failures the previous platform learned in production, reproduced end to
+end and pinned: a prefill longer than a proxy's idle limit, a reasoning pause longer
+than the old 30-second gap limit, a client that gives up before the first byte, an
+inference node with every request slot busy, and a first-token deadline that grows with
+the prompt. The timings are shortened here (the production values are code in
+``request_timing.py``); every assertion is about ordering and bytes on the wire.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import socket
+
+import httpx
+import pytest
+import uvicorn
+from prometheus_client import CollectorRegistry
+from tunnel_support import TunnelNode, TunnelReply, openai_upstreams
+
+from api_gateway import long_requests, main, tunnel
+from api_gateway.gateway_metrics import GatewayMetrics
+from api_gateway.request_timing import (
+    FIRST_TOKEN_DEADLINE_FLOOR_SECONDS,
+    REQUEST_TIMEOUT_SECONDS,
+    first_token_deadline_seconds,
+)
+from api_gateway.tunnel import InferenceTunnelRegistry
+from onprem_ai.platform.v1 import inference_api_tunnel_pb2 as pb
+
+MODEL = "qwen3.8-flash-next"
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.fixture
+async def gateway(monkeypatch: pytest.MonkeyPatch):
+    """A real uvicorn server running the gateway app, with one connected inference node
+    serving ``MODEL``, and the request-path timings shortened."""
+    metrics = GatewayMetrics(registry=CollectorRegistry())
+    registry = InferenceTunnelRegistry(metrics=metrics)
+    engine = TunnelNode()
+    await engine.serve()
+    connection = engine.connection()
+    await registry.register(connection)
+    await registry.replace_routes(
+        connection,
+        pb.InferenceGatewayRouteSet(
+            route_set_revision=1,
+            routes=[
+                pb.InferenceGatewayRoute(
+                    inference_service_id="service-a",
+                    inference_service_replica_id="replica-a",
+                    routing_model_id=MODEL,
+                    api_family_upstreams=openai_upstreams(),
+                )
+            ],
+        ),
+    )
+    monkeypatch.setattr(main, "registry", registry)
+    monkeypatch.setattr(main, "gateway_metrics", metrics)
+    monkeypatch.setattr(main, "api_key_auth", None)
+    monkeypatch.setattr(main, "EARLY_COMMIT_SECONDS", 0.2)
+    monkeypatch.setattr(long_requests, "STREAM_KEEPALIVE_INTERVAL_SECONDS", 0.1)
+    monkeypatch.setattr(main, "first_token_deadline_seconds", lambda _characters: 3.0)
+    port = _free_port()
+    server = uvicorn.Server(
+        uvicorn.Config(main.app, host="127.0.0.1", port=port, lifespan="off", log_level="warning")
+    )
+    serving = asyncio.ensure_future(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.01)
+    try:
+        yield f"http://127.0.0.1:{port}", engine, connection, metrics
+    finally:
+        server.should_exit = True
+        await serving
+        await engine.aclose()
+        await registry.aclose()
+
+
+def _chat(stream: bool) -> dict:
+    return {"model": MODEL, "stream": stream, "messages": [{"role": "user", "content": "hi"}]}
+
+
+async def _stream_bytes(url: str, payload: dict) -> tuple[int, dict, list[tuple[float, bytes]]]:
+    """Status, headers, and every chunk with the moment it arrived."""
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    chunks: list[tuple[float, bytes]] = []
+    async with (
+        httpx.AsyncClient(timeout=30) as client,
+        client.stream("POST", f"{url}/v1/chat/completions", json=payload) as response,
+    ):
+        async for chunk in response.aiter_raw():
+            chunks.append((loop.time() - started, chunk))
+        return response.status_code, dict(response.headers), chunks
+
+
+async def test_a_long_prefill_commits_early_and_keeps_the_connection_warm(gateway) -> None:
+    """The engine takes 1.5 s to its first token -- seven early-commit windows. The
+    client has headers and a first byte within the window, keepalives while it waits,
+    and then the engine's own stream, with the anti-buffering headers."""
+    url, engine, _connection, _metrics = gateway
+
+    async def slow_prefill(engine: TunnelNode, request: TunnelReply) -> None:
+        await asyncio.sleep(1.5)
+        request.respond_start(200, "text/event-stream")
+        await request.respond_body(b'data: {"choices":[]}\n\n')
+        await request.respond_body(b"data: [DONE]\n\n")
+        await request.respond_end()
+
+    engine.script = slow_prefill
+    status, headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    assert status == 200
+    assert headers["x-accel-buffering"] == "no"
+    assert "no-transform" in headers["cache-control"]
+    first_at, first = chunks[0]
+    assert first == long_requests.STREAM_OPEN_COMMENT
+    assert first_at < 1.0, f"the first byte took {first_at:.2f}s: the prefill was silent"
+    body = b"".join(chunk for _at, chunk in chunks)
+    assert body.count(long_requests.KEEPALIVE_COMMENT) >= 3
+    assert body.endswith(b"data: [DONE]\n\n")
+
+
+async def test_a_fast_engine_failure_keeps_its_own_status(gateway) -> None:
+    """An engine that refuses inside the early-commit window is passed through as it
+    answered: the client reads a 400 and the engine's reason, not a 200 stream."""
+    url, engine, _connection, _metrics = gateway
+
+    async def refuse(engine: TunnelNode, request: TunnelReply) -> None:
+        request.respond_start(400, "application/json")
+        await request.respond_body(b'{"error":{"message":"bad temperature"}}')
+        await request.respond_end()
+
+    engine.script = refuse
+    status, _headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    assert status == 400
+    assert b"bad temperature" in b"".join(chunk for _at, chunk in chunks)
+
+
+async def test_a_pause_between_chunks_is_kept_alive_not_cut(gateway, monkeypatch) -> None:
+    """A reasoning pause longer than the keepalive interval gets keepalives; the stream
+    finishes. The gap limit is what ends a stall, and a pause inside it is not one."""
+    url, engine, _connection, _metrics = gateway
+
+    async def pause(engine: TunnelNode, request: TunnelReply) -> None:
+        request.respond_start(200, "text/event-stream")
+        await request.respond_body(b'data: {"choices":[{"delta":{}}]}\n\n')
+        await asyncio.sleep(0.8)
+        await request.respond_body(b"data: [DONE]\n\n")
+        await request.respond_end()
+
+    engine.script = pause
+    status, _headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    body = b"".join(chunk for _at, chunk in chunks)
+    assert status == 200
+    assert body.count(long_requests.KEEPALIVE_COMMENT) >= 3
+    assert body.endswith(b"data: [DONE]\n\n")
+
+
+async def test_a_stalled_stream_ends_with_an_error_event(gateway, monkeypatch) -> None:
+    url, engine, _connection, _metrics = gateway
+    monkeypatch.setattr(long_requests, "STREAM_CHUNK_IDLE_TIMEOUT_SECONDS", 0.5)
+
+    async def stall(engine: TunnelNode, request: TunnelReply) -> None:
+        request.respond_start(200, "text/event-stream")
+        await request.respond_body(b'data: {"choices":[{"delta":{}}]}\n\n')
+
+    engine.script = stall
+    status, _headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    body = b"".join(chunk for _at, chunk in chunks)
+    assert status == 200
+    last_event = body.strip().split(b"\n\n")[-1]
+    assert b'"error"' in last_event and b"produced no data" in last_event
+    async with asyncio.timeout(5):
+        await engine.wait_for(lambda: bool(engine.cancelled))
+
+
+async def test_past_the_first_token_deadline_a_committed_stream_says_so(gateway) -> None:
+    url, engine, _connection, _metrics = gateway
+
+    async def never(engine: TunnelNode, request: TunnelReply) -> None:
+        return
+
+    engine.script = never
+    status, _headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    body = b"".join(chunk for _at, chunk in chunks)
+    assert status == 200
+    assert b"ttft_deadline_exceeded" in body
+    async with asyncio.timeout(5):
+        await engine.wait_for(lambda: bool(engine.cancelled))
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_client_that_leaves_before_the_first_byte_cancels_the_engine(
+    gateway, stream: bool
+) -> None:
+    """Before this, a client that gave up during a long prefill left the engine
+    generating to the end for nobody: the gateway never wrote to the client, so it
+    never noticed it was gone."""
+    url, engine, _connection, _metrics = gateway
+
+    async def never(engine: TunnelNode, request: TunnelReply) -> None:
+        return
+
+    engine.script = never
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(httpx.ReadTimeout):
+            await client.post(
+                f"{url}/v1/chat/completions", json=_chat(stream), timeout=0.1
+            )
+    async with asyncio.timeout(5):
+        await engine.wait_for(lambda: bool(engine.started) and engine.cancelled == engine.started)
+
+
+async def test_a_node_with_every_slot_busy_is_a_clear_retryable_refusal(
+    gateway, monkeypatch
+) -> None:
+    """When a bound is set, a request that cannot get a slot in time is refused plainly."""
+    url, _engine, connection, _metrics = gateway
+    monkeypatch.setattr(tunnel, "REQUEST_SLOT_WAIT_SECONDS", 0.2)
+    connection.request_slots = asyncio.Semaphore(2)
+    for _ in range(2):
+        await connection.request_slots.acquire()
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.post(f"{url}/v1/chat/completions", json=_chat(False))
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+    assert "concurrent requests" in response.json()["error"]["message"]
+
+
+async def test_the_tunnel_does_not_throttle_by_default(gateway) -> None:
+    """Many more requests than the old per-node bound of 32 are carried at once: the
+    engine, not the tunnel, decides how much runs concurrently."""
+    url, engine, connection, _metrics = gateway
+    assert tunnel.MAX_CONCURRENT_REQUESTS == 0
+    assert connection.request_slots is None
+    release = asyncio.Event()
+
+    async def held(engine: TunnelNode, request: TunnelReply) -> None:
+        await release.wait()
+        request.respond_start(200, "application/json")
+        await request.respond_body(b"{}")
+        await request.respond_end()
+
+    engine.script = held
+    async with httpx.AsyncClient(timeout=30, limits=httpx.Limits(max_connections=200)) as client:
+        requests = [
+            asyncio.ensure_future(client.post(f"{url}/v1/chat/completions", json=_chat(False)))
+            for _ in range(100)
+        ]
+        async with asyncio.timeout(10):
+            await engine.wait_for(lambda: len(engine.started) >= 100)
+        release.set()
+        responses = await asyncio.gather(*requests)
+    assert [response.status_code for response in responses] == [200] * 100
+
+
+def test_the_first_token_deadline_grows_with_the_prompt() -> None:
+    small = first_token_deadline_seconds(1_000)
+    large = first_token_deadline_seconds(500_000)
+    huge = first_token_deadline_seconds(5_000_000)
+    assert small == FIRST_TOKEN_DEADLINE_FLOOR_SECONDS
+    # The old fixed 90 s cut a half-megabyte prompt off; the curve allows ~5 minutes.
+    assert large > 240
+    assert huge == REQUEST_TIMEOUT_SECONDS
+
+
+def test_every_request_path_timing_is_code_not_configuration() -> None:
+    import inspect
+
+    source = inspect.getsource(main)
+    for retired in (
+        "STREAM_FIRST_EVENT_DEADLINE_SECONDS",
+        "SSE_PING_INTERVAL_SECONDS",
+        '"STREAM_CHUNK_IDLE_TIMEOUT_SECONDS"',
+    ):
+        assert retired not in source, retired

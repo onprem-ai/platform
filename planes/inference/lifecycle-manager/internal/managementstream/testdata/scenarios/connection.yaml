@@ -1,0 +1,329 @@
+scenarios:
+  # -------------------------------------------------------------------------
+  # The handshake.
+
+  - name: the-node-registers-and-the-control-plane-confirms
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+          stopped: false
+      - expect:
+          attempts: [192.0.2.10:443]
+          registrations: 1
+          sent: [hello]
+
+  - name: a-stream-closed-before-the-confirmation-is-a-failed-attempt
+    control_plane:
+      addresses: {192.0.2.10:443: close_before_confirmation}
+    steps:
+      - observe:
+          connected: false
+      # The retry comes within the first ceiling (1 s), at a random moment
+      # in it, so a second attempt is certain and a third possible.
+      - advance: 1.01
+      - expect:
+          attempts_between: [2, 1000]
+
+  - name: a-confirmation-that-is-not-first-is-refused
+    control_plane:
+      addresses: {192.0.2.10:443: confirm_other_first}
+    steps:
+      - observe:
+          connected: false
+      - expect:
+          registrations: 1
+          results: []
+
+  # -------------------------------------------------------------------------
+  # Endpoint rotation and the reconnect backoff.
+
+  # The bootstrap addresses are tried in a random order, so whether the
+  # refusing one is tried at all before the answering one is chance; the
+  # node ends up on the one that answers either way.
+  - name: a-refused-address-is-skipped-for-one-that-answers
+    node:
+      addresses: [192.0.2.10:443, 192.0.2.11:443]
+    control_plane:
+      addresses: {192.0.2.11:443: accept}
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.11:443
+      - expect:
+          registrations: 1
+
+  # Each reconnect wait is a uniform draw between zero and a ceiling that
+  # doubles from 1 s to 4 s here (full jitter). A draw can be close to zero,
+  # so the scenario pins only what is true for every draw: each attempt
+  # comes no later than its ceiling, so by 1, 3 and 7 s there have been at
+  # least 2, 3 and 4 attempts, and then at least one more every 4 s.
+  - name: with-every-address-refused-the-backoff-doubles-up-to-its-ceiling
+    node:
+      reconnect_initial_seconds: 1
+      reconnect_max_seconds: 4
+    control_plane:
+      addresses: {}
+    steps:
+      - expect:
+          attempts: [192.0.2.10:443]
+      - advance: 1.01
+      - expect:
+          attempts_between: [2, 1000]
+      - advance: 2.01
+      - expect:
+          attempts_between: [3, 1000]
+      - advance: 4.01
+      - expect:
+          attempts_between: [4, 1000]
+      # A minute later every wait has stayed under the 4 s ceiling: at
+      # least 15 more attempts. Had the ceiling kept doubling there would
+      # be fewer.
+      - advance: 60
+      - expect:
+          attempts_between: [19, 1000]
+
+  - name: a-dropped-stream-reconnects-to-the-same-address-first
+    node:
+      addresses: [192.0.2.10:443, 192.0.2.11:443]
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.11:443: accept}
+    steps:
+      - observe:
+          connected: true
+      - close_stream: {}
+      - observe:
+          connected: false
+      - advance: 1.2
+      - observe:
+          connected: true
+      - expect:
+          registrations: 2
+
+  - name: a-broken-transport-is-noticed-and-the-node-reconnects
+    steps:
+      - observe:
+          connected: true
+      - break_stream: {}
+      - observe:
+          connected: false
+      - advance: 1.2
+      - observe:
+          connected: true
+      - expect:
+          registrations: 2
+
+  - name: the-control-plane-announces-endpoints-and-the-node-rotates-within-them
+    node:
+      addresses: [192.0.2.10:443]
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.20:443: accept, 192.0.2.21:443: refuse_connection}
+    steps:
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.20:443, 192.0.2.21:443]}
+      - address: {address: 192.0.2.20:443, behavior: refuse_connection}
+      - close_stream: {}
+      # The stable stream ended, so the node retries at once: the two
+      # announced addresses, then the bootstrap address, which is no longer
+      # announced and is tried only after every announced address failed.
+      # It answers, and the node stays there (and keeps trying the announced
+      # addresses in the background).
+      - advance: 1.01
+      - expect:
+          first_attempts_unordered: [192.0.2.10:443, 192.0.2.20:443, 192.0.2.21:443, 192.0.2.10:443]
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+
+  # A control plane whose address for inference nodes is not stored yet (a
+  # fresh install) announces a topology with no endpoint: the node keeps the
+  # address it reached the control plane on, and the stream stays up. Ending
+  # it disconnected every node of a fresh install the moment it connected.
+  - name: a-topology-without-an-address-keeps-the-stream-and-the-address
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - send: {kind: topology, revision: 1, endpoints: []}
+      - advance: 1.01
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - expect:
+          registrations: 1
+
+  # -------------------------------------------------------------------------
+  # Refusals and membership.
+
+  - name: a-removed-node-stops-retrying-and-says-so
+    control_plane:
+      refusals:
+        192.0.2.10:443: {code: PERMISSION_DENIED, reason: INFERENCE_NODE_REMOVED, message: "This inference node was removed from the control plane."}
+    steps:
+      - observe:
+          connected: false
+          membership: inference-node-removed
+          stopped: true
+          stop_reason: membership
+      - advance: 60
+      - expect:
+          registrations: 0
+
+  - name: a-node-without-a-certificate-stops-and-says-it-has-not-joined
+    node:
+      joined: false
+    steps:
+      - observe:
+          connected: false
+          membership: inference-node-not-joined
+          stopped: true
+          stop_reason: membership
+      - expect:
+          attempts: []
+
+  - name: another-refusal-keeps-the-retry-going-and-is-held-for-the-operator
+    control_plane:
+      refusals:
+        192.0.2.10:443: {code: PERMISSION_DENIED, reason: INFERENCE_NODE_CERTIFICATE_NOT_RECOGNIZED, message: "The inference node's certificate was not issued by this control plane."}
+    steps:
+      - observe:
+          connected: false
+          refusal: true
+          stopped: false
+      - address: {address: 192.0.2.10:443, behavior: accept}
+      - advance: 2.4
+      - observe:
+          connected: true
+          refusal: false
+
+  # The node reads a refusal from its reason, never from its message: a
+  # status whose message starts with a reason's old spelling, and carries
+  # no reason, is not that refusal. The node keeps retrying, and holds no
+  # operator wording for it.
+  - name: a-refusal-message-alone-is-not-read-as-a-reason
+    control_plane:
+      refusals:
+        192.0.2.10:443: {code: PERMISSION_DENIED, message: "inference-node-removed: inference node removed"}
+    steps:
+      - advance: 1.2
+      - observe:
+          connected: false
+          membership: ""
+          refusal: false
+          stopped: false
+      # It keeps retrying. The reconnect waits are jittered (a random part
+      # of each backoff), so how many attempts fit in the window varies;
+      # only the lower bound is a guarantee.
+      - expect:
+          attempts_between: [2, 1000]
+
+  # -------------------------------------------------------------------------
+  # A certificate that stops naming the address the node dials: its names were
+  # edited, or the control plane presents a replaced certificate. The open
+  # stream was verified when it opened, so it stays; every new connection to
+  # that address fails the check, and the node reaches the control plane
+  # through an address whose certificate does name it.
+
+  - name: a-certificate-that-stops-naming-the-address-keeps-the-open-stream
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - address: {address: 192.0.2.10:443, behavior: certificate_omits_address}
+      - advance: 30
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - expect:
+          registrations: 1
+
+  - name: a-reconnect-to-an-address-the-certificate-does-not-name-fails-and-moves-on
+    node:
+      addresses: [192.0.2.10:443]
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.20:443: accept}
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      # The control plane announces a second address, then the certificate
+      # stops naming the first, and the stream breaks.
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.10:443, 192.0.2.20:443]}
+      - address: {address: 192.0.2.10:443, behavior: certificate_omits_address}
+      - break_stream: {}
+      - advance: 30
+      - observe:
+          connected: true
+          address: 192.0.2.20:443
+
+  # -------------------------------------------------------------------------
+  # Changing the control-plane address safely: every snapshot names the
+  # announced addresses the node can open a new connection to, so the control
+  # plane retires an address only once every connected node reaches the one
+  # that replaces it. A check never registers, so the stream in use stays.
+
+  - name: the-node-reports-which-announced-addresses-it-can-reach
+    node:
+      addresses: [192.0.2.10:443]
+      reports_snapshots: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.20:443: accept, 192.0.2.21:443: refuse_connection}
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.10:443, 192.0.2.20:443, 192.0.2.21:443]}
+      # A check round runs after a wait under the reconnect ceiling, which
+      # doubles from 1 s: by 1 + 2 + 4 s at least two rounds have run.
+      - advance: 7.5
+      - send: {kind: snapshot_request}
+      - expect:
+          reachable_announced: [192.0.2.10:443, 192.0.2.20:443]
+          registrations: 1
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+
+  - name: a-new-address-whose-certificate-does-not-name-it-is-not-reachable
+    node:
+      addresses: [192.0.2.10:443]
+      reports_snapshots: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.20:443: certificate_omits_address}
+    steps:
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.10:443, 192.0.2.20:443]}
+      - advance: 7.5
+      - send: {kind: snapshot_request}
+      - expect:
+          reachable_announced: [192.0.2.10:443]
+          unreachable_because: {192.0.2.20:443: "does not name 192.0.2.20 (it names 198.51.100.99)"}
+      # The certificate names it now: the next round finds it (the ceiling
+      # is at most 30 s by then).
+      - address: {address: 192.0.2.20:443, behavior: accept}
+      - advance: 31
+      - send: {kind: snapshot_request}
+      - expect:
+          reachable_announced: [192.0.2.10:443, 192.0.2.20:443]
+          registrations: 1
+
+  # The control plane retired the address the node's stream runs through,
+  # after every node reported it reaches the new one. The stream still works,
+  # but the certificate no longer names that address, so new connections there
+  # would fail: the node moves its stream to the announced address.
+  - name: a-node-whose-address-was-retired-moves-its-stream-to-the-announced-one
+    node:
+      addresses: [192.0.2.10:443]
+    control_plane:
+      addresses: {192.0.2.10:443: accept, 192.0.2.20:443: accept}
+    steps:
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.10:443, 192.0.2.20:443]}
+      - send: {kind: topology, revision: 2, endpoints: [192.0.2.20:443]}
+      - address: {address: 192.0.2.10:443, behavior: certificate_omits_address}
+      - advance: 7.5
+      - observe:
+          connected: true
+          address: 192.0.2.20:443
+      - expect:
+          registrations: 2

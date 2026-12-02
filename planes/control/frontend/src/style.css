@@ -1,0 +1,253 @@
+@import "tailwindcss";
+@plugin "@tailwindcss/typography";
+@import "tw-animate-css";
+@import "@fontsource-variable/dm-sans";
+@import "@fontsource/dm-mono";
+@import "@fontsource/dm-mono/500.css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+    /* The page and the navigation menu share one background (--sidebar follows it),
+     * a light grey that sets the white cards and tables (--card) apart. */
+    --background: oklch(0.93 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.615 0.119 170.4);
+    --primary-foreground: oklch(1 0 0);
+    --secondary: oklch(0.977 0.011 176.8);
+    --secondary-foreground: oklch(0.145 0 0);
+    --muted: oklch(0.967 0 0);
+    --muted-foreground: oklch(0.551 0.023 264.4);
+    --accent: oklch(0.977 0.011 176.8);
+    --accent-foreground: oklch(0.145 0 0);
+    --destructive: oklch(0.577 0.215 27.3);
+    /* A frame (a card, a table, a pane) is seen against the white card and the grey
+     * page; the darker field border is --input. */
+    --border: oklch(0.86 0.006 264.5);
+    /* A field's border reaches WCAG 2.2's 3:1 (1.4.11) against the white card
+     * (3.95:1) and the grey page (3.21:1); the page's own grey (0.93) would hide
+     * every field set on it. */
+    --input: oklch(0.60 0.006 264.5);
+    --ring: oklch(0.615 0.119 170.4);
+    --chart-1: oklch(0.615 0.119 170.4);
+    --chart-2: oklch(0.55 0.10 170);
+    --chart-3: oklch(0.50 0.08 170);
+    --chart-4: oklch(0.45 0.06 170);
+    --chart-5: oklch(0.40 0.04 170);
+    --radius: 0.375rem;
+    --sidebar: var(--background);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.615 0.119 170.4);
+    --sidebar-primary-foreground: oklch(1 0 0);
+    --sidebar-accent: oklch(0.885 0.025 176.8);
+    --sidebar-accent-foreground: oklch(0.145 0 0);
+    --sidebar-border: oklch(0.928 0.006 264.5);
+    --sidebar-ring: oklch(0.615 0.119 170.4);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(1 0 0);
+    --card: oklch(0.191 0 0);
+    --card-foreground: oklch(1 0 0);
+    --popover: oklch(0.191 0 0);
+    --popover-foreground: oklch(1 0 0);
+    --primary: oklch(0.900 0.155 174.4);
+    --primary-foreground: oklch(0.145 0 0);
+    --secondary: oklch(0.218 0 0);
+    --secondary-foreground: oklch(0.80 0 0);
+    --muted: oklch(0.218 0 0);
+    --muted-foreground: oklch(0.65 0 0);
+    --accent: oklch(0.235 0 0);
+    --accent-foreground: oklch(1 0 0);
+    --destructive: oklch(0.664 0.223 25.7);
+    --border: oklch(1 0 0 / 8%);
+    --input: oklch(1 0 0 / 12%);
+    --ring: oklch(0.900 0.155 174.4);
+    --chart-1: oklch(0.900 0.155 174.4);
+    --chart-2: oklch(0.80 0.12 174);
+    --chart-3: oklch(0.70 0.10 174);
+    --chart-4: oklch(0.60 0.08 174);
+    --chart-5: oklch(0.50 0.06 174);
+    --sidebar: var(--background);
+    --sidebar-foreground: oklch(1 0 0);
+    --sidebar-primary: oklch(0.900 0.155 174.4);
+    --sidebar-primary-foreground: oklch(0.145 0 0);
+    --sidebar-accent: oklch(0.235 0 0);
+    --sidebar-accent-foreground: oklch(1 0 0);
+    --sidebar-border: oklch(1 0 0 / 8%);
+    --sidebar-ring: oklch(0.900 0.155 174.4);
+}
+
+@theme inline {
+    --font-sans: 'DM Sans Variable', system-ui, sans-serif;
+    --font-mono: 'DM Mono', monospace;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) - 4px);
+    --radius-md: calc(var(--radius) - 2px);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) + 4px);
+    --radius-2xl: calc(var(--radius) + 8px);
+    --radius-3xl: calc(var(--radius) + 12px);
+    --radius-4xl: calc(var(--radius) + 16px);
+    /* A card's shadow: very subtle, offset to the right and down. */
+    --shadow-card: 1px 2px 4px 0 rgb(0 0 0 / 0.05), 0 1px 1px 0 rgb(0 0 0 / 0.03);
+}
+
+/* The one look of a card or a free-standing table: white in the light theme with a
+ * subtle shadow, translucent over the grid in the dark theme. `Card` uses it; a table
+ * that stands on the page by itself (not inside a card) puts it on its wrapper. In the
+ * components layer, so a utility on the element (a tinted or dashed card) wins. */
+@layer components {
+  .surface {
+    @apply rounded-md border bg-card text-card-foreground shadow-card;
+    @apply dark:bg-muted/20 dark:backdrop-blur-sm;
+  }
+
+  /* The one look of a toolbar control (a button, a menu trigger, a search box) that is
+   * not drawn by the shared Button: the card's white and shadow, an input border, and
+   * the accent on hover. The outline Button and toggle variants carry the same look. */
+  /* The one look of a value to read or copy (a URL, an address, a key's name): a darker
+   * pill in a monospace font. */
+  .value-pill {
+    @apply rounded bg-muted px-2 py-1 font-mono text-sm;
+  }
+
+  .control {
+    @apply rounded-md border border-input bg-card shadow-card transition-colors;
+    @apply hover:bg-accent hover:text-accent-foreground;
+    @apply dark:bg-background/40 dark:backdrop-blur-sm;
+  }
+
+  /* Toolbar controls that belong together (a page's filter buttons) as one joined
+   * group: the look of `.control` around them all, a divider between them. Each
+   * button inside is a `.control-group-item`. The group has the height of a `.control`
+   * (h-8, its border included) and its buttons fill the height inside the border, so
+   * the group lines up with the search box and the menu button beside it. */
+  .control-group {
+    @apply inline-flex h-8 items-stretch rounded-md border border-input bg-card shadow-card;
+    @apply divide-x divide-input;
+    @apply dark:bg-background/40 dark:backdrop-blur-sm;
+  }
+
+  .control-group-item {
+    @apply relative inline-flex items-center justify-center transition-colors;
+    @apply first:rounded-l-md last:rounded-r-md;
+    @apply hover:bg-accent hover:text-accent-foreground;
+    @apply focus-visible:z-10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply font-sans bg-background text-foreground antialiased;
+  }
+  html {
+    @apply font-sans;
+    /* Keep overflow-y: scroll so the scrollbar is always visible.
+       Do NOT use scrollbar-gutter: stable alone — reka-ui's scroll-lock
+       adds body paddingRight on top, causing a double-width gap. */
+    overflow-y: scroll;
+  }
+}
+
+/* Thin scrollbar utility — use class="thin-scrollbar" on any overflow container */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, currentColor 20%, transparent) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 3px;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+/* Grid texture + radial glow matching webinar bg-grid and bg-glow */
+.dark body {
+  background-color: var(--background);
+  background-image:
+    radial-gradient(ellipse at 70% 20%, rgba(71, 255, 215, 0.08) 0%, transparent 60%),
+    linear-gradient(rgba(71, 255, 215, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(71, 255, 215, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 80px 80px, 80px 80px;
+  background-attachment: fixed;
+}
+
+/* Error toasts carry no icon: beside the close button in the corner, any icon
+ * on the left read as a second close button. The library draws its own error
+ * icon when ours is absent, so the icon's box is hidden, not only emptied, and
+ * the text and its buttons start at the toast's edge. */
+[data-sonner-toaster] [data-sonner-toast][data-styled='true'][data-type='error'] [data-icon] {
+  display: none;
+}
+
+/* A toast keeps its height when the pointer is over it. On hover the library
+ * expands the stack and fixes each toast's height to the height it measured once,
+ * when the toast first appeared. A toast that is updated in place (a loading toast
+ * that becomes its failure, a crash toast that learns whether its report was saved)
+ * has more text than it had then, so it shrank on hover and grew back after. Its
+ * own content decides its height instead. */
+[data-sonner-toaster] [data-sonner-toast][data-mounted='true'][data-expanded='true'] {
+  height: auto;
+}
+
+/* Printing -- the Documentation page's "Save as PDF" turns the page over to the
+ * browser's own print engine (no PDF library). The app's own chrome never
+ * prints: the navigation menu, in both its shapes (the sidebar and the sheet it
+ * becomes on a narrow screen), and the toasts, which are screen notices. The
+ * printed page carries its own rules with it (DocumentationPage.vue): a page
+ * that wants a print layout of its own adds to its scoped styles the same way. */
+@media print {
+  [data-slot='sidebar'] {
+    display: none !important;
+  }
+  [data-sonner-toaster] {
+    display: none !important;
+  }
+}

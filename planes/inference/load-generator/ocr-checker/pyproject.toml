@@ -1,0 +1,25 @@
+[project]
+name = "ocr-checker"
+version = "1.0.0"
+description = "What the olmOCR-Bench checker imports to score an OCR full pass, in the OCR load generator image"
+requires-python = ">=3.12"
+# The checker's own source is not a dependency: the image takes olmocr/bench at its
+# pinned release commit (Dockerfile.ocr), and these are the packages that source imports
+# on the scoring path. Its other dependencies (cloud storage, PDF rendering, model
+# clients) are not installed.
+dependencies = [
+    "beautifulsoup4",
+    "fuzzysearch",
+    # The checker parses the rendered formulas' MathML with BeautifulSoup's "xml" parser,
+    # which is lxml: without it a math test cannot compare what was drawn.
+    "lxml",
+    "numpy",
+    "playwright",
+    "rapidfuzz",
+    "tqdm",
+]
+
+[tool.uv]
+package = false
+# SECURITY.md (supply chain): no version published less than 7 days before the lock.
+exclude-newer = "2026-11-21T00:00:00Z"

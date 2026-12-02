@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1/benchmark.schema.json",
+  "title": "Deploy profile benchmark",
+  "description": "One benchmark of a deploy profile: how fast it served on one set of GPUs. A profile keeps every benchmark as a file of its own in its benchmarks/ directory, named <measured_on>-llmperfbench.yaml (a second file of the same day adds a short id of its own before .yaml). Results compare when their workload ids share a name and a major version; the load generator defines every workload and every figure (onprem-ai-load-generator, its WORKLOADS.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["$schema", "measured_on", "subject", "run", "results"],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1/benchmark.schema.json",
+      "description": "The schema this file is written against, by its ID.",
+      "errorMessage": "must be https://schemas.onprem.ai/ai-deploy-profiles/v1/benchmark.schema.json, the ID of the benchmark file schema this control plane validates"
+    },
+    "measured_on": {
+      "type": "string",
+      "format": "date",
+      "description": "The day the benchmark ran.",
+      "errorMessage": "must be a calendar date written as a quoted string YYYY-MM-DD, such as '2026-11-08'"
+    },
+    "measured_by": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Who ran it: a person or an organisation, as they want to be credited."
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hardware", "engine", "compose_sha256"],
+      "description": "What was measured.",
+      "properties": {
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gpu"],
+          "description": "The GPUs the replica ran on. They may differ from the GPUs the profile is qualified on: a benchmark on other hardware is how a profile learns how it runs there.",
+          "properties": {
+            "gpu": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["product", "count"],
+              "properties": {
+                "product": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The hardware catalog's product id of the GPUs, such as nvidia-rtx-pro-6000-blackwell."
+                },
+                "count": {"type": "integer", "minimum": 1, "description": "How many GPUs the replica ran on."}
+              }
+            }
+          }
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image"],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The engine image the replica ran, as the profile names it."
+            }
+          }
+        },
+        "compose_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 of the profile's compose file as it was deployed: the engine's settings these figures belong to."
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["load_generator"],
+      "properties": {
+        "load_generator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image"],
+          "properties": {
+            "image": {"type": "string", "minLength": 1, "description": "The load generator image, by digest."},
+            "version": {"type": ["string", "null"], "minLength": 1, "description": "The load generator's own version."}
+          }
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"$ref": "#/$defs/result"}
+    },
+    "journal": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$",
+      "description": "The journal entry that records the run, a file of the profile such as journal/2026-11-08-benchmark.md."
+    }
+  },
+  "$defs": {
+    "series": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": ["number", "null"]},
+      "description": "One value per level, in the order of concurrency; null where the level could not measure it."
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workload", "stop_reason", "levels"],
+      "properties": {
+        "workload": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*/[0-9]+\\.[0-9]+\\.[0-9]+$",
+          "description": "The versioned workload id, name/major.minor.patch, such as mixed-load/1.0.0. Results compare only when name and major version match."
+        },
+        "stop_reason": {
+          "enum": ["plateau", "request-failed", "time-to-first-token-limit", "max-concurrency", "cancelled"],
+          "description": "Why the workload stopped raising the concurrency."
+        },
+        "plateau_concurrency": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "The lowest level whose throughput reached 95 percent of the workload's best. Null unless stop_reason is plateau."
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["concurrency"],
+          "description": "One array per series, each with one value per level in the order of concurrency.",
+          "properties": {
+            "concurrency": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1}},
+            "window_seconds": {"$ref": "#/$defs/series"},
+            "requests": {"$ref": "#/$defs/series"},
+            "requests_failed": {"$ref": "#/$defs/series"},
+            "requests_per_second": {"$ref": "#/$defs/series"},
+            "prefill_tokens_per_second": {"$ref": "#/$defs/series"},
+            "decode_tokens_per_second": {"$ref": "#/$defs/series"},
+            "decode_tokens_per_second_cv": {"$ref": "#/$defs/series"},
+            "time_to_first_token_seconds_p50": {"$ref": "#/$defs/series"},
+            "time_to_first_token_seconds_p90": {"$ref": "#/$defs/series"},
+            "time_to_first_token_seconds_p95": {"$ref": "#/$defs/series"},
+            "inter_token_latency_seconds_p50": {"$ref": "#/$defs/series"},
+            "inter_token_latency_seconds_p90": {"$ref": "#/$defs/series"},
+            "inter_token_latency_seconds_p95": {"$ref": "#/$defs/series"},
+            "request_latency_seconds_p50": {"$ref": "#/$defs/series"},
+            "request_latency_seconds_p90": {"$ref": "#/$defs/series"},
+            "request_latency_seconds_p95": {"$ref": "#/$defs/series"},
+            "prompt_tokens_mean": {"$ref": "#/$defs/series"},
+            "prompt_tokens_stddev": {"$ref": "#/$defs/series"},
+            "completion_tokens_mean": {"$ref": "#/$defs/series"},
+            "completion_tokens_stddev": {"$ref": "#/$defs/series"}
+          }
+        }
+      }
+    }
+  }
+}

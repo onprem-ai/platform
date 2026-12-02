@@ -1,0 +1,14 @@
+# The shipped default Alertmanager configuration: every alert routes to the
+# blackhole receiver, so nothing leaves the platform until an operator turns
+# notifications on. It runs while no configuration is stored under
+# Notifications (control_plane_settings.alertmanager_config is NULL), and the
+# Notifications page shows it as the starting point for one.
+route:
+  receiver: blackhole
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: blackhole

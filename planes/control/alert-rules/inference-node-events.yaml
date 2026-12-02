@@ -1,0 +1,113 @@
+# Whether an inference node's events reach the control plane.
+#
+# The node keeps its events on its own disk until the control plane confirms
+# it holds them, one event stream per payload kind: model events (a replica
+# changed phase, a Docker call failed, a health check failed), error
+# reports, and software update notices (node series
+# onprem_ai_inference_node_event_stream_*, labeled payload_kind). Each stream
+# is delivered in order, so one event the control plane never takes holds
+# every later event of that kind. These rules exist because of one recorded
+# incident: a single event the node could never send held every error report
+# behind it for fifteen hours, and nothing alerted
+# (docs/learnings/260926-stuck-software-update-notice-blocked-node-reports.md).
+#
+# The age of the oldest undelivered event is the signal, not the count: a
+# stream that stopped moving shows within minutes however few events wait.
+# A new payload kind is a new label value on these rules, never a new rule;
+# the operator-facing name of each kind is the template in the descriptions,
+# and a test pins that every kind the node writes has one.
+#
+# "Report" in operator text means an error report and nothing else: the
+# payload kind error-report is named as such, every other kind is an event.
+#
+# The node series carry only the inference node's id. Every rule joins the
+# display name from onprem_ai_control_plane_inference_node_connected so the alert
+# names the machine the way the Servers page does; the delivery rules join
+# only nodes the control plane hears from, because a lost node already has
+# InferenceNodeLost and its events cannot move until it is back.
+groups:
+  - name: inference-node-events
+    rules:
+      # Events waiting on the node for 10 minutes while it is connected:
+      # the control plane is not taking them, or the node cannot send them.
+      - alert: InferenceNodeEventsDelayed
+        expr: >-
+          (
+            max by (inference_node_id, payload_kind) (
+              onprem_ai_inference_node_event_stream_oldest_undelivered_age_seconds
+            ) > 600
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected == 1) * 0 + 1)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} is holding events it cannot deliver"
+          description: >-
+            The inference node {{ $labels.display_name }} is connected, but
+            its oldest undelivered {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event{{ else if eq $labels.payload_kind "error-report" }}error report{{ else if eq $labels.payload_kind "software-update" }}software update notice{{ else }}{{ $labels.payload_kind }} event{{ end }}
+            has waited {{ $value | humanizeDuration }} to reach the control
+            plane. Until it moves, the Error reports page and the node's
+            history are missing what the node saw. The node's log names the
+            reason once when it started, and again every fifteen minutes
+            while it lasts. An event the node can never send is set aside on
+            its own, with an error report to send to support; a wait that
+            persists is usually the control plane refusing the event, so
+            check the control plane's log for the same inference node.
+
+      # The same, for an hour: whatever holds the events is not clearing on
+      # its own.
+      - alert: InferenceNodeEventsStuck
+        expr: >-
+          (
+            max by (inference_node_id, payload_kind) (
+              onprem_ai_inference_node_event_stream_oldest_undelivered_age_seconds
+            ) > 3600
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected == 1) * 0 + 1)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} has not delivered its events for over an hour"
+          description: >-
+            The inference node {{ $labels.display_name }} has been connected
+            while its oldest undelivered {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event{{ else if eq $labels.payload_kind "error-report" }}error report{{ else if eq $labels.payload_kind "software-update" }}software update notice{{ else }}{{ $labels.payload_kind }} event{{ end }}
+            waited {{ $value | humanizeDuration }}. What happens on this node
+            is not reaching the control plane. This does not clear on its
+            own, and it is a defect rather than something to fix on the
+            node: the node's log names the reason (the line "could not
+            deliver this inference node's events"), and the node wrote an
+            error report about it, which reaches the Error reports page once
+            its events move again. Send support the log line and the node's
+            name.
+
+      # An event the node can never send was set aside. The node keeps it
+      # for inspection and wrote one error report about it; the events
+      # behind it carry on. The set-aside count only grows, so the rule
+      # fires on the growth, not the level.
+      - alert: InferenceNodeEventSetAside
+        expr: >-
+          (
+            max by (inference_node_id, payload_kind) (
+              delta(onprem_ai_inference_node_event_stream_set_aside_events[30m])
+            ) > 0
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        keep_firing_for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} set aside an event it can never deliver"
+          description: >-
+            The inference node {{ $labels.display_name }} found
+            {{ $value | printf "%.0f" }} {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event(s){{ else if eq $labels.payload_kind "error-report" }}error report(s){{ else if eq $labels.payload_kind "software-update" }}software update notice(s){{ else }}{{ $labels.payload_kind }} event(s){{ end }}
+            it can never send to the control plane and set them aside, so
+            the events behind them keep flowing. This is a defect, not
+            something to fix on the node: an error report has been
+            generated for each one; send it to support with its error
+            report id from the Error reports page, filtered to this node.

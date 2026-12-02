@@ -1,0 +1,232 @@
+name: machine-e2e
+
+# Test a release candidate the two ways a customer reaches its release
+# (docs/architecture/updates.md, "Release candidates"), each on a clean Ubuntu
+# machine of its own (release/e2e/run-machine-e2e.sh). The runner is the
+# machine: a disposable Ubuntu VM with systemd, Docker and passwordless sudo,
+# which the run installs into and throws away.
+#
+# - fresh-install: the tree, before anything of it is published. Releases built
+#   from the tree are served by a scratch release server on the machine: the
+#   one-line installer installs the first for both planes, then the control
+#   plane and the inference node update between them, once without and once
+#   with a change to the programs the inference node runs as root, and a broken
+#   release goes back.
+# - update-from-promoted-release: a candidate that is published and not yet
+#   promoted. The newest promoted release is installed as published, the
+#   control plane asks the real release server, and the test asserts that the
+#   server offers the candidate and that the update to it works. Nothing is
+#   built and nothing is redirected.
+#
+# The publish workflow calls it twice for a candidate, both at the start of its
+# run: fresh-install beside the builds and the upload, and
+# update-from-promoted-release with wait_for_publication, which installs the
+# starting release while the candidate is built and uploaded, and waits for
+# the candidate's publication before it takes the update.
+
+on:
+  workflow_dispatch:
+    inputs:
+      way:
+        description: "Which way to run: all runs fresh-install, and update-from-promoted-release when candidate is given"
+        type: choice
+        options: [all, fresh-install, update-from-promoted-release]
+        default: all
+      candidate:
+        description: "update-from-promoted-release: the published release the release server must offer as the next step (for example 5.9.0-rc.1). The test never names it to the control plane: it fails when the offer is another release"
+        required: false
+        default: ""
+      channel:
+        description: "update-from-promoted-release: the control plane's software update channel (rc or stable)"
+        required: false
+        default: rc
+      starting_release:
+        description: "update-from-promoted-release: the published release to install first. Empty: the newest promoted release, asked from the release server. Only for developing and checking this test without a new candidate (5.8.0, channel stable, candidate 5.8.1); it does not choose the update's target"
+        required: false
+        default: ""
+      data_in_install_directory:
+        description: "fresh-install: keep the first release's data in the install directory, as a release before 5.8.0 does, so the first update moves it while that layout's keeper runs"
+        type: boolean
+        required: false
+        default: false
+  workflow_call:
+    inputs:
+      way:
+        description: "fresh-install or update-from-promoted-release"
+        type: string
+        required: true
+      candidate:
+        description: "update-from-promoted-release: the published release the release server must offer as the next step"
+        type: string
+        required: false
+        default: ""
+      channel:
+        description: "update-from-promoted-release: the control plane's software update channel"
+        type: string
+        required: false
+        default: rc
+      starting_release:
+        description: "update-from-promoted-release: the published release to install first; empty is the newest promoted release"
+        type: string
+        required: false
+        default: ""
+      wait_for_publication:
+        description: "update-from-promoted-release: the candidate may still be uploading when the job starts. The starting release is installed first, then the job waits up to 60 minutes for the release server to name the candidate as the channel's newest release"
+        type: boolean
+        required: false
+        default: false
+  push:
+    branches: [e2e/**, main]
+    # The paths release/e2e/machine-e2e-reuse.sh counts as untested too: a
+    # commit that changes only these is tested by its parent's run.
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+
+permissions:
+  contents: read
+  # The fresh-install job cancels its run when it fails (its last step); called
+  # from the publish workflow, that is the publish run.
+  actions: write
+
+# One group for each way: the publish workflow calls this workflow once for each
+# way in one run, and the second call must not cancel the first.
+concurrency:
+  # Main runs every commit's test to its end, each in a group of its own: a
+  # release candidate reuses the run of the commit its tree equals
+  # (release/e2e/machine-e2e-reuse.sh), and a newer commit must not cancel it.
+  group: machine-e2e-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}-${{ inputs.way || 'all' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # On main, a commit that changes nothing the test builds (a release's version
+  # bump, a docs change) is tested by the run of the commit before it: its
+  # fresh-install job is skipped, so its run never reads as a passed test.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.plan.outputs.test }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+      - name: Decide whether this commit needs its own test
+        id: plan
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == push && "${{ github.ref }}" == refs/heads/main ]] &&
+             git rev-parse -q --verify HEAD^1 >/dev/null &&
+             release/e2e/machine-e2e-reuse.sh same-test HEAD^1 HEAD; then
+            echo "The run of $(git rev-parse --short HEAD^1) tests this commit; no test of its own."
+            echo "test=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "test=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  fresh-install:
+    needs: [plan]
+    if: inputs.way != 'update-from-promoted-release' && needs.plan.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    # The catalog git server's image is the one publish.yml shipped, pulled from
+    # our registry. A pin or Dockerfile no release has built yet is built here
+    # from source: about 26 minutes more, which this limit still covers.
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            planes/inference/container-admission-control/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+            planes/control/ctl/go.sum
+      # The run builds four releases (an inference node, the control plane's
+      # command line and nine images each) and installs them: about 20 GB. The
+      # runner starts with about 11 GB free, so the SDKs this run never uses
+      # (Android, .NET, GHC, CodeQL) are removed, as is usual on GitHub-hosted
+      # runners. Removing them takes about 2.5 minutes of disk work, so it runs
+      # in the background while the first release builds, which is mostly CPU
+      # work and uses only a few GB in its first minutes; the 22 GB are free
+      # long before the releases need them. The runner keeps a step's background
+      # process running until the job ends. The step after the e2e shows what
+      # the removal printed and the disk at the end.
+      - name: Free disk space for the four releases, in the background
+        run: |
+          set -euo pipefail
+          df -h / | tail -1
+          nohup sh -c 'sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; echo "removed, exit $?, at $(date -u +%T)"' \
+            >"$RUNNER_TEMP/free-disk-space.log" 2>&1 &
+      - name: The machine as it starts
+        run: |
+          set -euo pipefail
+          . /etc/os-release && echo "$PRETTY_NAME"
+          docker version --format 'Docker {{.Server.Version}}'
+          docker compose version
+          go version
+          df -h / | tail -1
+      - name: Install the tree's build, then update both planes, without and with a root program change
+        env:
+          # A dispatch names it; an e2e/** branch sets the repository variable
+          # E2E_DATA_IN_INSTALL_DIRECTORY to 1.
+          E2E_DATA_IN_INSTALL_DIRECTORY: ${{ (inputs.data_in_install_directory || vars.E2E_DATA_IN_INSTALL_DIRECTORY == '1') && '1' || '' }}
+        run: release/e2e/run-machine-e2e.sh fresh-install
+      - name: The disk as the run ends, and the background removal's record
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/free-disk-space.log" || true
+          df -h / | tail -1
+      # The first failed job decides the run: a candidate is published only when
+      # every job passes, so the other jobs are cancelled rather than left running
+      # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
+      # matrix's fail-fast stops only that matrix), so each job carries this step.
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
+  # The candidate is published when this takes the update (with
+  # wait_for_publication, the job waits for that after installing the starting
+  # release), so a failure here cancels and unpublishes nothing: it fails the
+  # run, and the promote mode of the publish workflow refuses a candidate whose
+  # run did not pass these jobs. A publish run whose upload fails is cancelled,
+  # and this job with it.
+  update-from-promoted-release:
+    if: inputs.way != 'fresh-install' && inputs.candidate != ''
+    name: update-from-promoted-release (${{ matrix.update_started_with }})
+    strategy:
+      # Each entry answers its own question, so one failing does not stop the other.
+      fail-fast: false
+      matrix:
+        # api: the update is requested through the control plane's API. command:
+        # sudo onprem-ai-ctl update on the machine, which asks in the channel of
+        # the installed release: a promoted release gets no release candidate
+        # from it, so it runs only in the stable channel.
+        update_started_with: ${{ fromJSON(inputs.channel == 'stable' && '["api", "command"]' || '["api"]') }}
+    runs-on: ubuntu-24.04
+    # About 10 minutes of test; with wait_for_publication, up to 60 minutes
+    # more waiting for the candidate's upload.
+    timeout-minutes: ${{ inputs.wait_for_publication && 90 || 45 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The machine as it starts
+        run: |
+          set -euo pipefail
+          . /etc/os-release && echo "$PRETTY_NAME"
+          docker version --format 'Docker {{.Server.Version}}'
+          docker compose version
+          df -h / | tail -1
+      - name: Install the starting release as published, then take the update the release server offers
+        env:
+          E2E_CANDIDATE: ${{ inputs.candidate }}
+          E2E_CHANNEL: ${{ inputs.channel }}
+          E2E_STARTING_RELEASE: ${{ inputs.starting_release }}
+          E2E_UPDATE_STARTED_WITH: ${{ matrix.update_started_with }}
+          E2E_WAIT_FOR_PUBLICATION_MINUTES: ${{ inputs.wait_for_publication && '60' || '0' }}
+        run: release/e2e/run-machine-e2e.sh update-from-promoted-release

@@ -1,0 +1,241 @@
+plans:
+  single-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  single-engine-v2:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: a-container-replica-without-health-check-reaches-ready
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          revision: 1
+          replicas:
+            - id: r1
+              phase: READY
+              progress: 0
+              message: ""
+              containers:
+                - {name: engine, state: RUNNING, health: HEALTHY}
+              ports:
+                - {container: engine, container_port: 8080, exposure: GATEWAY, protocol: TCP}
+          resource_results:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          container_runtime_calls:
+            r1: [start]
+          image_pulls: []
+          store:
+            r1: {phase: READY, network: true, containers: [engine]}
+          error_reports:
+            r1: []
+
+  - name: a-replica-no-longer-desired-is-stopped-and-forgotten
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          revision: 2
+          replicas: []
+          resource_results: []
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->STOPPING
+              - STOPPING->STOPPED
+          container_runtime_calls:
+            r1: [start, stop, remove]
+          store:
+            r1: null
+
+  - name: the-same-revision-delivered-twice-changes-nothing
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          revision: 1
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-newer-revision-that-leaves-the-replica-unchanged-keeps-it-running
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          revision: 2
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+
+  - name: an-older-revision-is-ignored
+    steps:
+      - apply:
+          revision: 5
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 4
+          replicas: []
+      - observe:
+          revision: 5
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+
+  - name: a-changed-spec-replaces-the-replica-in-place
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine-v2}
+      - observe:
+          revision: 2
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+          store:
+            r1: {phase: READY, network: true, containers: [engine]}
+
+  - name: two-independent-replicas-run-side-by-side
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc-a, plan: single-engine}
+            - {id: r2, service: svc-b, plan: single-engine-v2}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+            - {id: r2, phase: READY}
+          resource_results:
+            - {id: r1, phase: READY}
+            - {id: r2, phase: READY}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r2, service: svc-b, plan: single-engine-v2}
+      - observe:
+          replicas:
+            - {id: r2, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: [start]
+
+  - name: a-replica-removed-while-waiting-is-cancelled-before-it-starts
+    steps:
+      - set_artifacts:
+          weights: {onprem-ai/model-a: IN_PROGRESS}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: DEPENDENCIES_LOADING}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          replicas: []
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - cancelled
+              - DEPENDENCIES_LOADING->STOPPING
+              - STOPPING->STOPPED
+          container_runtime_calls:
+            r1: []
+          store:
+            r1: null

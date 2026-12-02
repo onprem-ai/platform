@@ -1,0 +1,103 @@
+# The OCR load generator (onprem-ai-load-generator with the olmOCR-Bench
+# checker): the image a replica job runs for an OCR benchmark. The other
+# benchmarks run the small image of ./Dockerfile; this one adds what scoring
+# an OCR full pass needs, and nothing else starts it (an on-demand image,
+# built once per change of this folder, release/built-once-images.txt).
+#
+# It holds the same program, built the same way, and beside it under
+# /opt/ocr-checker:
+#   - score.py, which the program starts after an ocr-pages full pass
+#     (--ocr-checker /opt/ocr-checker/score.py);
+#   - the checker's own source, olmocr/bench of github.com/allenai/olmocr at
+#     the commit of its release 0.4.27 (Apache-2.0), fetched by that commit
+#     and checked against its sha256. Only the files the scoring path imports
+#     are kept;
+#   - the benchmark's test definitions (allenai/olmOCR-bench, ODC-By 1.0) at
+#     the commit the page set is rendered from, each checked against its
+#     sha256;
+#   - the packages that source imports, from the lock (ocr-checker/uv.lock);
+#   - headless Chromium, which the checker's math tests render formulas with
+#     (KaTeX through Playwright), at the revision the locked Playwright
+#     names, with the system libraries it needs from the base image's
+#     distribution.
+#
+# The build loads every test once: loading a math test renders its reference
+# formula, and the checker keeps the rendering in its cache
+# (~/.cache/olmocr), so a run renders only the answers' formulas.
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+ARG TARGETOS
+ARG TARGETARCH
+# The version the program reports in its start record: the image's tag
+# (release/built-once-images.sh tag), "dev" for a local build.
+ARG VERSION=dev
+WORKDIR /src
+COPY go.mod ./
+COPY . ./
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+    -ldflags "-s -w -X main.version=${VERSION}" -o /onprem-ai-load-generator ./cmd/onprem-ai-load-generator
+
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS checker
+COPY --from=ghcr.io/astral-sh/uv:0.11.19@sha256:b46b03ddfcfbf8f547af7e9eaefdf8a39c8cebcba7c98858d3162bd28cf536f6 /uv /bin/
+ENV UV_PROJECT_ENVIRONMENT=/opt/ocr-checker/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
+    UV_PYTHON_DOWNLOADS=never
+WORKDIR /opt/ocr-checker
+COPY ocr-checker/pyproject.toml ocr-checker/uv.lock ./
+RUN uv sync --frozen --no-dev
+
+ARG OLMOCR_COMMIT=1e139a5ea61f1668164e6b63357d7284a8391615
+ADD --checksum=sha256:9cfd13c6dad3838d9baa142e25bf78eb7b3c055ab20211af17dea1a14b8dec00 \
+    https://github.com/allenai/olmocr/archive/${OLMOCR_COMMIT}.tar.gz /tmp/olmocr.tar.gz
+RUN mkdir /tmp/olmocr && tar -xzf /tmp/olmocr.tar.gz -C /tmp/olmocr --strip-components=1 \
+    && mkdir -p olmocr/bench/katex \
+    && cp /tmp/olmocr/LICENSE olmocr/LICENSE \
+    && cp /tmp/olmocr/olmocr/__init__.py /tmp/olmocr/olmocr/version.py /tmp/olmocr/olmocr/repeatdetect.py olmocr/ \
+    && cp /tmp/olmocr/olmocr/bench/__init__.py /tmp/olmocr/olmocr/bench/tests.py olmocr/bench/ \
+    && cp /tmp/olmocr/olmocr/bench/katex/__init__.py /tmp/olmocr/olmocr/bench/katex/render.py \
+          /tmp/olmocr/olmocr/bench/katex/katex.min.js /tmp/olmocr/olmocr/bench/katex/katex.min.css \
+          /tmp/olmocr/olmocr/bench/katex/auto-render.min.js olmocr/bench/katex/ \
+    && rm -rf /tmp/olmocr /tmp/olmocr.tar.gz
+
+ARG OLMOCR_BENCH_TESTS=https://huggingface.co/datasets/allenai/olmOCR-bench/resolve/54a96a6fb6a2bd3b297e59869491db4d3625b711/bench_data
+ADD --checksum=sha256:5c1ba4770168a2312bf248c8b0125ed2279ec9f664ce64ba7cb52e3c41e4987c ${OLMOCR_BENCH_TESTS}/arxiv_math.jsonl tests/arxiv_math.jsonl
+ADD --checksum=sha256:315822b0fcd684eab7099bfb162ea45dc2384b23874be9529d60cd85b7e9c274 ${OLMOCR_BENCH_TESTS}/headers_footers.jsonl tests/headers_footers.jsonl
+ADD --checksum=sha256:9ebe6a5fa690e78098e088b9eb677c4bb4212ed9b946be80b2d79a1a6c2a0e1a ${OLMOCR_BENCH_TESTS}/long_tiny_text.jsonl tests/long_tiny_text.jsonl
+ADD --checksum=sha256:50192fd72f18434f3303b501bc9347763fb4b865238b7636604d3f6ebdf01595 ${OLMOCR_BENCH_TESTS}/multi_column.jsonl tests/multi_column.jsonl
+ADD --checksum=sha256:0cb14b2a5c3a08383f256931f79d1deea737e2635e0f1766b0fe0377f9416a0d ${OLMOCR_BENCH_TESTS}/old_scans.jsonl tests/old_scans.jsonl
+ADD --checksum=sha256:aa514fb0c4c06aa077cadf316c2aede9716f62088ea1011683e059f7be67a8bd ${OLMOCR_BENCH_TESTS}/old_scans_math.jsonl tests/old_scans_math.jsonl
+ADD --checksum=sha256:e37a99bd60de56c62cd3f4c1b7910b603641901c15ae119f849ffefa86cde120 ${OLMOCR_BENCH_TESTS}/table_tests.jsonl tests/table_tests.jsonl
+# A file added from a URL is readable by root only: the checker runs as the
+# job's user.
+RUN chmod 0755 tests && chmod 0644 tests/*.jsonl
+COPY ocr-checker/score.py ocr-checker/ATTRIBUTION.txt ./
+
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+COPY --from=checker /opt/ocr-checker /opt/ocr-checker
+# The browsers at a path every user reads; the checker's cache under a home of
+# its own.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    HOME=/opt/ocr-checker/home \
+    PATH=/opt/ocr-checker/venv/bin:$PATH
+# libatomic1: Playwright's own driver needs it before it can install anything.
+# libzstd1: the base image's 1.5.7+dfsg-1 carries a HIGH information disclosure
+# (uninitialized buffer); Debian's security update 1.5.7+dfsg-1+deb13u1 fixes it,
+# and the image scan refuses the image without it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && apt-get install -y --no-install-recommends --only-upgrade libzstd1 \
+    && python -m playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && chmod 0755 /opt/ocr-checker/score.py \
+    && mkdir -p "$HOME" \
+    && python /opt/ocr-checker/score.py --load-only \
+    && chmod -R a+rwX "$HOME"
+COPY --from=build /onprem-ai-load-generator /onprem-ai-load-generator
+# Not root: the program sends requests to the endpoint it is given, reads the
+# page set the node mounts read-only at /benchmark-files (through the reader
+# group onprem-ai-readers the node adds to the job's container), writes the
+# page texts of a full pass under the system temporary directory, and starts
+# the checker on them.
+USER 1000:1000
+ENTRYPOINT ["/onprem-ai-load-generator"]

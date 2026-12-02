@@ -1,0 +1,13 @@
+# swe-bench-polyglot60 for the eight models of the coding comparison, 6 agents per replica (prune224: 4, its
+# request limit). Two lanes share the four GPUs; the four-GPU model runs alone at the end.
+# test_window=30 gives the GPU memory workstream 30 minutes on the deployment after the run (OVERBOOK_TEST_*).
+a run coder210 0,1 swep:6 test_window=30
+a run ds40731 0,1 swep:6
+a run ernie55 0,1 swep:6
+a run prune224 0,1 swep:4 test_window=30
+b run hy4flash 2,3 swep:6
+b run ling32air 2 swep:6
+join
+a run qwen38fn 0,1 swep:6
+join
+a run unpruned 0,1,2,3 swep:6

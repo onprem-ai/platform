@@ -1,0 +1,105 @@
+# The model weights cache key of a source, as cases both derivations run: the
+# control plane's (Python, control_plane/model_weight_providers) and the inference
+# node's (Go, internal/modelweights/providers). The key is computed from the source,
+# the same on every inference node, and is the directory name of the cached files,
+# so the two must agree byte for byte; a change to a provider's rule lands here and
+# in both derivations in one change, or both test suites fail.
+#
+# A source with no `files` downloads the whole repository; `files: []` selects no
+# file. A refused source must be refused by both, and each refusal's message must
+# contain every string in `names`.
+accepted:
+- name: onprem-ai whole repository
+  source:
+    provider: onprem-ai
+    repository: unsloth--Qwen3.8-27B-NVFP4--model
+  model_weights_cache_key: unsloth--Qwen3.8-27B-NVFP4--model
+- name: onprem-ai file selection
+  source:
+    provider: onprem-ai
+    repository: unsloth--Qwen3.8-27B-NVFP4--model
+    files:
+    - model.safetensors
+    - config.json
+    - tokenizer.json
+  model_weights_cache_key: unsloth--Qwen3.8-27B-NVFP4--model--sel-82616f5
+- name: onprem-ai selection order does not matter
+  source:
+    provider: onprem-ai
+    repository: unsloth--Qwen3.8-27B-NVFP4--model
+    files:
+    - tokenizer.json
+    - config.json
+    - model.safetensors
+  model_weights_cache_key: unsloth--Qwen3.8-27B-NVFP4--model--sel-82616f5
+- name: onprem-ai empty selection
+  source:
+    provider: onprem-ai
+    repository: org--Model--model
+    files: []
+  model_weights_cache_key: org--Model--model--sel-e3b0c44
+- name: onprem-ai benchmark set
+  source:
+    provider: onprem-ai
+    repository: onprem-ai--olmOCR-bench--pages-200dpi
+  model_weights_cache_key: onprem-ai--olmOCR-bench--pages-200dpi
+- name: huggingface whole repository
+  source:
+    provider: huggingface
+    repository: Qwen/Qwen3-8B
+    revision: 9c2e5a1f04b7d3e8a6c0b1f2e3d4c5b6a7980112
+  model_weights_cache_key: Qwen--Qwen3-8B--commit-9c2e5a1
+- name: huggingface file selection
+  source:
+    provider: huggingface
+    repository: Qwen/Qwen3-8B
+    revision: 9c2e5a1f04b7d3e8a6c0b1f2e3d4c5b6a7980112
+    files:
+    - model-00001-of-00002.safetensors
+    - model-00002-of-00002.safetensors
+    - config.json
+  model_weights_cache_key: Qwen--Qwen3-8B--commit-9c2e5a1--sel-01b9e7b
+- name: huggingface second commit
+  source:
+    provider: huggingface
+    repository: Qwen/Qwen3-8B
+    revision: e41b0d2c9a630000000000000000000000000000
+  model_weights_cache_key: Qwen--Qwen3-8B--commit-e41b0d2
+refused:
+- name: onprem-ai name over 255 bytes
+  source:
+    provider: onprem-ai
+    repository: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    files:
+    - x
+  names:
+  - '255'
+- name: huggingface branch instead of commit
+  source:
+    provider: huggingface
+    repository: Qwen/Qwen3-8B
+    revision: main
+  names:
+  - revision
+  - main
+- name: huggingface repository without org
+  source:
+    provider: huggingface
+    repository: Qwen3-8B
+    revision: 9c2e5a1f04b7d3e8a6c0b1f2e3d4c5b6a7980112
+  names:
+  - Qwen3-8B
+- name: onprem-ai selected path escaping
+  source:
+    provider: onprem-ai
+    repository: org--Model--model
+    files:
+    - ../etc/passwd
+  names:
+  - ../etc/passwd
+- name: onprem-ai repository name with a slash
+  source:
+    provider: onprem-ai
+    repository: onprem-ai/olmOCR-bench--pages-200dpi
+  names:
+  - must be a single path component

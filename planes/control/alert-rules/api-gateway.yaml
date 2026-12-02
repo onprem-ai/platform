@@ -1,0 +1,73 @@
+# API gateway alert rules over the API gateway's own series
+# (api_gateway/gateway_metrics.py, pushed to VictoriaMetrics by the API
+# gateway).
+#
+# A single refusal is the API gateway working as designed: it shed load
+# instead of letting an engine degrade. These rules deliberately fire only
+# on a SUSTAINED nonzero rate -- a refusal rate that stays above zero for 15
+# minutes means limits are mistuned for real demand or demand now exceeds
+# capacity, not a brief self-resolving burst.
+groups:
+  - name: api-gateway
+    rules:
+      - alert: ApiGatewayRejectionsSustained
+        expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} keeps refusing requests"
+          description: >-
+            The API gateway has refused requests for model
+            {{ $labels.routing_model_id }} at a non-zero rate for 15 or
+            more minutes. One refusal is load shedding; a sustained rate
+            means the model's limits are mistuned for real demand, or
+            demand now exceeds what the model can serve. Check the model's
+            readiness and the refusal reasons on the usage page.
+
+      - alert: ApiGatewayFirstTokenDeadlinesSustained
+        expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="ttft_deadline"}[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} keeps missing the first-token deadline"
+          description: >-
+            Requests for model {{ $labels.routing_model_id }} keep
+            producing no first token within the deadline. The API gateway
+            admits them but the engine does not answer in time. Check for
+            engine degradation or GPU contention on the model's inference
+            node.
+
+      - alert: ApiGatewayMetricsPushFailures
+        expr: rate(onprem_ai_api_gateway_metrics_push_failures_total[10m]) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API gateway's metric samples are not reaching the metrics database"
+          description: >-
+            The API gateway has failed to push its metric samples for 15
+            or more minutes. Usage numbers and charts lose data while this
+            fires. Check the metrics database's availability; the API
+            gateway itself keeps serving requests.
+
+      # Any request routed at random because the routing component could not decide
+      # (replica_selection="random_fallback"), for 5 minutes. Each streak of such
+      # decisions writes one error report carrying the component's own words.
+      - alert: ApiGatewayReplicaSelectionFallback
+        expr: sum(rate(onprem_ai_api_gateway_requests_total{replica_selection="random_fallback"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API gateway is spreading requests across replicas at random"
+          description: >-
+            The API gateway's routing component could not choose a replica
+            for some requests, so the API gateway sent them to a random
+            replica of the model: models keep answering, but repeated prompts
+            are slower because they no longer land where their earlier part
+            is already cached. An error report names the cause: open Error
+            reports, filter on the API gateway and the domain
+            replica-selection, and send the newest error report there to
+            support.

@@ -1,0 +1,47 @@
+---
+name: triage-alert
+description: >-
+  Find out why an alert fires and what to do about it: the rule and its instances, the
+  metrics and evidence behind it, the likely cause, and the next step for the operator.
+  Use when the operator names a firing or pending alert, opens the agent from the Alerts
+  page, or asks why a GPU, inference node or model is alerting.
+---
+
+## 1. Read the alert
+
+- `alerts_read`, operation `rules` with `state` `firing` (`include_definitions` true for
+  the rule's expression), or `active` for only the open instances.
+- Note for each instance: the rule's group, its labels (inference node, GPU, inference
+  service, replica) and since when it fires. The group name says what to check.
+- The Watchdog alert always fires (`is_expected` true): it is the alerting heartbeat,
+  never a problem.
+
+## 2. Look up what the rule means
+
+- Which rules exist and which hardware produces each signal:
+  docs:concepts/alert-coverage.md. Find the rule under its group.
+- For a GPU rule (Xid, ECC, row remapping, PCIe, NVLink, thermal, power): the matching
+  section of docs:concepts/gpu-alert-reference.md. It holds the Xid decode table, the
+  early-warning thresholds and the recovery ladder. Read only the section of this alert.
+- For a slow or failing request (time to first token, timeouts, refusals):
+  docs:concepts/long-requests-and-timeouts.md and docs:concepts/concurrency-and-overload.md.
+
+## 3. Collect the evidence
+
+- Query the rule's expression over a window that starts before the alert began
+  (`query_metrics`), and show the operator one chart of it (`render_chart`).
+- Look for related failures in the same window: `error_reports_read` (list), and the
+  audit log (`audit_log_read`) for a change just before the alert (a deploy, a restart,
+  a settings change).
+- For one model: the replica's console log and the processes on its GPUs (the
+  `inference_nodes_*` areas). docs:guides/model-logs.md says where each log is.
+
+## 4. Answer
+
+- What fires, where (by the control plane's ids and names), since when, and the
+  evidence, in a few lines.
+- The likely cause, and how sure you are. Say what would confirm it.
+- The next step, and who does it. A step on the machine itself (a GPU reset, a reboot,
+  a cable) is the operator's: give it as the reference document writes it, and never
+  pretend you can run it. A step in the control plane (restart a replica, move a model
+  to another GPU) is yours only after the operator confirms it.

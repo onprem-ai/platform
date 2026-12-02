@@ -1,0 +1,59 @@
+"""Every MCP operation says what it does, and every argument says what it is.
+
+An agent has only the text of a tool: no page around the button, no label beside
+the field. The catalog's descriptions come from the routes themselves -- the
+route's docstring, and the ``Field(description=...)`` / ``Query(description=...)``
+of each request field and query parameter -- so this test holds every route an
+agent can call to that bar. A new route or a new argument without its words fails
+here, naming it.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from control_plane.config import settings
+
+#: A description shorter than this says what the route is called, not what it does.
+_MINIMUM_DESCRIPTION_CHARACTERS = 60
+
+
+@pytest.fixture
+def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    session_secret_path = tmp_path / "session-key"
+    session_secret_path.write_text("___probe___-session-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
+    from control_plane import main
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    return generate_mcp_catalog(main.fastapi_app)
+
+
+def test_every_operation_describes_what_it_does(catalog) -> None:
+    # A live channel snapshot's text is the channel's registration plus a fixed
+    # sentence on what a snapshot is; a route's is its own docstring.
+    undescribed = [
+        f"{operation.flat_name} ({operation.method} {operation.path}): {operation.summary!r}"
+        for operation in catalog.operations
+        if operation.channel is None and len(operation.summary) < _MINIMUM_DESCRIPTION_CHARACTERS
+    ]
+    assert undescribed == [], (
+        "These MCP operations have no description an agent can act on; write the "
+        "route's docstring (what it does, what it changes, when it is refused, where "
+        "its ids come from):\n" + "\n".join(undescribed)
+    )
+
+
+def test_every_argument_describes_what_it_is(catalog) -> None:
+    undescribed = [
+        f"{operation.flat_name}.{name}"
+        for operation in catalog.operations
+        for name, schema in (operation.input_schema.get("properties") or {}).items()
+        if not schema.get("description")
+    ]
+    assert undescribed == [], (
+        "These MCP arguments have no description; give the request field a "
+        "Field(description=...) or the query parameter a Query(description=...) "
+        "(what it is, where its value comes from, what each allowed value means):\n"
+        + "\n".join(undescribed)
+    )

@@ -1,0 +1,84 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+coverage.json
+coverage/
+htmlcov/
+.venv/
+
+# Node
+node_modules/
+dist/
+planes/inference/dist/
+.eslintcache
+*.tsbuildinfo
+
+# Local state and secrets
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.db
+certs/
+data/
+.data/
+.dev-runtime/
+.secrets/
+# Git worktrees of this repository (CLAUDE.md, "commits and worktrees")
+.worktrees/
+
+# Local scratch directory (manuals, provider notes, experiments; never committed)
+tmp/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+
+# Core dumps (this machine's kernel core_pattern is the bare name "core",
+# so any root-run process that crashes in a repository directory drops a
+# file named "core" in its working directory). A file only: the vendored
+# Envoy protos have directories named core (envoy/config/core/v3).
+core
+!core/
+
+# Go build outputs (a local go build in a module directory leaves the
+# binary beside its sources; CI and the packaging script stage their own)
+planes/inference/container-admission-control/container-admission-control
+planes/inference/lifecycle-manager/onprem-ai-node
+
+# onprem-ai-ctl's record of the revision a catalog directory was last pulled at or
+# pushed as (catalog push and pull, docs/proposals/catalogs.md). dev/run-dev.sh pushes
+# the committed development catalogs, so the record lands in the checkout; it is this
+# machine's state, never part of the repository.
+.onprem-ai/
+
+# Editors and operating systems
+.DS_Store
+._*
+.AppleDouble
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+.directory
+.vscode/
+.idea/
+*.swo
+*~
+*.orig
+*.rej
+.ipynb_checkpoints/
+
+# Subagent working artifacts (ledgers, briefs, review packages)
+.superpowers/

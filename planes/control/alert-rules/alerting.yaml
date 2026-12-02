@@ -1,0 +1,127 @@
+# Whether alerting itself works: the heartbeat and the rules over the
+# alerting pipeline's own signals.
+#
+# Watchdog is the dead-man's switch material: it fires ALWAYS, by design,
+# with severity info -- an "expected" alert the backend classifies
+# (is_expected) so the Alerts page renders it muted, excludes it from error
+# counts, and notification routing leaves it silent. Route it to an
+# external dead-man's-switch service that alarms when it STOPS firing.
+#
+# The metrics database scrapes itself and its two alerting services
+# (victoria-metrics-scrape.yaml, service labels: victoria-metrics, vmalert,
+# vmalertmanager), so the other rules here evaluate like every other rule.
+# They exist because of one recorded incident: the metrics database silently
+# dropped every container metric for 12+ days, the two alerts that
+# correctly caught it fired into a receiver that discarded them, and nobody
+# noticed (docs/learnings/
+# 260713-victoriametrics-label-limit-silent-metric-drop.md). A pipeline that
+# can go blind silently needs its own alerts, and the Watchdog heartbeat
+# alone is not enough: it proves evaluation runs, not that data arrives.
+#
+# What is deliberately NOT here: a rule for "vmalert is down". vmalert
+# cannot evaluate its own absence, and the metrics database cannot alert
+# without it. That failure is the Watchdog's job.
+#
+# Operator text names no component: the metrics database, alerting, and
+# alert notifications. The series names live in these comments.
+groups:
+  - name: alerting
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        for: 0m
+        labels:
+          severity: info
+        annotations:
+          summary: "Alerting heartbeat"
+          description: >-
+            This alert fires always, by design. It proves alerting works.
+            Route it to a dead-man's-switch service that alarms when it
+            stops firing. It is excluded from error counts and from
+            notification receivers.
+
+      # The silent-drop detector: samples the metrics database refused on
+      # ingest (vm_rows_ignored_total, its reason label says why). This is
+      # the exact signal of the recorded incident (label limit) -- scrapes
+      # showed up, the data did not land. Any nonzero increase means series
+      # are being dropped and alerts over them are blind.
+      - alert: MetricSamplesDropped
+        expr: increase(vm_rows_ignored_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The metrics database is dropping samples"
+          description: >-
+            The metrics database refused samples it received (too many
+            labels, values too long, and so on). Every alert that reads the
+            dropped metrics is blind while this fires. The metrics
+            database's log names the dropped metrics and the reason; fix the
+            cause, then check which alerts were blind while it lasted.
+
+      # A rule expression that fails to evaluate: broken syntax, a renamed
+      # series, a type error (vmalert_execution_errors_total, its alertname
+      # label names the rule). The rule produces no answer, which reads as
+      # "no alert" -- the same blindness, one rule at a time.
+      - alert: AlertEvaluationErrors
+        expr: increase(vmalert_execution_errors_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Alert rule evaluation is failing"
+          description: >-
+            One or more alert rules failed to evaluate. A rule that fails to
+            evaluate can never fire, which reads as "no alert". The alerting
+            log on the control plane names the rule and the error; fix the
+            rule's expression.
+
+      # Firing alerts that could not be handed to Alertmanager
+      # (vmalert_alerts_send_errors_total): alerts are evaluated and visible
+      # in the UI, but nothing is routed onward while this fires.
+      - alert: AlertDeliveryFailures
+        expr: increase(vmalert_alerts_send_errors_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Firing alerts are not being sent as notifications"
+          description: >-
+            Firing alerts could not be handed on for notification. They
+            still fire and show on the Alerts page, but no notification is
+            sent while this fires. Check that the alert notification
+            service on the control plane is running.
+
+      # A notification Alertmanager could not deliver: the receiver refused it
+      # or could not be reached (alertmanager_notifications_failed_total, its
+      # integration label names the kind of receiver: msteamsv2, email,
+      # webhook). The alert was routed, and nobody received it.
+      - alert: AlertNotificationDeliveryFailures
+        expr: sum by (integration) (increase(alertmanager_notifications_failed_total[10m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Alert notifications to {{ $labels.integration }} could not be delivered"
+          description: >-
+            Alert notifications sent to {{ $labels.integration }} were refused or
+            could not reach their destination, so nobody received them. Check
+            the destination's address and secret under Notifications, then
+            send a test notification there.
+
+      # The ALERTS series -- the durable alert history -- could not be
+      # written to the metrics database
+      # (vmalert_remotewrite_dropped_rows_total). History loses entries;
+      # live state is unaffected.
+      - alert: AlertHistoryWriteFailures
+        expr: increase(vmalert_remotewrite_dropped_rows_total[10m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The alert history is losing entries"
+          description: >-
+            Firing alerts could not be written into the alert history in the
+            metrics database, and were dropped. Live alert state on the
+            Alerts page is unaffected; the history is missing the dropped
+            window. Check the metrics database's availability.

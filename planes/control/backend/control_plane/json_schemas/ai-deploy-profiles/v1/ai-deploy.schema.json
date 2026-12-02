@@ -1,0 +1,1522 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json",
+  "title": "Inference Deployment Profile",
+  "description": "The Inference Deployment Profile marker (ai-deploy.yaml). This schema is the one definition of a valid profile: the control plane validates every profile against it. Optional fields may be left out or written as null, which means the same thing; a string that is present is never empty. 'errorMessage' carries the operator-facing wording of a rule, and 'default' is the value a left-out field means.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "display",
+    "model",
+    "hardware",
+    "runtime",
+    "api"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json",
+      "description": "The schema this profile is written against, by its ID.",
+      "errorMessage": "must be https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json, the ID of the ai-deploy profile schema version this control plane validates"
+    },
+    "display": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "short_description",
+        "maturity",
+        "author"
+      ],
+      "description": "How the catalog shows this profile: text and pictures for people, and values the catalog view filters by. Deployment never acts on them.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "The model's name, the same on every profile of that model: no quantization, engine, speculative decoding, context length, or hardware. What sets this profile apart goes in display.subtitle."
+        },
+        "subtitle": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must be one short line of at most 64 characters",
+          "maxLength": 64,
+          "description": "One short line shown right under display.name, where the author highlights what makes this profile special (for example '1M context' or 'NVFP4 · MTP'). The author chooses what to highlight. Free text: it is not checked against model or hardware."
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "The name of a logo file the control plane frontend already bundles (img/vendor-logos/), such as 'qwen.svg'. Not a path in this profile: a logo in the profile's own directory is not shown."
+        },
+        "short_description": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "A few sentences for the catalog card: what the model is and what this profile runs it with."
+        },
+        "maturity": {
+          "enum": [
+            "experimental",
+            "validated",
+            "stable",
+            "deprecated",
+            "unsupported"
+          ],
+          "errorMessage": "must be one of experimental, validated, stable, deprecated, or unsupported",
+          "description": "How far this profile is tested, not how mature the model is. A label for people and for filtering the catalog view: it gates nothing, and a deprecated or unsupported profile still deploys."
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "Who wrote this deploy profile and stands behind it, such as 'onprem-ai': the profile's author, not the model's creator (model.creator). Free text, not checked."
+        }
+      }
+    },
+    "model": {
+      "$ref": "#/$defs/model"
+    },
+    "hardware": {
+      "$ref": "#/$defs/hardware"
+    },
+    "runtime": {
+      "$ref": "#/$defs/runtime"
+    },
+    "api": {
+      "$ref": "#/$defs/api"
+    },
+    "alternatives": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "errorMessage": "must be a lowercase name of letters and digits joined by single hyphens, such as '128k-context'"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/alternative"
+      },
+      "description": "Named configurations of this profile that differ from it in a few fields, such as a longer context on the same hardware."
+    },
+    "engine_events": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "default": [],
+      "uniqueItems": true,
+      "description": "Event streams the API gateway reads from the engine; each names the port the engine publishes them on. Clients never reach them.",
+      "items": {
+        "$ref": "#/$defs/engineEvent"
+      }
+    }
+  },
+  "$defs": {
+    "positiveInteger": {
+      "type": "integer",
+      "minimum": 1,
+      "errorMessage": "must be a whole number of at least 1"
+    },
+    "dottedVersion": {
+      "type": "string",
+      "pattern": "^[0-9]+(?:\\.[0-9]+)*$",
+      "errorMessage": "must be a version of dot-separated numbers written as a quoted string, such as \"580.65.06\" or \"13.0\"; YAML turns an unquoted version like 12.10 into the number 12.1"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[^/\\s]+/[^/\\s]+$",
+      "not": {
+        "pattern": "--"
+      },
+      "errorMessage": "must have the form '<org>/<repo>', without spaces and without '--' in either part ('--' separates the parts of a model weights cache key)"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$",
+      "errorMessage": "must be a full 40-character lowercase hexadecimal commit hash; branch names and tags are not pinned"
+    },
+    "relativePath": {
+      "type": "string",
+      "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\x00-\\x1f\\x7f\\\\]+$",
+      "errorMessage": "must be a plain path relative to the profile directory: no leading '/', no '.' or '..' parts, no empty parts, no backslashes or control characters"
+    },
+    "license": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expression",
+        "name"
+      ],
+      "properties": {
+        "expression": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "An SPDX license expression, such as 'Apache-2.0'."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "errorMessage": "must be an absolute URL, such as 'https://huggingface.co/<org>/<repo>/resolve/<revision>/LICENSE'"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/relativePath",
+              "description": "The license text shipped in the profile directory."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "output"
+      ],
+      "description": "What this deployment exposes, not every theoretical capability upstream.",
+      "properties": {
+        "input": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+          }
+        },
+        "output": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+          }
+        },
+        "reasoning": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": false
+        },
+        "tool_use": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": false
+        },
+        "embedding": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": false,
+          "description": "The deployment answers an embeddings endpoint."
+        },
+        "decisions": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": false,
+          "description": "The deployment answers typed decisions: a question about some input answered with a probability for every answer, through a decision endpoint its api entries declare (POST /v1/decisions, the OpenAI Decisions API)."
+        },
+        "max_context_length": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "weightsEntry": {
+      "type": "object",
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "enum": [
+            "onprem-ai",
+            "huggingface",
+            "oci"
+          ],
+          "errorMessage": "must be one of onprem-ai, huggingface, or oci"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "onprem-ai"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/onpremAiWeights"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "huggingface"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/huggingfaceWeights"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "oci"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/ociWeights"
+          }
+        }
+      ]
+    },
+    "onpremAiWeights": {
+      "description": "Weights published in OnPrem AI model storage, downloaded from the repository the field repository names.",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "repository"
+      ],
+      "properties": {
+        "provider": {
+          "const": "onprem-ai"
+        },
+        "repository": {
+          "type": "string",
+          "pattern": "^(?!\\s)(?!.*\\s$)(?!\\.\\.?$)[^/\\\\\\x00-\\x1f\\x7f]+$",
+          "errorMessage": "must be the published name of a repository in OnPrem AI model storage: not empty, not '.' or '..', no '/' or '\\', no control characters, and no leading or trailing spaces",
+          "description": "The published name of the repository in OnPrem AI model storage, such as 'unsloth--Qwen3.8-27B-NVFP4--model', written exactly as published: one name, not '<org>/<repo>'. It has no revision: OnPrem AI model storage publishes one current version of each repository, and the inference node updates its copy when the publisher corrects it. Not a directory on the inference node: the node derives its own directory name from the repository and the file selection."
+        },
+        "files": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "description": "The files of the repository to download, each named by the repository's signed SHA256SUMS. Leave the field out to download every file of the repository; an empty list selects no files, which the deploy profile checker warns about. A list is preferred: it names exactly what reaches the inference node.",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.)[^\\x00-\\x1f\\x7f\\\\]+$",
+            "errorMessage": "must be a path relative to the repository: no leading '/', no empty parts, no hidden or '.'/'..' parts, no backslashes or control characters"
+          }
+        }
+      }
+    },
+    "huggingfaceWeights": {
+      "description": "Weights downloaded from one Hugging Face repository at one pinned commit.",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "repository",
+        "revision"
+      ],
+      "properties": {
+        "provider": {
+          "const": "huggingface"
+        },
+        "repository": {
+          "$ref": "#/$defs/repository"
+        },
+        "revision": {
+          "$ref": "#/$defs/revision"
+        },
+        "files": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "description": "The files of the repository at the pinned commit to download. Leave the field out to download every file of the repository; an empty list selects no files, which the deploy profile checker warns about. A list is preferred: it names exactly what reaches the inference node.",
+          "items": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*//)(?!.*/$)(?!(?:.*/)?\\.)[^\\x00-\\x1f\\x7f\\\\]+$",
+            "errorMessage": "must be a path relative to the repository: no leading '/', no empty parts, no hidden or '.'/'..' parts, no backslashes or control characters"
+          }
+        }
+      }
+    },
+    "ociWeights": {
+      "description": "Weights packaged as a digest-pinned OCI artifact. The control plane cannot acquire these yet; the format defines them already.",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "reference"
+      ],
+      "properties": {
+        "provider": {
+          "const": "oci"
+        },
+        "reference": {
+          "type": "string",
+          "pattern": "@sha256:[0-9a-f]{64}$",
+          "errorMessage": "must end in '@sha256:' followed by 64 lowercase hexadecimal characters; a floating tag is not pinned"
+        }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "quantization",
+        "capabilities",
+        "weights"
+      ],
+      "properties": {
+        "creator": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "homepage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uri",
+          "errorMessage": "must be an absolute URL, such as 'https://huggingface.co/<org>/<repo>'"
+        },
+        "released_at": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "errorMessage": "must be a calendar date written as a quoted string YYYY-MM-DD, such as '2026-06-16'"
+        },
+        "parameter_count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "active_parameter_count": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger",
+              "description": "The active parameter count of a sparse model, meaningful together with mixture_of_experts."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "architecture": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "mixture_of_experts": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": false,
+          "description": "The model is a mixture-of-experts architecture; active_parameter_count is then the per-token activation."
+        },
+        "weights_disk_size_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger",
+              "description": "The total size of the downloaded weights on the inference node's disk, in bytes: what an operator budgets disk by."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "license": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/license"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "quantization": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/capabilities"
+        },
+        "speculative_decoding": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value",
+          "description": "The speculative decoding technique this profile runs with, such as 'mtp', 'dflash', 'dspark' or 'ngram'. It describes the model for the catalog; the engine's own flags in the compose file enable it, the platform adds none."
+        },
+        "weights": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "The weights to acquire, by role: the name the compose file binds a download to, such as 'model' for the main model and 'draft' for a speculative-decoding draft model. The compose file binds each download by its role.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9]+(?:[_-][a-z0-9]+)*$",
+            "errorMessage": "must be a lowercase role name of letters, digits, '-' and '_', such as 'model' or 'draft'"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/weightsEntry"
+          }
+        }
+      }
+    },
+    "computeDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "count",
+        "memory_bytes_per_device"
+      ],
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "count": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "memory_bytes_per_device": {
+          "$ref": "#/$defs/positiveInteger"
+        }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "architecture": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "minimum_cores": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "instruction_sets": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+          }
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unified_bytes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "not": {
+        "properties": {
+          "host_bytes": {
+            "type": "integer"
+          },
+          "unified_bytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host_bytes",
+          "unified_bytes"
+        ]
+      },
+      "errorMessage": "declares host_bytes and unified_bytes together; they are two different physical pools, and one memory entry describes one pool"
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/gpu"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/computeDevice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "npu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/computeDevice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cpu": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cpu"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "memory": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/memory"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "anyOf": [
+        {
+          "properties": {
+            "gpu": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "gpu"
+          ]
+        },
+        {
+          "properties": {
+            "tpu": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "tpu"
+          ]
+        },
+        {
+          "properties": {
+            "npu": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "npu"
+          ]
+        },
+        {
+          "properties": {
+            "cpu": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "cpu"
+          ]
+        }
+      ],
+      "errorMessage": "needs at least one of gpu, tpu, npu, or cpu"
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "compose"
+      ],
+      "description": "How the inference node runs the profile: the inference server inside the containers, and the profile's Docker Compose file that runs them.",
+      "properties": {
+        "engine": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; name the inference server inside the containers, such as 'vllm' or 'sglang'",
+          "description": "The inference server inside the containers, such as 'vllm' or 'sglang': the catalog shows it and the platform reads the server's log lines by it. The platform does not start it; the compose file does."
+        },
+        "compose": {
+          "type": "string",
+          "pattern": "^compose(?:\\.[a-z0-9-]+)?\\.ya?ml$",
+          "errorMessage": "must be named like 'compose.yaml' or 'compose.<name>.yaml', relative to the profile directory",
+          "description": "The profile's Docker Compose file, relative to the profile directory, which the inference node runs. A node runs one container system, chosen when it is installed."
+        }
+      }
+    },
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "routing_model_id"
+      ],
+      "errorMessage": {
+        "required": "needs routing_model_id: the name clients send to reach this model",
+        "anyOf": "declares no API: add openai, anthropic or passthrough"
+      },
+      "anyOf": [
+        {
+          "required": [
+            "openai"
+          ]
+        },
+        {
+          "required": [
+            "anthropic"
+          ]
+        },
+        {
+          "required": [
+            "passthrough"
+          ]
+        }
+      ],
+      "description": "The APIs the deployed model answers through the API gateway.",
+      "properties": {
+        "routing_model_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+\\-]{0,127}$",
+          "description": "The name clients send to reach this model: the 'model' value of an OpenAI or Anthropic request, and the '{routing_model_id}' in a passthrough path_prefix. A name for routing only: it is neither the weights' name nor the model's official name, and it does not have to match either.",
+          "errorMessage": "must start with a letter or digit and continue with at most 127 letters, digits, '.', '_', ':', '/', '+' or '-'; it is sent as the request's model value and routed by the API gateway"
+        },
+        "openai": {
+          "$ref": "#/$defs/apiOpenai"
+        },
+        "anthropic": {
+          "$ref": "#/$defs/apiAnthropic"
+        },
+        "passthrough": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/apiPassthrough"
+          }
+        }
+      }
+    },
+    "smokeTest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request",
+        "expect"
+      ],
+      "description": "The profile's own verification request, run through the API gateway once the replica serves; without it the smoke test falls back to the default one-token completion for the OpenAI or Anthropic surface.",
+      "properties": {
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The request the smoke test sends: exactly one of body (a JSON object) or multipart (a multipart/form-data form, for APIs that take an upload, such as OpenAI's audio transcriptions and image edits). Never both, never neither.",
+          "oneOf": [
+            {
+              "required": [
+                "body"
+              ]
+            },
+            {
+              "required": [
+                "multipart"
+              ]
+            }
+          ],
+          "errorMessage": {
+            "oneOf": "needs exactly one of body (a JSON object) or multipart (a list of form parts), never both: body sends a JSON request, multipart sends a multipart/form-data form"
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "multipart"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "headers": {
+                    "propertyNames": {
+                      "not": {
+                        "pattern": "^[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]$"
+                      },
+                      "errorMessage": "must not be set with multipart: the platform sets the Content-Type header itself, with the form's boundary"
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "headers": {
+              "type": "object",
+              "default": {},
+              "description": "The request headers, beside the API gateway key the platform adds. Left out: none. With multipart, Content-Type is not allowed: the platform sets it with the form's boundary.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "body": {
+              "type": "object",
+              "description": "The JSON request body the smoke test sends.",
+              "errorMessage": "must be a JSON object: the request body the smoke test sends"
+            },
+            "multipart": {
+              "type": "array",
+              "minItems": 1,
+              "description": "The multipart/form-data form the smoke test sends, part by part, in this order. multipart/form-data is a generic HTTP form encoding (RFC 7578) that many APIs take, such as OpenAI's audio transcriptions and image edits.",
+              "errorMessage": {
+                "type": "must be a list of form parts, each with a name and a value or a file",
+                "minItems": "must list at least one form part; a request without a form sends body instead"
+              },
+              "items": {
+                "$ref": "#/$defs/smokeTestMultipartPart"
+              }
+            }
+          }
+        },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer",
+              "minimum": 100,
+              "maximum": 599,
+              "errorMessage": "must be an HTTP status code from 100 to 599"
+            }
+          }
+        }
+      }
+    },
+    "smokeTestMultipartPart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "description": "One part of the smoke test's multipart/form-data form: a text field (value) or a file of the profile (file).",
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "file"
+          ]
+        }
+      ],
+      "dependentRequired": {
+        "content_type": [
+          "file"
+        ]
+      },
+      "errorMessage": {
+        "required": "needs name: the form field name of the part",
+        "oneOf": "needs exactly one of value (a text field) or file (a file of the profile), never both",
+        "dependentRequired": "sets content_type without file: content_type is the media type of a file part, and a text field has none"
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The form field name of the part, such as 'file' or 'language'.",
+          "errorMessage": "must be a non-empty form field name, such as 'file'"
+        },
+        "value": {
+          "type": "string",
+          "description": "The text of a text field.",
+          "errorMessage": "must be a string: the text the form field sends; quote a number, such as '0.0'"
+        },
+        "file": {
+          "$ref": "#/$defs/relativePath",
+          "description": "A file of the profile, relative to the profile directory, such as 'smoke-test/hello.wav': its bytes are the part's content, and its base name is the part's filename. The control plane reads it from the profile as it stores it, never from the model's container, and does not ship it to the inference node with the model. At most 1 MiB."
+        },
+        "content_type": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$",
+          "description": "The media type of a file part, such as 'audio/wav'. Allowed only with file. Left out: application/octet-stream.",
+          "errorMessage": "must be a media type such as 'audio/wav': a type and a subtype separated by '/'"
+        }
+      }
+    },
+    "partialCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/capabilities/properties/input"
+        },
+        "output": {
+          "$ref": "#/$defs/capabilities/properties/output"
+        },
+        "reasoning": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tool_use": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "embedding": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "decisions": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max_context_length": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/positiveInteger"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "partialModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/partialCapabilities"
+        }
+      }
+    },
+    "partialComputeDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "count": {
+          "$ref": "#/$defs/positiveInteger"
+        },
+        "memory_bytes_per_device": {
+          "$ref": "#/$defs/positiveInteger"
+        }
+      }
+    },
+    "partialHardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "gpu": {
+          "$ref": "#/$defs/partialGpu"
+        },
+        "tpu": {
+          "$ref": "#/$defs/partialComputeDevice"
+        },
+        "npu": {
+          "$ref": "#/$defs/partialComputeDevice"
+        },
+        "cpu": {
+          "$ref": "#/$defs/cpu"
+        },
+        "memory": {
+          "$ref": "#/$defs/memory"
+        }
+      }
+    },
+    "alternative": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "description": "The display fields this alternative changes; each one it leaves out keeps the profile's value.",
+          "properties": {
+            "name": {
+              "$ref": "#/properties/display/properties/name"
+            },
+            "subtitle": {
+              "$ref": "#/properties/display/properties/subtitle"
+            },
+            "logo": {
+              "$ref": "#/properties/display/properties/logo"
+            },
+            "short_description": {
+              "$ref": "#/properties/display/properties/short_description"
+            }
+          }
+        },
+        "model": {
+          "$ref": "#/$defs/partialModel"
+        },
+        "hardware": {
+          "$ref": "#/$defs/partialHardware"
+        },
+        "runtime": {
+          "$ref": "#/$defs/runtime"
+        },
+        "api": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/api"
+          }
+        }
+      }
+    },
+    "gpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product",
+        "count",
+        "memory_bytes_per_device"
+      ],
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "count": {
+          "$ref": "#/$defs/positiveInteger",
+          "description": "How many GPUs one replica needs. With nvidia.mig_profile: how many MIG slices of that profile, and it must be 1 (a model cannot be split across MIG slices)."
+        },
+        "memory_bytes_per_device": {
+          "$ref": "#/$defs/positiveInteger",
+          "description": "The GPU memory one replica books on each GPU, in bytes. With nvidia.mig_profile: on its MIG slice. Must not exceed the memory of the GPU, or of the slice as the hardware catalog lists it in bytes."
+        },
+        "min_driver_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dottedVersion",
+              "examples": [
+                "580.65.06"
+              ],
+              "description": "The lowest NVIDIA driver version the model runs on. An inference node below it deploys with a warning."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_cuda_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dottedVersion",
+              "examples": [
+                "13.0"
+              ],
+              "description": "The lowest CUDA version the inference node's NVIDIA driver must support. An inference node below it deploys with a warning."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nvidia": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nvidiaGpu"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "nvidia": {
+                "type": "object",
+                "required": [
+                  "mig_profile"
+                ]
+              }
+            },
+            "required": [
+              "nvidia"
+            ]
+          },
+          "then": {
+            "properties": {
+              "count": {
+                "const": 1,
+                "errorMessage": "must be 1 with nvidia.mig_profile: a model cannot be split across MIG slices"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "partialGpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product": {
+          "type": "string",
+          "minLength": 1,
+          "errorMessage": "must not be empty; leave the field out, or write null, when there is no value"
+        },
+        "count": {
+          "$ref": "#/$defs/positiveInteger",
+          "description": "How many GPUs one replica needs. With nvidia.mig_profile: how many MIG slices of that profile, and it must be 1 (a model cannot be split across MIG slices)."
+        },
+        "memory_bytes_per_device": {
+          "$ref": "#/$defs/positiveInteger",
+          "description": "The GPU memory one replica books on each GPU, in bytes. With nvidia.mig_profile: on its MIG slice. Must not exceed the memory of the GPU, or of the slice as the hardware catalog lists it in bytes."
+        },
+        "min_driver_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dottedVersion",
+              "examples": [
+                "580.65.06"
+              ],
+              "description": "The lowest NVIDIA driver version the model runs on. An inference node below it deploys with a warning."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "min_cuda_version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/dottedVersion",
+              "examples": [
+                "13.0"
+              ],
+              "description": "The lowest CUDA version the inference node's NVIDIA driver must support. An inference node below it deploys with a warning."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nvidia": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/nvidiaGpu"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "engineEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "container",
+        "port"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "kv-cache-events"
+          ],
+          "description": "What the engine sends. 'kv-cache-events': which prompt prefixes the engine holds in its cache, read by the API gateway's request router to send a request where its prefix is cached.",
+          "errorMessage": "must be an engine event kind this platform reads: kv-cache-events"
+        },
+        "container": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "errorMessage": "must be the name of a service in the compose file: lowercase letters, digits and '-'",
+          "description": "The name of a service in the profile's compose file (under services:); one container of the model."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "errorMessage": "must be a port number between 1 and 65535",
+          "description": "A port inside that container, listed in that service's 'expose', that the platform reads the event stream from; clients never reach it."
+        }
+      }
+    },
+    "apiOpenai": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "container",
+        "port"
+      ],
+      "errorMessage": {
+        "required": "needs container and port: the compose service and the port inside it that answer this API"
+      },
+      "description": "The OpenAI-compatible API. Clients call the API gateway's /v1/... paths and name the model by the body's 'model' field (api.routing_model_id).",
+      "properties": {
+        "container": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "errorMessage": "must be the name of a service in the compose file: lowercase letters, digits and '-'",
+          "description": "The name of a service in the profile's compose file (under services:); one container of the model."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "errorMessage": "must be a port number between 1 and 65535",
+          "description": "A port inside that container, listed in that service's 'expose', that the API gateway connects to (the service listens; the gateway connects). Every exposed port no API or engine event names is reachable only by the model's own services."
+        },
+        "openapi": {
+          "anyOf": [
+            {
+              "type": "string",
+              "anyOf": [
+                {
+                  "pattern": "^https?://",
+                  "format": "uri"
+                },
+                {
+                  "pattern": "^api/(?!.*//)(?!.*/$)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\x00-\\x1f\\x7f\\\\]+$"
+                }
+              ],
+              "errorMessage": "must be an immutable http(s) URL or a plain path under the profile's api/ directory, such as 'api/openapi.yaml'"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoints": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /",
+            "errorMessage": "must be an HTTP method and a path, such as 'POST /v1/chat/completions'"
+          },
+          "description": "The OpenAI paths this model answers; left out, the standard OpenAI endpoints."
+        },
+        "smoke_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/smokeTest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "apiAnthropic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "container",
+        "port"
+      ],
+      "errorMessage": {
+        "required": "needs container and port: the compose service and the port inside it that answer this API"
+      },
+      "description": "The Anthropic Messages API. Clients call the API gateway's /v1/messages and name the model by the body's 'model' field (api.routing_model_id).",
+      "properties": {
+        "container": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "errorMessage": "must be the name of a service in the compose file: lowercase letters, digits and '-'",
+          "description": "The name of a service in the profile's compose file (under services:); one container of the model."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "errorMessage": "must be a port number between 1 and 65535",
+          "description": "A port inside that container, listed in that service's 'expose', that the API gateway connects to (the service listens; the gateway connects). Every exposed port no API or engine event names is reachable only by the model's own services."
+        },
+        "openapi": {
+          "anyOf": [
+            {
+              "type": "string",
+              "anyOf": [
+                {
+                  "pattern": "^https?://",
+                  "format": "uri"
+                },
+                {
+                  "pattern": "^api/(?!.*//)(?!.*/$)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\x00-\\x1f\\x7f\\\\]+$"
+                }
+              ],
+              "errorMessage": "must be an immutable http(s) URL or a plain path under the profile's api/ directory, such as 'api/openapi.yaml'"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoints": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /",
+            "errorMessage": "must be an HTTP method and a path, such as 'POST /v1/chat/completions'"
+          },
+          "description": "The Anthropic paths this model answers; left out, the standard Anthropic endpoints."
+        },
+        "smoke_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/smokeTest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "apiPassthrough": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path_prefix",
+        "container",
+        "port"
+      ],
+      "errorMessage": {
+        "required": "needs container and port: the compose service and the port inside it that answer this API; and path_prefix: the path clients call, such as '/{routing_model_id}/ocr'"
+      },
+      "description": "One HTTP API the API gateway forwards as it is, routed by its path rather than by a 'model' field: any method, any body. The API gateway key is checked as on every other path.",
+      "properties": {
+        "path_prefix": {
+          "type": "string",
+          "pattern": "^/(?:[A-Za-z0-9._~-]+|\\{routing_model_id\\})(?:/(?:[A-Za-z0-9._~-]+|\\{routing_model_id\\}))*$",
+          "description": "The path prefix clients call on the API gateway, matched by whole path segments. '{routing_model_id}' is filled in with the name the model is deployed under (api.routing_model_id); it is the only variable, and a literal path is allowed. The prefix is removed before the request is forwarded.",
+          "errorMessage": "must be a path prefix such as '/{routing_model_id}/ocr': '/'-separated segments of letters, digits, '.', '_', '~', '-', or '{routing_model_id}'; no trailing '/'"
+        },
+        "upstream_path_prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^/(?:[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*)?$",
+          "default": "/",
+          "description": "The path prefix the container receives in place of path_prefix: a client's '<path_prefix>/parse' reaches the container as '<upstream_path_prefix>/parse'. Left out: '/', the prefix is removed and nothing is put in its place.",
+          "errorMessage": "must be '/' or a path such as '/api/v2', without a trailing '/'"
+        },
+        "container": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+          "errorMessage": "must be the name of a service in the compose file: lowercase letters, digits and '-'",
+          "description": "The name of a service in the profile's compose file (under services:); one container of the model."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "errorMessage": "must be a port number between 1 and 65535",
+          "description": "A port inside that container, listed in that service's 'expose', that the API gateway connects to (the service listens; the gateway connects). Every exposed port no API or engine event names is reachable only by the model's own services."
+        },
+        "openapi": {
+          "anyOf": [
+            {
+              "type": "string",
+              "anyOf": [
+                {
+                  "pattern": "^https?://",
+                  "format": "uri"
+                },
+                {
+                  "pattern": "^api/(?!.*//)(?!.*/$)(?!(?:.*/)?\\.\\.?(?:/|$))[^\\x00-\\x1f\\x7f\\\\]+$"
+                }
+              ],
+              "errorMessage": "must be an immutable http(s) URL or a plain path under the profile's api/ directory, such as 'api/openapi.yaml'"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "endpoints": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) /",
+            "errorMessage": "must be an HTTP method and a path, such as 'POST /v1/chat/completions'"
+          },
+          "description": "The paths this API answers, relative to path_prefix, as the client sends them after it."
+        },
+        "smoke_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/smokeTest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "nvidiaGpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Settings that only NVIDIA GPUs have. Leave it out for a model that needs whole GPUs.",
+      "properties": {
+        "mig_profile": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*g\\.[1-9][0-9]*gb(\\+[a-z0-9]+)*$",
+          "examples": [
+            "1g.24gb"
+          ],
+          "description": "The model needs one MIG slice of this profile instead of whole GPUs. Must be a MIG profile the hardware catalog lists for gpu.product. With it, gpu.count counts slices and must be 1, and gpu.memory_bytes_per_device is booked on the slice. Left out: the model needs whole GPUs.",
+          "errorMessage": "must be a MIG profile name as NVIDIA's driver lists it, such as \"1g.24gb\""
+        }
+      }
+    }
+  }
+}

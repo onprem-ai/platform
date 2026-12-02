@@ -1,0 +1,22 @@
+# The Docker Engine API operations the inference node calls, one per line,
+# as the specification names them. Written by the lifecycle manager's
+# TestTheDockerOperationsAreTheNodesOwn; never edited by hand.
+DELETE /containers/{id}
+DELETE /images/{name}
+DELETE /networks/{id}
+GET /_ping
+GET /containers/json
+GET /containers/{id}/json
+GET /containers/{id}/logs
+GET /containers/{id}/top
+GET /events
+GET /images/{name}/json
+GET /info
+GET /networks
+GET /version
+POST /containers/create
+POST /containers/{id}/start
+POST /containers/{id}/stop
+POST /containers/{id}/wait
+POST /images/create
+POST /networks/create

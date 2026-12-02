@@ -1,0 +1,268 @@
+"""A control-plane backend instance keeps this machine's endpoint row on the address in
+effect while it runs.
+
+In 'automatic' mode the address is this machine's LAN address, which the
+machine-address-detector service re-detects on its own. At every heartbeat the registry
+reads it again and reports it into the machine's row; a moved address moves the endpoint
+row and announces the new desired state once, an unchanged one does nothing.
+
+The heartbeat interval is set to zero, so each heartbeat runs at once, and the test
+stops the registry through its stop event after the number of checks it asserts on: no
+test here waits for time to pass.
+
+control_plane/control_plane_instances.py (ControlPlaneInstanceRegistry.follow_management_address).
+"""
+
+import asyncio
+import uuid
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from control_plane import control_plane_instances
+from control_plane.config import settings
+from control_plane.control_plane_instances import ControlPlaneInstanceRegistry
+from control_plane.models import (
+    ControlPlaneEndpointRow,
+    ControlPlaneNodeRow,
+    ControlPlaneTopologyRow,
+)
+from tests.control_plane.machine_address_support import MachineAddressesFile
+from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+
+#: A failure watchdog only: a registry that never stops fails the test after this long
+#: instead of hanging it. Nothing waits for it to pass.
+WATCHDOG_SECONDS = 30
+
+
+@pytest.fixture
+async def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addresses_file):
+    engine, sessions = await create_sqlite_sessions(tmp_path / "registry.sqlite")
+    monkeypatch.setattr(settings, "control_plane_address", None)
+    machine_addresses_file.write("192.0.2.50", ["192.0.2.50", "172.17.0.1"])
+    monkeypatch.setattr(settings, "cp_backend_instance_heartbeat_seconds", 0)
+    registry = ControlPlaneInstanceRegistry(sessions)
+    await registry.register_cp_backend_instance()
+    yield registry, sessions
+    await engine.dispose()
+
+
+def _stop_after_checks(
+    monkeypatch: pytest.MonkeyPatch,
+    registry: ControlPlaneInstanceRegistry,
+    checks: int,
+    machine_addresses_file: MachineAddressesFile,
+    files_before_each_check: list[tuple[str | None, list[str]] | None] | None = None,
+) -> list[int]:
+    """Count the registry's checks of the address in effect and set its stop event at
+    the last one, so the loop finishes that check and returns. Before each check the
+    file may be rewritten, the way the detector does between two heartbeats."""
+    counted: list[int] = []
+    detect = control_plane_instances.detect_lan_address
+
+    async def counting():
+        index = len(counted)
+        counted.append(index)
+        if files_before_each_check is not None and files_before_each_check[index] is not None:
+            lan_address, machine_addresses = files_before_each_check[index]
+            machine_addresses_file.write(lan_address, machine_addresses)
+        if len(counted) == checks:
+            registry._stop_requested.set()
+        return await detect()
+
+    monkeypatch.setattr(control_plane_instances, "detect_lan_address", counting)
+    return counted
+
+
+async def _endpoints(sessions) -> dict[str, bool]:
+    async with sessions() as database_session:
+        rows = await database_session.scalars(select(ControlPlaneEndpointRow))
+        return {row.management_address: row.enabled for row in rows}
+
+
+async def _topology_revision(sessions) -> int:
+    async with sessions() as database_session:
+        topology = await database_session.get(ControlPlaneTopologyRow, 1)
+        assert topology is not None
+        return topology.topology_revision
+
+
+async def test_registration_records_this_machines_lan_address(registry) -> None:
+    _registry, sessions = registry
+    assert await _endpoints(sessions) == {"192.0.2.50": True}
+    async with sessions() as database_session:
+        machine = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
+        assert machine is not None
+        assert machine.control_plane_address_mode == "automatic"
+        assert machine.lan_address_detected == "192.0.2.50"
+        assert machine.lan_address_detection_unavailable_reason is None
+        assert machine.lan_address_reported_at is not None
+
+
+async def test_registration_adopts_the_installation_seed_as_a_manual_address(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    """CONTROL_PLANE_ADDRESS is adopted once, when the machine first registers; a
+    machine that registered before keeps its own setting."""
+    engine, sessions = await create_sqlite_sessions(tmp_path / "seed.sqlite")
+    machine_addresses_file.write("192.0.2.50", ["192.0.2.50"])
+    monkeypatch.setattr(settings, "control_plane_address", "198.51.100.60")
+    try:
+        await ControlPlaneInstanceRegistry(sessions).register_cp_backend_instance()
+        async with sessions() as database_session:
+            machine = await database_session.get(
+                ControlPlaneNodeRow, settings.control_plane_node_id
+            )
+            assert machine is not None
+            assert (machine.control_plane_address_mode, machine.control_plane_address) == (
+                "manual",
+                "198.51.100.60",
+            )
+            machine.control_plane_address_mode = "automatic"
+            machine.control_plane_address = None
+            await database_session.commit()
+        assert await _endpoints(sessions) == {"198.51.100.60": True}
+
+        # A restart: a new process on the same machine.
+        monkeypatch.setattr(settings, "cp_backend_instance_id", uuid.uuid4())
+        await ControlPlaneInstanceRegistry(sessions).register_cp_backend_instance()
+        async with sessions() as database_session:
+            machine = await database_session.get(
+                ControlPlaneNodeRow, settings.control_plane_node_id
+            )
+            assert machine is not None
+            assert machine.control_plane_address_mode == "automatic"
+    finally:
+        await engine.dispose()
+
+
+async def test_a_moved_lan_address_moves_the_endpoint_row_and_announces_it_once(
+    registry, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    """The first heartbeat sees the new address and moves the row; the second sees it
+    unchanged and announces nothing more."""
+    registry_under_test, sessions = registry
+    revision_before = await _topology_revision(sessions)
+    announcements: list[str] = []
+
+    async def announce() -> None:
+        announcements.append("moved")
+
+    counted = _stop_after_checks(
+        monkeypatch,
+        registry_under_test,
+        2,
+        machine_addresses_file,
+        [("192.0.2.51", ["192.0.2.51", "172.17.0.1"]), None],
+    )
+    await asyncio.wait_for(
+        registry_under_test.follow_management_address(announce), WATCHDOG_SECONDS
+    )
+
+    assert len(counted) == 2
+    assert announcements == ["moved"]
+    # No inference node is connected, so none has to confirm it reaches the new
+    # address: the same heartbeat adds its row (one revision) and retires the previous
+    # one (the next).
+    assert await _endpoints(sessions) == {"192.0.2.50": False, "192.0.2.51": True}
+    assert await _topology_revision(sessions) == revision_before + 2
+
+
+async def test_an_unchanged_lan_address_announces_nothing(
+    registry, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    registry_under_test, sessions = registry
+    revision_before = await _topology_revision(sessions)
+    announcements: list[str] = []
+
+    async def announce() -> None:
+        announcements.append("moved")
+
+    counted = _stop_after_checks(monkeypatch, registry_under_test, 2, machine_addresses_file)
+    await asyncio.wait_for(
+        registry_under_test.follow_management_address(announce), WATCHDOG_SECONDS
+    )
+
+    assert len(counted) == 2
+    assert announcements == []
+    assert await _endpoints(sessions) == {"192.0.2.50": True}
+    assert await _topology_revision(sessions) == revision_before
+
+
+async def test_a_missing_file_keeps_the_last_endpoint_row_and_announces_nothing(
+    registry, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    """With no address in effect there is nothing to move to: nodes keep dialing the
+    address they know rather than losing it while the detector restarts."""
+    registry_under_test, sessions = registry
+    machine_addresses_file.remove()
+    announcements: list[str] = []
+
+    async def announce() -> None:
+        announcements.append("moved")
+
+    _stop_after_checks(monkeypatch, registry_under_test, 1, machine_addresses_file)
+    await asyncio.wait_for(
+        registry_under_test.follow_management_address(announce), WATCHDOG_SECONDS
+    )
+
+    assert announcements == []
+    assert await _endpoints(sessions) == {"192.0.2.50": True}
+    # The machine reports why it has no address now, for the Configuration page.
+    async with sessions() as database_session:
+        machine = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
+        assert machine is not None
+        assert machine.lan_address_detected is None
+        assert "machine-address-detector" in (
+            machine.lan_address_detection_unavailable_reason or ""
+        )
+
+
+async def test_a_failed_announcement_stays_due_until_it_succeeds_and_reports_once(
+    registry, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    """A moved address always reaches the nodes: an announcement that fails is tried
+    again at every heartbeat, though the endpoint row moved only once. The streak of
+    failures writes one error report, not one per heartbeat."""
+    registry_under_test, sessions = registry
+    attempts: list[str] = []
+
+    async def announce() -> None:
+        attempts.append("attempt")
+        if len(attempts) < 3:
+            raise RuntimeError("___probe___ the notification bus did not answer")
+
+    reports: list[dict] = []
+
+    async def recording_report(**report) -> str:
+        reports.append(report)
+        return "___probe___-report"
+
+    monkeypatch.setattr(
+        "control_plane.error_reports.seed.record_error_report", recording_report
+    )
+    counted = _stop_after_checks(
+        monkeypatch,
+        registry_under_test,
+        4,
+        machine_addresses_file,
+        [("192.0.2.52", ["192.0.2.52"]), None, None, None],
+    )
+    revision_before = await _topology_revision(sessions)
+    await asyncio.wait_for(
+        registry_under_test.follow_management_address(announce), WATCHDOG_SECONDS
+    )
+
+    assert len(counted) == 4
+    # Failed, failed, succeeded; the fourth heartbeat has nothing left to announce.
+    assert attempts == ["attempt", "attempt", "attempt"]
+    # The row added and the previous one retired at the first heartbeat, nothing after.
+    assert await _endpoints(sessions) == {"192.0.2.50": False, "192.0.2.52": True}
+    assert await _topology_revision(sessions) == revision_before + 2
+    assert len(reports) == 1
+    error = reports[0]["error"]
+    assert error.code == control_plane_instances.MANAGEMENT_ADDRESS_FOLLOW_FAILED_CODE
+    assert "___probe___ the notification bus did not answer" in error.message
+    assert "RuntimeError" in error.message
+    assert "tries again" in error.message

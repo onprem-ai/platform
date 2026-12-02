@@ -1,0 +1,111 @@
+package controlplane
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestTheKeepersUnitSurvivesAnEngineRestartAndStopsFirstAtShutdown: Wants=,
+// never Requires= (a package update that restarts the engine must not stop
+// the keeper for good); ordered after the shutdown unit and
+// podman-restart.service, so at shutdown it stops first.
+func TestTheKeepersUnitSurvivesAnEngineRestartAndStopsFirstAtShutdown(t *testing.T) {
+	layout := Layout{Directory: testDirectory}
+	for _, engine := range []ContainerEngine{{Name: EngineDocker}, {Name: EnginePodman}} {
+		unit := UnitContent(layout, engine)
+		engineUnit := engineUnit(engine)
+		if strings.Contains(unit, "Requires=") || !strings.Contains(unit, "Wants=network-online.target "+engineUnit) {
+			t.Errorf("%s: the keeper must want, not require, %s:\n%s", engine.Recorded(), engineUnit, unit)
+		}
+		for _, after := range []string{engineUnit, ShutdownUnitName, "podman-restart.service", "time-sync.target"} {
+			if !strings.Contains(unitLine(unit, "After="), after) {
+				t.Errorf("%s: the keeper is not ordered after %s", engine.Recorded(), after)
+			}
+		}
+		if !strings.Contains(unit, "ExecStart="+layout.Program()+" run") || !strings.Contains(unit, "Type=notify") {
+			t.Errorf("%s: %s", engine.Recorded(), unit)
+		}
+		shutdown := ShutdownUnitContent(layout, engine)
+		for _, want := range []string{"Type=oneshot", "RemainAfterExit=yes", "ExecStop=" + layout.Program() + " shutdown-stop",
+			"After=" + engineUnit + " podman-restart.service"} {
+			if !strings.Contains(shutdown, want) {
+				t.Errorf("%s: the shutdown unit lacks %q:\n%s", engine.Recorded(), want, shutdown)
+			}
+		}
+	}
+}
+
+// TestTheWatchdogOutlastsTheLongestEngineCall: the keeper tells systemd it is
+// alive between engine calls; one call must end before the watchdog does.
+func TestTheWatchdogOutlastsTheLongestEngineCall(t *testing.T) {
+	if WatchdogInterval <= KeeperCallTimeout || WatchdogInterval <= KeeperLockWait {
+		t.Fatalf("watchdog %s, longest call %s, lock wait %s", WatchdogInterval, KeeperCallTimeout, KeeperLockWait)
+	}
+}
+
+func unitLine(unit, prefix string) string {
+	for _, line := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestBothUnitsAreWrittenEnabledAndRemoved(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(root+"/run/systemd/system", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	unit := SystemdKeeperUnit{Root: root, Systemctl: func(_ context.Context, arguments ...string) (string, error) {
+		calls = append(calls, strings.Join(arguments, " "))
+		return "", nil
+	}}
+	if err := unit.Install(context.Background(), Layout{Directory: testDirectory}, ContainerEngine{Name: EnginePodman}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{unit.UnitFile(), unit.ShutdownUnitFile()} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(calls, "; ") != "daemon-reload; enable "+KeeperUnitName+" "+ShutdownUnitName {
+		t.Fatalf("calls %v", calls)
+	}
+	calls = nil
+	if err := unit.Remove(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(unit.ShutdownUnitFile()); !errors.Is(err, os.ErrNotExist) || len(calls) != 3 {
+		t.Fatalf("calls %v", calls)
+	}
+}
+
+// TestAUnitStateSystemdCannotAnswerIsAnError: status must not tell the
+// operator to run start when systemd itself does not answer.
+func TestAUnitStateSystemdCannotAnswerIsAnError(t *testing.T) {
+	root := t.TempDir()
+	unit := SystemdKeeperUnit{Root: root, Systemctl: func(_ context.Context, arguments ...string) (string, error) {
+		if arguments[0] == "is-enabled" {
+			return "", errors.New("___probe___ Failed to connect to bus")
+		}
+		return "inactive", errors.New("exit status 3")
+	}}
+	state, err := unit.State(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") || state.Enabled {
+		t.Fatalf("state %+v err %v", state, err)
+	}
+	unit.Systemctl = func(_ context.Context, arguments ...string) (string, error) {
+		if arguments[0] == "is-enabled" {
+			return "disabled", errors.New("exit status 1")
+		}
+		return "inactive", errors.New("exit status 3")
+	}
+	if state, err := unit.State(context.Background()); err != nil || state.Enabled || state.Active {
+		t.Fatalf("plain negative answers are no error: %+v %v", state, err)
+	}
+}

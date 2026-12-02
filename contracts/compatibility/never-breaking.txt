@@ -1,0 +1,57 @@
+package onprem_ai.platform.v1
+service InferenceManagementService method Connect InferenceNodeMessage -> ControlPlaneMessage client_streaming=true server_streaming=true
+message InferenceNodeMessage field 10 hello LABEL_OPTIONAL TYPE_MESSAGE NodeHello json=hello oneof=0
+message InferenceNodeMessage field 13 event LABEL_OPTIONAL TYPE_MESSAGE NodeEvent json=event oneof=0
+message ControlPlaneMessage field 10 hello LABEL_OPTIONAL TYPE_MESSAGE ControlHello json=hello oneof=0
+message ControlPlaneMessage field 11 desired_state LABEL_OPTIONAL TYPE_MESSAGE DesiredState json=desiredState oneof=0
+message NodeHello field 1 inference_node_id LABEL_OPTIONAL TYPE_STRING json=inferenceNodeId
+message NodeHello field 2 boot_id LABEL_OPTIONAL TYPE_STRING json=bootId
+message NodeHello field 3 lifecycle_manager_version LABEL_OPTIONAL TYPE_STRING json=lifecycleManagerVersion
+message NodeHello field 5 observed_state_revision LABEL_OPTIONAL TYPE_UINT64 json=observedStateRevision
+message NodeHello field 6 applied_desired_state_revision LABEL_OPTIONAL TYPE_UINT64 json=appliedDesiredStateRevision
+message NodeHello field 7 capabilities LABEL_OPTIONAL TYPE_MESSAGE NodeCapabilities json=capabilities
+message NodeHello reserved 4-4
+message NodeHello reserved name supported_contract_versions
+message ControlHello field 1 inference_node_session_id LABEL_OPTIONAL TYPE_STRING json=inferenceNodeSessionId
+message ControlHello field 4 desired_state_revision LABEL_OPTIONAL TYPE_UINT64 json=desiredStateRevision
+message ControlHello field 5 control_plane_node_id LABEL_OPTIONAL TYPE_STRING json=controlPlaneNodeId
+message ControlHello field 6 cp_backend_instance_id LABEL_OPTIONAL TYPE_STRING json=cpBackendInstanceId
+message ControlHello field 8 last_received_inference_service_replica_event_sequence LABEL_OPTIONAL TYPE_UINT64 json=lastReceivedInferenceServiceReplicaEventSequence
+message ControlHello field 9 last_received_error_report_event_sequence LABEL_OPTIONAL TYPE_UINT64 json=lastReceivedErrorReportEventSequence
+message ControlHello field 10 last_received_software_update_event_sequence LABEL_OPTIONAL TYPE_UINT64 json=lastReceivedSoftwareUpdateEventSequence
+message ControlHello field 11 control_plane_version LABEL_OPTIONAL TYPE_STRING json=controlPlaneVersion
+message ControlHello reserved 2-2
+message ControlHello reserved 3-3
+message ControlHello reserved 7-7
+message ControlHello reserved name contract_version
+message ControlHello reserved name heartbeat_interval
+message ControlHello reserved name last_received_event_sequence
+message NodeEvent field 12 connection LABEL_OPTIONAL TYPE_MESSAGE ConnectionStatus json=connection oneof=0
+message NodeEvent field 15 software_update LABEL_OPTIONAL TYPE_MESSAGE SoftwareUpdateNotice json=softwareUpdate oneof=0
+message ConnectionStatus field 1 kind LABEL_OPTIONAL TYPE_ENUM ConnectionKind json=kind
+message ConnectionStatus field 2 phase LABEL_OPTIONAL TYPE_ENUM ConnectionPhase json=phase
+message ConnectionStatus field 3 endpoint LABEL_OPTIONAL TYPE_STRING json=endpoint
+message ConnectionStatus field 4 changed_at LABEL_OPTIONAL TYPE_MESSAGE .google.protobuf.Timestamp json=changedAt
+message ConnectionStatus field 5 error LABEL_OPTIONAL TYPE_MESSAGE ErrorDetail json=error
+message ConnectionStatus field 6 api_gateway_control_plane_node_id LABEL_OPTIONAL TYPE_STRING json=apiGatewayControlPlaneNodeId
+message ConnectionStatus field 7 inference_gateway_connections LABEL_REPEATED TYPE_MESSAGE ConnectionStatus json=inferenceGatewayConnections
+enum ConnectionKind value 0 CONNECTION_KIND_UNSPECIFIED
+enum ConnectionKind value 1 CONNECTION_KIND_MANAGEMENT
+enum ConnectionKind value 2 CONNECTION_KIND_INFERENCE_GATEWAY
+enum ConnectionKind value 3 CONNECTION_KIND_VICTORIA_METRICS
+enum ConnectionKind value 4 CONNECTION_KIND_FILE_TRANSFERS
+enum ConnectionPhase value 0 CONNECTION_PHASE_UNSPECIFIED
+enum ConnectionPhase value 1 CONNECTION_PHASE_DISCONNECTED
+enum ConnectionPhase value 2 CONNECTION_PHASE_CONNECTING
+enum ConnectionPhase value 3 CONNECTION_PHASE_CONNECTED
+enum ConnectionPhase value 4 CONNECTION_PHASE_FAILED
+message DesiredState field 1 inference_node_id LABEL_OPTIONAL TYPE_STRING json=inferenceNodeId
+message DesiredState field 2 desired_state_revision LABEL_OPTIONAL TYPE_UINT64 json=desiredStateRevision
+message DesiredState field 16 lifecycle_manager_release LABEL_OPTIONAL TYPE_MESSAGE LifecycleManagerReleaseSpec json=lifecycleManagerRelease
+message DesiredState field 17 lifecycle_manager_release_only LABEL_OPTIONAL TYPE_BOOL json=lifecycleManagerReleaseOnly
+message LifecycleManagerReleaseSpec field 1 version LABEL_OPTIONAL TYPE_STRING json=version
+message LifecycleManagerReleaseSpec field 2 manifest_sha256 LABEL_OPTIONAL TYPE_STRING json=manifestSha256
+message LifecycleManagerReleaseSpec field 3 enter_maintenance_before_switch LABEL_OPTIONAL TYPE_BOOL json=enterMaintenanceBeforeSwitch
+message SoftwareUpdateNotice field 1 phase LABEL_OPTIONAL TYPE_STRING json=phase
+message SoftwareUpdateNotice field 2 message LABEL_OPTIONAL TYPE_STRING json=message
+message SoftwareUpdateNotice field 3 event_sequence LABEL_OPTIONAL TYPE_UINT64 json=eventSequence

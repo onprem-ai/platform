@@ -1,0 +1,219 @@
+# The node starts a replica again on its own when it stopped serving after it
+# was READY, also without the control plane: three starts in 15 minutes, then
+# one after 15 minutes, then one every hour, until it stays running. One
+# streak writes one error report. Docs: docs/architecture/keep-running.md (The inference node).
+plans:
+  checked-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: a-replica-that-died-after-ready-is-started-again-by-the-node-alone
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      # No connection is needed: the node's own watch notices the dead
+      # container, fails the replica with one error report, and starts it
+      # again in the same round.
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->FAILED inference-service-replica-container-exited
+              - FAILED->PENDING
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: a-replica-that-keeps-dying-waits-15-minutes-then-an-hour-with-one-report
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      # Three starts within 15 minutes, each one dying again.
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start, stop, remove, start, stop, remove, start]
+      # The third start dies too: now the node waits 15 minutes.
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - advance: 840
+      - watch: true
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start, stop, remove, start, stop, remove, start]
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+      - advance: 61
+      - watch: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start, stop, remove, start, stop, remove, start, stop, remove, start]
+      # That start dies as well: the next wait is one hour.
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - advance: 3540
+      - watch: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start, stop, remove, start, stop, remove, start, stop, remove, start]
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+      - advance: 61
+      - watch: true
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+
+  - name: a-replica-the-desired-state-no-longer-names-is-not-started-again
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - apply:
+          revision: 2
+          replicas: []
+      - watch: true
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+
+  - name: a-revision-sent-again-does-not-start-a-failed-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      # A reconnect redelivers the same revision: only the node's watch
+      # decides when a replica starts again.
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+
+  # F1: the engine died while the node's software was down. At the start the
+  # adoption finds it dead; the watch starts it again without the control
+  # plane, which here sends nothing.
+  - name: an-engine-that-died-while-the-node-was-down-is-started-again-without-the-control-plane
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - reuse_engine_pid: {replica: r1}
+      - restart: {}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, engine: INFERENCE_ENGINE_LLAMA_SERVER, weights: [onprem-ai/model-a], health_check: {path: /health, port: 8080}}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - watch: true
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      # The dead engine wrote its report when the node found it at the
+      # start: nothing else saw that failure.
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-engine-exited]
+
+  # F2: an automatic start that fails before READY stays in its streak, and
+  # the message says when the node starts it again. Its cause differs from
+  # the streak's first one, so it writes a report of its own: the report the
+  # replica names holds the cause the replica shows.
+  - name: an-automatic-start-that-fails-with-another-cause-writes-its-own-report
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - fail: {operation: start, replica: r1, error: {code: inference-service-replica-start-failed, message: "___probe___ the engine would not start"}}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-start-failed
+                message_contains: ["starts it again by itself", "Why it stopped", "___probe___ the engine would not start"]
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-container-exited, inference-service-replica-start-failed]
+
+  # F4: a newer revision that leaves the replica as it is starts it once more
+  # and keeps its streak: still one error report.
+  - name: a-newer-revision-keeps-the-streak-and-its-one-report
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - watch: true
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas: [{id: r1, phase: FAILED}]
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          revision: 2
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-container-exited]

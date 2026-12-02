@@ -1,0 +1,710 @@
+# The services marked <<: *reads-checkout-files read files of this checkout through
+# bind mounts or compose secrets (the source tree, configuration files, .secrets/).
+# On a machine with SELinux enforcing (Rocky Linux, RHEL), a container may not read
+# a file labelled for a user's home, so each of them runs without its SELinux label;
+# without SELinux the option changes nothing. We do not relabel (:z), because that
+# would change the label of the developer's own checkout. The services that read no
+# file of the checkout keep their label. The release compose file keeps SELinux
+# labelling for every service (deploy/compose.template.yaml).
+x-reads-checkout-files: &reads-checkout-files
+  security_opt: ["label=disable"]
+
+# The developer's forward proxy, as the release's compose file has it
+# (deploy/compose.template.yaml, issue #348): HTTPS_PROXY and NO_PROXY from the
+# environment ./dev/run-dev.sh was started with, for the services that connect
+# outside the machine. Unset, no proxy. NO_PROXY is the developer's exceptions
+# plus, always, the loopback addresses, every service of this file and the two
+# host names the backend maps to this machine, so the stack's own traffic never
+# goes to the proxy.
+x-outbound-proxy-environment: &outbound-proxy-environment
+  HTTPS_PROXY: &outbound-proxy-url ${HTTPS_PROXY:-}
+  https_proxy: *outbound-proxy-url
+  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,host.docker.internal,dex.localhost,postgres,redis,object-storage,object-storage-init,catalog-git,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,frontend,victoria-metrics,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge,dex,vmalert,vmalertmanager
+  no_proxy: *outbound-no-proxy
+
+# The machine's own certificate authorities folder, the one fixed folder every
+# plane on this machine reads (docs/proposals/trusted-certificate-authorities-per-machine.md),
+# mounted read-only as the release mounts it. sudo dev/setup.sh creates it;
+# ./dev/run-dev.sh refuses to start without it, so Docker never creates it.
+x-machine-trusted-certificate-authorities-mount: &machine-trusted-certificate-authorities-mount /etc/onprem-ai/trusted-certificate-authorities:/var/lib/onprem-ai/trusted-certificate-authorities:ro
+
+services:
+  postgres:
+    image: postgres:17.11-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-onprem_ai}
+      POSTGRES_USER: ${POSTGRES_USER:-onprem_ai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-onprem_ai_development}
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  object-storage:
+    <<: *reads-checkout-files
+    # RustFS: S3-compatible object storage with conditional writes (If-Match,
+    # If-None-Match), which the catalog git server needs for its compare-and-swap.
+    image: rustfs/rustfs:1.0.4@sha256:e287e99762a4a3e7b706526e01f2ff755f67db165e9be9f6b907adc6fb6d6ee1
+    # The development secrets are the developer's files, mode 0600, so only root reads
+    # them in the container; in production it runs as uid 1000, which owns them
+    # (deploy/compose.template.yaml).
+    user: "0:0"
+    # The data directory is one the image does not have: mounted over the
+    # image's own /data (uid 10001's), an engine copies that directory's owner
+    # into an empty volume when the container starts, after
+    # directory-preparation gave the volume to uid 1000, and RustFS then cannot
+    # write it.
+    command: ["/var/lib/object-storage"]
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/object_storage_access_key
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/object_storage_secret_key
+      RUSTFS_OBS_LOG_DIRECTORY: /tmp/rustfs-logs
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9000/health/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    # Published so the object storage tests can run from the host with
+    # ONPREMAI_RUN_OBJECT_STORAGE_TESTS=1, and so an operator can point `aws s3` at it.
+    ports:
+      - "9000:9000"
+    volumes:
+      - object-storage-data:/var/lib/object-storage
+    restart: unless-stopped
+
+  object-storage-init:
+    <<: *reads-checkout-files
+    # The store's own image (it ships curl) runs the bucket script once per start.
+    image: rustfs/rustfs:1.0.4@sha256:e287e99762a4a3e7b706526e01f2ff755f67db165e9be9f6b907adc6fb6d6ee1
+    # Root for the same reason as object-storage: it reads the developer's 0600 secrets.
+    user: "0:0"
+    entrypoint: ["sh", "/usr/local/bin/initialize-object-storage.sh"]
+    environment:
+      OBJECT_STORAGE_ENDPOINT_URL: http://object-storage:9000
+      OBJECT_STORAGE_BUCKETS: ${OBJECT_STORAGE_BUCKET:-onprem-ai-control-plane} onprem-ai-catalog-git
+    depends_on:
+      object-storage:
+        condition: service_healthy
+    volumes:
+      - ./object-storage/initialize-object-storage.sh:/usr/local/bin/initialize-object-storage.sh:ro
+    # Read, never written: the key pair the developer's helper generated.
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    restart: "no"
+
+  # The catalog git server, as in the release (planes/control/catalog-git): walgit
+  # built from the pinned commit in release/built-once-images.txt.
+  catalog-git:
+    <<: *reads-checkout-files
+    build:
+      context: ./catalog-git
+      dockerfile: Containerfile
+      additional_contexts:
+        walgit: https://github.com/tobi/walgit.git#80e9a20b29e29aefd16a4dae6f8e274cce85cca5
+      args:
+        WALGIT_BUILD_SHA: 80e9a20b29e29aefd16a4dae6f8e274cce85cca5
+    # Root for the same reason as object-storage: it reads the developer's 0600 secrets.
+    user: "0:0"
+    entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    volumes:
+      - ./catalog-git/walgit.toml:/etc/walgit/walgit.toml:ro
+      - ./catalog-git/start-catalog-git.sh:/usr/local/bin/start-catalog-git.sh:ro
+      - catalog-git-cache:/var/lib/walgit
+    secrets:
+      - object_storage_access_key
+      - object_storage_secret_key
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      object-storage-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # The shared trust bundle, as in production
+  # (control_plane/trusted_certificate_authorities_bundle.py): the image's
+  # system roots, the machine's own trust store (its folder mounted read-only;
+  # ./dev/run-dev.sh names it, as onprem-ai-ctl does in production), and every
+  # usable certificate in the machine's
+  # /etc/onprem-ai/trusted-certificate-authorities/ folder, written once per
+  # start before every service whose image points its TLS variables at the
+  # bundle.
+  trusted-certificate-authorities-bundle-writer:
+    <<: *reads-checkout-files
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+      target: init
+    command: ["python", "-m", "control_plane.trusted_certificate_authorities_bundle"]
+    network_mode: none
+    environment:
+      TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
+      MACHINE_TRUST_STORE_FILE: "${MACHINE_TRUST_STORE_FILE:-}"
+      MACHINE_TRUST_STORE_HOST_DIRECTORY: "${MACHINE_TRUST_STORE_DIRECTORY:-}"
+    volumes:
+      - ./backend:/workspace
+      - *machine-trusted-certificate-authorities-mount
+      - ${MACHINE_TRUST_STORE_DIRECTORY:-/etc/ssl/certs}:/var/lib/onprem-ai/machine-trust-store:ro
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle
+    restart: "no"
+
+  init:
+    <<: *reads-checkout-files
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+      target: init
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-onprem_ai}:${POSTGRES_PASSWORD:-onprem_ai_development}@postgres:5432/${POSTGRES_DB:-onprem_ai}
+      CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+    # The root certificate's key is stored encrypted under the configuration
+    # encryption key, so the step that makes the root reads it. The API gateway's
+    # read-only database role is created and granted here, with its password.
+    secrets:
+      - config_encryption_key
+      - api_gateway_database_password
+    volumes:
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    <<: *reads-checkout-files
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+      target: backend
+    # No --reload, on purpose: a backend that restarts on every saved file keeps
+    # restarting while someone edits. Restart it when you want the new code:
+    # docker compose restart backend. (The frontend's hot reload is fine.)
+    command:
+      - uvicorn
+      - control_plane.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8437"
+    environment:
+      <<: *outbound-proxy-environment
+      # The machine's own certificate authorities (mounted below), read for the
+      # Configuration page's Certificates card and its restart notice; outbound
+      # connections trust the shared bundle instead.
+      TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-onprem_ai}:${POSTGRES_PASSWORD:-onprem_ai_development}@postgres:5432/${POSTGRES_DB:-onprem_ai}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # Where the operator surfaces read the metrics the planes push: key usage
+      # columns and any chart the control plane itself draws.
+      VICTORIA_METRICS_QUERY_URL: ${VICTORIA_METRICS_QUERY_URL:-http://victoria-metrics:8428}
+      CONTROL_PLANE_NODE_ID: ${CONTROL_PLANE_NODE_ID:-4cbf4a5d-a831-4ed5-8d0f-7f5738559e13}
+      SESSION_SECRET_FILE: /run/secrets/session_key
+      CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+      LICENSE_SERVER_ENTITLEMENT_URL: ${LICENSE_SERVER_ENTITLEMENT_URL:-https://entitlement.api.onprem.ai/v1/entitlement}
+      LICENSE_SERVER_TIMEOUT_SECONDS: ${LICENSE_SERVER_TIMEOUT_SECONDS:-10}
+      MODEL_STORAGE_API_URL: ${MODEL_STORAGE_API_URL:-https://license.api.onprem.ai}
+      MODEL_STORAGE_VERIFY_SIGNATURES: ${MODEL_STORAGE_VERIFY_SIGNATURES:-true}
+      MODEL_STORAGE_SIGSTORE_IDENTITY: ${MODEL_STORAGE_SIGSTORE_IDENTITY:-}
+      MODEL_STORAGE_SIGSTORE_ISSUER: ${MODEL_STORAGE_SIGSTORE_ISSUER:-}
+      # Empty leaves the session length to Configuration → Access → Sign-in (24 hours by
+      # default); a number of seconds overrides it there.
+      SESSION_MAX_AGE: ${SESSION_MAX_AGE:-}
+      # Empty leaves each port's lowest TLS version to Configuration → Security →
+      # Certificates (TLS 1.2 by default); 1.2 or 1.3 overrides it there. The
+      # certificate writer below reads the same two.
+      MINIMUM_TLS_VERSION_INFERENCE_PORT: ${MINIMUM_TLS_VERSION_INFERENCE_PORT:-}
+      MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT: ${MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT:-}
+      # Browsers reach the dev stack over HTTPS too (the edge's control plane port).
+      SECURE_COOKIES: ${SECURE_COOKIES:-true}
+      # The replica benchmark's load generator image, by digest or local image id
+      # (docs/proposals/replica-benchmark-runs.md). Empty: benchmarks are refused
+      # with the reason.
+      # The machine's two published ports, as clients dial them (the edge service
+      # publishes them on the same numbers).
+      INFERENCE_PORT: ${INFERENCE_PORT:-443}
+      CONTROL_PLANE_PORT: ${CONTROL_PLANE_PORT:-3443}
+      # The machine's addresses, as the machine-address-detector service writes
+      # them: the Configuration page names the ones an uploaded certificate does
+      # not cover. The dev stack has no installer, so no installer certificate
+      # files either (PROVISIONED_CERTIFICATE_DIRECTORY unset: Installer files is
+      # unavailable).
+      MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
+      # This machine's control-plane address for inference nodes is an operator
+      # choice stored in the machine's row and edited on the Configuration page.
+      # This variable is an installation-time seed only: adopted once, when the
+      # machine first registers, and never read again -- an empty value seeds
+      # nothing, so the machine starts with its own detected network address. The
+      # dev stack passes the loopback address a single-machine layout needs
+      # (dev/run-dev.sh).
+      CONTROL_PLANE_ADDRESS: ${CONTROL_PLANE_ADDRESS:-}
+      # The API gateway public base URL's installation-time seed, the same ruling.
+      API_GATEWAY_PUBLIC_BASE_URL: ${API_GATEWAY_PUBLIC_BASE_URL:-}
+      # Where this backend's own samples go: the smoke test's trend series.
+      VICTORIA_METRICS_IMPORT_URL: ${VICTORIA_METRICS_IMPORT_URL:-http://victoria-metrics:8428/api/v1/import/prometheus}
+      # The alert evaluation services this backend relays for the Alerts page
+      # (control_plane/alerts.py). Empty means the deployment evaluates no
+      # alert rules and the alerts endpoints say so rather than failing.
+      VMALERT_URL: ${VMALERT_URL:-http://vmalert:8080}
+      ALERTMANAGER_URL: ${ALERTMANAGER_URL:-http://vmalertmanager:9093}
+      # Where this backend writes the alert notification configuration Alertmanager
+      # reads (control_plane/alertmanager_delivery.py), the alertmanager-config volume.
+      ALERTMANAGER_CONFIG_DIRECTORY: /etc/alertmanager/generated
+      OBJECT_STORAGE_ENDPOINT_URL: ${OBJECT_STORAGE_ENDPOINT_URL:-http://object-storage:9000}
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-onprem-ai-control-plane}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      # Single sign-on. Empty values leave it to Configuration → Access → Sign-in;
+      # setting OIDC_ISSUER_URL makes the OIDC_* values deployment-managed. The dev
+      # stack's Dex (the `dex` service) runs over plain HTTP, which is why
+      # OIDC_ALLOW_INSECURE_HTTP defaults to true here and nowhere else.
+      LOGIN_METHODS: ${LOGIN_METHODS:-}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET_FILE: ${OIDC_CLIENT_SECRET_FILE:-}
+      OIDC_DISPLAY_NAME: ${OIDC_DISPLAY_NAME:-}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-}
+      OIDC_USERNAME_CLAIM: ${OIDC_USERNAME_CLAIM:-}
+      OIDC_ALLOWED_GROUP: ${OIDC_ALLOWED_GROUP:-}
+      OIDC_ADMINISTRATOR_GROUP: ${OIDC_ADMINISTRATOR_GROUP:-}
+      OIDC_OPERATOR_GROUP: ${OIDC_OPERATOR_GROUP:-}
+      OIDC_VIEWER_GROUP: ${OIDC_VIEWER_GROUP:-}
+      OIDC_ACCOUNT_URL: ${OIDC_ACCOUNT_URL:-}
+      AUTH_FORCE_LOCAL_LOGIN: ${AUTH_FORCE_LOCAL_LOGIN:-false}
+      OIDC_ALLOW_INSECURE_HTTP: ${OIDC_ALLOW_INSECURE_HTTP:-true}
+      # A control plane API key provided as its digest (a file the container can read,
+      # under ./backend for example), for trying the provisioning path. Empty: none.
+      # The dev launcher gives agents their key through the machine command instead
+      # (dev/run-dev.sh, .dev-runtime/tmp/control-plane-api-key).
+      PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE: ${PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE:-}
+      # The API gateway's own key, by its digest: the gateway submits its error reports
+      # with it (control_plane/api_gateway_service_account.py).
+      API_GATEWAY_CONTROL_PLANE_API_KEY_DIGEST_FILE: /run/secrets/api_gateway_control_plane_api_key_digest
+      PROVISIONED_CONTROL_PLANE_API_KEY_USERNAME: ${PROVISIONED_CONTROL_PLANE_API_KEY_USERNAME:-}
+      PROVISIONED_CONTROL_PLANE_API_KEY_NAME: ${PROVISIONED_CONTROL_PLANE_API_KEY_NAME:-}
+      PROVISIONED_CONTROL_PLANE_API_KEY_SCOPES: ${PROVISIONED_CONTROL_PLANE_API_KEY_SCOPES:-}
+      PROVISIONED_CONTROL_PLANE_API_KEY_CREATE_ADMINISTRATOR: ${PROVISIONED_CONTROL_PLANE_API_KEY_CREATE_ADMINISTRATOR:-false}
+      # This control plane runs from a development checkout: the page labels its
+      # version "dev". Set here and nowhere else; the installer's compose template
+      # never sets it.
+      CONTROL_PLANE_DEVELOPMENT_CHECKOUT: "1"
+    secrets:
+      - session_key
+      - config_encryption_key
+      - object_storage_access_key
+      - object_storage_secret_key
+      - api_gateway_control_plane_api_key_digest
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      object-storage-init:
+        condition: service_completed_successfully
+      machine-address-detector:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8437/health', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Every port (HTTP 8437, and the plain gRPC listeners behind the edge: the
+    # management stream, file transfer and leaving on 8451, joining on 8453) is
+    # reached through the edge proxy only, as in production.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+      # The dev identity provider's address, the same inside this container as in
+      # the browser (which resolves *.localhost to this machine by itself).
+      - "dex.localhost:host-gateway"
+    volumes:
+      - ./backend:/workspace
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      - *machine-trusted-certificate-authorities-mount
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
+      # Where this backend writes the alert notification configuration Alertmanager
+      # reads (control_plane/alertmanager_delivery.py).
+      - alertmanager-config:/etc/alertmanager/generated
+    init: true
+
+  api-gateway:
+    <<: *reads-checkout-files
+    build:
+      context: ./api-gateway
+    # The image installs the package, so without this mount every source edit needs a
+    # rebuild before it reaches the running gateway -- which is how a renamed public path
+    # looked like it had not taken effect. Mirrors the backend service below.
+    command:
+      - python
+      - -m
+      - api_gateway
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8450"
+      - --reload
+    # The gateway lets in-flight requests finish for up to 600 seconds when it stops
+    # (api_gateway/request_timing.py, SHUTDOWN_GRACE_SECONDS); Docker must wait at least
+    # that long before it kills the process, or a restart cuts long generations short.
+    stop_grace_period: 610s
+    volumes:
+      - ./api-gateway:/workspace
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
+    # As in production, the gateway starts without the control plane: Redis
+    # for its traffic window and the shared trust bundle are all it waits for.
+    # Never the backend; the init step creates the database role it signs in with.
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    environment:
+      <<: *outbound-proxy-environment
+      # The gateway's own samples only. Engine and node metrics reach VictoriaMetrics from
+      # the inference node's vmagent; forwarding them through the gateway would make this
+      # process a telemetry dependency of every node without it observing anything itself.
+      # The same PostgreSQL the control plane writes API keys into, as the gateway's
+      # own read-only role (the init step creates it; the password is the secret
+      # below). The gateway keeps the key table in memory and refreshes it from here
+      # once a second: a key made or revoked in the control plane reaches every
+      # gateway instance within about a second, and a database the gateway cannot
+      # refresh for 30 seconds fails authentication closed rather than serving a
+      # snapshot it cannot vouch for.
+      API_GATEWAY_DATABASE_URL: postgresql://postgres:5432/${POSTGRES_DB:-onprem_ai}
+      API_GATEWAY_DATABASE_PASSWORD_FILE: /run/secrets/api_gateway_database_password
+      # The live traffic window is appended here in 2-second buckets (one stream per
+      # gateway instance, trimmed to 15 minutes, TTL-bounded); the control plane reads
+      # it for the live charts while VictoriaMetrics keeps the durable record.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      API_GATEWAY_INSTANCE_ID: ${API_GATEWAY_INSTANCE_ID:-dev-gateway-1}
+      # The machine the gateway runs on, as the backend above has it: inference nodes
+      # know the API gateway by it (the release reads it from machine.env).
+      CONTROL_PLANE_NODE_ID: ${CONTROL_PLANE_NODE_ID:-4cbf4a5d-a831-4ed5-8d0f-7f5738559e13}
+      VICTORIA_METRICS_IMPORT_URL: ${VICTORIA_METRICS_IMPORT_URL:-http://victoria-metrics:8428/api/v1/import/prometheus}
+      METRICS_PUSH_INTERVAL_SECONDS: ${METRICS_PUSH_INTERVAL_SECONDS:-15}
+      # Messages API translation: auto translates only when the route is not advertised
+      # to speak Anthropic itself; always/never force the decision while route
+      # advertisements are claims rather than measurements (issue #7).
+      ANTHROPIC_REQUEST_TRANSLATION: ${ANTHROPIC_REQUEST_TRANSLATION:-auto}
+      # Browsers may call this gateway directly -- the playground does. The default is
+      # on, stated here so the switch is discoverable where the gateway runs; 'false'
+      # restores the server-side-clients-only posture.
+      API_GATEWAY_ALLOW_BROWSER_REQUESTS: ${API_GATEWAY_ALLOW_BROWSER_REQUESTS:-true}
+      # Where the gateway hands its error reports, with its own key; the gateway serves
+      # whether or not the control plane answers.
+      API_GATEWAY_CONTROL_PLANE_URL: http://backend:8437
+      API_GATEWAY_CONTROL_PLANE_API_KEY_FILE: /run/secrets/api_gateway_outbound_control_plane_api_key
+    secrets:
+      - api_gateway_database_password
+      - api_gateway_outbound_control_plane_api_key
+    # Both ports (HTTP 8450, and the inference API tunnel 8452 as plain gRPC behind
+    # the edge) are reached through the edge proxy only, as in production.
+    restart: unless-stopped
+
+  # The Vite dev server, behind the edge proxy's control plane port (its `/`,
+  # with the websocket upgrade hot module replacement uses). It publishes no
+  # port of its own: the browser opens https://localhost:3443.
+  frontend:
+    <<: *reads-checkout-files
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+    environment:
+      VITE_USE_FILESYSTEM_POLLING: "1"
+    volumes:
+      - ./frontend:/workspace
+      - frontend-node-modules:/workspace/node_modules
+    init: true
+
+  victoria-metrics:
+    <<: *reads-checkout-files
+    image: victoriametrics/victoria-metrics:v1.150.0
+    command:
+      - -storageDataPath=/victoria-metrics-data
+      - -retentionPeriod=${VICTORIA_METRICS_RETENTION:-30d}
+      # The self-scrape: the control plane's own services into the store, so
+      # the monitoring rules can watch the pipeline that carries every other
+      # alert (see victoria-metrics-scrape.yaml).
+      - -promscrape.config=/etc/victoria-metrics/scrape.yaml
+    # Reached by the control plane on the compose network; inference nodes' metrics
+    # writes arrive through the edge proxy only, as in production.
+    volumes:
+      - victoria-metrics-data:/victoria-metrics-data
+      - ./victoria-metrics-scrape.yaml:/etc/victoria-metrics/scrape.yaml:ro
+    restart: unless-stopped
+
+  # The machine address detector, the same image as production's, built from
+  # the repository root because the program is in planes/control/ctl
+  # (cmd/machine-address-detector): it detects this machine's LAN address and
+  # all its addresses at start and every 30 seconds, and writes them to the
+  # machine-addresses volume when they change. Host networking, because a
+  # container on a bridge network sees only its own interfaces, never the
+  # machine's. Hardened, as in production: not root, no capabilities, no new
+  # privileges, a read-only root file system, and no port: it listens on
+  # nothing and sends nothing (the default route's source address comes from a
+  # UDP connect, which sends no packet).
+  machine-address-detector:
+    build:
+      context: ../..
+      dockerfile: planes/control/machine-address-detector/Dockerfile
+    network_mode: host
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses
+    healthcheck:
+      test: ["CMD", "/machine-address-detector", "-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # The edge proxy's certificate writer, as in production
+  # (control_plane/edge_certificate_writer.py): the edge's server certificates
+  # from the dev root, for the loopback addresses and the machine's addresses
+  # the machine-address-detector writes (followed when they change), the trust
+  # bundle and the serials of revoked inference node certificates, in a volume
+  # only it and the edge mount.
+  edge-certificate-writer:
+    <<: *reads-checkout-files
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.dev
+      target: backend
+    command: ["python", "-m", "control_plane.edge_certificate_writer"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-onprem_ai}:${POSTGRES_PASSWORD:-onprem_ai_development}@postgres:5432/${POSTGRES_DB:-onprem_ai}
+      # The machine's id, as the backend above has it: the certificates name every
+      # address this machine still announces (its control-plane endpoint rows).
+      CONTROL_PLANE_NODE_ID: ${CONTROL_PLANE_NODE_ID:-4cbf4a5d-a831-4ed5-8d0f-7f5738559e13}
+      CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+      EDGE_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/edge-certificates
+      MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
+      # Each port's lowest TLS version, as the backend above reads it.
+      MINIMUM_TLS_VERSION_INFERENCE_PORT: ${MINIMUM_TLS_VERSION_INFERENCE_PORT:-}
+      MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT: ${MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT:-}
+    secrets:
+      - config_encryption_key
+    volumes:
+      - ./backend:/workspace
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates
+      - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/var/lib/onprem-ai/edge-certificates/certificates.ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      init:
+        condition: service_completed_successfully
+      machine-address-detector:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+
+  # The inference node transport endpoint, the same image as production's, built
+  # from the repository root because it imports contracts/transport/go: the edge
+  # passes every inference node connection's WebSocket upgrade here
+  # (planes/control/inference-node-transport-endpoint).
+  inference-node-transport-endpoint:
+    build:
+      context: ../..
+      dockerfile: planes/control/inference-node-transport-endpoint/Dockerfile
+    # The dev certificate writer runs as root (Dockerfile.dev), so the keys it
+    # writes (mode 0600) are root's; in production both run as uid 1000.
+    user: "0:0"
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # The edge proxy, the same as production's: the production image's pinned nginx
+  # base, the same routing file (planes/control/frontend/edge/nginx.conf), and only
+  # the control plane port's `/` differing (the Vite dev server instead of the built
+  # UI). The gate planes/control/frontend/edge/test-edge.sh refuses the two
+  # drifting apart. The two ports it publishes are the only ones the dev stack
+  # publishes for the control plane, as in production.
+  edge:
+    <<: *reads-checkout-files
+    image: "nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3"
+    entrypoint: ["/usr/local/bin/edge-entrypoint.sh"]
+    environment:
+      # Empty: clients reach that port directly. Behind a shared router that
+      # forwards connections still encrypted and announces each client's
+      # address in a PROXY protocol header: the router's IP addresses or CIDR
+      # networks, separated by commas or spaces, one setting per port. That
+      # port then accepts only connections that start with that header, and the
+      # address it announces is the client's. `0.0.0.0/0,::/0` trusts every
+      # address, which is safe only when nothing but the router can reach that
+      # port. Any other value keeps the edge from starting, and its log names
+      # the setting and the value (edge-entrypoint.sh).
+      TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}
+      TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}
+    volumes:
+      - ./frontend/edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./frontend/edge/control-plane-ui.development.conf:/etc/nginx/edge/control-plane-ui.conf:ro
+      - ./frontend/edge/edge-entrypoint.sh:/usr/local/bin/edge-entrypoint.sh:ro
+      - ./frontend/edge/edge-healthcheck.sh:/usr/local/bin/edge-healthcheck.sh:ro
+      - ./frontend/edge/edge-reload.sh:/usr/local/bin/edge-reload.sh:ro
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      # Sends the PROXY protocol header itself when the control plane port
+      # requires one.
+      test: ["CMD", "edge-healthcheck.sh", "/api/auth/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${INFERENCE_PORT:-443}:443"
+      - "${CONTROL_PLANE_PORT:-3443}:3443"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+      api-gateway:
+        condition: service_started
+      frontend:
+        condition: service_started
+      inference-node-transport-endpoint:
+        condition: service_started
+    restart: unless-stopped
+
+  # A development identity provider for single sign-on: Dex with three test users
+  # (planes/control/dev/dex/config.yaml lists them and their password). Set it up
+  # under Configuration → Access → Sign-in with issuer http://dex.localhost:5556/dex,
+  # client ID ___probe___-control-plane and secret ___probe___-dex-client-secret. The
+  # single sign-on integration test signs in against it
+  # (backend/tests/control_plane/test_single_sign_on_dex.py).
+  dex:
+    <<: *reads-checkout-files
+    image: ghcr.io/dexidp/dex:v2.45.1@sha256:8499afd690c437f52301efd2b05b2455da5bd2dfc20332cd697dc9937f808462
+    command: ["dex", "serve", "/etc/dex/config.yaml"]
+    ports:
+      - "5556:5556"
+    volumes:
+      - ./dev/dex/config.yaml:/etc/dex/config.yaml:ro
+    restart: unless-stopped
+
+  # The alert evaluation service (the observability principle: the inference
+  # node produces signals; the control plane judges, records, and notifies).
+  # It evaluates the repo-owned rule files in ./alert-rules against the
+  # central VictoriaMetrics, writes the ALERTS series back there (the durable
+  # alert history -- no alert state in PostgreSQL), and sends firing alerts
+  # to Alertmanager. Version pinned to the same release as VictoriaMetrics
+  # and the inference node's vmagent.
+  vmalert:
+    <<: *reads-checkout-files
+    image: victoriametrics/vmalert:v1.150.0
+    command:
+      - -datasource.url=http://victoria-metrics:8428
+      - -remoteWrite.url=http://victoria-metrics:8428
+      - -notifier.url=http://vmalertmanager:9093
+      - -rule=/etc/vmalert/rules/*.yaml
+      - -evaluationInterval=30s
+      - -httpListenAddr=:8080
+    volumes:
+      - ./alert-rules:/etc/vmalert/rules:ro
+    depends_on:
+      - victoria-metrics
+      - vmalertmanager
+    restart: unless-stopped
+
+  # The notification router: Prometheus Alertmanager (the image the previous
+  # platform's VictoriaMetrics operator deployed; VictoriaMetrics ships no
+  # Alertmanager container of its own). Default configuration routes every
+  # alert to the blackhole receiver: nothing leaves the platform until an
+  # operator turns notifications on. The backend reads its status to tell the
+  # Alerts page whether receivers are configured.
+  vmalertmanager:
+    image: prom/alertmanager:v0.34.2
+    # The development backend runs as root (Dockerfile.dev), so the configuration it
+    # writes (mode 0600) into the alertmanager-config volume is root's, and the
+    # Alertmanager that reads it runs as root too. In production both run as uid 1000
+    # (deploy/compose.template.yaml).
+    user: "0:0"
+    command:
+      - --config.file=/etc/alertmanager/generated/alertmanager.yaml
+      - --storage.path=/alertmanager
+      - --web.listen-address=:9093
+    volumes:
+      - vmalertmanager-data:/alertmanager
+      - alertmanager-config:/etc/alertmanager/generated:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres-data:
+  object-storage-data:
+  catalog-git-cache:
+  frontend-node-modules:
+  victoria-metrics-data:
+  vmalertmanager-data:
+  alertmanager-config:
+  edge-certificates:
+  machine-addresses:
+  trusted-certificate-authorities-bundle:
+
+secrets:
+  # Files, not values: Docker mounts each at /run/secrets/<name>, read-only, and the
+  # control plane only ever reads them. `planes/control/dev/create-dev-secrets.sh`
+  # creates them once; `.secrets/` is git-ignored. A deployment replaces this block
+  # with its orchestrator's own secrets -- the paths inside the container do not change.
+  session_key:
+    file: ./.secrets/session_key
+  config_encryption_key:
+    file: ./.secrets/config_encryption_key
+  object_storage_access_key:
+    file: ./.secrets/object_storage_access_key
+  object_storage_secret_key:
+    file: ./.secrets/object_storage_secret_key
+  api_gateway_database_password:
+    file: ./.secrets/api_gateway_database_password
+  # The API gateway's own control plane API key (it may only submit error reports), and
+  # the digest of it the control plane checks.
+  api_gateway_outbound_control_plane_api_key:
+    file: ./.secrets/api_gateway_outbound_control_plane_api_key
+  api_gateway_control_plane_api_key_digest:
+    file: ./.secrets/api_gateway_control_plane_api_key_digest

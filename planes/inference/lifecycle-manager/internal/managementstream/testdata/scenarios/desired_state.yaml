@@ -1,0 +1,170 @@
+scenarios:
+  # -------------------------------------------------------------------------
+  # Desired state results: ACCEPTED once persisted, RECONCILING with the
+  # resources at once, APPLIED exactly once when every resource is READY.
+
+  - name: a-desired-state-is-accepted-reconciled-and-applied-once
+    steps:
+      - set_workloads:
+          resources: [{kind: MODEL_WEIGHT, id: w1, phase: IN_PROGRESS}]
+      - send: {kind: desired_state, revision: 1}
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1]
+      - observe:
+          desired_state_revision: 0
+      - set_workloads:
+          resources: [{kind: MODEL_WEIGHT, id: w1, phase: READY}]
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1]
+      - observe:
+          desired_state_revision: 1
+      - advance: 20
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1]
+
+  - name: a-desired-state-with-nothing-to-do-is-applied-on-the-next-observation
+    steps:
+      - send: {kind: desired_state, revision: 1}
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1]
+
+  - name: a-failed-resource-is-reported-once-while-it-stays-the-same
+    steps:
+      - set_workloads:
+          resources: [{kind: MODEL_IMAGE, id: i1, phase: IN_PROGRESS}]
+      - send: {kind: desired_state, revision: 1}
+      - set_workloads:
+          resources: [{kind: MODEL_IMAGE, id: i1, phase: FAILED}]
+      - advance: 2
+      - advance: 2
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, RECONCILING 1]
+      - set_workloads:
+          resources: [{kind: MODEL_IMAGE, id: i1, phase: READY}]
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, RECONCILING 1, APPLIED 1]
+
+  - name: a-newer-revision-replaces-the-one-still-reconciling
+    steps:
+      - set_workloads:
+          resources: [{kind: MODEL_WEIGHT, id: w1, phase: IN_PROGRESS}]
+      - send: {kind: desired_state, revision: 1}
+      - send: {kind: desired_state, revision: 2}
+      - set_workloads:
+          resources: [{kind: MODEL_WEIGHT, id: w1, phase: READY}]
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, ACCEPTED 2, RECONCILING 2, APPLIED 2]
+      - observe:
+          desired_state_revision: 2
+
+  # -------------------------------------------------------------------------
+  # Revisions across connections.
+
+  - name: an-older-revision-on-the-same-connection-is-rejected
+    steps:
+      - send: {kind: desired_state, revision: 2}
+      - advance: 2
+      - send: {kind: desired_state, revision: 1}
+      - expect:
+          results: [ACCEPTED 2, RECONCILING 2, APPLIED 2, REJECTED 1]
+      - observe:
+          desired_state_revision: 2
+          connected: true
+
+  - name: the-first-desired-state-of-a-connection-is-authoritative-whatever-the-node-remembers
+    node:
+      desired_state_revision: 5
+    steps:
+      - send: {kind: desired_state, revision: 3}
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 3, RECONCILING 3, APPLIED 3]
+
+  - name: a-desired-state-for-another-node-ends-the-connection
+    steps:
+      - send: {kind: desired_state, revision: 1, node: other}
+      - observe:
+          connected: false
+      - expect:
+          results: []
+      - advance: 1.2
+      - observe:
+          connected: true
+      - expect:
+          registrations: 2
+
+  # -------------------------------------------------------------------------
+  # Events: replayed from the control plane's cursors, in order, per stream.
+
+  - name: events-recorded-while-disconnected-are-delivered-after-the-handshake
+    control_plane:
+      addresses: {}
+    steps:
+      - append_event: {kind: inference-service-replica-event, id: e1}
+      - append_event: {kind: inference-service-replica-event, id: e2}
+      - append_event: {kind: error-report, id: r1}
+      - address: {address: 192.0.2.10:443, behavior: accept}
+      - advance: 1.2
+      - observe:
+          connected: true
+      # Each kind of event is its own stream, in order within it; the
+      # streams do not wait for each other.
+      - expect:
+          events_by_kind:
+            inference-service-replica-event: [e1, e2]
+            error-report: [r1]
+
+  - name: an-event-appended-while-connected-goes-out-at-once
+    steps:
+      - append_event: {kind: software-update, id: u1}
+      - expect:
+          events: [u1]
+
+  - name: events-the-control-plane-already-holds-are-not-sent-again
+    control_plane:
+      addresses: {}
+      event_cursors: {inference-service-replica-event: 1}
+    steps:
+      - append_event: {kind: inference-service-replica-event, id: e1}
+      - append_event: {kind: inference-service-replica-event, id: e2}
+      - address: {address: 192.0.2.10:443, behavior: accept}
+      - advance: 1.2
+      - expect:
+          events: [e2]
+
+  - name: events-sent-on-a-connection-that-broke-are-sent-again-on-the-next
+    steps:
+      - append_event: {kind: inference-service-replica-event, id: e1}
+      - expect:
+          events: [e1]
+      - break_stream: {}
+      - advance: 1.2
+      - observe:
+          connected: true
+      # The control plane's confirmation still says it holds nothing: what
+      # was sent is not what it stored, so the node sends it again.
+      - expect:
+          events: [e1, e1]
+
+  # APPLIED is reported once per revision: the control plane sending the
+  # same revision again (as it does on every new connection) gets ACCEPTED
+  # and RECONCILING again, and no second APPLIED.
+  - name: a-revision-already-applied-is-not-reported-applied-again
+    steps:
+      - send: {kind: desired_state, revision: 1}
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1]
+      - close_stream: {}
+      - advance: 1.2
+      - observe:
+          connected: true
+      - send: {kind: desired_state, revision: 1}
+      - advance: 10
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1, ACCEPTED 1, RECONCILING 1]

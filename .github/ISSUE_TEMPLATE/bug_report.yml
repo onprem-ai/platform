@@ -1,0 +1,34 @@
+name: Bug report
+about: Something behaves wrong or crashes
+labels: bug
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, what happened instead. The complete error text an operator saw, verbatim.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How do you reproduce it?
+      description: The steps or the request that shows it. If a control-plane surface is involved, say which page or endpoint.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Where?
+      description: Component (control plane backend / API gateway / frontend / inference node lifecycle manager / contracts), version if known, and whether it is the dev stack or a deployment.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you file
+      options:
+        - label: I searched the open issues and found none for this.
+          required: true
+        - label: This is a defect, not a vulnerability report (vulnerabilities go to private reporting, never a public issue).
+          required: true

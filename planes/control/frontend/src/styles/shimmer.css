@@ -1,0 +1,32 @@
+/**
+ * Text shimmer animation - wave of light moving across text characters
+ * Usage: Apply .shimmer-text class to any text element
+ */
+
+.shimmer-text {
+  --shimmer-offset: 3ch;
+  --shimmer-angle: 90deg;
+  --shimmer-duration: 2.5s;
+
+  background:
+    linear-gradient(
+      var(--shimmer-angle),
+      transparent calc(50% - var(--shimmer-offset)),
+      var(--foreground),
+      transparent calc(50% + var(--shimmer-offset))
+    ) 0 0 / 300% 100% no-repeat,
+    linear-gradient(var(--muted-foreground), var(--muted-foreground));
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: shimmer-wave var(--shimmer-duration) infinite linear;
+}
+
+@keyframes shimmer-wave {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}

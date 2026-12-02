@@ -1,0 +1,80 @@
+name: sonar
+
+# The SonarCloud analysis: cross-language quality gate over the whole
+# repository, run after the publish pipeline's gates pass. The findings
+# feed the plow workflow (fetch highest severity via API, triage false
+# positives, time-boxed fixes, document failures for human review) — the
+# same practice the predecessor project ran, with its documented
+# exclusions carried forward verbatim.
+
+on:
+  workflow_run:
+    workflows: ["publish"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    name: SonarCloud Analysis
+    runs-on: ubuntu-latest
+    if: github.event.workflow_run.conclusion == 'success'
+    env:
+      HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+
+      - name: Generate the backend coverage report
+        working-directory: planes/control/backend
+        run: |
+          uv sync --frozen
+          uv run --frozen --no-sync pytest -q tests/control_plane \
+            --cov=control_plane --cov-report=xml:coverage.xml || true
+
+      - name: Generate the inference node coverage report
+        working-directory: planes/inference/lifecycle-manager
+        run: |
+          go test -coverprofile=coverage.out ./...
+
+      - name: SonarCloud Scan
+        if: env.HAS_SONAR_TOKEN == 'true'
+        uses: SonarSource/sonarqube-scan-action@ba9859eae8dd6bd29e412f25ddbbef3d032000f4 # v8
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The quality gate is awaited (sonar.qualitygate.wait in
+      # sonar-project.properties), so a red gate fails the scan step above
+      # and the badge below only ever runs after a genuinely passed gate.
+      # Inert until SonarCloud activation lands (issue #32): without
+      # SONAR_TOKEN both the scan and this badge are skipped.
+      - name: Update quality gate badge
+        if: env.HAS_SONAR_TOKEN == 'true' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-sonar-quality-gate.json
+          label: Sonar quality gate
+          message: passed
+          color: green

@@ -1,0 +1,280 @@
+# Whether the models the API gateway routes to are serving: routable,
+# measurable, freshly reported, healthy, and answering client traffic.
+#
+# The replica states come from the control plane's liveness cycle
+# (control_plane/node_liveness_series.py, every 60 seconds); the KV cache and
+# client request series from the API gateway (api_gateway/gateway_metrics.py);
+# the health check duration and the per-container resource series
+# (onprem_ai_inference_service_replica_container_*, the kernel's counters for
+# each running replica's container) from the inference node's own exposition.
+#
+# Series that carry only the inference node's id join the display name from
+# onprem_ai_control_plane_inference_node_connected so the alert names the machine the
+# way the Servers page does. The client-traffic rule is per model across
+# every node serving it, so it names none.
+groups:
+  - name: model-serving
+    rules:
+      # A replica running on its node that the API gateway does not route:
+      # the Servers page says running, while clients get "no routable
+      # replica".
+      - alert: ModelNotRoutable
+        expr: >-
+          (
+            onprem_ai_control_plane_inference_service_replica_running == 1
+            and on (inference_service_replica_id)
+            onprem_ai_control_plane_inference_service_replica_routable == 0
+          )
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} is running but the API gateway does not route to it"
+          description: >-
+            A replica of model {{ $labels.routing_model_id }} on the
+            inference node {{ $labels.display_name }} has been running for
+            over 5 minutes, but the API gateway has not accepted it, so
+            clients cannot reach it. The replica's API gateway state on the
+            Servers page carries the reason. Check the node's connection to
+            the API gateway; restarting the model from the Servers page
+            registers it again.
+
+      # An LLM replica the API gateway routes but cannot read KV cache usage
+      # from: the engine answers the read (so the connection is fine), but
+      # without a reading -- most often an engine started without metrics.
+      - alert: ModelKvCacheUsageMissing
+        expr: >-
+          (
+            (
+              sum by (routing_model_id, inference_node_id) (
+                increase(onprem_ai_api_gateway_backend_kv_cache_poll_failures_total{routing_model_id!=""}[5m])
+              ) > 0
+            )
+            unless on (routing_model_id)
+            max by (routing_model_id) (onprem_ai_api_gateway_backend_kv_cache_utilization)
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The KV cache usage of model {{ $labels.routing_model_id }} cannot be read"
+          description: >-
+            The API gateway cannot read KV cache usage from model
+            {{ $labels.routing_model_id }} on the inference node
+            {{ $labels.display_name }}: the engine answers, but without the
+            usage reading. The KV cache charts stay empty for this model and
+            overload protection cannot see how full it is. The usual cause is
+            a deploy profile that starts the engine without metrics (for
+            SGLang, add --enable-metrics to its start command) and redeploy
+            the model.
+
+      # The node is connected, but its status of a replica is old: the node
+      # lives and its status updates stopped, so every page showing the
+      # replica shows a state that may no longer be true.
+      - alert: ModelStatusStale
+        expr: >-
+          onprem_ai_control_plane_inference_service_replica_report_age_seconds > 180
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The status of model {{ $labels.routing_model_id }} is out of date"
+          description: >-
+            The inference node {{ $labels.display_name }} is connected, but
+            it has not sent the status of model
+            {{ $labels.routing_model_id }} for
+            {{ $value | printf "%.0f" }} seconds. The control plane asks for
+            a fresh status every 30 seconds, so the Servers and API gateway
+            pages may show a state that is no longer true. This is a defect
+            on the inference node, not something a setting fixes; restart
+            the inference node's service, and if it recurs, create an error
+            report under Error reports and contact support.
+
+      # The engine's health check still passes, but slowly: on engines
+      # whose health endpoint runs a one-token generation (SGLang), it
+      # measures the path a real request takes, so a slow answer is an
+      # engine stuck behind a busy scheduler or a hung worker before it
+      # fails outright.
+      - alert: ModelHealthCheckSlow
+        expr: >-
+          (onprem_ai_inference_service_replica_health_check_duration_seconds > 5)
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }}'s engine answers its health check slowly"
+          description: >-
+            The health check of model {{ $labels.routing_model_id }} on the
+            inference node {{ $labels.display_name }} has taken over 5
+            seconds for 3 minutes (last: {{ $value | printf "%.1f" }} s).
+            It still passes, but requests to this model are likely slow or
+            stalling. Check the model's console log on the Servers page for
+            a stuck request or a GPU error; restarting the model clears a
+            hung engine.
+
+      # Real client traffic keeps failing: the model test request is one
+      # request a minute, this reads every request clients sent.
+      - alert: ModelRequestErrorsSustained
+        expr: >-
+          (
+            sum by (routing_model_id) (
+              rate(onprem_ai_api_gateway_requests_total{routing_model_id!="",outcome="failed"}[10m])
+            )
+            +
+            sum by (routing_model_id) (
+              rate(onprem_ai_api_gateway_requests_total{routing_model_id!="",status_class="5xx"}[10m])
+            )
+          )
+          /
+          sum by (routing_model_id) (
+            rate(onprem_ai_api_gateway_requests_total{routing_model_id!=""}[10m])
+          )
+          > 0.1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Requests to model {{ $labels.routing_model_id }} keep failing"
+          description: >-
+            {{ $value | humanizePercentage }} of client requests to model
+            {{ $labels.routing_model_id }} failed over the last 10 minutes,
+            either with a server error from the model or with a response
+            that broke off mid-stream. This is real client traffic, not the
+            test request. Check the model's console log on the Servers page
+            for the engine's errors, and the connection alerts for its
+            inference node.
+
+      # The kernel killed a process of a model's container for running out of
+      # memory: the engine restarts (or the replica fails) and in-flight
+      # requests are lost. Any kill in the last 15 minutes is worth a look.
+      - alert: ModelContainerOutOfMemory
+        expr: >-
+          (increase(onprem_ai_inference_service_replica_container_oom_kills_total[15m]) > 0)
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} ran out of memory"
+          description: >-
+            A process of model {{ $labels.routing_model_id }}'s container
+            {{ $labels.container_name }} on the inference node
+            {{ $labels.display_name }} was killed for running out of memory
+            in the last 15 minutes; its requests in flight were lost. Check
+            the container's memory on the Servers page (Models tab); lower
+            the model's context length or batch size, or raise its memory
+            limit.
+
+      # Close to a memory limit for a sustained time: the next spike is an
+      # out-of-memory kill. Only containers with a limit have the series. The
+      # memory is what the inference node reports the container needs, without
+      # the page cache and slab the kernel reclaims before it kills anything: an
+      # engine's model files, cached once at load, do not count.
+      - alert: ModelContainerMemoryNearLimit
+        expr: >-
+          (
+            onprem_ai_inference_service_replica_container_memory_used_bytes
+            / on (inference_node_id, inference_service_replica_id, container_name)
+            onprem_ai_inference_service_replica_container_memory_limit_bytes > 0.9
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} is close to its memory limit"
+          description: >-
+            Model {{ $labels.routing_model_id }}'s container
+            {{ $labels.container_name }} on the inference node
+            {{ $labels.display_name }} has used more than 90% of its memory
+            limit for 10 minutes. The next spike ends in an out-of-memory
+            kill. Raise its memory limit or lower its context length or
+            batch size.
+
+      # A replica that uses more VRAM on a GPU than it booked there at deploy:
+      # it takes memory its neighbours on the GPU were promised, and the next
+      # deploy that trusts the booking fails to start or runs out of memory.
+      # The use is the node's per-process measurement summed per replica and
+      # GPU; the booking is what the control plane writes from the replica's
+      # GPU assignment (control_plane/node_liveness_series.py), the same pair
+      # the replica's vram_used_above_allocated flag compares. Every
+      # control-plane backend instance writes the same booking, so max keeps
+      # one. The value is the overrun in bytes.
+      - alert: ModelVramAboveAllocated
+        expr: >-
+          (
+            sum by (inference_node_id, inference_service_replica_id, routing_model_id, gpu_uuid) (
+              onprem_ai_inference_service_replica_gpu_vram_used_bytes
+            )
+            - on (inference_service_replica_id, gpu_uuid) group_left (display_name)
+            max by (inference_service_replica_id, gpu_uuid, display_name) (
+              onprem_ai_control_plane_inference_service_replica_gpu_vram_allocated_bytes
+            )
+          ) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} uses more GPU memory than it was allocated"
+          description: >-
+            A replica of model {{ $labels.routing_model_id }} on the
+            inference node {{ $labels.display_name }} has used
+            {{ $value | humanize1024 }}B more GPU memory than it was
+            allocated on GPU {{ $labels.gpu_uuid }} for 10 minutes. It takes
+            memory that other models on that GPU were promised, so they can
+            fail to start or run out of memory. The Servers page (Models tab)
+            shows its use beside its allocation. Lower the engine's memory
+            setting in the model's deploy profile, or allocate more GPU
+            memory to it, and deploy the model again.
+
+      # A container that keeps restarting: Docker brings it back, so the
+      # model may look running between restarts while requests fail. A restart
+      # starts the container's CPU counter over, which resets() counts.
+      - alert: ModelContainerRestarting
+        expr: >-
+          (resets(onprem_ai_inference_service_replica_container_cpu_usage_seconds_total[1h]) >= 3)
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }}'s container keeps restarting"
+          description: >-
+            Model {{ $labels.routing_model_id }}'s container
+            {{ $labels.container_name }} on the inference node
+            {{ $labels.display_name }} restarted at least 3 times in the
+            last hour. Requests fail while it restarts. Open the model's
+            console log on the Servers page for the reason it stops.
+
+      # The inference node stopped a replica after its machine restarted three
+      # times in a row while that replica was in the same step of its start
+      # (inference-service-replica-stopped-after-machine-restarts). The control
+      # plane writes 1 for such a replica
+      # (onprem_ai_control_plane_inference_service_replica_stopped_after_machine_restarts,
+      # control_plane/node_liveness_series.py) whatever the node's connection,
+      # because the stop holds on the node until the operator restarts or
+      # redeploys the replica; the alert resolves then.
+      - alert: ModelStoppedAfterMachineRestarts
+        expr: onprem_ai_control_plane_inference_service_replica_stopped_after_machine_restarts == 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Model {{ $labels.routing_model_id }} stopped after repeated machine restarts"
+          description: >-
+            The machine of the inference node {{ $labels.display_name }}
+            restarted three times in a row while a replica of model
+            {{ $labels.routing_model_id }} was starting, so the inference
+            node no longer starts that replica. Its other models keep
+            serving. The replica's failure on the Servers page names the
+            error report of the restarts, with the kernel log of each one:
+            fix the cause it shows (often the machine running out of memory
+            while it loads the model), then restart the model or deploy it
+            again from the Servers page.

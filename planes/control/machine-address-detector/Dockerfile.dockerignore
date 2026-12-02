@@ -1,0 +1,8 @@
+# The image builds from the repository root; only the control plane's program and
+# the reader of the machine's trusted certificate authorities its module imports
+# are its context (BuildKit reads this file next to the Dockerfile).
+*
+!planes/control/ctl/
+!planes/inference/container-admission-control/go.mod
+!planes/inference/container-admission-control/trustedauthorities/
+**/*_test.go

@@ -1,0 +1,283 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/embedding-benchmark.schema.json",
+  "title": "Deploy profile embeddings benchmark",
+  "description": "One embeddings benchmark of a deploy profile: how fast its embeddings endpoint (POST /v1/embeddings) answered on one set of GPUs. A profile keeps every benchmark as a file of its own in its benchmarks/ directory; an embeddings benchmark is named <YYYY-MM-DD>-<HHMM>Z-embedperfbench.yaml after the UTC date, hour and minute its run started (such as 2026-11-20-1040Z-embedperfbench.yaml); a second file of the same minute adds a short id of its own before .yaml. Each workload id fixes every input of its requests (modality, length, inputs per request, the model's full vector as floats), so results compare when their workload ids share a name and a major version; the load generator defines every workload and every figure (onprem-ai-load-generator, its WORKLOADS.md).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "measured_on",
+    "subject",
+    "run",
+    "results"
+  ],
+  "properties": {
+    "$schema": {
+      "const": "https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/embedding-benchmark.schema.json",
+      "description": "The schema this file is written against, by its ID.",
+      "errorMessage": "must be https://schemas.onprem.ai/ai-deploy-profiles/v1.0.0/embedding-benchmark.schema.json, the ID of the embeddings benchmark file schema this control plane validates"
+    },
+    "measured_on": {
+      "type": "string",
+      "anyOf": [
+        {
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        {
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$"
+        }
+      ],
+      "description": "When the benchmark ran: the UTC time its run started, written YYYY-MM-DDTHH:MM:SSZ in quotes (such as '2026-11-08T10:00:00Z'), the moment the file name carries to the minute; where the two differ, this field is the record. A file written before the time was recorded holds only the day the run finished, YYYY-MM-DD in UTC.",
+      "errorMessage": "must be a UTC time written as a quoted string YYYY-MM-DDTHH:MM:SSZ, such as '2026-11-08T10:00:00Z', or a calendar date YYYY-MM-DD, such as '2026-11-08'"
+    },
+    "measured_by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "description": "Who ran it: a person or an organisation, as they want to be credited."
+    },
+    "subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hardware",
+        "engine",
+        "compose_sha256"
+      ],
+      "description": "What was measured.",
+      "properties": {
+        "hardware": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gpu"
+          ],
+          "description": "The GPUs the replica ran on. They may differ from the GPUs the profile is qualified on: a benchmark on other hardware is how a profile learns how it runs there.",
+          "properties": {
+            "gpu": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "product",
+                "count"
+              ],
+              "properties": {
+                "product": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The hardware catalog's product id of the GPUs, such as nvidia-rtx-pro-6000-blackwell."
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many GPUs the replica ran on."
+                }
+              }
+            }
+          }
+        },
+        "engine": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The engine image the replica ran, as the profile names it."
+            }
+          }
+        },
+        "compose_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "The sha256 of the profile's compose file as it was deployed: the engine's settings these figures belong to."
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "load_generator"
+      ],
+      "properties": {
+        "load_generator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "image"
+          ],
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The load generator image, by digest."
+            },
+            "version": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "minLength": 1,
+              "description": "The load generator's own version."
+            }
+          }
+        }
+      }
+    },
+    "results": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/result"
+      },
+      "description": "One result per workload that was measured, in the order they ran."
+    },
+    "not_run": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "$ref": "#/$defs/notRun"
+      },
+      "description": "Every workload of the run that was not measured, and why, so a workload missing from results is a stated fact. Left out or null: every workload asked for was measured."
+    },
+    "journal": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(^|/)\\.\\.(/|$)).+$",
+      "description": "The journal entry that records the run, a file of the profile such as journal/2026-11-08-benchmark.md."
+    }
+  },
+  "$defs": {
+    "series": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "description": "One value per level, in the order of concurrency; null where the level could not measure it."
+    },
+    "workload": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*/[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "description": "The versioned workload id, name/major.minor.patch, such as embed-text-query/1.0.0. Results compare only when name and major version match."
+    },
+    "notRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "reason"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the workload was not measured, such as: its inputs of 512 tokens are longer than the model's context of 256 tokens."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "workload",
+        "stop_reason",
+        "levels"
+      ],
+      "properties": {
+        "workload": {
+          "$ref": "#/$defs/workload"
+        },
+        "vector_dimensions": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The length of the vectors the engine answered: measured, not asked (every request asks for the model's full vector). Null when no request was answered."
+        },
+        "stop_reason": {
+          "enum": [
+            "plateau",
+            "request-failed",
+            "max-concurrency",
+            "cancelled"
+          ],
+          "description": "Why the workload stopped raising the concurrency."
+        },
+        "plateau_concurrency": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1,
+          "description": "The lowest level whose inputs_per_second reached 95 percent of the workload's best. Null unless stop_reason is plateau."
+        },
+        "levels": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "concurrency"
+          ],
+          "description": "One array per series, each with one value per level in the order of concurrency.",
+          "properties": {
+            "concurrency": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "window_seconds": {
+              "$ref": "#/$defs/series"
+            },
+            "requests": {
+              "$ref": "#/$defs/series"
+            },
+            "requests_failed": {
+              "$ref": "#/$defs/series"
+            },
+            "inputs_per_second": {
+              "$ref": "#/$defs/series",
+              "description": "Inputs embedded per second inside the window, a batch counted input by input."
+            },
+            "input_tokens_per_second": {
+              "$ref": "#/$defs/series",
+              "description": "The answered inputs' tokens as the engine counted them (usage.prompt_tokens), per second of the window."
+            },
+            "request_latency_seconds_p50": {
+              "$ref": "#/$defs/series",
+              "description": "From sending a request to its whole answer, all of its inputs."
+            },
+            "request_latency_seconds_p90": {
+              "$ref": "#/$defs/series"
+            },
+            "request_latency_seconds_p95": {
+              "$ref": "#/$defs/series"
+            }
+          }
+        }
+      }
+    }
+  }
+}

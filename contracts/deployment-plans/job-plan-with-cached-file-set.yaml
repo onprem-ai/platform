@@ -1,0 +1,30 @@
+# A job plan of format 7 as the control plane renders it for an OCR benchmark:
+# the load generator next to replica 3b4eaaee-9469-44e5-b644-a604fcb7be4f,
+# reading the cached file set onprem-ai/onprem-ai--olmOCR-bench--pages-200dpi
+# at /benchmark-files. The control plane's test renders exactly these bytes
+# below the comment; the inference node's test runs them with the start listing
+# that set in cached_file_set_mounts. A change to either side lands here, or
+# one of the two tests fails.
+services:
+  load-generator:
+    image: platform.registry.onprem.ai/platform/control-plane/load-generator:v5.3.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    command:
+    - --workload
+    - ocr-pages/1.0.0
+    - --pages
+    - /benchmark-files
+    networks:
+      replica: {}
+    volumes:
+    - type: volume
+      source: benchmark-files
+      target: /benchmark-files
+      read_only: true
+networks:
+  replica:
+    external: true
+    name: onprem-ai-replica-3b4eaaee-9469-44e5-b644-a604fcb7be4f
+volumes:
+  benchmark-files:
+    x-ai-deploy:
+      cached_file_set_path: onprem-ai/onprem-ai--olmOCR-bench--pages-200dpi

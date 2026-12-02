@@ -1,0 +1,229 @@
+plans:
+  vllm:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    marker: |
+      runtime:
+        engine: vllm
+        compose: compose.yaml
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  - name: a-vllm-replica-waits-in-model-loading-until-its-log-says-the-model-loaded
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - observe:
+          replicas:
+            - id: r1
+              phase: MODEL_LOADING
+              progress: 60
+              message: "Loading model weights: engine: loading"
+      - advance: 300
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_LOADING}
+      - append_logs: {replica: r1, container: engine, stream: stdout, text: "INFO Model loading took 12.5 GiB and 41.2 seconds"}
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->MODEL_STARTING
+              - MODEL_STARTING->READY
+
+  - name: an-engine-that-declares-its-own-failure-fails-the-replica-within-one-poll
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs: {replica: r1, container: engine, stream: stdout, text: "ERROR EngineCore failed to start."}
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-log-declared-failure
+                retryable: true
+                message_contains: ["EngineCore failed to start"]
+                context: {container_name: engine}
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-engine-log-declared-failure
+          error_reports:
+            r1: [inference-service-replica-engine-log-declared-failure]
+
+  - name: a-python-traceback-on-stderr-fails-the-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs:
+          replica: r1
+          container: engine
+          stream: stderr
+          text: |
+            Traceback (most recent call last):
+              File "/app/server.py", line 3, in <module>
+            ValueError: unsupported dtype float8_e4m3fn for this GPU
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-engine-log-declared-failure
+                report: true
+
+  # The same traceback, but the engine ran out of GPU memory: the failure
+  # carries the out-of-memory code, so the operator reads "Not enough VRAM".
+  - name: a-cuda-out-of-memory-traceback-names-gpu-out-of-memory
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs:
+          replica: r1
+          container: engine
+          stream: stderr
+          text: |
+            Traceback (most recent call last):
+              File "/app/server.py", line 3, in <module>
+            torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-gpu-out-of-memory
+                report: true
+
+  - name: a-traceback-on-stdout-is-not-a-failure
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs: {replica: r1, container: engine, stream: stdout, text: "Traceback (most recent call last):"}
+      - advance: 2
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_LOADING}
+      - expect:
+          error_reports:
+            r1: []
+
+  - name: a-container-that-exits-while-loading-fails-with-its-last-log-output
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs: {replica: r1, container: engine, stream: stdout, text: "loading shard 3 of 8"}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 139}
+      - advance: 1
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-container-exited
+                retryable: true
+                message_contains: ["exited with code 139"]
+                context: {container_name: engine, exit_code: "139", log_output: "loading shard 3 of 8"}
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-container-exited
+
+  - name: model-loading-past-its-time-limit-fails-the-replica
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - advance: 1799
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_LOADING}
+      - advance: 2
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-phase-time-limit-exceeded
+                retryable: true
+                report: true
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->FAILED inference-service-replica-phase-time-limit-exceeded
+          error_reports:
+            r1: [inference-service-replica-phase-time-limit-exceeded]
+
+  - name: model-starting-is-floored-at-the-health-check-budget
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: vllm}
+      - append_logs: {replica: r1, container: engine, stream: stdout, text: "Loading model weights took 30.1 GB"}
+      - advance: 1
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_STARTING, progress: 80}
+      - advance: 899
+      - observe:
+          replicas:
+            - id: r1
+              phase: MODEL_STARTING
+              message_contains: ["Waiting for health checks"]
+      - set_probe: {replica: r1, container: engine, healthy: true, detail: "GET /health returned HTTP 200"}
+      - advance: 10
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          error_reports:
+            r1: []

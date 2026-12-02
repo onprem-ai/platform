@@ -1,0 +1,57 @@
+# amtool, from the release the stack runs Alertmanager from (compose.yaml): the control
+# plane checks alert notification configurations with it.
+FROM prom/alertmanager:v0.34.2 AS alertmanager
+
+FROM python:3.12-slim AS base
+
+COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /uvx /bin/
+
+WORKDIR /workspace
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy
+
+COPY pyproject.toml uv.lock README.md ./
+COPY control_plane/__init__.py ./control_plane/__init__.py
+COPY onprem_ai/__init__.py ./onprem_ai/__init__.py
+RUN uv sync --frozen --no-dev
+
+FROM base AS init
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY control_plane ./control_plane
+COPY onprem_ai ./onprem_ai
+# The shared trust bundle the trusted-certificate-authorities-bundle-writer
+# service publishes before this container starts, as in the release image
+# (Dockerfile). Set after the build steps, which run before any bundle exists.
+ENV SSL_CERT_FILE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    REQUESTS_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    AWS_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    GIT_SSL_CAINFO=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    CURL_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
+CMD ["python", "-m", "control_plane.initialize"]
+
+FROM base AS backend
+# git, for git model catalogs (control_plane/catalog_git.py); the production image pins
+# its exact version, this development image takes the release's current one.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=alertmanager /bin/amtool /usr/local/bin/amtool
+COPY control_plane ./control_plane
+COPY onprem_ai ./onprem_ai
+COPY hardware-catalog ./hardware-catalog
+# The shared trust bundle the trusted-certificate-authorities-bundle-writer
+# service publishes before this container starts, as in the release image
+# (Dockerfile). Set after the build steps, which run before any bundle exists.
+ENV SSL_CERT_FILE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    REQUESTS_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    AWS_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    GRPC_DEFAULT_SSL_ROOTS_FILE_PATH=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    GIT_SSL_CAINFO=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem \
+    CURL_CA_BUNDLE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
+EXPOSE 8437
+CMD ["uvicorn", "control_plane.main:app", "--host", "0.0.0.0", "--port", "8437", "--reload"]

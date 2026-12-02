@@ -1,0 +1,888 @@
+name: Component Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request makes the older run's verdict moot.
+concurrency:
+  group: component-tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Which suites this change needs (dev/ci-changed-areas.sh, issue #465): a pull
+  # request runs the suites of the planes it changed, so a change to one plane
+  # waits for that plane's suites only. A push to main and a manual run run every
+  # suite, so main's badges and coverage always describe the whole repository.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.areas.outputs.backend }}
+      api_gateway: ${{ steps.areas.outputs.api_gateway }}
+      update_sidecar: ${{ steps.areas.outputs.update_sidecar }}
+      frontend: ${{ steps.areas.outputs.frontend }}
+      inference_node: ${{ steps.areas.outputs.inference_node }}
+      transport: ${{ steps.areas.outputs.transport }}
+      cli: ${{ steps.areas.outputs.cli }}
+      admission: ${{ steps.areas.outputs.admission }}
+      dirprep: ${{ steps.areas.outputs.dirprep }}
+      integration: ${{ steps.areas.outputs.integration }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # A pull request's checkout is its merge commit: its first parent is
+          # the base branch, so the two commits name exactly the change.
+          fetch-depth: 2
+      - name: Decide which suites this change needs
+        id: areas
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == pull_request ]]; then
+            git diff --name-only HEAD^1 HEAD | tee changed-files.txt
+            dev/ci-changed-areas.sh <changed-files.txt | tee -a "$GITHUB_OUTPUT"
+          else
+            dev/ci-changed-areas.sh --all | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # The backend's static checks, beside its test shards.
+  control-plane-backend-checks:
+    name: Control plane backend checks
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/backend
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/backend/uv.lock
+      - run: uv sync --frozen
+      - name: Type check against the ratchet baseline
+        run: uv run --frozen --no-sync bash pyright-gate.sh
+      - name: Banned outbound HTTP client APIs
+        run: uv run --frozen --no-sync ruff check --select TID251 control_plane tests
+      - name: No invented values
+        run: uv run --frozen --no-sync python dev/no_invented_values.py
+      - name: Vulnerability scan (pip-audit)
+        run: uv run --frozen --no-sync pip-audit
+
+  # The backend's tests in eight shards (about 20 minutes in one job before):
+  # dev/shard_tests.py puts every test file in exactly one shard, so the shards
+  # together are the whole suite. Each shard records its coverage; the coverage
+  # job below joins them into the component's one number.
+  control-plane-backend:
+    name: Control plane backend (shard ${{ matrix.shard }} of 8)
+    needs: [changes]
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    defaults:
+      run:
+        working-directory: planes/control/backend
+    env:
+      # The init step's tests run the real migration chain, which is
+      # PostgreSQL-only; the service below is their scratch database, the
+      # same PostgreSQL the compose files pin.
+      ONPREMAI_INIT_TEST_DATABASE_URL: postgresql+asyncpg://probe:probe@localhost:5432/probe
+      # The single sign-on integration test runs against the Dex a step below starts.
+      ONPREMAI_RUN_DEX_TESTS: "1"
+    services:
+      postgres:
+        image: postgres:17.11-alpine
+        env:
+          POSTGRES_USER: probe
+          POSTGRES_PASSWORD: probe
+          POSTGRES_DB: probe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U probe -d probe"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/backend/uv.lock
+      - run: uv sync --frozen
+      # The identity provider the single sign-on integration test signs in against:
+      # the development stack's Dex, its configuration mounted from the checkout (a
+      # job service starts before the checkout, so it cannot mount it). The image is
+      # the digest the compose file pins; dex.localhost resolves to this runner.
+      - name: Start Dex for the single sign-on integration test
+        working-directory: planes/control
+        run: |
+          docker compose -f compose.yaml up -d dex
+          for attempt in $(seq 1 60); do
+            if curl -sf http://dex.localhost:5556/dex/.well-known/openid-configuration >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker compose -f compose.yaml logs dex
+          echo "Dex did not answer at http://dex.localhost:5556/dex within 60 seconds" >&2
+          exit 1
+      - name: Run this shard's tests with component coverage
+        run: |
+          mapfile -t files < <(uv run --frozen --no-sync python dev/shard_tests.py "${{ matrix.shard }}" 8)
+          (( ${#files[@]} > 0 )) || { echo "::error::shard ${{ matrix.shard }} has no test file; dev/shard_tests.py said why above."; exit 1; }
+          uv run --frozen --no-sync pytest -q "${files[@]}" \
+            --cov=control_plane --cov-branch --cov-report=
+          mv .coverage ".coverage.shard-${{ matrix.shard }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-coverage-${{ matrix.shard }}
+          path: planes/control/backend/.coverage.shard-${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
+
+  control-plane-backend-coverage:
+    name: Control plane backend coverage
+    needs: [control-plane-backend]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/backend
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/backend/uv.lock
+      - run: uv sync --frozen
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: backend-coverage-*
+          path: planes/control/backend
+          merge-multiple: true
+      - name: Join the shards' coverage
+        run: |
+          shards="$(find . -maxdepth 1 -name '.coverage.shard-*' | wc -l)"
+          [[ "$shards" == 8 ]] || { echo "::error::$shards of the 8 shards' coverage files arrived; the number would describe part of the suite."; exit 1; }
+          uv run --frozen --no-sync coverage combine .coverage.shard-*
+          uv run --frozen --no-sync coverage report --show-missing
+          uv run --frozen --no-sync coverage json -o coverage.json
+      - name: Read coverage percentage
+        id: coverage
+        run: |
+          percentage=$(uv run --frozen --no-sync python -c 'import json; print(round(json.load(open("coverage.json"))["totals"]["percent_covered"]))')
+          echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
+      - name: Update coverage badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-control-plane-backend-coverage.json
+          label: Control plane backend coverage
+          message: ${{ steps.coverage.outputs.percentage }}%
+          valColorRange: ${{ steps.coverage.outputs.percentage }}
+          minColorRange: 50
+          maxColorRange: 100
+
+  api-gateway:
+    name: API gateway
+    needs: [changes]
+    if: needs.changes.outputs.api_gateway == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/api-gateway
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/api-gateway/uv.lock
+      - run: uv sync --frozen
+      - name: Run tests with component coverage
+        run: >-
+          uv run --frozen --no-sync pytest -q
+          --cov=api_gateway --cov-branch
+          --cov-report=json:coverage.json
+      - name: Read coverage percentage
+        id: coverage
+        run: |
+          percentage=$(uv run --frozen --no-sync python -c 'import json; print(round(json.load(open("coverage.json"))["totals"]["percent_covered"]))')
+          echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
+      - name: Update coverage badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-api-gateway-coverage.json
+          label: API gateway coverage
+          message: ${{ steps.coverage.outputs.percentage }}%
+          valColorRange: ${{ steps.coverage.outputs.percentage }}
+          minColorRange: 50
+          maxColorRange: 100
+      - run: uv run --frozen --no-sync ruff check api_gateway tests
+      - name: Vulnerability scan (pip-audit)
+        run: uv run --frozen --no-sync pip-audit
+
+  control-plane-update-sidecar:
+    name: Control plane update-sidecar
+    needs: [changes]
+    if: needs.changes.outputs.update_sidecar == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/update-sidecar
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      # Standard library only, like the sidecar itself: nothing to install.
+      - run: python -m unittest -v test_update_sidecar
+
+  control-plane-frontend:
+    name: Control plane frontend
+    needs: [changes]
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/frontend
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: planes/control/frontend/package-lock.json
+      - run: npm ci
+      # The libraries the browser runs (and the build that produces what it
+      # runs): a known high or critical advisory fails the job, as pip-audit
+      # and govulncheck fail theirs. The development tools (eslint, vitest,
+      # the component generator) never reach the browser and are left out.
+      # A finding without a fix is recorded with its reason in SECURITY.md
+      # (supply-chain section), never silenced here.
+      - name: Vulnerability scan (npm audit, browser dependencies)
+        run: npm audit --omit=dev --audit-level=high
+      # The badge says "0 known" only when the browser's libraries carry no
+      # advisory of any severity (the target in SECURITY.md); a moderate or
+      # low finding, which the gate above lets through, shows as its count,
+      # in orange. A high or critical finding fails the step above, so the
+      # badge stays at the last green run while the Component tests badge goes
+      # red.
+      - name: Count the browser dependencies' known advisories
+        id: npm_findings
+        run: |
+          # npm audit exits 1 when it finds anything; the count is read from
+          # its report, and a report without one (the registry did not answer)
+          # fails the step with npm's own words instead of reading as zero.
+          npm audit --omit=dev --json >npm-audit.json || true
+          count="$(node -e 'const r=require("./npm-audit.json"); const t=r.metadata?.vulnerabilities?.total; if (!Number.isInteger(t)) { console.error(JSON.stringify(r).slice(0, 2000)); process.exit(1) } console.log(t)')"
+          if [[ "$count" == 0 ]]; then
+            echo "message=0 known" >> "$GITHUB_OUTPUT"; echo "color=green" >> "$GITHUB_OUTPUT"
+          else
+            echo "message=$count moderate or low" >> "$GITHUB_OUTPUT"; echo "color=orange" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Update frontend vulnerabilities badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-frontend-vulnerabilities.json
+          label: Frontend vulnerabilities
+          message: ${{ steps.npm_findings.outputs.message }}
+          color: ${{ steps.npm_findings.outputs.color }}
+      - run: npm run lint
+      - name: Typecheck against the ratchet baseline
+        run: bash vtsc-gate.sh
+      - name: Read the typecheck ratchet baseline
+        # Read after the gate: a run whose count sits below the committed
+        # baseline ratchets the file in place, so the badge reports this
+        # run's true remaining count, not the committed one.
+        id: typecheck_baseline
+        run: |
+          baseline="$(cat vtsc-baseline.txt)"
+          echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
+          if [[ "$baseline" -eq 0 ]]; then
+            echo "message=0" >> "$GITHUB_OUTPUT"
+            echo "color=green" >> "$GITHUB_OUTPUT"
+          else
+            echo "message=$baseline → 0" >> "$GITHUB_OUTPUT"
+            echo "color=orange" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Update typecheck ratchet badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-control-plane-frontend-typecheck.json
+          label: Control plane frontend typecheck
+          message: ${{ steps.typecheck_baseline.outputs.message }}
+          color: ${{ steps.typecheck_baseline.outputs.color }}
+      - name: Run tests with component coverage
+        run: npm run test:coverage
+      - name: Read coverage percentage
+        id: coverage
+        run: |
+          percentage=$(node -e 'const report = require("./coverage/coverage-summary.json"); console.log(Math.round(report.total.lines.pct))')
+          echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
+      - name: Update coverage badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-control-plane-frontend-coverage.json
+          label: Control plane frontend coverage
+          message: ${{ steps.coverage.outputs.percentage }}%
+          valColorRange: ${{ steps.coverage.outputs.percentage }}
+          minColorRange: 50
+          maxColorRange: 100
+
+  # The inference node's tests and its quality scanners run as parallel
+  # jobs: the scanners used to run sequentially after the race suite inside
+  # one job, costing the longer of the two as pure tail (2m23s on the last
+  # measured run). Same steps, same rules, same failure semantics -- a
+  # failing step fails its job either way -- just beside each other.
+  inference-node-lifecycle-manager:
+    name: Inference node tests (shard ${{ matrix.shard }} of 4)
+    needs: [changes]
+    if: needs.changes.outputs.inference_node == 'true'
+    runs-on: ubuntu-latest
+    # Four shards of the race suite (7.4 minutes in one job before):
+    # dev/shard-go-packages.sh puts every package in exactly one shard. The
+    # management stream package alone takes about 3 minutes and sets the floor.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        working-directory: planes/inference/lifecycle-manager
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+      - name: The Go version agrees in every place that names it
+        if: matrix.shard == 0
+        working-directory: ${{ github.workspace }}
+        run: dev/check-go-version.sh
+      - name: Test this shard with race detection and coverage
+        run: |
+          mapfile -t packages < <(../../../dev/shard-go-packages.sh "${{ matrix.shard }}" 4)
+          (( ${#packages[@]} > 0 )) || { echo "::error::shard ${{ matrix.shard }} has no package to test; dev/shard-go-packages.sh said why above."; exit 1; }
+          go test -race "${packages[@]}" -coverprofile="coverage-${{ matrix.shard }}.out" -covermode=atomic
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: inference-node-coverage-${{ matrix.shard }}
+          path: planes/inference/lifecycle-manager/coverage-${{ matrix.shard }}.out
+          if-no-files-found: error
+          retention-days: 3
+
+  inference-node-coverage:
+    name: Inference node coverage
+    needs: [inference-node-lifecycle-manager]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/inference/lifecycle-manager
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: inference-node-coverage-*
+          path: planes/inference/lifecycle-manager
+          merge-multiple: true
+      # The shards tested disjoint packages, so their profiles join by
+      # concatenation: one mode line, then every shard's blocks.
+      - name: Join the shards' coverage
+        run: |
+          profiles=(coverage-*.out)
+          [[ "${#profiles[@]}" == 4 ]] || { echo "::error::${#profiles[@]} of the 4 shards' coverage profiles arrived."; exit 1; }
+          { head -n 1 "${profiles[0]}"; for profile in "${profiles[@]}"; do tail -n +2 "$profile"; done; } >coverage.out
+      - name: Read coverage percentage
+        id: coverage
+        run: |
+          percentage=$(go tool cover -func=coverage.out | awk '/^total:/ {printf "%.0f", substr($3, 1, length($3)-1)}')
+          echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
+      - name: Update coverage badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-inference-node-coverage.json
+          label: Inference node coverage
+          message: ${{ steps.coverage.outputs.percentage }}%
+          valColorRange: ${{ steps.coverage.outputs.percentage }}
+          minColorRange: 50
+          maxColorRange: 100
+
+  inference-node-quality:
+    name: Inference node quality
+    needs: [changes]
+    if: needs.changes.outputs.inference_node == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/inference/lifecycle-manager
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+      # The pinned scanners ride a cache keyed on their versions, and the
+      # tarball's own SHA-256 is verified on every download: the cached
+      # directory and the installed binary are content-addressed by
+      # exactly those pins, so a hit is the same bytes the verified
+      # download would fetch.
+      - name: Cache the pinned scanners
+        id: scanners
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            /tmp/golangci-lint-2.14.0-linux-amd64
+            /tmp/golangci-lint.tgz.sha256
+            ~/go/bin/govulncheck
+          key: inference-node-scanners-golangci-2.14.0-govulncheck-1.8.0
+      - name: Lint (golangci-lint v2.14.0)
+        run: |
+          expected="ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab"
+          if [[ ! -x /tmp/golangci-lint-2.14.0-linux-amd64/golangci-lint ]]; then
+            curl -sSL --fail --max-time 300 -o /tmp/golangci-lint.tgz \
+              "https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-linux-amd64.tar.gz"
+            # A release tag is mutable in principle; the digest is not. The
+            # tarball is verified against its recorded SHA-256 before it is
+            # unpacked, so a replaced artifact fails the build instead of
+            # running on this repository's source.
+            actual="$(sha256sum /tmp/golangci-lint.tgz | cut -d' ' -f1)"
+            if [[ "$actual" != "$expected" ]]; then
+              printf 'golangci-lint tarball digest mismatch:\n  want %s\n  got  %s\n' "$expected" "$actual" >&2
+              exit 1
+            fi
+            printf '%s\n' "$expected" > /tmp/golangci-lint.tgz.sha256
+            tar -xzf /tmp/golangci-lint.tgz -C /tmp
+          fi
+          /tmp/golangci-lint-2.14.0-linux-amd64/golangci-lint run ./...
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          if [[ ! -x "$(go env GOPATH)/bin/govulncheck" ]]; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          fi
+          # v1.8.0 is the first release whose x/tools understands the Go
+          # 1.27 AST; v1.1.4 panics on every package.
+          "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            printf 'gofmt would reformat:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: Vet
+        run: go vet ./...
+      - name: Verify module dependencies
+        run: go mod verify
+      - name: Verify Go contract bindings are current
+        run: ../../../contracts/gen/generate.sh go --check
+      - name: Compile-check the gpuhost integration suite
+        # ~90 KB of build-tagged test code the CI never compiled: a tag
+        # typo or a drifted signature would surface only on real hardware,
+        # in a manual run. The compile check costs seconds and needs no
+        # GPU, no Docker, and no network.
+        run: go vet -tags gpuhost ./tests/gpuhost
+      - name: Build the generated contract module
+        working-directory: contracts/gen/go
+        run: |
+          go build ./...
+          go vet ./...
+          go mod verify
+      - name: Vulnerability scan (generated contract module)
+        working-directory: contracts/gen/go
+        run: |
+          if [[ ! -x "$(go env GOPATH)/bin/govulncheck" ]]; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          fi
+          "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: Update vulnerability badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-go-vulnerabilities.json
+          label: Go vulnerabilities
+          message: 0 known
+          color: green
+
+  # The inference node transport is the wire protocol both planes run: the
+  # lifecycle manager dials with it (contracts/transport/go), the control
+  # plane's transport endpoint accepts with it
+  # (planes/control/inference-node-transport-endpoint). Each module's tests,
+  # lint and vulnerability scan run on their own, with the same pinned scanners
+  # as the inference node's quality job.
+  inference-node-transport:
+    name: Inference node transport (${{ matrix.module }})
+    needs: [changes]
+    if: needs.changes.outputs.transport == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - contracts/transport/go
+          - planes/control/inference-node-transport-endpoint
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: true
+          cache-dependency-path: |
+            contracts/transport/go/go.sum
+            planes/control/inference-node-transport-endpoint/go.sum
+      - name: Test with race detection
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Verify module dependencies
+        run: go mod verify
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            printf 'gofmt would reformat:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: Lint (golangci-lint v2.14.0)
+        run: |
+          expected="ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab"
+          curl -sSL --fail --max-time 300 -o /tmp/golangci-lint.tgz \
+            "https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-linux-amd64.tar.gz"
+          # The tarball is verified against its recorded SHA-256 before it
+          # is unpacked, as in the inference node's quality job.
+          actual="$(sha256sum /tmp/golangci-lint.tgz | cut -d' ' -f1)"
+          if [[ "$actual" != "$expected" ]]; then
+            printf 'golangci-lint tarball digest mismatch:\n  want %s\n  got  %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
+          tar -xzf /tmp/golangci-lint.tgz -C /tmp
+          /tmp/golangci-lint-2.14.0-linux-amd64/golangci-lint run ./...
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  # The control plane's command line, onprem-ai-ctl (planes/control/ctl): its
+  # own module, tested, linted and scanned with the same pinned scanners as the
+  # inference node transport above.
+  control-plane-cli:
+    name: Control plane command line (onprem-ai-ctl)
+    needs: [changes]
+    if: needs.changes.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/control/ctl
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/control/ctl/go.mod
+          cache: true
+          cache-dependency-path: planes/control/ctl/go.sum
+      - name: Test with race detection
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Verify module dependencies
+        run: go mod verify
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            printf 'gofmt would reformat:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: Lint (golangci-lint v2.14.0)
+        run: |
+          expected="ab90aeb7b066f92a33415b638a50fe5344bbb75a0d32ad30cc248d88f81032ab"
+          curl -sSL --fail --max-time 300 -o /tmp/golangci-lint.tgz \
+            "https://github.com/golangci/golangci-lint/releases/download/v2.14.0/golangci-lint-2.14.0-linux-amd64.tar.gz"
+          # The tarball is verified against its recorded SHA-256 before it
+          # is unpacked, as in the inference node's quality job.
+          actual="$(sha256sum /tmp/golangci-lint.tgz | cut -d' ' -f1)"
+          if [[ "$actual" != "$expected" ]]; then
+            printf 'golangci-lint tarball digest mismatch:\n  want %s\n  got  %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
+          tar -xzf /tmp/golangci-lint.tgz -C /tmp
+          /tmp/golangci-lint-2.14.0-linux-amd64/golangci-lint run ./...
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  container-admission-control:
+    name: Container admission control
+    needs: [changes]
+    if: needs.changes.outputs.admission == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/inference/container-admission-control
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/inference/container-admission-control/go.mod
+          cache: true
+          cache-dependency-path: planes/inference/container-admission-control/go.sum
+      - name: Test with coverage
+        run: go test ./... -coverprofile=coverage.out -covermode=atomic
+      - name: Read coverage percentage
+        id: coverage
+        run: |
+          percentage=$(go tool cover -func=coverage.out | awk '/^total:/ {printf "%.0f", substr($3, 1, length($3)-1)}')
+          echo "percentage=$percentage" >> "$GITHUB_OUTPUT"
+      - name: Update coverage badge
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-container-admission-control-coverage.json
+          label: Container admission control coverage
+          message: ${{ steps.coverage.outputs.percentage }}%
+          valColorRange: ${{ steps.coverage.outputs.percentage }}
+          minColorRange: 50
+          maxColorRange: 100
+      - name: Vet
+        run: go vet ./...
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            printf 'gofmt would reformat:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: Verify module dependencies
+        run: go mod verify
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          if [[ ! -x "$(go env GOPATH)/bin/govulncheck" ]]; then
+            go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          fi
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  # The directory preparation: one program, one policy per plane, standard
+  # library only (it runs as root). Its one module besides the standard library
+  # is this repository's own container admission control (its systemtrees and
+  # readergroup packages, by a replace directive), so there is no go.sum and
+  # nothing to cache.
+  directory-preparation:
+    name: Directory preparation
+    needs: [changes]
+    if: needs.changes.outputs.dirprep == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: planes/inference/directory-preparation
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: planes/inference/directory-preparation/go.mod
+          cache: false
+      - name: Test
+        run: go test -race ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Check Go formatting
+        run: |
+          files="$(gofmt -l .)"
+          if [[ -n "$files" ]]; then
+            printf 'gofmt would reformat:\n%s\n' "$files"
+            exit 1
+          fi
+      - name: Standard library only
+        run: |
+          third_party="$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./... | grep -v '^github.com/onprem-ai/platform/' || true)"
+          if [[ -n "$third_party" ]]; then
+            printf 'directory-preparation runs as root and imports only the standard library; it imports:\n%s\n' "$third_party"
+            exit 1
+          fi
+      - name: Vulnerability scan (govulncheck)
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  # The deploy profile format is specified in the deployment catalog's spec/
+  # folder; the control plane loads its own copy of the JSON Schemas. The copy
+  # is the published schemas byte for byte: this job checks out the catalog's
+  # spec/ at main (a public repository, read only) and compares the two trees.
+  deploy-profile-spec:
+    name: Deploy profile spec schemas
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: onprem-ai/deployment-catalog
+          ref: main
+          path: deployment-catalog
+          sparse-checkout: spec
+          persist-credentials: false
+      - name: Compare the schema copy with the published spec
+        run: dev/check-spec-schemas.sh deployment-catalog
+
+  cross-component-integration:
+    name: Cross-component integration
+    needs: [changes]
+    if: needs.changes.outputs.integration == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          # The contract compatibility check reads contracts/proto at the last
+          # stable release tag: the full history with its tags.
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: planes/control/backend/uv.lock
+      # The control-plane-only cross-component tests. The scenarios that drove
+      # an inference node against the control plane are covered by the
+      # lifecycle manager job (inference-node-lifecycle-manager): the
+      # management stream and reconciliation loops against the fake control
+      # plane, the inference API tunnel against the fake gateway, and the
+      # manual gpuhost tier on real hardware.
+      - name: Run the control-plane cross-component tests
+        run: >-
+          uv run --directory planes/control/backend
+          pytest "${{ github.workspace }}/tests/integration" -q
+      - name: Verify Python contract bindings through the shared generator
+        run: contracts/gen/generate.sh python --check
+      # The version compatibility rule's build check: contracts/proto against the
+      # last stable release tag (buf breaking, pinned and digest-verified), and the
+      # part of the contract that never breaks.
+      - name: Check contract compatibility
+        run: contracts/compatibility/test-check.sh
+
+  # The Python vulnerabilities badge: it claims "0 known" only after both
+  # Python components' vulnerability scans (pip-audit, the last step of
+  # each of their jobs) have passed, so the badge never overstates. A
+  # failed audit fails its job, skips this one (needs + no always()), and
+  # leaves the badge at the last green run while the aggregate Component
+  # tests badge goes red.
+  python-vulnerabilities:
+    name: Python vulnerabilities
+    needs: [control-plane-backend-checks, api-gateway]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - name: Update vulnerabilities badge
+        if: env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-python-vulnerabilities.json
+          label: Python vulnerabilities
+          message: 0 known
+          color: green

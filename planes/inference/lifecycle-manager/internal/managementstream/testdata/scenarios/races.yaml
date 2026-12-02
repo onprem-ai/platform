@@ -1,0 +1,168 @@
+scenarios:
+  # -------------------------------------------------------------------------
+  # A desired state still being applied when something else happens. The
+  # application is held: it runs until released, or until the node gives it
+  # up.
+
+  - name: a-held-application-blocks-the-stream-until-it-ends
+    steps:
+      - hold: {operation: apply}
+      - send: {kind: desired_state, revision: 1}
+      - expect:
+          held: [apply]
+          results: [ACCEPTED 1]
+      # The control plane's messages wait behind the application: a newer
+      # desired state sent now is taken in only after it.
+      - send: {kind: desired_state, revision: 2}
+      - expect:
+          results: [ACCEPTED 1]
+      - release: {operation: apply}
+      - expect:
+          held: []
+          applied: [1 applied, 2 applied]
+          results: [ACCEPTED 1, RECONCILING 1, ACCEPTED 2, RECONCILING 2]
+
+  # The stop cancels the node's context, and the application in flight is
+  # given up on it: the revision stays persisted (ACCEPTED went out), and
+  # the next process applies it at startup. No RECONCILING follows on the
+  # stream that is ending.
+  - name: a-stop-during-an-application-gives-it-up-and-the-node-stops
+    steps:
+      - hold: {operation: apply}
+      - send: {kind: desired_state, revision: 1}
+      - expect:
+          held: [apply]
+      - stop: {}
+      - observe:
+          stopped: true
+      - expect:
+          applied: [1 given up]
+          results: [ACCEPTED 1]
+
+  # The application is the node's own work on a desired state it already
+  # persisted, so a broken connection does not give it up: it runs to its
+  # end, and the reconnect waits for it, because the stream's receive loop
+  # is the one applying.
+  - name: a-broken-connection-does-not-give-up-an-application-in-flight
+    steps:
+      - hold: {operation: apply}
+      - send: {kind: desired_state, revision: 1}
+      - break_stream: {}
+      - advance: 5
+      - expect:
+          applied: []
+          held: [apply]
+          registrations: 1
+      - release: {operation: apply}
+      - expect:
+          applied: [1 applied]
+      - advance: 1.2
+      - observe:
+          connected: true
+      - expect:
+          registrations: 2
+
+  # -------------------------------------------------------------------------
+  # The control plane not reading: what the node sent waits in the
+  # transport, and what was never read is gone with the connection.
+
+  - name: events-the-control-plane-never-read-are-sent-again-after-a-break
+    steps:
+      - hold: {operation: receive}
+      - append_event: {kind: inference-service-replica-event, id: e1}
+      - append_event: {kind: inference-service-replica-event, id: e2}
+      - expect:
+          held: [receive]
+          events: []
+      - break_stream: {}
+      - release: {operation: receive}
+      - advance: 1.2
+      - observe:
+          connected: true
+      - expect:
+          events: [e1, e2]
+
+  - name: a-stop-while-the-control-plane-is-not-reading-ends-within-its-bound
+    steps:
+      - hold: {operation: receive}
+      - append_event: {kind: inference-service-replica-event, id: e1}
+      - stop: {}
+      - observe:
+          stopped: true
+
+  # -------------------------------------------------------------------------
+  # A certificate renewal whose answer comes late.
+
+  - name: a-renewal-answer-held-past-a-broken-connection-is-asked-for-again
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+      holds: [renewal_answer]
+    steps:
+      - expect:
+          renewals: 1
+          held: [renewal_answer]
+      - break_stream: {}
+      - advance: 1.2
+      - observe:
+          connected: true
+          certificate_renewals: 1
+      - expect:
+          renewals: 2
+
+  - name: a-renewal-answered-late-on-the-same-connection-is-stored
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+      holds: [renewal_answer]
+    steps:
+      - expect:
+          renewals: 1
+      - advance: 60
+      - release: {operation: renewal_answer}
+      - observe:
+          certificate_renewals: 1
+      - advance: 600
+      - expect:
+          renewals: 1
+
+  # The node takes in the control plane's messages one at a time, so an
+  # application that runs long also delays a renewal's answer: the
+  # certificate is stored only after the application ends.
+  - name: a-long-application-delays-a-renewal-answer-behind-it
+    node:
+      certificate_names_other_node: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+      holds: [renewal_answer]
+    steps:
+      - expect:
+          renewals: 1
+      - hold: {operation: apply}
+      - send: {kind: desired_state, revision: 1}
+      - release: {operation: renewal_answer}
+      - advance: 30
+      - observe:
+          certificate_renewals: 0
+      - release: {operation: apply}
+      - observe:
+          certificate_renewals: 1
+
+  # A revision's RECONCILING goes out before its APPLIED, even when the
+  # progress report runs while the node is still observing its workloads
+  # for the RECONCILING result: the control plane must never read a
+  # revision go from APPLIED back to RECONCILING.
+  - name: a-revision-is-reported-reconciling-before-it-is-reported-applied
+    steps:
+      - hold: {operation: observe}
+      - send: {kind: desired_state, revision: 1}
+      - expect:
+          results: [ACCEPTED 1]
+          held: [observe]
+      - advance: 2
+      - release: {operation: observe}
+      - advance: 2
+      - expect:
+          results: [ACCEPTED 1, RECONCILING 1, APPLIED 1]

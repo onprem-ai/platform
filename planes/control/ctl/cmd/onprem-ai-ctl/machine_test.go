@@ -1,0 +1,1813 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/controlplane"
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/controlplane/connectproxy"
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/controlplane/testpki"
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/version"
+)
+
+func sha(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+// distributionServing publishes one release with its compose file and program.
+func distributionServing(t *testing.T, release string) *httptest.Server {
+	t.Helper()
+	return distributionServingReleases(t, release, release)
+}
+
+// distributionServingReleases publishes several releases; latest is the one
+// the update API names as the next release.
+func distributionServingReleases(t *testing.T, latest string, releases ...string) *httptest.Server {
+	t.Helper()
+	// The program installs its own release: the first one published here.
+	previousRelease := programVersion
+	programVersion = releases[0]
+	t.Cleanup(func() { programVersion = previousRelease })
+	files := map[string][]byte{nextReleaseKey: []byte(latest)}
+	for _, release := range releases {
+		maps.Copy(files, releaseFiles(release))
+	}
+	server := httptest.NewServer(distributionHandler(files))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// distributionServingTLS publishes one release over TLS, with a certificate
+// from an authority no system root holds, reached as "localhost." (the
+// trailing dot: neither localhost nor a loopback address, so a forward proxy
+// carries requests to it): the install's own downloads take the server's own
+// client, and the proxy check takes its own, which reaches the server only
+// through the operator's trusted-certificate-authorities folder. It answers
+// the address to name as the setting DISTRIBUTION_BASE_URL.
+func distributionServingTLS(t *testing.T, release string, authority *testpki.Authority) (*httptest.Server, string) {
+	t.Helper()
+	previousRelease := programVersion
+	programVersion = release
+	t.Cleanup(func() { programVersion = previousRelease })
+	files := map[string][]byte{nextReleaseKey: []byte(release)}
+	maps.Copy(files, releaseFiles(release))
+	server := httptest.NewUnstartedServer(distributionHandler(files))
+	certificate, err := authority.ServerCertificate("localhost.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server, "https://" + net.JoinHostPort("localhost.", port)
+}
+
+// nextReleaseKey holds, among the files, the release the fake update API names
+// as every control plane's next release.
+const nextReleaseKey = "update-api/next-release"
+
+// distributionHandler answers the release server's paths from files: the update
+// API from nextReleaseKey, the downloads from the other files.
+func distributionHandler(files map[string][]byte) http.Handler {
+	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/v1/updates/get-next-update" {
+			if request.Method != http.MethodPost {
+				http.Error(writer, "POST only", http.StatusMethodNotAllowed)
+				return
+			}
+			next, found := files[nextReleaseKey]
+			answer := map[string]any{"control_planes": []map[string]any{{"machine_id": "", "next_release": nil}}}
+			if found {
+				answer = map[string]any{"newest_release": string(next), "control_planes": []map[string]any{{"machine_id": "", "next_release": string(next)}}}
+			}
+			_ = json.NewEncoder(writer).Encode(answer)
+			return
+		}
+		body, found := files[strings.TrimPrefix(request.URL.Path, "/v1/downloads/")]
+		if !found {
+			http.Error(writer, "no such object", http.StatusNotFound)
+			return
+		}
+		_, _ = writer.Write(body)
+	})
+}
+
+// releaseFiles are one release's files on the distribution service.
+func releaseFiles(release string) map[string][]byte {
+	return releaseFilesOfBuild(release, release)
+}
+
+// releaseFilesOfBuild are the files of a release that was built as build: a
+// release candidate's files are its own build, and a stable release's files
+// are the build of the candidate it was promoted from (the same bytes, under
+// the stable release's name).
+func releaseFilesOfBuild(release, build string) map[string][]byte {
+	composeFile := []byte("services:\n  backend:\n    image: backend-" + build + "\n    restart: on-failure\n  init:\n    restart: \"no\"\n")
+	var archive bytes.Buffer
+	gzipWriter := gzip.NewWriter(&archive)
+	tarWriter := tar.NewWriter(gzipWriter)
+	program := []byte("onprem-ai-ctl " + build)
+	_ = tarWriter.WriteHeader(&tar.Header{Name: "onprem-ai-ctl", Mode: 0o755, Size: int64(len(program)), Typeflag: tar.TypeReg})
+	_, _ = tarWriter.Write(program)
+	_ = tarWriter.Close()
+	_ = gzipWriter.Close()
+	manifest, _ := json.Marshal(map[string]any{"release": release, "files": []map[string]string{
+		{"component": "control-plane", "target": "compose", "file": "compose.yaml", "sha256": sha(composeFile)},
+		{"component": "control-plane-cli", "target": "linux-amd64", "file": "onprem-ai-ctl-linux-amd64.tar.gz", "sha256": sha(archive.Bytes())},
+	}})
+	return map[string][]byte{
+		manifestKey(release):             manifest,
+		manifestKey(release) + ".sha256": []byte(sha(manifest) + "  manifest.json\n"),
+		"platform/components/control-plane/v" + release + "/compose.yaml":                         composeFile,
+		"platform/components/control-plane-cli/v" + release + "/onprem-ai-ctl-linux-amd64.tar.gz": archive.Bytes(),
+	}
+}
+
+// manifestKey is where a release's manifest is published.
+func manifestKey(release string) string {
+	return "platform/releases/v" + release + "/manifest.json"
+}
+
+// distributionServingFiles publishes exactly files. It does not say which
+// release the program is: the test does, with programIs.
+func distributionServingFiles(t *testing.T, files ...map[string][]byte) *httptest.Server {
+	t.Helper()
+	published := map[string][]byte{}
+	for _, more := range files {
+		maps.Copy(published, more)
+	}
+	server := httptest.NewServer(distributionHandler(published))
+	t.Cleanup(server.Close)
+	return server
+}
+
+// programIs sets the two versions built into the program for one test: its
+// stable release name and the release candidate it was built as (empty for a
+// development build).
+func programIs(t *testing.T, stable, candidate string) {
+	t.Helper()
+	previousStable, previousCandidate := programVersion, programCandidateVersion
+	programVersion, programCandidateVersion = stable, candidate
+	t.Cleanup(func() { programVersion, programCandidateVersion = previousStable, previousCandidate })
+}
+
+// settingsInEnvironment is the environment of a one-line install that names
+// these settings as variables.
+func settingsInEnvironment(settings map[string]string) func(string) string {
+	return func(name string) string { return settings[name] }
+}
+
+// configFileOf is the path of the test machine's config file.
+func configFileOf(root string) string {
+	return filepath.Join(root, "/etc/onprem-ai/control-plane/config.env")
+}
+
+// editConfigFile rewrites the test machine's config file, as an
+// administrator does.
+func editConfigFile(t *testing.T, root string, edit func(content string) string) {
+	t.Helper()
+	content, err := os.ReadFile(configFileOf(root))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configFileOf(root), []byte(edit(string(content))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// withManifestThatDiffersFromItsPublishedDigest breaks one release's
+// manifest: a defect of the release server, which the install answers with an
+// unexpected failure and an error report.
+func withManifestThatDiffersFromItsPublishedDigest(release string) map[string][]byte {
+	files := releaseFiles(release)
+	files[manifestKey(release)] = append(files[manifestKey(release)], ' ')
+	return files
+}
+
+// machineCommandEnvironment is a signed-out environment whose machine is a
+// scratch directory, run as root, with a recording docker.
+func machineCommandEnvironment(t *testing.T, server *httptest.Server) (controlPlaneEnvironmentValues, *engine.Fake, string) {
+	t.Helper()
+	environment := testControlPlaneEnvironment(t, server)
+	root := t.TempDir()
+	docker := &engine.Fake{}
+	environment.machine = machineEnvironment{
+		layout:       controlplane.Layout{Directory: "/opt/onprem-ai/control-plane"},
+		machine:      controlplane.Machine{Root: root, Chown: func(string, int, int) error { return nil }},
+		stack:        docker,
+		unit:         &controlplane.FakeKeeperUnit{},
+		isRoot:       func() bool { return true },
+		target:       "linux-amd64",
+		addresses:    func() []string { return []string{"10.0.4.10"} },
+		dial:         func(context.Context, string) error { return nil },
+		distribution: server.URL,
+	}
+	return environment, docker, root
+}
+
+func TestInstallOnANewMachineInstallsTheProgramsOwnReleaseAndPrintsTheAddress(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "The control plane 4.5.0 is running. Open https://10.0.4.10:3443/") {
+		t.Errorf("the closing line names the release and the address:\n%s", stdout.String())
+	}
+	if program, _ := os.ReadFile(filepath.Join(root, "/opt/onprem-ai/control-plane/bin/onprem-ai-ctl")); string(program) != "onprem-ai-ctl 4.5.0" {
+		t.Errorf("the program in place is %q", program)
+	}
+	if !slices.Contains(docker.Calls, "start") {
+		t.Errorf("the stack was not started: %v", docker.Calls)
+	}
+}
+
+func TestMachineCommandsRefuseWithoutRootAndChangeNothing(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for _, command := range [][]string{{"install"}, {"join-token"}} {
+		environment, docker, root := machineCommandEnvironment(t, server)
+		environment.machine.isRoot = func() bool { return false }
+		var stdout, stderr bytes.Buffer
+
+		if code := run(command, environment, strings.NewReader(""), &stdout, &stderr); code != 1 {
+			t.Fatalf("%v: exit %d", command, code)
+		}
+		if !strings.Contains(stderr.String(), "sudo onprem-ai-ctl "+command[0]) || len(docker.Calls) != 0 {
+			t.Fatalf("%v must name sudo and run nothing: %s %v", command, stderr.String(), docker.Calls)
+		}
+		if entries, _ := os.ReadDir(root); len(entries) != 0 {
+			t.Fatalf("%v wrote %v", command, entries)
+		}
+	}
+}
+
+func TestAnExpectedInstallFailureWritesNoErrorReport(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, _ := machineCommandEnvironment(t, server)
+	docker.Fail = func(operation string) error {
+		if operation == "check" {
+			return &engine.CheckError{Code: "docker-not-running", Message: "Docker is installed but its daemon does not answer (Cannot connect to the Docker daemon)."}
+		}
+		return nil
+	}
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") || strings.Contains(stderr.String(), "rror report") {
+		t.Fatalf("an expected failure names docker's reason and writes no report:\n%s", stderr.String())
+	}
+	store, _ := environment.errorReports()
+	if kept, _ := store.List(); len(kept) != 0 {
+		t.Fatalf("an expected failure wrote %d report(s)", len(kept))
+	}
+}
+
+func TestAnUnexpectedInstallFailureWritesAnErrorReportAndNamesIt(t *testing.T) {
+	programIs(t, "4.5.0", "")
+	server := distributionServingFiles(t, withManifestThatDiffersFromItsPublishedDigest("4.5.0"))
+	environment, _, _ := machineCommandEnvironment(t, server)
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	store, _ := environment.errorReports()
+	kept, _ := store.List()
+	if len(kept) != 1 || !strings.Contains(stderr.String(), kept[0].Report.ErrorReportID) {
+		t.Fatalf("one report, named on the error line; got %d:\n%s", len(kept), stderr.String())
+	}
+}
+
+func TestJoinTokenPrintsOnlyTheTwoLinesTheNodeReads(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, _ := machineCommandEnvironment(t, server)
+	docker.Answer = func(operation string) string {
+		if strings.Contains(operation, "control_plane.join_token_local") {
+			return "join_token=___probe___token\nca_sha256=abc\n"
+		}
+		return ""
+	}
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"join-token"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.String() != "join_token=___probe___token\nca_sha256=abc\n" {
+		t.Fatalf("stdout is %q", stdout.String())
+	}
+	if !slices.Contains(docker.Calls, "exec backend python -m control_plane.join_token_local") {
+		t.Fatalf("the token is not made by the installed stack: %v", docker.Calls)
+	}
+}
+
+// TestANewInstallTakesTheCertificateFilesFromTheSettings: the certificate
+// files are the settings TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE, which
+// a new install takes as variables. A pair that cannot be the certificate is
+// refused before anything runs, and the refused install leaves no config file.
+func TestANewInstallTakesTheCertificateFilesFromTheSettings(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	directory := t.TempDir()
+	certificate := filepath.Join(directory, "certificate.pem")
+	_ = os.WriteFile(certificate, []byte("-----BEGIN CERTIFICATE-----\n"), 0o600)
+	notAKey := filepath.Join(directory, "key.pem")
+	_ = os.WriteFile(notAKey, []byte("not a key\n"), 0o600)
+
+	for name, scenario := range map[string]struct {
+		variables map[string]string
+		want      string
+	}{
+		"a relative path": {
+			variables: map[string]string{"TLS_CERTIFICATE_FILE": "certificate.pem", "TLS_PRIVATE_KEY_FILE": notAKey},
+			want:      "must be absolute paths",
+		},
+		"the certificate alone is half a pair": {
+			variables: map[string]string{"TLS_CERTIFICATE_FILE": certificate},
+			want:      "TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE go together",
+		},
+		"a key file that holds no key": {
+			variables: map[string]string{"TLS_CERTIFICATE_FILE": certificate, "TLS_PRIVATE_KEY_FILE": notAKey},
+			want:      "holds no PEM private key",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(scenario.variables)
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || !strings.Contains(stderr.String(), scenario.want) || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, want the refusal %q before anything runs:\n%s", code, scenario.want, stderr.String())
+			}
+			if _, err := os.Stat(configFileOf(root)); err == nil {
+				t.Error("the refused install left a config file")
+			}
+		})
+	}
+}
+
+func TestInstallingAgainPutsTheInstalledReleaseBack(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("first install: %s", stderr.String())
+	}
+	// A newer release is published since on the default service; the repair
+	// must neither move to it nor download from it: it keeps the release and
+	// the service this machine was installed from.
+	newer := distributionServing(t, "4.6.0")
+	environment.machine.distribution = newer.URL
+	// The program on the machine is still the one 4.5.0 placed.
+	programVersion = "4.5.0"
+	record := filepath.Join(root, "/var/lib/onprem-ai/control-plane/state/installed-release/release.json")
+	stdout.Reset()
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("repair: %s", stderr.String())
+	}
+	if content, _ := os.ReadFile(record); !strings.Contains(string(content), `"release": "4.5.0"`) {
+		t.Fatalf("the repair moved the release: %s", content)
+	}
+	if !strings.Contains(stdout.String(), "The control plane 4.5.0 is running") {
+		t.Errorf("the repair names the release it put back:\n%s", stdout.String())
+	}
+}
+
+// TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement is rule 3 of
+// docs/proposals/cli-names.md: no aliases. A removed flag is refused before
+// anything runs, and the refusal names what replaced it.
+func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for _, scenario := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"install", "--release", "4.5.0"}, "this program installs only its own release; choose the release in the one-line installer: curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z"},
+		{[]string{"install", "--version", "4.5.0"}, "choose the release in the one-line installer"},
+		{[]string{"install", "--manifest-sha256=" + strings.Repeat("0", 64)}, "use --release-manifest-sha256 DIGEST"},
+		{[]string{"install", "--software-release-url", "https://mirror.example.test"}, "set DISTRIBUTION_BASE_URL=URL, " + settingsLocation},
+		{[]string{"install", "--base-url", "https://mirror.example.test"}, "set DISTRIBUTION_BASE_URL=URL, " + settingsLocation},
+		{[]string{"install", "--control-plane-gateway-address", "192.0.2.10:8443"},
+			"for HOST[:PORT] set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT] and CONTROL_PLANE_ADDRESS=HOST, and INFERENCE_PORT=PORT for another port than 443, " + settingsLocation},
+		{[]string{"install", "--control-plane-address", "192.0.2.10"}, "set CONTROL_PLANE_ADDRESS=HOST, " + settingsLocation},
+		{[]string{"install", "--api-gateway-public-base-url", "https://platform.example.test"}, "set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT], " + settingsLocation},
+		{[]string{"install", "--inference-port", "8443"}, "set INFERENCE_PORT=PORT, " + settingsLocation},
+		{[]string{"install", "--control-plane-admin-address=:9443"}, "set CONTROL_PLANE_PORT=PORT, " + settingsLocation},
+		{[]string{"install", "--control-plane-port", "9443"}, "set CONTROL_PLANE_PORT=PORT, " + settingsLocation},
+		{[]string{"install", "--outbound-proxy-url", "http://10.0.0.9:3128"}, "set HTTPS_PROXY=URL, " + settingsLocation},
+		{[]string{"install", "--https-proxy", "http://10.0.0.9:3128"}, "set HTTPS_PROXY=URL, " + settingsLocation},
+		{[]string{"install", "--outbound-proxy-exceptions", "10.0.0.1"}, "set NO_PROXY=LIST, " + settingsLocation},
+		{[]string{"install", "--no-proxy", "10.0.0.1"}, "set NO_PROXY=LIST, " + settingsLocation},
+		{[]string{"install", "--tls-certificate-file", "/c.pem"}, "set TLS_CERTIFICATE_FILE=PATH, " + settingsLocation},
+		{[]string{"install", "--tls-private-key-file", "/k.pem"}, "set TLS_PRIVATE_KEY_FILE=PATH, " + settingsLocation},
+		{[]string{"update", "--version", "4.5.0"}, "the release server names the next release"},
+		{[]string{"update", "--release", "4.5.1"}, "the release server names the next release"},
+		{[]string{"update", "--release-manifest-sha256", strings.Repeat("0", 64)}, "the release server names the next release"},
+		{[]string{"update", "--base-url", "https://mirror.example.test"}, "use --software-release-url URL"},
+	} {
+		t.Run(strings.Join(scenario.args, " "), func(t *testing.T) {
+			environment, docker, _ := machineCommandEnvironment(t, server)
+			var stdout, stderr bytes.Buffer
+
+			code := run(scenario.args, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 2 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v; want the usage error 2 and nothing run", code, docker.Calls)
+			}
+			if !strings.Contains(stderr.String(), scenario.want) || !strings.Contains(stderr.String(), "Nothing was changed") {
+				t.Fatalf("the refusal names %q:\n%s", scenario.want, stderr.String())
+			}
+			// No refusal names an option the install no longer takes as the
+			// thing to use.
+			refusal, _, _ := strings.Cut(stderr.String(), "\n")
+			if scenario.args[0] == "install" && (strings.Contains(refusal, ": use --control-plane") || strings.Contains(refusal, ": use --outbound-proxy") ||
+				strings.Contains(refusal, ": use --software-release-url") || strings.Contains(refusal, ": use --release X.Y.Z")) {
+				t.Fatalf("the refusal names a removed option as the replacement:\n%s", refusal)
+			}
+		})
+	}
+}
+
+// TestANewInstallTakesTheAddressesAndThePortsFromTheSettings: the address
+// other machines use and the two ports are settings. A new install takes them
+// as variables, the control plane's first start gets the two addresses, and
+// the install prints the address to open with the named host.
+func TestANewInstallTakesTheAddressesAndThePortsFromTheSettings(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"API_GATEWAY_PUBLIC_BASE_URL": "https://platform-4e2a.example.test:8443", "CONTROL_PLANE_ADDRESS": "platform-4e2a.example.test",
+		"INFERENCE_PORT": "8443", "CONTROL_PLANE_PORT": "9443",
+	})
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	settings, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
+	composeEnvironment, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	for _, want := range []string{"\nAPI_GATEWAY_PUBLIC_BASE_URL=https://platform-4e2a.example.test:8443\n", "\nCONTROL_PLANE_ADDRESS=platform-4e2a.example.test\n"} {
+		if !strings.Contains(string(settings), want) {
+			t.Errorf("the services' settings lack %q:\n%s", want, settings)
+		}
+	}
+	if !strings.Contains(string(composeEnvironment), "INFERENCE_PORT=8443\n") || !strings.Contains(string(composeEnvironment), "CONTROL_PLANE_PORT=9443\n") {
+		t.Errorf("the generated file:\n%s", composeEnvironment)
+	}
+	if !strings.Contains(stdout.String(), "Open https://platform-4e2a.example.test:9443/") {
+		t.Errorf("the install does not print the address the config file names, with the control plane port:\n%s", stdout.String())
+	}
+
+	// Installing again reads the same file: the same address.
+	stdout.Reset()
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("installing again: exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Open https://platform-4e2a.example.test:9443/") {
+		t.Errorf("installing again does not print the address the config file names:\n%s", stdout.String())
+	}
+}
+
+// TestTheInstallPrintsThisMachinesAddressWhenTheConfigFileNamesNoUsableHost:
+// without CONTROL_PLANE_ADDRESS, or with a value that is not one host, the
+// install prints this machine's own address.
+func TestTheInstallPrintsThisMachinesAddressWhenTheConfigFileNamesNoUsableHost(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		variables map[string]string
+		want      string
+	}{
+		"no address":      {map[string]string{"CONTROL_PLANE_PORT": "9443"}, "Open https://10.0.4.10:9443/"},
+		"an IPv6 address": {map[string]string{"CONTROL_PLANE_ADDRESS": "fd00::5"}, "Open https://[fd00::5]:3443/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := distributionServing(t, "4.5.0")
+			environment, _, _ := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(scenario.variables)
+			var stdout, stderr bytes.Buffer
+			if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), scenario.want) {
+				t.Errorf("want %q:\n%s", scenario.want, stdout.String())
+			}
+		})
+	}
+}
+
+func TestStartStopAndStatusKeepTheControlPlaneAsTheOperatorAsked(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	unit := &controlplane.FakeKeeperUnit{}
+	environment.machine.unit = unit
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	if !slices.Equal(unit.Calls, []string{"install", "start"}) {
+		t.Fatalf("the install must enable the unit, then start it once the install is done: %v", unit.Calls)
+	}
+	stopRecord := filepath.Join(root, "/var/lib/onprem-ai/control-plane/state/operator-stop.json")
+
+	docker.Reset()
+	stdout.Reset()
+	if code := run([]string{"stop"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("stop: %s", stderr.String())
+	}
+	if _, err := os.Stat(stopRecord); err != nil || !slices.Contains(docker.Calls, "stop") || docker.Ran("remove") {
+		t.Fatalf("stop must record itself and stop without removing: %v %v", docker.Calls, err)
+	}
+	if !strings.Contains(stdout.String(), "stays stopped after a reboot until sudo onprem-ai-ctl start") {
+		t.Errorf("stop says how to start: %s", stdout.String())
+	}
+
+	stdout.Reset()
+	docker.Services = []engine.ServiceState{{Service: "backend", State: "exited", ExitCode: 0}}
+	if code := run([]string{"status"}, environment, strings.NewReader(""), &stdout, &stderr); code != 1 {
+		t.Fatalf("a stopped control plane's status exits 1, got %d", code)
+	}
+	if !strings.Contains(stdout.String(), "stopped by onprem-ai-ctl stop") || !strings.Contains(stdout.String(), "until sudo onprem-ai-ctl start") ||
+		!strings.Contains(stdout.String(), "stopped (exit code 0)") {
+		t.Errorf("status names the stop and the way back:\n%s", stdout.String())
+	}
+
+	docker.Reset()
+	stdout.Reset()
+	if code := run([]string{"start"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("start: %s", stderr.String())
+	}
+	if _, err := os.Stat(stopRecord); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("start left the stop record")
+	}
+	if !slices.Contains(docker.Calls, "start") || docker.Ran("pull") || !slices.Contains(unit.Calls, "start") {
+		t.Fatalf("start must start the installed release without downloading and start the unit: %v %v", docker.Calls, unit.Calls)
+	}
+
+	stdout.Reset()
+	docker.Services = []engine.ServiceState{{Service: "backend", State: "running", Health: "healthy"}, {Service: "init", State: "exited"}}
+	if code := run([]string{"status", "--json"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("a healthy control plane's status exits 0, got %d: %s", code, stdout.String())
+	}
+	var status controlplane.Status
+	if err := json.Unmarshal(stdout.Bytes(), &status); err != nil || status.Release != "4.5.0" || status.StoppedBy != nil || !status.Keeper.Active {
+		t.Fatalf("status --json: %+v %v", status, err)
+	}
+}
+
+func TestRunRefusesATerminal(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, _ := machineCommandEnvironment(t, server)
+	t.Setenv("INVOCATION_ID", "")
+	t.Setenv("NOTIFY_SOCKET", "")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"run"}, environment, strings.NewReader(""), &stdout, &stderr); code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	if !strings.Contains(stderr.String(), "sudo onprem-ai-ctl start") || len(docker.Calls) != 0 {
+		t.Fatalf("run from a terminal must name start and run nothing: %s %v", stderr.String(), docker.Calls)
+	}
+}
+
+// TestAHostUpdateInstallsAndStartsTheUnitThatKeepsTheControlPlaneRunning:
+// an operator who updates on the machine gets the unit too, with the new
+// release's program; the release notes promise it.
+func TestAHostUpdateInstallsAndStartsTheUnitThatKeepsTheControlPlaneRunning(t *testing.T) {
+	server := distributionServingReleases(t, "4.5.1", "4.5.0", "4.5.1")
+	environment, _, _ := machineCommandEnvironment(t, server)
+	unit := &controlplane.FakeKeeperUnit{}
+	environment.machine.unit = unit
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	unit.Calls = nil
+	if code := run([]string{"update"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("update: %s\n%s", stderr.String(), stdout.String())
+	}
+	if !slices.Equal(unit.Calls, []string{"install", "start"}) {
+		t.Fatalf("a host update must install and start the unit: %v", unit.Calls)
+	}
+}
+
+// TestTheOutboundProxyIsTheConfigFilesFromTheNewInstallOn walks the whole
+// life of the two proxy settings (issue #348, E1): a new install takes
+// HTTPS_PROXY and NO_PROXY as variables and writes them into the config
+// file, a later run keeps both, a config file without the HTTPS_PROXY line
+// removes the proxy alone, and a new exceptions list in the file replaces the
+// saved one. The proxy address is never a host this test dials: the
+// environment's transport carries the downloads, and what the test asserts
+// is the saved setting and the output.
+func TestTheOutboundProxyIsTheConfigFilesFromTheNewInstallOn(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	var stdout, stderr bytes.Buffer
+	var printed strings.Builder
+	install := func() {
+		t.Helper()
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Fatalf("install: exit %d: %s", code, stderr.String())
+		}
+		printed.WriteString(stdout.String())
+		printed.WriteString(stderr.String())
+	}
+	generated := func() string {
+		t.Helper()
+		saved, err := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(saved)
+	}
+	pair := []string{
+		"HTTPS_PROXY=http://___probe___user:___probe___password@10.0.0.9:3128\n",
+		"NO_PROXY=10.0.0.1,.internal.example.test\n",
+	}
+
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "NO_PROXY": "10.0.0.1,.internal.example.test",
+	})
+	install()
+	configFile, _ := os.ReadFile(configFileOf(root))
+	for _, want := range pair {
+		if !strings.Contains(string(configFile), want) {
+			t.Fatalf("the config file lacks %q:\n%s", want, configFile)
+		}
+		if !strings.Contains(generated(), want) {
+			t.Fatalf("the generated file lacks %q:\n%s", want, generated())
+		}
+	}
+
+	// A later run, without the variables, keeps both settings.
+	environment.getenv = settingsInEnvironment(nil)
+	install()
+	for _, want := range pair {
+		if !strings.Contains(generated(), want) {
+			t.Errorf("a later run lost %q:\n%s", want, generated())
+		}
+	}
+
+	// The config file without its HTTPS_PROXY line removes the proxy; the
+	// exceptions it still names stay.
+	editConfigFile(t, root, func(content string) string { return strings.Replace(content, pair[0], "", 1) })
+	install()
+	if strings.Contains(generated(), "HTTPS_PROXY=http") {
+		t.Errorf("a config file without the line must remove the proxy:\n%s", generated())
+	}
+	if !strings.Contains(generated(), pair[1]) {
+		t.Errorf("the exceptions must stay:\n%s", generated())
+	}
+
+	// A new exceptions list replaces the saved one (E1: replaced, never
+	// merged).
+	editConfigFile(t, root, func(content string) string { return strings.Replace(content, pair[1], "NO_PROXY=10.0.0.2\n", 1) })
+	install()
+	if !strings.Contains(generated(), "NO_PROXY=10.0.0.2\n") ||
+		strings.Contains(generated(), "10.0.0.1") || strings.Contains(generated(), ".internal.example.test") {
+		t.Errorf("the exceptions list must be replaced, not merged:\n%s", generated())
+	}
+
+	if strings.Contains(printed.String(), "___probe___password") {
+		t.Errorf("no line the command printed carries the proxy password:\n%s", printed.String())
+	}
+}
+
+// TestAMachineWithoutTheConfigFileKeepsTheProxyInEffect: a machine installed
+// before the config file existed has its proxy in the generated file only.
+// An install takes no setting, so it keeps that proxy, and a variable changes
+// nothing.
+func TestAMachineWithoutTheConfigFileKeepsTheProxyInEffect(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.1"})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	withoutConfigFile(t, root)
+	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://10.0.0.8:3128"})
+	stdout.Reset()
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("installing again: %s", stderr.String())
+	}
+
+	saved, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	for _, want := range []string{"HTTPS_PROXY=http://10.0.0.9:3128\n", "NO_PROXY=10.0.0.1\n"} {
+		if !strings.Contains(string(saved), want) {
+			t.Errorf("the machine lost %q:\n%s", want, saved)
+		}
+	}
+	if _, err := os.Stat(configFileOf(root)); err == nil {
+		t.Error("an install on an installed machine wrote a config file")
+	}
+	if !strings.Contains(stdout.String(), "HTTPS_PROXY were not written") {
+		t.Errorf("the install did not say that the variable was not used:\n%s", stdout.String())
+	}
+}
+
+// TestTheProxyPasswordNeverReachesTheOutputOrAnErrorReport guards decision
+// E3 where it bites: a run that fails with a defect writes an error report,
+// and neither the lines the command printed nor the report's message and
+// stack trace carry the proxy password.
+func TestTheProxyPasswordNeverReachesTheOutputOrAnErrorReport(t *testing.T) {
+	programIs(t, "4.5.0", "")
+	server := distributionServingFiles(t, withManifestThatDiffersFromItsPublishedDigest("4.5.0"))
+	environment, _, _ := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128"})
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	store, _ := environment.errorReports()
+	kept, _ := store.List()
+	if len(kept) != 1 {
+		t.Fatalf("one report was written, got %d", len(kept))
+	}
+	trace, _ := store.StackTrace(kept[0].Report.ErrorReportID)
+	for name, text := range map[string]string{
+		"stdout":                   stdout.String(),
+		"stderr":                   stderr.String(),
+		"the report's message":     kept[0].Report.Error.Message,
+		"the report's stack trace": trace,
+	} {
+		if strings.Contains(text, "___probe___password") {
+			t.Errorf("%s carries the proxy password:\n%s", name, text)
+		}
+	}
+}
+
+// TestAProxyVariableThatIsNotAProxyAddressIsRefusedBeforeAnythingRuns pins
+// the classification of the variable's own value at a new install: an
+// expected refusal that names the variable, the way to write a valid address
+// and that nothing was changed, in the project's message layout and with the
+// credentials removed, before anything runs; it writes no error report, so it
+// names none, and it leaves no config file.
+func TestAProxyVariableThatIsNotAProxyAddressIsRefusedBeforeAnythingRuns(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for name, scenario := range map[string]struct {
+		value string
+		want  string
+	}{
+		"an https:// proxy":    {"https://10.0.0.9:3128", "names a https:// proxy"},
+		"no host at all":       {"___probe___user:___probe___password@", "is not a proxy address"},
+		"a scheme but no host": {"http://", "is not a proxy address"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": scenario.value})
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
+			}
+			if assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+			}
+			for _, want := range []string{"Error:", "The variable HTTPS_PROXY", scenario.want, "Nothing was changed.",
+				"Run the one-line installer again with HTTPS_PROXY=http://<host>:<port> before sh"} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("the refusal lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "___probe___password") {
+				t.Fatalf("the refusal shows the proxy password:\n%s", stderr.String())
+			}
+			for _, written := range []string{filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"), configFileOf(root)} {
+				if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("a refused variable must write nothing (%s: %v)", written, err)
+				}
+			}
+		})
+	}
+}
+
+// TestASavedProxyThatIsNotAProxyAddressStopsInstallAndUpdate: a value the
+// generated file holds that is not a proxy address stops the next install and
+// the update with the file's name and the way to set or remove it, laid out
+// in the project's message layout, before anything runs.
+func TestASavedProxyThatIsNotAProxyAddressStopsInstallAndUpdate(t *testing.T) {
+	server := distributionServingReleases(t, "4.5.1", "4.5.0", "4.5.1")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128"})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	environment.getenv = settingsInEnvironment(nil)
+	// A machine without the config file: the generated files are its settings.
+	withoutConfigFile(t, root)
+	dotEnv := filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env")
+	saved, err := os.ReadFile(dotEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupted := strings.Replace(string(saved), "http://___probe___user:___probe___password@10.0.0.9:3128",
+		"___probe___user:___probe___password@", 1)
+	if err := os.WriteFile(dotEnv, []byte(corrupted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"install", "update"} {
+		t.Run(command, func(t *testing.T) {
+			docker.Reset()
+			stdout.Reset()
+			stderr.Reset()
+
+			code := run([]string{command}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
+			}
+			if assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+			}
+			for _, want := range []string{
+				"Error:",
+				"HTTPS_PROXY in /var/lib/onprem-ai/control-plane/config.generated.env is not a proxy address",
+				"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
+				"Run sudo onprem-ai-ctl apply",
+			} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("the refusal lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "___probe___password") {
+				t.Fatalf("the refusal shows the proxy password:\n%s", stderr.String())
+			}
+		})
+	}
+}
+
+// TestUpdateCarriesTheSavedProxy: the update has no proxy options of its own;
+// it resolves the saved pair and its downloads go on through the same
+// transport the install's went through (the environment's test transport
+// carries them here, so what the test proves is that the saved proxy is
+// resolved and stands in the way of nothing).
+func TestUpdateCarriesTheSavedProxy(t *testing.T) {
+	server := distributionServingReleases(t, "4.5.1", "4.5.0", "4.5.1")
+	environment, _, _ := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "NO_PROXY": "10.0.0.1",
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"update"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("update: %s\n%s", stderr.String(), stdout.String())
+	}
+}
+
+// startConnectProxy starts one in-process CONNECT forward proxy for the
+// command line's tests of the install's proxy check.
+func startConnectProxy(t *testing.T, options ...connectproxy.Option) *connectproxy.Proxy {
+	t.Helper()
+	proxy, err := connectproxy.Start(options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(proxy.Stop)
+	return proxy
+}
+
+// proxyTestPassword is the sign-in of every test proxy, unmistakably not a
+// real one.
+const proxyTestPassword = "___probe___proxy-secret"
+
+// checkTargetHost is the host:port of the one request the proxy check makes,
+// the release manifest's on the distribution service at baseURL.
+func checkTargetHost(t *testing.T, baseURL string) string {
+	t.Helper()
+	target, err := url.Parse(baseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return target.Host
+}
+
+// assertPrintedMessageLayout pins the project's operator-message layout
+// (DEVELOPMENT.md, "Error messages: layout, length and cropping") on the
+// message a machine command printed under its Error line: a first line that
+// says what failed, Cause: with the reason, Fix: with the steps numbered
+// from 1, and the error report the command wrote, when one was written, as
+// the message's Report line with its whereabouts under it -- never a line
+// after the message. It answers whether the message names a report.
+func assertPrintedMessageLayout(t *testing.T, printed string) (reports bool) {
+	t.Helper()
+	const (
+		errorLine = "\nError: "
+		// under is the column every keyword line's text starts at, and the
+		// column the lines under a keyword are indented to.
+		under = "         "
+	)
+	at := strings.Index(printed, errorLine)
+	if at < 0 {
+		t.Fatalf("the command printed no Error line:\n%s", printed)
+	}
+	message := strings.TrimSuffix(printed[at+len(errorLine):], "\n")
+	if len(message) > 1000 {
+		t.Errorf("the message is %d characters, over the 1000 an operator message is written for:\n%s", len(message), message)
+	}
+	lines := strings.Split(message, "\n")
+	if len(lines) < 3 || lines[0] == "" || strings.TrimSpace(lines[0]) != lines[0] {
+		t.Fatalf("the first line must say what failed in one short sentence:\n%s", message)
+	}
+	if !strings.HasPrefix(lines[1], "Cause:   ") {
+		t.Fatalf("the message has no Cause line:\n%s", message)
+	}
+	index := 2
+	for index < len(lines) && strings.HasPrefix(lines[index], under) {
+		index++
+	}
+	if index >= len(lines) || !strings.HasPrefix(lines[index], fmt.Sprintf("Fix:     %d. ", 1)) {
+		t.Fatalf("the message has no Fix steps numbered from 1:\n%s", message)
+	}
+	index++
+	for step := 2; index < len(lines) && strings.HasPrefix(lines[index], under); step++ {
+		if !strings.HasPrefix(lines[index][len(under):], fmt.Sprintf("%d. ", step)) {
+			t.Errorf("the Fix steps are not numbered in order; step %d is %q", step, lines[index])
+		}
+		index++
+	}
+	if index < len(lines) && strings.HasPrefix(lines[index], "Report:  ") {
+		reports = true
+		for index++; index < len(lines) && strings.HasPrefix(lines[index], under); index++ {
+		}
+	}
+	if index != len(lines) {
+		t.Errorf("the message holds lines beyond the layout: %v", lines[index:])
+	}
+	return reports
+}
+
+// operatorTrustFolder fills the machine's trusted-certificate-authorities
+// folder with one certificate authority, as the operator does, and answers
+// where it is.
+func operatorTrustFolder(t *testing.T, root string, authority *testpki.Authority) string {
+	t.Helper()
+	folder := filepath.Join(root, controlplane.Layout{}.TrustedCertificateAuthoritiesDirectory())
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "operator-ca.pem"), []byte(authority.PEM), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return folder
+}
+
+// TestTheInstallProvesANewProxyBeforeItSavesIt walks decision E2 at the
+// command line: a new install given the variable HTTPS_PROXY makes one request
+// to the software release URL through it before it saves anything. A proxy
+// that cannot be reached, one that answers 407, and one that refuses the
+// connection with its status each stop the install with the reason and the
+// next step of the case in the project's message layout, write an error
+// report whose id is the message's Report line -- never a line after the
+// message -- and leave the generated file unwritten and no config file; the password
+// never reaches a line.
+func TestTheInstallProvesANewProxyBeforeItSavesIt(t *testing.T) {
+	authority, err := testpki.NewAuthority("___probe___ distribution authority")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, baseURL := distributionServingTLS(t, "4.5.0", authority)
+	target := checkTargetHost(t, baseURL)
+	refusing := startConnectProxy(t, connectproxy.WithRefusal(http.StatusForbidden, "destination blocked by policy 7"))
+	askingForSignIn := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", proxyTestPassword))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unreachable := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, scenario := range map[string]struct {
+		proxyURL string
+		want     []string
+	}{
+		"an unreachable proxy": {
+			"http://proxyuser:" + proxyTestPassword + "@" + unreachable,
+			[]string{"The control plane could not reach its proxy server at http://[REDACTED]@" + unreachable +
+				" on the way to " + target + ".",
+				"Check that the setting HTTPS_PROXY names the proxy this network uses and that the proxy is running",
+				"If this network needs no proxy, leave HTTPS_PROXY out",
+				"at a new install the one-line installer with the corrected variable before sh"},
+		},
+		"a proxy that answers 407": {
+			askingForSignIn.URL("", ""),
+			[]string{"The proxy server at http://" + askingForSignIn.Address() + " refused to open a connection to " + target + ".",
+				"407 Proxy Authentication Required",
+				`It answered: "sign in to the test proxy".`,
+				"The proxy requires sign-in.",
+				"Write the proxy's user name and password into the setting HTTPS_PROXY (http://user:password@<host>:<port>)"},
+		},
+		"a proxy that refuses the connection with its status": {
+			refusing.URL("", ""),
+			[]string{"The proxy server at http://" + refusing.Address() + " refused to open a connection to " + target + ".",
+				"403 Forbidden",
+				`It answered: "destination blocked by policy 7".`,
+				"Ask the network team to allow connections to " + target + " through the proxy",
+				"If this machine reaches " + target + " directly, name it in the setting NO_PROXY instead: NO_PROXY=localhost."},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(map[string]string{"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": scenario.proxyURL})
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			for _, want := range append(scenario.want, "Nothing was changed and nothing was saved.") {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the error lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if !strings.Contains(stdout.String(), "Testing the forward proxy http://") {
+				t.Errorf("the install does not say the one request it makes:\n%s", stdout.String())
+			}
+			// The failure keeps one error report, whose id is the message's
+			// Report line with the report's whereabouts under it; the
+			// password reaches neither the lines nor the report.
+			store, _ := environment.errorReports()
+			kept, _ := store.List()
+			if len(kept) != 1 {
+				t.Fatalf("one error report; got %d:\n%s", len(kept), stderr.String())
+			}
+			if !assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("the written report is not named on the message's Report line:\n%s", stderr.String())
+			}
+			export := "onprem-ai-ctl error-reports export " + kept[0].Report.ErrorReportID
+			for _, want := range []string{
+				"Report:  " + kept[0].Report.ErrorReportID,
+				"'" + export + "' writes it into a file",
+			} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the message's Report line lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stderr.String(), "Error report "+kept[0].Report.ErrorReportID+" was") {
+				t.Errorf("the report is a line after the message, want the message's Report line:\n%s", stderr.String())
+			}
+			trace, _ := store.StackTrace(kept[0].Report.ErrorReportID)
+			for name, text := range map[string]string{
+				"the lines":                stdout.String() + stderr.String(),
+				"the report's message":     kept[0].Report.Error.Message,
+				"the report's stack trace": trace,
+			} {
+				if strings.Contains(text, proxyTestPassword) {
+					t.Errorf("%s carries the proxy password:\n%s", name, text)
+				}
+			}
+			for _, written := range []string{filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"), configFileOf(root)} {
+				if _, err := os.Stat(written); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("the stopped install left %s (%v)", written, err)
+				}
+			}
+			if docker.Ran("pull") || docker.Ran("start") {
+				t.Errorf("the stopped install ran the stack: %v", docker.Calls)
+			}
+		})
+	}
+}
+
+// TestTheInstallSavesAProxyThatCarriedOneRequestToTheSoftwareReleaseURL is
+// decision E2's success at the command line: through a proxy that carries the
+// one request, with the operator's own certificate authority trusted in
+// addition to the machine's system roots, the install completes, saves the
+// pair in the generated file, and never prints the proxy's password. A later
+// run with a new value in the config file that cannot be proven stops before
+// the generated file and keeps the saved pair.
+func TestTheInstallSavesAProxyThatCarriedOneRequestToTheSoftwareReleaseURL(t *testing.T) {
+	authority, err := testpki.NewAuthority("___probe___ distribution authority")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, baseURL := distributionServingTLS(t, "4.5.0", authority)
+	environment, _, root := machineCommandEnvironment(t, server)
+	operatorTrustFolder(t, root, authority)
+	tunnel := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", proxyTestPassword))
+	dotEnv := filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env")
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword),
+	})
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "Testing the forward proxy http://[REDACTED]@"+tunnel.Address()+" with one request to localhost.:") {
+		t.Errorf("the install does not say the one request it makes, with the sign-in never shown:\n%s", stdout.String())
+	}
+	if tunnels := tunnel.Tunnels(); len(tunnels) != 1 || !strings.HasPrefix(tunnels[0], "localhost.:") {
+		t.Fatalf("the proxy tunneled %v, want the one request to the software release URL", tunnels)
+	}
+	saved, err := os.ReadFile(dotEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), "HTTPS_PROXY="+tunnel.URL("proxyuser", proxyTestPassword)+"\n") {
+		t.Fatalf("the generated file lacks the proxy the request proved:\n%s", saved)
+	}
+	if strings.Contains(stdout.String()+stderr.String(), proxyTestPassword) {
+		t.Fatalf("a line carries the proxy password:\n%s%s", stdout.String(), stderr.String())
+	}
+
+	// The proxy dies, and the administrator writes a new value into the
+	// config file. A value that cannot be proven stops the install before
+	// the generated file, which keeps the saved pair.
+	environment.getenv = settingsInEnvironment(nil)
+	tunnel.Stop()
+	editConfigFile(t, root, func(content string) string {
+		return strings.Replace(content, tunnel.URL("proxyuser", proxyTestPassword), "http://"+tunnel.Address(), 1)
+	})
+	stdout.Reset()
+	stderr.Reset()
+	code = run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 1 || !strings.Contains(stderr.String(), "could not reach its proxy server") {
+		t.Fatalf("exit %d, want the unreachable refusal:\n%s", code, stderr.String())
+	}
+	if after, err := os.ReadFile(dotEnv); err != nil || string(after) != string(saved) {
+		t.Errorf("the stopped install changed the generated file:\n%s", after)
+	}
+}
+
+// doctorJSONAnswer is the JSON `onprem-ai-ctl doctor --json` prints.
+type doctorJSONAnswer struct {
+	OK                            bool                                       `json:"ok"`
+	Checks                        []controlplane.Check                       `json:"checks"`
+	OutboundProxyURL              *string                                    `json:"outbound_proxy_url"`
+	OutboundProxyExceptions       *string                                    `json:"outbound_proxy_exceptions"`
+	OutboundProxyCheck            *controlplane.Check                        `json:"outbound_proxy_check"`
+	TrustedCertificateAuthorities []controlplane.TrustedCertificateAuthority `json:"trusted_certificate_authorities"`
+}
+
+// doctorEnvironment installs a control plane whose saved forward proxy was
+// proven, as the doctor's own tests need it: a TLS distribution service
+// whose authority is in the install directory's
+// trusted-certificate-authorities folder, and a live CONNECT proxy the
+// install's request went through.
+func doctorEnvironment(t *testing.T) (controlPlaneEnvironmentValues, *connectproxy.Proxy, *testpki.Authority, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	authority, err := testpki.NewAuthority("___probe___ distribution authority")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, baseURL := distributionServingTLS(t, "4.5.0", authority)
+	environment, docker, root := machineCommandEnvironment(t, server)
+	// Docker has its own proxy setting, as the guide "Outbound proxy" says.
+	docker.ProxySetting = engine.EngineProxySetting{HTTPSProxy: "http://10.0.0.9:3128"}
+	operatorTrustFolder(t, root, authority)
+	tunnel := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", proxyTestPassword))
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword), "NO_PROXY": "10.0.0.1",
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	environment.getenv = os.Getenv
+	docker.Services = []engine.ServiceState{
+		{Service: "backend", State: "running", Health: "healthy"},
+		{Service: "init", State: "exited", ExitCode: 0},
+	}
+	docker.Reset()
+	return environment, tunnel, authority, &stdout, &stderr
+}
+
+// TestDoctorPrintsTheSavedProxyAndTheTrustedAuthoritiesAsJson walks decision
+// E5 of #348 and C7 of #350 at the command line: after an install that proved
+// and saved a forward proxy, doctor --json prints the findings with the
+// saved proxy and the trusted certificate authorities as fields of their
+// own, the proxy's password never shown, and the result of the doctor's own
+// one request through the proxy to the software release URL.
+func TestDoctorPrintsTheSavedProxyAndTheTrustedAuthoritiesAsJson(t *testing.T) {
+	environment, tunnel, authority, stdout, stderr := doctorEnvironment(t)
+
+	// The test machine cannot give the postgres secret its owner, as the
+	// doctor's own test of the whole report notes, so the doctor exits 1
+	// with that one finding; every other check, and the fields below, hold.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"doctor", "--json"}, environment, strings.NewReader(""), stdout, stderr); code != 1 {
+		t.Fatalf("doctor --json: exit %d: %s%s", code, stdout.String(), stderr.String())
+	}
+	var answer doctorJSONAnswer
+	if err := json.Unmarshal(stdout.Bytes(), &answer); err != nil {
+		t.Fatalf("doctor --json did not print JSON: %v\n%s", err, stdout.String())
+	}
+	for _, check := range answer.Checks {
+		if !check.OK && check.Name != "secrets" {
+			t.Errorf("a check beyond the test machine's own secrets finding failed: %+v", check)
+		}
+	}
+	if answer.OutboundProxyURL == nil || *answer.OutboundProxyURL != "http://[REDACTED]@"+tunnel.Address() {
+		t.Errorf("the saved proxy address is %v, want the redacted one", answer.OutboundProxyURL)
+	}
+	if answer.OutboundProxyExceptions == nil || *answer.OutboundProxyExceptions != "10.0.0.1" {
+		t.Errorf("the saved exceptions is %v, want 10.0.0.1", answer.OutboundProxyExceptions)
+	}
+	if answer.OutboundProxyCheck == nil || !answer.OutboundProxyCheck.OK ||
+		!strings.Contains(answer.OutboundProxyCheck.Detail, "one request to localhost.:") ||
+		!strings.Contains(answer.OutboundProxyCheck.Detail, "through the proxy was answered") {
+		t.Errorf("the request's result is not a field of its own: %+v", answer.OutboundProxyCheck)
+	}
+	if answer.OutboundProxyCheck.Report != "" {
+		t.Errorf("an answered request names an error report: %+v", answer.OutboundProxyCheck)
+	}
+	if len(answer.TrustedCertificateAuthorities) != 1 ||
+		answer.TrustedCertificateAuthorities[0].File != "operator-ca.pem" ||
+		answer.TrustedCertificateAuthorities[0].Subject != authority.Certificate.Subject.String() ||
+		answer.TrustedCertificateAuthorities[0].Expiry != authority.Certificate.NotAfter.Format(time.RFC3339) {
+		t.Errorf("the trusted certificate authorities are wrong: %+v", answer.TrustedCertificateAuthorities)
+	}
+	if strings.Contains(stdout.String(), proxyTestPassword) {
+		t.Errorf("the JSON carries the proxy password:\n%s", stdout.String())
+	}
+	// The doctor made its own request through the proxy, after the install's.
+	if tunnels := tunnel.Tunnels(); len(tunnels) != 2 {
+		t.Fatalf("the proxy tunneled %v, want the install's request and the doctor's", tunnels)
+	}
+}
+
+// TestDoctorNamesTheErrorReportOfAProxyThatFailedTheRequest pins the report
+// rule where the doctor meets it: when the doctor's one request through the
+// saved proxy fails, the check line keeps the doctor's format and carries the
+// install's refusal in the project's message layout under it, the failure
+// also writes an error report whose id is the check's Report line, --json
+// carries the id on the check, and the password reaches neither the lines
+// nor the report.
+func TestDoctorNamesTheErrorReportOfAProxyThatFailedTheRequest(t *testing.T) {
+	environment, tunnel, _, stdout, stderr := doctorEnvironment(t)
+	// The proxy dies; the doctor's one request through it cannot be made.
+	tunnel.Stop()
+	stdout.Reset()
+	stderr.Reset()
+
+	if code := run([]string{"doctor"}, environment, strings.NewReader(""), stdout, stderr); code != 1 {
+		t.Fatalf("a failed request must fail the doctor, exit %d:\n%s%s", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "could not reach its proxy server") ||
+		!strings.Contains(stdout.String(), "Nothing was changed and nothing was saved.") {
+		t.Fatalf("the doctor does not carry the install's refusal:\n%s", stdout.String())
+	}
+	store, _ := environment.errorReports()
+	kept, _ := store.List()
+	if len(kept) != 1 {
+		t.Fatalf("the failed request wrote %d reports, want one", len(kept))
+	}
+	// The check line keeps its format and says what failed on itself; the
+	// layout is under it, with the report's id as its Report line.
+	for _, want := range []string{
+		"FAIL " + controlplane.OutboundProxyCheckName + ": The control plane could not reach its proxy server",
+		"\n     Cause:   ",
+		"\n     Fix:     1. ",
+		"\n     Report:  " + kept[0].Report.ErrorReportID,
+	} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("the doctor's findings do not carry the refusal in the project's layout, with the report's id as its Report line; they lack %q:\n%s", want, stdout.String())
+		}
+	}
+	trace, _ := store.StackTrace(kept[0].Report.ErrorReportID)
+	for name, text := range map[string]string{
+		"the lines":                stdout.String() + stderr.String(),
+		"the report's message":     kept[0].Report.Error.Message,
+		"the report's stack trace": trace,
+	} {
+		if strings.Contains(text, proxyTestPassword) {
+			t.Errorf("%s carries the proxy password:\n%s", name, text)
+		}
+	}
+
+	// --json carries the report's id on the check, and the repeated failure
+	// coalesces into the same report.
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"doctor", "--json"}, environment, strings.NewReader(""), stdout, stderr); code != 1 {
+		t.Fatalf("a failed request must fail the doctor, exit %d:\n%s%s", code, stdout.String(), stderr.String())
+	}
+	var answer doctorJSONAnswer
+	if err := json.Unmarshal(stdout.Bytes(), &answer); err != nil {
+		t.Fatalf("doctor --json did not print JSON: %v\n%s", err, stdout.String())
+	}
+	if answer.OutboundProxyCheck == nil || answer.OutboundProxyCheck.OK ||
+		answer.OutboundProxyCheck.Report != kept[0].Report.ErrorReportID {
+		t.Fatalf("the failed request's check does not carry its report's id:\n%+v\n%s", answer.OutboundProxyCheck, stdout.String())
+	}
+	if keptAgain, _ := store.List(); len(keptAgain) != 1 {
+		t.Fatalf("the repeated failure wrote another report, want it coalesced: %d", len(keptAgain))
+	}
+	if strings.Contains(stdout.String(), proxyTestPassword) {
+		t.Errorf("the JSON carries the proxy password:\n%s", stdout.String())
+	}
+}
+
+// withoutConfigFile removes the config file the first install wrote: the
+// machine is then one installed before the file existed.
+func withoutConfigFile(t *testing.T, root string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(root, "/etc/onprem-ai/control-plane/config.env")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	environment.getenv = func(name string) string {
+		return map[string]string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT": "10.0.0.2", "LOGIN_METHODS": "oidc", "CONTROL_PLANE_PORT": "9443", "PATH": "/usr/bin"}[name]
+	}
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+
+	file, err := os.ReadFile(filepath.Join(root, "/etc/onprem-ai/control-plane/config.env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.2\n", "LOGIN_METHODS=oidc\n", "CONTROL_PLANE_PORT=9443\n"} {
+		if !strings.Contains(string(file), want) {
+			t.Errorf("the config file lacks %q:\n%s", want, file)
+		}
+	}
+	if strings.Contains(string(file), "PATH") {
+		t.Errorf("the config file took a variable that is not a setting:\n%s", file)
+	}
+	// The file is the source: the generated files hold what it says.
+	generated, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	if !strings.Contains(string(generated), "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.2\n") || !strings.Contains(string(generated), "CONTROL_PLANE_PORT=9443\n") {
+		t.Errorf("the generated file is not the config file's settings:\n%s", generated)
+	}
+	services, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
+	if !strings.Contains(string(services), "LOGIN_METHODS=oidc\n") {
+		t.Errorf("the services' settings lack the sign-in setting:\n%s", services)
+	}
+
+	// On the installed machine the file is the administrator's: a variable
+	// changes nothing, and the install says so.
+	environment.getenv = func(name string) string {
+		return map[string]string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT": "10.0.0.99"}[name]
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("installing again: exit %d\n%s", code, stderr.String())
+	}
+	after, _ := os.ReadFile(filepath.Join(root, "/etc/onprem-ai/control-plane/config.env"))
+	if string(after) != string(file) {
+		t.Errorf("installing again changed the config file:\n%s", after)
+	}
+	if !strings.Contains(stdout.String(), "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT were not written") {
+		t.Errorf("the install did not say that the variable was not used:\n%s", stdout.String())
+	}
+}
+
+func TestInstallPrintsTheSettingsTheEnvironmentNames(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = func(name string) string {
+		return map[string]string{"https_proxy": "http://10.0.0.9:3128", "INFERENCE_PORT": "8443", "HOME": "/root"}[name]
+	}
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 || stdout.String() != "HTTPS_PROXY=http://10.0.0.9:3128\nINFERENCE_PORT=8443\n" {
+		t.Fatalf("exit %d, printed %q\n%s", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
+		t.Errorf("printing the settings changed the machine: %v", docker.Calls)
+	}
+}
+
+// TestTheInstallScriptsOptionsBecomeSettings: the one-line installer hands
+// its own setting options over in variables, and the program turns each one
+// into its setting, beside the settings the environment names. The addresses
+// are read by the program, IPv6 forms included.
+func TestTheInstallScriptsOptionsBecomeSettings(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for name, scenario := range map[string]struct {
+		variables map[string]string
+		want      string
+	}{
+		"every option": {
+			map[string]string{
+				"INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL":            "http://10.0.0.9:3128",
+				"INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS":     "10.0.0.0/8",
+				"INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL":          "https://mirror.example.test/",
+				"INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE":          "/c.pem",
+				"INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE":          "/k.pem",
+				"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "[fd00::5]:8443",
+				"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS":   "[fd00::5]:9443",
+				"LOGIN_METHODS": "oidc",
+			},
+			"API_GATEWAY_PUBLIC_BASE_URL=https://[fd00::5]:8443\nCONTROL_PLANE_ADDRESS=fd00::5\nCONTROL_PLANE_PORT=9443\n" +
+				"DISTRIBUTION_BASE_URL=https://mirror.example.test\nHTTPS_PROXY=http://10.0.0.9:3128\nINFERENCE_PORT=8443\n" +
+				"LOGIN_METHODS=oidc\nNO_PROXY=10.0.0.0/8\nTLS_CERTIFICATE_FILE=/c.pem\nTLS_PRIVATE_KEY_FILE=/k.pem\n" +
+				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address," +
+				"CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,CONTROL_PLANE_PORT:--control-plane-admin-address," +
+				"DISTRIBUTION_BASE_URL:--software-release-url,HTTPS_PROXY:--outbound-proxy-url,INFERENCE_PORT:--control-plane-gateway-address," +
+				"NO_PROXY:--outbound-proxy-exceptions,TLS_CERTIFICATE_FILE:--tls-certificate-file,TLS_PRIVATE_KEY_FILE:--tls-private-key-file\n",
+		},
+		"a gateway host without a port is the default port, as a value": {
+			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "platform.example.test"},
+			"API_GATEWAY_PUBLIC_BASE_URL=https://platform.example.test\nCONTROL_PLANE_ADDRESS=platform.example.test\nINFERENCE_PORT=443\n" +
+				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address," +
+				"CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,INFERENCE_PORT:--control-plane-gateway-address\n",
+		},
+		"a gateway port alone keeps this machine's own address": {
+			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": ":8443"},
+			"INFERENCE_PORT=8443\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=INFERENCE_PORT:--control-plane-gateway-address\n",
+		},
+		"the default software release URL, given as an option, is a value": {
+			map[string]string{"INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL": "https://get.onprem.ai"},
+			"DISTRIBUTION_BASE_URL=https://get.onprem.ai\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=DISTRIBUTION_BASE_URL:--software-release-url\n",
+		},
+		"an option and its variable with one value": {
+			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443", "CONTROL_PLANE_PORT": "9443"},
+			"CONTROL_PLANE_PORT=9443\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=CONTROL_PLANE_PORT:--control-plane-admin-address\n",
+		},
+		"variables alone name no option": {
+			map[string]string{"CONTROL_PLANE_PORT": "9443"},
+			"CONTROL_PLANE_PORT=9443\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(scenario.variables)
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 0 || stdout.String() != scenario.want {
+				t.Fatalf("exit %d, printed %q, want %q\n%s", code, stdout.String(), scenario.want, stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
+				t.Errorf("printing the settings changed the machine: %v", docker.Calls)
+			}
+		})
+	}
+}
+
+// TestAnInstallScriptOptionIsNoSettingOfTheInstallItself: only "install
+// --print-settings-from-environment" reads the script's hand-over variables.
+// The install itself takes settings by their own names alone.
+func TestAnInstallScriptOptionIsNoSettingOfTheInstallItself(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"})
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	if file, _ := os.ReadFile(configFileOf(root)); strings.Contains(string(file), "9443") {
+		t.Errorf("the install took the script's hand-over variable as a setting:\n%s", file)
+	}
+}
+
+// TestAVariableAndAnInstallScriptOptionThatDifferAreRefused: one place
+// decides when a variable and an option of the one-line installer name two
+// values for one setting, and it refuses both, with the two names.
+func TestAVariableAndAnInstallScriptOptionThatDifferAreRefused(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for name, scenario := range map[string]struct {
+		variables map[string]string
+		want      []string
+	}{
+		"the control plane port": {
+			map[string]string{"CONTROL_PLANE_PORT": "8443", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"},
+			[]string{"--control-plane-admin-address", "CONTROL_PLANE_PORT"},
+		},
+		"the proxy": {
+			map[string]string{"https_proxy": "http://10.0.0.8:3128", "INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL": "http://___probe___user:___probe___password@10.0.0.9:3128"},
+			[]string{"--outbound-proxy-url", "HTTPS_PROXY"},
+		},
+		"the address of the gateway": {
+			map[string]string{"CONTROL_PLANE_ADDRESS": "192.0.2.10", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "192.0.2.11"},
+			[]string{"--control-plane-gateway-address", "CONTROL_PLANE_ADDRESS"},
+		},
+		// An option that implies a default is still a value.
+		"a gateway address without a port and another inference port": {
+			map[string]string{"INFERENCE_PORT": "8443", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "platform.example.test"},
+			[]string{"--control-plane-gateway-address", "INFERENCE_PORT"},
+		},
+		"the default software release URL as an option and a mirror as the variable": {
+			map[string]string{"DISTRIBUTION_BASE_URL": "https://mirror.example.test", "INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL": "https://get.onprem.ai"},
+			[]string{"--software-release-url", "DISTRIBUTION_BASE_URL"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = settingsInEnvironment(scenario.variables)
+			var stdout, stderr bytes.Buffer
+
+			code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || stdout.Len() != 0 {
+				t.Fatalf("exit %d, printed %q: want the refusal and no setting", code, stdout.String())
+			}
+			assertPrintedMessageLayout(t, stderr.String())
+			for _, want := range append(scenario.want, "name two values for one setting", "Nothing was changed.") {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stderr.String(), "___probe___password") {
+				t.Errorf("the refusal shows the proxy password:\n%s", stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
+				t.Errorf("the refusal changed the machine: %v", docker.Calls)
+			}
+		})
+	}
+}
+
+// TestAnInstallScriptAddressThatCannotBeReadIsRefused: an address option of
+// the one-line installer that is no address is refused with the option's
+// name, before the script becomes root.
+func TestAnInstallScriptAddressThatCannotBeReadIsRefused(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, _ := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "https://platform.example.test"})
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 1 || !strings.Contains(stderr.String(), "--control-plane-gateway-address") || !strings.Contains(stderr.String(), "without a scheme") {
+		t.Fatalf("exit %d, want the refusal that names the option:\n%s", code, stderr.String())
+	}
+}
+
+// TestAnInstallThatFailsBeforeItRecordsAReleaseRemovesTheConfigFileItWrote: while
+// the machine is still a new install, a failed install removes the config
+// file it wrote, and the next run writes it again from its own variables.
+func TestAnInstallThatFailsBeforeItRecordsAReleaseRemovesTheConfigFileItWrote(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "8443"})
+	docker.Fail = func(operation string) error {
+		if operation == "check" {
+			return &engine.CheckError{Code: "docker-not-running", Message: "___probe___ the daemon does not answer"}
+		}
+		return nil
+	}
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code == 0 {
+		t.Fatal("want the install to fail")
+	}
+	if release, _ := installedOn(t, root); release != "" {
+		t.Fatalf("the failure came after the record of release %q: this test needs one before it", release)
+	}
+	if _, err := os.Stat(configFileOf(root)); err == nil {
+		t.Error("the failed install left the config file it wrote: the next run's variables would not be written")
+	}
+
+	// The next run, with another value, writes the file again.
+	docker.Fail = nil
+	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "9443"})
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("the next run: %s", stderr.String())
+	}
+	if file, _ := os.ReadFile(configFileOf(root)); !strings.Contains(string(file), "INFERENCE_PORT=9443\n") {
+		t.Errorf("the next run did not write its own variable:\n%s", file)
+	}
+}
+
+// TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile: once a
+// release is recorded, the machine is no new install any more, so the next
+// run writes no config file. The file of the failed run is then the only home
+// of the settings: it stays, and the next run with the same variables works
+// from it.
+func TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "8443"})
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "start") {
+			return errors.New("___probe___ not healthy")
+		}
+		return nil
+	}
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code == 0 {
+		t.Fatal("want the install to fail")
+	}
+	if release, _ := installedOn(t, root); release != "4.5.0" {
+		t.Fatalf("the failure came before the record (release %q): this test needs one after it", release)
+	}
+	file, err := os.ReadFile(configFileOf(root))
+	if err != nil || !strings.Contains(string(file), "INFERENCE_PORT=8443\n") {
+		t.Fatalf("the failed install removed the config file, the only home of the settings (%v):\n%s", err, file)
+	}
+
+	docker.Fail = nil
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("the second run with the same variables: %s", stderr.String())
+	}
+	generated, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	if !strings.Contains(string(generated), "INFERENCE_PORT=8443\n") {
+		t.Errorf("the second run lost the setting:\n%s", generated)
+	}
+	if after, _ := os.ReadFile(configFileOf(root)); string(after) != string(file) {
+		t.Errorf("the second run changed the config file:\n%s", after)
+	}
+}
+
+// TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused: on a
+// machine where the config file exists, the file is the settings. An option
+// of the one-line installer that gives another value is refused before
+// anything runs, with the option and the file named, because the script acts
+// on its options too (the inference node of the same machine would dial the
+// option's address). A missing line means the default. The same value, and a
+// plain variable, are no refusal.
+func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128"})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	before, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+
+	for name, scenario := range map[string]struct {
+		variables map[string]string
+		want      []string
+	}{
+		"a gateway port the file does not name": {
+			map[string]string{"INFERENCE_PORT": "8443", "API_GATEWAY_PUBLIC_BASE_URL": "https://platform.example.test:8443",
+				"CONTROL_PLANE_ADDRESS":                "platform.example.test",
+				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address,CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,INFERENCE_PORT:--control-plane-gateway-address"},
+			[]string{"The option --control-plane-gateway-address of the one-line installer differs from the config file.",
+				"/etc/onprem-ai/control-plane/config.env"},
+		},
+		"another inference port than the default of the missing line": {
+			map[string]string{"INFERENCE_PORT": "8443", "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "INFERENCE_PORT:--control-plane-gateway-address"},
+			[]string{"--control-plane-gateway-address", "The option gives INFERENCE_PORT=8443.", "INFERENCE_PORT is not set, so it is the default 443"},
+		},
+		"another proxy": {
+			map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___other@10.0.0.8:3128", "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "HTTPS_PROXY:--outbound-proxy-url"},
+			[]string{"--outbound-proxy-url", "HTTPS_PROXY", "[REDACTED]@10.0.0.9:3128", "[REDACTED]@10.0.0.8:3128"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment.getenv = settingsInEnvironment(scenario.variables)
+			docker.Reset()
+			stdout.Reset()
+			stderr.Reset()
+
+			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs\n%s", code, docker.Calls, stderr.String())
+			}
+			if assertPrintedMessageLayout(t, stderr.String()) {
+				t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
+			}
+			for _, want := range append(scenario.want, "Nothing was changed.", "run the one-line installer again without") {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stdout.String()+stderr.String(), "___probe___password") || strings.Contains(stdout.String()+stderr.String(), "___probe___other") {
+				t.Errorf("the refusal shows a proxy password:\n%s", stderr.String())
+			}
+			if after, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env")); string(after) != string(before) {
+				t.Errorf("the refused install changed the generated file")
+			}
+		})
+	}
+
+	// The option with the file's own value installs again, and a plain
+	// variable beside it is named as not used.
+	environment.getenv = settingsInEnvironment(map[string]string{
+		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "INFERENCE_PORT": "443", "LOGIN_METHODS": "oidc",
+		"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "HTTPS_PROXY:--outbound-proxy-url,INFERENCE_PORT:--control-plane-gateway-address",
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("an option with the file's own value was refused: %s", stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "The variables LOGIN_METHODS were not written") {
+		t.Errorf("the install did not name exactly the variable it did not use:\n%s", stdout.String())
+	}
+}
+
+func TestVersionPrintsTheReleaseAndWithBuildTheCandidateItWasBuiltAs(t *testing.T) {
+	previous := version.ReleaseCandidateVersion
+	t.Cleanup(func() { version.ReleaseCandidateVersion = previous })
+	environment := testControlPlaneEnvironment(t, distributionServing(t, "4.5.0"))
+	printed := func(args ...string) string {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Fatalf("%v: exit %d\n%s", args, code, stderr.String())
+		}
+		return stdout.String()
+	}
+	version.ReleaseCandidateVersion = version.StableReleaseVersion + "-rc.2"
+	// Programs read the first form: it never names the candidate.
+	if got, want := printed("version"), "onprem-ai-ctl "+version.StableReleaseVersion+"\n"; got != want {
+		t.Errorf("version printed %q, want %q", got, want)
+	}
+	if got, want := printed("version", "--build"), "onprem-ai-ctl "+version.StableReleaseVersion+" (built as "+version.StableReleaseVersion+"-rc.2)\n"; got != want {
+		t.Errorf("version --build printed %q, want %q", got, want)
+	}
+	// A build that is not a release candidate has no candidate version, and
+	// says so: no invented value.
+	version.ReleaseCandidateVersion = ""
+	if got := printed("version", "--build"); !strings.Contains(got, "not built as a release candidate") {
+		t.Errorf("version --build of a build that is no candidate printed %q", got)
+	}
+}
+
+// TestANewInstallRefusesAVariableThatCannotBeASetting: a variable whose value
+// cannot be applied is refused as a variable, with the way to give it again,
+// before anything runs; the refused install leaves no config file.
+func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, docker, root := machineCommandEnvironment(t, server)
+	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "https"})
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 1 || len(docker.Calls) != 0 {
+		t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
+	}
+	if assertPrintedMessageLayout(t, stderr.String()) {
+		t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
+	}
+	for _, want := range []string{"The settings of this install cannot be applied.", "INFERENCE_PORT=https is not a port",
+		"Nothing was changed.", "Run the one-line installer again with the corrected variables before sh"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
+		}
+	}
+	if strings.Contains(stderr.String(), "Cause:   line ") {
+		t.Errorf("the refusal names a line of a file that does not exist:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(configFileOf(root)); err == nil {
+		t.Error("the refused install left a config file")
+	}
+}

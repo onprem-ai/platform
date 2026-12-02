@@ -1,0 +1,10 @@
+name: Expose the Actions runtime to later steps
+description: >-
+  Hands the GitHub Actions cache service's address and this job's runtime token
+  to the steps after it, so docker buildx in a plain run step can read and write
+  the layer cache (type=gha). The runner gives them only to JavaScript actions;
+  this one passes them on, masked. It is this repository's own few lines instead
+  of a third-party action (SECURITY.md, supply-chain section).
+runs:
+  using: node24
+  main: index.js

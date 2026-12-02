@@ -1,0 +1,40 @@
+# The catalog git server (walgit) of the deployed control plane. Every catalog is a git
+# repository here, under catalogs/<model catalog id>. Its only durable state is its
+# bucket in the control plane's object storage; its cache volume can be wiped at any
+# time.
+#
+# Nobody reaches it directly: no port is published, and it accepts one credential, the
+# control plane's own token, derived from the object storage secret key
+# (start-catalog-git.sh). The control plane
+# checks the person's control plane API key, then forwards the git request with its
+# token and names the person in X-Walgit-Principal, which walgit believes from that one
+# token only (trusted_forwarders), so walgit's log names who pushed.
+
+[server]
+listen = "0.0.0.0:8080"
+# A push creates the repository: only the control plane reaches walgit, after it
+# checked the catalog id and that the person may push (model-catalog:write).
+auto_create_on_push = true
+
+[server.auth]
+mode = "token"
+anonymous_read = false
+tokens = [{ principal = "control-plane", token_env = "WALGIT_TOKEN_CONTROL_PLANE", write = true, admin = true }]
+trusted_forwarders = ["control-plane"]
+
+[store]
+backend = "s3"
+bucket = "onprem-ai-catalog-git"
+
+[store.s3]
+endpoint = "http://object-storage:9000"
+region = "us-east-1"
+access_key_env = "AWS_ACCESS_KEY_ID"
+secret_key_env = "AWS_SECRET_ACCESS_KEY"
+force_path_style = true
+
+[cache]
+dir = "/var/lib/walgit"
+
+[maintenance]
+follow_interval = "60s"

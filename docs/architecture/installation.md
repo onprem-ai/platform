@@ -1,0 +1,223 @@
+# Installation
+
+How a control plane and an inference node are installed, and which release a machine
+gets. How an installed machine reaches a later release is in [updates.md](updates.md).
+
+## The principle: a program installs itself, and only itself
+
+**A program installs itself, and only itself. You download version X, so X is what you
+get.**
+
+This is one of the two principles of install and update (`CLAUDE.md`); the other one,
+"an update has one defined next step", is in [updates.md](updates.md). Both are binding
+for every change to the platform.
+
+What the principle means:
+
+- The release is chosen once, before the download. From then on nothing chooses again:
+  the program that was downloaded is the release that is installed.
+- The program of one version holds no code path that installs another version. It does
+  not download, unpack or start the files of another version.
+- On a machine where a release is installed, an install never changes the release. The
+  only way to another release is an update, and an update has one defined next step.
+
+Why it exists: the install code of version X is written and tested for the files, the
+folders, the compose file and the database of version X. A program of version X that
+installs version Y runs install code that was never tested with what it installs, and
+every pair of versions would be one more path. With this principle there is one install
+path for each release, and it is the one the release's own tests ran.
+
+We do not add an option, an environment variable or a hidden command that makes a
+program install another version, also not "only for testing" or "only for support".
+
+## Two programs, one per plane
+
+Each plane has its own program, named for its plane, so no command repeats the plane's
+name (`onprem-ai-node install`, `onprem-ai-ctl install`):
+
+| Program | What it does | Code |
+|---|---|---|
+| `onprem-ai-node` | The inference node's service (`run`) and every command that acts on this machine's inference node, locally and with no sign-in: `install`, `uninstall`, `doctor`, `connect`, `disconnect`, `remove-data`, `stop`, `start`, `error-reports`, `audit-log`. It works when the control plane cannot be reached, which is when an operator needs it most. | `planes/inference/lifecycle-manager/cmd/onprem-ai-node` |
+| `onprem-ai-ctl` | Installing, updating, repairing, diagnosing and uninstalling a control plane on this machine, as root (`install`, `update`, `uninstall`, `doctor`, `join-token`, `recovery`, `api-key create --bypass-sign-in`), and every command that acts on a control plane through its admin API, as a signed-in person, from any machine that reaches it (`login`, `logout`, `catalog push`, `catalog pull`, `error-reports`). | `planes/control/ctl/cmd/onprem-ai-ctl` |
+
+- **They share no commands and no code beyond the contract.** A capability belongs to
+  the plane it acts on. Each program verifies the release manifest it reads itself,
+  against the one manifest format the release pipeline defines. Both write error
+  reports in the same package format, so support reads them the same way; each has its
+  own writer.
+- **Each program lives in its plane's directory and is updated by its plane.**
+  `onprem-ai-node` is in the node's version root behind `current`, and the node's
+  update replaces it ([inference-node-file-layout.md](inference-node-file-layout.md)).
+  `onprem-ai-ctl` is in the control plane's install directory (`bin/`), and the
+  control plane's update replaces it with the build of the same release for the
+  machine's platform, so the program and the control plane never disagree about a
+  version. Each is linked from `/usr/local/bin/` and, on Linux, `/usr/bin/` (Red Hat
+  family systems leave `/usr/local/bin` out of sudo's `secure_path`). A machine with
+  both planes has both programs, each at its plane's release; no plane touches the
+  other's files.
+- **On a machine without its plane, a program says so.** A command that acts on this
+  machine's plane names that no such plane is installed and what to run instead. On a
+  machine with neither plane, `onprem-ai-ctl` is a single downloaded file with no
+  install directory, used for the admin-API commands.
+- **Platforms:** linux-amd64, linux-arm64 and darwin-arm64, for both programs
+  (`release/install.sh` names any other machine and stops).
+
+**Signing in for the admin-API commands.** `onprem-ai-ctl login
+CONTROL_PLANE_ADMIN_ADDRESS` checks a control plane API key against `/api/auth/me` and
+stores the address and the key in `~/.config/onprem-ai/control-plane.json`, readable
+only by the user, as `gh auth login` does; a refused key is never stored, and `logout`
+removes the file. Every admin-API command reads it; none takes the address or the key
+per call. The key is a person's own key, never one shared per machine, so the audit log
+says who acted. A control plane whose certificate comes from a private certificate
+authority is trusted with `--control-plane-ca-file PATH`, stored with the sign-in. The
+admin address is always given: the inference node's local endpoints are reachable only
+by root and its service account, and `login` runs as the person. An admin-API command
+works only where the admin API is reachable (an inference node is promised only the
+inference port, [network-requirements.md](network-requirements.md)); no path through
+the inference node's connection to the control plane exists for it.
+
+**Error reports of `onprem-ai-ctl`** are written where it runs: on the control plane's
+machine, the unit that keeps the control plane running writes into the install
+directory's `state/error-reports/`; a command run as a person writes into the user's
+state directory (`~/.local/state/onprem-ai/error-reports/`, or
+`$XDG_STATE_HOME/onprem-ai/error-reports/`; on macOS
+`~/Library/Application Support/onprem-ai/error-reports/`), never into the current
+directory or a downloads folder. `onprem-ai-ctl error-reports list` shows them, and
+`error-reports export ERROR_REPORT_ID` copies one into the current directory (or a
+path given), never replacing a file.
+
+## How an install runs
+
+1. **`install.sh` decides the release, before it downloads a program.** With
+   `--release X.Y.Z` it is that release. Without it, the script asks the release server,
+   which names the release for a new machine. On a machine where a control plane is
+   installed, or where an uninstall kept its data, it is the release that wrote the
+   data.
+2. **`install.sh` downloads that release's own programs** (`onprem-ai-ctl`,
+   `onprem-ai-node`) and checks them against the digests in the release manifest.
+3. **`install.sh` hands over to the program it downloaded:** `onprem-ai-ctl install` for
+   the control plane, `onprem-ai-node install` for the inference node. It passes
+   `onprem-ai-ctl install` the digest of the release manifest it checked
+   (`--release-manifest-sha256`), and no release.
+4. **The program installs itself, and only itself.** `onprem-ai-ctl install` takes no
+   release and no setting as an option: its options are `--container-engine` and
+   `--release-manifest-sha256`.
+
+The release is chosen in one place, `install.sh`: `--release X.Y.Z`, the release
+server's answer, or the installed release. The script then downloads the program of
+that release.
+
+`onprem-ai-ctl install` chooses nothing. It finds the release it installs in this way
+(`planes/control/ctl/cmd/onprem-ai-ctl/install_release.go`):
+
+- **On a machine with a recorded release,** it installs that release again, when the
+  record is one of the program's two names: the release candidate the program was built
+  as (`ReleaseCandidateVersion`) or its stable release (`StableReleaseVersion`). A
+  build without a candidate version has only the stable name. A record of another
+  version is refused (`release-of-another-version`), and so is a record of the same
+  version number under another name, for example another release candidate
+  (`release-of-another-build`). Both change nothing.
+- **On a new machine,** the release is one of the same two names. A promotion builds
+  nothing, so the program cannot know which one it is. The release server's published
+  manifests say it:
+  - **With the digest from `install.sh`** (`--release-manifest-sha256`), it is the name
+    whose published manifest has that digest. The program reads the manifests
+    themselves, so a mirror needs no digest files. A digest that belongs to neither
+    name is refused (`release-manifest-of-another-release`).
+  - **Without a digest** (the program was run by hand), each manifest is checked
+    against the digest published beside it. It is the stable release when that is
+    published and the manifests show that it is this program's build; otherwise it is
+    the candidate, when that is published. A program of which no release is published
+    is refused (`release-not-published`).
+
+**When the stable release is this program's build.** A promotion copies the
+candidate's files, so the stable manifest and the manifest of the promoted candidate
+list the same files with the same digests. The program compares the two:
+
+| The candidate's manifest | With a digest | Without a digest |
+|---|---|---|
+| published, same files as the stable manifest | installs the stable release | installs the stable release |
+| published, other files (another candidate was promoted) | refuses (`stable-release-of-another-build`) | installs the candidate |
+| not published any more | installs the stable release: `install.sh` downloaded this program from the release with that digest | refuses (`stable-release-not-shown-as-this-build`) |
+
+A build without a candidate version has no manifest to compare: it takes the stable
+release by its name alone.
+
+Only the answer "no such file" (404) means that a release is not published. Any other
+failed answer of the release server stops the install with that answer.
+
+**Each program installs only its own plane; the one-line installer combines them.**
+`install.sh` with no word (`get.onprem.ai/platform`) installs both planes on one
+machine: `onprem-ai-ctl install`, then `onprem-ai-ctl join-token` (run as root, it
+prints a join token for this machine's inference node into a file written under
+`umask 077`), then `onprem-ai-node install` against `127.0.0.1` with that file
+(`--join-token-file`). `install.sh node` and `install.sh control-plane` install one
+plane. `onprem-ai-ctl` never installs an inference node.
+
+## Settings at an install
+
+`/etc/onprem-ai/control-plane/config.env` is the only source of the control plane's
+settings, and no setting is an option of `onprem-ai-ctl install`. At a new install
+with the one-line installer, a setting is an environment variable with the setting's
+own name, written before `sh`:
+
+```sh
+curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh
+```
+
+A new install writes those variables into `config.env`. On an installed machine a
+variable changes nothing: edit `config.env` and run `sudo onprem-ai-ctl apply`.
+
+`install.sh` has setting options of its own, which are the inference node's
+(`--outbound-proxy-url`, `--control-plane-gateway-address`, ...). Given for a control
+plane, each becomes the same setting, and the program that turns it into the setting
+(`install --print-settings-from-environment`) also says which settings came from an
+option. Two refusals keep one value for one setting: an option and a variable that
+give two values (`install-option-differs-from-variable`), and, on a machine where
+`config.env` exists, an option that gives another value than the file
+(`install-option-differs-from-settings-file`; a line the file does not hold means the
+default). An option that implies a default gives that value: a gateway address
+without a port is port 443.
+
+A new install that fails removes the `config.env` it wrote only while no release is
+recorded. After the record, the machine is no new install any more and the next run
+writes no file, so the file stays.
+`config-help.env` in the same folder lists every setting. The file layout is in
+[control-plane-file-layout.md](control-plane-file-layout.md).
+
+## What an install never does
+
+- **It never changes the release of an installed machine.** `onprem-ai-ctl install` on a
+  machine with an installed control plane installs the installed release again, over
+  itself: the data, the secrets and the settings stay. It refuses a record of another
+  version than the program and names `onprem-ai-ctl update`.
+- **It never takes up the data of another release.** The data folder that an uninstall
+  kept is installed again only with the release that wrote it.
+- **It never updates.** There is no install option that moves a machine to a newer
+  release.
+
+An inference node is installed at the release its control plane runs: the install
+command from Servers, Add Inference Node names that release.
+
+## Uninstall keeps the data
+
+Both planes follow the common rule of enterprise software (`apt remove` and `purge`,
+`helm uninstall` leaving its volumes, `docker compose down` and `down -v`): removing
+the software and destroying the data are separate acts, and the destructive one is
+asked for by name.
+
+- `onprem-ai-ctl uninstall` stops and removes the control plane's containers and
+  release files, and keeps the data, the images, the program and the administrator's
+  folder: a later `onprem-ai-ctl install` comes back as the same control plane, and its
+  inference nodes connect again on their own. `--remove-data` also removes the
+  database, the object storage, the metrics, the secrets, the settings, the images, the
+  program and the install directory; an install afterwards is a new control plane with
+  a new root certificate. `/etc/onprem-ai/` stays even then
+  ([control-plane-file-layout.md](control-plane-file-layout.md)).
+- `onprem-ai-node uninstall` keeps the node's data, model weights and model images, and
+  the control plane keeps its record; `--remove-data` removes them
+  ([inference-node-operations-requirements.md](inference-node-operations-requirements.md), O1).
+- Both show the plan and ask the person to type the machine's name as `hostname`
+  prints it; `--yes` confirms for scripts, and a run without a terminal and without
+  `--yes` changes nothing. `--dry-run` shows the plan. Neither uninstall touches the
+  other plane on the same machine.

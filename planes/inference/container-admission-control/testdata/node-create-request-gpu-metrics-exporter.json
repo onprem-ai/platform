@@ -1,0 +1,37 @@
+{
+  "Cmd": [
+    "-f",
+    "/etc/dcgm-exporter/counters.csv"
+  ],
+  "HostConfig": {
+    "Binds": [
+      "/var/lib/onprem-ai/inference-node/dcgm-exporter/counters.csv:/etc/dcgm-exporter/counters.csv:ro"
+    ],
+    "DeviceRequests": [
+      {
+        "Capabilities": [
+          [
+            "gpu"
+          ]
+        ],
+        "DeviceIDs": [
+          "GPU-5c0"
+        ],
+        "Driver": "nvidia"
+      }
+    ],
+    "PortBindings": {
+      "9400/tcp": [
+        {
+          "HostIp": "127.0.0.1",
+          "HostPort": "9400"
+        }
+      ]
+    },
+    "Runtime": "nvidia"
+  },
+  "Image": "nvidia/dcgm-exporter:4.8.3@sha256:613ab03c11d442fd960ff515f547e9921537454a712d08160bc8f677f89f1c35",
+  "Labels": {
+    "onprem-ai.inference-node/owned-by": "dcgm-health-monitoring"
+  }
+}

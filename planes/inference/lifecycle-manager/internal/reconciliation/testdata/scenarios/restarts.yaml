@@ -1,0 +1,361 @@
+plans:
+  single-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  single-engine-v2:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+  checked-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  # -------------------------------------------------------------------------
+  # What a restarted lifecycle manager keeps.
+
+  - name: a-ready-replica-survives-a-restart-without-a-second-start
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - restart: {}
+      - observe:
+          revision: 0
+          replicas:
+            - id: r1
+              phase: READY
+              ports:
+                - {container: engine, container_port: 8080, exposure: GATEWAY, protocol: TCP}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          revision: 1
+          replicas:
+            - id: r1
+              phase: READY
+              containers:
+                - {name: engine, state: RUNNING, health: HEALTHY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+          store:
+            r1: {phase: READY, network: true, containers: [engine]}
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: an-adopted-replica-whose-spec-changed-is-replaced-through-the-ordinary-path
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - restart: {}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine-v2}
+      - observe:
+          revision: 2
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+
+  - name: an-adopted-replica-no-longer-desired-is-removed
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - restart: {}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          revision: 2
+          replicas: []
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+          store:
+            r1: null
+
+  - name: an-adopted-replica-is-still-demoted-when-its-container-exits
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - restart: {}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 137}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["exited with exit code 137"]
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-container-exited
+                report: true
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+
+  # -------------------------------------------------------------------------
+  # What a restarted lifecycle manager removes.
+
+  - name: a-replica-mid-transition-at-the-restart-is-removed-and-started-again
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas: [{id: r1, phase: MODEL_LOADING}]
+      - restart: {}
+      - observe:
+          revision: 0
+          replicas: []
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+          store:
+            r1: null
+      - set_probe: {replica: r1, container: engine, healthy: true, detail: "GET /health returned HTTP 200"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+
+  - name: a-ready-replica-whose-container-died-while-the-node-was-down-is-removed
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - restart: {}
+      - observe:
+          revision: 0
+          replicas: []
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove]
+          store:
+            r1: null
+          error_reports:
+            r1: []
+
+  - name: a-replica-being-removed-at-the-restart-is-finished-off
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - hold: {operation: stop, replica: r1}
+      - apply:
+          revision: 2
+          replicas: []
+      - expect:
+          held: ["stop r1"]
+      - restart: {}
+      - observe:
+          revision: 0
+          replicas: []
+      - expect:
+          held: []
+          container_runtime_calls:
+            r1: [start, stop, stop, remove]
+          store:
+            r1: null
+
+  - name: a-replica-whose-start-was-in-flight-at-the-restart-is-cleaned-up
+    steps:
+      - hold: {operation: start, replica: r1}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - expect:
+          held: ["start r1"]
+      - restart: {}
+      - observe:
+          revision: 0
+          replicas: []
+      - expect:
+          held: []
+          container_runtime_calls:
+            r1: [start]
+          store:
+            r1: null
+
+  - name: one-replica-is-kept-and-another-removed-in-the-same-sweep
+    steps:
+      - set_probe: {replica: r2, container: engine, healthy: false, detail: "GET /health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc-a, plan: single-engine}
+            - {id: r2, service: svc-b, plan: checked-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+            - {id: r2, phase: MODEL_LOADING}
+      - restart: {}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start]
+            r2: [start, stop, remove]
+          store:
+            r1: {phase: READY}
+            r2: null
+
+  - name: nothing-the-old-process-was-doing-reaches-the-node-after-the-restart
+    steps:
+      - set_artifacts:
+          weights: {onprem-ai/model-a: IN_PROGRESS}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas: [{id: r1, phase: DEPENDENCIES_LOADING}]
+      - restart: {}
+      - set_artifacts:
+          weights: {onprem-ai/model-a: READY}
+      - advance: 10
+      - observe:
+          revision: 0
+          replicas: []
+      - expect:
+          container_runtime_calls:
+            r1: []
+          store:
+            r1: null
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+
+  # -------------------------------------------------------------------------
+  # What a writer still held when the process ended: read at the stop
+  # boundary, before the new process's startup sweep adopts or tears down
+  # what the rows name.
+
+  - name: a-record-the-writer-held-when-the-process-ended-does-not-land
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      # The third failing observation decides the demotion; its FAILED
+      # record is caught mid-write and the process ends while the writer
+      # still holds it: what the writer held does not reach the store, so
+      # the row keeps the phase the node had reached.
+      - hold: {operation: update_phase, replica: r1}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              message_contains: ["has now failed 3 checks in a row"]
+      - restart:
+          store:
+            r1: {phase: READY, network: true, containers: [engine]}
+      - observe:
+          revision: 0
+          replicas: [{id: r1, phase: READY}]
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          container_runtime_calls:
+            r1: [start]
+          error_reports:
+            r1: [inference-service-replica-health-check-timeout]

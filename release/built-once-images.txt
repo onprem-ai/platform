@@ -1,0 +1,25 @@
+# Images built once per change of their source, never once per release. The publish
+# workflow builds one only when our registry has no image of its tag yet, and every
+# release names the same digest until its source or its Dockerfile changes. The tag
+# (release/built-once-images.sh tag <component>) is the source's id, then the first 12
+# hex of the Dockerfile's SHA-256:
+#   platform/control-plane/<component>:<source id>-<Dockerfile 12>
+#
+# The source is one of two:
+#   an upstream repository  the pin is a commit, at least 7 days old or a security
+#                           fix under the exception (SECURITY.md): moving it is a
+#                           deliberate change like a lockfile update. Built from that
+#                           commit with our Dockerfile.
+#   this-repository         the pin is a folder of this repository, the build's context.
+#                           Its id is the folder's git tree id, which changes only when
+#                           a file in the folder changes.
+#
+# They share the control plane's image path, so the updater keeps and removes them like
+# the control plane's own images. An image flagged on-demand is in the release manifest
+# with "on_demand": true and in no compose file: it runs only when something starts it
+# (a replica benchmark starts the load generators).
+#
+# component|source|pin|our Dockerfile, which pins its bases by digest|build arguments|flags
+catalog-git|https://github.com/tobi/walgit|80e9a20b29e29aefd16a4dae6f8e274cce85cca5|planes/control/catalog-git/Containerfile|WALGIT_BUILD_SHA=80e9a20b29e29aefd16a4dae6f8e274cce85cca5|
+load-generator|this-repository|planes/inference/load-generator|planes/inference/load-generator/Dockerfile||on-demand
+load-generator-ocr|this-repository|planes/inference/load-generator|planes/inference/load-generator/Dockerfile.ocr||on-demand

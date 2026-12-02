@@ -1,0 +1,21 @@
+OCR checker
+
+This directory scores the page texts of an OCR benchmark. It holds work of others:
+
+olmocr/ (the files of olmocr/bench the scoring path imports)
+  olmOCR, by the Allen Institute for Artificial Intelligence,
+  https://github.com/allenai/olmocr, release 0.4.27, commit
+  1e139a5ea61f1668164e6b63357d7284a8391615, unchanged.
+  Licensed under the Apache License, Version 2.0: olmocr/LICENSE.
+  olmocr/bench/katex/ holds KaTeX (katex.min.js, katex.min.css,
+  auto-render.min.js), by Khan Academy and other contributors, MIT License,
+  https://github.com/KaTeX/KaTeX.
+
+tests/ (the test definitions, *.jsonl)
+  olmOCR-Bench, by the Allen Institute for Artificial Intelligence,
+  https://huggingface.co/datasets/allenai/olmOCR-bench, commit
+  54a96a6fb6a2bd3b297e59869491db4d3625b711 (bench_data/), unchanged.
+  Licensed under the Open Data Commons Attribution License (ODC-By) v1.0:
+  https://opendatacommons.org/licenses/by/1-0/
+
+score.py is part of the OnPrem AI platform.

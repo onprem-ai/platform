@@ -1,0 +1,124 @@
+# Whether an inference node's service is up and running steadily.
+#
+# InferenceNodeLost reads the control plane's own liveness series
+# (control_plane/node_liveness_series.py, one sample per registered node per
+# minute, 1 while the control plane hears from the node). It is the
+# cause-level alert the model test request rule cannot be: a node that goes
+# lost takes its models' test requests down with it, and that rule pages on
+# the symptom per model; this one names the machine once, the moment the
+# control plane stops hearing from it.
+#
+# A node restarting for a software update the operator requested is not
+# lost: the series keeps writing 1 for it while its status is "updating"
+# (control_plane/software_updates/connection_status.py), so the planned
+# restart never counts toward the 15 minutes. A node that has not come back
+# within the update window turns "update failed" (the Servers page says so
+# at once), the series writes 0 from then on, and this rule fires 15
+# minutes later as for any other node.
+#
+# Retiring a machine retires its alerting: removing the inference node's row
+# (its administrative state) drops it from the series, the series goes
+# absent in VictoriaMetrics, and the alert resolves -- a decommissioned
+# machine must not page forever.
+#
+# The node's own log counter and start time catch a fault anywhere in the
+# node: an error repeating in a loop, and a service that keeps restarting.
+# Those node series carry only the inference node's id; the rules join the
+# display name from onprem_ai_control_plane_inference_node_connected so the alert
+# names the machine the way the Servers page does.
+groups:
+  - name: inference-node-service
+    rules:
+      - alert: InferenceNodeLost
+        expr: onprem_ai_control_plane_inference_node_connected == 0
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} lost"
+          description: >-
+            The control plane has not heard from the inference node
+            {{ $labels.display_name }} for over 15 minutes, so it is marked
+            lost and nothing it serves is reachable. Check the machine
+            (power, network, the node's service), and if it is gone for
+            good, remove its record from the control plane so this alert and
+            its models' records retire with it.
+
+      # The node writing errors at a steady rate for 15 minutes: something
+      # is failing in a loop. More than 5 a minute is far above a healthy
+      # node's rate, and below the 12 a minute of the incident this rule
+      # comes from (docs/learnings/
+      # 260926-stuck-software-update-notice-blocked-node-reports.md).
+      - alert: InferenceNodeErrorLogRateHigh
+        expr: >-
+          (
+            sum by (inference_node_id) (
+              rate(onprem_ai_inference_node_log_records_total{level="ERROR"}[15m])
+            ) * 60 > 5
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} keeps logging errors"
+          description: >-
+            The inference node {{ $labels.display_name }} has logged about
+            {{ $value | printf "%.0f" }} errors a minute for 15 minutes.
+            Something on it is failing over and over rather than once. The
+            node's log shows which error repeats; the Error reports page,
+            filtered to this node, usually holds one error report for it.
+
+      # The node's service started three times in an hour: it is crashing
+      # or being restarted in a loop. A planned software update restarts it
+      # once or twice, never three times.
+      - alert: InferenceNodeServiceRestartLoop
+        expr: >-
+          (
+            max by (inference_node_id) (
+              changes(onprem_ai_inference_node_process_start_time_seconds[1h])
+            ) >= 3
+          )
+          * on (inference_node_id) group_left (display_name)
+          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
+        for: 0m
+        keep_firing_for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }} keeps restarting"
+          description: >-
+            The inference node {{ $labels.display_name }}'s service has
+            started {{ $value | printf "%.0f" }} times more in the last hour.
+            Each restart interrupts the models it serves. If an update is in
+            progress, check its history on the Servers page; otherwise the
+            Error reports page, filtered to this node, holds an
+            unclean-shutdown error report for each crash -- send the newest to
+            support with its error report id.
+
+      # The machine restarted without a shutdown. The control plane writes the
+      # machine restarts of each node's open streak
+      # (onprem_ai_control_plane_inference_node_machine_restart_streak, from the
+      # streak's error report, control_plane/machine_restarts.py) for every
+      # registered node, connected or not, so the alert keeps firing while the
+      # machine reboots. A streak closes one hour after its last restart, and
+      # the alert resolves with it. A stop of the node's service alone, without
+      # a machine restart, is InferenceNodeServiceRestartLoop's.
+      - alert: InferenceNodeMachineRestarted
+        expr: onprem_ai_control_plane_inference_node_machine_restart_streak >= 1
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Inference node {{ $labels.display_name }}'s machine restarted without a shutdown"
+          description: >-
+            The machine of the inference node {{ $labels.display_name }}
+            restarted without a shutdown {{ $value | printf "%.0f" }} times
+            in a row, the last one less than an hour ago. Each restart interrupts the models
+            it serves. If it restarts three times in a row while it starts the
+            same model, the inference node stops starting that model. The
+            Error reports page, filtered to this node, holds the error report
+            of the restarts with the kernel log of each one: check the cause
+            it shows (memory, power, the GPU driver), and send it to support
+            with its error report id.

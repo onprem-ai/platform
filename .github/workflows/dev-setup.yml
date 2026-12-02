@@ -1,0 +1,127 @@
+name: Dev Setup
+
+# Proves dev/setup.sh turns a fresh machine into a working development
+# machine, once for each package family it supports: a clean ubuntu:24.04
+# container (apt) and a clean Rocky Linux 10 container (dnf, Docker from
+# Docker's own repository, no perl, no sudo until setup's caller adds it).
+# It runs inside containers, not on the runner itself: the GitHub runner
+# already ships Go, Docker, and the rest, so a run there would prove nothing
+# about a fresh machine. It runs when the setup, a script the dev stack
+# calls on the host, or a pinned version changes, weekly (a distribution
+# package that disappears breaks setup without any commit here), and on
+# demand.
+
+on:
+  pull_request:
+    paths:
+      - dev/setup.sh
+      - dev/go-quality.sh
+      - dev/run-dev.sh
+      - dev/build-version.sh
+      - planes/control/dev/create-dev-secrets.sh
+      - planes/inference/deploy/vmagent/install.sh
+      - planes/inference/lifecycle-manager/go.mod
+      - .nvmrc
+      - "**/uv.lock"
+      - "**/package-lock.json"
+      - .github/workflows/dev-setup.yml
+  push:
+    branches: [main]
+    paths:
+      - dev/setup.sh
+      - dev/go-quality.sh
+      - dev/run-dev.sh
+      - dev/build-version.sh
+      - planes/control/dev/create-dev-secrets.sh
+      - planes/inference/deploy/vmagent/install.sh
+      - planes/inference/lifecycle-manager/go.mod
+      - .nvmrc
+      - "**/uv.lock"
+      - "**/package-lock.json"
+      - .github/workflows/dev-setup.yml
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fresh-machine:
+    name: Fresh machine setup (${{ matrix.machine.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Each distribution is its own verdict: an apt failure must not hide
+      # whether the dnf path works, and the reverse.
+      fail-fast: false
+      matrix:
+        machine:
+          - name: ubuntu 24.04
+            image: ubuntu:24.04
+            install_sudo: apt-get update -qq && apt-get install -y -qq sudo >/dev/null
+          - name: rocky linux 10
+            image: rockylinux/rockylinux:10
+            install_sudo: dnf install -y -q sudo >/dev/null
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Set up a fresh ${{ matrix.machine.name }} machine with dev/setup.sh
+        env:
+          IMAGE: ${{ matrix.machine.image }}
+          INSTALL_SUDO: ${{ matrix.machine.install_sudo }}
+        run: |
+          docker run --rm -e INSTALL_SUDO -v "$PWD:/repo" "$IMAGE" bash -euo pipefail -c '
+            eval "$INSTALL_SUDO"
+            useradd -m developer
+            chown -R developer /repo
+            echo "developer ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/developer
+
+            echo "::group::Before setup: --check reports what is missing"
+            if su - developer -c "cd /repo && dev/setup.sh --check"; then
+              echo "::error::--check reported a fresh machine as ready"; exit 1
+            fi
+            echo "::endgroup::"
+
+            echo "::group::sudo dev/setup.sh"
+            su - developer -c "cd /repo && sudo dev/setup.sh"
+            echo "::endgroup::"
+
+            echo "::group::After setup: --check passes for the unprivileged user"
+            su - developer -c "cd /repo && dev/setup.sh --check"
+            echo "::endgroup::"
+
+            echo "::group::The node binary builds in a fresh login shell"
+            su - developer -c "cd /repo/planes/inference/lifecycle-manager && go build -o /tmp/onprem-ai-node ./cmd/onprem-ai-node"
+            echo "::endgroup::"
+
+            echo "::group::uv, fnm, and Node resolve in a fresh interactive shell"
+            su - developer -c "bash -ic \"cd /repo && uv --version && fnm --version && node --version | grep -q ^v\$(cat .nvmrc)\. && node --version\""
+            echo "::endgroup::"
+
+            echo "::group::A second run is a no-op"
+            su - developer -c "cd /repo && sudo dev/setup.sh"
+            echo "::endgroup::"
+          '
+
+  # One badge for both machines, written once after both finished: two
+  # matrix legs writing the same gist file would race, and the last writer
+  # would hide the other's failure.
+  badge:
+    name: Dev setup badge
+    needs: fresh-machine
+    if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}
+    steps:
+      - name: Update dev setup badge
+        if: env.HAS_GIST_SECRET == 'true'
+        uses: schneegans/dynamic-badges-action@0e50b8bad39e7e1afd3e4e9c2b7dd145fad07501 # v1.8.0
+        with:
+          auth: ${{ secrets.GIST_SECRET }}
+          gistID: a86fb4ad5e2ecb21c0a53493264f8e4c
+          filename: platform-dev-setup-status.json
+          label: Dev setup
+          message: ${{ needs.fresh-machine.result == 'success' && 'passing' || 'failing' }}
+          color: ${{ needs.fresh-machine.result == 'success' && 'green' || 'red' }}

@@ -1,0 +1,25 @@
+name: Design proposal
+about: A change whose shape needs deciding before it is built
+labels: design
+body:
+  - type: textarea
+    id: the-finding
+    attributes:
+      label: The finding or the need
+      description: What is wrong, missing, or expensive today. If this came out of a review, a live incident, or the workdown register (docs/flagged-gaps.md), say so and link it.
+    validations:
+      required: true
+  - type: textarea
+    id: the-shape
+    attributes:
+      label: The proposed shape
+      description: The approach, and the alternatives you weighed. Significant proposals here become a document under docs/proposals/ before they are built.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What must be true when this is done, stated so a reviewer can check it. What is deliberately out of scope.
+    validations:
+      required: true

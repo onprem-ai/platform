@@ -1,0 +1,331 @@
+# The AI Deploy Compose subset of a deployment plan's compose.yaml, as cases
+# both validators run: the control plane's (Python, before a plan is stored)
+# and the inference node's (Go, before a plan is run). A subset change lands
+# here, in both validators, and in deployment_plan_format_version in one
+# change, or both test suites fail.
+#
+# Every case is the base plan below with its `replace` edits applied in
+# order (each `old` must occur in the text), or a whole `compose` of its own,
+# validated for the replica described by `replica`. An accepted case must
+# pass both validators. A refused case must be refused by both, and each
+# refusal's message must contain every string in `names`: the field, value,
+# or service that caused it, which is what an operator acts on. The wording
+# around those names is each validator's own.
+#
+# Which ports the API gateway reaches is not in the compose file: the replica
+# spec names them (`gateway_upstreams` under `replica`, from the `container`
+# and `port` of each API and engine event of the deploy profile), and the node
+# checks them against the plan's services; the control plane checks the
+# profile itself before.
+
+# The newest format: a format 5 plan may name env files of any filename (format 4:
+# `<name>.env` only) and pin mounted env files, which no `env_file:` list names. The
+# subset of compose.yaml itself is the same in both.
+deployment_plan_format_version: 5
+
+replica:
+  gpu_uuids:
+    - GPU-3c1f07e2-0000-4000-8000-000000000001
+    - GPU-881a2a35-0000-4000-8000-000000000002
+  model_weight_directories:
+    - onprem-ai/org--Pair-Model--model
+  # The filenames of the env files the replica pins, in attachment order.
+  # A validator given no env files' bytes treats each as empty.
+  env_file_names_as_rendered:
+    - shared.env
+    - engine-secrets.env
+    - Engine.Settings.conf
+    - .env
+  # The container and port the replica's spec names for client requests.
+  gateway_upstreams:
+    - {container: engine, port: 8080}
+
+base_compose: |
+  services:
+    engine:
+      image: "registry.example/vllm-openai:v0.11@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      command:
+        - bash
+        - -c
+        - vllm serve /models/model --port 8080 --chat-template /opt/profile-files/chat_template.jinja --api-key $$API_KEY
+      environment:
+        HELPER_ENDPOINT: http://helper:8090
+      volumes:
+        - model:/models/model:ro
+        - ./container-files:/opt/profile-files:ro
+      expose: ["8080"]
+      healthcheck:
+        test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+        interval: 30s
+      shm_size: 16g
+      deploy:
+        resources:
+          reservations:
+            cpus: '1.5'
+            memory: 8G
+            devices:
+              - driver: nvidia
+                capabilities: [gpu]
+                device_ids: ["GPU-881a2a35-0000-4000-8000-000000000002", "GPU-3c1f07e2-0000-4000-8000-000000000001"]
+          limits:
+            cpus: '4'
+            memory: 512m
+    helper:
+      image: "registry.example/helper:v1@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      command: ["helper", "--port", "8090"]
+      expose: [8090]
+      healthcheck:
+        test: ["CMD", "curl", "--fail", "http://127.0.0.1:8090/health"]
+      x-ai-deploy:
+        liveness:
+          service: engine
+          httpGet:
+            path: /health
+            port: 8080
+  volumes:
+    model:
+      x-ai-deploy:
+        weights: model
+        model_weight_directory: onprem-ai/org--Pair-Model--model
+
+accepted:
+  - name: two services, the GPUs by device_ids in any order, a shell variable escaped as $$
+    replace: []
+
+  - name: an entrypoint replacing the image's own, the command its arguments
+    replace:
+      - old: "    command:\n      - bash\n      - -c\n"
+        new: "    entrypoint: [bash, -c]\n    command:\n"
+
+  - name: one service
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v0.11@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          command: ["vllm", "serve", "/models/model", "--port", "8080"]
+          volumes:
+            - model:/models/model:ro
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/org--Pair-Model--model
+
+  - name: cpus as a number and memory in lowercase units
+    replace:
+      - old: "          cpus: '1.5'\n          memory: 8G"
+        new: "          cpus: 0.5\n          memory: 1g"
+
+  - name: the replica's pinned env files, in order
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [shared.env, engine-secrets.env]\n    environment:\n      HELPER_ENDPOINT"
+
+  - name: env files with any extension, letter case and a leading dot
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [Engine.Settings.conf, .env]\n    environment:\n      HELPER_ENDPOINT"
+
+  # A tag-only image: the node resolves the tag at its first pull and runs the digest it
+  # got (#187); the replica's revision desires the image by its tag.
+  - name: an image named by its tag only
+    replace:
+      - old: "image: \"registry.example/helper:v1@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\""
+        new: "image: \"registry.example/helper:v1\""
+
+  - name: the profile's container files at another container path
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- ./container-files:/srv/engine/templates:ro"
+
+refused:
+  - name: an entrypoint in shell form
+    replace:
+      - old: "    command:\n      - bash\n      - -c\n"
+        new: "    entrypoint: bash -c\n    command:\n"
+    names: ["engine", "entrypoint"]
+
+  - name: a command in shell form
+    replace:
+      - old: "command: [\"helper\", \"--port\", \"8090\"]"
+        new: "command: helper --port 8090"
+    names: ["helper", "command"]
+
+  - name: an env file outside the plan's directory
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [../shared.env]\n    environment:\n      HELPER_ENDPOINT"
+    names: ["../shared.env"]
+
+  - name: an env file named as the parent directory
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [..]\n    environment:\n      HELPER_ENDPOINT"
+    names: [".."]
+
+  - name: an env file the replica does not pin
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [other.env]\n    environment:\n      HELPER_ENDPOINT"
+    names: ["other.env"]
+
+  - name: one env file named twice
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file: [shared.env, shared.env]\n    environment:\n      HELPER_ENDPOINT"
+    names: ["shared.env", "twice"]
+
+  - name: an env file that is not required
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file:\n      - path: shared.env\n        required: false\n    environment:\n      HELPER_ENDPOINT"
+    names: ["shared.env"]
+
+  - name: an env file with a format
+    replace:
+      - old: "    environment:\n      HELPER_ENDPOINT"
+        new: "    env_file:\n      - path: shared.env\n        format: raw\n    environment:\n      HELPER_ENDPOINT"
+    names: ["format"]
+
+  - name: a Compose variable the plan does not set
+    replace:
+      - old: "--api-key $$API_KEY"
+        new: "--api-key ${API_KEY}"
+    names: ["API_KEY"]
+
+  - name: a host path bound into a container
+    replace:
+      - old: "- model:/models/model:ro"
+        new: "- /srv/models:/models/model:ro"
+    names: ["/srv/models"]
+
+  - name: a volume the file does not declare
+    replace:
+      - old: "- model:/models/model:ro"
+        new: "- other:/models/model:ro"
+    names: ["other", "names no declared volume"]
+
+  - name: two volumes at one container path
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- ./container-files:/models/model:ro"
+    names: ["/models/model", "twice"]
+
+  - name: the profile's container files mounted writable
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- ./container-files:/opt/profile-files"
+    names: ["./container-files", ":ro"]
+
+  - name: a relative host path other than the profile's container files
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- ./other:/x:ro"
+    names: ["./other"]
+
+  - name: an absolute host path bound read-only
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- /host:/x:ro"
+    names: ["/host"]
+
+  - name: a subdirectory of the profile's container files
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- ./container-files/templates:/opt/profile-files:ro"
+    names: ["./container-files/templates"]
+
+  - name: a named volume marked as the profile's assets
+    replace:
+      - old: "- ./container-files:/opt/profile-files:ro"
+        new: "- profile-assets:/opt/profile-files:ro"
+      - old: "      model_weight_directory: onprem-ai/org--Pair-Model--model\n"
+        new: "      model_weight_directory: onprem-ai/org--Pair-Model--model\n  profile-assets:\n    x-ai-deploy:\n      assets: true\n"
+    names: ["profile-assets", "assets"]
+
+  - name: a privileged container
+    replace:
+      - old: "    shm_size: 16g\n"
+        new: "    shm_size: 16g\n    privileged: true\n"
+    names: ["privileged"]
+
+  - name: published host ports
+    replace:
+      - old: "    expose: [\"8080\"]\n"
+        new: "    expose: [\"8080\"]\n    ports: [\"8080:8080\"]\n"
+    names: ["ports"]
+
+  - name: GPUs other than the replica's
+    replace:
+      - old: "device_ids: [\"GPU-881a2a35-0000-4000-8000-000000000002\", \"GPU-3c1f07e2-0000-4000-8000-000000000001\"]"
+        new: "device_ids: [\"GPU-881a2a35-0000-4000-8000-000000000002\"]"
+    names: ["GPU-881a2a35-0000-4000-8000-000000000002", "placed on"]
+
+  - name: GPUs by count instead of by device_ids
+    replace:
+      - old: "device_ids: [\"GPU-881a2a35-0000-4000-8000-000000000002\", \"GPU-3c1f07e2-0000-4000-8000-000000000001\"]"
+        new: "count: 2"
+    names: ["count"]
+
+  - name: a weights volume the control plane did not resolve
+    replace:
+      - old: "      model_weight_directory: onprem-ai/org--Pair-Model--model\n"
+        new: ""
+    names: ["model", "model_weight_directory"]
+
+  - name: a model weight directory that is not the replica's
+    replace:
+      - old: "model_weight_directory: onprem-ai/org--Pair-Model--model"
+        new: "model_weight_directory: onprem-ai/another-model"
+    names: ["onprem-ai/another-model"]
+
+  - name: gateway upstreams declared in the compose file
+    replace:
+      - old: "    x-ai-deploy:\n      liveness:"
+        new: "    x-ai-deploy:\n      gateway_upstreams:\n        - {name: api, port: 8090, protocol: http}\n      liveness:"
+    names: ["gateway_upstreams"]
+
+  - name: the retired role field
+    replace:
+      - old: "    x-ai-deploy:\n      liveness:"
+        new: "    x-ai-deploy:\n      role: sidecar\n      liveness:"
+    names: ["role"]
+
+  - name: an environment value that is not a string
+    replace:
+      - old: "HELPER_ENDPOINT: http://helper:8090"
+        new: "HELPER_ENDPOINT: 8090"
+    names: ["HELPER_ENDPOINT"]
+
+  - name: an image that is not an image reference
+    replace:
+      - old: "image: \"registry.example/helper:v1@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\""
+        new: "image: \"registry.example/helper:v1@\""
+    names: ["registry.example/helper:v1@"]
+
+  - name: a health check that is not a CMD curling a URL
+    replace:
+      - old: "test: [\"CMD\", \"curl\", \"--fail\", \"http://127.0.0.1:8090/health\"]"
+        new: "test: [\"CMD-SHELL\", \"curl --fail http://127.0.0.1:8090/health\"]"
+    names: ["CMD"]
+
+  - name: a liveness probe to a port its target does not serve
+    replace:
+      - old: "          path: /health\n          port: 8080"
+        new: "          path: /health\n          port: 9000"
+    names: ["probes port 9000", "engine"]
+
+  - name: a liveness probe to a service the file does not declare
+    replace:
+      - old: "        service: engine"
+        new: "        service: gone"
+    names: ["gone"]
+
+  - name: a service name that is not a safe container name
+    replace:
+      - old: "  helper:\n"
+        new: "  Helper_1:\n"
+    names: ["Helper_1"]

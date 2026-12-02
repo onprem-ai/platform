@@ -1,0 +1,69 @@
+"""The documentation API: the operator docs tree served to the Documentation page.
+
+The tree under ``docs_content/`` is the one source of truth for operator
+documentation, and ``docs_content.py`` is its pure reader (frontmatter,
+groups, documents) -- the secrets-documentation test reads the same module,
+so the page and the test can never disagree about what ships. This module
+adds only the HTTP surface: the index the page lists, and one document's
+content, fetched lazily on first view.
+
+The page renders the markdown and resolves cross-page links itself; the
+backend serves text, never rendered HTML. The path stays ``/api/docs`` --
+the Documentation page's existing contract, unchanged by this module.
+"""
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from control_plane.auth import require_permission, User
+from control_plane.permissions import Permission
+from control_plane.docs_content import (
+    DOCS_CONTENT_DIR,
+    DocsGroup,
+    DocumentContent,
+    list_docs_groups,
+    read_document,
+)
+from control_plane.admin_ui import admin_ui
+
+router = APIRouter(prefix="/api/docs", tags=["documentation"])
+
+
+@router.get("/index", **admin_ui())
+async def get_documentation_index(
+    _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
+) -> list[DocsGroup]:
+    """Every documentation group with its document listings.
+
+    Group order and document order come from the tree's frontmatter, so the
+    page's navigation is authored where the content is. A group directory
+    without complete README frontmatter is an authoring error and raises
+    here rather than shipping a half-described group.
+    """
+    try:
+        return list_docs_groups(DOCS_CONTENT_DIR)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+
+
+@router.get("/content", **admin_ui())
+async def get_documentation_content(
+    group: str = Query(description="The documentation group's directory name"),
+    file: str = Query(description="The document's file name, including .md"),
+    _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
+) -> DocumentContent:
+    """One document's frontmatter fields and its markdown body.
+
+    README.md is group metadata, never a document. A name carrying path
+    separators is refused as a bad request; a well-formed name that names
+    no document is a plain 404.
+    """
+    try:
+        document = read_document(DOCS_CONTENT_DIR, group, file)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if document is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No documentation document {file!r} in group {group!r}",
+        )
+    return document

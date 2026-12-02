@@ -1,0 +1,63 @@
+$schema: https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json
+
+display:
+  name: GLM 5.3 Flash
+  subtitle: EXL3 4bpw · MTP
+  logo: assets/logo.svg
+  short_description: >-
+    GLM-5.3-Flash 321B/18B-active language model on two RTX PRO 6000 Blackwell GPUs. Uniform-K4
+    EXL3/TR3 routed experts with TP2, EP2, DCP2, calibrated NVFP4 MLA KV cache, and built-in MTP3
+    speculative decoding.
+  maturity: experimental
+  author: onprem-ai
+
+hardware:
+  gpu:
+    product: nvidia-rtx-pro-6000-blackwell
+    count: 2
+    memory_bytes_per_device: 100931731456
+  cpu:
+    architecture: amd64
+  memory:
+    host_bytes: 17179869184
+
+runtime:
+  engine: vllm
+  compose: compose.yaml
+
+api:
+  routing_model_id: glm-5.3-flash-exl3-4bpw
+  openai:
+    container: inference
+    port: 8080
+    openapi: https://raw.githubusercontent.com/openai/openai-openapi/38170fdddbb6a1813eae6c6587ee17cf2987185b/openapi.yaml
+    endpoints:
+    - POST /v1/chat/completions
+    - GET /v1/models
+
+model:
+  released_at: '2026-08-27'
+  parameter_count: 321000000000
+  active_parameter_count: 18000000000
+  weights_disk_size_bytes: 175621212733
+  license:
+    expression: LicenseRef-ShapleyMCG-1.0
+    name: ShapleyMCG License 1.0
+    url: https://huggingface.co/brandonmusic/GLM-5.3-Flash-tr3-4bpw/resolve/792d065e90b3b3a9315cc93b396322ccd169da29/LICENSE
+    file: licenses/source-0-LICENSE.txt
+  mixture_of_experts: true
+  format: safetensors
+  quantization: exl3-tr3-4bpw
+  speculative_decoding: mtp
+  capabilities:
+    input:
+    - text
+    output:
+    - text
+    max_context_length: 1048576
+    reasoning: true
+    tool_use: true
+  weights:
+    main:
+      provider: onprem-ai
+      repository: brandonmusic--GLM-5.3-Flash-tr3-4bpw--model

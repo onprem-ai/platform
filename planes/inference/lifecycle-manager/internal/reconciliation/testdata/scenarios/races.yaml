@@ -1,0 +1,420 @@
+plans:
+  single-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  single-engine-v2:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+  checked-engine:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          healthcheck:
+            test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/health"]
+          volumes:
+            - model:/models/model:ro
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  engine-on-gpu-abc:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+          deploy:
+            resources:
+              reservations:
+                devices:
+                  - driver: nvidia
+                    capabilities: [gpu]
+                    device_ids: ["GPU-abc"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v1
+        digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    weights: [onprem-ai/model-a]
+  other-engine-on-gpu-abc:
+    compose: |
+      services:
+        engine:
+          image: "registry.example/vllm-openai:v2@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          expose: ["8080"]
+          volumes:
+            - model:/models/model:ro
+          deploy:
+            resources:
+              reservations:
+                devices:
+                  - driver: nvidia
+                    capabilities: [gpu]
+                    device_ids: ["GPU-abc"]
+      volumes:
+        model:
+          x-ai-deploy:
+            weights: model
+            model_weight_directory: onprem-ai/model-a
+    images:
+      - id: registry.example/vllm-openai:v2
+        digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    weights: [onprem-ai/model-a]
+
+scenarios:
+  # -------------------------------------------------------------------------
+  # A newer revision arrives while a transition is in the middle of a step.
+
+  - name: removal-during-container-start-abandons-the-start-and-forgets-the-replica
+    steps:
+      - hold: {operation: start, replica: r1}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - expect:
+          held: ["start r1"]
+      - observe:
+          replicas:
+            - {id: r1, phase: CONTAINER_STARTING, progress: 50}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          revision: 2
+          replicas: []
+      - expect:
+          held: []
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - cancelled
+              - CONTAINER_STARTING->STOPPING
+              - STOPPING->STOPPED
+          container_runtime_calls:
+            r1: [start]
+          store:
+            r1: null
+          error_reports:
+            r1: []
+
+  - name: a-replacement-during-container-start-starts-the-successor
+    steps:
+      - hold: {operation: start, replica: r1}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: single-engine-v2}
+      - observe:
+          revision: 2
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - cancelled
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          container_runtime_calls:
+            r1: [start, start]
+          error_reports:
+            r1: []
+
+  - name: removal-during-the-health-wait-cancels-without-a-failure
+    steps:
+      - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health failed: connection refused"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - advance: 30
+      - observe:
+          replicas:
+            - {id: r1, phase: MODEL_LOADING}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          replicas: []
+      - expect:
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - cancelled
+              - MODEL_LOADING->STOPPING
+              - STOPPING->STOPPED
+          container_runtime_calls:
+            r1: [start, stop, remove]
+          error_reports:
+            r1: []
+
+  - name: a-revision-that-arrives-while-a-removal-is-stopping-waits-for-it
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - hold: {operation: stop, replica: r1}
+      - apply:
+          revision: 2
+          replicas: []
+      - expect:
+          held: ["stop r1"]
+      - observe:
+          revision: 1
+          replicas:
+            - {id: r1, phase: STOPPING, message: "Stopping: no longer desired"}
+      - apply:
+          revision: 3
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          revision: 1
+          replicas:
+            - {id: r1, phase: STOPPING}
+      - release: {operation: stop, replica: r1}
+      - observe:
+          revision: 3
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+          events:
+            r1:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+              - READY->STOPPING
+              - STOPPING->STOPPED
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->CONTAINER_STARTING
+              - CONTAINER_STARTING->MODEL_LOADING
+              - MODEL_LOADING->READY
+          store:
+            r1: {phase: READY, network: true, containers: [engine]}
+
+  - name: a-removal-during-the-vram-drain-stops-waiting-for-the-memory
+    node:
+      gpus:
+        - {uuid: GPU-abc, used_bytes: 0}
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - id: r1
+              service: svc-a
+              plan: engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 600, poll_interval: 1}
+      - set_gpus:
+          - {uuid: GPU-abc, used_bytes: 30000000000}
+      - apply:
+          revision: 2
+          replicas:
+            - id: r2
+              service: svc-b
+              plan: other-engine-on-gpu-abc
+              gpus: [GPU-abc]
+              drain: {max_used_vram_bytes: 1073741824, stable_for: 5, timeout: 600, poll_interval: 1}
+      - advance: 30
+      - observe:
+          replicas:
+            - {id: r2, phase: DRAINING_VRAM}
+      - apply:
+          revision: 3
+          replicas: []
+      - observe:
+          revision: 3
+          replicas: []
+      - expect:
+          events:
+            r2:
+              - PENDING->DEPENDENCIES_LOADING
+              - DEPENDENCIES_LOADING->STOPPING_PREDECESSOR
+              - STOPPING_PREDECESSOR->DRAINING_VRAM
+              - cancelled
+              - DRAINING_VRAM->STOPPING
+              - STOPPING->STOPPED
+          container_runtime_calls:
+            r1: [start, stop, remove]
+            r2: []
+          error_reports:
+            r2: []
+
+  - name: a-removal-during-an-image-pull-abandons-the-pull
+    steps:
+      - set_missing_images: ["registry.example/vllm-openai:v1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+      - hold: {operation: pull}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: IMAGE_PULLING, progress: 25}
+      - apply:
+          revision: 2
+          replicas: []
+      - observe:
+          replicas: []
+      - expect:
+          held: []
+          container_runtime_calls:
+            r1: []
+          error_reports:
+            r1: []
+
+  # -------------------------------------------------------------------------
+  # Demotions racing other work.
+
+  - name: a-demotion-is-not-undone-by-a-newer-revision-that-leaves-the-replica-unchanged
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas:
+            - {id: r1, phase: FAILED}
+      - apply:
+          revision: 2
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - observe:
+          revision: 2
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+          container_runtime_calls:
+            r1: [start, stop, remove, start]
+
+  - name: a-replica-removed-while-its-demotion-is-being-recorded-ends-stopped
+    steps:
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: checked-engine}
+      - hold: {operation: update_phase, replica: r1}
+      - set_container: {replica: r1, container: engine, state: EXITED, exit_code: 1}
+      - observe:
+          replicas:
+            - {id: r1, phase: FAILED}
+      - expect:
+          held: ["update_phase r1"]
+      - apply:
+          revision: 2
+          replicas: []
+      - release: {operation: update_phase, replica: r1}
+      - observe:
+          revision: 2
+          replicas: []
+      - expect:
+          held: []
+          store:
+            r1: null
+          error_reports:
+            r1: [inference-service-replica-container-exited]
+
+  # -------------------------------------------------------------------------
+  # The store and the event sink failing mid-transition.
+
+  - name: a-phase-the-store-refuses-to-write-fails-the-transition-loudly
+    steps:
+      - fail:
+          operation: update_phase
+          replica: r1
+          error: {message: "database is locked"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - id: r1
+              phase: FAILED
+              error:
+                code: inference-service-replica-reconciler-error
+                message_contains: ["could not persist the replica's phase", "database is locked"]
+                report: true
+      - expect:
+          container_runtime_calls:
+            r1: []
+          error_reports:
+            r1: [inference-service-replica-reconciler-error]
+
+  - name: an-event-sink-that-refuses-events-never-fails-the-replica
+    steps:
+      - fail:
+          operation: record_event
+          replica: r1
+          error: {message: "the outbox is full"}
+      - apply:
+          revision: 1
+          replicas:
+            - {id: r1, service: svc, plan: single-engine}
+      - observe:
+          replicas:
+            - {id: r1, phase: READY}
+      - expect:
+          events:
+            r1: []
+          store:
+            r1: {phase: READY}
+          error_reports:
+            r1: []

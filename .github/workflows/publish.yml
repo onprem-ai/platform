@@ -1261,7 +1261,13 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    environment: production
+    # The environment gives this job the publisher token (the license server
+    # checks it), but this job only builds and pushes images: it writes no
+    # deployment record, so one release shows as the upload and the promote
+    # under Deployments, not one record per image job.
+    environment:
+      name: production
+      deployment: false
     env:
       IMAGE_TAG: v${{ needs.context.outputs.release }}
       IMAGE_VERSION: ${{ needs.context.outputs.release }}
@@ -1347,7 +1353,13 @@ jobs:
           - arch: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    environment: production
+    # The environment gives this job the publisher token (the license server
+    # checks it), but this job only builds and pushes images: it writes no
+    # deployment record, so one release shows as the upload and the promote
+    # under Deployments, not one record per image job.
+    environment:
+      name: production
+      deployment: false
     env:
       ARCH: ${{ matrix.arch }}
       IMAGE_CACHE: read
@@ -1434,7 +1446,13 @@ jobs:
     needs: [context, images-arch, images-built-once]
     if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true'
     runs-on: ubuntu-latest
-    environment: production
+    # The environment gives this job the publisher token (the license server
+    # checks it), but this job only builds and pushes images: it writes no
+    # deployment record, so one release shows as the upload and the promote
+    # under Deployments, not one record per image job.
+    environment:
+      name: production
+      deployment: false
     env:
       IMAGE_TAG: v${{ needs.context.outputs.release }}
       HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}

@@ -49,20 +49,9 @@
           source, takes the copied text.
         </p>
         <div class="flex flex-wrap justify-end gap-2">
-          <span class="inline-flex items-center gap-1">
-            <Button
-              variant="destructive"
-              data-testid="certificates-rotate"
-              :disabled="!canRotate"
-              @click="openRotateDialog"
-            >
-              Rotate Root CA
-            </Button>
-            <TitleHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
-          </span>
           <Button as-child variant="outline">
             <RouterLink :to="{ name: RouteNames.Docs, query: { page: BROWSER_TRUST_DOCS } }">
-              <BookOpen class="h-4 w-4 mr-2" />
+              <BookOpen class="h-4 w-4" />
               Installation Instructions
             </RouterLink>
           </Button>
@@ -72,15 +61,27 @@
             title="Copy the root CA as PEM text, for a client that takes it pasted, such as a Grafana data source"
             @click="copyRootCertificate"
           >
-            <Copy class="h-4 w-4 mr-2" />
+            <Copy class="h-4 w-4" />
             Copy Root CA
           </Button>
-          <Button as-child>
+          <Button as-child variant="outline">
             <a href="/api/certificates/ca.crt" :download="view?.root.download_filename ?? 'onprem-ai-root-ca.crt'">
-              <Download class="h-4 w-4 mr-2" />
+              <Download class="h-4 w-4" />
               Download Root CA
             </a>
           </Button>
+          <span class="inline-flex items-center gap-1">
+            <Button
+              variant="outline"
+              data-testid="certificates-rotate"
+              :disabled="!canRotate"
+              @click="openRotateDialog"
+            >
+              <RotateCw class="h-4 w-4" />
+              Rotate Root CA
+            </Button>
+            <TitleHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
+          </span>
         </div>
       </section>
 
@@ -566,7 +567,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { BookOpen, Copy, Download, History, Info, Loader2, Pencil, ShieldCheck, Upload } from 'lucide-vue-next'
+import { BookOpen, Copy, Download, History, Info, Loader2, Pencil, RotateCw, ShieldCheck, Upload } from 'lucide-vue-next'
 import { RouteNames } from '@/router/route-names'
 import { ConfigPageSectionIds } from '@/constants/configPageSections'
 import { useAuthStore } from '@/stores/auth'

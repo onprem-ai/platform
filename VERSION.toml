@@ -6,4 +6,4 @@
 # artifact carries this same number in its own distribution metadata; a
 # package's metadata is a copy for artifact identity, not a second
 # declaration.
-version = "5.10.1"
+version = "5.10.2"

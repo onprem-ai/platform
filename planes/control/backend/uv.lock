@@ -1900,7 +1900,7 @@ wheels = [
 
 [[package]]
 name = "onprem-ai-control-plane"
-version = "5.10.1"
+version = "5.10.2"
 source = { editable = "." }
 dependencies = [
     { name = "aiobotocore" },

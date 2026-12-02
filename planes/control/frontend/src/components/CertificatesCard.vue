@@ -50,7 +50,7 @@
         </p>
         <div class="flex flex-wrap gap-2">
           <Button as-child variant="outline">
-            <RouterLink :to="{ name: RouteNames.Docs, query: { page: BROWSER_TRUST_DOCS } }">
+            <RouterLink :to="documentationPageLocation(BROWSER_TRUST_DOCS)">
               <BookOpen class="h-4 w-4" />
               Installation Instructions
             </RouterLink>
@@ -195,11 +195,28 @@
               >{{ sourceOptionLabel(surface.view, option) }}</option>
             </select>
             <InfoHint
-              v-if="sourceHint(surface.view) !== null"
               :data-testid="`certificates-source-${surface.endpoint}-why`"
-              :text="sourceHint(surface.view) ?? ''"
+              :text="sourceHint(surface.view)"
               title="Certificate sources"
-            />
+            >
+              <div class="space-y-3 text-sm" :data-testid="`certificates-source-${surface.endpoint}-explained`">
+                <p v-if="sourceSelectDisabledReason(surface.view) !== null" class="text-muted-foreground">
+                  {{ sourceSelectDisabledReason(surface.view) }}
+                </p>
+                <section v-for="option in SOURCE_OPTIONS" :key="option.source" class="space-y-1">
+                  <h4 class="font-medium">{{ option.label }}</h4>
+                  <p>{{ SOURCE_DESCRIPTIONS[option.source] }}</p>
+                  <p class="text-muted-foreground" :data-testid="`certificates-source-${surface.endpoint}-${option.source}-state`">
+                    {{ sourceState(surface.view, option.source) }}
+                  </p>
+                  <RouterLink
+                    v-if="option.source === 'provisioned'"
+                    :to="documentationPageLocation(PROVISIONED_CERTIFICATES_DOCS)"
+                    class="text-primary underline"
+                  >Certificates from files on the machine</RouterLink>
+                </section>
+              </div>
+            </InfoHint>
           </div>
           <p class="text-xs text-muted-foreground" :data-testid="`certificates-source-text-${surface.endpoint}`">
             {{ sourceText(surface.view) }}
@@ -217,10 +234,18 @@
             >{{ surface.view && surface.view.uncovered_machine_addresses.length > 0 ? surface.view.uncovered_machine_addresses.join(', ') : ABSENT }}</span>
             <span class="flex items-center gap-1 text-muted-foreground">
               Installer files:
-              <InfoHint :text="SOURCE_PATHS_INFO" />
+              <InfoHint :text="SOURCE_PATHS_INFO" title="Installer files">
+                <p class="text-sm">
+                  {{ SOURCE_PATHS_INFO }}
+                  <RouterLink
+                    :to="documentationPageLocation(PROVISIONED_CERTIFICATES_DOCS)"
+                    class="text-primary underline"
+                  >Certificates from files on the machine</RouterLink>
+                </p>
+              </InfoHint>
             </span>
             <span :data-testid="`certificates-installer-files-${surface.endpoint}`">
-              {{ surface.view?.provisioned_available ? '<install directory>/tls/certificate.pem, <install directory>/tls/private-key.pem' : ABSENT }}
+              {{ surface.view?.provisioned_available ? 'Given at install' : ABSENT }}
             </span>
             <span class="text-muted-foreground">Last read:</span>
             <span :data-testid="`certificates-installer-read-${surface.endpoint}`">{{ formatDateTime(surface.view?.provisioned_files_read_at ?? null) }}</span>
@@ -581,7 +606,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { BookOpen, Copy, Download, History, Loader2, Pencil, RotateCw, ShieldCheck, Upload } from 'lucide-vue-next'
-import { RouteNames } from '@/router/route-names'
+import { documentationPageLocation } from '@/composables/useDocumentation'
 import { ConfigPageSectionIds } from '@/constants/configPageSections'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -630,8 +655,13 @@ const ABSENT = 'N/A'
 const BROWSER_TRUST_DOCS = 'guides/browser-certificate-trust'
 const ADMINISTRATORS_ONLY =
   'Changing certificates needs the permission certificates:write (the Administrator role).'
+/** The guide that says where the installer keeps certificate files and how to give it
+ * others. The card names no path, variable or command of the installer: they live in
+ * that guide alone, which a Go test (ctl/internal/controlplane) checks against the
+ * installer's own layout, so a moved folder cannot leave stale text on this card. */
+const PROVISIONED_CERTIFICATES_DOCS = 'guides/provisioned-certificates'
 const SOURCE_PATHS_INFO =
-  'Set when the control plane was installed. To use different files, set TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE in /etc/onprem-ai/control-plane/config.env and run sudo onprem-ai-ctl install. If that file does not exist yet, write into it every setting in effect that you want to keep: sudo onprem-ai-ctl doctor names the files that hold them.'
+  'The certificate files given when the control plane was installed, which it keeps a copy of and follows. Where they are kept, and how to give other files:'
 const PASSWORD_HINT =
   'An account that signs in with single sign-on leaves this empty; it needs a sign-in within the last 10 minutes instead.'
 const TAKEOVER_WARNING =
@@ -763,7 +793,7 @@ function sourceDisabledReason(surface: PublicCertificateView | null, source: Cer
     return 'No uploaded certificate is stored. Use Upload certificate below.'
   }
   if (source === 'provisioned' && !surface.provisioned_available) {
-    return 'This control plane was installed without a certificate. Set TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE in /etc/onprem-ai/control-plane/config.env and run sudo onprem-ai-ctl install to provide one. If that file does not exist yet, write into it every setting in effect that you want to keep: sudo onprem-ai-ctl doctor names the files that hold them.'
+    return 'This control plane was installed without certificate files. The guide below says how to give it some.'
   }
   return null
 }
@@ -792,16 +822,26 @@ function sourceOptionLabel(
     : option.label
 }
 
-/** The hint beside the dropdown: why it is disabled, or why each source that cannot
- * be chosen cannot, one line per source; null when every source can be chosen. */
-function sourceHint(surface: PublicCertificateView | null): string | null {
-  const whole = sourceSelectDisabledReason(surface)
-  if (whole !== null) return whole
-  const reasons = SOURCE_OPTIONS.flatMap((option) => {
-    const reason = sourceDisabledReason(surface, option.source)
-    return reason === null ? [] : [`${option.label}: ${reason}`]
-  })
-  return reasons.length > 0 ? reasons.join('\n') : null
+/** What the info icon beside the dropdown is announced as; its dialog explains each
+ * source in its own part. */
+function sourceHint(surface: PublicCertificateView | null): string {
+  return sourceSelectDisabledReason(surface) ?? 'The certificate sources: what each is, and which can be chosen'
+}
+
+/** What each certificate source is, one sentence each, in the sources dialog. */
+const SOURCE_DESCRIPTIONS: Record<CertificateSource, string> = {
+  issued: "A certificate from this control plane's own root CA. Browsers and API clients trust it once the root CA is installed in them.",
+  uploaded: "A certificate from your company's or a public certificate authority, uploaded below.",
+  provisioned: 'Certificate files on the machine, given when the control plane was installed. The control plane follows their renewals.',
+}
+
+/** A source's state in the sources dialog: in use, can be chosen, or why not. */
+function sourceState(surface: PublicCertificateView | null, source: CertificateSource): string {
+  if (surface === null) return ABSENT
+  if (surface.certificate_source === source) return 'In use.'
+  const reason = sourceDisabledReason(surface, source)
+  if (reason !== null) return `Not available: ${reason}`
+  return 'Can be chosen in the dropdown.'
 }
 
 function onSourceChange(endpoint: Surface, event: Event): void {
@@ -816,7 +856,7 @@ function onSourceChange(endpoint: Surface, event: Event): void {
 function sourceText(surface: PublicCertificateView | null): string {
   if (surface === null) return ABSENT
   if (surface.certificate_source === 'provisioned') {
-    return `Managed by the installer: this certificate follows the files in <install directory>/tls/, last read ${formatDateTime(surface.provisioned_files_read_at)}.`
+    return `Managed by the installer: this certificate follows the files given at install, last read ${formatDateTime(surface.provisioned_files_read_at)}.`
   }
   if (surface.certificate_source === 'uploaded') {
     return 'Your uploaded certificate. The control plane cannot renew it: upload a renewed one before it expires.'

@@ -54,7 +54,7 @@ The control plane cannot renew the certificate itself. It raises an alert 30 day
 
 ## On the Configuration page
 
-Under **Certificates, Public certificate**, the source of both surfaces reads **Installer files**: "Managed by the installer: this certificate follows the files in `<install directory>/tls/`", with when they were last read. The paths are shown, not edited: to use other files, name them in `/etc/onprem-ai/control-plane/config.env` and run `sudo onprem-ai-ctl install`.
+Under **Configuration → Security → Certificates, Public certificate**, the **Certificate source** of both surfaces reads **Installer files**: "Managed by the installer: this certificate follows the files given at install", with when they were last read. The page shows the source, not the files: to use other files, name them in `config.env` and run `sudo onprem-ai-ctl install`, as in "Installing with them" above. The info icon beside **Certificate source** explains each source and links to this guide.
 
 **Taking over:** choosing **Built-in** or **Uploaded** stops using the installer's files for that surface. Renewals your provisioner writes are then ignored, and the card says so when the files change ("Installer files changed: ... not in use"). Running the installer again does not take the certificate back.
 

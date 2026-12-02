@@ -224,6 +224,15 @@ func hostTrustedCertificateAuthoritiesDirectory(layout Layout) string {
 // TLSDirectory holds the certificate files the operator provided.
 func (l Layout) TLSDirectory() string { return filepath.Join(l.DataDirectory(), "tls") }
 
+// TLSCertificateFileName and TLSPrivateKeyFileName are the names the installer
+// gives the certificate files it is handed, in TLSDirectory. The operator guide
+// docs_content/guides/provisioned-certificates.md names them and the folder;
+// TestTheProvisionedCertificatesGuideNamesTheInstallersPaths keeps it right.
+const (
+	TLSCertificateFileName = "certificate.pem"
+	TLSPrivateKeyFileName  = "private-key.pem"
+)
+
 // StateDirectory is what the update-sidecar reads: no secret.
 func (l Layout) StateDirectory() string { return filepath.Join(l.DataDirectory(), stateFolderName) }
 

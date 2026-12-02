@@ -182,7 +182,14 @@ async function mountCard() {
     // The real RouterLink needs a router instance; the docs link and the trusted
     // authorities' error report links are the ones this card renders, and the tests
     // read where the error report link goes.
-    global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } },
+    global: {
+      stubs: {
+        RouterLink: {
+          props: ['to'],
+          template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>',
+        },
+      },
+    },
   })
   await flushPromises()
   return wrapper
@@ -210,13 +217,34 @@ afterEach(() => {
 })
 
 describe('CertificatesCard', () => {
-  it('opens the full reasons a certificate source cannot be chosen from its info icon', async () => {
+  it('explains each certificate source in its own part, from the info icon', async () => {
     const wrapper = await mountCard()
-    expect(document.body.textContent).not.toContain('TLS_PRIVATE_KEY_FILE')
     byTestId('certificates-source-edge-control-plane-why')!.click()
     await flushPromises()
-    expect(document.body.textContent).toContain('Certificate sources')
-    expect(document.body.textContent).toContain('TLS_PRIVATE_KEY_FILE')
+    const explained = byTestId('certificates-source-edge-control-plane-explained')!
+    expect([...explained.querySelectorAll('h4')].map((heading) => heading.textContent)).toEqual([
+      'Built-in',
+      'Uploaded',
+      'Installer files',
+    ])
+    expect(byTestId('certificates-source-edge-control-plane-issued-state')?.textContent?.trim()).toBe('In use.')
+    expect(byTestId('certificates-source-edge-control-plane-uploaded-state')?.textContent).toContain(
+      'Not available: No uploaded certificate is stored',
+    )
+    expect(byTestId('certificates-source-edge-control-plane-provisioned-state')?.textContent).toContain(
+      'installed without certificate files',
+    )
+    // Where the installer keeps the files lives in the guide alone, linked here.
+    expect(explained.querySelector('a')?.getAttribute('href')).toContain('provisioned-certificates')
+    wrapper.unmount()
+  })
+
+  it('names no path, setting or command of the installer: the guide holds them', async () => {
+    const wrapper = await mountCard()
+    for (const hint of document.body.querySelectorAll('[aria-label]')) {
+      expect(hint.getAttribute('aria-label')).not.toMatch(/\/etc\/onprem-ai\/control-plane|TLS_CERTIFICATE_FILE|install directory/)
+    }
+    expect(document.body.textContent).not.toMatch(/\/etc\/onprem-ai\/control-plane|TLS_CERTIFICATE_FILE|install directory/)
     wrapper.unmount()
   })
 
@@ -260,10 +288,6 @@ describe('CertificatesCard', () => {
       const uploaded = byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLOptionElement
       expect(uploaded.disabled).toBe(true)
       expect(uploaded.textContent).toBe('Uploaded (none stored)')
-      const why = byTestId(`certificates-source-${endpoint}-why`)?.getAttribute('aria-label') ?? ''
-      expect(why).toContain('Installer files: This control plane was installed without a certificate')
-      expect(why).toContain('TLS_CERTIFICATE_FILE')
-      expect(why).toContain('Uploaded: No uploaded certificate is stored')
     }
     expect(byTestId('certificates-issued-empty')?.textContent?.trim()).toBe('No certificate is in use yet.')
     expect(byTestId('certificates-rotation-summary')?.textContent?.trim()).toBe('No rotation in progress.')

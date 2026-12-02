@@ -819,6 +819,8 @@ async def _deployed_models(
     ).tuples().all()
     context_by_model: dict[str, int | None] = {}
     for routing_model_id, summary in rows:
+        if routing_model_id is None:
+            continue  # excluded by the where clause; narrows the column's type
         context = summary.get("context_length") if isinstance(summary, dict) else None
         current = context_by_model.get(routing_model_id)
         if isinstance(context, int) and (current is None or context > current):

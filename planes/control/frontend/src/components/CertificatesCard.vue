@@ -80,7 +80,7 @@
               <RotateCw class="h-4 w-4" />
               Rotate Root CA
             </Button>
-            <TitleHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
+            <InfoHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
           </span>
         </div>
       </section>
@@ -89,7 +89,7 @@
       <section class="space-y-2" data-testid="certificates-additional-names">
         <h3 class="flex items-center gap-1 text-sm font-medium">
           Additional names
-          <TitleHint :text="ADDITIONAL_NAMES_INFO" />
+          <InfoHint :text="ADDITIONAL_NAMES_INFO" />
         </h3>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span class="break-all" data-testid="certificates-additional-names-list">{{ additionalNamesText }}</span>
@@ -104,7 +104,7 @@
               <Pencil class="h-4 w-4 mr-2" />
               Edit names
             </Button>
-            <TitleHint
+            <InfoHint
               v-if="!canChangeCertificates || view === null"
               data-testid="certificates-edit-names-why"
               :text="!canChangeCertificates ? ADMINISTRATORS_ONLY : 'The certificates could not be read; the message above says why.'"
@@ -117,7 +117,7 @@
       <section class="space-y-2" data-testid="certificates-minimum-tls">
         <h3 class="flex items-center gap-1 text-sm font-medium">
           Minimum TLS version
-          <TitleHint :text="MINIMUM_TLS_INFO" />
+          <InfoHint :text="MINIMUM_TLS_INFO" />
         </h3>
         <div
           v-for="port in EDGE_PORTS"
@@ -145,7 +145,7 @@
                 {{ option.label }}
               </option>
             </select>
-            <TitleHint
+            <InfoHint
               v-if="minimumTlsDisabledReason(port) !== null"
               :data-testid="`certificates-minimum-tls-${port}-why`"
               :text="minimumTlsDisabledReason(port) ?? ''"
@@ -175,7 +175,7 @@
                dropdown shows the source in use again. A source that cannot be chosen
                is a disabled option with its reason in short, and the full reasons are
                behind the hint beside the dropdown. -->
-          <label class="flex flex-wrap items-center gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
             <span class="text-muted-foreground">Certificate source:</span>
             <select
               :value="surface.view?.certificate_source ?? ''"
@@ -194,12 +194,13 @@
                 :data-testid="`certificates-source-${surface.endpoint}-${option.source}`"
               >{{ sourceOptionLabel(surface.view, option) }}</option>
             </select>
-            <TitleHint
+            <InfoHint
               v-if="sourceHint(surface.view) !== null"
               :data-testid="`certificates-source-${surface.endpoint}-why`"
               :text="sourceHint(surface.view) ?? ''"
+              title="Certificate sources"
             />
-          </label>
+          </div>
           <p class="text-xs text-muted-foreground" :data-testid="`certificates-source-text-${surface.endpoint}`">
             {{ sourceText(surface.view) }}
           </p>
@@ -216,7 +217,7 @@
             >{{ surface.view && surface.view.uncovered_machine_addresses.length > 0 ? surface.view.uncovered_machine_addresses.join(', ') : ABSENT }}</span>
             <span class="flex items-center gap-1 text-muted-foreground">
               Installer files:
-              <TitleHint :text="SOURCE_PATHS_INFO" />
+              <InfoHint :text="SOURCE_PATHS_INFO" />
             </span>
             <span :data-testid="`certificates-installer-files-${surface.endpoint}`">
               {{ surface.view?.provisioned_available ? '<install directory>/tls/certificate.pem, <install directory>/tls/private-key.pem' : ABSENT }}
@@ -241,7 +242,7 @@
                 <Upload class="h-4 w-4 mr-2" />
                 Upload certificate
               </Button>
-              <TitleHint v-if="!canChangeCertificates" :text="ADMINISTRATORS_ONLY" />
+              <InfoHint v-if="!canChangeCertificates" :text="ADMINISTRATORS_ONLY" />
             </span>
           </div>
         </div>
@@ -577,9 +578,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { BookOpen, Copy, Download, History, Info, Loader2, Pencil, RotateCw, ShieldCheck, Upload } from 'lucide-vue-next'
+import { BookOpen, Copy, Download, History, Loader2, Pencil, RotateCw, ShieldCheck, Upload } from 'lucide-vue-next'
 import { RouteNames } from '@/router/route-names'
 import { ConfigPageSectionIds } from '@/constants/configPageSections'
 import { useAuthStore } from '@/stores/auth'
@@ -682,19 +683,6 @@ const SOURCE_CONFIRMATIONS: Record<CertificateSource, string> = {
   uploaded: 'Browsers and API clients get the certificate you uploaded last.',
   provisioned: "The control plane reads the installer's certificate files now, checks them, and follows them from then on.",
 }
-
-/** An info icon whose hover text says why, or where a value comes from. The shared
- * `InfoHint` (a click that opens a popover or a dialog) carries the longer
- * explanations; this one stays for the one-line glosses. */
-const TitleHint = defineComponent({
-  props: { text: { type: String, required: true } },
-  setup(props) {
-    return () =>
-      h('span', { class: 'inline-flex cursor-help text-muted-foreground', title: props.text, 'aria-label': props.text }, [
-        h(Info, { class: 'h-3.5 w-3.5' }),
-      ])
-  },
-})
 
 const authStore = useAuthStore()
 const canChangeCertificates = computed(() => authStore.can('certificates:write'))

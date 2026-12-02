@@ -210,6 +210,16 @@ afterEach(() => {
 })
 
 describe('CertificatesCard', () => {
+  it('opens the full reasons a certificate source cannot be chosen from its info icon', async () => {
+    const wrapper = await mountCard()
+    expect(document.body.textContent).not.toContain('TLS_PRIVATE_KEY_FILE')
+    byTestId('certificates-source-edge-control-plane-why')!.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('Certificate sources')
+    expect(document.body.textContent).toContain('TLS_PRIVATE_KEY_FILE')
+    wrapper.unmount()
+  })
+
   it('copies the root CA as the PEM text the control plane serves', async () => {
     const pem = '-----BEGIN CERTIFICATE-----\n___probe___\n-----END CERTIFICATE-----\n'
     vi.mocked(getRootCertificatePem).mockResolvedValue(pem)
@@ -250,7 +260,7 @@ describe('CertificatesCard', () => {
       const uploaded = byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLOptionElement
       expect(uploaded.disabled).toBe(true)
       expect(uploaded.textContent).toBe('Uploaded (none stored)')
-      const why = byTestId(`certificates-source-${endpoint}-why`)?.getAttribute('title') ?? ''
+      const why = byTestId(`certificates-source-${endpoint}-why`)?.getAttribute('aria-label') ?? ''
       expect(why).toContain('Installer files: This control plane was installed without a certificate')
       expect(why).toContain('TLS_CERTIFICATE_FILE')
       expect(why).toContain('Uploaded: No uploaded certificate is stored')
@@ -277,7 +287,7 @@ describe('CertificatesCard', () => {
     const wrapper = await mountCard()
     expect(byTestId('certificates-rotation-summary')?.textContent?.trim()).toBe(ROTATION_SUMMARY)
     expect((byTestId('certificates-rotate') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-rotate-why')?.getAttribute('title')).toContain('rotation is in progress')
+    expect(byTestId('certificates-rotate-why')?.getAttribute('aria-label')).toContain('rotation is in progress')
     wrapper.unmount()
   })
 
@@ -363,7 +373,7 @@ describe('CertificatesCard', () => {
     authState.permissions = []
     const wrapper = await mountCard()
     expect((byTestId('certificates-rotate') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-rotate-why')?.getAttribute('title')).toBe(
+    expect(byTestId('certificates-rotate-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     expect((byTestId('certificates-upload-edge-inference-api') as HTMLButtonElement).disabled).toBe(true)
@@ -417,7 +427,7 @@ describe('CertificatesCard', () => {
     authState.permissions = []
     const wrapper = await mountCard()
     expect((byTestId('certificates-edit-names') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-edit-names-why')?.getAttribute('title')).toBe(
+    expect(byTestId('certificates-edit-names-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     wrapper.unmount()
@@ -529,7 +539,7 @@ describe('CertificatesCard', () => {
     const inference = byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement
     expect(inference.disabled).toBe(true)
     expect(inference.value).toBe('1.3')
-    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toContain(
+    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('aria-label')).toContain(
       'MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3',
     )
     // The other port stays the page's.
@@ -541,7 +551,7 @@ describe('CertificatesCard', () => {
     authState.permissions = []
     const wrapper = await mountCard()
     expect((byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement).disabled).toBe(true)
-    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toBe(
+    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     wrapper.unmount()

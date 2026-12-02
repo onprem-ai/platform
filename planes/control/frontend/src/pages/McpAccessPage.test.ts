@@ -561,6 +561,67 @@ describe('control plane API key expiry', () => {
     wrapper.unmount()
   })
 
+  it('filters both permission lists by one text, keeping hidden ticks chosen', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
+      ...listed([controlPlaneApiKeyFixture()]),
+      permission_scope_choices: ['alerts:read', 'metrics:read', 'prometheus:read'],
+    })
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'grafana', scopes: ['alerts:read', 'prometheus:read'] }),
+      key: CONTROL_PLANE_API_KEY,
+    })
+    const wrapper = mountPage()
+    await settle()
+    byTestId('create-control-plane-api-key')!.click()
+    await settle()
+    const nameInput = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="control-plane-api-key-name-input"]',
+    )!
+    nameInput.value = 'grafana'
+    nameInput.dispatchEvent(new Event('input'))
+    byTestId('control-plane-api-key-scope-chosen')!.click()
+    await settle()
+    byTestId('control-plane-api-key-scope-alerts:read')!.click()
+    await settle()
+    const filter = document.body.querySelector<HTMLInputElement>(
+      '[data-testid="control-plane-api-key-scope-filter"]',
+    )!
+
+    filter.value = 'PROM'
+    filter.dispatchEvent(new Event('input'))
+    await settle()
+    expect(byTestId('control-plane-api-key-scope-prometheus:read')).not.toBeNull()
+    expect(byTestId('control-plane-api-key-scope-metrics:read')).toBeNull()
+    expect(byTestId('control-plane-api-key-scope-alerts:read')).toBeNull()
+    expect(byTestId('control-plane-api-key-privileged-scope-users:write')).toBeNull()
+    expect(byTestId('control-plane-api-key-privileged-scopes-no-match')!.textContent).toContain('"PROM"')
+    expect(byTestId('control-plane-api-key-scope-filter-hidden-chosen')!.textContent).toContain(
+      '1 ticked permission is',
+    )
+
+    // A privileged permission is found by its description too.
+    filter.value = 'roles'
+    filter.dispatchEvent(new Event('input'))
+    await settle()
+    expect(byTestId('control-plane-api-key-privileged-scope-users:write')).not.toBeNull()
+    expect(byTestId('control-plane-api-key-privileged-scope-control-plane-api-keys:write')).toBeNull()
+    expect(byTestId('control-plane-api-key-scopes-no-match')!.textContent).toContain('"roles"')
+
+    filter.value = 'prom'
+    filter.dispatchEvent(new Event('input'))
+    await settle()
+    byTestId('control-plane-api-key-scope-prometheus:read')!.click()
+    await settle()
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith('grafana', false, 30, [
+      'alerts:read',
+      'prometheus:read',
+    ])
+    wrapper.unmount()
+  })
+
   it('says so when the roles hold no privileged permission', async () => {
     vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
       ...listed([controlPlaneApiKeyFixture()]),

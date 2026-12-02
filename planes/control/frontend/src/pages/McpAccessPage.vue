@@ -321,6 +321,25 @@
                permissions offered are the signed-in account's own, as the control
                plane answered them, ordinary and privileged apart; each list is always
                drawn, the ordinary one disabled while the key may do everything. -->
+          <!-- One filter for both permission lists below: a ticked permission the
+               filter hides stays ticked, and the line under the field counts them. -->
+          <label class="flex flex-col gap-1 text-sm">
+            Filter permissions
+            <Input
+              v-model="controlPlaneApiKeyScopeFilter"
+              type="search"
+              placeholder="prometheus"
+              data-testid="control-plane-api-key-scope-filter"
+              @keydown.enter.prevent
+            />
+            <span
+              v-if="controlPlaneApiKeyHiddenChosenScopeCount > 0"
+              class="text-xs text-muted-foreground"
+              data-testid="control-plane-api-key-scope-filter-hidden-chosen"
+            >{{ controlPlaneApiKeyHiddenChosenScopeCount }} ticked
+              {{ controlPlaneApiKeyHiddenChosenScopeCount === 1 ? 'permission is' : 'permissions are' }}
+              hidden by the filter and stay chosen.</span>
+          </label>
           <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-scopes">
             <legend class="mb-1">May do</legend>
             <label class="flex items-center gap-2">
@@ -343,7 +362,7 @@
             </label>
             <div class="grid max-h-40 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto rounded-md border p-2 text-xs">
               <label
-                v-for="permission in controlPlaneApiKeyPermissionScopeChoices"
+                v-for="permission in controlPlaneApiKeyFilteredPermissionScopeChoices"
                 :key="permission"
                 class="flex items-center gap-1.5 font-mono"
                 :class="controlPlaneApiKeyScopeChoice === 'all-of-account' ? 'opacity-50' : ''"
@@ -357,6 +376,11 @@
                 />
                 {{ permission }}
               </label>
+              <span
+                v-if="controlPlaneApiKeyFilteredPermissionScopeChoices.length === 0"
+                class="col-span-2 text-muted-foreground"
+                data-testid="control-plane-api-key-scopes-no-match"
+              >No permission matches "{{ controlPlaneApiKeyScopeFilter.trim() }}".</span>
             </div>
             <span class="text-xs text-muted-foreground">
               A key never does more than your roles allow. A key for a script that only
@@ -370,7 +394,7 @@
             <legend class="mb-1">Also allow (privileged)</legend>
             <div class="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md border p-2 text-xs">
               <label
-                v-for="choice in controlPlaneApiKeyPrivilegedScopeChoices"
+                v-for="choice in controlPlaneApiKeyFilteredPrivilegedScopeChoices"
                 :key="choice.permission"
                 class="flex items-start gap-1.5"
               >
@@ -391,6 +415,11 @@
                 class="text-muted-foreground"
                 data-testid="control-plane-api-key-privileged-scopes-none"
               >Your roles hold no privileged permission.</span>
+              <span
+                v-else-if="controlPlaneApiKeyFilteredPrivilegedScopeChoices.length === 0"
+                class="text-muted-foreground"
+                data-testid="control-plane-api-key-privileged-scopes-no-match"
+              >No privileged permission matches "{{ controlPlaneApiKeyScopeFilter.trim() }}".</span>
             </div>
             <span class="text-xs text-muted-foreground">
               A key reaches these only when they are ticked here. A key that leaks with
@@ -560,7 +589,7 @@
  * as whoever created it and appears once, in the dialog that follows its creation,
  * and nowhere else.
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Ban, BookOpen, Check, Eye, Info, KeyRound, Lock, Menu, MoreHorizontal, Plus } from 'lucide-vue-next'
 
@@ -637,6 +666,37 @@ const controlPlaneApiKeyChosenPrivilegedPermissions = ref<string[]>([])
 /** What a new key may be given, as the control plane answered for this account. */
 const controlPlaneApiKeyPermissionScopeChoices = ref<string[]>([])
 const controlPlaneApiKeyPrivilegedScopeChoices = ref<PrivilegedScopeChoice[]>([])
+/** Narrows both permission lists of the create dialog: a permission whose name holds
+ * the text, a privileged one also when its description does; case is ignored. */
+const controlPlaneApiKeyScopeFilter = ref('')
+const controlPlaneApiKeyScopeFilterText = computed(() =>
+  controlPlaneApiKeyScopeFilter.value.trim().toLowerCase(),
+)
+const controlPlaneApiKeyFilteredPermissionScopeChoices = computed(() =>
+  controlPlaneApiKeyPermissionScopeChoices.value.filter((permission) =>
+    permission.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value),
+  ),
+)
+const controlPlaneApiKeyFilteredPrivilegedScopeChoices = computed(() =>
+  controlPlaneApiKeyPrivilegedScopeChoices.value.filter(
+    (choice) =>
+      choice.permission.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value)
+      || choice.description.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value),
+  ),
+)
+/** Ticked permissions the filter hides: they stay part of the key. The ordinary ones
+ * count only while they are sent ("Only the permissions chosen below"). */
+const controlPlaneApiKeyHiddenChosenScopeCount = computed(() => {
+  const shown = new Set([
+    ...controlPlaneApiKeyFilteredPermissionScopeChoices.value,
+    ...controlPlaneApiKeyFilteredPrivilegedScopeChoices.value.map((choice) => choice.permission),
+  ])
+  const chosen = [
+    ...(controlPlaneApiKeyScopeChoice.value === 'chosen' ? controlPlaneApiKeyChosenPermissions.value : []),
+    ...controlPlaneApiKeyChosenPrivilegedPermissions.value,
+  ]
+  return chosen.filter((permission) => !shown.has(permission)).length
+})
 /** The lifetimes the control plane offers, and the one it preselects. */
 const controlPlaneApiKeyLifetimeChoices = ref<(number | null)[]>([])
 const controlPlaneApiKeyDefaultLifetimeDays = ref<number | null>(null)
@@ -699,6 +759,7 @@ function openCreateControlPlaneApiKeyDialog(): void {
   controlPlaneApiKeyScopeChoice.value = 'all-of-account'
   controlPlaneApiKeyChosenPermissions.value = []
   controlPlaneApiKeyChosenPrivilegedPermissions.value = []
+  controlPlaneApiKeyScopeFilter.value = ''
   controlPlaneApiKeyLifetimeDays.value = controlPlaneApiKeyDefaultLifetimeDays.value
   createControlPlaneApiKeyError.value = null
   createControlPlaneApiKeyOpen.value = true

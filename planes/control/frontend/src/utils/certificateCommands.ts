@@ -10,6 +10,8 @@
 import axios from 'axios'
 
 const CERTIFICATES_LIST_PATH = '/api/certificates/list'
+/** The root CA's public certificate, PEM: what Download Root CA saves. */
+const ROOT_CERTIFICATE_PATH = '/api/certificates/ca.crt'
 const ROTATE_ROOT_PATH = '/api/certificates/rotate-root'
 const UPLOAD_PATH = '/api/certificates/upload'
 const SET_SOURCE_PATH = '/api/certificates/set-source'
@@ -193,6 +195,12 @@ export interface PublicCertificateChangeResponse {
 export async function getCertificates(includeRevoked = false): Promise<CertificatesView> {
   const params = includeRevoked ? { include_revoked: true } : undefined
   return (await axios.get<CertificatesView>(CERTIFICATES_LIST_PATH, { params })).data
+}
+
+/** The root CA's public certificate as PEM text, for a client that takes it pasted
+ * (a Grafana data source's CA field) rather than as a file. */
+export async function getRootCertificatePem(): Promise<string> {
+  return (await axios.get<string>(ROOT_CERTIFICATE_PATH, { responseType: 'text' })).data
 }
 
 export async function rotateRootCertificate(password: string | null): Promise<RotateRootResponse> {

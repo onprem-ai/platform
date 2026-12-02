@@ -701,6 +701,26 @@ async def trace_refusal(
     )
 
 
+async def trace_answered_failure(request: Request, *, status_code: int, message: str) -> str | None:
+    """Trace a failure a route answers with a response of its own instead of raising,
+    because its caller needs a body shape of its own (a Prometheus client reads
+    ``{"status": "error", ...}``); return the error report id, or None.
+
+    The error trace policy as for every refusal (``trace_refusal``), and for a 5xx also
+    the API access line, which the middleware writes only below 500 because the 5xx
+    handler writes its own.
+    """
+    if status_code >= 500:
+        state = request.scope.get("state") or {}
+        _record_access(
+            None,
+            request.scope,
+            status_code=status_code,
+            started_at=state.get(STARTED_AT_STATE_KEY),
+        )
+    return await trace_refusal(request, status_code=status_code, message=message)
+
+
 async def _respond_to_refusal(
     request: Request,
     *,

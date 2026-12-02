@@ -94,6 +94,7 @@ from control_plane.compute_device_processes import (
     router as compute_device_processes_router,
 )
 from control_plane.config import settings, verify_required_secrets
+from control_plane.prometheus_api import router as prometheus_api_router
 from control_plane.provisioned_control_plane_api_key import (
     apply_provisioned_control_plane_api_key,
 )
@@ -1322,6 +1323,7 @@ fastapi_app.include_router(service_uptime_timeline_router)
 fastapi_app.include_router(metrics_usage_router)
 fastapi_app.include_router(metrics_rejections_router)
 fastapi_app.include_router(metrics_queries_router)
+fastapi_app.include_router(prometheus_api_router)
 fastapi_app.include_router(devops_agent_router)
 fastapi_app.include_router(metrics_inference_node_samples_router)
 fastapi_app.include_router(alerts_router)

@@ -670,7 +670,7 @@ func (i Installer) writeCertificateFiles(options InstallOptions) error {
 	i.say("Copying the certificate from %s and %s", options.TLSCertificateFile, options.TLSPrivateKeyFile)
 	sourcePaths := fmt.Sprintf("TLS_CERTIFICATE_FILE=%s\nTLS_PRIVATE_KEY_FILE=%s\n", options.TLSCertificateFile, options.TLSPrivateKeyFile)
 	files := map[string][]byte{"source-paths.env": []byte(sourcePaths)}
-	for name, source := range map[string]string{"certificate.pem": options.TLSCertificateFile, "private-key.pem": options.TLSPrivateKeyFile} {
+	for name, source := range map[string]string{TLSCertificateFileName: options.TLSCertificateFile, TLSPrivateKeyFileName: options.TLSPrivateKeyFile} {
 		content, err := os.ReadFile(source) //nolint:gosec // the certificate file the operator named
 		if err != nil {
 			return Expected("certificate-file-unreadable", fmt.Sprintf("Cannot read %s (%v).", source, err))

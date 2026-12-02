@@ -17,8 +17,8 @@ from __future__ import annotations
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
-from urllib.parse import urlsplit
+from typing import Any, Literal
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import Request
@@ -285,6 +285,34 @@ class VictoriaMetricsQueries:
             if current is None or when > current:
                 last_used[key_name] = when
         return last_used
+
+    async def forward_prometheus_read(
+        self,
+        method: Literal["GET", "POST"],
+        path: str,
+        *,
+        parameters: list[tuple[str, str]],
+        timeout: float,
+    ) -> httpx.Response:
+        """Ask one read of the store's Prometheus HTTP API and answer its response as
+        it came, status and body unchanged, for a caller that passes it on to its own
+        Prometheus client (``control_plane/prometheus_api.py``).
+
+        ``path`` is the store's path, ``/api/v1/...``; the caller names only read paths.
+        A POST sends the parameters as the form body, as a Prometheus client does. The
+        response is not checked here: an error answer is the client's to read, in the
+        Prometheus error shape the store wrote. A store that could not be asked raises
+        the ``httpx`` error.
+        """
+        url = f"{self._query_url}{path}"
+        if method == "GET":
+            return await self._client.get(url, params=tuple(parameters), timeout=timeout)
+        return await self._client.post(
+            url,
+            content=urlencode(parameters),
+            headers={"content-type": "application/x-www-form-urlencoded"},
+            timeout=timeout,
+        )
 
     async def aclose(self) -> None:
         await self._client.aclose()

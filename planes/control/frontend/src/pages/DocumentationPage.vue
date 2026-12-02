@@ -302,11 +302,27 @@ function onContentClick(event: MouseEvent) {
     return
   }
   const target = (event.target as HTMLElement).closest('[data-doc-slug]') as HTMLElement | null
-  if (!target) return
+  if (!target) {
+    followAppLink(event)
+    return
+  }
   event.preventDefault()
   const slug = target.dataset.docSlug
   if (!slug) return
   openPage(slug, target.dataset.docAnchor)
+}
+
+/** A link from a guide to one of the app's own pages (`/config/security#certificates`)
+ * opens in the app, as a menu entry would, instead of loading the app again. A link
+ * the app does not route (`/api/...`, another origin, a new tab) stays the browser's. */
+function followAppLink(event: MouseEvent) {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const anchor = (event.target as HTMLElement).closest('a') as HTMLAnchorElement | null
+  const href = anchor?.getAttribute('href')
+  if (!anchor || !href || !href.startsWith('/') || href.startsWith('//') || href.startsWith('/api/')) return
+  if (anchor.target && anchor.target !== '_self') return
+  event.preventDefault()
+  void router.push(href)
 }
 
 // --- Save as PDF ---

@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import Depends, FastAPI, status
 from httpx import ASGITransport, AsyncClient
@@ -32,9 +33,12 @@ from control_plane.auth import (
 from control_plane.config import settings
 from control_plane.config_encryption import decrypt_under_config_encryption_key
 from control_plane.database import get_session
+from control_plane.metrics_queries import router as metrics_queries_router
+from control_plane.prometheus_api import router as prometheus_api_router
 from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow, UserRow
 from control_plane.schemas import User
 from control_plane.permissions import Permission, Role
+from control_plane.victoria_metrics import VictoriaMetricsQueries
 from tests.control_plane.accounts import account_rows
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
@@ -51,6 +55,20 @@ def _application(sessions) -> FastAPI:
     application.add_middleware(SessionMiddleware, secret_key="___probe___-session-secret")
     application.include_router(auth_router)
     application.include_router(control_plane_api_keys_router)
+    # The metrics reads: the control plane's own shape and the Prometheus HTTP API, each
+    # behind its own permission, over a metrics store that answers every read.
+    application.include_router(metrics_queries_router)
+    application.include_router(prometheus_api_router)
+    application.state.victoria_metrics_queries = VictoriaMetricsQueries(
+        query_url="http://victoria-metrics:8428",
+        client=httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(
+                    200, json={"status": "success", "data": {"resultType": "vector", "result": []}}
+                )
+            )
+        ),
+    )
 
     @application.get("/probe/user")
     async def probe_user(user: User = Depends(require_user)) -> dict:
@@ -776,6 +794,49 @@ async def test_a_scoped_key_may_do_only_what_its_scopes_name(harness) -> None:
     me = (await agent.get("/api/auth/me", headers=_bearer(created["key"]))).json()
     assert me["permissions"] == ["metrics:read"]
     assert "administrator" in me["roles"]
+
+
+async def test_a_prometheus_read_key_reads_the_prometheus_api_and_nothing_else(harness) -> None:
+    """The key a Grafana data source holds: it reads metrics through the Prometheus HTTP
+    API, and no other route, not even the same reads in the control plane's own shape."""
+    browser, agent, _sessions, _application = harness
+    response = await _create_scoped_key(browser, "grafana", ["prometheus:read"])
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    headers = _bearer(response.json()["key"])
+
+    read = await agent.post(
+        "/api/v1/prometheus/api/v1/query", data={"query": "up"}, headers=headers
+    )
+    assert read.status_code == status.HTTP_200_OK, read.text
+    assert read.json()["status"] == "success"
+
+    own_shape = await agent.get(
+        "/api/v1/time-series/query", params={"query": "up"}, headers=headers
+    )
+    assert own_shape.status_code == status.HTTP_403_FORBIDDEN, own_shape.text
+    assert "metrics:read" in own_shape.json()["detail"]
+    assert (
+        await agent.get("/probe/admin", headers=headers)
+    ).status_code == status.HTTP_403_FORBIDDEN
+    me = (await agent.get("/api/auth/me", headers=headers)).json()
+    assert me["permissions"] == ["prometheus:read"]
+
+
+async def test_a_metrics_read_key_does_not_reach_the_prometheus_api(harness) -> None:
+    """``metrics:read`` opens the control plane's own metrics reads; the Prometheus HTTP
+    API asks for ``prometheus:read`` and nothing else."""
+    browser, agent, _sessions, _application = harness
+    response = await _create_scoped_key(browser, "metrics-reader", ["metrics:read"])
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+
+    refused = await agent.get(
+        "/api/v1/prometheus/api/v1/query",
+        params={"query": "up"},
+        headers=_bearer(response.json()["key"]),
+    )
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
+    assert "prometheus:read" in refused.json()["detail"]
 
 
 async def test_a_scope_never_widens_what_the_account_may_do(harness) -> None:

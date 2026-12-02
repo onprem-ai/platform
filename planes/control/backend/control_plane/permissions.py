@@ -4,7 +4,8 @@
 A permission is the smallest right, named after the API domain it covers and a verb:
 ``inference-services:write`` allows every route of ``/api/v1/inference-services`` that
 changes something, ``metrics:read`` every route of ``/api/v1/usage`` and ``/api/v1/time-series`` that changes
-nothing, whatever the route's HTTP method. A role is a named set of permissions, and an
+nothing, whatever the route's HTTP method, and ``prometheus:read`` every route of
+``/api/v1/prometheus``. A role is a named set of permissions, and an
 account holds one or more roles: it may do what any of them allows.
 
 Every route asks for the one permission it needs as its dependency,
@@ -89,6 +90,11 @@ class Permission(StrEnum):
     MODEL_ARTIFACTS_WRITE = "model-artifacts:write"
     MODEL_CATALOG_READ = "model-catalog:read"
     MODEL_CATALOG_WRITE = "model-catalog:write"
+    #: Reading the metrics through the Prometheus HTTP API (``/api/v1/prometheus``),
+    #: and nothing else: the scope of the key a Grafana data source holds. It reads the
+    #: same data ``metrics:read`` reads, but no Usage page read and no
+    #: ``/api/v1/time-series`` route.
+    PROMETHEUS_READ = "prometheus:read"
     SERVICE_UPTIME_READ = "service-uptime:read"
     SETTINGS_READ = "settings:read"
     SETTINGS_WRITE = "settings:write"

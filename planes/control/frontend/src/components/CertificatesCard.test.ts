@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import CertificatesCard from '@/components/CertificatesCard.vue'
 import {
   getCertificates,
+  getRootCertificatePem,
   rotateRootCertificate,
   setAdditionalCertificateNames,
   setCertificateSource,
@@ -17,10 +18,13 @@ import {
   type UnusableTrustedFileView,
 } from '@/utils/certificateCommands'
 import { downloadTextFile } from '@/utils/downloadTextFile'
+import { copyToClipboard } from '@/utils/clipboard'
+import { showFailureToast } from '@/utils/error'
 
 vi.mock('@/utils/certificateCommands', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/certificateCommands')>()),
   getCertificates: vi.fn(),
+  getRootCertificatePem: vi.fn(),
   rotateRootCertificate: vi.fn(),
   uploadCertificate: vi.fn(),
   setCertificateSource: vi.fn(),
@@ -28,6 +32,7 @@ vi.mock('@/utils/certificateCommands', async (importOriginal) => ({
   setMinimumTlsVersion: vi.fn(),
 }))
 vi.mock('@/utils/downloadTextFile', () => ({ downloadTextFile: vi.fn() }))
+vi.mock('@/utils/clipboard', () => ({ copyToClipboard: vi.fn() }))
 vi.mock('@/utils/error', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/error')>()),
   showFailureToast: vi.fn(() => '___probe___'),
@@ -177,10 +182,24 @@ async function mountCard() {
     // The real RouterLink needs a router instance; the docs link and the trusted
     // authorities' error report links are the ones this card renders, and the tests
     // read where the error report link goes.
-    global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } } },
+    global: {
+      stubs: {
+        RouterLink: {
+          props: ['to'],
+          template: '<a :href="typeof to === \'string\' ? to : JSON.stringify(to)"><slot /></a>',
+        },
+      },
+    },
   })
   await flushPromises()
   return wrapper
+}
+
+/** Choose a port's minimum TLS version in its dropdown, as a person does. */
+function chooseTls(port: string, version: string): void {
+  const select = byTestId(`certificates-minimum-tls-${port}-select`) as HTMLSelectElement
+  select.value = version
+  select.dispatchEvent(new Event('change'))
 }
 
 function byTestId(testId: string): HTMLElement | null {
@@ -198,6 +217,62 @@ afterEach(() => {
 })
 
 describe('CertificatesCard', () => {
+  it('explains each certificate source in its own part, from the info icon', async () => {
+    const wrapper = await mountCard()
+    byTestId('certificates-source-edge-control-plane-why')!.click()
+    await flushPromises()
+    const explained = byTestId('certificates-source-edge-control-plane-explained')!
+    expect([...explained.querySelectorAll('h4')].map((heading) => heading.textContent)).toEqual([
+      'Built-in',
+      'Uploaded',
+      'Installer files',
+    ])
+    expect(byTestId('certificates-source-edge-control-plane-issued-state')?.textContent?.trim()).toBe('In use.')
+    expect(byTestId('certificates-source-edge-control-plane-uploaded-state')?.textContent).toContain(
+      'Not available: No uploaded certificate is stored',
+    )
+    expect(byTestId('certificates-source-edge-control-plane-provisioned-state')?.textContent).toContain(
+      'installed without certificate files',
+    )
+    // Where the installer keeps the files lives in the guide alone, linked here.
+    expect(explained.querySelector('a')?.getAttribute('href')).toContain('provisioned-certificates')
+    wrapper.unmount()
+  })
+
+  it('names no path, setting or command of the installer: the guide holds them', async () => {
+    const wrapper = await mountCard()
+    for (const hint of document.body.querySelectorAll('[aria-label]')) {
+      expect(hint.getAttribute('aria-label')).not.toMatch(/\/etc\/onprem-ai\/control-plane|TLS_CERTIFICATE_FILE|install directory/)
+    }
+    expect(document.body.textContent).not.toMatch(/\/etc\/onprem-ai\/control-plane|TLS_CERTIFICATE_FILE|install directory/)
+    wrapper.unmount()
+  })
+
+  it('copies the root CA as the PEM text the control plane serves', async () => {
+    const pem = '-----BEGIN CERTIFICATE-----\n___probe___\n-----END CERTIFICATE-----\n'
+    vi.mocked(getRootCertificatePem).mockResolvedValue(pem)
+    const wrapper = await mountCard()
+    byTestId('certificates-root-copy')!.click()
+    await flushPromises()
+    expect(copyToClipboard).toHaveBeenCalledWith(pem, 'Root CA copied')
+    wrapper.unmount()
+  })
+
+  it('says why the root CA could not be copied', async () => {
+    const failure = new Error('___probe___ unreachable')
+    vi.mocked(getRootCertificatePem).mockRejectedValue(failure)
+    const wrapper = await mountCard()
+    byTestId('certificates-root-copy')!.click()
+    await flushPromises()
+    expect(copyToClipboard).not.toHaveBeenCalled()
+    expect(showFailureToast).toHaveBeenCalledWith(
+      'The root CA could not be copied',
+      failure,
+      'The root CA could not be copied',
+    )
+    wrapper.unmount()
+  })
+
   it('draws every part with absence markers when there is nothing to show', async () => {
     const wrapper = await mountCard()
     expect(byTestId('certificates-root-name')?.textContent).toBe('___probe___ root')
@@ -207,10 +282,12 @@ describe('CertificatesCard', () => {
       expect(byTestId(`certificates-uncovered-${endpoint}`)?.textContent).toBe('N/A')
       expect(byTestId(`certificates-provisioned-changed-${endpoint}`)?.textContent).toBe('N/A')
       // Every source option is drawn; the unavailable ones are disabled with the reason.
-      const installerFiles = byTestId(`certificates-source-${endpoint}-provisioned`) as HTMLButtonElement
+      const installerFiles = byTestId(`certificates-source-${endpoint}-provisioned`) as HTMLOptionElement
       expect(installerFiles.disabled).toBe(true)
-      expect(byTestId(`certificates-source-${endpoint}-provisioned-why`)?.getAttribute('title')).toContain('TLS_CERTIFICATE_FILE')
-      expect((byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLButtonElement).disabled).toBe(true)
+      expect(installerFiles.textContent).toBe('Installer files (not set at install)')
+      const uploaded = byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLOptionElement
+      expect(uploaded.disabled).toBe(true)
+      expect(uploaded.textContent).toBe('Uploaded (none stored)')
     }
     expect(byTestId('certificates-issued-empty')?.textContent?.trim()).toBe('No certificate is in use yet.')
     expect(byTestId('certificates-rotation-summary')?.textContent?.trim()).toBe('No rotation in progress.')
@@ -234,7 +311,7 @@ describe('CertificatesCard', () => {
     const wrapper = await mountCard()
     expect(byTestId('certificates-rotation-summary')?.textContent?.trim()).toBe(ROTATION_SUMMARY)
     expect((byTestId('certificates-rotate') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-rotate-why')?.getAttribute('title')).toContain('rotation is in progress')
+    expect(byTestId('certificates-rotate-why')?.getAttribute('aria-label')).toContain('rotation is in progress')
     wrapper.unmount()
   })
 
@@ -299,8 +376,12 @@ describe('CertificatesCard', () => {
     })
     const wrapper = await mountCard()
     expect(byTestId('certificates-source-text-edge-control-plane')?.textContent).toContain('Managed by the installer')
-    ;(byTestId('certificates-source-edge-control-plane-issued') as HTMLButtonElement).click()
+    const source = byTestId('certificates-source-edge-control-plane-select') as HTMLSelectElement
+    source.value = 'issued'
+    source.dispatchEvent(new Event('change'))
     await flushPromises()
+    // Until the change is confirmed, the dropdown shows the source in use.
+    expect(source.value).toBe('provisioned')
     expect(byTestId('certificates-source-takeover')?.textContent).toContain('will be ignored until you switch back')
     ;(byTestId('certificates-source-confirm') as HTMLButtonElement).click()
     await flushPromises()
@@ -316,7 +397,7 @@ describe('CertificatesCard', () => {
     authState.permissions = []
     const wrapper = await mountCard()
     expect((byTestId('certificates-rotate') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-rotate-why')?.getAttribute('title')).toBe(
+    expect(byTestId('certificates-rotate-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     expect((byTestId('certificates-upload-edge-inference-api') as HTMLButtonElement).disabled).toBe(true)
@@ -370,7 +451,7 @@ describe('CertificatesCard', () => {
     authState.permissions = []
     const wrapper = await mountCard()
     expect((byTestId('certificates-edit-names') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-edit-names-why')?.getAttribute('title')).toBe(
+    expect(byTestId('certificates-edit-names-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     wrapper.unmount()
@@ -432,13 +513,13 @@ describe('CertificatesCard', () => {
     await flushPromises()
     for (const port of ['inference_port', 'control_plane_port']) {
       expect(byTestId(`certificates-minimum-tls-${port}-loading`)).not.toBeNull()
-      expect(byTestId(`certificates-minimum-tls-${port}-1.2`)).toBeNull()
+      expect(byTestId(`certificates-minimum-tls-${port}-select`)).toBeNull()
     }
     answer(viewFixture())
     await flushPromises()
     for (const port of ['inference_port', 'control_plane_port']) {
       expect(byTestId(`certificates-minimum-tls-${port}-loading`)).toBeNull()
-      expect(byTestId(`certificates-minimum-tls-${port}-1.2`)?.getAttribute('aria-pressed')).toBe('true')
+      expect((byTestId(`certificates-minimum-tls-${port}-select`) as HTMLSelectElement).value).toBe('1.2')
     }
     wrapper.unmount()
   })
@@ -449,7 +530,7 @@ describe('CertificatesCard', () => {
       message: '___probe___ TLS 1.3 only on the control plane port',
     })
     const wrapper = await mountCard()
-    ;(byTestId('certificates-minimum-tls-control_plane_port-1.3') as HTMLButtonElement).click()
+    chooseTls('control_plane_port', '1.3')
     await flushPromises()
     expect(setMinimumTlsVersion).toHaveBeenCalledWith('control_plane_port', '1.3')
     const { toast } = await import('vue-sonner')
@@ -463,7 +544,7 @@ describe('CertificatesCard', () => {
       response: { status: 409, data: { detail: REFUSAL } },
     })
     const wrapper = await mountCard()
-    ;(byTestId('certificates-minimum-tls-inference_port-1.3') as HTMLButtonElement).click()
+    chooseTls('inference_port', '1.3')
     await flushPromises()
     expect(byTestId('certificates-minimum-tls-error')?.textContent).toContain(REFUSAL)
     wrapper.unmount()
@@ -479,21 +560,22 @@ describe('CertificatesCard', () => {
       }),
     )
     const wrapper = await mountCard()
-    expect((byTestId('certificates-minimum-tls-inference_port-1.2') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-minimum-tls-inference_port-1.3')?.getAttribute('aria-pressed')).toBe('true')
-    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toContain(
+    const inference = byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement
+    expect(inference.disabled).toBe(true)
+    expect(inference.value).toBe('1.3')
+    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('aria-label')).toContain(
       'MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3',
     )
     // The other port stays the page's.
-    expect((byTestId('certificates-minimum-tls-control_plane_port-1.3') as HTMLButtonElement).disabled).toBe(false)
+    expect((byTestId('certificates-minimum-tls-control_plane_port-select') as HTMLSelectElement).disabled).toBe(false)
     wrapper.unmount()
   })
 
   it('draws the minimum TLS version for an operator, disabled with the reason', async () => {
     authState.permissions = []
     const wrapper = await mountCard()
-    expect((byTestId('certificates-minimum-tls-inference_port-1.3') as HTMLButtonElement).disabled).toBe(true)
-    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('title')).toBe(
+    expect((byTestId('certificates-minimum-tls-inference_port-select') as HTMLSelectElement).disabled).toBe(true)
+    expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('aria-label')).toBe(
       'Changing certificates needs the permission certificates:write (the Administrator role).',
     )
     wrapper.unmount()

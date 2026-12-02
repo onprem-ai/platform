@@ -45,32 +45,43 @@
         <p class="text-xs text-muted-foreground">
           Install the root CA in your browsers to trust this control plane. Verify the
           fingerprint through a trusted channel first. Only the public certificate is
-          downloaded.
+          downloaded or copied; a client that takes it pasted, such as a Grafana data
+          source, takes the copied text.
         </p>
-        <div class="flex flex-wrap justify-end gap-2">
+        <div class="flex flex-wrap gap-2">
+          <Button as-child variant="outline">
+            <RouterLink :to="documentationPageLocation(BROWSER_TRUST_DOCS)">
+              <BookOpen class="h-4 w-4" />
+              Installation Instructions
+            </RouterLink>
+          </Button>
+          <Button
+            variant="outline"
+            data-testid="certificates-root-copy"
+            title="Copy the root CA as PEM text, for a client that takes it pasted, such as a Grafana data source"
+            @click="copyRootCertificate"
+          >
+            <Copy class="h-4 w-4" />
+            Copy Root CA
+          </Button>
+          <Button as-child variant="outline">
+            <a href="/api/certificates/ca.crt" :download="view?.root.download_filename ?? 'onprem-ai-root-ca.crt'">
+              <Download class="h-4 w-4" />
+              Download Root CA
+            </a>
+          </Button>
           <span class="inline-flex items-center gap-1">
             <Button
-              variant="destructive"
+              variant="outline"
               data-testid="certificates-rotate"
               :disabled="!canRotate"
               @click="openRotateDialog"
             >
+              <RotateCw class="h-4 w-4" />
               Rotate Root CA
             </Button>
-            <TitleHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
+            <InfoHint v-if="!canRotate" data-testid="certificates-rotate-why" :text="rotateDisabledReason" />
           </span>
-          <Button as-child variant="outline">
-            <RouterLink :to="{ name: RouteNames.Docs, query: { page: BROWSER_TRUST_DOCS } }">
-              <BookOpen class="h-4 w-4 mr-2" />
-              Installation Instructions
-            </RouterLink>
-          </Button>
-          <Button as-child>
-            <a href="/api/certificates/ca.crt" :download="view?.root.download_filename ?? 'onprem-ai-root-ca.crt'">
-              <Download class="h-4 w-4 mr-2" />
-              Download Root CA
-            </a>
-          </Button>
         </div>
       </section>
 
@@ -78,7 +89,7 @@
       <section class="space-y-2" data-testid="certificates-additional-names">
         <h3 class="flex items-center gap-1 text-sm font-medium">
           Additional names
-          <TitleHint :text="ADDITIONAL_NAMES_INFO" />
+          <InfoHint :text="ADDITIONAL_NAMES_INFO" />
         </h3>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span class="break-all" data-testid="certificates-additional-names-list">{{ additionalNamesText }}</span>
@@ -93,7 +104,7 @@
               <Pencil class="h-4 w-4 mr-2" />
               Edit names
             </Button>
-            <TitleHint
+            <InfoHint
               v-if="!canChangeCertificates || view === null"
               data-testid="certificates-edit-names-why"
               :text="!canChangeCertificates ? ADMINISTRATORS_ONLY : 'The certificates could not be read; the message above says why.'"
@@ -106,7 +117,7 @@
       <section class="space-y-2" data-testid="certificates-minimum-tls">
         <h3 class="flex items-center gap-1 text-sm font-medium">
           Minimum TLS version
-          <TitleHint :text="MINIMUM_TLS_INFO" />
+          <InfoHint :text="MINIMUM_TLS_INFO" />
         </h3>
         <div
           v-for="port in EDGE_PORTS"
@@ -120,20 +131,21 @@
             class="h-3.5 w-3.5 animate-spin text-muted-foreground"
             :data-testid="`certificates-minimum-tls-${port}-loading`"
           />
-          <span v-else class="inline-flex items-center gap-1" role="radiogroup" :aria-label="`Minimum TLS version for ${PORT_TITLES[port]}`">
-            <Button
-              v-for="option in TLS_OPTIONS"
-              :key="option.version"
-              size="sm"
-              :variant="minimumTlsOf(port)?.minimum_tls_version === option.version ? 'default' : 'outline'"
-              :aria-pressed="minimumTlsOf(port)?.minimum_tls_version === option.version"
-              :data-testid="`certificates-minimum-tls-${port}-${option.version}`"
+          <span v-else class="inline-flex items-center gap-1">
+            <select
+              :value="minimumTlsOf(port)?.minimum_tls_version ?? ''"
+              :aria-label="`Minimum TLS version for ${PORT_TITLES[port]}`"
+              :data-testid="`certificates-minimum-tls-${port}-select`"
               :disabled="minimumTlsDisabledReason(port) !== null || busy"
-              @click="chooseMinimumTls(port, option.version)"
+              class="h-8 rounded-md border border-input bg-background px-2 text-xs disabled:opacity-50"
+              @change="chooseMinimumTls(port, ($event.target as HTMLSelectElement).value as MinimumTlsVersion)"
             >
-              {{ option.label }}
-            </Button>
-            <TitleHint
+              <option v-if="minimumTlsOf(port) === null" value="" disabled>N/A</option>
+              <option v-for="option in TLS_OPTIONS" :key="option.version" :value="option.version">
+                {{ option.label }}
+              </option>
+            </select>
+            <InfoHint
               v-if="minimumTlsDisabledReason(port) !== null"
               :data-testid="`certificates-minimum-tls-${port}-why`"
               :text="minimumTlsDisabledReason(port) ?? ''"
@@ -158,24 +170,53 @@
           :data-testid="`certificates-public-${surface.endpoint}`"
         >
           <div class="text-sm font-medium">{{ SURFACE_TITLES[surface.endpoint] }}</div>
-          <div class="flex flex-wrap items-center gap-2" role="radiogroup" :aria-label="`Certificate source for ${SURFACE_TITLES[surface.endpoint]}`">
-            <span v-for="option in SOURCE_OPTIONS" :key="option.source" class="inline-flex items-center gap-1">
-              <Button
-                size="sm"
-                :variant="surface.view?.certificate_source === option.source ? 'default' : 'outline'"
-                :data-testid="`certificates-source-${surface.endpoint}-${option.source}`"
-                :aria-pressed="surface.view?.certificate_source === option.source"
+          <!-- Where the port's certificate comes from: a dropdown of the three sources.
+               Choosing another one opens the confirmation below; cancelled, the
+               dropdown shows the source in use again. A source that cannot be chosen
+               is a disabled option with its reason in short, and the full reasons are
+               behind the hint beside the dropdown. -->
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-muted-foreground">Certificate source:</span>
+            <select
+              :value="surface.view?.certificate_source ?? ''"
+              :aria-label="`Certificate source for ${SURFACE_TITLES[surface.endpoint]}`"
+              :data-testid="`certificates-source-${surface.endpoint}-select`"
+              :disabled="sourceSelectDisabledReason(surface.view) !== null"
+              class="h-8 rounded-md border border-input bg-background px-2 text-xs disabled:opacity-50"
+              @change="onSourceChange(surface.endpoint, $event)"
+            >
+              <option v-if="surface.view === null" value="" disabled>N/A</option>
+              <option
+                v-for="option in SOURCE_OPTIONS"
+                :key="option.source"
+                :value="option.source"
                 :disabled="sourceDisabledReason(surface.view, option.source) !== null"
-                @click="chooseSource(surface.endpoint, option.source)"
-              >
-                {{ option.label }}
-              </Button>
-              <TitleHint
-                v-if="sourceDisabledReason(surface.view, option.source) !== null"
-                :data-testid="`certificates-source-${surface.endpoint}-${option.source}-why`"
-                :text="sourceDisabledReason(surface.view, option.source) ?? ''"
-              />
-            </span>
+                :data-testid="`certificates-source-${surface.endpoint}-${option.source}`"
+              >{{ sourceOptionLabel(surface.view, option) }}</option>
+            </select>
+            <InfoHint
+              :data-testid="`certificates-source-${surface.endpoint}-why`"
+              :text="sourceHint(surface.view)"
+              title="Certificate sources"
+            >
+              <div class="space-y-3 text-sm" :data-testid="`certificates-source-${surface.endpoint}-explained`">
+                <p v-if="sourceSelectDisabledReason(surface.view) !== null" class="text-muted-foreground">
+                  {{ sourceSelectDisabledReason(surface.view) }}
+                </p>
+                <section v-for="option in SOURCE_OPTIONS" :key="option.source" class="space-y-1">
+                  <h4 class="font-medium">{{ option.label }}</h4>
+                  <p>{{ SOURCE_DESCRIPTIONS[option.source] }}</p>
+                  <p class="text-muted-foreground" :data-testid="`certificates-source-${surface.endpoint}-${option.source}-state`">
+                    {{ sourceState(surface.view, option.source) }}
+                  </p>
+                  <RouterLink
+                    v-if="option.source === 'provisioned'"
+                    :to="documentationPageLocation(PROVISIONED_CERTIFICATES_DOCS)"
+                    class="text-primary underline"
+                  >Certificates from files on the machine</RouterLink>
+                </section>
+              </div>
+            </InfoHint>
           </div>
           <p class="text-xs text-muted-foreground" :data-testid="`certificates-source-text-${surface.endpoint}`">
             {{ sourceText(surface.view) }}
@@ -193,10 +234,18 @@
             >{{ surface.view && surface.view.uncovered_machine_addresses.length > 0 ? surface.view.uncovered_machine_addresses.join(', ') : ABSENT }}</span>
             <span class="flex items-center gap-1 text-muted-foreground">
               Installer files:
-              <TitleHint :text="SOURCE_PATHS_INFO" />
+              <InfoHint :text="SOURCE_PATHS_INFO" title="Installer files">
+                <p class="text-sm">
+                  {{ SOURCE_PATHS_INFO }}
+                  <RouterLink
+                    :to="documentationPageLocation(PROVISIONED_CERTIFICATES_DOCS)"
+                    class="text-primary underline"
+                  >Certificates from files on the machine</RouterLink>
+                </p>
+              </InfoHint>
             </span>
             <span :data-testid="`certificates-installer-files-${surface.endpoint}`">
-              {{ surface.view?.provisioned_available ? '<install directory>/tls/certificate.pem, <install directory>/tls/private-key.pem' : ABSENT }}
+              {{ surface.view?.provisioned_available ? 'Given at install' : ABSENT }}
             </span>
             <span class="text-muted-foreground">Last read:</span>
             <span :data-testid="`certificates-installer-read-${surface.endpoint}`">{{ formatDateTime(surface.view?.provisioned_files_read_at ?? null) }}</span>
@@ -218,7 +267,7 @@
                 <Upload class="h-4 w-4 mr-2" />
                 Upload certificate
               </Button>
-              <TitleHint v-if="!canChangeCertificates" :text="ADMINISTRATORS_ONLY" />
+              <InfoHint v-if="!canChangeCertificates" :text="ADMINISTRATORS_ONLY" />
             </span>
           </div>
         </div>
@@ -554,10 +603,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineComponent, h, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from 'vue-sonner'
-import { BookOpen, Copy, Download, History, Info, Loader2, Pencil, ShieldCheck, Upload } from 'lucide-vue-next'
-import { RouteNames } from '@/router/route-names'
+import { BookOpen, Copy, Download, History, Loader2, Pencil, RotateCw, ShieldCheck, Upload } from 'lucide-vue-next'
+import { documentationPageLocation } from '@/composables/useDocumentation'
 import { ConfigPageSectionIds } from '@/constants/configPageSections'
 import { useAuthStore } from '@/stores/auth'
 import { copyToClipboard } from '@/utils/clipboard'
@@ -569,6 +618,7 @@ import { errorReportDetailPath } from '@/utils/errorReports'
 import { apiFailureWithDiagnosticsOf, showFailureToast, type ApiFailure } from '@/utils/error'
 import {
   getCertificates,
+  getRootCertificatePem,
   rotateRootCertificate,
   setAdditionalCertificateNames,
   setCertificateSource,
@@ -605,8 +655,13 @@ const ABSENT = 'N/A'
 const BROWSER_TRUST_DOCS = 'guides/browser-certificate-trust'
 const ADMINISTRATORS_ONLY =
   'Changing certificates needs the permission certificates:write (the Administrator role).'
+/** The guide that says where the installer keeps certificate files and how to give it
+ * others. The card names no path, variable or command of the installer: they live in
+ * that guide alone, which a Go test (ctl/internal/controlplane) checks against the
+ * installer's own layout, so a moved folder cannot leave stale text on this card. */
+const PROVISIONED_CERTIFICATES_DOCS = 'guides/provisioned-certificates'
 const SOURCE_PATHS_INFO =
-  'Set when the control plane was installed. To use different files, set TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE in /etc/onprem-ai/control-plane/config.env and run sudo onprem-ai-ctl install. If that file does not exist yet, write into it every setting in effect that you want to keep: sudo onprem-ai-ctl doctor names the files that hold them.'
+  'The certificate files given when the control plane was installed, which it keeps a copy of and follows. Where they are kept, and how to give other files:'
 const PASSWORD_HINT =
   'An account that signs in with single sign-on leaves this empty; it needs a sign-in within the last 10 minutes instead.'
 const TAKEOVER_WARNING =
@@ -658,19 +713,6 @@ const SOURCE_CONFIRMATIONS: Record<CertificateSource, string> = {
   uploaded: 'Browsers and API clients get the certificate you uploaded last.',
   provisioned: "The control plane reads the installer's certificate files now, checks them, and follows them from then on.",
 }
-
-/** An info icon whose hover text says why, or where a value comes from. The shared
- * `InfoHint` (a click that opens a popover or a dialog) carries the longer
- * explanations; this one stays for the one-line glosses. */
-const TitleHint = defineComponent({
-  props: { text: { type: String, required: true } },
-  setup(props) {
-    return () =>
-      h('span', { class: 'inline-flex cursor-help text-muted-foreground', title: props.text, 'aria-label': props.text }, [
-        h(Info, { class: 'h-3.5 w-3.5' }),
-      ])
-  },
-})
 
 const authStore = useAuthStore()
 const canChangeCertificates = computed(() => authStore.can('certificates:write'))
@@ -751,15 +793,70 @@ function sourceDisabledReason(surface: PublicCertificateView | null, source: Cer
     return 'No uploaded certificate is stored. Use Upload certificate below.'
   }
   if (source === 'provisioned' && !surface.provisioned_available) {
-    return 'This control plane was installed without a certificate. Set TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE in /etc/onprem-ai/control-plane/config.env and run sudo onprem-ai-ctl install to provide one. If that file does not exist yet, write into it every setting in effect that you want to keep: sudo onprem-ai-ctl doctor names the files that hold them.'
+    return 'This control plane was installed without certificate files. The guide below says how to give it some.'
   }
   return null
+}
+
+/** Why the whole dropdown is disabled: no permission, or nothing read to change. */
+function sourceSelectDisabledReason(surface: PublicCertificateView | null): string | null {
+  if (!canChangeCertificates.value) return ADMINISTRATORS_ONLY
+  if (surface === null) return 'The certificates could not be read; the message above says why.'
+  return null
+}
+
+/** A source's line in the dropdown: its name, and for one that cannot be chosen
+ * the reason in short (the hint beside the dropdown has it in full). */
+const SOURCE_UNAVAILABLE_SHORT: Partial<Record<CertificateSource, string>> = {
+  uploaded: 'none stored',
+  provisioned: 'not set at install',
+}
+function sourceOptionLabel(
+  surface: PublicCertificateView | null,
+  option: { source: CertificateSource; label: string },
+): string {
+  if (surface === null || sourceSelectDisabledReason(surface) !== null) return option.label
+  const short = SOURCE_UNAVAILABLE_SHORT[option.source]
+  return sourceDisabledReason(surface, option.source) !== null && short
+    ? `${option.label} (${short})`
+    : option.label
+}
+
+/** What the info icon beside the dropdown is announced as; its dialog explains each
+ * source in its own part. */
+function sourceHint(surface: PublicCertificateView | null): string {
+  return sourceSelectDisabledReason(surface) ?? 'The certificate sources: what each is, and which can be chosen'
+}
+
+/** What each certificate source is, one sentence each, in the sources dialog. */
+const SOURCE_DESCRIPTIONS: Record<CertificateSource, string> = {
+  issued: "A certificate from this control plane's own root CA. Browsers and API clients trust it once the root CA is installed in them.",
+  uploaded: "A certificate from your company's or a public certificate authority, uploaded below.",
+  provisioned: 'Certificate files on the machine, given when the control plane was installed. The control plane follows their renewals.',
+}
+
+/** A source's state in the sources dialog: in use, can be chosen, or why not. */
+function sourceState(surface: PublicCertificateView | null, source: CertificateSource): string {
+  if (surface === null) return ABSENT
+  if (surface.certificate_source === source) return 'In use.'
+  const reason = sourceDisabledReason(surface, source)
+  if (reason !== null) return `Not available: ${reason}`
+  return 'Can be chosen in the dropdown.'
+}
+
+function onSourceChange(endpoint: Surface, event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const chosen = select.value as CertificateSource
+  // The dropdown keeps showing the source in use until the change is confirmed and
+  // the control plane answers; a cancelled confirmation changes nothing.
+  select.value = surfaces.value.find((surface) => surface.endpoint === endpoint)?.view?.certificate_source ?? ''
+  chooseSource(endpoint, chosen)
 }
 
 function sourceText(surface: PublicCertificateView | null): string {
   if (surface === null) return ABSENT
   if (surface.certificate_source === 'provisioned') {
-    return `Managed by the installer: this certificate follows the files in <install directory>/tls/, last read ${formatDateTime(surface.provisioned_files_read_at)}.`
+    return `Managed by the installer: this certificate follows the files given at install, last read ${formatDateTime(surface.provisioned_files_read_at)}.`
   }
   if (surface.certificate_source === 'uploaded') {
     return 'Your uploaded certificate. The control plane cannot renew it: upload a renewed one before it expires.'
@@ -811,6 +908,16 @@ async function load(): Promise<void> {
     loadError.value = apiFailureWithDiagnosticsOf(error, 'The certificates could not be read')
   } finally {
     answered.value = true
+  }
+}
+
+/** Copy the root CA's PEM text, read from the same address Download Root CA saves. */
+async function copyRootCertificate(): Promise<void> {
+  const failureTitle = 'The root CA could not be copied'
+  try {
+    await copyToClipboard(await getRootCertificatePem(), 'Root CA copied')
+  } catch (error) {
+    showFailureToast(failureTitle, error, failureTitle)
   }
 }
 

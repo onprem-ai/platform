@@ -284,6 +284,35 @@ describe('the sections of a page', () => {
     wrapper.unmount()
   })
 
+  it('opens a link to one of the app\'s pages in the app, and leaves /api links to the browser', async () => {
+    vi.mocked(axios.get).mockImplementation((url: string, config?: unknown) => {
+      if (url === '/api/docs/index') return Promise.resolve({ data: INDEX })
+      if (url === '/api/version') {
+        return Promise.resolve({
+          data: { control_plane_version: '5.5.0', development_checkout: false, features: {} },
+        })
+      }
+      const file = (config as { params: { file: string } }).params.file
+      const page = answer(file)
+      page.data.content =
+        `# ${file}\n\nOpen <a href="/config/security#certificates" data-testid="app-link">the certificates</a>`
+        + ' or <a href="/api/certificates/ca.crt" data-testid="api-link">the file</a>.'
+      return Promise.resolve(page)
+    })
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    router.addRoute({ path: '/config/:tab?', name: 'config-probe', component: { template: '<div />' } })
+    await flushPromises()
+
+    const apiClick = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+    wrapper.get('[data-testid="api-link"]').element.dispatchEvent(apiClick)
+    expect(apiClick.defaultPrevented).toBe(false)
+
+    await wrapper.get('[data-testid="app-link"]').trigger('click', { button: 0 })
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/config/security#certificates')
+    wrapper.unmount()
+  })
+
   it('puts a section the index opens in the address', async () => {
     const wrapper = await mountPage('/docs/concepts/architecture')
     await flushPromises()

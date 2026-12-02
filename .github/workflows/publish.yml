@@ -1463,16 +1463,36 @@ jobs:
           # record by the assembler: one record answers which node build,
           # which vmagent, and which images combine. Each index must list
           # exactly linux/amd64 and linux/arm64.
+          # The joins run in parallel, and each asks the license server's
+          # registry token endpoint for its scope: a burst can answer
+          # 429 Too Many Requests (v5.10.2-rc.1). A 429 is retried after a
+          # growing pause, up to 5 attempts; every other failure, and a 429
+          # that persists, fails at once with the command's own output.
+          registry_retry() {
+            local attempt output
+            for attempt in 1 2 3 4 5; do
+              if output="$("$@" 2>&1)"; then
+                printf '%s\n' "$output"
+                return 0
+              fi
+              if ! grep -q '429 Too Many Requests' <<<"$output" || (( attempt == 5 )); then
+                printf '%s\n' "$output" >&2
+                return 1
+              fi
+              echo "The registry token endpoint answered 429 Too Many Requests (attempt $attempt of 5); retrying in $((attempt * 5)) seconds: $*" >&2
+              sleep $((attempt * 5))
+            done
+          }
           join_image() {
             local component="$1" reference="$2" on_demand="$3" built_once="$4" raw platforms digest
-            if [[ "$built_once" == false ]] || ! docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then
-              docker buildx imagetools create -t "$reference" "$reference-amd64" "$reference-arm64"
+            if [[ "$built_once" == false ]] || ! registry_retry docker buildx imagetools inspect "$reference" >/dev/null 2>&1; then
+              registry_retry docker buildx imagetools create -t "$reference" "$reference-amd64" "$reference-arm64"
             fi
-            raw="$(docker buildx imagetools inspect --raw "$reference")"
+            raw="$(registry_retry docker buildx imagetools inspect --raw "$reference")"
             platforms="$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(",")' <<<"$raw")"
             [[ "$platforms" == "linux/amd64,linux/arm64" ]] ||
               { echo "::error::$reference lists $platforms, not exactly linux/amd64 and linux/arm64."; return 1; }
-            digest="$(docker buildx imagetools inspect "$reference" --format '{{json .Manifest}}' | jq -r .digest)"
+            digest="$(registry_retry docker buildx imagetools inspect "$reference" --format '{{json .Manifest}}' | jq -r .digest)"
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] ||
               { echo "::error::could not read the digest of $reference (got '$digest')."; return 1; }
             # An on-demand image (release/built-once-images.txt) is in the

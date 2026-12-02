@@ -170,25 +170,36 @@
           :data-testid="`certificates-public-${surface.endpoint}`"
         >
           <div class="text-sm font-medium">{{ SURFACE_TITLES[surface.endpoint] }}</div>
-          <div class="flex flex-wrap items-center gap-2" role="radiogroup" :aria-label="`Certificate source for ${SURFACE_TITLES[surface.endpoint]}`">
-            <span v-for="option in SOURCE_OPTIONS" :key="option.source" class="inline-flex items-center gap-1">
-              <Button
-                size="sm"
-                :variant="surface.view?.certificate_source === option.source ? 'default' : 'outline'"
-                :data-testid="`certificates-source-${surface.endpoint}-${option.source}`"
-                :aria-pressed="surface.view?.certificate_source === option.source"
+          <!-- Where the port's certificate comes from: a dropdown of the three sources.
+               Choosing another one opens the confirmation below; cancelled, the
+               dropdown shows the source in use again. A source that cannot be chosen
+               is a disabled option with its reason in short, and the full reasons are
+               behind the hint beside the dropdown. -->
+          <label class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="text-muted-foreground">Certificate source:</span>
+            <select
+              :value="surface.view?.certificate_source ?? ''"
+              :aria-label="`Certificate source for ${SURFACE_TITLES[surface.endpoint]}`"
+              :data-testid="`certificates-source-${surface.endpoint}-select`"
+              :disabled="sourceSelectDisabledReason(surface.view) !== null"
+              class="h-8 rounded-md border border-input bg-background px-2 text-xs disabled:opacity-50"
+              @change="onSourceChange(surface.endpoint, $event)"
+            >
+              <option v-if="surface.view === null" value="" disabled>N/A</option>
+              <option
+                v-for="option in SOURCE_OPTIONS"
+                :key="option.source"
+                :value="option.source"
                 :disabled="sourceDisabledReason(surface.view, option.source) !== null"
-                @click="chooseSource(surface.endpoint, option.source)"
-              >
-                {{ option.label }}
-              </Button>
-              <TitleHint
-                v-if="sourceDisabledReason(surface.view, option.source) !== null"
-                :data-testid="`certificates-source-${surface.endpoint}-${option.source}-why`"
-                :text="sourceDisabledReason(surface.view, option.source) ?? ''"
-              />
-            </span>
-          </div>
+                :data-testid="`certificates-source-${surface.endpoint}-${option.source}`"
+              >{{ sourceOptionLabel(surface.view, option) }}</option>
+            </select>
+            <TitleHint
+              v-if="sourceHint(surface.view) !== null"
+              :data-testid="`certificates-source-${surface.endpoint}-why`"
+              :text="sourceHint(surface.view) ?? ''"
+            />
+          </label>
           <p class="text-xs text-muted-foreground" :data-testid="`certificates-source-text-${surface.endpoint}`">
             {{ sourceText(surface.view) }}
           </p>
@@ -767,6 +778,51 @@ function sourceDisabledReason(surface: PublicCertificateView | null, source: Cer
     return 'This control plane was installed without a certificate. Set TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE in /etc/onprem-ai/control-plane/config.env and run sudo onprem-ai-ctl install to provide one. If that file does not exist yet, write into it every setting in effect that you want to keep: sudo onprem-ai-ctl doctor names the files that hold them.'
   }
   return null
+}
+
+/** Why the whole dropdown is disabled: no permission, or nothing read to change. */
+function sourceSelectDisabledReason(surface: PublicCertificateView | null): string | null {
+  if (!canChangeCertificates.value) return ADMINISTRATORS_ONLY
+  if (surface === null) return 'The certificates could not be read; the message above says why.'
+  return null
+}
+
+/** A source's line in the dropdown: its name, and for one that cannot be chosen
+ * the reason in short (the hint beside the dropdown has it in full). */
+const SOURCE_UNAVAILABLE_SHORT: Partial<Record<CertificateSource, string>> = {
+  uploaded: 'none stored',
+  provisioned: 'not set at install',
+}
+function sourceOptionLabel(
+  surface: PublicCertificateView | null,
+  option: { source: CertificateSource; label: string },
+): string {
+  if (surface === null || sourceSelectDisabledReason(surface) !== null) return option.label
+  const short = SOURCE_UNAVAILABLE_SHORT[option.source]
+  return sourceDisabledReason(surface, option.source) !== null && short
+    ? `${option.label} (${short})`
+    : option.label
+}
+
+/** The hint beside the dropdown: why it is disabled, or why each source that cannot
+ * be chosen cannot, one line per source; null when every source can be chosen. */
+function sourceHint(surface: PublicCertificateView | null): string | null {
+  const whole = sourceSelectDisabledReason(surface)
+  if (whole !== null) return whole
+  const reasons = SOURCE_OPTIONS.flatMap((option) => {
+    const reason = sourceDisabledReason(surface, option.source)
+    return reason === null ? [] : [`${option.label}: ${reason}`]
+  })
+  return reasons.length > 0 ? reasons.join('\n') : null
+}
+
+function onSourceChange(endpoint: Surface, event: Event): void {
+  const select = event.target as HTMLSelectElement
+  const chosen = select.value as CertificateSource
+  // The dropdown keeps showing the source in use until the change is confirmed and
+  // the control plane answers; a cancelled confirmation changes nothing.
+  select.value = surfaces.value.find((surface) => surface.endpoint === endpoint)?.view?.certificate_source ?? ''
+  chooseSource(endpoint, chosen)
 }
 
 function sourceText(surface: PublicCertificateView | null): string {

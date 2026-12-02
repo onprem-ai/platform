@@ -244,10 +244,16 @@ describe('CertificatesCard', () => {
       expect(byTestId(`certificates-uncovered-${endpoint}`)?.textContent).toBe('N/A')
       expect(byTestId(`certificates-provisioned-changed-${endpoint}`)?.textContent).toBe('N/A')
       // Every source option is drawn; the unavailable ones are disabled with the reason.
-      const installerFiles = byTestId(`certificates-source-${endpoint}-provisioned`) as HTMLButtonElement
+      const installerFiles = byTestId(`certificates-source-${endpoint}-provisioned`) as HTMLOptionElement
       expect(installerFiles.disabled).toBe(true)
-      expect(byTestId(`certificates-source-${endpoint}-provisioned-why`)?.getAttribute('title')).toContain('TLS_CERTIFICATE_FILE')
-      expect((byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLButtonElement).disabled).toBe(true)
+      expect(installerFiles.textContent).toBe('Installer files (not set at install)')
+      const uploaded = byTestId(`certificates-source-${endpoint}-uploaded`) as HTMLOptionElement
+      expect(uploaded.disabled).toBe(true)
+      expect(uploaded.textContent).toBe('Uploaded (none stored)')
+      const why = byTestId(`certificates-source-${endpoint}-why`)?.getAttribute('title') ?? ''
+      expect(why).toContain('Installer files: This control plane was installed without a certificate')
+      expect(why).toContain('TLS_CERTIFICATE_FILE')
+      expect(why).toContain('Uploaded: No uploaded certificate is stored')
     }
     expect(byTestId('certificates-issued-empty')?.textContent?.trim()).toBe('No certificate is in use yet.')
     expect(byTestId('certificates-rotation-summary')?.textContent?.trim()).toBe('No rotation in progress.')
@@ -336,8 +342,12 @@ describe('CertificatesCard', () => {
     })
     const wrapper = await mountCard()
     expect(byTestId('certificates-source-text-edge-control-plane')?.textContent).toContain('Managed by the installer')
-    ;(byTestId('certificates-source-edge-control-plane-issued') as HTMLButtonElement).click()
+    const source = byTestId('certificates-source-edge-control-plane-select') as HTMLSelectElement
+    source.value = 'issued'
+    source.dispatchEvent(new Event('change'))
     await flushPromises()
+    // Until the change is confirmed, the dropdown shows the source in use.
+    expect(source.value).toBe('provisioned')
     expect(byTestId('certificates-source-takeover')?.textContent).toContain('will be ignored until you switch back')
     ;(byTestId('certificates-source-confirm') as HTMLButtonElement).click()
     await flushPromises()

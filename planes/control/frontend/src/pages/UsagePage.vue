@@ -5,11 +5,7 @@
       <h1 class="text-2xl font-semibold">Usage</h1>
       <div class="ml-auto flex items-center gap-2">
         <span v-if="tokenUsage?.timezone" class="text-[10px] text-muted-foreground font-mono">{{ tokenUsage.timezone }}</span>
-        <ToggleGroup v-model="viewDays" type="single" variant="outline" size="sm">
-          <ToggleGroupItem :value="1">24h</ToggleGroupItem>
-          <ToggleGroupItem :value="3">3d</ToggleGroupItem>
-          <ToggleGroupItem :value="30">30d</ToggleGroupItem>
-        </ToggleGroup>
+        <ViewDaysTabs v-model="viewDays" />
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
             <button
@@ -199,10 +195,15 @@
               <h2 class="text-2xl font-semibold">{{ breakdownView === 'model' ? 'Breakdown by Model' : 'Breakdown by API gateway key' }}</h2>
               <!-- Global breakdown toggle: drives the row grouping of BOTH
                    the LLM and passthrough rows below (passthrough "models" are paths). -->
-              <ToggleGroup v-model="breakdownView" type="single" variant="outline" size="sm">
-                <ToggleGroupItem value="model">Model</ToggleGroupItem>
-                <ToggleGroupItem value="api_key">API gateway key</ToggleGroupItem>
-              </ToggleGroup>
+              <Tabs
+                :model-value="breakdownView"
+                @update:model-value="(value) => (breakdownView = value as UsageBreakdownView)"
+              >
+                <TabsList data-testid="usage-breakdown-tabs">
+                  <TabsTrigger value="model">Model</TabsTrigger>
+                  <TabsTrigger value="api_key">API gateway key</TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
             <div class="space-y-4">
@@ -324,7 +325,8 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { BarChart3, RefreshCw, AlertCircle, Check, Menu } from 'lucide-vue-next'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import ViewDaysTabs from '@/components/ViewDaysTabs.vue'
 import {
   DropdownMenu,
   DropdownMenuPortal,
@@ -344,7 +346,7 @@ import RejectionsBar from '@/components/RejectionsBar.vue'
 import { provideHoverSync } from '@/composables/useHoverSync'
 import { useMonitoring, type RejectionDayData } from '@/composables/useMonitoring'
 import { useViewDays } from '@/composables/useViewDays'
-import { useUsageBreakdownView } from '@/composables/useUsageBreakdownView'
+import { useUsageBreakdownView, type UsageBreakdownView } from '@/composables/useUsageBreakdownView'
 import { useLiveStream } from '@/stores/liveStats'
 
 provideHoverSync()
@@ -466,19 +468,13 @@ const sortedPassthroughApiKeyRows = computed(() =>
     .sort((a, b) => compareApiGatewayKeyNames(a.api_gateway_key_name, b.api_gateway_key_name)),
 )
 
-watch(viewDays, (v, old) => {
-  if (!v) { viewDays.value = old!; return }
+watch(viewDays, (v) => {
   fetchTokenUsage(v)
   fetchPassthroughRequestUsage(v)
   fetchGpuPowerUsage(v)
   fetchRejectionsTimeline(v)
   fetchKvCacheUtilization(v)
 }, { immediate: true })
-
-// ToggleGroup deselect yields undefined; restore the previous view instead.
-watch(breakdownView, (v, old) => {
-  if (!v) breakdownView.value = old!
-})
 
 function refresh() {
   fetchTokenUsage(viewDays.value)

@@ -1,15 +1,15 @@
 name: sonar
 
 # The SonarCloud analysis: cross-language quality gate over the whole
-# repository, run after the publish pipeline's gates pass. The findings
-# feed the plow workflow (fetch highest severity via API, triage false
-# positives, time-boxed fixes, document failures for human review) — the
-# same practice the predecessor project ran, with its documented
-# exclusions carried forward verbatim.
+# repository, run on every push to main once its Component Tests pass, so
+# each merge is analysed within minutes. The findings feed the plow workflow
+# (fetch highest severity via API, triage false positives, time-boxed fixes,
+# document failures for human review); sonar-project.properties carries the
+# exclusions, each with its reason.
 
 on:
   workflow_run:
-    workflows: ["publish"]
+    workflows: ["Component Tests"]
     types: [completed]
     branches: [main]
 
@@ -20,7 +20,14 @@ jobs:
   sonarcloud:
     name: SonarCloud Analysis
     runs-on: ubuntu-latest
-    if: github.event.workflow_run.conclusion == 'success'
+    # Only a push to this repository's main: branches: [main] matches the head
+    # branch's name alone, so a pull request from a fork whose branch is also
+    # named main would otherwise run this job, with SONAR_TOKEN, on the fork's
+    # code.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     env:
       HAS_SONAR_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
       HAS_GIST_SECRET: ${{ secrets.GIST_SECRET != '' }}

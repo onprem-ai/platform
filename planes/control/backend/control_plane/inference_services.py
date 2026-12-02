@@ -1981,7 +1981,8 @@ async def _existing_inference_services(
                 DesiredInferenceServiceReplicaRow.removal_requested_at.is_(None),
             )
         )
-    ).all()
+    ).tuples().all()
+    replica_ids = [replica_id for _, _, replica_id, _, _ in replica_rows]
     undeploying = await _service_ids_being_undeployed(
         database_session, [service.inference_service_id for service in services]
     )
@@ -1995,12 +1996,12 @@ async def _existing_inference_services(
             )
             .where(
                 DesiredInferenceServiceReplicaGpuAssignmentRow.inference_service_replica_id.in_(
-                    [row.inference_service_replica_id for row in replica_rows]
+                    replica_ids
                 )
             )
             .order_by(DesiredInferenceServiceReplicaGpuAssignmentRow.position)
         )
-    ).all():
+    ).tuples().all():
         gpus_by_replica.setdefault(replica_id, []).append(gpu_uuid)
     attachments_by_replica: dict[str, list[DesiredInferenceServiceReplicaEnvFileAttachmentRow]] = {}
     for attachment in (
@@ -2008,7 +2009,7 @@ async def _existing_inference_services(
             select(DesiredInferenceServiceReplicaEnvFileAttachmentRow)
             .where(
                 DesiredInferenceServiceReplicaEnvFileAttachmentRow.inference_service_replica_id.in_(
-                    [row.inference_service_replica_id for row in replica_rows]
+                    replica_ids
                 )
             )
             .order_by(DesiredInferenceServiceReplicaEnvFileAttachmentRow.position)
@@ -2020,7 +2021,7 @@ async def _existing_inference_services(
     node_names_by_service: dict[str, list[str]] = {}
     replicas_by_service: dict[str, list[ExistingInferenceServiceReplicaView]] = {}
     for inference_service_id, display_name, replica_id, inference_node_id, requested_at in sorted(
-        replica_rows, key=lambda row: (row.requested_at, row.inference_service_replica_id)
+        replica_rows, key=lambda row: (row[4], row[2])  # (requested_at, replica id)
     ):
         node_names_by_service.setdefault(inference_service_id, []).append(display_name)
         replicas_by_service.setdefault(inference_service_id, []).append(
@@ -3184,7 +3185,7 @@ async def _refuse_gateway_paths_held_elsewhere(
                 DesiredInferenceServiceRow.gateway_path_prefixes,
             ).where(DesiredInferenceServiceRow.gateway_path_prefixes.is_not(None))
         )
-    ).all()
+    ).tuples().all()
     for inference_service_id, held_routing_model_id, held_prefixes in held:
         if inference_service_id == excluding_inference_service_id:
             continue
@@ -3424,7 +3425,7 @@ async def set_inference_service_replicas(
                 == inference_service.inference_service_id
             )
         )
-    ).all():
+    ).tuples().all():
         gpus_by_replica.setdefault(replica_id, []).append(gpu_uuid)
     running_by_key: dict[tuple[uuid.UUID, tuple[str, ...]], list[DesiredInferenceServiceReplicaRow]] = {}
     for replica in running:

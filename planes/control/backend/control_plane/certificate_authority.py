@@ -907,7 +907,7 @@ async def revoked_inference_node_certificates(
             serial_number=int(serial_number, 16),
             revoked_at=_as_utc(revoked_at),
         )
-        for certificate_authority_id, serial_number, revoked_at in rows
+        for certificate_authority_id, serial_number, revoked_at in rows.tuples()
         if certificate_authority_id is not None and revoked_at is not None
     ]
     return sorted(revoked, key=lambda certificate: certificate.serial_number)

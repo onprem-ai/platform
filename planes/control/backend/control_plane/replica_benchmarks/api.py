@@ -628,7 +628,7 @@ async def _benchmark_target(
                 ObservedInferenceServiceReplicaStatusRow.inference_gateway_route_phase,
             ).where(ObservedInferenceServiceReplicaStatusRow.inference_service_replica_id == inference_service_replica_id)
         )
-    ).first()
+    ).tuples().first()
     ready = observed is not None and observed[0] == READY_REPLICA_PHASE
     if require_ready and not ready:
         raise HTTPException(

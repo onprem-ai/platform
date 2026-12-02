@@ -276,7 +276,7 @@ async def read_host_ram_ledgers(
                 DesiredInferenceServiceReplicaRow.host_ram_allocated_bytes,
             ).where(DesiredInferenceServiceReplicaRow.inference_node_id.in_(inference_node_ids))
         )
-    ).all()
+    ).tuples().all()
     replicas_by_node: dict[uuid.UUID, list[ReplicaHostRam]] = {}
     for inference_node_id, replica_id, service_id, allocated in rows:
         replicas_by_node.setdefault(inference_node_id, []).append(
@@ -441,7 +441,7 @@ async def fill_host_ram_allocated_from_snapshots(
                 )
                 .where(DesiredInferenceServiceReplicaRow.host_ram_allocated_bytes.is_(None))
             )
-        ).all()
+        ).tuples().all()
     replica_ids_by_service: dict[str, list[str]] = {}
     reference_by_service: dict[str, tuple[str, DeployProfileReference]] = {}
     for inference_service, replica_id in rows:

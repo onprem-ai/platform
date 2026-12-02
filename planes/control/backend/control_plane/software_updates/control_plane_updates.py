@@ -251,7 +251,7 @@ async def _attempts(database_session: AsyncSession, limit: int = 10) -> list[Con
             .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
             .limit(limit)
         )
-    ).all()
+    ).tuples().all()
     return [
         ControlPlaneSoftwareUpdateAttempt(
             control_plane_software_update_request_id=row.control_plane_software_update_request_id,

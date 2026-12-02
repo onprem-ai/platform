@@ -157,21 +157,24 @@ async def last_connection_failure_of_inference_node(
             .order_by(InferenceNodeSessionRow.connected_at.desc())
             .limit(1)
         )
-    ).first()
-    if newest is None or newest.end_error_code is None or newest.ended_at is None:
+    ).tuples().first()
+    if newest is None:
         return None
-    ended_at = as_utc(newest.ended_at)
+    end_error_code, end_error_report_id, newest_ended_at, end_reason = newest
+    if end_error_code is None or newest_ended_at is None:
+        return None
+    ended_at = as_utc(newest_ended_at)
     assert ended_at is not None  # checked above; narrows for the type checker
     return LastConnectionFailure(
-        error_code=newest.end_error_code,
-        error_report_id=newest.end_error_report_id,
+        error_code=end_error_code,
+        error_report_id=end_error_report_id,
         ended_at=ended_at,
         message=_connection_failure_message(
-            newest.end_error_code,
+            end_error_code,
             display_name,
             inference_node_version,
             control_plane_version,
-            newest.end_reason,
+            end_reason,
         ),
     )
 

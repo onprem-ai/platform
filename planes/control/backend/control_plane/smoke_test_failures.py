@@ -298,7 +298,7 @@ async def enforce_smoke_test_failure_retention(
                 SmokeTestFailureRow.smoke_test_failure_id,
             )
         )
-    ).all()
+    ).tuples().all()
     kept_per_model: dict[str, int] = {}
     kept_total = 0
     doomed = []

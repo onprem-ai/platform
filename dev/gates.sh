@@ -39,6 +39,7 @@ GATES=(
   "go-quality|$REPO_ROOT|go|./dev/go-quality.sh|golangci-lint, gofmt, em dash, govulncheck"
   "backend-pyright|$BACKEND|uv jq|bash pyright-gate.sh|pyright against its baseline"
   "backend-invented-values|$BACKEND|uv|uv run --frozen --no-sync python dev/no_invented_values.py|the no-invented-values AST check"
+  "backend-typed-query-results|$BACKEND|uv|uv run --frozen --no-sync python dev/typed_query_results.py|SQL results read through typed accessors, never as bare Rows"
   "backend-banned-api|$BACKEND|uv|uv run --frozen --no-sync ruff check --select TID251 control_plane tests|the banned outbound HTTP client APIs (ruff TID251)"
   "backend-pytest|$BACKEND|uv|uv run --frozen --no-sync pytest -q -p no:cacheprovider tests/control_plane|control plane backend tests"
   "gateway-ruff|$GATEWAY|uv|uv run --frozen --no-sync ruff check api_gateway tests|API gateway lint"

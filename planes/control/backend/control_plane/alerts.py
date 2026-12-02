@@ -436,8 +436,8 @@ async def _inference_node_names(database_session: AsyncSession) -> dict[str, str
         await database_session.execute(
             select(InferenceNodeRow.inference_node_id, InferenceNodeRow.display_name)
         )
-    ).all()
-    return {str(row.inference_node_id): row.display_name for row in rows}
+    ).tuples().all()
+    return {str(node_id): display_name for node_id, display_name in rows}
 
 
 async def attach_inference_node_labels(

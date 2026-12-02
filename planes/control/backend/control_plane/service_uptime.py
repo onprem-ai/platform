@@ -523,7 +523,7 @@ async def read_start_moments(
                 DesiredInferenceServiceRow.requested_at,
             ).where(DesiredInferenceServiceRow.routing_model_id.is_not(None))
         )
-    ).all():
+    ).tuples().all():
         moment = as_utc(requested_at)
         if moment is not None:
             starts.setdefault(str(routing_model_id), set()).add(moment)
@@ -816,7 +816,7 @@ async def _deployed_models(
             )
             .where(DesiredInferenceServiceRow.routing_model_id.is_not(None))
         )
-    ).all()
+    ).tuples().all()
     context_by_model: dict[str, int | None] = {}
     for routing_model_id, summary in rows:
         context = summary.get("context_length") if isinstance(summary, dict) else None

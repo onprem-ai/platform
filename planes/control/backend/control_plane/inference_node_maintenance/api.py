@@ -286,7 +286,7 @@ async def _require_inference_node(database_session: AsyncSession, inference_node
                 InferenceNodeRow.inference_node_id == inference_node_id
             )
         )
-    ).one_or_none()
+    ).tuples().one_or_none()
     if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

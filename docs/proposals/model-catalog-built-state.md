@@ -137,10 +137,11 @@ model-catalogs/<catalog_id>/built/<catalog_revision_id>/<code_version>-<hardware
 
 - **An instance starts:** for every enabled catalog's current revision it loads the
   file of its key, or builds it.
-- **A catalog's current revision changes** (an import, a push, an update; the
-  notification bus already tells every instance): every instance loads or builds the
-  new key in the background.
-- **The hardware catalog changes:** the same, for every catalog.
+- **An import on this instance** (a fetch, a push, an update) builds the new key and
+  waits for it before it answers, so its answer means its profiles are listed here.
+- **Any other instance**, or a hardware catalog change, finds the newer key at its next
+  list and builds it in the background; the pages ask again every three seconds while
+  a catalog says `updating`, and a finished build sends the catalog's live event.
 - **A list** answers the newest state the instance holds at once, with its status. On
   an instance that holds nothing yet, it answers no rows and the status `updating`.
 - **A read of one profile** (`get`, a benchmark route, a deploy) awaits the running
@@ -172,7 +173,10 @@ reads):
   background, not rows in the answer.
 - `failure`, when set, is the operator message (what failed, `Cause:`, `Fix:`) and its
   `error_report_id`.
-- Reading the list never starts a build; builds start on the events below.
+- Reading the list never waits and changes no catalog. When it finds the instance's
+  state older than the key PostgreSQL gives (a revision, a code version or a hardware
+  catalog this instance has not built), it starts that build in the background: the
+  instance converges on PostgreSQL even when it missed a notice.
 - `errors` are profiles that do not read (no row); a row's `check_errors` and
   `check_warnings` are the stored check result of a profile that reads.
 

@@ -77,6 +77,9 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // The live channel is shared by every test: a store left running would read on the
+  // next test's catalog changes.
+  useDeployProfilesStore().$dispose()
   vi.useRealTimers()
   vi.clearAllMocks()
 })

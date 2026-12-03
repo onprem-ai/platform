@@ -745,9 +745,14 @@ describe('the deploy profile overview', () => {
     expect(withFiles.get('[data-testid="decisions-benchmarks"] h2').text()).toBe('Decisions')
   })
 
-  it("shows a spinner in an embedding model's tiles until the listing answered", async () => {
+  it("shows a spinner in an embedding model's tiles until its benchmark file answered", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    const wrapper = mountOverview({ embeddingModel: true, embeddingBenchmarks: null, benchmarks: null })
+    benchmarkFileRoutes.pending = true
+    const wrapper = mountOverview({
+      embeddingModel: true,
+      embeddingBenchmarks: [EMBEDDING_BENCHMARK],
+      shownEmbeddingBenchmarkPath: EMBEDDING_BENCHMARK.path,
+    })
     await flushPromises()
 
     const tile = wrapper.get('[data-testid="overview-capacity-query-latency"]')

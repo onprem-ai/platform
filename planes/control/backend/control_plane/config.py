@@ -83,8 +83,13 @@ ONPREM_AI_MODEL_SIGNING_IDENTITY = "https://onprem.ai/signing/model-weights"
 
 
 class Settings(BaseSettings):
+    # The deployment always sets DATABASE_URL with the generated password
+    # (backend.generated.env; the development compose file sets its own). The default
+    # names the host and database only and carries no password, so a control plane
+    # started without DATABASE_URL is refused by PostgreSQL instead of connecting with
+    # a password written in the code.
     database_url: str = Field(
-        default="postgresql+asyncpg://onprem_ai:onprem_ai@postgres:5432/onprem_ai",
+        default="postgresql+asyncpg://onprem_ai@postgres:5432/onprem_ai",
         alias="DATABASE_URL",
     )
     redis_url: str = Field(default="redis://redis:6379/0", alias="REDIS_URL")

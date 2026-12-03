@@ -18,13 +18,14 @@ imports it and the policy's code imports ``auth``.
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Literal
+from enum import StrEnum
+from typing import Any
 
 from starlette.types import Scope
 
 #: The scope state keys. One request, one set of marks.
 AUTHENTICATION_KEY = "error_trace_authentication"
-CREDENTIAL_KEY = "error_trace_credential"
+AUTHENTICATION_METHOD_KEY = "error_trace_authentication_method"
 USER_ID_KEY = "error_trace_user_id"
 USERNAME_KEY = "error_trace_username"
 #: The control plane API key a request authenticated with, when one did: an audit record
@@ -36,7 +37,24 @@ ROUTE_AUDITED_KEY = "error_trace_route_audited"
 #: Set once the failure went through the policy, so the answer is never traced twice.
 TRACED_KEY = "error_trace_traced"
 
-Credential = Literal["session", "control_plane_api_key"]
+
+class AuthenticationMethod(StrEnum):
+    """How a request proved who it is: a signed-in browser session, or a control plane
+    API key presented as ``Authorization: Bearer``. Both reach every route; a key
+    reaches a privileged permission (``control_plane.permissions.PRIVILEGED_PERMISSIONS``)
+    only when its scopes name it."""
+
+    SESSION = "session"
+    CONTROL_PLANE_API_KEY = "control_plane_api_key"
+
+
+class AuthenticationOutcome(StrEnum):
+    """Whether a request authenticated: ``unauthenticated`` carried no credential,
+    ``rejected`` carried one that does not verify (unknown, expired, revoked)."""
+
+    AUTHENTICATED = "authenticated"
+    UNAUTHENTICATED = "unauthenticated"
+    REJECTED = "rejected"
 
 
 class McpToolCall:
@@ -71,38 +89,55 @@ def _state_of(scope: Scope) -> dict[str, Any]:
 def mark_authenticated(
     scope: Scope,
     *,
-    credential: Credential,
+    authentication_method: AuthenticationMethod,
     user_id: str,
     username: str,
     control_plane_api_key_id: str | None = None,
 ) -> None:
     """The request authenticated with a browser session or a control plane API key."""
     state = _state_of(scope)
-    state[AUTHENTICATION_KEY] = "authenticated"
-    state[CREDENTIAL_KEY] = credential
+    state[AUTHENTICATION_KEY] = AuthenticationOutcome.AUTHENTICATED
+    state[AUTHENTICATION_METHOD_KEY] = authentication_method
     state[USER_ID_KEY] = user_id
     state[USERNAME_KEY] = username
     state[CONTROL_PLANE_API_KEY_ID_KEY] = control_plane_api_key_id
 
 
+def authentication_outcome_of(scope: Scope) -> AuthenticationOutcome:
+    """Whether the request authenticated; a request no authentication code has marked
+    yet carried no credential as far as it is known."""
+    outcome = (scope.get("state") or {}).get(AUTHENTICATION_KEY)
+    if isinstance(outcome, AuthenticationOutcome):
+        return outcome
+    return AuthenticationOutcome.UNAUTHENTICATED
+
+
+def authentication_method_of(scope: Scope) -> AuthenticationMethod | None:
+    """How the request authenticated; None when it did not."""
+    if authentication_outcome_of(scope) is not AuthenticationOutcome.AUTHENTICATED:
+        return None
+    method = (scope.get("state") or {}).get(AUTHENTICATION_METHOD_KEY)
+    return method if isinstance(method, AuthenticationMethod) else None
+
+
 def authenticated_identity(scope: Scope) -> tuple[str, str, str | None] | None:
     """The account id, username and control plane API key id (None for a browser
     session) a request authenticated as; None when it did not authenticate."""
-    state = _state_of(scope)
-    if state.get(AUTHENTICATION_KEY) != "authenticated":
+    if authentication_outcome_of(scope) is not AuthenticationOutcome.AUTHENTICATED:
         return None
+    state = _state_of(scope)
     return state[USER_ID_KEY], state[USERNAME_KEY], state.get(CONTROL_PLANE_API_KEY_ID_KEY)
 
 
 def mark_rejected(scope: Scope) -> None:
     """The request carried a credential that does not verify: a control plane API key
     that is unknown, revoked or expired, a session that ended, a refused sign-in."""
-    _state_of(scope)[AUTHENTICATION_KEY] = "rejected"
+    _state_of(scope)[AUTHENTICATION_KEY] = AuthenticationOutcome.REJECTED
 
 
 def mark_unauthenticated(scope: Scope) -> None:
     """The request carried no credential."""
-    _state_of(scope).setdefault(AUTHENTICATION_KEY, "unauthenticated")
+    _state_of(scope).setdefault(AUTHENTICATION_KEY, AuthenticationOutcome.UNAUTHENTICATED)
 
 
 def mark_route_audited(scope: Scope) -> None:

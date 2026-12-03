@@ -20,14 +20,13 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from control_plane.request_identity import AuthenticationOutcome
+
 #: Who sent the request: a signed-in browser session (``ui``), a control plane API key
 #: on ``/api/`` (``api``), a control plane API key on ``/mcp`` or a tool call made
 #: through it (``mcp``). An unauthenticated or rejected request's caller is the one its
 #: path belongs to.
 Caller = Literal["ui", "api", "mcp"]
-#: Whether the request was authenticated: ``unauthenticated`` carried no credential,
-#: ``rejected`` carried one that does not verify (unknown, expired, revoked).
-Authentication = Literal["authenticated", "unauthenticated", "rejected"]
 CallerPattern = Literal["ui", "api", "mcp", "*"]
 AuthenticationPattern = Literal["authenticated", "unauthenticated", "rejected", "*"]
 LogLevel = Literal["off", "info", "warning", "error"]
@@ -175,7 +174,7 @@ def path_pattern_of(path: str) -> re.Pattern[str]:
     return re.compile(f"^{expression}$", re.DOTALL)
 
 
-def _matches(rule: ErrorTraceRule, caller: Caller, authentication: Authentication,
+def _matches(rule: ErrorTraceRule, caller: Caller, authentication: AuthenticationOutcome,
              status_code: int, path: str) -> bool:
     if rule.caller not in ("*", caller):
         return False
@@ -190,7 +189,7 @@ def decide_error_traces(
     stored_rules: list[ErrorTraceRule],
     *,
     caller: Caller,
-    authentication: Authentication,
+    authentication: AuthenticationOutcome,
     status_code: int,
     path: str,
 ) -> ErrorTraceDecision:

@@ -12,7 +12,8 @@ from datetime import UTC, datetime
 from control_plane.auth import user_from_roles
 from control_plane.models import UserRoleRow, UserRow
 from control_plane.permissions import Role
-from control_plane.schemas import AuthenticationMethod, User
+from control_plane.request_identity import AuthenticationMethod
+from control_plane.schemas import User
 
 
 def account(
@@ -20,7 +21,7 @@ def account(
     *roles: Role,
     user_id: uuid.UUID | None = None,
     email: str | None = None,
-    authentication_method: AuthenticationMethod = "session",
+    authentication_method: AuthenticationMethod = AuthenticationMethod.SESSION,
 ) -> User:
     """A signed-in account holding ``roles`` (an Operator when none are named)."""
     row = UserRow(user_id=user_id or uuid.uuid4(), username=username, email=email)

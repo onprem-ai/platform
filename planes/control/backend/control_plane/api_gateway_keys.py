@@ -57,6 +57,7 @@ from control_plane.database import get_session
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.models import ApiGatewayKeyRow, UserRow
+from control_plane.request_identity import AuthenticationMethod
 from control_plane.schemas import User
 from control_plane.log_expectations import log_expected_exception
 from control_plane.admin_ui import admin_ui
@@ -306,7 +307,7 @@ def _secret_unavailable_reason(row: ApiGatewayKeyRow, user: User) -> str | None:
             f"{Permission.API_GATEWAY_KEYS_REVEAL.value} (the Administrator role): reading "
             "it lets the reader use the key."
         )
-    if user.authentication_method != "session":
+    if user.authentication_method is not AuthenticationMethod.SESSION:
         return _BROWSER_SESSION_REQUIRED_REASON
     if row.revoked_at is not None:
         return (
@@ -330,7 +331,7 @@ def _regenerate_unavailable_reason(row: ApiGatewayKeyRow, user: User) -> str | N
             f"Regenerating an API gateway key needs the permission "
             f"{Permission.API_GATEWAY_KEYS_WRITE.value} (the Administrator role)."
         )
-    if user.authentication_method != "session":
+    if user.authentication_method is not AuthenticationMethod.SESSION:
         return _BROWSER_SESSION_REQUIRED_REASON
     if row.revoked_at is not None:
         return (

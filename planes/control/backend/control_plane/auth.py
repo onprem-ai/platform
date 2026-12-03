@@ -48,7 +48,6 @@ from control_plane.sessions import (
 )
 from control_plane.schemas import (
     AccountRecovery,
-    AuthenticationMethod,
     AuthStatus,
     LoginRequest,
     LogoutResult,
@@ -66,6 +65,7 @@ from control_plane.single_sign_on_settings import (
 from control_plane.admin_ui import admin_ui
 from control_plane.request_identity import (
     AUTHENTICATION_KEY,
+    AuthenticationMethod,
     mark_authenticated,
     mark_rejected,
     mark_route_audited,
@@ -123,7 +123,7 @@ async def roles_of_account(session: AsyncSession, user_id: uuid.UUID) -> frozens
 def user_from_roles(
     row: UserRow,
     roles: frozenset[Role],
-    authentication_method: AuthenticationMethod = "session",
+    authentication_method: AuthenticationMethod = AuthenticationMethod.SESSION,
     control_plane_api_key: ControlPlaneApiKeyRow | None = None,
 ) -> User:
     """The ``User`` a request acts as: the account, its roles, and what the request may
@@ -154,7 +154,7 @@ def user_from_roles(
 async def _public_user(
     session: AsyncSession,
     row: UserRow,
-    authentication_method: AuthenticationMethod = "session",
+    authentication_method: AuthenticationMethod = AuthenticationMethod.SESSION,
     control_plane_api_key: ControlPlaneApiKeyRow | None = None,
 ) -> User:
     return user_from_roles(
@@ -172,7 +172,9 @@ async def _key_user(
     key_row, user_row = await _verified_control_plane_api_key_user(
         request, control_plane_api_key, session
     )
-    return await _public_user(session, user_row, "control_plane_api_key", key_row)
+    return await _public_user(
+        session, user_row, AuthenticationMethod.CONTROL_PLANE_API_KEY, key_row
+    )
 
 
 async def _has_users(session: AsyncSession) -> bool:
@@ -878,7 +880,7 @@ async def _verified_control_plane_api_key_user(
         raise
     mark_authenticated(
         request.scope,
-        credential="control_plane_api_key",
+        authentication_method=AuthenticationMethod.CONTROL_PLANE_API_KEY,
         user_id=str(row.user_id),
         username=row.username,
         control_plane_api_key_id=str(key_row.control_plane_api_key_id),
@@ -895,7 +897,7 @@ async def _authenticated_session_user(request: Request, session: AsyncSession) -
     if row is not None:
         mark_authenticated(
             request.scope,
-            credential="session",
+            authentication_method=AuthenticationMethod.SESSION,
             user_id=str(row.user_id),
             username=row.username,
         )
@@ -965,7 +967,7 @@ def permission_refusal(user: User, required: Permission) -> HTTPException:
     account_permissions = permissions_of_roles(
         frozenset(Role(role) for role in user.roles)
     )
-    if user.authentication_method == "control_plane_api_key" and required in account_permissions:
+    if user.authentication_method is AuthenticationMethod.CONTROL_PLANE_API_KEY and required in account_permissions:
         privileged = (
             f" {required.value} is a privileged permission: all-of-account does not "
             "include it, so it must be named in the key's scopes."

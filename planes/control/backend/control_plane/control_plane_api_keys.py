@@ -63,6 +63,7 @@ from control_plane.database import get_session
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.mcp_endpoint import MCP_FLAT_PATH, MCP_PATH
 from control_plane.models import ControlPlaneApiKeyRow, UserRow
+from control_plane.request_identity import AuthenticationMethod
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
 
@@ -195,7 +196,7 @@ def refuse_scopes_the_creating_key_does_not_hold(user: User, scopes: list[str]) 
     ``all-of-account`` asks for every permission of the account but the privileged
     ones, so the requesting key must reach all of those.
     """
-    if user.authentication_method != "control_plane_api_key":
+    if user.authentication_method is not AuthenticationMethod.CONTROL_PLANE_API_KEY:
         return
     reachable = set(user.permissions)
     asked = set(scopes) - {KEY_SCOPE_ALL_OF_ACCOUNT}

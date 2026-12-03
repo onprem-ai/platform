@@ -1351,7 +1351,7 @@ function hardwareProductName(hardwareProductId: string): string {
 }
 
 const selectedHardwareLabel = computed(() => {
-  const selected = [...(selectedHardwareProductIds.value ?? [])].sort()
+  const selected = [...(selectedHardwareProductIds.value ?? [])].sort((left, right) => left.localeCompare(right))
   if (selected.length === 0) return 'any'
   return selected.map(hardwareProductName).join(', ')
 })
@@ -1804,17 +1804,17 @@ const MATURITY_VALUES = new Set(['stable', 'experimental', 'unsupported', 'depre
 const filtersQuery = computed<Record<string, string>>(() => {
   const query: Record<string, string> = {}
   if (searchQuery.value !== '') query.search = searchQuery.value
-  if (selectedModalities.value.size > 0) query.modality = [...selectedModalities.value].sort().join(',')
+  if (selectedModalities.value.size > 0) query.modality = [...selectedModalities.value].sort((left, right) => left.localeCompare(right)).join(',')
   query.maturity = selectedMaturity.value === '' ? 'all' : selectedMaturity.value
   if (selectedGpuCounts.value !== null) {
     query.gpus = [...selectedGpuCounts.value].sort((first, second) => first - second).join(',')
   }
   if (selectedHardwareProductIds.value !== null) {
-    query.hardware = [...selectedHardwareProductIds.value].sort().join(',')
+    query.hardware = [...selectedHardwareProductIds.value].sort((left, right) => left.localeCompare(right)).join(',')
   }
   if (selectedLicense.value !== '') query.license = selectedLicense.value
   if (viewMode.value === 'list') query.view = 'list'
-  if (selectedCatalogIds.value !== null) query.catalog = [...selectedCatalogIds.value].sort().join(',')
+  if (selectedCatalogIds.value !== null) query.catalog = [...selectedCatalogIds.value].sort((left, right) => left.localeCompare(right)).join(',')
   return query
 })
 

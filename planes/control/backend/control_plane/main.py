@@ -600,9 +600,12 @@ async def lifespan(application: FastAPI):
         application.state.document_object_store = document_object_store
         # The store every model catalog build reads from, for the readers that hold
         # no request (the inference service inventory, uptime, model artifact groups).
-        from control_plane.model_catalog_built_state import model_catalog_built_states
+        from control_plane.model_catalog_built_state import model_catalog_built_states, prepare_code_version
 
         model_catalog_built_states.use_object_store(document_object_store)
+        # Every build's key names the code version, a digest over the package's source
+        # files: read once here, in a worker thread, never by a request on the loop.
+        await prepare_code_version()
         await control_plane_notification_bus.verify_connection()
         application.state.control_plane_notification_bus = control_plane_notification_bus
         await inference_node_telemetry_cache.verify_connection()

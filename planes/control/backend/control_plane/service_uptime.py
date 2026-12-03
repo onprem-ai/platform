@@ -812,7 +812,7 @@ async def _deployed_models(
         )
     ).tuples().all()
     listed = await model_catalog_built_states.deploy_profiles_of(
-        database_session, {model_catalog_id for _model, model_catalog_id, _path in services}, skip_failed=True
+        database_session, {model_catalog_id for _model, model_catalog_id, _path in services}, skip_failed=True, wait_for_current=False
     )
     rows = [
         (routing_model_id, getattr(listed.get((model_catalog_id, deploy_profile_path)), "summary", None))

@@ -475,7 +475,7 @@ async def _catalog_facts(
     if not profiles:
         return {}
     listed = await model_catalog_built_states.deploy_profiles_of(
-        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True
+        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True, wait_for_current=False
     )
     return {
         key: (
@@ -502,7 +502,7 @@ async def read_expected_deploy_profile_artifacts(
     if not profiles:
         return {}
     listed = await model_catalog_built_states.deploy_profiles_of(
-        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True
+        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True, wait_for_current=False
     )
     expected: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
     for key, profile in listed.items():

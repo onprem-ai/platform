@@ -86,10 +86,21 @@ _code_version: str | None = None
 
 
 def code_version() -> str:
-    """The code version of this instance, computed once."""
+    """The code version of this instance, computed once. The application computes it
+    at start in a worker thread (``prepare_code_version``), since it reads every source
+    file; a process that did not (a test, a command) computes it on first use."""
     global _code_version  # noqa: PLW0603 -- computed once per process, then read only
     if _code_version is None:
         _code_version = _code_version_digest()
+    return _code_version
+
+
+async def prepare_code_version() -> str:
+    """Compute the code version in a worker thread, so no request reads the package's
+    source files on the event loop."""
+    global _code_version  # noqa: PLW0603 -- computed once per process, then read only
+    if _code_version is None:
+        _code_version = await asyncio.to_thread(_code_version_digest)
     return _code_version
 
 
@@ -176,7 +187,8 @@ class ModelCatalogBuildFailure(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     message: str
-    error_report_id: str
+    # None only when writing the error report failed too; the message says so.
+    error_report_id: str | None
 
 
 ModelCatalogStatus = Literal["current", "updating", "failed"]
@@ -463,6 +475,12 @@ class ModelCatalogBuiltStates:
         self._held: dict[str, BuiltModelCatalog] = {}
         self._running: dict[ModelCatalogBuildKey, _RunningBuild] = {}
         self._failed: dict[str, _FailedBuild] = {}
+        # The newest key each catalog's state was asked for on this instance. A build
+        # finishing for another key (an older revision, code version or hardware
+        # catalog, started before the newer one was asked for) never replaces the held
+        # state, whatever order the builds finish in; a catalog forgotten while its
+        # build runs has no entry, so the build is neither held nor stored.
+        self._wanted: dict[str, ModelCatalogBuildKey] = {}
         self._object_store: DocumentObjectStore | None = None
 
     def use_object_store(self, object_store: DocumentObjectStore) -> None:
@@ -485,14 +503,19 @@ class ModelCatalogBuiltStates:
         self._held.clear()
         self._running.clear()
         self._failed.clear()
+        self._wanted.clear()
         self._object_store = None
 
     def forget(self, model_catalog_id: str) -> None:
         """Drop one removed catalog's held state and failure. A build still running for
-        it finishes unobserved; readers never reach it, since every read starts from
-        the catalog's registry row."""
+        it finishes unobserved: it is neither held nor stored, so it writes nothing
+        under the removed catalog's prefix."""
         self._held.pop(model_catalog_id, None)
         self._failed.pop(model_catalog_id, None)
+        self._wanted.pop(model_catalog_id, None)
+
+    def _want(self, keys: dict[str, ModelCatalogBuildKey]) -> None:
+        self._wanted.update(keys)
 
     def held(self, model_catalog_id: str) -> BuiltModelCatalog | None:
         return self._held.get(model_catalog_id)
@@ -534,16 +557,21 @@ class ModelCatalogBuiltStates:
                 built = await build_model_catalog(
                     key, git_subdirectory, object_store, hardware_catalog, progress
                 )
-                await _store(built, object_store)
+                # A catalog removed while it was built gets no file under its prefix.
+                if key.model_catalog_id in self._wanted:
+                    await _store(built, object_store)
         except Exception as error:  # noqa: BLE001 -- reported with its complete reason and kept on the catalog's status
-            failure = await _report_build_failure(key, error)
+            failure = await _reported_build_failure(key, error)
             self._failed[key.model_catalog_id] = _FailedBuild(key, failure)
             return None
         finally:
             self._running.pop(key, None)
+        wanted = self._wanted.get(key.model_catalog_id)
         held = self._held.get(key.model_catalog_id)
-        # A slower build of an older key never replaces a newer state.
-        if held is None or held.built_at <= built.built_at:
+        # Held only when it is the state asked for last (a build of an older key that
+        # finishes after a newer one never replaces it), or when nothing is held yet
+        # for a catalog that was not removed meanwhile.
+        if wanted == key or (held is None and wanted is not None):
             self._held[key.model_catalog_id] = built
         failed = self._failed.get(key.model_catalog_id)
         if failed is not None and failed.key == key:
@@ -603,6 +631,7 @@ class ModelCatalogBuiltStates:
         waiting. A catalog whose held state is older than its key gets its build started
         in the background."""
         hardware_catalog, keys = await _keys(database_session, registry_rows)
+        self._want(keys)
         answers: list[tuple[BuiltModelCatalog | None, ModelCatalogBuildStatus]] = []
         for registry_row in registry_rows:
             key = keys.get(registry_row.model_catalog_id)
@@ -635,37 +664,64 @@ class ModelCatalogBuiltStates:
         database_session: AsyncSession,
         registry_row: ModelCatalogRow,
         object_store: DocumentObjectStore | None = None,
+        *,
+        wait_for_current: bool = True,
     ) -> BuiltModelCatalog | None:
         """The catalog's state for one profile's read: the held state when it is
         current; otherwise the running build's, awaited, falling back to the held
-        state when the build fails. None for a catalog with no revision yet, or with
-        no state and a failed build. Never raises for a failed build: its status
-        carries the reason."""
+        state when the build fails. With ``wait_for_current=False`` a held state of an
+        earlier key answers at once while the current one builds in the background
+        (a periodic reader; it waits only when nothing is held). None for a catalog
+        with no revision yet, or with no state and a failed build. Never raises for a
+        failed build: its status carries the reason."""
         hardware_catalog, keys = await _keys(database_session, [registry_row])
+        self._want(keys)
         key = keys.get(registry_row.model_catalog_id)
         held = self._held.get(registry_row.model_catalog_id)
         if key is None or (held is not None and held.key == key):
             return held
         running = self._maybe_start(key, registry_row, object_store, hardware_catalog)
-        if running is None:
+        if running is None or (held is not None and not wait_for_current):
             return held
         built = await asyncio.shield(running.task)
-        return built if built is not None else self._held.get(registry_row.model_catalog_id)
+        if built is not None and built.key == self._wanted.get(registry_row.model_catalog_id):
+            return built
+        return self._held.get(registry_row.model_catalog_id)
 
     async def built_or_refusal(
         self,
         database_session: AsyncSession,
         registry_row: ModelCatalogRow,
         object_store: DocumentObjectStore | None = None,
+        *,
+        wait_for_current: bool = True,
+        require_current_revision: bool = False,
     ) -> BuiltModelCatalog | None:
         """``built``, for a read that needs the catalog's profiles: None only for a
         catalog with no revision yet. A catalog whose build failed with no earlier state
         to answer from raises ``ModelCatalogBuildError`` with the failure's operator
-        message and its error report."""
-        built = await self.built(database_session, registry_row, object_store)
+        message and its error report. With ``require_current_revision`` (a deploy), an
+        earlier revision's state never answers: a failed build of the current revision
+        raises its failure even when an earlier state is held."""
+        built = await self.built(
+            database_session, registry_row, object_store, wait_for_current=wait_for_current
+        )
+        failed = self._failed.get(registry_row.model_catalog_id)
+        if (
+            require_current_revision
+            and built is not None
+            and built.key.model_catalog_revision_id != registry_row.current_model_catalog_revision_id
+        ):
+            if failed is not None:
+                raise ModelCatalogBuildError(failed.failure.message)
+            raise ModelCatalogBuildError(
+                f"model catalog {registry_row.model_catalog_id} answered revision "
+                f"{built.key.model_catalog_revision_id} while its current revision is "
+                f"{registry_row.current_model_catalog_revision_id}, with no build failure; "
+                "this is a defect"
+            )
         if built is not None or registry_row.current_model_catalog_revision_id is None:
             return built
-        failed = self._failed.get(registry_row.model_catalog_id)
         if failed is not None:
             raise ModelCatalogBuildError(failed.failure.message)
         raise ModelCatalogBuildError(
@@ -679,15 +735,44 @@ class ModelCatalogBuiltStates:
         model_catalog_id: str,
         deploy_profile_path: str,
         object_store: DocumentObjectStore | None = None,
+        *,
+        require_current_revision: bool = False,
     ) -> BuiltDeployProfile | None:
         """One profile of a catalog's current state, built first when this instance
         holds none; None when the catalog is not registered or does not hold the
         profile. Raises ``ModelCatalogBuildError`` as ``built_or_refusal``."""
+        profile, _built = await self.deploy_profile_and_state(
+            database_session,
+            model_catalog_id,
+            deploy_profile_path,
+            object_store,
+            require_current_revision=require_current_revision,
+        )
+        return profile
+
+    async def deploy_profile_and_state(
+        self,
+        database_session: AsyncSession,
+        model_catalog_id: str,
+        deploy_profile_path: str,
+        object_store: DocumentObjectStore | None = None,
+        *,
+        require_current_revision: bool = False,
+    ) -> tuple[BuiltDeployProfile | None, BuiltModelCatalog | None]:
+        """``deploy_profile``, with the catalog state the profile was taken from (its
+        ``built_at`` is when the profile's stored check result was made)."""
         registry_row = await database_session.get(ModelCatalogRow, model_catalog_id)
         if registry_row is None:
-            return None
-        built = await self.built_or_refusal(database_session, registry_row, object_store)
-        return built.deploy_profile(deploy_profile_path) if built is not None else None
+            return None, None
+        built = await self.built_or_refusal(
+            database_session,
+            registry_row,
+            object_store,
+            require_current_revision=require_current_revision,
+        )
+        if built is None:
+            return None, None
+        return built.deploy_profile(deploy_profile_path), built
 
     async def deploy_profiles_of(
         self,
@@ -696,13 +781,16 @@ class ModelCatalogBuiltStates:
         object_store: DocumentObjectStore | None = None,
         *,
         skip_failed: bool = False,
+        wait_for_current: bool = True,
     ) -> dict[tuple[str, str], BuiltDeployProfile]:
         """Every profile of the catalogs' current states, by (catalog, path), each
         catalog built first when this instance holds none. A catalog that is not
         registered contributes nothing; one whose build failed with no earlier state
         raises ``ModelCatalogBuildError``, or with ``skip_failed`` contributes nothing (a
         periodic snapshot that must not fail for it: the failure has its error report,
-        and the list's status for the catalog says it failed)."""
+        and the list's status for the catalog says it failed). With
+        ``wait_for_current=False`` a held state answers at once while the current one
+        builds (see ``built``)."""
         if not model_catalog_ids:
             return {}
         registry_rows = (
@@ -713,7 +801,9 @@ class ModelCatalogBuiltStates:
         profiles: dict[tuple[str, str], BuiltDeployProfile] = {}
         for registry_row in registry_rows:
             try:
-                built = await self.built_or_refusal(database_session, registry_row, object_store)
+                built = await self.built_or_refusal(
+                    database_session, registry_row, object_store, wait_for_current=wait_for_current
+                )
             except ModelCatalogBuildError:
                 if skip_failed:
                     continue
@@ -837,6 +927,27 @@ async def _keys(
         if row.current_model_catalog_revision_id is not None
     }
     return hardware_catalog, keys
+
+
+async def _reported_build_failure(key: ModelCatalogBuildKey, error: Exception) -> ModelCatalogBuildFailure:
+    """The failure of a build, with its error report; when writing the report fails
+    too, the failure still stands on the catalog's status with both reasons (the build
+    task never raises, and the retry window still applies)."""
+    try:
+        return await _report_build_failure(key, error)
+    except Exception as report_error:  # noqa: BLE001 -- kept with its complete reason beside the build's
+        logger.exception(
+            "Writing the error report of model catalog %s's failed build failed", key.model_catalog_id
+        )
+        message = (
+            "The control plane could not prepare this catalog's model list.\n"
+            f"Cause: {type(error).__name__}: {error}; writing its error report failed too "
+            f"({type(report_error).__name__}: {report_error})\n"
+            "Fix:\n"
+            "1. Wait one minute; the control plane tries again on the next page load.\n"
+            "2. If it fails again, send the control plane's log to support."
+        )
+        return ModelCatalogBuildFailure(message=message[:1000], error_report_id=None)
 
 
 async def _report_build_failure(key: ModelCatalogBuildKey, error: Exception) -> ModelCatalogBuildFailure:

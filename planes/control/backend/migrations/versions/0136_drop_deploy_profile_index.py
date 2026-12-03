@@ -9,8 +9,10 @@ stores it as one file beside the revision in object storage
 ``docs/proposals/model-catalog-built-state.md``). The rows were a cache of that build;
 nothing else is lost with them.
 
-The downgrade recreates the table empty: the earlier release fills it at the catalog's
-next import.
+The downgrade recreates the table empty, and nothing fills it on its own: the earlier
+release lists no deploy profiles of a catalog, and reports no profile content digests
+for its services, until that catalog is checked for updates under Configuration ->
+Catalogs (or a new revision is imported), which writes its rows again.
 
 Revision ID: 0136_drop_deploy_profile_index
 Revises: 0135_replica_host_ram_allocated

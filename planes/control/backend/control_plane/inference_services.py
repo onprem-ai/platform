@@ -4148,7 +4148,7 @@ async def get_running_deploy_profile(
 
         listed = (
             await model_catalog_built_states.deploy_profiles_of(
-                database_session, {service.model_catalog_id}, object_store, skip_failed=True
+                database_session, {service.model_catalog_id}, object_store, skip_failed=True, wait_for_current=False
             )
         ).get((service.model_catalog_id, service.deploy_profile_path))
         marker_path = listed.marker_path if listed is not None else None

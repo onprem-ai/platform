@@ -635,7 +635,7 @@ async def current_deploy_profile_digests(
 
     catalog_ids = {service.model_catalog_id for service in services}
     profiles = await model_catalog_built_states.deploy_profiles_of(
-        database_session, catalog_ids, skip_failed=True
+        database_session, catalog_ids, skip_failed=True, wait_for_current=False
     )
     return {key: profile.deploy_profile_digest for key, profile in profiles.items()}
 

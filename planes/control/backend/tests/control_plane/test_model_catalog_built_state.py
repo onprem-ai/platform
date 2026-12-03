@@ -244,3 +244,141 @@ async def test_a_revision_keeps_one_stored_state(imported) -> None:
     assert list(await object_store.list_keys_with_sizes(prefix)) == [
         f"{monkeypatch_code_version}-{key.hardware_catalog_digest}.json"
     ]
+
+
+async def _registry_row(database_session) -> ModelCatalogRow:
+    row = await database_session.get(ModelCatalogRow, CATALOG_ID)
+    assert row is not None
+    return row
+
+
+async def _delete_stored_states(object_store) -> None:
+    prefix = f"model-catalogs/{CATALOG_ID}/built/"
+    for name in list(await object_store.list_keys_with_sizes(prefix)):
+        await object_store.delete_prefix(prefix + name)
+
+
+async def test_a_build_of_an_older_key_that_finishes_last_never_replaces_the_newer_state(
+    imported,
+) -> None:
+    from control_plane.model_catalog_built_state import _Progress
+
+    sessions, object_store = imported
+    async with sessions() as database_session:
+        newer = await model_catalog_built_states.built(
+            database_session, await _registry_row(database_session), object_store
+        )
+    assert newer is not None
+    key, hardware_catalog = await _key(sessions)
+    older_key = key.model_copy(update={"code_version": "0" * 16})
+
+    # The older key's build finishes after the newer state is held.
+    finished = await model_catalog_built_states._run(
+        older_key, None, object_store, hardware_catalog, _Progress()
+    )
+
+    assert finished is not None and finished.key == older_key
+    held = model_catalog_built_states.held(CATALOG_ID)
+    assert held is not None and held.key == key
+
+
+async def test_a_build_of_a_removed_catalog_is_neither_held_nor_stored(imported) -> None:
+    from control_plane.model_catalog_built_state import _Progress
+
+    sessions, object_store = imported
+    model_catalog_built_states.clear()
+    key, hardware_catalog = await _key(sessions)
+    await _delete_stored_states(object_store)
+    model_catalog_built_states.forget(CATALOG_ID)
+
+    await model_catalog_built_states._run(key, None, object_store, hardware_catalog, _Progress())
+
+    assert model_catalog_built_states.held(CATALOG_ID) is None
+    assert list(await object_store.list_keys_with_sizes(f"model-catalogs/{CATALOG_ID}/built/")) == []
+
+
+async def test_a_build_failure_whose_report_cannot_be_written_still_stands_with_both_reasons(
+    imported, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, object_store = imported
+    model_catalog_built_states.clear()
+
+    async def record_error_report(**_kwargs) -> str:
+        raise ConnectionError("the database is unreachable")
+
+    monkeypatch.setattr("control_plane.error_reports.seed.record_error_report", record_error_report)
+    object_store.refusal = OSError("object storage is unreachable")
+
+    async with sessions() as database_session:
+        built = await model_catalog_built_states.built(
+            database_session, await _registry_row(database_session), object_store
+        )
+    _deploy_profiles, _errors, statuses = await _list(sessions, object_store)
+
+    assert built is None
+    status = statuses[0]
+    assert status.status == "failed"
+    assert status.failure is not None and status.failure.error_report_id is None
+    assert "object storage is unreachable" in status.failure.message
+    assert "the database is unreachable" in status.failure.message
+
+
+async def _hold_an_earlier_revision(sessions, object_store) -> None:
+    """Hold the catalog's state as if it were built from an earlier revision, with no
+    stored state of the current one."""
+    async with sessions() as database_session:
+        built = await model_catalog_built_states.built(
+            database_session, await _registry_row(database_session), object_store
+        )
+    assert built is not None
+    earlier = built.model_copy(
+        update={"key": built.key.model_copy(update={"model_catalog_revision_id": "e" * 40})}
+    )
+    model_catalog_built_states._held[CATALOG_ID] = earlier
+    await _delete_stored_states(object_store)
+
+
+async def test_a_deploy_never_answers_from_an_earlier_revision_when_the_current_one_failed(
+    imported, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from control_plane.model_catalog_built_state import ModelCatalogBuildError
+
+    sessions, object_store = imported
+    await _hold_an_earlier_revision(sessions, object_store)
+
+    async def record_error_report(**_kwargs) -> str:
+        return "err-0000000000000001"
+
+    monkeypatch.setattr("control_plane.error_reports.seed.record_error_report", record_error_report)
+    object_store.refusal = OSError("object storage is unreachable")
+
+    async with sessions() as database_session:
+        # A read may answer from the earlier state: the list's status says the build failed.
+        listed = await model_catalog_built_states.deploy_profile(
+            database_session, CATALOG_ID, PROFILE_PATH, object_store
+        )
+        assert listed is not None
+        with pytest.raises(ModelCatalogBuildError, match="err-0000000000000001"):
+            await model_catalog_built_states.deploy_profile(
+                database_session,
+                CATALOG_ID,
+                PROFILE_PATH,
+                object_store,
+                require_current_revision=True,
+            )
+
+
+async def test_a_periodic_reader_answers_from_the_held_state_without_waiting_for_a_build(
+    imported,
+) -> None:
+    sessions, object_store = imported
+    await _hold_an_earlier_revision(sessions, object_store)
+    object_store.gate = asyncio.Event()  # the current revision's build cannot finish
+
+    async with sessions() as database_session:
+        profiles = await model_catalog_built_states.deploy_profiles_of(
+            database_session, {CATALOG_ID}, object_store, skip_failed=True, wait_for_current=False
+        )
+    object_store.gate.set()
+
+    assert (CATALOG_ID, PROFILE_PATH) in profiles

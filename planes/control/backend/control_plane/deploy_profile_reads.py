@@ -21,8 +21,8 @@ from control_plane.catalog import (
     DeployProfileFilterOptions,
     DeployProfileLoadError,
     _listed_deploy_profiles,
-    _usable_deploy_profile_index_row,
     deploy_profile_filter_options,
+    usable_deploy_profile_and_state,
 )
 from control_plane.database import get_session
 from control_plane.deploy_profile_rows import (
@@ -38,7 +38,7 @@ from control_plane.deploy_profile_rows import (
     deploy_profile_list_row,
     deploy_profile_record,
 )
-from control_plane.model_catalog_built_state import ModelCatalogBuildStatus, model_catalog_built_states
+from control_plane.model_catalog_built_state import ModelCatalogBuildStatus
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 from control_plane.short_rows import short_rows
@@ -180,9 +180,10 @@ async def _built_entry(
 ):
     """One usable profile of an enabled catalog, from its built state: the profile, its
     listing entry, and when its catalog's state was built."""
-    profile = await _usable_deploy_profile_index_row(database_session, model_catalog_id, deploy_profile_path)
-    built = model_catalog_built_states.held(model_catalog_id)
-    if profile.listing_entry is None or profile.stored_check_result is None or built is None:
+    profile, built = await usable_deploy_profile_and_state(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    if profile.listing_entry is None or profile.stored_check_result is None:
         raise HTTPException(
             status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
             detail=(

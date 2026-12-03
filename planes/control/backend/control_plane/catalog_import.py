@@ -351,6 +351,11 @@ async def _publish_revision_content(
     )
 
 
+#: Object storage reads at once when a revision stored without a SHA256SUMS has its
+#: list computed from its files (about a thousand files for a large catalog).
+_CONCURRENT_CHECKSUM_FILE_READS = 32
+
+
 async def read_revision_checksums(
     object_store: DocumentObjectStore, model_catalog_id: str, model_catalog_revision_id: str
 ) -> dict[str, str]:
@@ -374,7 +379,20 @@ async def read_revision_checksums(
                 "has no files in object storage. This is a defect, not a problem with your "
                 "catalog; an error report has been generated, so contact support with its id."
             ) from None
-        files = {name: await object_store.read_object(f"{prefix}{name}") for name in sorted(sizes)}
+        limit = asyncio.Semaphore(_CONCURRENT_CHECKSUM_FILE_READS)
+
+        async def read(name: str) -> bytes:
+            async with limit:
+                return await object_store.read_object(f"{prefix}{name}")
+
+        # TaskGroup, not gather: the first failed read cancels the others (fail-fast),
+        # and the reader sees the first failure's own exception.
+        try:
+            async with asyncio.TaskGroup() as group:
+                reads = {name: group.create_task(read(name)) for name in sorted(sizes)}
+        except ExceptionGroup as failed:
+            raise failed.exceptions[0] from failed
+        files = {name: task.result() for name, task in reads.items()}
         data = render_sha256sums(catalog_checksums(files))
         await object_store.write_object(key, data)
     try:

@@ -41,12 +41,18 @@ from control_plane.admin_ui import admin_ui
 if TYPE_CHECKING:
     # Imported for annotations only: the built state imports the checker, which imports
     # this module through ai_deploy_profiles.
-    from control_plane.model_catalog_built_state import BuiltDeployProfile, ModelCatalogBuildStatus
+    from control_plane.model_catalog_built_state import (
+        BuiltDeployProfile,
+        BuiltModelCatalog,
+        ModelCatalogBuildStatus,
+    )
 
 router = APIRouter(prefix="/api/v1/model-catalog", tags=["model-catalog"])
 
 
 class DeployProfileLoadError(BaseModel):
+    # A catalog and its draft share paths, so a profile is named by both.
+    model_catalog_id: str
     deploy_profile_path: str
     file: str
     error: str
@@ -207,8 +213,14 @@ async def _read_deploy_profile_document(
     from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
 
     try:
+        # A deploy reads the catalog's current revision only: when that revision could
+        # not be built, the failure is the answer, never an earlier revision's profile.
         index_row = await model_catalog_built_states.deploy_profile(
-            database_session, model_catalog_id, deploy_profile_path, object_store
+            database_session,
+            model_catalog_id,
+            deploy_profile_path,
+            object_store,
+            require_current_revision=True,
         )
     except ModelCatalogBuildError as error:
         raise DeployProfileError(str(error)) from error
@@ -986,6 +998,7 @@ async def _indexed_deploy_profiles(
             else:
                 errors.append(
                     DeployProfileLoadError(
+                        model_catalog_id=profile.model_catalog_id,
                         deploy_profile_path=profile.deploy_profile_path,
                         file=profile.marker_path,
                         error=profile.error or "the profile does not read, and no reason was given",
@@ -1041,9 +1054,22 @@ async def _usable_deploy_profile_index_row(
     catalog and an unknown or invalid profile are refused with the same next step
     whichever of the profile's views the operator opened.
     """
+    index_row, _built = await usable_deploy_profile_and_state(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    return index_row
+
+
+async def usable_deploy_profile_and_state(
+    database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
+) -> "tuple[BuiltDeployProfile, BuiltModelCatalog]":
+    """``_usable_deploy_profile_index_row``, with the catalog state the profile was
+    taken from (one lookup, so the two always describe the same build)."""
     await _enabled_registry_row(database_session, model_catalog_id)
-    index_row = await built_deploy_profile_or_refusal(database_session, model_catalog_id, deploy_profile_path)
-    if index_row is None:
+    index_row, built = await built_deploy_profile_and_state_or_refusal(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    if index_row is None or built is None:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
             detail=(
@@ -1060,7 +1086,7 @@ async def _usable_deploy_profile_index_row(
                 f"{model_catalog_id!r} cannot be used: {index_row.error}"
             ),
         )
-    return index_row
+    return index_row, built
 
 
 async def built_deploy_profile_or_refusal(
@@ -1069,10 +1095,22 @@ async def built_deploy_profile_or_refusal(
     """One profile of a catalog's built state, or None when the catalog does not hold
     it. A catalog whose state could not be built is refused with 503 and the failure's
     operator message, which names its error report."""
+    index_row, _built = await built_deploy_profile_and_state_or_refusal(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    return index_row
+
+
+async def built_deploy_profile_and_state_or_refusal(
+    database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
+) -> "tuple[BuiltDeployProfile | None, BuiltModelCatalog | None]":
+    """``built_deploy_profile_or_refusal``, with the catalog state it was taken from."""
     from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
 
     try:
-        return await model_catalog_built_states.deploy_profile(database_session, model_catalog_id, deploy_profile_path)
+        return await model_catalog_built_states.deploy_profile_and_state(
+            database_session, model_catalog_id, deploy_profile_path
+        )
     except ModelCatalogBuildError as error:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 

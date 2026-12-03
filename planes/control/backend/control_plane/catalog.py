@@ -818,7 +818,7 @@ async def _listed_deploy_profiles(
     database_session: AsyncSession,
     hardware: str | None,
     model_catalog_id: str | None,
-) -> tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]:
+) -> "tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]":
     """The profiles GET .../deploy-profiles/list answers, in its order, the profiles
     that do not read, and each listed catalog's status: what the list and the overview
     both answer from."""
@@ -1177,7 +1177,7 @@ async def _indexed_deploy_profiles(
     hardware: str | None,
     model_catalog_id: str | None,
     object_store: DocumentObjectStore,
-) -> tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]:
+) -> "tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]":
     """The listing, answered from the state this instance built for each enabled model
     catalog, and each catalog's status: whether those rows are current. Never waits for
     a build (``model_catalog_built_state``)."""

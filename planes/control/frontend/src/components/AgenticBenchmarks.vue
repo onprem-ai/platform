@@ -333,8 +333,8 @@ const props = defineProps<{
 
 // Every file a suite shows a result of, read in full: one request per file.
 watch(
-  () => props.shownResultsBySuite,
-  (bySuite) => {
+  [() => props.shownResultsBySuite, () => props.benchmarkFiles.cacheGeneration.value],
+  ([bySuite]) => {
     for (const path of new Set(Object.values(bySuite).flat().map((shown) => shown.path))) {
       props.benchmarkFiles.request('agentic', path)
     }

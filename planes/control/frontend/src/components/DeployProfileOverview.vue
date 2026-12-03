@@ -462,11 +462,13 @@ async function loadDetail(): Promise<void> {
 /** The benchmark files shown, each read in full once for the page's life. */
 const benchmarkFiles = useDeployProfileBenchmarkFiles()
 
+// Another profile, or the profile built from another revision (a commit, a finished
+// catalog build): its document and its benchmark files are read again.
 watch(
-  () => [props.modelCatalogId, props.deployProfilePath] as const,
-  ([modelCatalogId, deployProfilePath]) => {
-    benchmarkFiles.setProfile(modelCatalogId, deployProfilePath)
-    void loadDetail()
+  () => [props.modelCatalogId, props.deployProfilePath, props.record?.built_from_revision_id ?? null] as const,
+  ([modelCatalogId, deployProfilePath, builtFromRevisionId], before) => {
+    const changed = benchmarkFiles.setProfile(modelCatalogId, deployProfilePath, builtFromRevisionId)
+    if (before === undefined || changed) void loadDetail()
   },
   { immediate: true },
 )
@@ -945,7 +947,7 @@ watch(
 )
 // The selected file is read in full when it is selected; one read per file per page.
 watch(
-  [performanceKind, selectedBenchmarkPath],
+  [performanceKind, selectedBenchmarkPath, benchmarkFiles.cacheGeneration],
   ([kind, path]) => {
     if (path !== null) benchmarkFiles.request(kind, path)
   },

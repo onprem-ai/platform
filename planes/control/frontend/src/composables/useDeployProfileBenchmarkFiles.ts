@@ -15,7 +15,7 @@
  */
 
 import axios from 'axios'
-import { reactive } from 'vue'
+import { reactive, readonly, ref } from 'vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import type { BenchmarkKind } from '@/utils/modelCatalogDeployProfiles'
 import type {
@@ -102,18 +102,37 @@ export function benchmarkFileOf<Kind extends BenchmarkKind>(
 
 export function useDeployProfileBenchmarkFiles() {
   const states = reactive(new Map<string, BenchmarkFileState<BenchmarkKind>>())
-  let profile: { modelCatalogId: string; deployProfilePath: string } | null = null
-  // Bumped for another profile, so an answer for the previous one is dropped.
+  let profile: { modelCatalogId: string; deployProfilePath: string; builtFromRevisionId: string | null } | null = null
+  // Bumped for another profile or another build of it, so an answer for the previous
+  // one is dropped.
   let generation = 0
+  /** Counts the times the files read were dropped: a section watches it to request
+   * the files it shows again. */
+  const cacheGeneration = ref(0)
 
   const keyOf = (kind: BenchmarkKind, path: string) => `${kind}\u0000${path}`
 
-  /** Show another profile's files: the files read so far are dropped. */
-  function setProfile(modelCatalogId: string, deployProfilePath: string): void {
-    if (profile?.modelCatalogId === modelCatalogId && profile.deployProfilePath === deployProfilePath) return
-    profile = { modelCatalogId, deployProfilePath }
+  /**
+   * Show a profile's files as built from one catalog revision (its record's
+   * `built_from_revision_id`; null while the record has not answered). Another profile,
+   * or the same profile built from another revision (after a commit, or a finished
+   * catalog build), drops the files read so far: a file at the same path may hold other
+   * content now. Returns whether it dropped them.
+   */
+  function setProfile(modelCatalogId: string, deployProfilePath: string, builtFromRevisionId: string | null): boolean {
+    const sameProfile = profile?.modelCatalogId === modelCatalogId && profile.deployProfilePath === deployProfilePath
+    if (sameProfile && profile !== null) {
+      // The record is being read again, or answered for the first time: nothing to drop.
+      if (builtFromRevisionId === null || profile.builtFromRevisionId === null || builtFromRevisionId === profile.builtFromRevisionId) {
+        profile.builtFromRevisionId = builtFromRevisionId ?? profile.builtFromRevisionId
+        return false
+      }
+    }
+    profile = { modelCatalogId, deployProfilePath, builtFromRevisionId }
     generation += 1
     states.clear()
+    cacheGeneration.value += 1
+    return true
   }
 
   /** Read one file, unless it was read or is being read. */
@@ -150,7 +169,7 @@ export function useDeployProfileBenchmarkFiles() {
     return state.state === 'value' ? state.file : null
   }
 
-  return { setProfile, request, stateOf, fileOf }
+  return { setProfile, request, stateOf, fileOf, cacheGeneration: readonly(cacheGeneration) }
 }
 
 export type DeployProfileBenchmarkFiles = ReturnType<typeof useDeployProfileBenchmarkFiles>

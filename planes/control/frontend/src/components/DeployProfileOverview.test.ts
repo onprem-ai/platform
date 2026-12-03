@@ -788,4 +788,27 @@ describe('the deploy profile overview', () => {
 
     expect(wrapper.get('[data-testid="overview-benchmarks-error"]').text()).toContain('holds no benchmark file benchmarks/gone.yaml')
   })
+
+  it('reads its document and benchmark files again when the profile is built from another revision', async () => {
+    reads.detail.mockResolvedValue(DETAIL)
+    const fileReads = () =>
+      vi.mocked(axios.get).mock.calls.filter(([url]) => String(url).includes('performance-benchmarks/get')).length
+    const builtFrom = (revision: string) => ({ ...recordOf({})!, built_from_revision_id: revision }) as DeployProfileRecord
+    const wrapper = mountOverview()
+    await wrapper.setProps({ record: builtFrom('a'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(1)
+    expect(reads.detail).toHaveBeenCalledTimes(1)
+
+    // The same build answered again (the record read once more): nothing is read.
+    await wrapper.setProps({ record: builtFrom('a'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(1)
+
+    // A commit or a finished catalog build: the same path may hold other content.
+    await wrapper.setProps({ record: builtFrom('b'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(2)
+    expect(reads.detail).toHaveBeenCalledTimes(2)
+  })
 })

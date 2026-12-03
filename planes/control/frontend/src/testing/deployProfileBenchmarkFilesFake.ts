@@ -4,6 +4,7 @@
  * every other file is still loading. It records each file a component asked for.
  */
 
+import { readonly, ref } from 'vue'
 import type {
   BenchmarkFileByKind,
   BenchmarkFileState,
@@ -32,7 +33,8 @@ export function benchmarkFilesFake(
   }
   return {
     requested,
-    setProfile: () => undefined,
+    setProfile: () => false,
+    cacheGeneration: readonly(ref(0)),
     request: (kind, path) => {
       requested.push(`${kind}:${path}`)
     },

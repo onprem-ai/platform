@@ -4,10 +4,10 @@
 // so the person has something to send, and the header, the navigation and every other
 // page keep working. The crash is reported once (utils/crashHandlers.ts) and stops here
 // (onErrorCaptured returns false), so the app handler does not report it a second time.
-// Moving to another page clears it: App.vue passes the page's key, and a new key drops
-// the failure. The boundary itself is never re-created on navigation, so the KeepAlive
-// inside it, and the pages it keeps, survive.
-import { onErrorCaptured, ref, watch } from 'vue'
+// Each page has a boundary of its own, inside App.vue's KeepAlive
+// (utils/pageWithErrorBoundary.ts): a failure belongs to its page, and the cached pages
+// survive it.
+import { onErrorCaptured, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Card, CardContent } from '@/components/ui/card'
 import CopyButton from '@/components/CopyButton.vue'
@@ -24,20 +24,7 @@ interface PageFailure {
   saved: boolean
 }
 
-const props = defineProps<{
-  /** The page shown: a failure belongs to the page it was caught on. */
-  pageKey?: string
-}>()
-
 const failure = ref<PageFailure | null>(null)
-
-// Another page: the failure of the previous one is gone with it.
-watch(
-  () => props.pageKey,
-  () => {
-    failure.value = null
-  },
-)
 
 onErrorCaptured((error, instance) => {
   const crash = reportCrash(

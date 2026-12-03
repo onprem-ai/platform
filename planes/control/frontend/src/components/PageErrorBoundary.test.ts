@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, KeepAlive, nextTick, ref, shallowRef, type Component } from 'vue'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import PageErrorBoundary from '@/components/PageErrorBoundary.vue'
+import { pageWithErrorBoundary } from '@/utils/pageWithErrorBoundary'
+
+const pageKeyOf = (page: Component) => (page as { name?: string }).name ?? ''
 import { useCrashReporter } from '@/utils/crashHandlers'
 import { CrashReporter, type CrashReport } from '@/utils/crashReports'
 
@@ -49,22 +52,41 @@ describe('the page error boundary', () => {
     expect(wrapper.find('[data-testid="page-error-report-state"]').text()).toContain('saved')
   })
 
-  it("drops the failure when another page is shown, and draws that page", async () => {
-    let broken = true
-    const wrapper = mount(PageErrorBoundary, {
-      props: { pageKey: 'servers' },
-      slots: { default: () => (broken ? h(Broken) : h('p', 'the next page')) },
-      global: { stubs: { RouterLink: RouterLinkStub } },
+  it('keeps a cached page and its state when another page fails, each page with its own boundary', async () => {
+    const Counter = defineComponent({
+      name: 'CounterPage',
+      setup() {
+        const count = ref(0)
+        return () => h('button', { 'data-testid': 'counter', onClick: () => { count.value += 1 } }, String(count.value))
+      },
     })
+    const shown = shallowRef<Component>(Counter)
+    const Host = defineComponent({
+      setup() {
+        return () => {
+          const page = h(shown.value)
+          return h(KeepAlive, { include: ['CounterPage'] }, [
+            h(pageWithErrorBoundary(page), { key: pageKeyOf(shown.value), page }),
+          ])
+        }
+      },
+    })
+    const wrapper = mount(Host, { global: { stubs: { RouterLink: RouterLinkStub } } })
+    await wrapper.get('[data-testid="counter"]').trigger('click')
+    expect(wrapper.get('[data-testid="counter"]').text()).toBe('1')
+
+    // Another page fails: its own boundary draws the failure in its place.
+    shown.value = Broken
+    await nextTick()
     await reporter.settled()
-    await wrapper.vm.$nextTick()
+    await nextTick()
     expect(wrapper.find('[data-testid="page-error-boundary"]').exists()).toBe(true)
 
-    broken = false
-    await wrapper.setProps({ pageKey: 'models' })
-
+    // Back to the cached page: it was never unmounted, and its state is kept.
+    shown.value = Counter
+    await nextTick()
     expect(wrapper.find('[data-testid="page-error-boundary"]').exists()).toBe(false)
-    expect(wrapper.text()).toBe('the next page')
+    expect(wrapper.get('[data-testid="counter"]').text()).toBe('1')
   })
 
   it('draws the page itself when it renders', () => {

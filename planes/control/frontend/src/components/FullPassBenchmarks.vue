@@ -259,8 +259,8 @@ watch(
 )
 // The selected file is read in full when it is selected; a file read before is kept.
 watch(
-  selectedPath,
-  (path) => {
+  [selectedPath, () => props.benchmarkFiles.cacheGeneration.value],
+  ([path]) => {
     if (path !== null) props.benchmarkFiles.request(fileKind.value, path)
   },
   { immediate: true },

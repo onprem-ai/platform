@@ -310,7 +310,7 @@
               >
                 <div class="flex items-center gap-2">
                   <span class="min-w-0 flex-1 truncate font-medium">{{ catalogName(status.model_catalog_id) }}</span>
-                  <span :class="status.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'">{{ catalogStatusText(status) }}</span>
+                  <span :class="status.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'">{{ catalogBuildStatusText(status) }}</span>
                 </div>
                 <ApiFailureMessage
                   v-if="status.failure !== null"
@@ -469,7 +469,13 @@
         {{ loadErrors.length }} deploy profile{{ loadErrors.length > 1 ? 's' : '' }} failed to load
       </div>
       <ul class="space-y-1 text-muted-foreground">
-        <li v-for="err in loadErrors" :key="err.deploy_profile_path" class="font-mono text-xs">
+        <li
+          v-for="err in loadErrors"
+          :key="deployProfileKey(err.model_catalog_id, err.deploy_profile_path)"
+          class="font-mono text-xs"
+          :data-testid="`models-load-error-${err.model_catalog_id}-${err.deploy_profile_path}`"
+        >
+          <span class="font-sans">{{ catalogName(err.model_catalog_id) }}</span> ·
           <span class="font-semibold">{{ err.deploy_profile_path }}</span>: {{ err.error }}
         </li>
       </ul>
@@ -1083,6 +1089,7 @@ import { smartRound } from '@/utils/formatTokenCount'
 import { formatMeasuredOn, formatShare } from '@/utils/deployProfileOverview'
 import { deriveModelModalities } from '@/utils/modelModalities'
 import {
+  catalogBuildStatusText,
   deployProfileKey,
   type DeployProfileBenchmarkFileEntry,
   type DeployProfileFilterOptions,
@@ -1118,19 +1125,6 @@ const filterOptions = computed<DeployProfileFilterOptions | null>(() => deployPr
 /** Per catalog, whether its rows are current; null until the control plane answered. */
 const catalogStatuses = computed<ModelCatalogBuildStatus[] | null>(() => deployProfiles.catalogs)
 
-/** A catalog's status in words: current, updating with its progress, or failed. */
-function catalogStatusText(status: ModelCatalogBuildStatus): string {
-  if (status.status === 'current') return 'Current'
-  if (status.status === 'failed') {
-    return status.rows_from_revision_id === null ? 'Failed, no profiles yet' : 'Failed, showing the last good state'
-  }
-  const progress = status.updating_progress
-  const counted = progress !== null && progress.profiles_total > 0
-    ? ` ${progress.profiles_built}/${progress.profiles_total}`
-    : ''
-  return status.rows_from_revision_id === null ? `Building${counted}` : `Updating${counted}`
-}
-
 /** The status button's face: the worst status of the enabled catalogs. */
 const catalogsSummary = computed(() => {
   const statuses = catalogStatuses.value
@@ -1144,7 +1138,7 @@ const catalogsSummary = computed(() => {
   }
   const updating = statuses.filter((status) => status.status === 'updating')
   if (updating.length > 0) {
-    const label = updating.length === 1 ? catalogStatusText(updating[0]!) : `${updating.length} catalogs updating`
+    const label = updating.length === 1 ? catalogBuildStatusText(updating[0]!) : `${updating.length} catalogs updating`
     return { kind: 'updating', label, title: `Catalog status: ${label}; the list updates when the build finishes` } as const
   }
   return { kind: 'current', label: 'Current', title: 'Catalog status: every catalog is current' } as const

@@ -48,6 +48,8 @@ export interface DeployProfileDisplay {
 
 /** One catalog file the control plane could not read, with the complete reason it gave. */
 export interface ModelCatalogLoadError {
+  /** The catalog the profile belongs to: a path is unique only within its catalog. */
+  model_catalog_id: string
   deploy_profile_path: string
   file: string
   error: string
@@ -239,7 +241,23 @@ export interface ModelCatalogBuildStatus {
   updating_to_revision_id: string | null
   updating_since: string | null
   updating_progress: { profiles_built: number; profiles_total: number } | null
-  failure: { message: string; error_report_id: string } | null
+  /** Why the last build failed. The error report id is null only when writing the
+   * report itself failed; the message then says so. */
+  failure: { message: string; error_report_id: string | null } | null
+}
+
+/** A catalog's status in words: current, updating or building with its progress, or
+ * failed. */
+export function catalogBuildStatusText(status: ModelCatalogBuildStatus): string {
+  if (status.status === 'current') return 'Current'
+  if (status.status === 'failed') {
+    return status.rows_from_revision_id === null ? 'Failed, no profiles yet' : 'Failed, showing the last good state'
+  }
+  const progress = status.updating_progress
+  const counted = progress !== null && progress.profiles_total > 0
+    ? ` ${progress.profiles_built}/${progress.profiles_total}`
+    : ''
+  return status.rows_from_revision_id === null ? `Building${counted}` : `Updating${counted}`
 }
 
 export interface ModelCatalogDeployProfileList {

@@ -118,21 +118,18 @@ describe('the shared deploy profile list', () => {
     expect(store.rowOf('other', 'rtx6k/a')).toBeNull()
   })
 
-  it('is read again in the background when a catalog changes, and not when its snapshot repeats', async () => {
+  it('is read again in the background on every message of the catalogs channel', async () => {
     fetchList.mockResolvedValue(answer([row('onprem-ai', 'rtx6k/a')]))
     liveStats.modelCatalogInventory = catalog('a'.repeat(40))
     const store = useDeployProfiles()
     await flushPromises()
     expect(fetchList).toHaveBeenCalledTimes(1)
 
-    // The channel sends its snapshot again on a reconnect: the same catalogs read nothing.
-    liveStats.modelCatalogInventory = catalog('a'.repeat(40))
-    await flushPromises()
-    expect(fetchList).toHaveBeenCalledTimes(1)
-
+    // A build of the same revision (a new control plane version, a retried build)
+    // announces the same catalogs: the rows may still have changed, so it reads.
     let resolve: (value: ModelCatalogDeployProfileList) => void = () => {}
     fetchList.mockReturnValueOnce(new Promise((done) => { resolve = done }))
-    liveStats.modelCatalogInventory = catalog('b'.repeat(40))
+    liveStats.modelCatalogInventory = catalog('a'.repeat(40))
     await flushPromises()
     expect(fetchList).toHaveBeenCalledTimes(2)
     // While it reads, the rows already shown stay.
@@ -142,6 +139,25 @@ describe('the shared deploy profile list', () => {
     resolve(answer([row('onprem-ai', 'rtx6k/b')]))
     await flushPromises()
     expect(store.rows).toEqual([row('onprem-ai', 'rtx6k/b')])
+  })
+
+  it('coalesces a burst of messages into one read in flight and one after it', async () => {
+    fetchList.mockResolvedValue(answer([row('onprem-ai', 'rtx6k/a')]))
+    useDeployProfiles()
+    await flushPromises()
+    expect(fetchList).toHaveBeenCalledTimes(1)
+
+    let resolve: (value: ModelCatalogDeployProfileList) => void = () => {}
+    fetchList.mockReturnValueOnce(new Promise((done) => { resolve = done }))
+    for (const revision of ['b', 'c', 'd', 'e']) {
+      liveStats.modelCatalogInventory = catalog(revision.repeat(40))
+      await flushPromises()
+    }
+    expect(fetchList).toHaveBeenCalledTimes(2)
+
+    resolve(answer([row('onprem-ai', 'rtx6k/a')]))
+    await flushPromises()
+    expect(fetchList).toHaveBeenCalledTimes(3)
   })
 
   it('is read every 3 seconds only while a catalog is updating', async () => {

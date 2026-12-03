@@ -29,12 +29,16 @@
             variant="ghost"
             size="xs"
             :disabled="showing === 'stored'"
-            :title="showing === 'stored' ? 'The stored result is shown' : undefined"
             data-testid="deploy-profile-check-show-stored"
             @click="showing = 'stored'"
           >
             Show the stored result
           </Button>
+          <InfoHint
+            v-if="showing === 'stored'"
+            text="The stored result is already shown."
+            data-testid="deploy-profile-check-show-stored-why"
+          />
           <Button
             variant="outline"
             size="xs"
@@ -171,6 +175,7 @@ import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
 import { RouteNames } from '@/router/route-names'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import InfoHint from '@/components/InfoHint.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import { fetchDeployProfileCheck, type CheckProblem, type CheckReport } from '@/utils/deployProfileChecks'
 import { fetchDeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'

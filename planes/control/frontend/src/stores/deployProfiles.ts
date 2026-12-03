@@ -5,8 +5,9 @@
  * reads this store instead of fetching the list itself. The list is read once per
  * sign-in, the first time a page asks for it (`useDeployProfiles`), and then:
  *
- * - read again in the background when the `model_catalog_inventory` live channel says a
- *   catalog changed (another revision, enabled or disabled, added or removed);
+ * - read again in the background on every message of the `model_catalog_inventory`
+ *   live channel (a catalog added, removed, enabled, disabled or built), a burst
+ *   coalesced into one read in flight and one after it;
  * - read again every 3 seconds while any catalog's status is `updating`, so the rows of
  *   a finished build arrive without a reload; never while every catalog is current or
  *   failed.
@@ -22,7 +23,6 @@ import { computed, ref, watch } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLiveStatsStore } from '@/stores/liveStats'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
-import type { ModelCatalogView } from '@/utils/modelCatalogSources'
 import {
   deployProfileKey,
   fetchModelCatalogDeployProfiles,
@@ -34,23 +34,6 @@ import {
 
 /** How often the list is read again while a catalog's rows are being built. */
 export const DEPLOY_PROFILES_UPDATING_POLL_MILLISECONDS = 3000
-
-/** What of the catalogs on the live channel changes the list: a catalog added or
- * removed, enabled or disabled, renamed, or moved to another revision. A check for
- * updates changes none of it, so it reads nothing. */
-function listFingerprint(catalogs: ModelCatalogView[]): string {
-  return catalogs
-    .map((catalog) =>
-      [
-        catalog.model_catalog_id,
-        catalog.enabled,
-        catalog.name ?? '',
-        catalog.current_model_catalog_revision_id ?? '',
-      ].join('\u0000'),
-    )
-    .sort()
-    .join('\u0001')
-}
 
 export const useDeployProfilesStore = defineStore('deployProfiles', () => {
   const auth = useAuthStore()
@@ -101,7 +84,6 @@ export const useDeployProfilesStore = defineStore('deployProfiles', () => {
   let session = 0
   let pollTimer: ReturnType<typeof setTimeout> | null = null
   let subscribedToCatalogChanges = false
-  let lastCatalogFingerprint: string | null = null
 
   async function readOnce(): Promise<void> {
     const readSession = session
@@ -182,7 +164,6 @@ export const useDeployProfilesStore = defineStore('deployProfiles', () => {
     started = false
     stopPolling()
     unsubscribeFromCatalogChanges()
-    lastCatalogFingerprint = null
     readAgain = false
     rows.value = null
     errors.value = []
@@ -191,19 +172,17 @@ export const useDeployProfilesStore = defineStore('deployProfiles', () => {
     failure.value = null
   }
 
-  // A catalog changed: read the list again in the background. The channel sends its
-  // snapshot again on every subscribe and reconnect; only a change reads.
+  // Every message on the catalogs' channel reads the list again in the background. The
+  // control plane sends one after every finished build, also when a catalog is rebuilt
+  // from the same revision (a new control plane version, a failed build retried), so no
+  // field of the message tells whether the rows changed. A burst reads at most twice:
+  // one read in flight and one after it (`refresh`).
   watch(
     () => liveStats.modelCatalogInventory,
     (inventory) => {
-      if (inventory === null || inventory === undefined) return
-      const fingerprint = listFingerprint(inventory.model_catalogs)
-      const changed = lastCatalogFingerprint !== null && fingerprint !== lastCatalogFingerprint
-      lastCatalogFingerprint = fingerprint
-      if (changed && started) void refresh()
+      if (inventory === null || inventory === undefined || !started) return
+      void refresh()
     },
-    // A snapshot already held (another page subscribed first) is the baseline.
-    { immediate: true },
   )
 
   // Signing out drops the list; signing in again reads it again for the pages that

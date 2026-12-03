@@ -75,6 +75,29 @@
             </span>
             <span v-else data-testid="deploy-profile-repository">No upstream: changed here or by git push to the control plane</span>
           </template>
+          <!-- Whether the profile shown is the catalog's current build: always drawn. -->
+          <span aria-hidden="true">·</span>
+          <span
+            class="inline-flex items-center gap-1"
+            :class="catalogStatusMarker.kind === 'failed' ? 'text-destructive' : ''"
+            :title="catalogStatusMarker.title"
+            :aria-label="catalogStatusMarker.title"
+            data-testid="deploy-profile-catalog-status"
+          >
+            <Loader2
+              v-if="catalogStatusMarker.kind === 'loading' || catalogStatusMarker.kind === 'updating'"
+              class="h-3.5 w-3.5 animate-spin"
+              aria-hidden="true"
+            />
+            <AlertTriangle v-else-if="catalogStatusMarker.kind === 'failed'" class="h-3.5 w-3.5" aria-hidden="true" />
+            <span data-testid="deploy-profile-catalog-status-text">{{ catalogStatusMarker.text }}</span>
+            <router-link
+              v-if="catalogBuildStatus?.failure?.error_report_id"
+              :to="errorReportDetailPath(catalogBuildStatus.failure.error_report_id)"
+              class="underline underline-offset-2"
+              data-testid="deploy-profile-catalog-status-report"
+            >Open error report</router-link>
+          </span>
         </p>
       </div>
       <!-- Top right: the view tabs, then the profile's actions. -->
@@ -411,7 +434,14 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RouteNames } from '@/router/route-names'
-import { fetchDeployProfileRecord, type DeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
+import {
+  catalogBuildStatusText,
+  fetchDeployProfileRecord,
+  type DeployProfileRecord,
+  type ModelCatalogBuildStatus,
+} from '@/utils/modelCatalogDeployProfiles'
+import { useDeployProfiles } from '@/stores/deployProfiles'
+import { errorReportDetailPath } from '@/utils/errorReports'
 import { catalogOrDraftLabel, fetchModelCatalogs, type ModelCatalogView } from '@/utils/modelCatalogSources'
 import type { InferenceNodeTargetDialogProfile } from '@/components/InferenceNodeTargetDialog.vue'
 import ModelLogoTile from '@/components/ModelLogoTile.vue'
@@ -495,19 +525,65 @@ const record = ref<DeployProfileRecord | null>(null)
 const recordFailure = ref<ApiFailure | null>(null)
 let recordRequest = 0
 
+/**
+ * Read the profile's record. Another profile starts from nothing; the same profile read
+ * again (after a commit, after its catalog's build finished) keeps what it shows until
+ * the answer lands. A new `built_from_revision_id` in the answer makes the overview read
+ * its document and benchmark files again.
+ */
 async function loadRecord(): Promise<void> {
   const path = profilePath.value
   if (path === null) return
   const request = ++recordRequest
-  record.value = null
+  const sameProfile = record.value?.model_catalog_id === props.modelCatalogId && record.value.deploy_profile_path === path
+  if (!sameProfile) record.value = null
   recordFailure.value = null
   try {
     const answer = await fetchDeployProfileRecord(props.modelCatalogId, path)
     if (request === recordRequest) record.value = answer
   } catch (error: unknown) {
-    if (request === recordRequest) recordFailure.value = apiFailureOf(error, `The deploy profile ${path} could not be read`)
+    if (request === recordRequest) {
+      record.value = null
+      recordFailure.value = apiFailureOf(error, `The deploy profile ${path} could not be read`)
+    }
   }
 }
+
+/** The shared deploy profile list: this catalog's build status. */
+const deployProfiles = useDeployProfiles()
+const catalogBuildStatus = computed<ModelCatalogBuildStatus | null>(() => deployProfiles.catalogStatusOf(props.modelCatalogId))
+
+// The catalog's build finished (its rows come from another revision now): the record
+// is read again, and the overview follows its new revision.
+watch(
+  () => catalogBuildStatus.value?.rows_from_revision_id ?? null,
+  (revision, before) => {
+    if (revision === null || revision === before) return
+    // The list's first answer: the record read on open is current, unless it failed
+    // (a profile of a catalog still being built for the first time).
+    if (before === null && recordFailure.value === null) return
+    void loadRecord()
+  },
+)
+
+/** The marker beside the catalog's name: whether the profile shown is current. Always
+ * drawn: a spinner until the list answered, then the status in words. */
+const catalogStatusMarker = computed(() => {
+  const status = catalogBuildStatus.value
+  if (status !== null) {
+    const text = catalogBuildStatusText(status)
+    const failure = status.failure
+    const title = failure === null
+      ? `Catalog build: ${text}`
+      : `Catalog build: ${text}. ${failure.message}${failure.error_report_id === null ? '' : ` (error report ${failure.error_report_id})`}`
+    return { kind: status.status, text, title } as const
+  }
+  if (deployProfiles.failure !== null) {
+    return { kind: 'unknown', text: 'Status not read', title: deployProfiles.failure.message } as const
+  }
+  if (deployProfiles.loading) return { kind: 'loading', text: '', title: 'Catalog build: loading' } as const
+  return { kind: 'unknown', text: 'Not listed', title: 'The deploy profile list names no build of this catalog: it is disabled or removed' } as const
+})
 
 /** What the download dialog downloads: the dialog reads the weights and images itself. */
 const downloadProfile = computed<InferenceNodeTargetDialogProfile | null>(() =>

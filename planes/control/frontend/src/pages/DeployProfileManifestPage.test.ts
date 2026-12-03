@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+import { useDeployProfilesStore } from '@/stores/deployProfiles'
+import type { ModelCatalogBuildStatus } from '@/utils/modelCatalogDeployProfiles'
 import DeployProfileManifestPage from '@/pages/DeployProfileManifestPage.vue'
 import { RouteNames } from '@/router/route-names'
 import { joinedPath } from '@/router/deploy-profile-routes'
@@ -26,10 +29,27 @@ const RECORD = {
   benchmark_files: [],
 }
 const fetchDeployProfileRecord = vi.fn(async (_modelCatalogId: string, _deployProfilePath: string) => RECORD as never)
+// The shared deploy profile list: the page reads its catalog's build status from it.
+const CURRENT_STATUS: ModelCatalogBuildStatus = {
+  model_catalog_id: 'builtin',
+  status: 'current',
+  rows_from_revision_id: 'a'.repeat(40),
+  updating_to_revision_id: null,
+  updating_since: null,
+  updating_progress: null,
+  failure: null,
+}
+const fetchModelCatalogDeployProfiles = vi.fn(async () => ({
+  deployProfiles: [],
+  errors: [],
+  catalogs: [CURRENT_STATUS],
+  filterOptions: {} as never,
+}))
 vi.mock('@/utils/modelCatalogDeployProfiles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/modelCatalogDeployProfiles')>()),
   fetchDeployProfileRecord: (modelCatalogId: string, deployProfilePath: string) =>
     fetchDeployProfileRecord(modelCatalogId, deployProfilePath),
+  fetchModelCatalogDeployProfiles: () => fetchModelCatalogDeployProfiles(),
 }))
 // The profile's catalog and the repository it follows.
 // The profile's catalog: follows the official upstream unless a test says otherwise.
@@ -177,10 +197,12 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
   })
   const repositoryPath = file === null ? 'rtx6k/converted' : `rtx6k/converted/${file}`
   await router.push(`/models/builtin/${view === 'overview' ? 'tree/rtx6k/converted' : `blob/${repositoryPath}`}`)
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const wrapper = mount(RouterView, {
     attachTo: document.body,
     global: {
-      plugins: [router],
+      plugins: [router, pinia],
       stubs: {
         CodeEditor: CodeEditorStub,
         InferenceNodeTargetDialog: InferenceNodeTargetDialogStub,
@@ -476,5 +498,66 @@ describe('the deploy profile manifest page', () => {
     expect(wrapper.get('[data-testid="overview-stub"]').element).toBe(overview)
     expect(listDeployProfileFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="deploy-profile-manifest-title"]').text()).toBe('Test Model')
+  })
+
+  it("shows its catalog's build status, and reads the record again when the build finished", async () => {
+    fetchDeployProfileRecord.mockClear()
+    const wrapper = await mountPage(null, 'overview')
+    const status = () => wrapper.get('[data-testid="deploy-profile-catalog-status"]')
+    expect(status().text()).toContain('Current')
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(1)
+
+    // A new revision is being built: the page says so and keeps what it shows.
+    const store = useDeployProfilesStore()
+    store.catalogs = [{
+      ...CURRENT_STATUS,
+      status: 'updating',
+      updating_to_revision_id: 'b'.repeat(40),
+      updating_progress: { profiles_built: 1, profiles_total: 4 },
+    }]
+    await flushPromises()
+    expect(status().text()).toContain('Updating 1/4')
+    expect(status().find('svg.animate-spin').exists()).toBe(true)
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="overview-stub"]').attributes('data-record')).not.toBe('null')
+
+    // The build finished: the rows come from the new revision, and the record is read again.
+    store.catalogs = [{ ...CURRENT_STATUS, rows_from_revision_id: 'b'.repeat(40) }]
+    await flushPromises()
+    expect(status().text()).toContain('Current')
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it("names a failed build of its catalog with the reason and a link to the error report", async () => {
+    fetchModelCatalogDeployProfiles.mockResolvedValueOnce({
+      deployProfiles: [],
+      errors: [],
+      catalogs: [{ ...CURRENT_STATUS, status: 'failed', failure: { message: 'The repository could not be read', error_report_id: 'er-1' } }],
+      filterOptions: {} as never,
+    })
+    const wrapper = await mountPage(null, 'overview')
+    const status = wrapper.get('[data-testid="deploy-profile-catalog-status"]')
+    expect(status.text()).toContain('Failed, showing the last good state')
+    expect(status.attributes('title')).toContain('The repository could not be read')
+    expect(status.get('[data-testid="deploy-profile-catalog-status-report"]').attributes('href')).toContain('er-1')
+    wrapper.unmount()
+  })
+
+  it('keeps what it shows while the record is read again after a commit', async () => {
+    const wrapper = await mountPage(null, 'overview')
+    let answer: (value: never) => void = () => {}
+    fetchDeployProfileRecord.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const store = useDeployProfilesStore()
+    store.catalogs = [{ ...CURRENT_STATUS, rows_from_revision_id: 'c'.repeat(40) }]
+    await flushPromises()
+
+    // Still reading: the overview keeps the record it had.
+    expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record') ?? 'null')).not.toBeNull()
+    answer({ ...RECORD, built_from_revision_id: 'c'.repeat(40) } as never)
+    await flushPromises()
+    expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record') ?? 'null').built_from_revision_id)
+      .toBe('c'.repeat(40))
+    wrapper.unmount()
   })
 })

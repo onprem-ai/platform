@@ -242,10 +242,9 @@ export function usePlaygroundModels() {
     endpointError.value = gatewayEndpointsError.value
   }
 
-  /** Read the endpoints again; the deploy profiles are the shared list, kept current
-   * by its own store. */
+  /** Read the shared deploy profile list and the endpoints again, side by side. */
   async function refresh(): Promise<void> {
-    await fetchEndpoints()
+    await Promise.all([deployProfiles.refresh(), fetchEndpoints()])
   }
 
   return {

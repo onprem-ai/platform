@@ -196,3 +196,17 @@ describe('the passthrough smoke test', () => {
     expect(model.playgroundType).toBe('embeddings')
   })
 })
+
+describe('refresh', () => {
+  it('reads the shared deploy profile list again, beside the endpoints', async () => {
+    setActivePinia(createPinia())
+    const listReads = () =>
+      axiosGet.mock.calls.filter(([url]) => url === '/api/v1/model-catalog/deploy-profiles/list').length
+    const { refresh } = usePlaygroundModels()
+    await flushPromises()
+    expect(listReads()).toBe(1)
+
+    await refresh()
+    expect(listReads()).toBe(2)
+  })
+})

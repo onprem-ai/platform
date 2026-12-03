@@ -130,6 +130,27 @@ def model_catalog_revision_prefix(model_catalog_id: str, model_catalog_revision_
     return f"{model_catalog_prefix(model_catalog_id)}revisions/{model_catalog_revision_id}/"
 
 
+def model_catalog_built_prefix(model_catalog_id: str, model_catalog_revision_id: str) -> str:
+    """The built states of one catalog revision: beside the revision's content, never
+    inside it, so no catalog file can collide with one. Pruning the revision deletes it
+    with the content."""
+    return f"{model_catalog_prefix(model_catalog_id)}built/{model_catalog_revision_id}/"
+
+
+def model_catalog_built_key(
+    model_catalog_id: str,
+    model_catalog_revision_id: str,
+    code_version: str,
+    hardware_catalog_digest: str,
+) -> str:
+    """The one file a catalog revision's state built by one code version against one
+    hardware catalog is stored in (``control_plane.model_catalog_built_state``)."""
+    return (
+        f"{model_catalog_built_prefix(model_catalog_id, model_catalog_revision_id)}"
+        f"{code_version}-{hardware_catalog_digest}.json"
+    )
+
+
 def model_catalog_object_key(
     model_catalog_id: str, model_catalog_revision_id: str, path: str
 ) -> str:
@@ -620,4 +641,6 @@ __all__ = [
     "document_object_store_of",
     "model_catalog_prefix",
     "model_catalog_revision_prefix",
+    "model_catalog_built_key",
+    "model_catalog_built_prefix",
 ]

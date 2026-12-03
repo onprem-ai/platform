@@ -61,6 +61,7 @@ from control_plane.document_object_store import (
     DocumentObjectStore,
     model_catalog_object_key,
     model_catalog_prefix,
+    model_catalog_built_prefix,
     model_catalog_revision_prefix,
     MODEL_CATALOGS_OBJECT_STORAGE_PREFIX,
 )
@@ -508,12 +509,22 @@ async def _prune_revisions(
     }
     pruned = [row for row in revision_rows if row.model_catalog_revision_id not in kept]
     row_revision_ids = {row.model_catalog_revision_id for row in revision_rows}
+    stored_built_revision_ids = {
+        name.split("/", 1)[0]
+        for name in await object_store.list_keys_with_sizes(
+            f"{model_catalog_prefix(model_catalog_id)}built/"
+        )
+    }
     for revision_id in sorted(
         {row.model_catalog_revision_id for row in pruned}
-        | (stored_revision_ids - row_revision_ids - kept)
+        | ((stored_revision_ids | stored_built_revision_ids) - row_revision_ids - kept)
     ):
         await object_store.delete_prefix(
             model_catalog_revision_prefix(model_catalog_id, revision_id)
+        )
+        # The revision's built states go with its content.
+        await object_store.delete_prefix(
+            model_catalog_built_prefix(model_catalog_id, revision_id)
         )
     for row in pruned:
         await database_session.delete(row)

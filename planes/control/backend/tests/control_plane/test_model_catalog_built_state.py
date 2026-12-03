@@ -199,3 +199,44 @@ async def test_a_failed_build_is_reported_and_the_list_says_so(
     assert status.failure.error_report_id == "err-0000000000000000"
     assert "object storage is unreachable" in status.failure.message
     assert "Fix:" in status.failure.message
+
+
+async def test_a_starting_instance_loads_the_stored_state_instead_of_building(imported) -> None:
+    sessions, object_store = imported
+    model_catalog_built_states.clear()  # as a restart, or another instance, starts
+    object_store.read_keys.clear()
+
+    async with sessions() as database_session:
+        row = await database_session.get(ModelCatalogRow, CATALOG_ID)
+        assert row is not None
+        built = await model_catalog_built_states.built(database_session, row, object_store)
+
+    assert built is not None and built.deploy_profile(PROFILE_PATH) is not None
+    assert len(object_store.read_keys) == 1
+    assert f"model-catalogs/{CATALOG_ID}/built/" in object_store.read_keys[0]
+
+
+async def test_a_revision_keeps_one_stored_state(imported) -> None:
+    from control_plane.document_object_store import model_catalog_built_prefix
+
+    sessions, object_store = imported
+    key, _hardware_catalog = await _key(sessions)
+    prefix = model_catalog_built_prefix(CATALOG_ID, key.model_catalog_revision_id)
+    await object_store.write_object(f"{prefix}{'0' * 16}-{'0' * 16}.json", b"{}")
+    model_catalog_built_states.clear()
+    monkeypatch_code_version = "f" * 16
+
+    import control_plane.model_catalog_built_state as built_state
+
+    built_state._code_version = monkeypatch_code_version
+    try:
+        async with sessions() as database_session:
+            row = await database_session.get(ModelCatalogRow, CATALOG_ID)
+            assert row is not None
+            await model_catalog_built_states.built(database_session, row, object_store)
+    finally:
+        built_state._code_version = None
+
+    assert list(await object_store.list_keys_with_sizes(prefix)) == [
+        f"{monkeypatch_code_version}-{key.hardware_catalog_digest}.json"
+    ]

@@ -36,7 +36,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.deploy_profile_checks.report import CheckReport
 from control_plane.document_object_store import (
+    DocumentObjectKeyNotFound,
     DocumentObjectStore,
+    model_catalog_built_key,
+    model_catalog_built_prefix,
     model_catalog_revision_prefix,
 )
 from control_plane.hardware_catalog import HardwareCatalog, read_hardware_catalog
@@ -472,9 +475,12 @@ class ModelCatalogBuiltStates:
         none, so it never raises)."""
         started = time.monotonic()
         try:
-            built = await build_model_catalog(
-                key, git_subdirectory, object_store, hardware_catalog, progress
-            )
+            built = await _load_stored(key, object_store)
+            if built is None:
+                built = await build_model_catalog(
+                    key, git_subdirectory, object_store, hardware_catalog, progress
+                )
+                await _store(built, object_store)
         except Exception as error:  # noqa: BLE001 -- reported with its complete reason and kept on the catalog's status
             failure = await _report_build_failure(key, error)
             self._failed[key.model_catalog_id] = _FailedBuild(key, failure)
@@ -489,11 +495,12 @@ class ModelCatalogBuiltStates:
         if failed is not None and failed.key == key:
             del self._failed[key.model_catalog_id]
         logger.info(
-            "Built model catalog %s at revision %s: %d deploy profiles in %.2f s.",
+            "Built model catalog %s at revision %s: %d deploy profiles in %.2f s (built at %s).",
             key.model_catalog_id,
             key.model_catalog_revision_id,
             len(built.deploy_profiles),
             time.monotonic() - started,
+            built.built_at.isoformat(),
         )
         await _announce_built(key)
         return built
@@ -608,6 +615,63 @@ class ModelCatalogBuiltStates:
             (await database_session.scalars(select(ModelCatalogRow).where(ModelCatalogRow.enabled))).all()
         )
         await self.current_or_held(database_session, registry_rows, object_store)
+
+
+async def _load_stored(key: ModelCatalogBuildKey, object_store: DocumentObjectStore) -> BuiltModelCatalog | None:
+    """The state another instance, or this one before a restart, built for ``key`` and
+    stored; None when there is none. A stored file that does not load (written by a
+    defect, or cut short) is not used: the caller builds and writes it again, and the
+    reason is logged."""
+    stored_key = model_catalog_built_key(
+        key.model_catalog_id, key.model_catalog_revision_id, key.code_version, key.hardware_catalog_digest
+    )
+    try:
+        data = await object_store.read_object(stored_key)
+    except DocumentObjectKeyNotFound:
+        return None
+    try:
+        built = await asyncio.to_thread(BuiltModelCatalog.model_validate_json, data)
+    except ValueError as error:
+        logger.warning(
+            "The stored state of model catalog %s at %s does not load (%s): %s; building it again",
+            key.model_catalog_id,
+            stored_key,
+            type(error).__name__,
+            str(error)[:2000],
+        )
+        return None
+    if built.key != key:
+        logger.warning(
+            "The stored state %s names another key (%s); building it again", stored_key, built.key
+        )
+        return None
+    return built
+
+
+async def _store(built: BuiltModelCatalog, object_store: DocumentObjectStore) -> None:
+    """Write the state to its file, then delete the revision's other states (an older
+    code version or hardware catalog), so a revision keeps one. A write that fails is
+    logged with its reason: this instance answers from memory, and the next instance
+    that starts builds again."""
+    key = built.key
+    stored_key = model_catalog_built_key(
+        key.model_catalog_id, key.model_catalog_revision_id, key.code_version, key.hardware_catalog_digest
+    )
+    prefix = model_catalog_built_prefix(key.model_catalog_id, key.model_catalog_revision_id)
+    try:
+        data = await asyncio.to_thread(built.model_dump_json)
+        await object_store.write_object(stored_key, data.encode())
+        for name in await object_store.list_keys_with_sizes(prefix):
+            if prefix + name != stored_key:
+                await object_store.delete_prefix(prefix + name)
+    except Exception as error:  # noqa: BLE001 -- logged with its complete reason; the build in memory stands
+        logger.warning(
+            "Could not store the built state of model catalog %s at %s (%s): %s",
+            key.model_catalog_id,
+            stored_key,
+            type(error).__name__,
+            error,
+        )
 
 
 async def _announce_built(key: ModelCatalogBuildKey) -> None:

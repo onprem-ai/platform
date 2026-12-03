@@ -206,7 +206,9 @@ async def _offered_revision_waiting_for_the_first_copy(registry_row: ModelCatalo
 
 
 def _parse_catalog_files(
-    files: dict[str, bytes], git_subdirectory: str | None
+    files: dict[str, bytes],
+    git_subdirectory: str | None,
+    file_sizes: dict[str, int] | None = None,
 ) -> list[ParsedModelCatalogProfile]:
     """Every profile directory in one catalog's content, parsed and summarized.
 
@@ -220,7 +222,12 @@ def _parse_catalog_files(
     with several is refused naming all of them -- one marker per directory. A profile
     that cannot be parsed or validated becomes an invalid entry carrying the complete
     reason; it never hides its sibling profiles.
+
+    ``file_sizes`` are every file's size by the same paths, when ``files`` holds only
+    the files read by content (a catalog build); without it the sizes are the files'
+    own.
     """
+    sizes = file_sizes if file_sizes is not None else {path: len(data) for path, data in files.items()}
     markers_by_directory: dict[str, list[str]] = {}
     for path in sorted(files):
         if posixpath.basename(path) in PROFILE_MARKER_FILENAMES:
@@ -262,13 +269,13 @@ def _parse_catalog_files(
             )
             continue
         entries.append(
-            _parse_ai_deploy_profile_marker(deploy_profile_path, marker_paths[0], files)
+            _parse_ai_deploy_profile_marker(deploy_profile_path, marker_paths[0], files, sizes)
         )
     return sorted(entries, key=lambda entry: entry.marker_path)
 
 
 def _parse_ai_deploy_profile_marker(
-    deploy_profile_path: str, marker_path: str, files: dict[str, bytes]
+    deploy_profile_path: str, marker_path: str, files: dict[str, bytes], file_sizes: dict[str, int]
 ) -> ParsedModelCatalogProfile:
     """One ai-deploy marker, read and summarized for the listing.
 
@@ -290,7 +297,11 @@ def _parse_ai_deploy_profile_marker(
             deploy_profile_path,
             readable.document,
             readable.compose_document,
-            {path: len(data) for path, data in profile_files.items()},
+            {
+                path[len(profile_directory) + 1 :]: size
+                for path, size in file_sizes.items()
+                if path.startswith(profile_directory + "/")
+            },
             shown_logo_path=shown_logo_path(readable.document.display.logo, profile_files),
             profile_file_bytes=profile_files,
         )
@@ -568,6 +579,23 @@ def _record_offered_revision(
 
 
 async def import_model_catalog_content(
+    database_session: AsyncSession,
+    object_store: DocumentObjectStore,
+    model_catalog_id: str,
+    git_commit: str | None = None,
+) -> ModelCatalogImportResult:
+    """Import one catalog's content (``_import_model_catalog_content``), then build its
+    state on this instance and wait for it, so an import's answer means its profiles are
+    listed here. A failed build never fails the import: the list's status for the
+    catalog carries its reason and error report."""
+    result = await _import_model_catalog_content(database_session, object_store, model_catalog_id, git_commit)
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    await model_catalog_built_states.build_now(database_session, model_catalog_id, object_store)
+    return result
+
+
+async def _import_model_catalog_content(
     database_session: AsyncSession,
     object_store: DocumentObjectStore,
     model_catalog_id: str,
@@ -904,6 +932,12 @@ async def prepare_model_catalogs_at_start(object_store: DocumentObjectStore) -> 
         await remove_content_of_removed_catalogs(object_store)
         for model_catalog_id in never_imported:
             await start_model_catalog_fetch(model_catalog_id, object_store)
+        # Every enabled catalog's state, built in the background so the first list
+        # this instance answers is current.
+        from control_plane.model_catalog_built_state import model_catalog_built_states
+
+        async with session_factory() as database_session:
+            await model_catalog_built_states.build_enabled(database_session, object_store)
     except Exception as exc:
         log_expected_exception(
             "Preparing the model catalogs at start failed (%s): %s; a catalog that was not "

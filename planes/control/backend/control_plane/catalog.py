@@ -36,13 +36,7 @@ from control_plane.models import (
     ModelCatalogDeployProfileRow,
     ModelCatalogRow,
 )
-from control_plane.deploy_profile_benchmarks import (
-    listed_benchmark_rates,
-    listed_agentic_benchmark_figures,
-    listed_decision_benchmark_figures,
-    listed_embedding_benchmark_figures,
-    listed_ocr_benchmark_figures,
-)
+from control_plane.model_catalog_built_state import ModelCatalogBuildStatus
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
 
@@ -759,7 +753,8 @@ async def list_deploy_profiles(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> dict[str, Any]:
-    """Every deploy profile of every enabled model catalog, from the index in PostgreSQL.
+    """Every deploy profile of every enabled model catalog, as the control plane built
+    it from each catalog's current revision. Reads only; never waits for a build.
 
     Agents: start with GET /api/v1/model-catalog/deploy-profiles/overview, one short row
     per profile; a full entry here is thousands of characters.
@@ -780,7 +775,19 @@ async def list_deploy_profiles(
     pages that read it change nothing: ``deploy_profiles`` carries each profile's
     summary and ``errors`` carries every profile that could not be parsed or
     validated, with the complete reason, never hidden. A catalog's own fetch status
-    lives under Configuration → Catalogs, not in this envelope.
+    lives under Configuration → Catalogs.
+
+    ``catalogs`` says, per listed catalog, whether its rows are current: ``status`` is
+    ``current`` (built from the catalog's current revision), ``updating`` (a newer state
+    is being built; the rows are the previous state's, or none yet; ask again in a few
+    seconds) or ``failed`` (the last build failed; the rows are the last good state's,
+    and ``failure`` carries the reason and its error report id).
+    ``rows_from_revision_id`` is null while the catalog has no rows yet: an empty list
+    then means "not built yet", never "no profiles". Rows are replaced in one step when
+    a build finishes, never half from one revision. ``updating_progress`` counts the
+    profiles the running build has done, not rows in this answer. Reading the list
+    never changes a catalog; when this control-plane backend instance holds an older
+    state than the catalog's current revision, it starts building the new one.
 
     ``filter_options`` names what the listed profiles can be filtered by (their GPU
     counts and the hardware products they are tested on) and, of those, what the
@@ -790,12 +797,13 @@ async def list_deploy_profiles(
     (github.com/onprem-ai/deployment-catalog). It only describes; the list is never
     filtered by it.
     """
-    deploy_profiles, errors = await _listed_deploy_profiles(
+    deploy_profiles, errors, catalog_statuses = await _listed_deploy_profiles(
         request, database_session, hardware, model_catalog_id
     )
     filter_options = await deploy_profile_filter_options(database_session, deploy_profiles)
     return {
         "deploy_profiles": deploy_profiles,
+        "catalogs": [catalog_status.model_dump(mode="json") for catalog_status in catalog_statuses],
         "errors": [error.model_dump() for error in errors],
         "filter_options": filter_options.model_dump(),
     }
@@ -806,9 +814,10 @@ async def _listed_deploy_profiles(
     database_session: AsyncSession,
     hardware: str | None,
     model_catalog_id: str | None,
-) -> tuple[list[dict], list[DeployProfileLoadError]]:
-    """The profiles GET .../deploy-profiles/list answers, in its order, and the
-    refusals of its filters: what the list and the overview both answer from."""
+) -> tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]:
+    """The profiles GET .../deploy-profiles/list answers, in its order, the profiles
+    that do not read, and each listed catalog's status: what the list and the overview
+    both answer from."""
     try:
         return await _indexed_deploy_profiles(
             database_session, hardware, model_catalog_id, document_object_store_of(request)
@@ -959,7 +968,7 @@ async def overview_deploy_profiles(
     GET /api/v1/model-catalog/deploy-profiles/detail for one profile's full document.
     ``errors`` carries every profile that could not be parsed or validated.
     """
-    deploy_profiles, errors = await _listed_deploy_profiles(
+    deploy_profiles, errors, _catalog_statuses = await _listed_deploy_profiles(
         request, database_session, hardware, model_catalog_id
     )
     rows = [deploy_profile_overview_of(summary) for summary in deploy_profiles]
@@ -1164,8 +1173,10 @@ async def _indexed_deploy_profiles(
     hardware: str | None,
     model_catalog_id: str | None,
     object_store: DocumentObjectStore,
-) -> tuple[list[dict], list[DeployProfileLoadError]]:
-    """The listing, read from the index rows of the enabled model catalogs."""
+) -> tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]:
+    """The listing, answered from the state this instance built for each enabled model
+    catalog, and each catalog's status: whether those rows are current. Never waits for
+    a build (``model_catalog_built_state``)."""
     if model_catalog_id is None:
         registry_rows = (
             (
@@ -1196,107 +1207,32 @@ async def _indexed_deploy_profiles(
             )
         registry_rows = [registry_row]
     if not registry_rows:
-        return [], []
-    index_rows = (
-        (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id.in_(
-                        [row.model_catalog_id for row in registry_rows]
-                    )
-                )
-            )
-        )
-        .scalars()
-        .all()
+        return [], [], []
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    states = await model_catalog_built_states.current_or_held(
+        database_session, list(registry_rows), object_store
     )
     deploy_profiles: list[dict] = []
     errors: list[DeployProfileLoadError] = []
-    from control_plane.hardware_catalog import read_hardware_catalog
-
-    from control_plane.deploy_profile_checks.listing import (
-        check_counts,
-        hardware_catalog_digest,
-    )
-
-    hardware_catalog = await read_hardware_catalog(database_session)
-    hardware_catalog_key = hardware_catalog_digest(hardware_catalog)
-    for index_row in index_rows:
-        if index_row.valid and index_row.summary is not None:
-            if hardware is not None and hardware not in index_row.summary.get(
-                "tested_on", []
-            ):
-                continue
-            # Which catalog this profile belongs to, added at read time so the stored
-            # summary stays the profile's own: the pages need the pair (catalog,
-            # profile) to deploy it or drill into it, never a concatenated id.
-            summary = dict(index_row.summary)
-            summary["model_catalog_id"] = index_row.model_catalog_id
-            summary["deploy_profile_path"] = index_row.deploy_profile_path
-            # A summary stored before profiles kept benchmark files carries null here;
-            # it is rebuilt at the catalog's next import, and until then has none.
-            if summary.get("benchmarks") is None:
-                summary["benchmarks"] = []
-            # Each benchmark's highest rates and the card's two figures, computed at
-            # read time from the stored benchmarks by the one function both pages'
-            # figures come from, so a summary stored by an older release answers the
-            # same values as a new import.
-            summary.update(listed_benchmark_rates(summary["benchmarks"], summary.get("shown_benchmark_path")))
-            # A summary stored before profiles kept embeddings benchmark files has none.
-            summary.update(
-                listed_embedding_benchmark_figures(
-                    summary.get("embedding_benchmarks") or [], summary.get("shown_embedding_benchmark_path")
+    statuses: list[ModelCatalogBuildStatus] = []
+    for built, build_status in states:
+        statuses.append(build_status)
+        if built is None:
+            continue
+        for profile in built.deploy_profiles:
+            if profile.valid and profile.listing_entry is not None:
+                if hardware is not None and hardware not in profile.listing_entry.get("tested_on", []):
+                    continue
+                deploy_profiles.append(profile.listing_entry)
+            else:
+                errors.append(
+                    DeployProfileLoadError(
+                        deploy_profile_path=profile.deploy_profile_path,
+                        file=profile.marker_path,
+                        error=profile.error or "the profile does not read, and no reason was given",
+                    )
                 )
-            )
-            summary.setdefault("shown_embedding_benchmark_path", None)
-            # A summary stored before profiles kept OCR benchmark files has none.
-            summary.update(
-                listed_ocr_benchmark_figures(summary.get("ocr_benchmarks") or [], summary.get("shown_ocr_benchmark_path"))
-            )
-            summary.setdefault("shown_ocr_benchmark_path", None)
-            # A summary stored before profiles kept decision benchmark files has none.
-            summary.update(
-                listed_decision_benchmark_figures(
-                    summary.get("decision_benchmarks") or [], summary.get("shown_decision_benchmark_path")
-                )
-            )
-            summary.setdefault("shown_decision_benchmark_path", None)
-            # A summary stored before profiles kept agentic benchmark files has none.
-            # The results shown per suite are computed here too; a summary stored by the
-            # release that showed one file per suite still carries that file's key.
-            summary.update(
-                listed_agentic_benchmark_figures(summary.get("agentic_benchmarks") or [], summary.get("tested_on") or [])
-            )
-            summary.pop("shown_agentic_benchmark_path_by_suite", None)
-            # Where the browser loads the card's logo from: the profile's own file at
-            # the revision this row was read from.
-            summary["display"] = {
-                **summary.get("display", {}),
-                "logo_url": _summary_display_logo_url(index_row),
-            }
-            # What the deploy profile checker finds, its GPU rules checked against the
-            # hardware catalog as it is now: a product added later checks every profile.
-            counts = await check_counts(
-                object_store,
-                model_catalog_id=index_row.model_catalog_id,
-                model_catalog_revision_id=index_row.model_catalog_revision_id,
-                deploy_profile_path=index_row.deploy_profile_path,
-                marker_path=index_row.marker_path,
-                hardware_catalog=hardware_catalog,
-                hardware_catalog_key=hardware_catalog_key,
-            )
-            summary["check_errors"] = counts.errors
-            summary["check_warnings"] = counts.warnings
-            deploy_profiles.append(summary)
-        else:
-            errors.append(
-                DeployProfileLoadError(
-                    deploy_profile_path=index_row.deploy_profile_path,
-                    file=index_row.marker_path,
-                    error=index_row.error
-                    or "no reason was recorded when this profile was imported",
-                )
-            )
     # By name, with the deploy profile path as the tiebreak so two profiles sharing a
     # name answer in a stable order.
     deploy_profiles.sort(
@@ -1306,7 +1242,7 @@ async def _indexed_deploy_profiles(
         )
     )
     errors.sort(key=lambda error: error.deploy_profile_path)
-    return deploy_profiles, errors
+    return deploy_profiles, errors, statuses
 
 
 async def _enabled_registry_row(database_session: AsyncSession, model_catalog_id: str) -> ModelCatalogRow:

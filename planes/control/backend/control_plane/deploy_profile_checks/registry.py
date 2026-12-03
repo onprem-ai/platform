@@ -136,6 +136,7 @@ async def check_profile(
     hardware_catalog: HardwareCatalog | None = None,
     scopes: frozenset[RuleScope] = ALL_SCOPES,
     catalog_directory: str | None = None,
+    other_file_names: frozenset[str] = frozenset(),
 ) -> CheckReport:
     """Run the rules of ``scopes`` against one profile's files; never raises for the
     profile.
@@ -157,7 +158,19 @@ async def check_profile(
         hardware_catalog=hardware_catalog,
         scopes=scopes,
         catalog_directory=catalog_directory,
+        other_file_names=other_file_names,
     )
+    return await report_rule_failures(report, failures, deploy_profile_path)
+
+
+async def report_rule_failures(
+    report: CheckReport, failures: list[tuple[str, Exception]], deploy_profile_path: str | None
+) -> CheckReport:
+    """``report`` with the rules that failed inside the checker reported: one error
+    report per failure (coalesced per rule), and its id in the report and on each failed
+    rule's reason. ``report`` unchanged when every rule ran. ``run_rules`` returns the
+    failures beside the report, so a caller that runs the rules in a worker thread
+    reports them here, on the event loop."""
     if not failures:
         return report
     from control_plane.error_detail import ErrorDetailView
@@ -206,6 +219,7 @@ def run_rules(
     hardware_catalog: HardwareCatalog | None = None,
     scopes: frozenset[RuleScope] = ALL_SCOPES,
     catalog_directory: str | None = None,
+    other_file_names: frozenset[str] = frozenset(),
 ) -> tuple[CheckReport, list[tuple[str, Exception]]]:
     """The rules, run; the rules that failed inside the checker come back beside the
     report for ``check_profile`` to report. Pure: no I/O."""
@@ -214,6 +228,7 @@ def run_rules(
         deploy_profile_path,
         whole_profile=whole_profile,
         catalog_directory=catalog_directory,
+        other_file_names=other_file_names,
     )
     deploy_context = (
         context if context is not None else placeholder_context(profile, hardware_catalog)
@@ -275,6 +290,7 @@ __all__ = [
     "check_profile",
     "placeholder_context",
     "registered_rules",
+    "report_rule_failures",
     "rule",
     "run_rules",
 ]

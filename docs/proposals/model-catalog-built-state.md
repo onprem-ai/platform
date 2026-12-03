@@ -1,6 +1,6 @@
 # Model catalog reads: built once per revision, answered from memory
 
-Status: proposed (2026-12-03), for review; cold reads run (see the end). It changes how the control plane turns a
+Status: accepted (2026-12-03); cold reads run (see the end). Phases in progress. It changes how the control plane turns a
 catalog revision into what the Models page, the deploy profile page and API clients
 read, and the shape of those reads. How a catalog is fetched, stored and updated stays
 in [`catalogs.md`](catalogs.md); what a profile contains and how it is checked stays in
@@ -124,6 +124,10 @@ model-catalogs/<catalog_id>/built/<catalog_revision_id>/<code_version>-<hardware
 - It sits beside the revision's content (`model-catalogs/<catalog_id>/revisions/...`),
   never inside it, so a catalog that has a `built/` directory of its own cannot collide
   with it. Pruning a revision deletes its `built/` prefix with its content.
+- A build that writes its file deletes the other files under its revision's `built/`
+  prefix (an older code version or hardware catalog digest), so a revision keeps one
+  file. Removing a catalog deletes `model-catalogs/<catalog_id>/` whole, `built/`
+  included; the cleanup at start deletes what a removal could not.
 - Two instances that build the same key at once write the same bytes; the second write
   changes nothing. No lock is needed.
 - A file that does not parse, or was written by another code version, is not used; the
@@ -249,12 +253,11 @@ APIs page's and playground's double read on first visit go.
 3. **Reads.** Decisions 6 and 7, and the API rule in `CLAUDE.md`.
 4. **Pages.** Decision 8, the Models page and the deploy profile page.
 
-## Open
+## Decided at review
 
-- Whether the deploy profile page shows the stored check result (proposed) or runs a
-  fresh check on every load.
-- Whether the file in object storage is still needed when the build measures a few
-  seconds: it makes a starting instance answer at once instead of after its build.
+- The deploy profile page shows the stored check result; "Check again" runs a fresh
+  check.
+- The file in object storage stays: it makes a starting instance answer at once.
 
 ## The cold reads
 

@@ -20,6 +20,7 @@ file carries the images and the topology. The field-by-field mapping from the ma
 the listing summary is documented on `deployment_profile_summary`.
 """
 
+import functools
 import json
 import posixpath
 from typing import Annotated, Any, Literal
@@ -994,13 +995,45 @@ def passthrough_smoke_test(
     }
 
 
-def _benchmark_document(data: bytes) -> Any:
-    """A benchmark file's document as this control plane reads it: a file of a newer
-    minor version of a kind it ships comes back as the newest version it ships, without
-    the fields that version does not define (``benchmark_document_as_read_here``).
-    Raises ``yaml.YAMLError`` for a file that is not YAML."""
-    document, _read_as = benchmark_document_as_read_here(load_profile_yaml(data))
-    return document
+class _BenchmarkDocument(BaseModel):
+    """A benchmark file's YAML document as this control plane reads it, parsed once: the
+    document (``benchmark_document_as_read_here``) and how it was read, or why it is not
+    YAML."""
+
+    model_config = ConfigDict(frozen=True)
+
+    document: Any = None
+    read_as: BenchmarkReadAsShippedVersion | None = None
+    yaml_error: str | None = None
+
+
+#: How many distinct benchmark files the parse caches below keep. A catalog revision of
+#: the official catalog holds about 80; drafts and a second catalog fit as well.
+_BENCHMARK_FILE_CACHE_SIZE = 512
+
+
+@functools.lru_cache(maxsize=_BENCHMARK_FILE_CACHE_SIZE)
+def _benchmark_document(data: bytes) -> _BenchmarkDocument:
+    """A benchmark file's document, parsed once per content: every reader of a file (its
+    kind, its version, each kind's reader, the summary and every check rule) shares one
+    parse. A file of a newer minor version of a kind it ships comes back as the newest
+    version it ships, without the fields that version does not define. A file that is
+    not YAML comes back with the parser's reason, the same for every caller."""
+    try:
+        loaded = load_profile_yaml(data)
+    except yaml.YAMLError as error:
+        return _BenchmarkDocument(yaml_error=str(error))
+    document, read_as = benchmark_document_as_read_here(loaded)
+    return _BenchmarkDocument(document=document, read_as=read_as)
+
+
+def _readable_benchmark_document(path: str, data: bytes) -> Any:
+    """The document of a benchmark file a kind's reader validates. Raises
+    ``AiDeploySchemaError`` for a file that is not YAML."""
+    parsed = _benchmark_document(data)
+    if parsed.yaml_error is not None:
+        raise AiDeploySchemaError(f"{path} is not valid YAML: {parsed.yaml_error}")
+    return parsed.document
 
 
 def benchmark_file_read_as_shipped_version(data: bytes) -> BenchmarkReadAsShippedVersion | None:
@@ -1008,25 +1041,66 @@ def benchmark_file_read_as_shipped_version(data: bytes) -> BenchmarkReadAsShippe
     and without which fields. None for a file read as written, and for one that is not
     read at all (not YAML, broken, or of a later release this control plane cannot read
     with a version it ships)."""
+    return _benchmark_document(data).read_as
+
+
+class _ValidatedBenchmark(BaseModel):
+    """One benchmark file validated as one kind, once per path and content: the model, or
+    the complete reason it does not read."""
+
+    model_config = ConfigDict(frozen=True)
+
+    benchmark: (
+        DeployProfileBenchmark
+        | DeployProfileEmbeddingBenchmark
+        | DeployProfileOcrBenchmark
+        | DeployProfileDecisionBenchmark
+        | DeployProfileAgenticBenchmark
+        | None
+    ) = None
+    refusal: str | None = None
+
+
+_BenchmarkKind = Literal["performance", "embedding", "ocr", "decision", "agentic"]
+
+
+@functools.lru_cache(maxsize=_BENCHMARK_FILE_CACHE_SIZE)
+def _validated_benchmark(kind: _BenchmarkKind, path: str, data: bytes) -> _ValidatedBenchmark:
+    """A benchmark file validated against its kind's schema and read into its model,
+    once per kind, path and content; a refusal is kept the same way, so a broken file
+    costs one validation, not one per caller."""
     try:
-        _document, read_as = benchmark_document_as_read_here(load_profile_yaml(data))
-    except yaml.YAMLError:
-        return None
-    return read_as
+        document = _readable_benchmark_document(path, data)
+        validate, model = _BENCHMARK_VALIDATION[kind]
+        try:
+            validate(document, what=path)
+        except AiDeploySchemaError as error:
+            raise AiDeploySchemaError(f"{path}: {error}") from error
+        return _ValidatedBenchmark(benchmark=model.model_validate(document))
+    except AiDeploySchemaError as error:
+        return _ValidatedBenchmark(refusal=str(error))
+
+
+_BENCHMARK_VALIDATION: dict[_BenchmarkKind, tuple[Any, type[BaseModel]]] = {
+    "performance": (validate_benchmark_document, DeployProfileBenchmark),
+    "embedding": (validate_embedding_benchmark_document, DeployProfileEmbeddingBenchmark),
+    "ocr": (validate_ocr_benchmark_document, DeployProfileOcrBenchmark),
+    "decision": (validate_decision_benchmark_document, DeployProfileDecisionBenchmark),
+    "agentic": (validate_agentic_benchmark_document, DeployProfileAgenticBenchmark),
+}
+
+
+def _parsed_benchmark(kind: _BenchmarkKind, path: str, data: bytes) -> Any:
+    validated = _validated_benchmark(kind, path, data)
+    if validated.refusal is not None:
+        raise AiDeploySchemaError(validated.refusal)
+    return validated.benchmark
 
 
 def parse_benchmark_file(path: str, data: bytes) -> DeployProfileBenchmark:
     """One of the profile's benchmark files (``benchmarks/*.yaml``), validated against
     its schema. Raises ``AiDeploySchemaError`` with every violation."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError as error:
-        raise AiDeploySchemaError(f"{path} is not valid YAML: {error}") from error
-    try:
-        validate_benchmark_document(document, what=path)
-    except AiDeploySchemaError as error:
-        raise AiDeploySchemaError(f"{path}: {error}") from error
-    return DeployProfileBenchmark.model_validate(document)
+    return _parsed_benchmark("performance", path, data)
 
 
 def benchmark_file_schema_of_a_later_release(data: bytes) -> str | None:
@@ -1034,107 +1108,58 @@ def benchmark_file_schema_of_a_later_release(data: bytes) -> str | None:
     control plane ships no reader for it (``benchmark_schema_of_a_later_release``). None
     for a file this control plane reads, and for one that is not YAML or names no
     benchmark file schema: its reader reports why it does not read."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError:
+    parsed = _benchmark_document(data)
+    if parsed.yaml_error is not None:
         return None
-    return benchmark_schema_of_a_later_release(document)
+    return benchmark_schema_of_a_later_release(parsed.document)
 
 
 def benchmark_file_names_embedding_schema(data: bytes) -> bool:
     """Whether a benchmark file names an embeddings benchmark schema. A file that is not
     YAML names none; its reader reports why it does not read."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError:
-        return False
-    return is_embedding_benchmark_document(document)
+    return is_embedding_benchmark_document(_benchmark_document(data).document)
 
 
 def parse_embedding_benchmark_file(path: str, data: bytes) -> DeployProfileEmbeddingBenchmark:
     """One of the profile's embeddings benchmark files, validated against its schema.
     Raises ``AiDeploySchemaError`` with every violation."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError as error:
-        raise AiDeploySchemaError(f"{path} is not valid YAML: {error}") from error
-    try:
-        validate_embedding_benchmark_document(document, what=path)
-    except AiDeploySchemaError as error:
-        raise AiDeploySchemaError(f"{path}: {error}") from error
-    return DeployProfileEmbeddingBenchmark.model_validate(document)
+    return _parsed_benchmark("embedding", path, data)
 
 
 def benchmark_file_names_ocr_schema(data: bytes) -> bool:
     """Whether a benchmark file names an OCR benchmark schema. A file that is not YAML
     names none; its reader reports why it does not read."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError:
-        return False
-    return is_ocr_benchmark_document(document)
+    return is_ocr_benchmark_document(_benchmark_document(data).document)
 
 
 def parse_ocr_benchmark_file(path: str, data: bytes) -> DeployProfileOcrBenchmark:
     """One of the profile's OCR benchmark files, validated against its schema. Raises
     ``AiDeploySchemaError`` with every violation."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError as error:
-        raise AiDeploySchemaError(f"{path} is not valid YAML: {error}") from error
-    try:
-        validate_ocr_benchmark_document(document, what=path)
-    except AiDeploySchemaError as error:
-        raise AiDeploySchemaError(f"{path}: {error}") from error
-    return DeployProfileOcrBenchmark.model_validate(document)
+    return _parsed_benchmark("ocr", path, data)
 
 
 def benchmark_file_names_decision_schema(data: bytes) -> bool:
     """Whether a benchmark file names a decision benchmark schema. A file that is not YAML
     names none; its reader reports why it does not read."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError:
-        return False
-    return is_decision_benchmark_document(document)
+    return is_decision_benchmark_document(_benchmark_document(data).document)
 
 
 def parse_decision_benchmark_file(path: str, data: bytes) -> DeployProfileDecisionBenchmark:
     """One of the profile's decision benchmark files, validated against its schema. Raises
     ``AiDeploySchemaError`` with every violation."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError as error:
-        raise AiDeploySchemaError(f"{path} is not valid YAML: {error}") from error
-    try:
-        validate_decision_benchmark_document(document, what=path)
-    except AiDeploySchemaError as error:
-        raise AiDeploySchemaError(f"{path}: {error}") from error
-    return DeployProfileDecisionBenchmark.model_validate(document)
+    return _parsed_benchmark("decision", path, data)
 
 
 def benchmark_file_names_agentic_schema(data: bytes) -> bool:
     """Whether a benchmark file names an agentic benchmark schema. A file that is not YAML
     names none; its reader reports why it does not read."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError:
-        return False
-    return is_agentic_benchmark_document(document)
+    return is_agentic_benchmark_document(_benchmark_document(data).document)
 
 
 def parse_agentic_benchmark_file(path: str, data: bytes) -> DeployProfileAgenticBenchmark:
     """One of the profile's agentic benchmark files, validated against its schema. Raises
     ``AiDeploySchemaError`` with every violation."""
-    try:
-        document = _benchmark_document(data)
-    except yaml.YAMLError as error:
-        raise AiDeploySchemaError(f"{path} is not valid YAML: {error}") from error
-    try:
-        validate_agentic_benchmark_document(document, what=path)
-    except AiDeploySchemaError as error:
-        raise AiDeploySchemaError(f"{path}: {error}") from error
-    return DeployProfileAgenticBenchmark.model_validate(document)
+    return _parsed_benchmark("agentic", path, data)
 
 
 def deployment_profile_summary(

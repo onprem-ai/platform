@@ -106,7 +106,11 @@ async def test_a_build_reads_only_the_files_a_summary_or_a_rule_reads(imported) 
     built = await build_model_catalog(key, None, object_store, hardware_catalog)
 
     read = {key_read.rsplit(f"{PROFILE_PATH}/", 1)[-1] for key_read in object_store.read_keys}
-    assert read == {"ai-deploy.yaml", "compose.yaml", "container-files/settings.json"}
+    # The revision's checksum list gives each profile's content digest without reading
+    # the profile's other files.
+    checksum_reads = [key_read for key_read in object_store.read_keys if key_read.endswith("/SHA256SUMS")]
+    assert len(checksum_reads) == 1
+    assert read == {"ai-deploy.yaml", "compose.yaml", "container-files/settings.json", *checksum_reads}
     profile = built.deploy_profile(PROFILE_PATH)
     assert profile is not None and profile.valid
     assert profile.stored_check_result is not None

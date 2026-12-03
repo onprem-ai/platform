@@ -84,5 +84,7 @@ def test_the_new_length_is_the_model_s_and_the_marker_path_s() -> None:
         "desired_inference_node_model_weight_requests": "desired_inference_node_cached_file_set_profile_requests"
     }
     for table in _load().DEPLOY_PROFILE_ID_TABLES:
+        if table == "model_catalog_deploy_profiles":
+            continue  # dropped by migration 0136
         assert tables[renamed.get(table, table)].c.deploy_profile_path.type.length == DEPLOY_PROFILE_PATH_MAX_LENGTH
     assert len(LONG_ID) < DEPLOY_PROFILE_PATH_MAX_LENGTH

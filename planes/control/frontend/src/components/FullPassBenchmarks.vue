@@ -16,18 +16,18 @@
       </div>
       <div class="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
         <span :id="`${kind}-benchmarks-select-label`">Benchmark</span>
-        <Select v-model="selectedPath" :disabled="benchmarks.length < 2">
+        <Select v-model="selectedPath" :disabled="entries.length < 2">
           <SelectTrigger
             class="h-7 w-auto min-w-[8rem] border-transparent text-xs text-foreground shadow-none!"
             :aria-labelledby="`${kind}-benchmarks-select-label`"
-            :title="benchmarks.length < 2 ? `The profile has one ${words.file}` : undefined"
+            :title="entries.length < 2 ? `The profile has one ${words.file}` : undefined"
             :data-testid="`${kind}-benchmarks-select`"
           >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem v-for="benchmark in benchmarks" :key="benchmark.path" :value="benchmark.path" class="text-xs">
-              {{ formatMeasuredOn(benchmark.measured_on) }} · {{ benchmark.subject.hardware.gpu.product }}
+            <SelectItem v-for="entry in entries" :key="entry.path" :value="entry.path" class="text-xs">
+              {{ formatMeasuredOn(entry.measured_on) }} · {{ entry.gpu_product ?? 'N/A' }}
             </SelectItem>
           </SelectContent>
         </Select>
@@ -37,7 +37,17 @@
       </div>
     </div>
 
-    <div v-if="selected !== null" class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)]">
+    <!-- The selected file in full: read when it is selected, once per page. -->
+    <div v-if="selectedState?.state === 'loading'" class="flex justify-center py-6">
+      <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" :data-testid="`${kind}-benchmarks-loading`" />
+    </div>
+    <ApiFailureMessage
+      v-else-if="selectedState?.state === 'failed'"
+      :failure="selectedState.failure"
+      class="select-text whitespace-pre-wrap break-words text-xs text-destructive"
+      :data-testid="`${kind}-benchmarks-error`"
+    />
+    <div v-else-if="selected !== null" class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,36rem)]">
       <div class="space-y-3 text-xs">
         <!-- The control plane's figures of the file, the ones the model card shows. -->
         <dl class="flex flex-wrap gap-x-6 gap-y-1" :data-testid="`${kind}-benchmarks-figures`">
@@ -137,7 +147,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import BenchmarkRadar, { type RadarAxis } from '@/components/BenchmarkRadar.vue'
+import type { DeployProfileBenchmarkFiles } from '@/composables/useDeployProfileBenchmarkFiles'
+import type { DeployProfileBenchmarkFileEntry } from '@/utils/modelCatalogDeployProfiles'
 import InfoHint from '@/components/InfoHint.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -168,11 +182,16 @@ defineSlots<{
 
 const props = defineProps<{
   kind: Kind
-  /** The profile's benchmark files of this kind, from the catalog listing, newest first. */
-  benchmarks: DeployProfileOcrBenchmark[] | DeployProfileDecisionBenchmark[]
+  /** The profile's benchmark files of this kind in short, from its record, newest first. */
+  entries: DeployProfileBenchmarkFileEntry[]
   /** The file the model card shows, selected first. */
   shownPath: string | null
+  /** The page's benchmark files: the selected one is read in full once. */
+  benchmarkFiles: DeployProfileBenchmarkFiles
 }>()
+
+/** The benchmark kind the control plane names this section's files by. */
+const fileKind = computed(() => (props.kind === 'ocr' ? 'ocr' : 'decision'))
 
 const integer = (value: number) => String(Math.round(value))
 
@@ -227,19 +246,31 @@ const WORDS: Record<Kind, {
 }
 
 const words = computed(() => WORDS[props.kind])
-const benchmarks = computed<(DeployProfileOcrBenchmark | DeployProfileDecisionBenchmark)[]>(() => props.benchmarks)
 
 const selectedPath = ref<string | null>(null)
 watch(
-  () => [props.shownPath, props.benchmarks] as const,
+  () => [props.shownPath, props.entries] as const,
   ([shownPath, listed]) => {
-    if (selectedPath.value === null || !listed.some((benchmark) => benchmark.path === selectedPath.value)) {
+    if (selectedPath.value === null || !listed.some((entry) => entry.path === selectedPath.value)) {
       selectedPath.value = shownPath ?? listed[0]?.path ?? null
     }
   },
   { immediate: true },
 )
-const selected = computed(() => benchmarks.value.find((benchmark) => benchmark.path === selectedPath.value) ?? null)
+// The selected file is read in full when it is selected; a file read before is kept.
+watch(
+  selectedPath,
+  (path) => {
+    if (path !== null) props.benchmarkFiles.request(fileKind.value, path)
+  },
+  { immediate: true },
+)
+const selectedState = computed(() =>
+  selectedPath.value === null ? null : props.benchmarkFiles.stateOf(fileKind.value, selectedPath.value),
+)
+const selected = computed<DeployProfileOcrBenchmark | DeployProfileDecisionBenchmark | null>(() =>
+  selectedState.value?.state === 'value' ? selectedState.value.file : null,
+)
 const detailsOpen = ref(false)
 
 interface Figure {

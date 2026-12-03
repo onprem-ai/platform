@@ -23,26 +23,28 @@
         isLoginPage ? 'flex items-center justify-center' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full'
       ]">
         <RouterView v-slot="{ Component }">
-          <Transition name="page-enter" appear>
-            <!-- Keyed by route name, not path: path includes params, and a
-                 path key would destroy/remount the page (replaying the enter
-                 transition and wiping page state) on param-only navigation
-                 like /devops-agent/chat/:threadId. Routes that are views of one
-                 page share a `meta.pageKey`, so switching between them keeps the
-                 page mounted. Pages react to param
-                 changes with their own watchers instead. The KeepAlive is
-                 scoped via :include so only the Model Catalog page stays
-                 mounted (cached) across navigation -- returning to it is
-                 instant and futures reads resume live status via the page's
-                 onActivated hook. -->
-            <!-- A page whose render fails shows its error report in its place; the
-                 boundary is keyed like the page, so moving to another page clears it. -->
-            <PageErrorBoundary :key="$route.meta.pageKey ?? $route.name ?? $route.path">
+          <!-- A page whose render fails shows its error report in its place; moving to
+               another page clears it (its page-key prop). The boundary sits outside the
+               KeepAlive and is never re-created on navigation: a boundary keyed by the
+               page would destroy the KeepAlive with it, and every cached page with it. -->
+          <PageErrorBoundary :page-key="String($route.meta.pageKey ?? $route.name ?? $route.path)">
+            <Transition name="page-enter" appear>
+              <!-- Keyed by route name, not path: path includes params, and a
+                   path key would destroy/remount the page (replaying the enter
+                   transition and wiping page state) on param-only navigation
+                   like /devops-agent/chat/:threadId. Routes that are views of one
+                   page share a `meta.pageKey`, so switching between them keeps the
+                   page mounted. Pages react to param
+                   changes with their own watchers instead. The KeepAlive is
+                   scoped via :include so only the pages it names stay
+                   mounted (cached) across navigation -- returning to one is
+                   instant and it resumes its live status via its own
+                   onActivated hook. -->
               <KeepAlive :include="cachedPageNames">
                 <component :is="Component" :key="$route.meta.pageKey ?? $route.name ?? $route.path" />
               </KeepAlive>
-            </PageErrorBoundary>
-          </Transition>
+            </Transition>
+          </PageErrorBoundary>
         </RouterView>
       </div>
     </SidebarInset>

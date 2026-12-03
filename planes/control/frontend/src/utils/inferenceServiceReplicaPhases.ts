@@ -15,6 +15,7 @@ import type {
   PortAllocationView,
 } from '@/stores/liveStats'
 import { describeDeployStage } from '@/utils/deployStages'
+import { deployProfileKey } from '@/utils/modelCatalogDeployProfiles'
 import { PILL_AMBER, PILL_DESTRUCTIVE, PILL_NEUTRAL, PILL_PRIMARY } from '@/utils/statusPill'
 
 const PHASE_PREFIX = 'INFERENCE_SERVICE_REPLICA_PHASE_'
@@ -354,7 +355,10 @@ function deploymentBucketForReplica(replica: InferenceServiceReplicaView): Deplo
   }
 }
 
-export function deploymentStateByDeployProfilePath(
+/** Where every deploy profile is deployed, keyed by `deployProfileKey(model_catalog_id,
+ * deploy_profile_path)`: a catalog and its draft share paths, so a path alone would mix
+ * the two. */
+export function deploymentStateByDeployProfile(
   snapshot: InferenceServiceInventorySnapshot | null,
 ): Map<string, DeployProfileDeploymentState> {
   const byDeployProfileId = new Map<string, DeployProfileDeploymentState>()
@@ -365,7 +369,8 @@ export function deploymentStateByDeployProfilePath(
   for (const inventory of Object.values(snapshot.inference_nodes_by_id)) {
     for (const replica of Object.values(inventory.inference_service_replicas_by_id)) {
       const bucket = deploymentBucketForReplica(replica)
-      const key = `${replica.deploy_profile_path}\u0000${inventory.inference_node_id}\u0000${bucket}`
+      const profileKey = deployProfileKey(replica.model_catalog_id, replica.deploy_profile_path)
+      const key = `${profileKey}\u0000${inventory.inference_node_id}\u0000${bucket}`
       let entry = entriesByNode.get(key)
       if (entry === undefined) {
         entry = {
@@ -375,7 +380,7 @@ export function deploymentStateByDeployProfilePath(
           message: null,
           phaseLabel: null,
           bucket,
-          deployProfilePath: replica.deploy_profile_path,
+          deployProfileKey: profileKey,
         }
         entriesByNode.set(key, entry)
       }
@@ -392,10 +397,10 @@ export function deploymentStateByDeployProfilePath(
     }
   }
   for (const entry of entriesByNode.values()) {
-    let state = byDeployProfileId.get(entry.deployProfilePath)
+    let state = byDeployProfileId.get(entry.deployProfileKey)
     if (state === undefined) {
       state = { deployingOn: [], deployedOn: [], failedOn: [], otherOn: [] }
-      byDeployProfileId.set(entry.deployProfilePath, state)
+      byDeployProfileId.set(entry.deployProfileKey, state)
     }
     const reference: DeployProfileNodeReference = {
       inferenceNodeId: entry.inferenceNodeId,
@@ -434,5 +439,6 @@ interface DeployProfileDeploymentEntry {
   message: string | null
   phaseLabel: string | null
   bucket: DeploymentBucket
-  deployProfilePath: string
+  /** `deployProfileKey` of the replica's catalog and path. */
+  deployProfileKey: string
 }

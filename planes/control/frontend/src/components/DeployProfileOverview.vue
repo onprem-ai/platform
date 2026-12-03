@@ -194,16 +194,21 @@
               </SelectTrigger>
               <SelectContent>
                 <SelectItem v-for="benchmark in shownBenchmarks ?? []" :key="benchmark.path" :value="benchmark.path" class="text-xs">
-                  {{ formatMeasuredOn(benchmark.measured_on) }} · {{ benchmark.subject.hardware.gpu.product }}
+                  {{ formatMeasuredOn(benchmark.measured_on) }} · {{ benchmark.gpu_product ?? 'N/A' }}
                 </SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
-        <div v-if="shownBenchmarks === null && benchmarksFailure === null" class="flex h-40 items-center justify-center">
+        <div v-if="performanceState === 'loading'" class="flex h-40 items-center justify-center">
           <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" data-testid="overview-performance-loading" />
         </div>
-        <p v-else-if="benchmarksFailure !== null" class="select-text whitespace-pre-wrap break-words text-xs text-destructive" data-testid="overview-benchmarks-error">{{ benchmarksFailure }}</p>
+        <ApiFailureMessage
+          v-else-if="performanceFailure !== null"
+          :failure="performanceFailure"
+          class="select-text whitespace-pre-wrap break-words text-xs text-destructive"
+          data-testid="overview-benchmarks-error"
+        />
         <p v-else-if="selectedBenchmark === null" class="py-6 text-center text-xs text-muted-foreground" data-testid="overview-no-benchmark">
           {{ embeddings ? 'N/A: the profile has no embeddings benchmark file in benchmarks/.' : 'N/A: the profile has no text generation benchmark file in benchmarks/. OCR and decision benchmark files show in their own sections.' }}
         </p>
@@ -245,32 +250,34 @@
          benchmarks, each with its figures in a line, a chart and a details dialog. A
          section is drawn only when the profile has a file of its kind: a conditional
          element, at the explicit request of the human directing the UI (CLAUDE.md, "no
-         conditional UI elements"). Until the listing answered, the performance view
-         above shows its spinner. -->
+         conditional UI elements"). Until the profile's record answered, the performance
+         view above shows its spinner. -->
     <FullPassBenchmarks
-      v-if="ocrBenchmarks && ocrBenchmarks.length > 0"
+      v-if="ocrEntries.length > 0"
       kind="ocr"
-      :benchmarks="ocrBenchmarks"
-      :shown-path="shownOcrBenchmarkPath ?? null"
+      :entries="ocrEntries"
+      :shown-path="record?.shown_ocr_benchmark_file?.path ?? null"
+      :benchmark-files="benchmarkFiles"
     >
       <template #curves="{ benchmark }">
         <ReuseSectionCurves :benchmark="benchmark" test-id="ocr-benchmarks-curves" />
       </template>
     </FullPassBenchmarks>
     <FullPassBenchmarks
-      v-if="decisionBenchmarks && decisionBenchmarks.length > 0"
+      v-if="decisionEntries.length > 0"
       kind="decisions"
-      :benchmarks="decisionBenchmarks"
-      :shown-path="shownDecisionBenchmarkPath ?? null"
+      :entries="decisionEntries"
+      :shown-path="record?.shown_decision_benchmark_file?.path ?? null"
+      :benchmark-files="benchmarkFiles"
     >
       <template #curves="{ benchmark }">
         <ReuseSectionCurves :benchmark="benchmark" test-id="decisions-benchmarks-curves" />
       </template>
     </FullPassBenchmarks>
     <AgenticBenchmarks
-      v-if="agenticBenchmarks && agenticBenchmarks.length > 0"
-      :benchmarks="agenticBenchmarks"
-      :shown-results-by-suite="shownAgenticResultsBySuite ?? {}"
+      v-if="agenticSuitesShown"
+      :shown-results-by-suite="record?.shown_agentic_results_by_suite ?? {}"
+      :benchmark-files="benchmarkFiles"
     />
 
     <!-- The facts, last: what the checker found, then the journal entries. -->
@@ -375,9 +382,11 @@ import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import { escapeHtml } from '@/utils/escapeHtml'
 import { formatMemorySize } from '@/utils/formatSize'
 import { smartRound } from '@/utils/formatTokenCount'
-import { fetchDeployProfileCheck, type CheckReport } from '@/utils/deployProfileChecks'
+import type { CheckReport } from '@/utils/deployProfileChecks'
+import { useDeployProfileBenchmarkFiles } from '@/composables/useDeployProfileBenchmarkFiles'
+import type { DeployProfileBenchmarkFileEntry, DeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
 import {
-  fetchDeployProfileDetail,
+  fetchDeployProfileDocument,
   formatMeasuredOn,
   MEASURED_GPU_MEMORY_PARTS,
   type BenchmarkLevels,
@@ -385,8 +394,6 @@ import {
   type PeakRate,
   type BenchmarkSeries,
   type DecisionBenchmarkLevels,
-  type DeployProfileAgenticBenchmark,
-  type ShownAgenticResult,
   type DeployProfileBenchmark,
   type DeployProfileDecisionBenchmark,
   type DeployProfileEmbeddingBenchmark,
@@ -399,43 +406,19 @@ import {
   formatShare,
   isDecisionBenchmark,
   isOcrBenchmark,
-  type DeployProfileDetail,
+  type DeployProfileDocumentAnswer,
   type MeasuredGpuMemoryPart,
 } from '@/utils/deployProfileOverview'
 
 const props = defineProps<{
   modelCatalogId: string
   deployProfilePath: string
-  /** The profile's benchmark files from the catalog listing, newest first; null until
-   * the listing answered. */
-  benchmarks: DeployProfileBenchmark[] | null
-  /** Why the listing could not be read; null when it was, or has not answered yet. */
-  benchmarksFailure: string | null
-  /** The benchmark the model card shows; the one selected first. */
-  shownBenchmarkPath: string | null
-  /** Whether the profile declares an embedding model (the listing's `embedding`): its
-   * figures are then its embeddings benchmarks'; null until the listing answered. */
-  embeddingModel?: boolean | null
-  /** The profile's embeddings benchmark files, newest first; null until the listing answered. */
-  embeddingBenchmarks?: DeployProfileEmbeddingBenchmark[] | null
-  /** The embeddings benchmark the model card shows; the one selected first. */
-  shownEmbeddingBenchmarkPath?: string | null
-  /** The profile's OCR benchmark files, newest first; null until the listing answered.
-   * Listed beside its benchmark files: a model that reads images may have both. */
-  ocrBenchmarks?: DeployProfileOcrBenchmark[] | null
-  /** The OCR benchmark the model card shows. */
-  shownOcrBenchmarkPath?: string | null
-  /** The profile's decision benchmark files, newest first; null until the listing
-   * answered. Listed beside its benchmark files: a decision model also generates text. */
-  decisionBenchmarks?: DeployProfileDecisionBenchmark[] | null
-  /** The decision benchmark the model card shows. */
-  shownDecisionBenchmarkPath?: string | null
-  /** The profile's agentic benchmark files, newest first, with the control plane's
-   * figures; null until the listing answered. */
-  agenticBenchmarks?: DeployProfileAgenticBenchmark[] | null
-  /** The results shown for each suite, by suite: the newest of each benchmark, with the
-   * file that holds it. */
-  shownAgenticResultsBySuite?: Record<string, ShownAgenticResult[]> | null
+  /** The profile's record (`deploy-profiles/get`): its benchmark files in short, the
+   * file each kind's card figures come from, and the stored check result; null until
+   * it answered. */
+  record: DeployProfileRecord | null
+  /** Why the record could not be read; null when it was, or has not answered yet. */
+  recordFailure: ApiFailure | null
 }>()
 
 const emit = defineEmits<{
@@ -454,40 +437,47 @@ const [DefineMemoryView, ReuseMemoryView] = createReusableTemplate<{ large: bool
 const [DefineSectionCurves, ReuseSectionCurves] = createReusableTemplate<{ benchmark: DeployProfileOcrBenchmark | DeployProfileDecisionBenchmark; testId: string }>()
 
 
-// --- Reads: the profile's document and its check report, each with its own state ----
+// --- Reads: the profile's document, its record's stored check result and its benchmark
+// files, each with its own state ----------------------------------------------------
 
-const detail = ref<DeployProfileDetail | null>(null)
+const detail = ref<DeployProfileDocumentAnswer | null>(null)
 const detailFailure = ref<ApiFailure | null>(null)
-const check = ref<CheckReport | null>(null)
-const checkFailure = ref<ApiFailure | null>(null)
+/** The check result the control plane stored when it built the catalog. */
+const check = computed<CheckReport | null>(() => props.record?.stored_check_result ?? null)
+const checkFailure = computed<ApiFailure | null>(() => props.recordFailure)
+let detailRequest = 0
 
 async function loadDetail(): Promise<void> {
+  const request = ++detailRequest
   detail.value = null
   detailFailure.value = null
   try {
-    detail.value = await fetchDeployProfileDetail(props.modelCatalogId, props.deployProfilePath)
+    const answer = await fetchDeployProfileDocument(props.modelCatalogId, props.deployProfilePath)
+    if (request === detailRequest) detail.value = answer
   } catch (error: unknown) {
-    detailFailure.value = apiFailureOf(error, 'The deploy profile could not be read')
+    if (request === detailRequest) detailFailure.value = apiFailureOf(error, 'The deploy profile could not be read')
   }
 }
 
-async function loadCheck(): Promise<void> {
-  check.value = null
-  checkFailure.value = null
-  try {
-    check.value = await fetchDeployProfileCheck(props.modelCatalogId, props.deployProfilePath)
-  } catch (error: unknown) {
-    checkFailure.value = apiFailureOf(error, 'The deploy profile could not be checked')
-  }
-}
+/** The benchmark files shown, each read in full once for the page's life. */
+const benchmarkFiles = useDeployProfileBenchmarkFiles()
 
 watch(
-  () => [props.modelCatalogId, props.deployProfilePath],
-  () => {
+  () => [props.modelCatalogId, props.deployProfilePath] as const,
+  ([modelCatalogId, deployProfilePath]) => {
+    benchmarkFiles.setProfile(modelCatalogId, deployProfilePath)
     void loadDetail()
-    void loadCheck()
   },
   { immediate: true },
+)
+
+function entriesOf(kind: DeployProfileBenchmarkFileEntry['kind']): DeployProfileBenchmarkFileEntry[] {
+  return props.record?.benchmark_files.filter((entry) => entry.kind === kind) ?? []
+}
+const ocrEntries = computed(() => entriesOf('ocr'))
+const decisionEntries = computed(() => entriesOf('decision'))
+const agenticSuitesShown = computed(() =>
+  Object.values(props.record?.shown_agentic_results_by_suite ?? {}).some((shown) => shown.length > 0),
 )
 
 // --- The facts -------------------------------------------------------------------
@@ -752,9 +742,8 @@ const NO_MEASURED_RATE = 'No workload of the selected benchmark measured it'
 
 function throughputTile(key: string, label: string, peakKey: 'concurrent_decode' | 'concurrent_prefill'): CapacityTile {
   const hint = `The selected benchmark's ${peakKey} peak rate (the highest any workload reached), times 30 days of seconds: the most one replica produces when it is kept at that load all month. Real use is lower.`
-  if (shownBenchmarks.value === null) {
-    return { key, label, hint, state: props.benchmarksFailure !== null ? 'failed' : 'loading', value: '', detail: '' }
-  }
+  const pending = benchmarksPending(key, label, hint)
+  if (pending !== null) return pending
   const peak = peakOf(peakKey)
   if (peak === null) {
     return { key, label, hint, state: 'value', value: 'N/A', detail: NO_MEASURED_RATE }
@@ -769,10 +758,12 @@ function throughputTile(key: string, label: string, peakKey: 'concurrent_decode'
   }
 }
 
-/** A loading or failed tile while the benchmarks have not answered; null once they have. */
+/** A loading or failed tile while the selected benchmark has not answered; null once it
+ * has, or when the profile has none. */
 function benchmarksPending(key: string, label: string, hint: string): CapacityTile | null {
-  if (shownBenchmarks.value !== null) return null
-  return { key, label, hint, state: props.benchmarksFailure !== null ? 'failed' : 'loading', value: '', detail: '' }
+  const state = performanceState.value
+  if (state !== 'loading' && state !== 'failed') return null
+  return { key, label, hint, state, value: '', detail: '' }
 }
 
 /** One request alone: the highest rate a single user saw in any workload. */
@@ -849,9 +840,8 @@ function contextTile(): CapacityTile {
 
 /** An embeddings tile while the benchmarks have not answered, or the figure is absent. */
 function embeddingTile(key: string, label: string, hint: string, shown: ((figures: EmbeddingPeakFigures) => { value: string; detail: string } | null)): CapacityTile {
-  if (shownBenchmarks.value === null) {
-    return { key, label, hint, state: props.benchmarksFailure !== null ? 'failed' : 'loading', value: '', detail: '' }
-  }
+  const pending = benchmarksPending(key, label, hint)
+  if (pending !== null) return pending
   const figures = selectedPeakFigures.value
   const answer = figures === null ? null : shown(figures)
   if (answer === null) {
@@ -922,23 +912,25 @@ const capacityTiles = computed<CapacityTile[]>(() => embeddings.value ? embeddin
 
 /** Whether the page shows an embedding model's figures: its embeddings benchmarks, in
  * inputs per second and request latency, in place of tokens per second. */
-const embeddings = computed(() => props.embeddingModel === true)
+const embeddings = computed(() => props.record?.embedding === true)
 
 type AnyBenchmark = DeployProfileBenchmark | DeployProfileEmbeddingBenchmark | DeployProfileOcrBenchmark | DeployProfileDecisionBenchmark
 /** The benchmarks the performance view selects from: text generation, or embeddings. */
 type PerformanceBenchmark = DeployProfileBenchmark | DeployProfileEmbeddingBenchmark
 
-/** The benchmarks the page shows, of the profile's model: null until the listing
- * answered. A model that is not an embedding model lists its text generation, its OCR
- * and its decision benchmarks together; the selected one decides the charts. */
-const shownBenchmarks = computed<PerformanceBenchmark[] | null>(() => {
-  if (embeddings.value) return props.embeddingBenchmarks ?? null
-  return props.benchmarks
-})
+/** The kind of benchmark the performance view selects from: an embedding model's
+ * embeddings benchmarks, else its text generation benchmarks. */
+const performanceKind = computed<'performance' | 'embedding'>(() => (embeddings.value ? 'embedding' : 'performance'))
+
+/** The benchmark files the performance view selects from, in short: null until the
+ * record answered. OCR and decision files show in their own sections. */
+const shownBenchmarks = computed<DeployProfileBenchmarkFileEntry[] | null>(() =>
+  props.record === null ? null : entriesOf(performanceKind.value),
+)
 const shownPath = computed(() =>
   embeddings.value
-    ? props.shownEmbeddingBenchmarkPath ?? null
-    : props.shownBenchmarkPath ?? null,
+    ? props.record?.shown_embedding_benchmark_file?.path ?? null
+    : props.record?.shown_benchmark_file?.path ?? null,
 )
 
 const selectedBenchmarkPath = ref<string | null>(null)
@@ -951,9 +943,34 @@ watch(
   },
   { immediate: true },
 )
-const selectedBenchmark = computed(
-  () => shownBenchmarks.value?.find((benchmark) => benchmark.path === selectedBenchmarkPath.value) ?? null,
+// The selected file is read in full when it is selected; one read per file per page.
+watch(
+  [performanceKind, selectedBenchmarkPath],
+  ([kind, path]) => {
+    if (path !== null) benchmarkFiles.request(kind, path)
+  },
+  { immediate: true },
 )
+const selectedState = computed(() =>
+  selectedBenchmarkPath.value === null ? null : benchmarkFiles.stateOf(performanceKind.value, selectedBenchmarkPath.value),
+)
+const selectedBenchmark = computed<PerformanceBenchmark | null>(() =>
+  selectedState.value?.state === 'value' ? selectedState.value.file : null,
+)
+
+/** Where the performance view stands: the record or the selected file not answered
+ * yet, one of them failed, no file to show, or the selected file. */
+const performanceState = computed<'loading' | 'failed' | 'none' | 'value'>(() => {
+  if (props.recordFailure !== null) return 'failed'
+  if (shownBenchmarks.value === null) return 'loading'
+  if (selectedState.value === null) return 'none'
+  if (selectedState.value.state === 'failed') return 'failed'
+  return selectedState.value.state === 'loading' ? 'loading' : 'value'
+})
+const performanceFailure = computed<ApiFailure | null>(() => {
+  if (props.recordFailure !== null) return props.recordFailure
+  return selectedState.value?.state === 'failed' ? selectedState.value.failure : null
+})
 /** The selected benchmark's peak figures, of the kind the control plane computed for it. */
 const selectedPeakRates = computed<BenchmarkPeakRates | null>(() => {
   const benchmark = selectedBenchmark.value

@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { toast } from 'vue-sonner'
 import InferenceServiceReplicaList from '@/components/InferenceServiceReplicaList.vue'
+import { deployProfileKey } from '@/utils/modelCatalogDeployProfiles'
 import { markErrorReportToastShown } from '@/utils/errorReportToast'
 import { copyToClipboard } from '@/utils/clipboard'
 import {
@@ -114,8 +115,9 @@ function containerInspectFixture(overrides: Partial<ContainerInspectView> = {}):
   }
 }
 
+// Keyed by catalog and path, as the shared deploy profile list keys its rows.
 const deployProfilesById = {
-  'apertus-8b-instruct': {
+  [deployProfileKey('onprem-ai', 'apertus-8b-instruct')]: {
     name: 'Apertus 8B Instruct',
     subtitle: 'FP8',
     logo_url: null,

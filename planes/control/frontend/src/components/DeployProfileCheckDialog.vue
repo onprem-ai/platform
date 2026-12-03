@@ -10,6 +10,43 @@
       </DialogHeader>
 
       <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pb-6 text-sm">
+        <!-- Which result this is: the one stored when the control plane built the
+             catalog, or a fresh check run now and stored nowhere. "Check again" is
+             always drawn; it runs the checker now. -->
+        <div class="flex flex-wrap items-center gap-2 text-xs" data-testid="deploy-profile-check-source">
+          <span class="min-w-0 flex-1 text-muted-foreground" data-testid="deploy-profile-check-source-label">
+            <template v-if="showing === 'fresh'">
+              Checked again {{ freshCheckedAt === null ? '' : formatCheckedAt(freshCheckedAt) }}. Not stored: the
+              stored result stays the one from when the catalog was built.
+            </template>
+            <template v-else-if="stored.checkedAt !== null">
+              Stored result, checked {{ formatCheckedAt(stored.checkedAt) }} when the catalog was built.
+            </template>
+            <!-- While the stored result is read, the report below shows the one spinner. -->
+            <template v-else-if="stored.failure !== null">The stored result could not be read.</template>
+          </span>
+          <Button
+            v-if="showing === 'fresh'"
+            variant="ghost"
+            size="xs"
+            data-testid="deploy-profile-check-show-stored"
+            @click="showing = 'stored'"
+          >
+            Show the stored result
+          </Button>
+          <Button
+            variant="outline"
+            size="xs"
+            :disabled="checkingAgain"
+            data-testid="deploy-profile-check-again"
+            @click="checkAgain"
+          >
+            <Loader2 v-if="checkingAgain" class="mr-1 h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            <RefreshCw v-else class="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+            Check again
+          </Button>
+        </div>
+
         <div v-if="report === null && failure === null" class="flex justify-center py-8">
           <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" data-testid="deploy-profile-check-loading" />
         </div>
@@ -99,16 +136,35 @@
   </Dialog>
 </template>
 
+<script lang="ts">
+import type { CheckReport as StoredReport } from '@/utils/deployProfileChecks'
+import type { ApiFailure as StoredFailure } from '@/utils/error'
+
+/** The check result the control plane stored when it built the catalog, as the host
+ * holds it: the report and when it was made once the profile's record answered, else
+ * the failure of that read, else neither (still loading). */
+export interface StoredCheckResult {
+  report: StoredReport | null
+  checkedAt: string | null
+  failure: StoredFailure | null
+}
+</script>
+
 <script setup lang="ts">
 /**
  * One deploy profile's check report (#186): its errors, warnings and hints, the rules
  * that passed and the ones that could not run. Opened from the warning triangle on a
- * model card and from "Check results" in its menu. Read when opened, never cached here:
- * the control plane computes the report.
+ * model card and from "Check results" in its menu.
+ *
+ * It shows the result the control plane stored when it built the catalog (the
+ * profile's record, `deploy-profiles/get`): from the host when it holds the record
+ * already (the profile page), else read when the dialog opens (the Models page).
+ * "Check again" runs the checker now (`deploy-profiles/check`) and shows that fresh
+ * report, labelled as such; it stores nothing and never replaces the stored result.
  */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { AlertCircle, AlertTriangle, Bot, CheckCircle2, Info, Loader2, MinusCircle } from 'lucide-vue-next'
+import { AlertCircle, AlertTriangle, Bot, CheckCircle2, Info, Loader2, MinusCircle, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
 import { RouteNames } from '@/router/route-names'
@@ -116,38 +172,95 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import { fetchDeployProfileCheck, type CheckProblem, type CheckReport } from '@/utils/deployProfileChecks'
+import { fetchDeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
 
 const props = defineProps<{
   open: boolean
   modelCatalogId: string
   deployProfilePath: string
   profileName: string
+  /** The stored result, when the host holds the profile's record; left out, the dialog
+   * reads the record itself when it opens. */
+  storedCheck?: StoredCheckResult
 }>()
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
-const report = ref<CheckReport | null>(null)
-const failure = ref<ApiFailure | null>(null)
-let requestSequence = 0
+/** The stored result the dialog read itself, when the host gave none. */
+const readStored = ref<StoredCheckResult>({ report: null, checkedAt: null, failure: null })
+let storedRequest = 0
 
-async function load(): Promise<void> {
-  const sequence = ++requestSequence
-  report.value = null
-  failure.value = null
+async function readStoredCheck(): Promise<void> {
+  const request = ++storedRequest
+  readStored.value = { report: null, checkedAt: null, failure: null }
   try {
-    const answer = await fetchDeployProfileCheck(props.modelCatalogId, props.deployProfilePath)
-    if (sequence === requestSequence) report.value = answer
-  } catch (error) {
-    if (sequence === requestSequence) failure.value = apiFailureOf(error, 'The check results could not be read')
+    const record = await fetchDeployProfileRecord(props.modelCatalogId, props.deployProfilePath)
+    if (request === storedRequest) {
+      readStored.value = { report: record.stored_check_result, checkedAt: record.checked_at, failure: null }
+    }
+  } catch (error: unknown) {
+    if (request === storedRequest) {
+      readStored.value = { report: null, checkedAt: null, failure: apiFailureOf(error, 'The check results could not be read') }
+    }
   }
 }
 
+const stored = computed<StoredCheckResult>(() => props.storedCheck ?? readStored.value)
+
+/** The fresh check "Check again" ran: its report, or why it failed. */
+const freshReport = ref<CheckReport | null>(null)
+const freshFailure = ref<ApiFailure | null>(null)
+const freshCheckedAt = ref<string | null>(null)
+const checkingAgain = ref(false)
+/** Which result the dialog shows: the stored one, or the fresh one. */
+const showing = ref<'stored' | 'fresh'>('stored')
+let freshRequest = 0
+
+async function checkAgain(): Promise<void> {
+  const request = ++freshRequest
+  showing.value = 'fresh'
+  checkingAgain.value = true
+  freshReport.value = null
+  freshFailure.value = null
+  freshCheckedAt.value = null
+  try {
+    const answer = await fetchDeployProfileCheck(props.modelCatalogId, props.deployProfilePath)
+    if (request === freshRequest) {
+      freshReport.value = answer
+      freshCheckedAt.value = new Date().toISOString()
+    }
+  } catch (error: unknown) {
+    if (request === freshRequest) freshFailure.value = apiFailureOf(error, 'The deploy profile could not be checked')
+  } finally {
+    if (request === freshRequest) checkingAgain.value = false
+  }
+}
+
+const report = computed<CheckReport | null>(() => (showing.value === 'fresh' ? freshReport.value : stored.value.report))
+const failure = computed<ApiFailure | null>(() => (showing.value === 'fresh' ? freshFailure.value : stored.value.failure))
+
+// Every open shows the stored result first; a profile the dialog reads itself is read
+// again, so the result is the one of the catalog's current build.
 watch(
   () => [props.open, props.modelCatalogId, props.deployProfilePath] as const,
   ([open]) => {
-    if (open) void load()
+    if (!open) return
+    freshRequest += 1
+    showing.value = 'stored'
+    checkingAgain.value = false
+    freshReport.value = null
+    freshFailure.value = null
+    if (props.storedCheck === undefined) void readStoredCheck()
   },
   { immediate: true },
 )
+
+/** When a result was made, as a reader compares it: "Nov 8, 2026, 10:00 AM". */
+function formatCheckedAt(iso: string): string {
+  const time = new Date(iso)
+  return Number.isNaN(time.getTime())
+    ? iso
+    : time.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
+}
 
 const problemGroups = computed(() => {
   const problems = report.value?.problems ?? []

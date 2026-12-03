@@ -1,4 +1,38 @@
 <template>
+  <!-- A suite whose files are still being read, or could not be read: its section with
+       a spinner, or the reason. -->
+  <section
+    v-for="pending in pendingSuites"
+    :key="`pending-${pending.suite}`"
+    class="rounded-md border bg-card p-4"
+    :aria-labelledby="`agentic-${pending.suite}-title`"
+    :data-testid="`agentic-benchmarks-${pending.suite}`"
+  >
+    <div class="mb-3 flex flex-wrap items-start gap-2">
+      <h2 :id="`agentic-${pending.suite}-title`" class="min-w-0 text-sm font-medium">
+        Agentic benchmarks: {{ pending.suite }}
+      </h2>
+      <Button
+        variant="outline"
+        size="sm"
+        class="ml-auto h-7 text-xs"
+        disabled
+        :title="pending.failure === null ? 'The benchmark files are being read' : 'The benchmark files could not be read'"
+        :data-testid="`agentic-${pending.suite}-details`"
+      >
+        Details
+      </Button>
+    </div>
+    <div v-if="pending.failure === null" class="flex justify-center py-6">
+      <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" :data-testid="`agentic-${pending.suite}-loading`" />
+    </div>
+    <ApiFailureMessage
+      v-else
+      :failure="pending.failure"
+      class="select-text whitespace-pre-wrap break-words text-xs text-destructive"
+      :data-testid="`agentic-${pending.suite}-error`"
+    />
+  </section>
   <!-- The profile's agentic benchmarks: how many tasks of each benchmark it solved with
        the files and tools each task gives, and what a solved task cost. One block per
        suite (coding, office), with the newest result of each of its benchmarks, which
@@ -266,8 +300,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, CircleCheck, CircleX } from 'lucide-vue-next'
+import { AlertTriangle, CircleCheck, CircleX, Loader2 } from 'lucide-vue-next'
+import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import BenchmarkRadar, { type RadarAxis } from '@/components/BenchmarkRadar.vue'
+import type { DeployProfileBenchmarkFiles } from '@/composables/useDeployProfileBenchmarkFiles'
+import type { ApiFailure } from '@/utils/error'
 import InfoHint from '@/components/InfoHint.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -286,12 +323,38 @@ import {
 } from '@/utils/deployProfileOverview'
 
 const props = defineProps<{
-  /** The profile's agentic benchmark files from the catalog listing, newest first. */
-  benchmarks: DeployProfileAgenticBenchmark[]
   /** The results the page shows for each suite, by suite: the newest of each benchmark,
-   * each with the file that holds it. */
+   * each with the file that holds it (the profile record's
+   * `shown_agentic_results_by_suite`). */
   shownResultsBySuite: Record<string, ShownAgenticResult[]>
+  /** The page's benchmark files: each file a suite shows is read in full once. */
+  benchmarkFiles: DeployProfileBenchmarkFiles
 }>()
+
+// Every file a suite shows a result of, read in full: one request per file.
+watch(
+  () => props.shownResultsBySuite,
+  (bySuite) => {
+    for (const path of new Set(Object.values(bySuite).flat().map((shown) => shown.path))) {
+      props.benchmarkFiles.request('agentic', path)
+    }
+  },
+  { immediate: true },
+)
+
+/** The suites whose files have not all answered: still loading, or failed with the
+ * first failure's reason. */
+const pendingSuites = computed(() =>
+  Object.entries(props.shownResultsBySuite)
+    .map(([suite, shown]) => {
+      const states = shown.map((entry) => props.benchmarkFiles.stateOf('agentic', entry.path))
+      const failed = states.find((state) => state.state === 'failed')
+      if (failed !== undefined && failed.state === 'failed') return { suite, failure: failed.failure as ApiFailure | null }
+      if (states.some((state) => state.state === 'loading')) return { suite, failure: null as ApiFailure | null }
+      return null
+    })
+    .filter((pending): pending is { suite: string; failure: ApiFailure | null } => pending !== null),
+)
 
 /** A shown result with its file (its run) and the figures the control plane computed. */
 interface ShownEntry {
@@ -301,8 +364,8 @@ interface ShownEntry {
 }
 
 function shownEntry(shown: ShownAgenticResult): ShownEntry | null {
-  const file = props.benchmarks.find((candidate) => candidate.path === shown.path)
-  if (file === undefined) return null
+  const file = props.benchmarkFiles.fileOf('agentic', shown.path)
+  if (file === null) return null
   const index = file.results.findIndex((result) => result.benchmark === shown.benchmark)
   if (index < 0) return null
   return { file, result: file.results[index], figures: file.figures.results[index] }
@@ -319,6 +382,7 @@ function gpuText(file: DeployProfileAgenticBenchmark): string {
 
 const blocks = computed(() =>
   Object.entries(props.shownResultsBySuite)
+    .filter(([suite]) => !pendingSuites.value.some((pending) => pending.suite === suite))
     .map(([suite, shown]) => {
       const entries = shown.map(shownEntry).filter((entry): entry is ShownEntry => entry !== null)
       if (entries.length === 0) return null

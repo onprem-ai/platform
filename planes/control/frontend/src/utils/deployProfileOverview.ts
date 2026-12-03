@@ -1,8 +1,9 @@
 /**
  * What the deploy profile overview reads: the profile's document and journal names
- * (`GET /api/v1/model-catalog/deploy-profiles/detail`), and the shape of the benchmark
- * files the catalog listing carries (`benchmarks` of an entry of
- * `GET /api/v1/model-catalog/deploy-profiles/list`).
+ * (`GET /api/v1/model-catalog/deploy-profiles/document/get`), and the shape of one
+ * benchmark file in full as the page draws it: the file's content, with the figures the
+ * control plane computed from it (`GET .../deploy-profiles/<kind>-benchmarks/get`, put
+ * together by `composables/useDeployProfileBenchmarkFiles.ts`).
  *
  * Only the fields the overview draws are typed; the control plane is free to add more.
  */
@@ -10,7 +11,9 @@
 import axios from 'axios'
 import { smartRound } from '@/utils/formatTokenCount'
 
-export const DEPLOY_PROFILE_DETAIL_PATH = '/api/v1/model-catalog/deploy-profiles/detail'
+export type { ShownAgenticResult } from '@/utils/modelCatalogDeployProfiles'
+
+export const DEPLOY_PROFILE_DOCUMENT_GET_PATH = '/api/v1/model-catalog/deploy-profiles/document/get'
 
 /** The parts of `runtime.measured_gpu_memory_bytes_per_device`, in the format's order. */
 export const MEASURED_GPU_MEMORY_PARTS = [
@@ -45,7 +48,8 @@ export interface DeployProfileDocument {
   } | null
 }
 
-export interface DeployProfileDetail {
+/** The profile's own ai-deploy.yaml as written, its journal and its license names. */
+export interface DeployProfileDocumentAnswer {
   model_catalog_id: string
   deploy_profile_path: string
   deploy_profile: DeployProfileDocument
@@ -55,11 +59,11 @@ export interface DeployProfileDetail {
   licenses: string[]
 }
 
-export async function fetchDeployProfileDetail(
+export async function fetchDeployProfileDocument(
   modelCatalogId: string,
   deployProfilePath: string,
-): Promise<DeployProfileDetail> {
-  const response = await axios.get<DeployProfileDetail>(DEPLOY_PROFILE_DETAIL_PATH, {
+): Promise<DeployProfileDocumentAnswer> {
+  const response = await axios.get<DeployProfileDocumentAnswer>(DEPLOY_PROFILE_DOCUMENT_GET_PATH, {
     params: { model_catalog_id: modelCatalogId, deploy_profile_path: deployProfilePath },
   })
   return response.data
@@ -107,7 +111,7 @@ export interface BenchmarkPeakRates {
   concurrent_prefill: PeakRate | null
 }
 
-/** One benchmark file of the profile, as the catalog listing carries it. */
+/** One benchmark file of the profile in full, with the figures the control plane computed. */
 export interface DeployProfileBenchmark {
   path: string
   /** The UTC time the run started (`2026-11-08T10:00:00Z`), or only its day (`2026-11-08`). */
@@ -165,7 +169,7 @@ export interface EmbeddingPeakFigures {
   indexing_throughput: InputsRate | null
 }
 
-/** One embeddings benchmark file of the profile, as the catalog listing carries it. */
+/** One embeddings benchmark file of the profile in full, with its computed figures. */
 export interface DeployProfileEmbeddingBenchmark {
   path: string
   measured_on: string
@@ -259,7 +263,7 @@ export interface OcrPeakFigures {
   accuracy: FullPassAccuracy | null
 }
 
-/** One OCR benchmark file of the profile, as the catalog listing carries it. */
+/** One OCR benchmark file of the profile in full, with its computed figures. */
 export interface DeployProfileOcrBenchmark {
   path: string
   measured_on: string
@@ -352,7 +356,7 @@ export interface DecisionPeakFigures {
   accuracy: FullPassAccuracy | null
 }
 
-/** One decision benchmark file of the profile, as the catalog listing carries it. */
+/** One decision benchmark file of the profile in full, with its computed figures. */
 export interface DeployProfileDecisionBenchmark {
   path: string
   measured_on: string
@@ -523,8 +527,8 @@ export interface AgenticResultFigures {
   radar_axes: AgenticTaskGroupFigures[]
 }
 
-/** An agentic benchmark file as the catalog listing carries it, with the figures the
- * control plane computed from it. */
+/** An agentic benchmark file in full, with the figures the control plane computed from
+ * it. */
 export interface DeployProfileAgenticBenchmark {
   path: string
   measured_on: string
@@ -552,12 +556,4 @@ export interface DeployProfileAgenticBenchmark {
     /** The checker's problems of the file's content, as its rules report them. */
     problems: { rule_id: string; benchmark: string; message: string; next_step: string }[]
   }
-}
-
-/** A result the profile page shows in a suite's section: the newest result of its
- * benchmark, by its versioned id and the path of the file that holds it
- * (`shown_agentic_results_by_suite` of the catalog listing). */
-export interface ShownAgenticResult {
-  benchmark: string
-  path: string
 }

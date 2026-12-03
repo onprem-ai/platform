@@ -10,7 +10,7 @@
         <div class="flex items-baseline gap-2">
           <h1 class="whitespace-nowrap text-2xl font-semibold">Model Catalog</h1>
           <span class="whitespace-nowrap text-sm text-muted-foreground" data-testid="models-profile-count">
-            <Loader2 v-if="loading && configs.length === 0" class="h-3.5 w-3.5 animate-spin" aria-label="Loading" />
+            <Loader2 v-if="loading" class="h-3.5 w-3.5 animate-spin" aria-label="Loading" />
             <template v-else>({{ filteredConfigs.length }} profiles)</template>
           </span>
         </div>
@@ -276,6 +276,51 @@
               <FilterResetMenuItem :at-default="!catalogFilterChanged" test-id="models-filter-catalogs-reset" @reset="resetCatalogFilter" />
             </DropdownMenuContent>
           </DropdownMenu>
+
+          <!-- Whether the listed profiles are current, per catalog: the build the control
+               plane runs after a catalog changes. Always drawn; the catalogs' details
+               open from it. -->
+          <DropdownMenu>
+            <DropdownMenuTrigger as-child>
+              <button
+                class="control-group-item gap-1.5 px-2 text-xs"
+                :class="catalogsSummary.kind === 'failed' ? 'text-destructive' : 'text-muted-foreground'"
+                :title="catalogsSummary.title"
+                :aria-label="catalogsSummary.title"
+                data-testid="models-catalog-status"
+              >
+                <Loader2 v-if="catalogsSummary.kind === 'loading' || catalogsSummary.kind === 'updating'" class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <AlertTriangle v-else-if="catalogsSummary.kind === 'failed'" class="h-3.5 w-3.5" aria-hidden="true" />
+                <CheckCircle v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                <span v-if="catalogsSummary.kind !== 'loading'" class="whitespace-nowrap" data-testid="models-catalog-status-label">{{ catalogsSummary.label }}</span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" class="w-80" data-testid="models-catalog-status-details">
+              <DropdownMenuLabel class="text-xs">Catalog status</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <div v-if="catalogStatuses === null" class="flex justify-center px-2 py-2">
+                <Loader2 class="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Loading" />
+              </div>
+              <p v-else-if="catalogStatuses.length === 0" class="px-2 py-1.5 text-xs text-muted-foreground">No catalog is enabled</p>
+              <div
+                v-for="status in catalogStatuses ?? []"
+                :key="status.model_catalog_id"
+                class="space-y-1 px-2 py-1.5 text-xs"
+                :data-testid="`models-catalog-status-${status.model_catalog_id}`"
+              >
+                <div class="flex items-center gap-2">
+                  <span class="min-w-0 flex-1 truncate font-medium">{{ catalogName(status.model_catalog_id) }}</span>
+                  <span :class="status.status === 'failed' ? 'text-destructive' : 'text-muted-foreground'">{{ catalogStatusText(status) }}</span>
+                </div>
+                <ApiFailureMessage
+                  v-if="status.failure !== null"
+                  :failure="{ message: status.failure.message, errorReportId: status.failure.error_report_id }"
+                  class="text-destructive"
+                  :data-testid="`models-catalog-status-failure-${status.model_catalog_id}`"
+                />
+              </div>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <DropdownMenu>
@@ -430,8 +475,8 @@
       </ul>
     </div>
 
-    <!-- Loading state -->
-    <div v-if="loading && configs.length === 0" class="flex justify-center py-12">
+    <!-- Loading state: only until the control plane answered the first read. -->
+    <div v-if="loading" class="flex justify-center py-12">
       <RefreshCw class="h-8 w-8 animate-spin text-muted-foreground" />
     </div>
 
@@ -439,9 +484,9 @@
     <div v-else-if="filteredConfigs.length > 0 && viewMode === 'grid'" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
       <Card
         v-for="config in filteredConfigs"
-        :key="config.deploy_profile_path"
+        :key="rowKey(config)"
         class="group relative flex flex-col overflow-hidden"
-        :class="cardBorderClass(config.deploy_profile_path)"
+        :class="cardBorderClass(config)"
         :data-testid="`deploy-profile-card-${config.deploy_profile_path}`"
       >
         <CardHeader class="pb-3">
@@ -626,7 +671,7 @@
               :title="config.license.name"
             >
               <span class="text-muted-foreground">License:</span>
-              <span class="font-medium ml-1">{{ formatLicenseTag(config.license.expression) }}</span>
+              <span class="font-medium ml-1">{{ formatLicenseTag(config.license) }}</span>
             </component>
             <div v-if="config.gpu_count > 1" class="text-xs px-2 py-1 bg-muted rounded">
               <span class="font-medium">{{ config.gpu_count }} GPUs</span>
@@ -640,36 +685,36 @@
              from the live model-weight inventory; no footer when the model is
              not on any inference node. -->
         <DeployProfileDeploymentStatus
-          v-if="deployProfileDeploymentState.get(config.deploy_profile_path)"
-          :state="deployProfileDeploymentState.get(config.deploy_profile_path)!"
+          v-if="cardStatus(config).deployment"
+          :state="cardStatus(config).deployment!"
         />
-        <template v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)">
+        <template v-else-if="cardStatus(config).download">
           <RouterLink
-            v-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloading_on.length > 0"
-            :to="downloadsRouteFor(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloading_on)"
+            v-if="cardStatus(config).download!.downloading_on.length > 0"
+            :to="downloadsRouteFor(cardStatus(config).download!.downloading_on)"
             class="flex w-full items-center justify-center gap-2 px-4 py-1.5 text-sm text-muted-foreground hover:underline"
           >
             <Download class="h-4 w-4 animate-pulse" />
             <span>Downloading...</span>
           </RouterLink>
           <RouterLink
-            v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloaded_on.length > 0"
+            v-else-if="cardStatus(config).download!.downloaded_on.length > 0"
             :to="{ name: RouteNames.Servers }"
             class="flex w-full items-center justify-center gap-2 px-4 py-1.5 text-sm text-muted-foreground hover:underline"
-            :title="`Cached on ${modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloaded_on.map(node => node.display_name).join(', ')}`"
+            :title="`Cached on ${cardStatus(config).download!.downloaded_on.map(node => node.display_name).join(', ')}`"
             data-testid="model-cached-on-link"
           >
             <HardDrive class="h-4 w-4" />
-            <span>{{ downloadedOnLabel(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloaded_on) }}</span>
+            <span>{{ downloadedOnLabel(cardStatus(config).download!.downloaded_on) }}</span>
           </RouterLink>
           <RouterLink
-            v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on.length > 0"
-            :to="downloadsRouteFor(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on)"
+            v-else-if="cardStatus(config).download!.failed_on.length > 0"
+            :to="downloadsRouteFor(cardStatus(config).download!.failed_on)"
             class="flex w-full items-center justify-center gap-2 px-4 py-1.5 text-sm text-destructive hover:underline"
-            :title="downloadFailedTitle(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on)"
+            :title="downloadFailedTitle(cardStatus(config).download!.failed_on)"
           >
             <AlertTriangle class="h-4 w-4 flex-shrink-0" />
-            <span class="truncate">Download failed on {{ modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on.map(f => f.display_name).join(', ') }}</span>
+            <span class="truncate">Download failed on {{ cardStatus(config).download!.failed_on.map(f => f.display_name).join(', ') }}</span>
           </RouterLink>
         </template>
       </Card>
@@ -740,7 +785,7 @@
           </TableRow>
         </TableHeader>
         <TableBody>
-          <TableRow v-for="config in filteredConfigs" :key="config.deploy_profile_path" class="group">
+          <TableRow v-for="config in filteredConfigs" :key="rowKey(config)" class="group">
             <!-- Model name + logo -->
             <TableCell>
               <div class="flex items-center gap-3">
@@ -822,7 +867,7 @@
                   :class="config.license.url ? 'hover:bg-accent transition-colors' : ''"
                   :title="config.license.name"
                 >
-                  {{ formatLicenseTag(config.license.expression) }}
+                  {{ formatLicenseTag(config.license) }}
                 </component>
               </div>
               <span v-else class="text-muted-foreground">--</span>
@@ -846,37 +891,37 @@
             <TableCell>
               <div class="flex items-center gap-1.5 text-sm text-muted-foreground whitespace-nowrap">
                 <DeployProfileDeploymentStatus
-                  v-if="deployProfileDeploymentState.get(config.deploy_profile_path)"
-                  :state="deployProfileDeploymentState.get(config.deploy_profile_path)!"
+                  v-if="cardStatus(config).deployment"
+                  :state="cardStatus(config).deployment!"
                   compact
                 />
-                <template v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)?.downloading_on.length">
+                <template v-else-if="cardStatus(config).download?.downloading_on.length">
                   <RouterLink
-                    :to="downloadsRouteFor(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloading_on)"
+                    :to="downloadsRouteFor(cardStatus(config).download!.downloading_on)"
                     class="inline-flex items-center gap-2 hover:underline"
                   >
                     <Download class="h-3.5 w-3.5 animate-pulse" />
                     <span>Downloading</span>
                   </RouterLink>
                 </template>
-                <template v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)?.downloaded_on.length">
+                <template v-else-if="cardStatus(config).download?.downloaded_on.length">
                   <RouterLink
                     :to="{ name: RouteNames.Servers }"
                     class="inline-flex items-center gap-2 hover:underline"
-                    :title="`Cached on ${modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloaded_on.map(node => node.display_name).join(', ')}`"
+                    :title="`Cached on ${cardStatus(config).download!.downloaded_on.map(node => node.display_name).join(', ')}`"
                   >
                     <HardDrive class="h-3.5 w-3.5" />
-                    <span>{{ downloadedOnLabel(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.downloaded_on) }}</span>
+                    <span>{{ downloadedOnLabel(cardStatus(config).download!.downloaded_on) }}</span>
                   </RouterLink>
                 </template>
-                <template v-else-if="modelArtifactStatusByConfigId.get(config.deploy_profile_path)?.failed_on.length">
+                <template v-else-if="cardStatus(config).download?.failed_on.length">
                   <RouterLink
-                    :to="downloadsRouteFor(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on)"
+                    :to="downloadsRouteFor(cardStatus(config).download!.failed_on)"
                     class="inline-flex items-center gap-2 text-destructive hover:underline"
-                    :title="downloadFailedTitle(modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on)"
+                    :title="downloadFailedTitle(cardStatus(config).download!.failed_on)"
                   >
                     <AlertTriangle class="h-3.5 w-3.5" />
-                    <span>Download failed on {{ modelArtifactStatusByConfigId.get(config.deploy_profile_path)!.failed_on.map(f => f.display_name).join(', ') }}</span>
+                    <span>Download failed on {{ cardStatus(config).download!.failed_on.map(f => f.display_name).join(', ') }}</span>
                   </RouterLink>
                 </template>
                 <template v-else>
@@ -960,15 +1005,13 @@
           deploy_profile_path: downloadTargetConfig.deploy_profile_path,
           model_catalog_id: downloadTargetConfig.model_catalog_id,
           display: downloadTargetConfig.display,
-          sources: downloadTargetConfig.sources,
-          images: downloadTargetConfig.images,
         }
         : null"
     />
 
     <!-- The deploy profile checker's report for one profile (#186) -->
     <DeployProfileCheckDialog
-      v-if="checkDialogConfig !== null && checkDialogConfig.model_catalog_id !== null"
+      v-if="checkDialogConfig !== null"
       v-model:open="checkDialogOpen"
       :model-catalog-id="checkDialogConfig.model_catalog_id"
       :deploy-profile-path="checkDialogConfig.deploy_profile_path"
@@ -993,7 +1036,7 @@ import { Button } from '@/components/ui/button'
 
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import DeployProfileDeploymentStatus from '@/components/DeployProfileDeploymentStatus.vue'
-import { deploymentStateByDeployProfilePath } from '@/utils/inferenceServiceReplicaPhases'
+import { deploymentStateByDeployProfile, type DeployProfileDeploymentState } from '@/utils/inferenceServiceReplicaPhases'
 import InferenceNodeTargetDialog from '@/components/InferenceNodeTargetDialog.vue'
 import ModelCardActions from '@/components/ModelCardActions.vue'
 import ModelLogoTile from '@/components/ModelLogoTile.vue'
@@ -1036,156 +1079,76 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useModelCatalogUpdates } from '@/composables/useModelCatalogUpdates'
 import { catalogOrDraftLabel } from '@/utils/modelCatalogSources'
-import {
-  type DeployProfileModelImage,
-  type DeployProfileModelWeightSource,
-} from '@/utils/modelArtifactPhases'
 import { smartRound } from '@/utils/formatTokenCount'
-import {
-  formatMeasuredOn,
-  formatShare,
-  type DeployProfileDecisionBenchmark,
-  type DeployProfileEmbeddingBenchmark,
-  type DeployProfileOcrBenchmark,
-} from '@/utils/deployProfileOverview'
+import { formatMeasuredOn, formatShare } from '@/utils/deployProfileOverview'
 import { deriveModelModalities } from '@/utils/modelModalities'
 import {
-  fetchModelCatalogDeployProfiles,
-  type DeployProfileDisplay,
+  deployProfileKey,
+  type DeployProfileBenchmarkFileEntry,
   type DeployProfileFilterOptions,
+  type DeployProfileLicense,
+  type DeployProfileListRow,
+  type ModelCatalogBuildStatus,
   type ModelCatalogLoadError,
 } from '@/utils/modelCatalogDeployProfiles'
+import { useDeployProfiles } from '@/stores/deployProfiles'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import DisabledReason from '@/components/DisabledReason.vue'
 import FilterResetMenuItem from '@/components/FilterResetMenuItem.vue'
-import { apiFailureOf, type ApiFailure } from '@/utils/error'
+import { type ApiFailure } from '@/utils/error'
 
-/** A profile's `model.license`, as the catalog listing sends it. */
-/** One of the profile's benchmark files (`benchmarks/*.yaml`), as the listing sends it. */
-interface DeployProfileBenchmark {
-  path: string
-  measured_on: string
-  measured_by?: string
-  subject: { hardware: { gpu: { product: string; count: number } }; engine: { image: string }; compose_sha256: string }
-  results: {
-    workload: string
-    stop_reason: string
-    plateau_concurrency?: number
-    levels: Record<string, (number | null)[]>
-  }[]
-}
-
-interface ProfileLicense {
-  expression: string
-  name: string
-  url: string | null
-}
-
-interface DeployProfile {
-  /** The profile's directory from its repository's root. */
-  deploy_profile_path: string
-  /** The model catalog this profile was listed from; a deploy profile path is unique
-   * only within its catalog, so deploying names the pair. */
-  model_catalog_id: string | null
-  /** The marker's display block: name, subtitle, logo, short description, maturity
-   * and author, under the marker's own keys. */
-  display: DeployProfileDisplay
-  issue_description: string | null
-  /** How many errors and warnings the deploy profile checker reports for this profile
-   * (#186); the report itself is read when its dialog opens. Information only. */
-  check_errors: number
-  check_warnings: number
-  tested_on: string[]  // List of hardware IDs this config was tested on
-  params_b: number | null  // Total parameters in billions
-  active_params_b: number | null  // Active parameters per forward pass (MoE)
-  moe: boolean
-  embedding: boolean
-  multimodal: boolean
-  /** The model takes image input: an OCR benchmark can measure it. */
-  image_input: boolean
-  /** The model answers typed decisions (POST /v1/decisions): a decision benchmark can
-   * measure it. */
-  decisions: boolean
-  reasoning: boolean
-  tool_use: boolean
-  mtp: boolean
-  /** The engine's speculative decoding technique (MTP, DFlash, ...) or null. */
-  speculative_decoding: string | null
-  /** Every benchmark file of the profile that reads, newest first; empty when it has none. */
-  benchmarks: DeployProfileBenchmark[]
-  /** The path of the benchmark file the card's figures come from, or null without one. */
-  shown_benchmark_path: string | null
-  /** Decode tokens per second of one request alone (max-decode at concurrency 1), or
-   * null when the shown benchmark did not measure it. */
-  tps_decode: number | null
-  /** Prefill tokens per second at concurrency 1 (max-prefill), or null when the shown
-   * benchmark did not measure it. */
-  tps_prefill: number | null
-  /** The concurrency where mixed-load's throughput stopped growing, or null. */
-  plateau_concurrency: number | null
-  /** Every embeddings benchmark file of the profile, newest first. */
-  embedding_benchmarks: DeployProfileEmbeddingBenchmark[]
-  /** The embeddings benchmark the card's embeddings figures come from, or null. */
-  shown_embedding_benchmark_path: string | null
-  /** How long one search question waits for its vector alone (embed-text-query, p50 at
-   * concurrency 1), in seconds; null when the shown benchmark did not measure it. */
-  embedding_query_latency_seconds: number | null
-  /** The most document chunks one replica embeds per second (embed-text-indexing); null
-   * when the shown benchmark did not measure it. */
-  embedding_indexing_inputs_per_second: number | null
-  /** Every OCR benchmark file of the profile, newest first. */
-  ocr_benchmarks: DeployProfileOcrBenchmark[]
-  /** The OCR benchmark the card's OCR figures come from, or null. */
-  shown_ocr_benchmark_path: string | null
-  /** How long one page waits for its text alone (seconds_per_page_p50 at concurrency 1),
-   * in seconds; null when the shown OCR benchmark did not measure it. */
-  ocr_seconds_per_page: number | null
-  /** The most pages one replica reads per minute; null when the shown OCR benchmark did
-   * not measure it. */
-  ocr_pages_per_minute: number | null
-  /** The olmOCR-Bench score of the shown OCR benchmark's full pass (the mean of the
-   * checker's groups), from 0 to 1; null when it made no full pass or could not be scored. */
-  ocr_accuracy_score: number | null
-  /** Every decision benchmark file of the profile, newest first. */
-  decision_benchmarks: DeployProfileDecisionBenchmark[]
-  /** The decision benchmark the card's decision figures come from, or null. */
-  shown_decision_benchmark_path: string | null
-  /** How long one decision waits for its answer alone (seconds_per_decision_p50 at
-   * concurrency 1), in seconds; null when the shown decision benchmark did not measure it. */
-  decision_seconds_per_decision: number | null
-  /** The most decisions one replica answers per second; null when the shown decision
-   * benchmark did not measure it. */
-  decision_decisions_per_second: number | null
-  /** The share of the cases the shown decision benchmark's full pass answered with
-   * their gold answer, from 0 to 1; null when it made no full pass. */
-  decision_accuracy_score: number | null
-  context_length: number | null
-  runtime: string | null
-  /** The model name this deploy profile declares: every inference service deployed
-   * from it answers to this name. */
-  routing_model_id: string | null
-  weight_format: string | null
-  gpu_count: number
-  release_date: string | null  // Model release date (YYYY-MM-DD)
-  /** The profile's `model.license`, or null when it states none. */
-  license: ProfileLicense | null
-  /** Model weights this config needs; `model_weights_cache_key` is the directory name
-   * on an inference node and what ModelArtifactsPanel shows. */
-  sources: DeployProfileModelWeightSource[]
-  /** Container images this config needs on an inference node; `model_image_id`
-   * is the image reference without digest. */
-  images: DeployProfileModelImage[]
-}
+/** One listed profile, as the shared list holds it. */
+type DeployProfile = DeployProfileListRow
 
 const router = useRouter()
 const currentRoute = useRoute()
-const loading = ref(false)
-const error = ref<ApiFailure | null>(null)
-const configs = ref<DeployProfile[]>([])
-const loadErrors = ref<ModelCatalogLoadError[]>([])
+// The deploy profiles come from the one shared list (stores/deployProfiles.ts): drawn at
+// once when another page read it already, a spinner only until the first answer, and
+// read again in the background when a catalog changes.
+const deployProfiles = useDeployProfiles()
+/** No answer yet: the page shows its spinner, never an empty catalog. */
+const loading = computed(() => deployProfiles.loading)
+/** Why the last read failed; the rows already shown stay. */
+const error = computed<ApiFailure | null>(() => deployProfiles.failure)
+const configs = computed<DeployProfile[]>(() => deployProfiles.rows ?? [])
+const loadErrors = computed<ModelCatalogLoadError[]>(() => deployProfiles.errors)
 /** What the list can be filtered by and what the inference nodes have; null until the
  * control plane answered. */
-const filterOptions = ref<DeployProfileFilterOptions | null>(null)
+const filterOptions = computed<DeployProfileFilterOptions | null>(() => deployProfiles.filterOptions)
+/** Per catalog, whether its rows are current; null until the control plane answered. */
+const catalogStatuses = computed<ModelCatalogBuildStatus[] | null>(() => deployProfiles.catalogs)
+
+/** A catalog's status in words: current, updating with its progress, or failed. */
+function catalogStatusText(status: ModelCatalogBuildStatus): string {
+  if (status.status === 'current') return 'Current'
+  if (status.status === 'failed') {
+    return status.rows_from_revision_id === null ? 'Failed, no profiles yet' : 'Failed, showing the last good state'
+  }
+  const progress = status.updating_progress
+  const counted = progress !== null && progress.profiles_total > 0
+    ? ` ${progress.profiles_built}/${progress.profiles_total}`
+    : ''
+  return status.rows_from_revision_id === null ? `Building${counted}` : `Updating${counted}`
+}
+
+/** The status button's face: the worst status of the enabled catalogs. */
+const catalogsSummary = computed(() => {
+  const statuses = catalogStatuses.value
+  if (statuses === null) {
+    return { kind: 'loading', label: '', title: 'Catalog status: loading' } as const
+  }
+  const failed = statuses.filter((status) => status.status === 'failed')
+  if (failed.length > 0) {
+    const label = failed.length === 1 ? '1 catalog failed' : `${failed.length} catalogs failed`
+    return { kind: 'failed', label, title: `Catalog status: ${label}; open the details` } as const
+  }
+  const updating = statuses.filter((status) => status.status === 'updating')
+  if (updating.length > 0) {
+    const label = updating.length === 1 ? catalogStatusText(updating[0]!) : `${updating.length} catalogs updating`
+    return { kind: 'updating', label, title: `Catalog status: ${label}; the list updates when the build finishes` } as const
+  }
+  return { kind: 'current', label: 'Current', title: 'Catalog status: every catalog is current' } as const
+})
 
 // Catalog metadata comes from REST (cheap, static); where a config's model
 // weights and container images are downloaded, downloading or failed is the
@@ -1194,22 +1157,52 @@ const filterOptions = ref<DeployProfileFilterOptions | null>(null)
 // deploying or failed comes from the `inference_service_inventory` live
 // channel, below.
 const liveStats = useLiveStream('model_artifact_inventory')
-const modelArtifactStatusByConfigId = computed(() => {
-  const byConfigId = new Map<string, DeployProfileDownloadStatus>()
-  const statuses = liveStats.modelArtifactInventory?.deploy_profile_download_statuses ?? []
-  for (const config of configs.value) {
-    const status = statuses.find((candidate) =>
-      candidate.deploy_profile_path === config.deploy_profile_path && candidate.model_catalog_id === config.model_catalog_id)
-    if (status !== undefined) byConfigId.set(config.deploy_profile_path, status)
-  }
-  return byConfigId
-})
 // Where every deploy profile is deployed, derived in the browser from the one
 // inference service inventory payload -- there is no second channel and no polling.
 useLiveStream('inference_service_inventory')
-const deployProfileDeploymentState = computed(
-  () => deploymentStateByDeployProfilePath(liveStats.inferenceServiceInventory),
-)
+
+/** What a card's footer and border show: where the profile is deployed, else where its
+ * downloads stand; null where nothing of it is on any inference node. */
+interface CardStatus {
+  deployment: DeployProfileDeploymentState | null
+  download: DeployProfileDownloadStatus | null
+}
+const NO_CARD_STATUS: CardStatus = Object.freeze({ deployment: null, download: null })
+
+function rowKey(config: DeployProfile): string {
+  return deployProfileKey(config.model_catalog_id, config.deploy_profile_path)
+}
+
+/** Every card's status, by `rowKey`. The live channels tick every one to two seconds;
+ * a card whose status did not change keeps the very object it had, and the map itself
+ * is kept when no card changed, so a tick that changes nothing redraws nothing. */
+const cardStatusByKey = computed<Map<string, CardStatus>>((previous) => {
+  const deployments = deploymentStateByDeployProfile(liveStats.inferenceServiceInventory)
+  const downloads = new Map(
+    (liveStats.modelArtifactInventory?.deploy_profile_download_statuses ?? []).map((status) => [
+      deployProfileKey(status.model_catalog_id, status.deploy_profile_path),
+      status,
+    ]),
+  )
+  const next = new Map<string, CardStatus>()
+  let changed = previous === undefined
+  for (const key of new Set([...deployments.keys(), ...downloads.keys()])) {
+    const fresh: CardStatus = { deployment: deployments.get(key) ?? null, download: downloads.get(key) ?? null }
+    const before = previous?.get(key)
+    if (before !== undefined && JSON.stringify(before) === JSON.stringify(fresh)) {
+      next.set(key, before)
+    } else {
+      next.set(key, fresh)
+      changed = true
+    }
+  }
+  if (!changed && previous !== undefined && previous.size === next.size) return previous
+  return next
+})
+
+function cardStatus(config: DeployProfile): CardStatus {
+  return cardStatusByKey.value.get(rowKey(config)) ?? NO_CARD_STATUS
+}
 /** The maturity the list shows by default: stable profiles only. */
 const DEFAULT_MATURITY = 'stable'
 const selectedMaturity = ref(DEFAULT_MATURITY)
@@ -1288,7 +1281,7 @@ function resetAllFilters(): void {
 const availableLicenseOptions = computed(() => {
   const licenseLabels = new Set<string>()
   for (const config of configs.value) {
-    if (config.license) licenseLabels.add(formatLicenseTag(config.license.expression))
+    if (config.license) licenseLabels.add(formatLicenseTag(config.license))
   }
   return [...licenseLabels].sort((first, second) => first.localeCompare(second))
 })
@@ -1452,7 +1445,7 @@ const filteredConfigs = computed(() => {
   // Filter by model catalog: a profile matches when its catalog is ticked.
   const catalogIds = selectedCatalogIds.value
   if (catalogIds !== null && catalogIds.size > 0) {
-    result = result.filter(c => c.model_catalog_id !== null && catalogIds.has(c.model_catalog_id))
+    result = result.filter(c => catalogIds.has(c.model_catalog_id))
   }
 
   // Filter by hardware product: a profile matches when it is tested on a ticked one.
@@ -1482,7 +1475,7 @@ const filteredConfigs = computed(() => {
   // A multi-source card matches when any source has the selected license label.
   if (selectedLicense.value) {
     result = result.filter(config =>
-      config.license !== null && formatLicenseTag(config.license.expression) === selectedLicense.value
+      config.license !== null && formatLicenseTag(config.license) === selectedLicense.value
     )
   }
 
@@ -1554,11 +1547,17 @@ function formatLatency(seconds: number): string {
   return seconds < 1 ? `${Math.round(seconds * 1000)} ms` : `${smartRound(seconds)} s`
 }
 
+/** The GPUs a benchmark file ran on, as its hover text names them. */
+function benchmarkGpuText(file: DeployProfileBenchmarkFileEntry): string {
+  if (file.gpu_count === null || file.gpu_product === null) return 'GPUs the file does not name'
+  return `${file.gpu_count} x ${file.gpu_product}`
+}
+
 /** The embeddings fact's hover text: what the two figures are and when they were
  * measured, or why there is none. */
 function embeddingSpeedTitle(config: DeployProfile): string {
-  const shown = config.embedding_benchmarks.find(benchmark => benchmark.path === config.shown_embedding_benchmark_path)
-  if (shown === undefined) {
+  const shown = config.shown_embedding_benchmark_file
+  if (shown === null) {
     return 'Query latency / indexing throughput: N/A, this profile has no embeddings benchmark file'
   }
   const query = config.embedding_query_latency_seconds !== null
@@ -1567,14 +1566,14 @@ function embeddingSpeedTitle(config: DeployProfile): string {
   const indexing = config.embedding_indexing_inputs_per_second !== null
     ? 'the most chunks of about 500 tokens one replica embeds per second (embed-text-indexing)'
     : 'indexing N/A (embed-text-indexing was not measured)'
-  const gpu = `${shown.subject.hardware.gpu.count} x ${shown.subject.hardware.gpu.product}`
+  const gpu = benchmarkGpuText(shown)
   return `${query} / ${indexing}, measured ${formatMeasuredOn(shown.measured_on)} on ${gpu}`
 }
 
 /** The OCR fact's hover text: what the two figures are and when they were measured. */
 function ocrSpeedTitle(config: DeployProfile): string {
-  const shown = config.ocr_benchmarks.find(benchmark => benchmark.path === config.shown_ocr_benchmark_path)
-  if (shown === undefined) {
+  const shown = config.shown_ocr_benchmark_file
+  if (shown === null) {
     return 'One page alone / pages per minute / olmOCR-Bench score: N/A, this profile has no OCR benchmark file'
   }
   const page = config.ocr_seconds_per_page !== null
@@ -1586,15 +1585,15 @@ function ocrSpeedTitle(config: DeployProfile): string {
   const accuracy = config.ocr_accuracy_score !== null
     ? 'the olmOCR-Bench score of every page read once (the mean of the checker\'s test groups, as published scores are)'
     : 'olmOCR-Bench score N/A (the run made no full pass over every page, or the checker could not score it)'
-  const gpu = `${shown.subject.hardware.gpu.count} x ${shown.subject.hardware.gpu.product}`
+  const gpu = benchmarkGpuText(shown)
   return `${page} / ${pages} / ${accuracy}, measured ${formatMeasuredOn(shown.measured_on)} on ${gpu}`
 }
 
 /** The decision fact's hover text: what the three figures are and when they were
  * measured, or why there is none. */
 function decisionSpeedTitle(config: DeployProfile): string {
-  const shown = config.decision_benchmarks.find(benchmark => benchmark.path === config.shown_decision_benchmark_path)
-  if (shown === undefined) {
+  const shown = config.shown_decision_benchmark_file
+  if (shown === null) {
     return 'One decision alone / decisions per second / correct answers: N/A, this profile has no decision benchmark file'
   }
   const single = config.decision_seconds_per_decision !== null
@@ -1606,15 +1605,15 @@ function decisionSpeedTitle(config: DeployProfile): string {
   const accuracy = config.decision_accuracy_score !== null
     ? 'the share of correct answers over every case of the benchmark'
     : 'correct answers N/A (the run made no full pass over every case)'
-  const gpu = `${shown.subject.hardware.gpu.count} x ${shown.subject.hardware.gpu.product}`
+  const gpu = benchmarkGpuText(shown)
   return `${single} / ${rate} / ${accuracy}, measured ${formatMeasuredOn(shown.measured_on)} on ${gpu}`
 }
 
 /** The TPS fact's hover text: what the two figures are and when they were measured, or
  * why there is none. The reason for an absent figure is the profile's own record. */
 function tpsTitle(config: DeployProfile): string {
-  const shown = config.benchmarks.find(benchmark => benchmark.path === config.shown_benchmark_path)
-  if (shown === undefined) {
+  const shown = config.shown_benchmark_file
+  if (shown === null) {
     return 'Tokens per second, decode / prefill: N/A, this profile has no benchmark file'
   }
   const decode = config.tps_decode !== null
@@ -1626,7 +1625,7 @@ function tpsTitle(config: DeployProfile): string {
   const plateau = config.plateau_concurrency !== null
     ? `, throughput stops growing at ${config.plateau_concurrency} concurrent requests`
     : ''
-  const gpu = `${shown.subject.hardware.gpu.count} x ${shown.subject.hardware.gpu.product}`
+  const gpu = benchmarkGpuText(shown)
   return `Tokens per second, ${decode} / ${prefill}, measured ${formatMeasuredOn(shown.measured_on)} on ${gpu}${plateau}`
 }
 
@@ -1675,38 +1674,24 @@ function formatReleaseDate(dateStr: string): string {
   return dateStr.replace(/-/g, ' ')
 }
 
-async function fetchConfigs() {
-  loading.value = true
-  error.value = null
-
-  try {
-    const listed = await fetchModelCatalogDeployProfiles<DeployProfile>()
-    configs.value = listed.deployProfiles
-    loadErrors.value = listed.errors
-    if (listed.filterOptions === null) {
-      throw new Error(
-        'The model catalog list carried no filter_options, so the catalog, GPU and hardware filters cannot be offered',
-      )
-    }
-    filterOptions.value = listed.filterOptions
-    // First visit: tick the official deployment catalog and what the registered
-    // inference nodes have.
+// First answer: tick the official deployment catalog and what the registered inference
+// nodes have, for every filter the address or the last visit did not set.
+watch(
+  filterOptions,
+  (options) => {
+    if (options === null) return
     if (selectedCatalogIds.value === null) {
-      selectedCatalogIds.value = new Set(listed.filterOptions.official_deployment_catalog_ids)
+      selectedCatalogIds.value = new Set(options.official_deployment_catalog_ids)
     }
     if (selectedGpuCounts.value === null) {
-      selectedGpuCounts.value = new Set(listed.filterOptions.gpu_counts_that_fit_an_inference_node)
+      selectedGpuCounts.value = new Set(options.gpu_counts_that_fit_an_inference_node)
     }
     if (selectedHardwareProductIds.value === null) {
-      selectedHardwareProductIds.value = new Set(listed.filterOptions.hardware_product_ids_on_inference_nodes)
+      selectedHardwareProductIds.value = new Set(options.hardware_product_ids_on_inference_nodes)
     }
-  } catch (err: unknown) {
-    error.value = apiFailureOf(err, 'The model catalog could not be loaded')
-    console.error('Failed to fetch catalog:', err)
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  { immediate: true },
+)
 
 function openDownloadTargetDialog(config: DeployProfile) {
   downloadTargetConfig.value = config
@@ -1719,7 +1704,7 @@ function openDeployPage(config: DeployProfile) {
   void router.push({
     name: RouteNames.Deploy,
     query: {
-      ...(config.model_catalog_id ? { catalog: config.model_catalog_id } : {}),
+      catalog: config.model_catalog_id,
       profile: config.deploy_profile_path,
     },
   })
@@ -1728,11 +1713,12 @@ function openDeployPage(config: DeployProfile) {
 /** The card border says at a glance where a model stands: the primary highlight
  * when a replica of it runs on an inference node, a brighter neutral border when
  * its artifacts sit downloaded on one, the default border otherwise. */
-function cardBorderClass(configId: string): string {
-  if ((deployProfileDeploymentState.value.get(configId)?.deployedOn.length ?? 0) > 0) {
+function cardBorderClass(config: DeployProfile): string {
+  const status = cardStatus(config)
+  if ((status.deployment?.deployedOn.length ?? 0) > 0) {
     return 'border-primary'
   }
-  if ((modelArtifactStatusByConfigId.value.get(configId)?.downloaded_on.length ?? 0) > 0) {
+  if ((status.download?.downloaded_on.length ?? 0) > 0) {
     return 'border-foreground/40'
   }
   return ''
@@ -1761,8 +1747,11 @@ function downloadsRouteFor(inferenceNodes: InferenceNodeReference[]): RouteLocat
   return { name: RouteNames.Downloads }
 }
 
-function formatLicenseTag(expression: string): string {
-  return expression.startsWith('LicenseRef-') ? 'Custom' : expression
+/** A license's tag: its SPDX expression, "Custom" for a LicenseRef, its name when the
+ * profile states no expression. */
+function formatLicenseTag(license: DeployProfileLicense): string {
+  if (license.expression === null) return license.name ?? 'N/A'
+  return license.expression.startsWith('LicenseRef-') ? 'Custom' : license.expression
 }
 
 function openDefinitionPage(config: DeployProfile) {
@@ -1770,10 +1759,8 @@ function openDefinitionPage(config: DeployProfile) {
   if (route !== null) void router.push(route)
 }
 
-/** Show definition opens the profile's overview on its own page; a profile listed
- * without its model catalog cannot be addressed, so it offers no link. */
+/** Show definition opens the profile's overview on its own page. */
 function definitionRoute(config: DeployProfile) {
-  if (!config.model_catalog_id) return null
   return deployProfileRoute(config.model_catalog_id, config.deploy_profile_path)
 }
 
@@ -1790,7 +1777,7 @@ const {
   applyUpdates: applyCatalogUpdates,
   checkUnavailableReason: checkCatalogUpdatesUnavailableReason,
   checkNow: checkCatalogUpdates,
-} = useModelCatalogUpdates(() => fetchConfigs())
+} = useModelCatalogUpdates(() => deployProfiles.refresh())
 
 // --- The filters live in the address (?search=, ?modality=, ?maturity=, ?gpus=,
 // ?hardware=, ?license=, ?view=, ?catalog= with model catalog ids), so a filtered list can be linked and the
@@ -1910,12 +1897,11 @@ watch(() => currentRoute.query, (query) => {
 })
 
 // The page is kept alive (see App.vue KeepAlive), and onActivated also fires on its
-// first mount. Every entry restores the filters and refreshes the list, so the live
-// deployed and download status is current after time away.
+// first mount. Every entry restores the filters; the list is the shared one, kept
+// current by its own store, and the deployed and download status is live.
 onActivated(() => {
   pageActive.value = true
   restoreFilters()
-  void fetchConfigs()
 })
 
 onDeactivated(() => {

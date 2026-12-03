@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { deployProfileKey } from '@/utils/modelCatalogDeployProfiles'
 import {
   CONTAINER_HEALTH_LABELS,
   CONTAINER_STATE_LABELS,
   INFERENCE_SERVICE_REPLICA_PHASE_NAMES,
-  deploymentStateByDeployProfilePath,
+  deploymentStateByDeployProfile,
   describeContainerStatus,
   describeInferenceServiceReplicaPhase,
   describePortAllocation,
@@ -323,17 +324,17 @@ describe('selectors over one snapshot', () => {
         },
       }),
     ])
-    const byConfigId = deploymentStateByDeployProfilePath(snapshot)
-    expect(byConfigId.get('apertus-8b-instruct')?.deployedOn).toEqual([
+    const byConfigId = deploymentStateByDeployProfile(snapshot)
+    expect(byConfigId.get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))?.deployedOn).toEqual([
       { inferenceNodeId: 'node-1', inferenceNodeDisplayName: 'gpu-host-01', replicaCount: 1 },
     ])
-    expect(byConfigId.get('qwen3-32b')?.deployingOn).toEqual([
+    expect(byConfigId.get(deployProfileKey('onprem-ai', 'qwen3-32b'))?.deployingOn).toEqual([
       { inferenceNodeId: 'node-2', inferenceNodeDisplayName: 'gpu-host-02', replicaCount: 1 },
     ])
-    expect(byConfigId.get('gemma3-27b')?.failedOn[0].message).toBe(
+    expect(byConfigId.get(deployProfileKey('onprem-ai', 'gemma3-27b'))?.failedOn[0].message).toBe(
       'MODEL_LOADING exceeded its 30 minute limit after 30 m 4 s',
     )
-    expect(deploymentStateByDeployProfilePath(null).size).toBe(0)
+    expect(deploymentStateByDeployProfile(null).size).toBe(0)
   })
 
   it('keeps a stopping replica and an unknown stage out of deployingOn and deployedOn', () => {
@@ -374,9 +375,9 @@ describe('selectors over one snapshot', () => {
         },
       }),
     ])
-    const byConfigId = deploymentStateByDeployProfilePath(snapshot)
+    const byConfigId = deploymentStateByDeployProfile(snapshot)
 
-    const stopping = byConfigId.get('apertus-8b-instruct')!
+    const stopping = byConfigId.get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(stopping.deployingOn).toEqual([])
     expect(stopping.deployedOn).toEqual([])
     expect(stopping.otherOn).toEqual([
@@ -386,7 +387,7 @@ describe('selectors over one snapshot', () => {
       },
     ])
 
-    const stopped = byConfigId.get('qwen3-32b')!
+    const stopped = byConfigId.get(deployProfileKey('onprem-ai', 'qwen3-32b'))!
     expect(stopped.deployingOn).toEqual([])
     expect(stopped.deployedOn).toEqual([])
     expect(stopped.otherOn).toEqual([
@@ -396,7 +397,7 @@ describe('selectors over one snapshot', () => {
       },
     ])
 
-    const unknown = byConfigId.get('gemma3-27b')!
+    const unknown = byConfigId.get(deployProfileKey('onprem-ai', 'gemma3-27b'))!
     expect(unknown.deployingOn).toEqual([])
     expect(unknown.deployedOn).toEqual([])
     expect(unknown.otherOn).toEqual([
@@ -421,7 +422,7 @@ describe('selectors over one snapshot', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(state.deployingOn).toEqual([])
     expect(state.deployedOn).toEqual([])
     expect(state.failedOn).toEqual([])
@@ -458,7 +459,7 @@ describe('selectors over one snapshot', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     // Two services on one machine are one node with two replicas, and both the running
     // and the failed one are reported: neither is folded into the other.
     expect(state.deployedOn).toEqual([
@@ -502,7 +503,7 @@ describe('selectors over one snapshot', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(state.failedOn).toHaveLength(1)
     expect(state.failedOn[0].replicaCount).toBe(2)
     expect(state.failedOn[0].message).toContain('Container exited with status 137 (OOM)')
@@ -525,7 +526,7 @@ describe('the deploy profile buckets follow the control plane\'s stage', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(state.deployingOn).toEqual([
       { inferenceNodeId: 'node-1', inferenceNodeDisplayName: 'gpu-host-01', replicaCount: 1 },
     ])
@@ -543,7 +544,7 @@ describe('the deploy profile buckets follow the control plane\'s stage', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(state.otherOn).toEqual([
       {
         inferenceNodeId: 'node-1', inferenceNodeDisplayName: 'gpu-host-01',
@@ -565,7 +566,7 @@ describe('a saturated replica', () => {
         },
       }),
     ])
-    const state = deploymentStateByDeployProfilePath(snapshot).get('apertus-8b-instruct')!
+    const state = deploymentStateByDeployProfile(snapshot).get(deployProfileKey('onprem-ai', 'apertus-8b-instruct'))!
     expect(state.deployedOn).toHaveLength(1)
     expect(state.otherOn).toEqual([])
   })

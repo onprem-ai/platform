@@ -34,6 +34,9 @@ export interface RoutableModelReplica {
   inferenceServiceId: string
   inferenceNodeId: string
   inferenceNodeDisplayName: string
+  /** The deploy profile it was deployed from, by its pair: a catalog and its draft
+   * share paths. */
+  modelCatalogId: string
   deployProfilePath: string
   /** Operator phase label, the one the observation table already uses. */
   phaseLabel: string
@@ -53,7 +56,11 @@ export interface RoutableModelGroup {
   /** Inference services with at least one serving replica: the services column
    * reads "x/y serving" on the same convention as the replicas column. */
   servingInferenceServiceCount: number
+  /** The paths of the deploy profiles answering this name, for display. */
   deployProfilePaths: string[]
+  /** The deploy profiles answering this name, each by its catalog and its path: what a
+   * lookup in the deploy profile list takes. */
+  deployProfiles: { modelCatalogId: string; deployProfilePath: string }[]
   inferenceNodes: { inferenceNodeId: string; displayName: string }[]
   /** The control plane's availability for this name. */
   availability: RoutingModelAvailability
@@ -93,6 +100,7 @@ function replicaView(
     inferenceServiceId: replica.inference_service_id,
     inferenceNodeId: node.inference_node_id,
     inferenceNodeDisplayName: node.display_name,
+    modelCatalogId: replica.model_catalog_id,
     deployProfilePath: replica.deploy_profile_path,
     phaseLabel: describeInferenceServiceReplicaPhase(replica.phase).label,
     // The control plane's stage, rendered not re-derived.
@@ -161,6 +169,7 @@ export function routableModelsView(snapshot: InferenceServiceInventorySnapshot |
         replicas: [],
         inferenceServiceIds: [],
         deployProfilePaths: [],
+        deployProfiles: [],
         inferenceNodes: [],
       }
       group.replicas.push(view)
@@ -169,6 +178,14 @@ export function routableModelsView(snapshot: InferenceServiceInventorySnapshot |
       }
       if (!group.deployProfilePaths.includes(view.deployProfilePath)) {
         group.deployProfilePaths.push(view.deployProfilePath)
+      }
+      if (
+        !group.deployProfiles.some(
+          (profile) =>
+            profile.modelCatalogId === view.modelCatalogId && profile.deployProfilePath === view.deployProfilePath,
+        )
+      ) {
+        group.deployProfiles.push({ modelCatalogId: view.modelCatalogId, deployProfilePath: view.deployProfilePath })
       }
       if (!group.inferenceNodes.some((entry) => entry.inferenceNodeId === view.inferenceNodeId)) {
         group.inferenceNodes.push({

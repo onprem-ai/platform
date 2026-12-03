@@ -861,7 +861,7 @@ import ShortUuid from '@/components/ShortUuid.vue'
 import DeployProfileMention from '@/components/DeployProfileMention.vue'
 import { copyToClipboard } from '@/utils/clipboard'
 import { showFailureToast } from '@/utils/error'
-import { fetchModelCatalogDeployProfiles, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { useDeployProfiles } from '@/stores/deployProfiles'
 import { useApiKeys } from '@/composables/useApiKeys'
 import type {
   ApiGatewayKeyListFilter,
@@ -926,18 +926,13 @@ const view = computed(() => routableModelsView(liveStats.inferenceServiceInvento
 const modelGroups = computed(() => view.value.modelGroups)
 const serviceAddressed = computed(() => view.value.serviceAddressed)
 
-interface DeployProfileLogoLookup {
-  /** The profile's directory from its repository's root. */
-  deploy_profile_path: string
-  display: Pick<DeployProfileDisplay, 'logo_url'>
-  passthrough_smoke_test: PlaygroundPassthroughSmokeTest | null
-}
-
-const deployProfiles = ref<DeployProfileLogoLookup[]>([])
+// The deploy profiles, for a row's logo and its passthrough request: the one shared list
+// (stores/deployProfiles.ts), read once per sign-in and kept current by its store.
+const deployProfiles = useDeployProfiles()
 
 function logoUrlForGroup(group: RoutableModelGroup): string | null {
-  for (const deployProfilePath of group.deployProfilePaths) {
-    const logoUrl = deployProfiles.value.find((profile) => profile.deploy_profile_path === deployProfilePath)?.display.logo_url
+  for (const profile of group.deployProfiles) {
+    const logoUrl = deployProfiles.rowOf(profile.modelCatalogId, profile.deployProfilePath)?.display.logo_url
     if (logoUrl) return logoUrl
   }
   return null
@@ -1147,17 +1142,6 @@ const effectiveGatewayBaseUrl = computed(
   () => gatewayPublicUrl.value || gatewayLanUrl.value || 'https://<GATEWAY_IP>',
 )
 
-const fetchDeployProfiles = async () => {
-  try {
-    const listed = await fetchModelCatalogDeployProfiles<DeployProfileLogoLookup>()
-    deployProfiles.value = listed.deployProfiles
-  } catch (err: unknown) {
-    // Non-critical -- rows still render without logos. Logged (not swallowed) so a
-    // persistent failure is still debuggable.
-    console.error('Failed to load model logos for API rows:', err)
-  }
-}
-
 function navigateToPage(
   routeName: typeof RouteNames.Status | typeof RouteNames.Models | typeof RouteNames.Config,
 ): void {
@@ -1178,10 +1162,8 @@ function openCurlDialog(group: RoutableModelGroup): void {
 function passthroughSmokeTestForGroup(
   group: RoutableModelGroup,
 ): PlaygroundPassthroughSmokeTest | null {
-  for (const deployProfilePath of group.deployProfilePaths) {
-    const smokeTest = deployProfiles.value.find(
-      (profile) => profile.deploy_profile_path === deployProfilePath,
-    )?.passthrough_smoke_test
+  for (const profile of group.deployProfiles) {
+    const smokeTest = deployProfiles.rowOf(profile.modelCatalogId, profile.deployProfilePath)?.passthrough_smoke_test
     if (smokeTest !== null && smokeTest !== undefined) return smokeTest
   }
   return null
@@ -1202,7 +1184,6 @@ function modelIntegrationContext(group: RoutableModelGroup): ModelIntegrationCon
 
 onMounted(() => {
   void refreshGatewayUrls()
-  void fetchDeployProfiles()
   void fetchApiKeys()
   consumeModelScrollQuery()
 })
@@ -1214,7 +1195,6 @@ onMounted(() => {
 // verdict unless a reload happened in between.
 onActivated(() => {
   void refreshGatewayUrls()
-  void fetchDeployProfiles()
   void fetchApiKeys()
   consumeModelScrollQuery()
 })

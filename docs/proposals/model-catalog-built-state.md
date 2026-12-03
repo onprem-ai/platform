@@ -199,8 +199,8 @@ state.
 
 | Route | Answers |
 |---|---|
-| `GET deploy-profiles/list` | one short row per profile (the card), the per-catalog status, `errors`, `filter_options` |
-| `GET deploy-profiles/get` | one profile: `built_from_revision_id`, the row's fields, each benchmark kind's headline figures with the file and GPUs they come from, one short entry per benchmark file (path, kind, measured on, GPUs), and `stored_check_result` with `checked_at`: part of the build, so it matches `built_from_revision_id`, the running checker and the hardware catalog, and is never null for a profile that reads. The headline is the newest performance file on the profile's qualified GPUs |
+| `GET deploy-profiles/list` | one short row per profile (what a card, a table line, the filters and the sort read, and the file each kind's card figures come from), the per-catalog status, `errors`, `filter_options`; paged when `limit` is given |
+| `GET deploy-profiles/get` | one profile: `built_from_revision_id`, the row's fields, the weights and images a download fetches (`sources`, `images`), each benchmark kind's headline figures with the file and GPUs they come from, one short entry per benchmark file (path, kind, measured on, GPUs), and `stored_check_result` with `checked_at`: part of the build, so it matches `built_from_revision_id`, the running checker and the hardware catalog, and is never null for a profile that reads. The headline is the newest performance file on the profile's qualified GPUs |
 | `GET deploy-profiles/performance-benchmarks/get` | one performance benchmark file in full: every workload and level, and its computed figures |
 | `GET deploy-profiles/embedding-benchmarks/get` | one embeddings benchmark file in full |
 | `GET deploy-profiles/ocr-benchmarks/get` | one OCR benchmark file in full |
@@ -213,8 +213,11 @@ state.
   `path` relative to the profile, exactly as `get`'s `benchmark_files` names it; it
   answers exactly that file, never "the newest". The file's own content and the
   `computed_figures` the control plane derived from it are separate fields.
-- The list row of a 1.85 MB catalog today is about 15 KB for all 89 profiles; `get`
-  stays below a few kilobytes for a profile with every benchmark kind.
+- A list row measures 1.6 to 2.3 KB (64 checked-in profiles, about 119 KB together),
+  most of it the card's description; a test holds it to a budget. The weights and
+  images only the download dialog reads are in `get`, not in the row. `get` carries
+  the whole stored check result, so it is longer than a row; a benchmark file's
+  content is only in its own route.
 - `deploy-profiles/overview` is removed; `list` is the short read.
 
 ## The pages

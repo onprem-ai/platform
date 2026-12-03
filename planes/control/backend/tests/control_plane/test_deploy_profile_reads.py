@@ -31,7 +31,7 @@ from tests.control_plane.test_mcp_endpoint import (  # noqa: F401 -- the fixture
 )
 
 #: The most characters one profile's list row may take, as the MCP endpoint answers it
-#: (compact JSON). The heaviest of the 64 checked-in profiles' rows measured 2,389
+#: (compact JSON). The heaviest of the 64 checked-in profiles' rows measured 2,338
 #: (most of it the card's description); a profile with production-sized benchmarks
 #: answers the same row: the entry grows, the row does not.
 LIST_ROW_CHARACTERS_BUDGET = 2600

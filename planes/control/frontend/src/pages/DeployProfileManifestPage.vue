@@ -147,8 +147,8 @@
               >
                 <Download class="h-4 w-4 mr-2" />
                 Download
-                <Loader2 v-if="downloadProfile === null && downloadProfileFailure === null" class="ml-auto h-3.5 w-3.5 animate-spin" />
-                <span v-else-if="downloadProfileFailure !== null" class="ml-auto text-xs text-destructive" :title="downloadProfileFailure">!</span>
+                <Loader2 v-if="record === null && recordFailure === null" class="ml-auto h-3.5 w-3.5 animate-spin" />
+                <span v-else-if="recordFailure !== null" class="ml-auto text-xs text-destructive" :title="recordFailure.message">!</span>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem class="cursor-pointer" data-testid="deploy-profile-check" @click="checkDialogOpen = true">
@@ -236,6 +236,7 @@
       :model-catalog-id="modelCatalogId"
       :deploy-profile-path="profilePath"
       :profile-name="profileName"
+      :stored-check="storedCheck"
     />
     <NewProfileFileDialog
       v-model:open="newFileDialogOpen"
@@ -263,18 +264,8 @@
         v-else
         :model-catalog-id="modelCatalogId"
         :deploy-profile-path="profilePath"
-        :benchmarks="downloadProfile?.benchmarks ?? null"
-        :benchmarks-failure="downloadProfileFailure"
-        :shown-benchmark-path="downloadProfile?.shown_benchmark_path ?? null"
-        :embedding-model="downloadProfile?.embedding ?? null"
-        :embedding-benchmarks="downloadProfile?.embedding_benchmarks ?? null"
-        :shown-embedding-benchmark-path="downloadProfile?.shown_embedding_benchmark_path ?? null"
-        :ocr-benchmarks="downloadProfile?.ocr_benchmarks ?? null"
-        :shown-ocr-benchmark-path="downloadProfile?.shown_ocr_benchmark_path ?? null"
-        :decision-benchmarks="downloadProfile?.decision_benchmarks ?? null"
-        :shown-decision-benchmark-path="downloadProfile?.shown_decision_benchmark_path ?? null"
-        :agentic-benchmarks="downloadProfile?.agentic_benchmarks ?? null"
-        :shown-agentic-results-by-suite="downloadProfile?.shown_agentic_results_by_suite ?? null"
+        :record="record"
+        :record-failure="recordFailure"
         @open-check="checkDialogOpen = true"
         @open-journal="openInFiles"
       />
@@ -407,17 +398,9 @@ import { commitRepositoryFiles, type RepositoryCommitResult } from '@/utils/cata
 import { formatApiErrorWithReport } from '@/utils/error'
 import ButtonGroup from '@/components/ButtonGroup.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
-import DeployProfileCheckDialog from '@/components/DeployProfileCheckDialog.vue'
+import DeployProfileCheckDialog, { type StoredCheckResult } from '@/components/DeployProfileCheckDialog.vue'
 import DeployProfileOverview from '@/components/DeployProfileOverview.vue'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type {
-  DeployProfileAgenticBenchmark,
-  ShownAgenticResult,
-  DeployProfileBenchmark,
-  DeployProfileDecisionBenchmark,
-  DeployProfileEmbeddingBenchmark,
-  DeployProfileOcrBenchmark,
-} from '@/utils/deployProfileOverview'
 import InferenceNodeTargetDialog from '@/components/InferenceNodeTargetDialog.vue'
 import { Button } from '@/components/ui/button'
 import {
@@ -428,7 +411,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { RouteNames } from '@/router/route-names'
-import { fetchModelCatalogDeployProfiles } from '@/utils/modelCatalogDeployProfiles'
+import { fetchDeployProfileRecord, type DeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
 import { catalogOrDraftLabel, fetchModelCatalogs, type ModelCatalogView } from '@/utils/modelCatalogSources'
 import type { InferenceNodeTargetDialogProfile } from '@/components/InferenceNodeTargetDialog.vue'
 import ModelLogoTile from '@/components/ModelLogoTile.vue'
@@ -504,47 +487,54 @@ const profileName = computed(() => listing.value?.deploy_profile_display_name ??
 
 const checkDialogOpen = ref(false)
 const downloadDialogOpen = ref(false)
-/** What the page reads about the profile from its catalog's listing: what the download
- * dialog needs (its weights and images) and the checker's counts. */
-type ListedProfile = InferenceNodeTargetDialogProfile & {
-  check_errors: number
-  check_warnings: number
-  /** Every benchmark file of the profile, newest first. */
-  benchmarks: DeployProfileBenchmark[]
-  /** The benchmark the model card shows; null when the profile has none. */
-  shown_benchmark_path: string | null
-  /** Whether the profile declares an embedding model. */
-  embedding: boolean
-  /** Every embeddings benchmark file of the profile, newest first. */
-  embedding_benchmarks: DeployProfileEmbeddingBenchmark[]
-  /** The embeddings benchmark the model card shows; null when the profile has none. */
-  shown_embedding_benchmark_path: string | null
-  /** Every OCR benchmark file of the profile, newest first. */
-  ocr_benchmarks: DeployProfileOcrBenchmark[]
-  /** The OCR benchmark the model card shows; null when the profile has none. */
-  shown_ocr_benchmark_path: string | null
-  /** Every decision benchmark file of the profile, newest first. */
-  decision_benchmarks: DeployProfileDecisionBenchmark[]
-  /** The decision benchmark the model card shows; null when the profile has none. */
-  shown_decision_benchmark_path: string | null
-  /** Every agentic benchmark file of the profile, newest first, with its figures. */
-  agentic_benchmarks: DeployProfileAgenticBenchmark[]
-  /** The results the page shows for each suite, by suite: the newest of each benchmark,
-   * with the file that holds it; empty when the profile has none. */
-  shown_agentic_results_by_suite: Record<string, ShownAgenticResult[]>
+/** The profile's record (`deploy-profiles/get`): what the download dialog names, the
+ * checker's counts and stored result, and the benchmark files in short; null until the
+ * control plane answered. */
+const record = ref<DeployProfileRecord | null>(null)
+/** Why the record could not be read; null when it was, or has not answered yet. */
+const recordFailure = ref<ApiFailure | null>(null)
+let recordRequest = 0
+
+async function loadRecord(): Promise<void> {
+  const path = profilePath.value
+  if (path === null) return
+  const request = ++recordRequest
+  record.value = null
+  recordFailure.value = null
+  try {
+    const answer = await fetchDeployProfileRecord(props.modelCatalogId, path)
+    if (request === recordRequest) record.value = answer
+  } catch (error: unknown) {
+    if (request === recordRequest) recordFailure.value = apiFailureOf(error, `The deploy profile ${path} could not be read`)
+  }
 }
 
-/** The listing's entry for this profile; null until the control plane answered. */
-const downloadProfile = ref<ListedProfile | null>(null)
+/** What the download dialog downloads: the dialog reads the weights and images itself. */
+const downloadProfile = computed<InferenceNodeTargetDialogProfile | null>(() =>
+  record.value === null
+    ? null
+    : {
+        deploy_profile_path: record.value.deploy_profile_path,
+        model_catalog_id: record.value.model_catalog_id,
+        display: { name: record.value.display.name, subtitle: record.value.display.subtitle },
+      },
+)
 
-/** The check button's face: the checker's counts from the listing. */
+/** The check result stored when the catalog was built, for the check dialog. */
+const storedCheck = computed<StoredCheckResult>(() => ({
+  report: record.value?.stored_check_result ?? null,
+  checkedAt: record.value?.checked_at ?? null,
+  failure: recordFailure.value,
+}))
+
+/** The check button's face: the checker's counts from the record. */
 const checkStatus = computed(() => {
-  const profile = downloadProfile.value
-  if (profile === null && downloadProfileFailure.value === null) {
+  const profile = record.value
+  if (profile === null && recordFailure.value === null) {
     return { kind: 'loading', label: 'Checks', title: 'Reading what the checker found' } as const
   }
   if (profile === null) {
-    return { kind: 'unknown', label: 'Checks', title: `${downloadProfileFailure.value}; open the full report` } as const
+    return { kind: 'unknown', label: 'Checks', title: `${recordFailure.value?.message}; open the full report` } as const
   }
   const errors = `${profile.check_errors} error${profile.check_errors === 1 ? '' : 's'}`
   const warnings = `${profile.check_warnings} warning${profile.check_warnings === 1 ? '' : 's'}`
@@ -554,25 +544,6 @@ const checkStatus = computed(() => {
   if (profile.check_warnings > 0) return { kind: 'warnings', label: warnings, title: 'Open the check report' } as const
   return { kind: 'passed', label: 'Checks passed', title: 'No errors or warnings; open the check report for the hints' } as const
 })
-const downloadProfileFailure = ref<string | null>(null)
-
-async function loadDownloadProfile(): Promise<void> {
-  downloadProfile.value = null
-  downloadProfileFailure.value = null
-  try {
-    const { deployProfiles } = await fetchModelCatalogDeployProfiles<ListedProfile>({
-      catalogId: props.modelCatalogId,
-    })
-    const found = deployProfiles.find((profile) => profile.deploy_profile_path === profilePath.value)
-    if (found === undefined) {
-      downloadProfileFailure.value = `The catalog no longer lists ${profilePath.value}, so it cannot be downloaded`
-      return
-    }
-    downloadProfile.value = { ...found, model_catalog_id: props.modelCatalogId }
-  } catch (error: unknown) {
-    downloadProfileFailure.value = apiFailureOf(error, 'What this profile downloads could not be read').message
-  }
-}
 
 /** The profile's catalog, with the repository it follows; null until the control plane answered. */
 const catalog = ref<ModelCatalogView | null>(null)
@@ -661,7 +632,7 @@ async function afterChange(result: RepositoryCommitResult, openAfter: string | n
   }
   catalog.value = catalogAfter
   await loadFiles()
-  void loadDownloadProfile()
+  void loadRecord()
   if (openAfter !== null && profilePath.value !== null) {
     await router.replace(deployProfileFileRoute(props.modelCatalogId, profilePath.value, openAfter))
   }
@@ -901,7 +872,7 @@ watch(
   ([, path]) => {
     if (path === null) return
     void loadFiles()
-    void loadDownloadProfile()
+    void loadRecord()
     void loadCatalog()
   },
   { immediate: true },

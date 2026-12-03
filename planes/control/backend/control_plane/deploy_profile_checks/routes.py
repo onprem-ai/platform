@@ -28,7 +28,7 @@ from control_plane.document_object_store import (
     document_object_store_of,
     model_catalog_object_key,
 )
-from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRow
+from control_plane.models import ModelCatalogRow
 
 router = APIRouter(prefix="/api/v1/model-catalog/deploy-profiles", tags=["model-catalog"])
 
@@ -129,9 +129,9 @@ async def _catalog_profile_files(
                 "Configuration → Catalogs lists every registered one."
             ),
         )
-    index_row = await database_session.get(
-        ModelCatalogDeployProfileRow, (model_catalog_id, deploy_profile_path)
-    )
+    from control_plane.catalog import built_deploy_profile_or_refusal
+
+    index_row = await built_deploy_profile_or_refusal(database_session, model_catalog_id, deploy_profile_path)
     if index_row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -141,7 +141,8 @@ async def _catalog_profile_files(
                 "lists its profiles."
             ),
         )
-    revision_id = catalog.current_model_catalog_revision_id
+    # The revision the profile was built from: the one the model list shows.
+    revision_id = index_row.model_catalog_revision_id
     directory = index_row.marker_path.rsplit("/", 1)[0]
     object_store = document_object_store_of(request)
     prefix = model_catalog_object_key(model_catalog_id, revision_id, f"{directory}/")

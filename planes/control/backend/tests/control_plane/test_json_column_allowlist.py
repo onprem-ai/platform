@@ -92,10 +92,6 @@ JSON_COLUMN_ALLOWLIST: dict[tuple[str, str], tuple[JsonColumnClass, str]] = {
         "error context",
         "why the node's desired state could not be built",
     ),
-    ("model_catalog_deploy_profiles", "summary"): (
-        "derived index",
-        "the catalog listing's summary of the deploy profile",
-    ),
     ("observed_inference_node_model_images", "error"): (
         "error context",
         "why the node could not acquire the image",

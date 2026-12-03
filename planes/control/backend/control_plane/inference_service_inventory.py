@@ -49,7 +49,6 @@ from control_plane.inference_service_replica_ingest import (
 )
 from control_plane.models import (
     ObservedInferenceNodeMaintenanceRow,
-    ModelCatalogDeployProfileRow,
     DesiredInferenceServiceReplicaGpuAssignmentRow,
     DesiredInferenceServiceReplicaModelImageRow,
     DesiredInferenceServiceReplicaCachedFileSetMountRow,
@@ -629,22 +628,16 @@ async def current_deploy_profile_digests(
     database_session: AsyncSession, services: list[DesiredInferenceServiceRow]
 ) -> dict[tuple[str, str], str]:
     """The content digest each named service's profile has in its catalog now, by
-    (model catalog, deploy profile); a profile its catalog no longer lists is absent."""
-    catalog_ids = sorted({service.model_catalog_id for service in services})
-    if not catalog_ids:
-        return {}
-    return {
-        (model_catalog_id, deploy_profile_path): digest
-        for model_catalog_id, deploy_profile_path, digest in (
-            await database_session.execute(
-                select(
-                    ModelCatalogDeployProfileRow.model_catalog_id,
-                    ModelCatalogDeployProfileRow.deploy_profile_path,
-                    ModelCatalogDeployProfileRow.deploy_profile_digest,
-                ).where(ModelCatalogDeployProfileRow.model_catalog_id.in_(catalog_ids))
-            )
-        ).tuples()
-    }
+    (model catalog, deploy profile); a profile its catalog no longer lists is absent,
+    and so is every profile of a catalog whose state could not be built (its failure
+    is reported, and the model list says so)."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    catalog_ids = {service.model_catalog_id for service in services}
+    profiles = await model_catalog_built_states.deploy_profiles_of(
+        database_session, catalog_ids, skip_failed=True
+    )
+    return {key: profile.deploy_profile_digest for key, profile in profiles.items()}
 
 
 def deploy_profile_changed_since_deploy(

@@ -55,7 +55,6 @@ from control_plane.database import session_factory
 from control_plane.atomicity import (
     conditional_update,
 )
-from control_plane.tree_digest import tree_digest
 from control_plane.document_object_store import (
     DocumentObjectKeyNotFound,
     DocumentObjectStore,
@@ -66,7 +65,6 @@ from control_plane.document_object_store import (
     MODEL_CATALOGS_OBJECT_STORAGE_PREFIX,
 )
 from control_plane.models import (
-    ModelCatalogDeployProfileRow,
     ModelCatalogRevisionRow,
     ModelCatalogRow,
 )
@@ -530,59 +528,6 @@ async def _prune_revisions(
         await database_session.delete(row)
 
 
-def deploy_profile_digests(
-    files: dict[str, bytes], entries: list[ParsedModelCatalogProfile]
-) -> dict[str, str]:
-    """Each profile's content digest: the tree digest of every file of its directory,
-    by path relative to it -- the digest a deploy's snapshot of it carries
-    (control_plane.deployed_profile_snapshots), so the two compare directly."""
-    digests: dict[str, str] = {}
-    for entry in entries:
-        directory = posixpath.dirname(entry.marker_path)
-        prefix = f"{directory}/" if directory else ""
-        digests[entry.deploy_profile_path] = tree_digest(
-            {path[len(prefix):]: data for path, data in files.items() if path.startswith(prefix)}
-        )
-    return digests
-
-
-async def _rebuild_deploy_profile_index(
-    database_session: AsyncSession,
-    model_catalog_id: str,
-    entries: list[ParsedModelCatalogProfile],
-    *,
-    revision_id: str,
-    imported_at: datetime,
-    digests: dict[str, str],
-) -> None:
-    """The deploy-profile index of one catalog, replaced by the revision's own.
-
-    Both import paths use it -- a new revision and a revert to a seen one -- so
-    the index can never hold the profiles of a revision the registry does not
-    point at (the revert used to leave the previous revision's rows behind,
-    and a listing answered profiles the content no longer carried).
-    """
-    await database_session.execute(
-        delete(ModelCatalogDeployProfileRow).where(
-            ModelCatalogDeployProfileRow.model_catalog_id == model_catalog_id
-        )
-    )
-    for entry in entries:
-        database_session.add(
-            ModelCatalogDeployProfileRow(
-                model_catalog_id=model_catalog_id,
-                deploy_profile_path=entry.deploy_profile_path,
-                marker_path=entry.marker_path,
-                valid=entry.valid,
-                error=entry.error,
-                summary=entry.summary,
-                model_catalog_revision_id=revision_id,
-                deploy_profile_digest=digests[entry.deploy_profile_path],
-                imported_at=imported_at,
-            )
-        )
-
-
 def _record_offered_revision(
     registry_row: ModelCatalogRow, revision_id: str, checked_at: datetime
 ) -> None:
@@ -638,8 +583,6 @@ async def _import_model_catalog_content(
         files = await _files_from_git(registry_row, revision_id)
         _refuse_reserved_paths(files, f"The content of model catalog {model_catalog_id!r}")
         entries = _parse_catalog_files(files, registry_row.git_subdirectory)
-        # Hashing every byte of a catalog: off the event loop.
-        digests = await asyncio.to_thread(deploy_profile_digests, files, entries)
         existing = (
             await database_session.execute(
                 select(ModelCatalogRevisionRow).where(
@@ -660,13 +603,9 @@ async def _import_model_catalog_content(
             registry_row.last_fetch_status = "ok"
             registry_row.last_fetch_reason = None
             _record_offered_revision(registry_row, revision_id, finished_at)
-            # The index is rebuilt, not trusted: a revert (A, then B, then A
-            # again) lands here with the deploy-profile rows of B still
-            # indexed while the catalog's current revision says A -- the
-            # listing would answer profiles the content no longer carries.
-            # The revision row's own counts are what the import returns; the
-            # profile rows are what every listing reads, and both must come
-            # from the revision the registry points at.
+            # The revision row's counts are what the import returns: they come
+            # from the revision the registry points at now (a revert, A then B
+            # then A again, lands here).
             valid_count = sum(1 for entry in entries if entry.valid)
             if (valid_count, len(entries) - valid_count) != (
                 existing.deploy_profile_count,
@@ -674,14 +613,6 @@ async def _import_model_catalog_content(
             ):
                 existing.deploy_profile_count = valid_count
                 existing.invalid_deploy_profile_count = len(entries) - valid_count
-            await _rebuild_deploy_profile_index(
-                database_session,
-                model_catalog_id,
-                entries,
-                revision_id=revision_id,
-                imported_at=finished_at,
-                digests=digests,
-            )
             await _prune_revisions(database_session, object_store, registry_row)
             await database_session.commit()
             return ModelCatalogImportResult(
@@ -701,12 +632,6 @@ async def _import_model_catalog_content(
                 invalid_deploy_profile_count=len(entries) - valid_count,
                 imported_by_release=None,
             )
-        )
-        # The index is the current revision, in full: rows of profiles the content no
-        # longer carries are deleted rather than left to answer a listing.
-        await _rebuild_deploy_profile_index(
-            database_session, model_catalog_id, entries, revision_id=revision_id,
-            imported_at=finished_at, digests=digests,
         )
         registry_row.current_model_catalog_revision_id = revision_id
         registry_row.last_fetch_finished_at = finished_at

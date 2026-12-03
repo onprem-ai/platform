@@ -115,8 +115,14 @@ class BuiltDeployProfile(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    model_catalog_id: str
+    model_catalog_revision_id: str
     deploy_profile_path: str
+    #: The marker's path relative to the catalog root.
     marker_path: str
+    #: The tree digest of every file of the profile's directory, by path relative to
+    #: it: what a deploy's snapshot of the profile carries, so the two compare directly.
+    deploy_profile_digest: str
     valid: bool
     #: Why the profile does not read; None for a profile that reads.
     error: str | None = None
@@ -125,6 +131,11 @@ class BuiltDeployProfile(BaseModel):
     listing_entry: dict[str, Any] | None = None
     #: Everything the checker found when the build ran it. None when it does not read.
     stored_check_result: CheckReport | None = None
+
+    @property
+    def summary(self) -> dict[str, Any] | None:
+        """The profile's summary, as the list answers it."""
+        return self.listing_entry
 
 
 class BuiltModelCatalog(BaseModel):
@@ -145,6 +156,9 @@ class BuiltModelCatalog(BaseModel):
             ),
             None,
         )
+
+    def by_path(self) -> dict[str, BuiltDeployProfile]:
+        return {profile.deploy_profile_path: profile for profile in self.deploy_profiles}
 
 
 class ModelCatalogBuildProgress(BaseModel):
@@ -266,6 +280,7 @@ def _summarize_and_check(
     key: ModelCatalogBuildKey,
     files: dict[str, bytes],
     file_sizes: dict[str, int],
+    checksums: dict[str, str],
     git_subdirectory: str | None,
     hardware_catalog: HardwareCatalog,
     progress: _Progress,
@@ -275,6 +290,14 @@ def _summarize_and_check(
     from control_plane.catalog_import import _parse_catalog_files
     from control_plane.deploy_profile_checks.catalog import files_of_profile
     from control_plane.deploy_profile_checks.registry import run_rules
+    from control_plane.tree_digest import tree_digest_of_checksums
+
+    def digest_of(marker_path: str) -> str:
+        directory = posixpath.dirname(marker_path)
+        prefix = f"{directory}/" if directory else ""
+        return tree_digest_of_checksums(
+            {path[len(prefix) :]: sha for path, sha in checksums.items() if path.startswith(prefix)}
+        )
 
     entries = _parse_catalog_files(files, git_subdirectory, file_sizes)
     progress.profiles_total = len(entries)
@@ -284,8 +307,11 @@ def _summarize_and_check(
         if not entry.valid or entry.summary is None:
             profiles.append(
                 BuiltDeployProfile(
+                    model_catalog_id=key.model_catalog_id,
+                    model_catalog_revision_id=key.model_catalog_revision_id,
                     deploy_profile_path=entry.deploy_profile_path,
                     marker_path=entry.marker_path,
+                    deploy_profile_digest=digest_of(entry.marker_path),
                     valid=False,
                     error=entry.error or "the profile does not read, and no reason was given",
                 )
@@ -311,8 +337,11 @@ def _summarize_and_check(
             rule_failures[entry.deploy_profile_path] = failures
         profiles.append(
             BuiltDeployProfile(
+                model_catalog_id=key.model_catalog_id,
+                model_catalog_revision_id=key.model_catalog_revision_id,
                 deploy_profile_path=entry.deploy_profile_path,
                 marker_path=entry.marker_path,
+                deploy_profile_digest=digest_of(entry.marker_path),
                 valid=True,
                 listing_entry=listing_entry(key, entry.deploy_profile_path, entry.summary, report),
                 stored_check_result=report,
@@ -385,7 +414,7 @@ async def build_model_catalog(
     """Build one catalog's state for ``key``: list the revision's files, read the ones
     a summary or a rule reads by content, then parse, summarize and check every profile
     in a worker thread. Raises the complete reason when the files cannot be read."""
-    from control_plane.catalog_import import PROFILE_MARKER_FILENAMES
+    from control_plane.catalog_import import PROFILE_MARKER_FILENAMES, read_revision_checksums
     from control_plane.deploy_profile_checks.registry import report_rule_failures
 
     progress = progress if progress is not None else _Progress()
@@ -404,8 +433,9 @@ async def build_model_catalog(
         path for path in file_sizes if "/" not in path and path in PROFILE_MARKER_FILENAMES
     )
     files = await _read_revision_files(object_store, prefix, read_paths)
+    checksums = await read_revision_checksums(object_store, key.model_catalog_id, key.model_catalog_revision_id)
     built = await asyncio.to_thread(
-        _summarize_and_check, key, files, file_sizes, git_subdirectory, hardware_catalog, progress
+        _summarize_and_check, key, files, file_sizes, checksums, git_subdirectory, hardware_catalog, progress
     )
     profiles = built.profiles
     if built.rule_failures:
@@ -433,12 +463,29 @@ class ModelCatalogBuiltStates:
         self._held: dict[str, BuiltModelCatalog] = {}
         self._running: dict[ModelCatalogBuildKey, _RunningBuild] = {}
         self._failed: dict[str, _FailedBuild] = {}
+        self._object_store: DocumentObjectStore | None = None
+
+    def use_object_store(self, object_store: DocumentObjectStore) -> None:
+        """The object storage builds read from when a reader passes none (the
+        application's one store; set at start, and by every call that passes one)."""
+        self._object_store = object_store
+
+    def _store_for(self, object_store: DocumentObjectStore | None) -> DocumentObjectStore:
+        if object_store is not None:
+            self._object_store = object_store
+            return object_store
+        if self._object_store is None:
+            raise ModelCatalogBuildError(
+                "no object storage is set for building model catalogs; this is a defect"
+            )
+        return self._object_store
 
     def clear(self) -> None:
         """Forget every built state (tests). Running builds finish unobserved."""
         self._held.clear()
         self._running.clear()
         self._failed.clear()
+        self._object_store = None
 
     def held(self, model_catalog_id: str) -> BuiltModelCatalog | None:
         return self._held.get(model_catalog_id)
@@ -596,6 +643,78 @@ class ModelCatalogBuiltStates:
             return held
         built = await asyncio.shield(running.task)
         return built if built is not None else self._held.get(registry_row.model_catalog_id)
+
+    async def built_or_refusal(
+        self,
+        database_session: AsyncSession,
+        registry_row: ModelCatalogRow,
+        object_store: DocumentObjectStore | None = None,
+    ) -> BuiltModelCatalog | None:
+        """``built``, for a read that needs the catalog's profiles: None only for a
+        catalog with no revision yet. A catalog whose build failed with no earlier state
+        to answer from raises ``ModelCatalogBuildError`` with the failure's operator
+        message and its error report."""
+        built = await self.built(database_session, registry_row, self._store_for(object_store))
+        if built is not None or registry_row.current_model_catalog_revision_id is None:
+            return built
+        failed = self._failed.get(registry_row.model_catalog_id)
+        if failed is not None:
+            raise ModelCatalogBuildError(failed.failure.message)
+        raise ModelCatalogBuildError(
+            f"model catalog {registry_row.model_catalog_id} has no built state and no build "
+            "failure; this is a defect"
+        )
+
+    async def deploy_profile(
+        self,
+        database_session: AsyncSession,
+        model_catalog_id: str,
+        deploy_profile_path: str,
+        object_store: DocumentObjectStore | None = None,
+    ) -> BuiltDeployProfile | None:
+        """One profile of a catalog's current state, built first when this instance
+        holds none; None when the catalog is not registered or does not hold the
+        profile. Raises ``ModelCatalogBuildError`` as ``built_or_refusal``."""
+        registry_row = await database_session.get(ModelCatalogRow, model_catalog_id)
+        if registry_row is None:
+            return None
+        built = await self.built_or_refusal(database_session, registry_row, object_store)
+        return built.deploy_profile(deploy_profile_path) if built is not None else None
+
+    async def deploy_profiles_of(
+        self,
+        database_session: AsyncSession,
+        model_catalog_ids: set[str],
+        object_store: DocumentObjectStore | None = None,
+        *,
+        skip_failed: bool = False,
+    ) -> dict[tuple[str, str], BuiltDeployProfile]:
+        """Every profile of the catalogs' current states, by (catalog, path), each
+        catalog built first when this instance holds none. A catalog that is not
+        registered contributes nothing; one whose build failed with no earlier state
+        raises ``ModelCatalogBuildError``, or with ``skip_failed`` contributes nothing (a
+        periodic snapshot that must not fail for it: the failure has its error report,
+        and the list's status for the catalog says it failed)."""
+        if not model_catalog_ids:
+            return {}
+        registry_rows = (
+            await database_session.scalars(
+                select(ModelCatalogRow).where(ModelCatalogRow.model_catalog_id.in_(sorted(model_catalog_ids)))
+            )
+        ).all()
+        profiles: dict[tuple[str, str], BuiltDeployProfile] = {}
+        for registry_row in registry_rows:
+            try:
+                built = await self.built_or_refusal(database_session, registry_row, object_store)
+            except ModelCatalogBuildError:
+                if skip_failed:
+                    continue
+                raise
+            if built is None:
+                continue
+            for profile in built.deploy_profiles:
+                profiles[(profile.model_catalog_id, profile.deploy_profile_path)] = profile
+        return profiles
 
     async def build_now(
         self, database_session: AsyncSession, model_catalog_id: str, object_store: DocumentObjectStore

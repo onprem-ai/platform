@@ -50,7 +50,7 @@ from control_plane.catalog_update_checks import (
 )
 from control_plane.database import get_session
 from control_plane.document_object_store import document_object_store_of
-from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRow
+from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 
@@ -363,14 +363,11 @@ async def duplicate_deploy_profile(
     target_directory."""
     source_row = await _registry_row(database_session, duplicate_request.model_catalog_id)
     target_row = await _registry_row(database_session, duplicate_request.target_model_catalog_id)
-    index_row = (
-        await database_session.execute(
-            select(ModelCatalogDeployProfileRow).where(
-                ModelCatalogDeployProfileRow.model_catalog_id == source_row.model_catalog_id,
-                ModelCatalogDeployProfileRow.deploy_profile_path == duplicate_request.deploy_profile_path,
-            )
-        )
-    ).scalar_one_or_none()
+    from control_plane.catalog import built_deploy_profile_or_refusal
+
+    index_row = await built_deploy_profile_or_refusal(
+        database_session, source_row.model_catalog_id, duplicate_request.deploy_profile_path
+    )
     if index_row is None:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,

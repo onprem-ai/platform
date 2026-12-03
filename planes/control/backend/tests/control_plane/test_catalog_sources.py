@@ -164,16 +164,18 @@ async def test_the_deploy_profile_list_envelope_names_the_key_the_frontend_reads
 
 
 def test_a_deploy_profile_that_failed_to_parse_is_reported_by_the_name_the_page_renders() -> None:
-    """`ModelsPage.vue` renders `error.deploy_profile_path` in its load-error banner. A field
+    """`ModelsPage.vue` renders `error.deploy_profile_path` in its load-error banner, after
+    the name of the catalog `error.model_catalog_id` names. A field
     rename here would print `undefined:` in front of an operator's only explanation of why a
     catalog entry vanished, which is the worst place in the product to lose a name."""
     error = DeployProfileLoadError(
+        model_catalog_id="0199e1a2-0000-7000-8000-00000000c0a1",
         deploy_profile_path="meta--llama-3.1-8b",
         file="/catalog/meta/llama-3.1-8b/inference.yaml",
         error="ValueError: routing_model_id must be a non-empty string",
     )
 
-    assert set(error.model_dump()) == {"deploy_profile_path", "file", "error"}
+    assert set(error.model_dump()) == {"model_catalog_id", "deploy_profile_path", "file", "error"}
 
 
 async def test_an_ai_deploy_profiles_weights_and_images_load_for_downloads(

@@ -82,7 +82,15 @@ CONTROL_PLANE_UPDATE_FAILED_CODE = "control-plane-update-failed"
 
 
 class UpdateSidecarUnavailable(Exception):
-    """The update-sidecar did not answer, with the whole reason."""
+    """The update-sidecar did not answer, with the whole reason.
+
+    ``answered`` is False when nothing answered at all (refused, timed out), True when
+    the sidecar answered with a failure of its own.
+    """
+
+    def __init__(self, message: str, *, answered: bool = True) -> None:
+        super().__init__(message)
+        self.answered = answered
 
 
 class UpdateSidecarClient:
@@ -124,7 +132,8 @@ class UpdateSidecarClient:
         except httpx.RequestError as error:
             raise UpdateSidecarUnavailable(
                 f"the control plane's updater did not answer "
-                f"({type(error).__name__}): {error}"
+                f"({type(error).__name__}): {error}",
+                answered=False,
             ) from error
         try:
             answer = response.json()
@@ -331,6 +340,69 @@ UPDATE_JOB_START_GRACE = timedelta(minutes=2)
 
 UPDATE_JOB_GONE_CODE = "control-plane-update-job-gone"
 
+#: How long a silent updater is taken for the update's own restart: the update-job
+#: recreates every service of the control plane, the updater among them. The same
+#: deadline the updater gives the container-admission-control (RESTART_DEADLINE in
+#: planes/control/update-sidecar/update_sidecar.py: the new release's 5 minutes to
+#: become healthy, and going back with its own 5 minutes). A longer silence is shown
+#: as the failure it then is.
+UPDATER_RESTART_DEADLINE = timedelta(minutes=30)
+
+#: What the page shows while the updater restarts with the update.
+UPDATER_RESTARTING_MESSAGE = (
+    "The control plane is restarting for the update; its progress shows again in a moment."
+)
+
+
+#: When this backend first found its updater silent; None while the updater answers.
+_updater_silent_since: datetime | None = None
+
+
+def _updater_answered() -> None:
+    global _updater_silent_since
+    _updater_silent_since = None
+
+
+async def _restarting_update(
+    database_session: AsyncSession, error: UpdateSidecarUnavailable
+) -> ControlPlaneSoftwareUpdateProgress | str | None:
+    """What the updater's silence is, measured against what an update does.
+
+    While an update has no outcome, the update-job recreates every service, the
+    updater among them: a silence (nothing answered) is that restart for up to
+    UPDATER_RESTART_DEADLINE, and the update shows as restarting. Past that the restart
+    has not happened as it must: the answer is the sentence that says so, which the
+    status answers as a failure. None when the silence is no restart at all (no update has no outcome, or
+    the updater answered with a failure of its own)."""
+    global _updater_silent_since
+    if error.answered:
+        return None
+    open_update = await database_session.scalar(
+        select(ControlPlaneSoftwareUpdateRequestRow)
+        .where(ControlPlaneSoftwareUpdateRequestRow.outcome.is_(None))
+        .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
+        .limit(1)
+    )
+    if open_update is None:
+        return None
+    now = datetime.now(UTC)
+    if _updater_silent_since is None:
+        _updater_silent_since = now
+    silent_for = now - _updater_silent_since
+    if silent_for > UPDATER_RESTART_DEADLINE:
+        return (
+            f"The update to {open_update.target_version} restarts the control plane's "
+            f"services, and its updater has not come back for {int(silent_for.total_seconds() // 60)} "
+            f"minutes, longer than the {int(UPDATER_RESTART_DEADLINE.total_seconds() // 60)} "
+            "minutes this may take"
+        )
+    return ControlPlaneSoftwareUpdateProgress(
+        control_plane_software_update_request_id=open_update.control_plane_software_update_request_id,
+        phase="switching",
+        message=UPDATER_RESTARTING_MESSAGE,
+        updated_at=now.isoformat(),
+    )
+
 
 def _job_is_gone(sidecar_status: dict[str, Any], request_id: uuid.UUID) -> bool:
     """Whether the update-job of this request is known to have ended or to be absent: the
@@ -504,13 +576,34 @@ async def read_control_plane_software_update_status(
         try:
             sidecar_status = await sidecar.read_status()
         except UpdateSidecarUnavailable as error:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    f"Could not read the control plane's update status: {error}. The control "
-                    "plane itself is running; reload this page in a moment."
+            # The update-job recreates the updater with every other service: an update
+            # that is running shows as running through that silence, not as a failure
+            # (which would also file an error report for the update working as it should).
+            restarting = await _restarting_update(database_session, error)
+            if isinstance(restarting, str):
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"{restarting} ({error}).",
+                ) from error
+            if restarting is None:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        f"Could not read the control plane's update status: {error}. The control "
+                        "plane itself is running; reload this page in a moment."
+                    ),
+                ) from error
+            return ControlPlaneSoftwareUpdateStatus(
+                installed_version=installed_version,
+                offered=None,
+                offer_unavailable_reason=None,
+                update_unavailable_reason=update_unavailable_reason(
+                    sidecar_present=True, in_progress=restarting, offered=None, offer_unavailable_reason=None
                 ),
-            ) from error
+                in_progress=restarting,
+                attempts=await _attempts(database_session),
+            )
+        _updater_answered()
         update_status = sidecar_status.get("update_status")
         if isinstance(update_status, dict):
             await record_finished_update(database_session, update_status)

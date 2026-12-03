@@ -119,7 +119,7 @@ PICKER_PREFIX_AFFINITY_THRESHOLD = 0.5
 #: change). Nothing else in it is read, written or removed. The default is the
 #: container's own scratch space, private to the gateway's container.
 DEFAULT_PICKER_BINARY = "/opt/llm-d/epp"
-DEFAULT_PICKER_WORK_DIRECTORY = "/tmp/llm-d-epp"
+DEFAULT_PICKER_WORK_DIRECTORY = "/tmp/llm-d-epp"  # NOSONAR python:S5443 - the container's own /tmp: one user (1000), no other process, not shared with the host
 
 #: How many lines of the picker's own log are kept for an error report.
 PICKER_LOG_LINES_KEPT = 200

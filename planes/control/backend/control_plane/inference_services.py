@@ -1665,7 +1665,9 @@ async def propose_replica_placement(
             placed_by_node[drafted.inference_node_id] = (
                 placed_by_node.get(drafted.inference_node_id, 0) + 1
             )
-        while len(proposed) < placement_request.replica_count_to_add:
+        # Bounded by the GPUs, not by the request: every round drafts the replica's GPUs,
+        # a drafted GPU is no longer eligible, and the loop ends when no node fits one.
+        while len(proposed) < placement_request.replica_count_to_add:  # NOSONAR pythonsecurity:S6680 - ends when the eligible GPUs run out
             # A node in maintenance takes a replica the operator places by hand, which
             # starts when maintenance ends; automatic placement chooses a node that
             # serves now.

@@ -72,7 +72,7 @@ func joiningIdentity(pinnedRootFingerprint string) identity {
 // certificate is explained as the proxy's TLS inspection
 // (outboundproxy.InspectedError).
 func outerTLSConfig(address string, ownRoots *nodeidentity.Material, pinnedRoot string, proxy *outboundproxy.Proxy) *tls.Config {
-	return &tls.Config{
+	return &tls.Config{ // NOSONAR go:S4830 - VerifyConnection verifies the chain and the dialled name on every handshake
 		MinVersion: tls.VersionTLS13,
 		ServerName: nodeidentity.ServerName(address),
 		// Replaced, not skipped: VerifyConnection runs on every handshake,

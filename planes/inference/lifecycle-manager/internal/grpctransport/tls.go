@@ -33,7 +33,7 @@ import (
 // (outboundproxy.InspectedError): the one way a certificate that verifies on
 // a direct connection fails through a proxy.
 func clientTLSConfig(material *nodeidentity.Material, address string, proxy *outboundproxy.Proxy) *tls.Config {
-	return &tls.Config{
+	return &tls.Config{ // NOSONAR go:S4830 - VerifyConnection verifies the chain and the dialled name on every handshake
 		MinVersion:   tls.VersionTLS13,
 		Certificates: []tls.Certificate{material.Certificate},
 		ServerName:   nodeidentity.ServerName(address),
@@ -107,7 +107,7 @@ func CheckControlPlaneReachable(
 	if material != nil {
 		config = clientTLSConfig(material, address, proxy)
 	} else {
-		config = &tls.Config{
+		config = &tls.Config{ // NOSONAR go:S4830 - VerifyConnection verifies the chain and the dialled name on every handshake
 			MinVersion:         tls.VersionTLS13,
 			ServerName:         nodeidentity.ServerName(address),
 			InsecureSkipVerify: true, //nolint:gosec // verification happens in VerifyConnection: the dialled address and this machine's roots

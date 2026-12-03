@@ -3,7 +3,7 @@ import posixpath
 import re
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -36,9 +36,13 @@ from control_plane.models import (
     ModelCatalogDeployProfileRow,
     ModelCatalogRow,
 )
-from control_plane.model_catalog_built_state import ModelCatalogBuildStatus
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
+
+if TYPE_CHECKING:
+    # Imported for annotations only: the built state imports the checker, which imports
+    # this module through ai_deploy_profiles.
+    from control_plane.model_catalog_built_state import ModelCatalogBuildStatus
 
 router = APIRouter(prefix="/api/v1/model-catalog", tags=["model-catalog"])
 

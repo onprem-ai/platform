@@ -93,6 +93,18 @@ def files_are_written_as_an_installer_writes_them() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def model_catalog_built_states_forgotten() -> Iterator[None]:
+    """Every test starts with no built model catalog state: the control plane holds it
+    in memory for its whole life, and a test process runs many starts, so a catalog
+    another test built is never answered from here."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    model_catalog_built_states.clear()
+    yield
+    model_catalog_built_states.clear()
+
+
+@pytest.fixture(autouse=True)
 def trusted_certificate_authorities_not_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test loads the trusted-certificate-authorities folder as this test's own
     settings point at it, never the set an earlier test in this process loaded.

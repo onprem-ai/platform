@@ -125,10 +125,11 @@ async def list_deploy_profiles(
     the profile's catalog and path (the pair every other deploy profile operation
     takes), its card's ``display`` (``logo_url`` answers the logo's image), its model
     facts, the card's benchmark figures and, for each benchmark kind, the file they come
-    from (``shown_benchmark_file`` and its siblings), the weights and images a download
-    fetches, and how many errors and warnings the deploy profile checker reports
-    (``check_errors``, ``check_warnings``). One profile's whole record, its benchmark
-    files and its stored check result: GET /api/v1/model-catalog/deploy-profiles/get.
+    from (``shown_benchmark_file`` and its siblings), and how many errors and warnings
+    the deploy profile checker reports (``check_errors``, ``check_warnings``). One
+    profile's whole record, with the weights and images a download fetches, its
+    benchmark files and its stored check result: GET
+    /api/v1/model-catalog/deploy-profiles/get.
 
     ``catalogs`` says, per listed catalog, whether its rows are current: ``status`` is
     ``current`` (built from the catalog's current revision), ``updating`` (a newer state
@@ -200,7 +201,8 @@ async def get_deploy_profile(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployProfileRecord:
-    """One deploy profile's record: the list row's fields, every benchmark file in short
+    """One deploy profile's record: the list row's fields, the weights (``sources``) and
+    container images (``images``) a download of it fetches, every benchmark file in short
     (``benchmark_files``: kind, path relative to the profile, when and on which GPUs it
     was measured), the agentic results the profile page shows per suite, and
     ``stored_check_result``, everything the deploy profile checker found when the

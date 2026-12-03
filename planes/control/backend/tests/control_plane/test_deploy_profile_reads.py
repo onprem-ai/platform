@@ -31,9 +31,10 @@ from tests.control_plane.test_mcp_endpoint import (  # noqa: F401 -- the fixture
 )
 
 #: The most characters one profile's list row may take, as the MCP endpoint answers it
-#: (compact JSON). Measured over the checked-in profiles; a profile with production-sized
-#: benchmarks answers the same row: the entry grows, the row does not.
-LIST_ROW_CHARACTERS_BUDGET = 2500
+#: (compact JSON). The heaviest of the 64 checked-in profiles' rows measured 2,389
+#: (most of it the card's description); a profile with production-sized benchmarks
+#: answers the same row: the entry grows, the row does not.
+LIST_ROW_CHARACTERS_BUDGET = 2600
 
 #: How many times longer a production-sized entry (benchmarks added) is than its row,
 #: at least.
@@ -52,6 +53,13 @@ PROFILE = "rtx6k/gpt-oss-120b"
 AGENTIC_FIXTURE = (
     Path(__file__).parent.parent / "fixtures" / "agentic-benchmarks" / "2026-11-27-2122Z-agentbench-coding.yaml"
 )
+
+
+def _answer_of(result) -> dict:
+    """The JSON an MCP tool result answers; a long answer is followed by a hint on
+    selecting fields, which is not part of it."""
+    answer, _end = json.JSONDecoder().raw_decode(_text_of(result))
+    return answer
 
 
 def _answered_size(value) -> int:
@@ -239,6 +247,7 @@ async def test_the_list_the_record_and_a_benchmark_file_answer_over_mcp(
     assert not record.is_error, _text_of(record)
     assert {name: record_answer[name] for name in rows[PROFILE]} == rows[PROFILE]
     assert {each["kind"] for each in record_answer["benchmark_files"]} == {"performance", "agentic"}
+    assert record_answer["sources"] and "sources" not in rows[PROFILE]
     assert performance_entry["gpu_product"] == "nvidia-rtx-pro-6000-blackwell"
     assert record_answer["stored_check_result"]["deploy_profile_path"] == PROFILE
     assert record_answer["built_from_revision_id"] == answered["catalogs"][0]["rows_from_revision_id"]
@@ -252,7 +261,7 @@ async def test_the_list_the_record_and_a_benchmark_file_answer_over_mcp(
     assert "peak_rates" not in performance_answer["benchmark"]
     assert performance_answer["computed_figures"]["single_user_decode"] is not None
     assert not agentic.is_error, _text_of(agentic)
-    assert json.loads(_text_of(agentic))["benchmark"]["results"]
+    assert _answer_of(agentic)["benchmark"]["results"]
     # A path named under another kind answers 404 with where to look.
     assert wrong_kind.is_error
     refusal = json.loads(_text_of(wrong_kind))

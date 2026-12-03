@@ -137,8 +137,8 @@ class DeployProfileBenchmarkFileEntry(BaseModel):
 
 class DeployProfileListRow(BaseModel):
     """One deploy profile as GET .../deploy-profiles/list answers it: what the pages
-    draw a card or a table line from, filter and sort by, and download with. The whole
-    record of one profile: GET .../deploy-profiles/get."""
+    draw a card or a table line from, and filter and sort by. The whole record of one
+    profile, with the weights and images a download fetches: GET .../deploy-profiles/get."""
 
     model_config = _ROW_CONFIG
 
@@ -182,8 +182,6 @@ class DeployProfileListRow(BaseModel):
     shown_embedding_benchmark_file: DeployProfileBenchmarkFileEntry | None = None
     shown_ocr_benchmark_file: DeployProfileBenchmarkFileEntry | None = None
     shown_decision_benchmark_file: DeployProfileBenchmarkFileEntry | None = None
-    sources: list[DeployProfileModelWeightSource]
-    images: list[DeployProfileModelImage]
     gateway_path: str | None = None
     passthrough_smoke_test: DeployProfilePassthroughSmokeTest | None = None
     # How many errors and warnings the deploy profile checker reports for the profile.
@@ -200,8 +198,12 @@ class DeployProfileShownAgenticResult(BaseModel):
 
 class DeployProfileRecord(DeployProfileListRow):
     """One deploy profile as GET .../deploy-profiles/get answers it: the list row's
-    fields, every benchmark file in short, the agentic results the profile page shows,
-    and the check result stored with the build."""
+    fields, the weights and images a download fetches, every benchmark file in short,
+    the agentic results the profile page shows, and the check result stored with the
+    build."""
+
+    sources: list[DeployProfileModelWeightSource]
+    images: list[DeployProfileModelImage]
 
     #: The catalog revision this record was built from.
     built_from_revision_id: str
@@ -316,6 +318,8 @@ def deploy_profile_record(
     return DeployProfileRecord.model_validate(
         {
             **row.model_dump(),
+            "sources": entry.get("sources") or [],
+            "images": entry.get("images") or [],
             "built_from_revision_id": built_from_revision_id,
             "benchmark_files": [each.model_dump() for each in benchmark_files],
             "shown_agentic_results_by_suite": entry.get("shown_agentic_results_by_suite") or {},

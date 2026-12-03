@@ -84,7 +84,7 @@ def checked_in_entries(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
         try:
             await import_test_catalog(sessions, object_store, DEPLOY_PROFILE_FIXTURES)
             async with sessions() as database_session:
-                entries, errors = await _indexed_deploy_profiles(
+                entries, errors, _catalog_statuses = await _indexed_deploy_profiles(
                     database_session, None, None, object_store
                 )
         finally:

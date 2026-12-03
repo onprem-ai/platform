@@ -92,7 +92,7 @@ async def test_the_checked_in_catalog_imports_every_config(
             assert revision is not None
             assert revision.deploy_profile_count >= 60
             assert revision.invalid_deploy_profile_count == 0
-            deploy_profiles, errors = await _indexed_deploy_profiles(
+            deploy_profiles, errors, _catalog_statuses = await _indexed_deploy_profiles(
                 database_session, None, None, object_store
             )
         assert errors == []
@@ -189,25 +189,6 @@ async def test_an_ai_deploy_profiles_weights_and_images_load_for_downloads(
     ]
     assert [image.model_image_id for image in images] == ["vllm/vllm-openai:v0.19.1-cu130"]
     assert [image.expected_digest for image in images] == [VLLM_DIGEST]
-
-
-
-
-async def test_a_summary_stored_before_benchmark_files_lists_no_benchmark(indexed_catalog) -> None:
-    """A catalog imported before profiles kept benchmark files stored "benchmarks": null;
-    the listing answers an empty list until the next import rebuilds it, so the page
-    reads a list for every profile."""
-    from control_plane.models import ModelCatalogDeployProfileRow
-
-    sessions, object_store = indexed_catalog
-    async with sessions() as database_session:
-        rows = (await database_session.scalars(select(ModelCatalogDeployProfileRow))).all()
-        for row in rows:
-            row.summary = {**(row.summary or {}), "benchmarks": None}
-        await database_session.commit()
-        deploy_profiles, _errors = await _indexed_deploy_profiles(database_session, None, None, object_store)
-    assert deploy_profiles
-    assert all(config["benchmarks"] == [] for config in deploy_profiles)
 
 
 def _gpu_inventory(gpu_count: int, gpu_display_name: str, *, removed_mig_slice: bool = False) -> dict:

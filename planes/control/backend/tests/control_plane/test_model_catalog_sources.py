@@ -474,7 +474,7 @@ async def test_every_ai_deploy_profile_of_a_catalog_is_listed(imported) -> None:
         result = await import_catalog(database_session, object_store, ACME)
         assert result.deploy_profile_count == 2
         assert result.invalid_deploy_profile_count == 0
-        deploy_profiles, errors = await _indexed_deploy_profiles(
+        deploy_profiles, errors, _catalog_statuses = await _indexed_deploy_profiles(
             database_session, None, None, object_store
         )
     assert errors == []
@@ -772,7 +772,7 @@ async def test_a_tag_only_compose_image_is_listed_beside_the_profile(imported) -
         result = await import_catalog(database_session, object_store, ACME)
         assert result.deploy_profile_count == 1
         assert result.invalid_deploy_profile_count == 0
-        deploy_profiles, _errors = await _indexed_deploy_profiles(
+        deploy_profiles, _errors, _catalog_statuses = await _indexed_deploy_profiles(
             database_session, None, None, object_store
         )
     (converted,) = deploy_profiles

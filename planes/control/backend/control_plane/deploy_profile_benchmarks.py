@@ -809,7 +809,8 @@ def embedding_peak_figures(benchmark: DeployProfileEmbeddingBenchmark) -> Embedd
     latency: QueryLatency | None = None
     if query is not None and 1 in query.levels.concurrency:
         index = query.levels.concurrency.index(1)
-        p50 = (query.levels.request_latency_seconds_p50 or [None] * (index + 1))[index]
+        p50_series = query.levels.request_latency_seconds_p50 or []
+        p50 = p50_series[index] if index < len(p50_series) else None
         p95_series = query.levels.request_latency_seconds_p95 or []
         p95 = p95_series[index] if index < len(p95_series) else None
         if p50 is not None and p50 > 0:

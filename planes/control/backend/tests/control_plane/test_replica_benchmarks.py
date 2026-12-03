@@ -975,3 +975,33 @@ def test_a_benchmark_file_of_a_version_this_control_plane_ships_is_read_strictly
     document["results"][0]["levels"]["watt_hours"] = [1.0] * len(document["results"][0]["levels"]["concurrency"])
     with pytest.raises(AiDeploySchemaError):
         read_benchmark_file("benchmarks/x.yaml", yaml.safe_dump(document, sort_keys=False).encode())
+
+
+def test_a_latency_series_shorter_than_its_levels_reads_as_no_latency() -> None:
+    """A listed embeddings benchmark is re-read without the length check of a profile's
+    file: a p50 series shorter than the levels gives no query latency, never an
+    IndexError that fails the whole listing."""
+    from control_plane.deploy_profile_benchmarks import (
+        EMBEDDING_QUERY_WORKLOAD,
+        DeployProfileEmbeddingBenchmark,
+        EmbeddingBenchmarkLevels,
+        EmbeddingBenchmarkResult,
+        embedding_peak_figures,
+    )
+
+    levels = EmbeddingBenchmarkLevels.model_construct(
+        concurrency=[2, 1],
+        inputs_per_second=[170.0, 88.0],
+        request_latency_seconds_p50=[0.02],
+        request_latency_seconds_p95=None,
+    )
+    result = EmbeddingBenchmarkResult.model_construct(
+        workload=EMBEDDING_QUERY_WORKLOAD, stop_reason="plateau", levels=levels
+    )
+    benchmark = DeployProfileEmbeddingBenchmark.model_construct(results=[result])
+
+    figures = embedding_peak_figures(benchmark)
+
+    assert figures.query_latency is None
+    assert figures.query_throughput is not None
+    assert figures.query_throughput.inputs_per_second == 170.0

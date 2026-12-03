@@ -15,6 +15,7 @@ import json
 import tempfile
 import threading
 import unittest
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -224,18 +225,46 @@ class UpdateSidecarTest(unittest.TestCase):
         self.assertEqual(answer["update_job"], {"update_request_id": REQUEST_ID, "running": False, "exit_code": 137})
         self.assertEqual(answer["update_log_tail"], "line 3 | line 4 | line 5 | line 6 | line 7")
 
-    def test_a_proxy_that_restarts_with_the_update_leaves_the_job_unknown(self) -> None:
-        # The update-job recreates the container-admission-control: while it is gone the
-        # status still answers, from the status file, and says nothing about the job.
+    def _proxy_restarts(self, phase: str, minutes_ago: float) -> None:
+        """The update is in this phase since minutes_ago, and the proxy does not answer."""
+        written = datetime.now(UTC) - timedelta(minutes=minutes_ago)
         (self.state / "update-status.json").write_text(
-            json.dumps({"update_request_id": REQUEST_ID, "phase": "verifying", "message": "Waiting."})
+            json.dumps({
+                "update_request_id": REQUEST_ID, "phase": phase, "message": "Waiting.",
+                "updated_at": written.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
         )
         self.proxy.shutdown()
         self.proxy.server_close()
+
+    def test_a_proxy_that_restarts_with_the_update_is_reported_restarting_with_its_deadline(self) -> None:
+        # The update-job recreates the container-admission-control while it switches:
+        # that silence is the restart, so the job is running and restarting until a
+        # time the status names.
+        self._proxy_restarts("verifying", minutes_ago=3)
         status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
         self.assertEqual(status, 200)
-        self.assertEqual(answer["update_status"]["phase"], "verifying")
-        self.assertIsNone(answer["update_job"])
+        job = answer["update_job"]
+        self.assertEqual((job["update_request_id"], job["running"]), (REQUEST_ID, True))
+        until = datetime.fromisoformat(job["restarting_until"])
+        expected = datetime.now(UTC) - timedelta(minutes=3) + update_sidecar.RESTART_DEADLINE
+        self.assertLess(abs((until - expected).total_seconds()), 5)
+
+    def test_a_restart_past_its_deadline_is_a_failure_with_the_updates_log(self) -> None:
+        (self.state / "updates").mkdir()
+        (self.state / "updates" / f"{REQUEST_ID}.log").write_text("___probe___ backend unhealthy\n")
+        self._proxy_restarts("verifying", minutes_ago=31)
+        status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
+        self.assertEqual(status, 502)
+        self.assertIn("did not come back from the update", answer["message"])
+        self.assertIn("longer than the 30 minutes", answer["message"])
+        self.assertIn("___probe___ backend unhealthy", answer["message"])
+
+    def test_a_silent_proxy_outside_a_restart_is_a_failure(self) -> None:
+        self._proxy_restarts("downloading", minutes_ago=1)
+        status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
+        self.assertEqual(status, 502)
+        self.assertIn("could not reach the container-admission-control", answer["message"])
 
     def test_a_proxy_that_answers_with_a_failure_is_still_passed_on(self) -> None:
         (self.state / "update-status.json").write_text(

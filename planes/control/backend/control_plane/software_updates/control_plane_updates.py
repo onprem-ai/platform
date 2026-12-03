@@ -340,10 +340,13 @@ UPDATE_JOB_START_GRACE = timedelta(minutes=2)
 
 UPDATE_JOB_GONE_CODE = "control-plane-update-job-gone"
 
-#: How long after an update was requested a silent updater is taken for the update's
-#: own restart: the update-job recreates every service of the control plane, the
-#: updater among them. A silence later than this is shown as the failure it then is.
-UPDATER_RESTART_TOLERANCE = timedelta(hours=1)
+#: How long a silent updater is taken for the update's own restart: the update-job
+#: recreates every service of the control plane, the updater among them. The same
+#: deadline the updater gives the container-admission-control (RESTART_DEADLINE in
+#: planes/control/update-sidecar/update_sidecar.py: the new release's 5 minutes to
+#: become healthy, and going back with its own 5 minutes). A longer silence is shown
+#: as the failure it then is.
+UPDATER_RESTART_DEADLINE = timedelta(minutes=30)
 
 #: What the page shows while the updater restarts with the update.
 UPDATER_RESTARTING_MESSAGE = (
@@ -351,32 +354,54 @@ UPDATER_RESTARTING_MESSAGE = (
 )
 
 
+#: When this backend first found its updater silent; None while the updater answers.
+_updater_silent_since: datetime | None = None
+
+
+def _updater_answered() -> None:
+    global _updater_silent_since
+    _updater_silent_since = None
+
+
 async def _restarting_update(
     database_session: AsyncSession, error: UpdateSidecarUnavailable
-) -> ControlPlaneSoftwareUpdateProgress | None:
-    """The update that restarts the updater, when the updater's silence is that restart:
-    nothing answered, and an update requested less than UPDATER_RESTART_TOLERANCE ago
-    has no outcome yet. None otherwise: the silence is then a failure."""
+) -> ControlPlaneSoftwareUpdateProgress | str | None:
+    """What the updater's silence is, measured against what an update does.
+
+    While an update has no outcome, the update-job recreates every service, the
+    updater among them: a silence (nothing answered) is that restart for up to
+    UPDATER_RESTART_DEADLINE, and the update shows as restarting. Past that the restart
+    has not happened as it must: the answer is the sentence that says so, which the
+    status answers as a failure. None when the silence is no restart at all (no update has no outcome, or
+    the updater answered with a failure of its own)."""
+    global _updater_silent_since
     if error.answered:
         return None
-    since = datetime.now(UTC) - UPDATER_RESTART_TOLERANCE
-    rows = (
-        await database_session.scalars(
-            select(ControlPlaneSoftwareUpdateRequestRow)
-            .where(ControlPlaneSoftwareUpdateRequestRow.outcome.is_(None))
-            .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
+    open_update = await database_session.scalar(
+        select(ControlPlaneSoftwareUpdateRequestRow)
+        .where(ControlPlaneSoftwareUpdateRequestRow.outcome.is_(None))
+        .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
+        .limit(1)
+    )
+    if open_update is None:
+        return None
+    now = datetime.now(UTC)
+    if _updater_silent_since is None:
+        _updater_silent_since = now
+    silent_for = now - _updater_silent_since
+    if silent_for > UPDATER_RESTART_DEADLINE:
+        return (
+            f"The update to {open_update.target_version} restarts the control plane's "
+            f"services, and its updater has not come back for {int(silent_for.total_seconds() // 60)} "
+            f"minutes, longer than the {int(UPDATER_RESTART_DEADLINE.total_seconds() // 60)} "
+            "minutes this may take"
         )
-    ).all()
-    for row in rows:
-        requested_at = row.requested_at if row.requested_at.tzinfo else row.requested_at.replace(tzinfo=UTC)
-        if requested_at >= since:
-            return ControlPlaneSoftwareUpdateProgress(
-                control_plane_software_update_request_id=row.control_plane_software_update_request_id,
-                phase="switching",
-                message=UPDATER_RESTARTING_MESSAGE,
-                updated_at=datetime.now(UTC).isoformat(),
-            )
-    return None
+    return ControlPlaneSoftwareUpdateProgress(
+        control_plane_software_update_request_id=open_update.control_plane_software_update_request_id,
+        phase="switching",
+        message=UPDATER_RESTARTING_MESSAGE,
+        updated_at=now.isoformat(),
+    )
 
 
 def _job_is_gone(sidecar_status: dict[str, Any], request_id: uuid.UUID) -> bool:
@@ -555,6 +580,11 @@ async def read_control_plane_software_update_status(
             # that is running shows as running through that silence, not as a failure
             # (which would also file an error report for the update working as it should).
             restarting = await _restarting_update(database_session, error)
+            if isinstance(restarting, str):
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"{restarting} ({error}).",
+                ) from error
             if restarting is None:
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,
@@ -573,6 +603,7 @@ async def read_control_plane_software_update_status(
                 in_progress=restarting,
                 attempts=await _attempts(database_session),
             )
+        _updater_answered()
         update_status = sidecar_status.get("update_status")
         if isinstance(update_status, dict):
             await record_finished_update(database_session, update_status)

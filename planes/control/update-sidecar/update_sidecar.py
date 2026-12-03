@@ -36,6 +36,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -57,6 +58,18 @@ _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 MAX_REQUEST_BYTES = 4096
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 
+#: The phases in which the update-job recreates the control plane's services, the
+#: container-admission-control among them (onprem-ai-ctl's switchRelease and
+#: StartAndWaitHealthy, planes/control/ctl/internal/controlplane/update.go).
+RESTART_PHASES = frozenset({"switching", "verifying"})
+
+#: How long after the update-job's last status the services may still be restarting.
+#: From "verifying" it waits up to UpdateHealthTimeout (5 minutes) for the new release;
+#: going back stops the stack, puts the database back and waits up to 5 minutes again,
+#: all without writing a new status. Past this the restart has not happened as it must,
+#: and the status says so instead of waiting on.
+RESTART_DEADLINE = timedelta(minutes=30)
+
 
 class UpdateRefused(Exception):
     """A request this sidecar cannot carry out, with the status and the whole reason."""
@@ -68,9 +81,9 @@ class UpdateRefused(Exception):
 
 
 class ProxyUnreachable(UpdateRefused):
-    """The container-admission-control did not answer at all. During an update this is
-    the update itself: the update-job recreates every service of the control plane, the
-    container-admission-control among them."""
+    """The container-admission-control did not answer at all. While an update switches
+    the control plane this is expected for a while: the update-job recreates every
+    service, the container-admission-control among them (update_job_state)."""
 
 
 def validate_start_request(body: Any) -> tuple[str, str, str]:
@@ -235,19 +248,52 @@ def update_log_tail(request_id: str) -> str | None:
     return tail
 
 
-def update_job_state(request_id: str) -> dict[str, Any] | None:
-    """Whether the update-job of this request still runs, through the proxy; None when
-    the proxy does not answer.
+def restarting_until(update_status: dict[str, Any]) -> datetime | None:
+    """When the restart the update-job is in must be over: RESTART_DEADLINE after its
+    last status, while that status is a phase that restarts the services; None when the
+    update is in no such phase, or its status names no time."""
+    if update_status.get("phase") not in RESTART_PHASES:
+        return None
+    try:
+        written = datetime.fromisoformat(str(update_status.get("updated_at", "")))
+    except ValueError:
+        return None
+    if written.tzinfo is None:
+        written = written.replace(tzinfo=UTC)
+    return written + RESTART_DEADLINE
+
+
+def update_job_state(update_status: dict[str, Any], request_id: str, log_tail: str | None) -> dict[str, Any]:
+    """Whether the update-job of this request still runs, through the proxy.
 
     The update-job recreates the container-admission-control with the rest of the
-    control plane, so it does not answer for a moment of every update. The job is then
-    not known, which is not a failure: the status file, which needs no proxy, still says
-    how the update goes, and the control plane judges the job at its next read.
+    control plane, so the proxy does not answer for a moment of every update. While the
+    update is in a phase that restarts the services, and within RESTART_DEADLINE of its
+    last status, that silence is the restart: the job is reported running and
+    restarting, with the time the restart must be over by. A silence in any other phase,
+    or past that time, is the failure it then is, and is answered as one.
     """
     try:
         status, body = proxy_request("GET", f"/update-jobs/by-request/{request_id}")
-    except ProxyUnreachable:
-        return None
+    except ProxyUnreachable as unreachable:
+        until = restarting_until(update_status)
+        if until is None:
+            raise
+        if datetime.now(UTC) <= until:
+            return {
+                "update_request_id": request_id,
+                "running": True,
+                "exit_code": None,
+                "restarting_until": until.isoformat(),
+            }
+        log = f" The update's last log lines: {log_tail}" if log_tail else ""
+        raise UpdateRefused(
+            502,
+            f"the control plane's services did not come back from the update: it has been "
+            f"{update_status.get('phase')} since {update_status.get('updated_at')}, longer than the "
+            f"{int(RESTART_DEADLINE.total_seconds() // 60)} minutes this may take, and "
+            f"{unreachable.message}.{log}",
+        ) from unreachable
     if status == 200:
         state = json.loads(body).get("State", {})
         return {
@@ -273,7 +319,7 @@ def read_status() -> dict[str, Any]:
     log_tail: str | None = None
     if isinstance(request_id, str) and _UUID.match(request_id):
         log_tail = update_log_tail(request_id)
-        job_state = update_job_state(request_id)
+        job_state = update_job_state(update_status, request_id, log_tail)
     return {
         # The installed release's record, in its own directory, which the
         # backend mounts alone (onprem-ai-ctl's Layout.ReleaseFile).

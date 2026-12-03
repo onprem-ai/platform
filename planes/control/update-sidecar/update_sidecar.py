@@ -67,6 +67,12 @@ class UpdateRefused(Exception):
         self.message = message
 
 
+class ProxyUnreachable(UpdateRefused):
+    """The container-admission-control did not answer at all. During an update this is
+    the update itself: the update-job recreates every service of the control plane, the
+    container-admission-control among them."""
+
+
 def validate_start_request(body: Any) -> tuple[str, str, str]:
     """``(target_release, manifest_sha256, update_request_id)``, or the refusal naming the field."""
     if not isinstance(body, dict) or set(body) != {
@@ -156,7 +162,7 @@ def proxy_request(method: str, path: str, body: dict[str, str] | None = None) ->
         response = connection.getresponse()
         return response.status, response.read(1024 * 1024)
     except OSError as error:
-        raise UpdateRefused(
+        raise ProxyUnreachable(
             502, f"could not reach the container-admission-control at {CONTAINER_ADMISSION_CONTROL} ({type(error).__name__}): {error}"
         ) from error
     finally:
@@ -229,6 +235,31 @@ def update_log_tail(request_id: str) -> str | None:
     return tail
 
 
+def update_job_state(request_id: str) -> dict[str, Any] | None:
+    """Whether the update-job of this request still runs, through the proxy; None when
+    the proxy does not answer.
+
+    The update-job recreates the container-admission-control with the rest of the
+    control plane, so it does not answer for a moment of every update. The job is then
+    not known, which is not a failure: the status file, which needs no proxy, still says
+    how the update goes, and the control plane judges the job at its next read.
+    """
+    try:
+        status, body = proxy_request("GET", f"/update-jobs/by-request/{request_id}")
+    except ProxyUnreachable:
+        return None
+    if status == 200:
+        state = json.loads(body).get("State", {})
+        return {
+            "update_request_id": request_id,
+            "running": bool(state.get("Running")),
+            "exit_code": state.get("ExitCode"),
+        }
+    if status == 404:
+        return {"update_request_id": request_id, "running": False, "exit_code": None}
+    raise UpdateRefused(502, f"could not read the update-job: {proxy_message(body)}")
+
+
 def read_status() -> dict[str, Any]:
     """What the control plane shows: the installed release, the last update's status file,
     and whether the update-job that writes it still runs.
@@ -242,18 +273,7 @@ def read_status() -> dict[str, Any]:
     log_tail: str | None = None
     if isinstance(request_id, str) and _UUID.match(request_id):
         log_tail = update_log_tail(request_id)
-        status, body = proxy_request("GET", f"/update-jobs/by-request/{request_id}")
-        if status == 200:
-            state = json.loads(body).get("State", {})
-            job_state = {
-                "update_request_id": request_id,
-                "running": bool(state.get("Running")),
-                "exit_code": state.get("ExitCode"),
-            }
-        elif status == 404:
-            job_state = {"update_request_id": request_id, "running": False, "exit_code": None}
-        else:
-            raise UpdateRefused(502, f"could not read the update-job: {proxy_message(body)}")
+        job_state = update_job_state(request_id)
     return {
         # The installed release's record, in its own directory, which the
         # backend mounts alone (onprem-ai-ctl's Layout.ReleaseFile).

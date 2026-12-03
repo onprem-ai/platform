@@ -82,7 +82,15 @@ CONTROL_PLANE_UPDATE_FAILED_CODE = "control-plane-update-failed"
 
 
 class UpdateSidecarUnavailable(Exception):
-    """The update-sidecar did not answer, with the whole reason."""
+    """The update-sidecar did not answer, with the whole reason.
+
+    ``answered`` is False when nothing answered at all (refused, timed out), True when
+    the sidecar answered with a failure of its own.
+    """
+
+    def __init__(self, message: str, *, answered: bool = True) -> None:
+        super().__init__(message)
+        self.answered = answered
 
 
 class UpdateSidecarClient:
@@ -124,7 +132,8 @@ class UpdateSidecarClient:
         except httpx.RequestError as error:
             raise UpdateSidecarUnavailable(
                 f"the control plane's updater did not answer "
-                f"({type(error).__name__}): {error}"
+                f"({type(error).__name__}): {error}",
+                answered=False,
             ) from error
         try:
             answer = response.json()
@@ -331,6 +340,44 @@ UPDATE_JOB_START_GRACE = timedelta(minutes=2)
 
 UPDATE_JOB_GONE_CODE = "control-plane-update-job-gone"
 
+#: How long after an update was requested a silent updater is taken for the update's
+#: own restart: the update-job recreates every service of the control plane, the
+#: updater among them. A silence later than this is shown as the failure it then is.
+UPDATER_RESTART_TOLERANCE = timedelta(hours=1)
+
+#: What the page shows while the updater restarts with the update.
+UPDATER_RESTARTING_MESSAGE = (
+    "The control plane is restarting for the update; its progress shows again in a moment."
+)
+
+
+async def _restarting_update(
+    database_session: AsyncSession, error: UpdateSidecarUnavailable
+) -> ControlPlaneSoftwareUpdateProgress | None:
+    """The update that restarts the updater, when the updater's silence is that restart:
+    nothing answered, and an update requested less than UPDATER_RESTART_TOLERANCE ago
+    has no outcome yet. None otherwise: the silence is then a failure."""
+    if error.answered:
+        return None
+    since = datetime.now(UTC) - UPDATER_RESTART_TOLERANCE
+    rows = (
+        await database_session.scalars(
+            select(ControlPlaneSoftwareUpdateRequestRow)
+            .where(ControlPlaneSoftwareUpdateRequestRow.outcome.is_(None))
+            .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
+        )
+    ).all()
+    for row in rows:
+        requested_at = row.requested_at if row.requested_at.tzinfo else row.requested_at.replace(tzinfo=UTC)
+        if requested_at >= since:
+            return ControlPlaneSoftwareUpdateProgress(
+                control_plane_software_update_request_id=row.control_plane_software_update_request_id,
+                phase="switching",
+                message=UPDATER_RESTARTING_MESSAGE,
+                updated_at=datetime.now(UTC).isoformat(),
+            )
+    return None
+
 
 def _job_is_gone(sidecar_status: dict[str, Any], request_id: uuid.UUID) -> bool:
     """Whether the update-job of this request is known to have ended or to be absent: the
@@ -504,13 +551,28 @@ async def read_control_plane_software_update_status(
         try:
             sidecar_status = await sidecar.read_status()
         except UpdateSidecarUnavailable as error:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    f"Could not read the control plane's update status: {error}. The control "
-                    "plane itself is running; reload this page in a moment."
+            # The update-job recreates the updater with every other service: an update
+            # that is running shows as running through that silence, not as a failure
+            # (which would also file an error report for the update working as it should).
+            restarting = await _restarting_update(database_session, error)
+            if restarting is None:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=(
+                        f"Could not read the control plane's update status: {error}. The control "
+                        "plane itself is running; reload this page in a moment."
+                    ),
+                ) from error
+            return ControlPlaneSoftwareUpdateStatus(
+                installed_version=installed_version,
+                offered=None,
+                offer_unavailable_reason=None,
+                update_unavailable_reason=update_unavailable_reason(
+                    sidecar_present=True, in_progress=restarting, offered=None, offer_unavailable_reason=None
                 ),
-            ) from error
+                in_progress=restarting,
+                attempts=await _attempts(database_session),
+            )
         update_status = sidecar_status.get("update_status")
         if isinstance(update_status, dict):
             await record_finished_update(database_session, update_status)

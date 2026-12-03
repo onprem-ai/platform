@@ -224,6 +224,31 @@ class UpdateSidecarTest(unittest.TestCase):
         self.assertEqual(answer["update_job"], {"update_request_id": REQUEST_ID, "running": False, "exit_code": 137})
         self.assertEqual(answer["update_log_tail"], "line 3 | line 4 | line 5 | line 6 | line 7")
 
+    def test_a_proxy_that_restarts_with_the_update_leaves_the_job_unknown(self) -> None:
+        # The update-job recreates the container-admission-control: while it is gone the
+        # status still answers, from the status file, and says nothing about the job.
+        (self.state / "update-status.json").write_text(
+            json.dumps({"update_request_id": REQUEST_ID, "phase": "verifying", "message": "Waiting."})
+        )
+        self.proxy.shutdown()
+        self.proxy.server_close()
+        status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
+        self.assertEqual(status, 200)
+        self.assertEqual(answer["update_status"]["phase"], "verifying")
+        self.assertIsNone(answer["update_job"])
+
+    def test_a_proxy_that_answers_with_a_failure_is_still_passed_on(self) -> None:
+        (self.state / "update-status.json").write_text(
+            json.dumps({"update_request_id": REQUEST_ID, "phase": "verifying", "message": "Waiting."})
+        )
+        self.proxy_handler.answers[("GET", f"/update-jobs/by-request/{REQUEST_ID}")] = (
+            500,
+            b'{"message":"___probe___ Docker failed"}',
+        )
+        status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
+        self.assertEqual(status, 502)
+        self.assertIn("___probe___ Docker failed", answer["message"])
+
     def test_a_fresh_install_has_nothing_to_report(self) -> None:
         status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
         self.assertEqual(

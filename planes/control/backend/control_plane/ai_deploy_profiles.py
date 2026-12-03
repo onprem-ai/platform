@@ -1044,20 +1044,22 @@ def benchmark_file_read_as_shipped_version(data: bytes) -> BenchmarkReadAsShippe
     return _benchmark_document(data).read_as
 
 
+_AnyBenchmark = (
+    DeployProfileBenchmark
+    | DeployProfileEmbeddingBenchmark
+    | DeployProfileOcrBenchmark
+    | DeployProfileDecisionBenchmark
+    | DeployProfileAgenticBenchmark
+)
+
+
 class _ValidatedBenchmark(BaseModel):
     """One benchmark file validated as one kind, once per path and content: the model, or
     the complete reason it does not read."""
 
     model_config = ConfigDict(frozen=True)
 
-    benchmark: (
-        DeployProfileBenchmark
-        | DeployProfileEmbeddingBenchmark
-        | DeployProfileOcrBenchmark
-        | DeployProfileDecisionBenchmark
-        | DeployProfileAgenticBenchmark
-        | None
-    ) = None
+    benchmark: _AnyBenchmark | None = None
     refusal: str | None = None
 
 
@@ -1081,7 +1083,7 @@ def _validated_benchmark(kind: _BenchmarkKind, path: str, data: bytes) -> _Valid
         return _ValidatedBenchmark(refusal=str(error))
 
 
-_BENCHMARK_VALIDATION: dict[_BenchmarkKind, tuple[Any, type[BaseModel]]] = {
+_BENCHMARK_VALIDATION: dict[_BenchmarkKind, tuple[Any, type[_AnyBenchmark]]] = {
     "performance": (validate_benchmark_document, DeployProfileBenchmark),
     "embedding": (validate_embedding_benchmark_document, DeployProfileEmbeddingBenchmark),
     "ocr": (validate_ocr_benchmark_document, DeployProfileOcrBenchmark),

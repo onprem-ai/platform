@@ -824,42 +824,47 @@ explicit, function-like method name. URL paths do not encode authorization:
 /api/v1/<domain>/<subdomain>/<method-name>
 ```
 
-### Non-negotiable: an overview beside every list that answers long records
+### Non-negotiable: a list answers short rows, one record is its own read
 
 Every route is an MCP tool, and an agent's context is the scarce resource: a list
 whose entries are long records (an inference node is tens of thousands of
-characters) fills it and makes the agent misread it (#338). Such a collection
-answers three methods, side by side:
+characters) fills it and makes the agent misread it (#338). A page pays the same
+cost: it reads, parses and holds every long record to draw one card per row. So a
+collection answers:
 
 | Method | Answers | For |
 |---|---|---|
-| `<domain>/list` | every record in full, unchanged | the pages, scripts |
-| `<domain>/overview` | one short row per record, and `total` | agents first, the command line |
-| `<domain>/get` | one record in full, by its id | the record an overview row names |
+| `<domain>/list` | one short row per record, and `total` | the pages, agents, scripts |
+| `<domain>/get` | one record in full, by its id | the record a row names |
+| `<domain>/<part>/get` | one part of a record too long to answer with it | the view that shows the part |
 
-- The full `list` stays exactly what the pages read, so everything the UI can do
-  stays possible over the API and MCP. An overview adds a cheaper read; it never
-  replaces one.
-- An overview row is a subset of the full record under its own field names: a field
-  is never renamed. A part too long for a row becomes the fields a person scans of it,
-  named after the path they come from (`memory_total_bytes` from
-  `hardware_inventory.memory_total_bytes`), or one verdict per item instead of the
-  item's evidence. A row is projected from the full record by one function, so the
-  two can never disagree.
-- Every row carries the id `get` takes. A collection with an overview has a `get`
-  (deploy profiles' one-record read predates this and is still named
-  `deploy-profiles/detail`).
-- The overview is a typed response model (never `dict[str, Any]`), with `total`: the
-  number of records it answers. A collection that grows without bound pages its
-  overview (`limit` and a cursor, as `audit-log/list` does).
-- A test holds each overview to a size budget per row, measured as MCP answers it
-  (compact JSON) with realistically heavy records, and checks that the full
-  record is many times longer: the budget is what keeps the overview from growing
-  back into the list.
-- The descriptions point at each other: the list tells agents to start with the
-  overview, the overview names `get` for the full record.
-- An overview is no page's route: it carries no `**admin_ui()` until a page calls it.
-  `overview` is a read-only verb for the MCP endpoint (`_READ_ONLY_VERBS`).
+- A row holds what a list page draws and filters by: a card, a table line, the
+  fields a person scans. It is a subset of the full record under the record's own
+  field names: a field is never renamed. A part too long for a row becomes the fields
+  a person scans of it, named after the path they come from (`memory_total_bytes`
+  from `hardware_inventory.memory_total_bytes`), or one verdict per item instead of
+  the item's evidence. A row is projected from the full record by one function, so
+  the two can never disagree.
+- Every row carries the id `get` takes, and every collection has a `get`.
+- A record whose parts are long (a benchmark file, a check report, a file tree)
+  answers them by their own routes, one per kind of part, so a view reads only what
+  it shows. Everything the UI shows stays readable over the API and MCP: nothing
+  is reachable only by a page.
+- The list is a typed response model (never `dict[str, Any]`), with `total`: the
+  number of records it answers. A collection that grows without bound pages its list
+  (`limit` and a cursor, as `audit-log/list` does).
+- A test holds each list to a size budget per row, measured as MCP answers it
+  (compact JSON) with realistically heavy records, and checks that the full record
+  is many times longer: the budget is what keeps the list from growing back into
+  the records.
+- The descriptions point at each other: the list names `get` for the full record,
+  and `get` names the routes of its long parts.
+- Inference nodes, inference services, error reports and deploy profiles still answer
+  full records in `list`, with a short `overview` beside it. Each moves to this shape
+  in the next change to that collection's reads: its `list` takes the overview's
+  rows, its pages read `get` for one record, and the `overview` route is removed.
+  Until then, `overview` is a read-only verb for the MCP endpoint
+  (`_READ_ONLY_VERBS`).
 
 ### Non-negotiable: no path words that browser privacy filters block
 

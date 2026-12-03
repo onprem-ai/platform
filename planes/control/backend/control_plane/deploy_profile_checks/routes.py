@@ -167,11 +167,17 @@ async def check_deploy_profile(
     warning and hint with its file (relative to the profile; null for the profile as a
     whole), line (null when the rule cannot name one), message and next step; every
     rule that passed; and every rule that could not run, with the reason. A catalog
-    profile is read at the catalog's current revision, which the report names.
+    profile is read at the revision the model list shows it from, which the report
+    names; the rules run now, so a report differs from the record's only when the
+    checker, the hardware catalog or a rule's outside facts changed since.
+
+    The check result stored with the catalog's build, which the list's counts come
+    from, is ``stored_check_result`` of GET /api/v1/model-catalog/deploy-profiles/get;
+    this call does not replace it.
 
     The answer is 200 whatever the profile's findings: an error finding is about the
     profile, not about this call. Nothing it finds blocks a push or a deploy. It
-    stores nothing, except an error report when a rule itself fails (a defect of the
+    writes nothing, except an error report when a rule itself fails (a defect of the
     checker), whose id the report then carries.
     """
     revision_id: str | None = None

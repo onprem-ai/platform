@@ -126,17 +126,24 @@ async def test_the_deploy_profile_list_envelope_names_the_key_the_frontend_reads
     """
     sessions, object_store = indexed_catalog
     async with sessions() as database_session:
-        payload = await catalog.list_deploy_profiles(
+        from control_plane.deploy_profile_reads import list_deploy_profiles
+
+        answer = await list_deploy_profiles(
             request=SimpleNamespace(
                 app=SimpleNamespace(state=SimpleNamespace(document_object_store=object_store))
             ),
             hardware=None,
             model_catalog_id=None,
+            limit=None,
+            cursor=None,
             _user=_A_USER,
             database_session=database_session,
         )
+    payload = answer.model_dump(mode="json")
 
-    assert set(payload) == {"deploy_profiles", "catalogs", "errors", "filter_options"}
+    assert set(payload) == {
+        "deploy_profiles", "total", "next_cursor", "catalogs", "errors", "filter_options"
+    }
     # The import built the catalog's state on this instance before it answered.
     assert [entry["status"] for entry in payload["catalogs"]] == ["current"]
     # The fixture catalog holds three valid ai-deploy profiles.

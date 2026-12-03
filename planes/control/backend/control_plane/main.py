@@ -34,6 +34,7 @@ from control_plane.auth import router as auth_router
 from control_plane.build_version import ControlPlaneVersionResponse, installed_build_version
 from control_plane.catalog import router as catalog_router
 from control_plane.deploy_profile_checks.routes import router as deploy_profile_checks_router
+from control_plane.deploy_profile_reads import router as deploy_profile_reads_router
 from control_plane.service_api_keys import ServiceApiKeyManager
 from control_plane.service_uptime import router as service_uptime_router
 from control_plane.service_uptime_timeline import router as service_uptime_timeline_router
@@ -1294,6 +1295,7 @@ fastapi_app.include_router(software_updates_router)
 fastapi_app.include_router(control_plane_software_updates_router)
 fastapi_app.include_router(software_components_router)
 fastapi_app.include_router(catalog_router)
+fastapi_app.include_router(deploy_profile_reads_router)
 fastapi_app.include_router(model_catalogs_router)
 fastapi_app.include_router(catalog_files_router)
 fastapi_app.include_router(catalog_drafts_router)

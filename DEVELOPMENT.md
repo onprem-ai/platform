@@ -286,7 +286,7 @@ docs: record the commit-message convention
 | Length | Under 72 characters |
 | Breaking changes | No `!` marker and no `BREAKING CHANGE` footer; the body says what breaks, and the release tag's message carries the release note (`release.sh --notes-file`, published in the release's `notes.md`). A breaking change to `contracts/proto/` lands only in a major release (CLAUDE.md, version compatibility); the `contracts-compatibility` gate refuses it otherwise |
 | Body | The long-form record, present whenever a change has reasoning to record. |
-| Merge commits | Git's default merge subject |
+| Merge commits | Git's default merge subject; when to merge and when to squash: `CONTRIBUTING.md` (Pull requests) |
 | Releases | `chore: release vX.Y.Z`, scopeless by design |
 
 The naming rule governs scopes as it governs everything else: a scope

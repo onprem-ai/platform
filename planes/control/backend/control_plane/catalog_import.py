@@ -275,7 +275,10 @@ def _parse_catalog_files(
 
 
 def _parse_ai_deploy_profile_marker(
-    deploy_profile_path: str, marker_path: str, files: dict[str, bytes], file_sizes: dict[str, int]
+    deploy_profile_path: str,
+    marker_path: str,
+    files: dict[str, bytes],
+    file_sizes: dict[str, int] | None = None,
 ) -> ParsedModelCatalogProfile:
     """One ai-deploy marker, read and summarized for the listing.
 
@@ -291,6 +294,8 @@ def _parse_ai_deploy_profile_marker(
 
     profile_directory = posixpath.dirname(marker_path)
     profile_files = files_of_profile(files, profile_directory)
+    if file_sizes is None:
+        file_sizes = {path: len(data) for path, data in files.items()}
     try:
         readable = readable_profile(profile_files, deploy_profile_path)
         summary = deployment_profile_summary(

@@ -136,7 +136,9 @@ async def test_the_deploy_profile_list_envelope_names_the_key_the_frontend_reads
             database_session=database_session,
         )
 
-    assert set(payload) == {"deploy_profiles", "errors", "filter_options"}
+    assert set(payload) == {"deploy_profiles", "catalogs", "errors", "filter_options"}
+    # The import built the catalog's state on this instance before it answered.
+    assert [entry["status"] for entry in payload["catalogs"]] == ["current"]
     # The fixture catalog holds three valid ai-deploy profiles.
     assert len(payload["deploy_profiles"]) == 3
     assert len(payload["errors"]) == 0

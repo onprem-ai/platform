@@ -90,6 +90,11 @@ def code_version() -> str:
     return _code_version
 
 
+class ModelCatalogBuildError(Exception):
+    """A catalog build could not read what it builds from; the message is the complete
+    reason."""
+
+
 class ModelCatalogBuildKey(BaseModel):
     """What fully decides one catalog's built state."""
 
@@ -220,15 +225,30 @@ async def _read_revision_files(
     object_store: DocumentObjectStore, prefix: str, paths: list[str]
 ) -> dict[str, bytes]:
     """The files, by path: one read per file, ``_CONCURRENT_FILE_READS`` at once. The
-    first failure cancels the other reads and is raised."""
+    first failure cancels the other reads; it is raised as a ``ModelCatalogBuildError``
+    naming the file and the complete reason, and how many other reads failed."""
     limit = asyncio.Semaphore(_CONCURRENT_FILE_READS)
 
     async def read(path: str) -> bytes:
         async with limit:
-            return await object_store.read_object(prefix + path)
+            try:
+                return await object_store.read_object(prefix + path)
+            except Exception as error:
+                raise ModelCatalogBuildError(
+                    f"reading {path} from object storage failed ({type(error).__name__}): {error}"
+                ) from error
 
-    async with asyncio.TaskGroup() as group:
-        reads = {path: group.create_task(read(path)) for path in paths}
+    try:
+        async with asyncio.TaskGroup() as group:
+            reads = {path: group.create_task(read(path)) for path in paths}
+    except ExceptionGroup as failed:
+        # TaskGroup, not gather: the first failed read cancels the rest (fail-fast).
+        # Its group says only how many failed; the first one carries the reason.
+        first = failed.exceptions[0]
+        others = len(failed.exceptions) - 1
+        raise ModelCatalogBuildError(
+            f"{first}" + (f"; {others} other reads failed as well" if others else "")
+        ) from first
     return {path: task.result() for path, task in reads.items()}
 
 
@@ -679,6 +699,7 @@ model_catalog_built_states = ModelCatalogBuiltStates()
 
 __all__ = [
     "BuiltDeployProfile",
+    "ModelCatalogBuildError",
     "BuiltModelCatalog",
     "ModelCatalogBuildFailure",
     "ModelCatalogBuildKey",

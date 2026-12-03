@@ -12,7 +12,7 @@ nothing else is lost with them.
 The downgrade recreates the table empty: the earlier release fills it at the catalog's
 next import.
 
-Revision ID: 0136_drop_model_catalog_deploy_profiles
+Revision ID: 0136_drop_deploy_profile_index
 Revises: 0135_replica_host_ram_allocated
 """
 
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision = "0136_drop_model_catalog_deploy_profiles"
+revision = "0136_drop_deploy_profile_index"
 down_revision = "0135_replica_host_ram_allocated"
 branch_labels = None
 depends_on = None

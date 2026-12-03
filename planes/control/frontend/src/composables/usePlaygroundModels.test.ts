@@ -9,6 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import axios from 'axios'
+import { flushPromises } from '@vue/test-utils'
 
 import { usePlaygroundModels } from '@/composables/usePlaygroundModels'
 import { useLiveStatsStore } from '@/stores/liveStats'
@@ -28,8 +29,13 @@ beforeEach(() => {
   axiosGet.mockReset()
   // An empty catalog is the honest minimum: names still appear (they are serving),
   // just without capability flags. The catalog join is not what these tests pin.
-  axiosGet.mockResolvedValue({ data: { deploy_profiles: [] } })
+  axiosGet.mockResolvedValue({ data: listAnswer([]) })
 })
+
+/** The deploy profile list as the control plane answers it. */
+function listAnswer(deployProfiles: Record<string, unknown>[]) {
+  return { deploy_profiles: deployProfiles, errors: [], catalogs: [], filter_options: { catalogs: [], gpu_products: [] } }
+}
 
 async function playgroundModelsForNode(
   nodeOverrides: Parameters<typeof inferenceNodeReplicaInventoryFixture>[0],
@@ -51,6 +57,8 @@ async function playgroundModelsForNode(
   )
   const { playgroundModels, refresh } = usePlaygroundModels()
   await refresh()
+  // The shared deploy profile list answers on its own.
+  await flushPromises()
   return playgroundModels.value
 }
 
@@ -122,6 +130,7 @@ describe('the passthrough smoke test', () => {
 
   function catalogEntry(overrides: Record<string, unknown>) {
     return {
+      model_catalog_id: 'onprem-ai',
       deploy_profile_path: 'apertus-8b-instruct',
       routing_model_id: 'apertus-8b-instruct',
       display: { name: 'Probe OCR', short_description: 'A probe profile.', logo_url: null },
@@ -139,7 +148,7 @@ describe('the passthrough smoke test', () => {
   }
 
   async function playgroundModelFor(entry: Record<string, unknown>) {
-    axiosGet.mockResolvedValue({ data: { deploy_profiles: [entry] } })
+    axiosGet.mockResolvedValue({ data: listAnswer([entry]) })
     const models = await playgroundModelsForNode({})
     expect(models).toHaveLength(1)
     return models[0]

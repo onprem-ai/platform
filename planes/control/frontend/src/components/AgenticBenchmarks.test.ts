@@ -17,6 +17,7 @@ import type {
   DeployProfileAgenticBenchmark,
   ShownAgenticResult,
 } from '@/utils/deployProfileOverview'
+import { benchmarkFilesFake } from '@/testing/deployProfileBenchmarkFilesFake'
 
 const PATH = 'benchmarks/2026-11-27-2122Z-agentbench-coding.yaml'
 
@@ -137,7 +138,7 @@ function shownFrom(file: DeployProfileAgenticBenchmark): ShownAgenticResult[] {
 function view() {
   const file = benchmark()
   return mount(AgenticBenchmarks, {
-    props: { benchmarks: [file], shownResultsBySuite: { coding: shownFrom(file) } },
+    props: { benchmarkFiles: benchmarkFilesFake({ agentic: [file] }), shownResultsBySuite: { coding: shownFrom(file) } },
     attachTo: document.body,
   })
 }
@@ -225,7 +226,7 @@ describe('AgenticBenchmarks, a file with gaps', () => {
       rule_id: 'benchmark.agentic-task-lines', benchmark: aider.benchmark,
       message: 'aider-polyglot-pass1/1.0.0: 1 of its 4 tasks have no line', next_step: 'write one task line per attempt',
     }]
-    const wrapper = mount(AgenticBenchmarks, { props: { benchmarks: [gaps], shownResultsBySuite: { coding: shownFrom(gaps) } } })
+    const wrapper = mount(AgenticBenchmarks, { props: { benchmarkFiles: benchmarkFilesFake({ agentic: [gaps] }), shownResultsBySuite: { coding: shownFrom(gaps) } } })
     expect(wrapper.get('[data-testid="agentic-result-aider-polyglot-pass1-incomplete"]').text()).toBe('incomplete (3 of 4 task lines)')
     expect(wrapper.find('[data-testid="agentic-result-swe-bench-verified-mini-incomplete"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agentic-radar-aider-polyglot-pass1-without-group"]').text()).toBe('· 1 task without a group')
@@ -267,7 +268,7 @@ describe('AgenticBenchmarks, results from two runs', () => {
   function twoRuns(earlier = benchmark()) {
     return mount(AgenticBenchmarks, {
       props: {
-        benchmarks: [laterRun(), earlier],
+        benchmarkFiles: benchmarkFilesFake({ agentic: [laterRun(), earlier] }),
         shownResultsBySuite: { coding: [{ benchmark: POLYGLOT, path: LATER_PATH }, ...shownFrom(earlier)] },
       },
       attachTo: document.body,
@@ -323,5 +324,32 @@ describe('AgenticBenchmarks, results from two runs', () => {
       POLYGLOT, 'swe-bench-verified-mini/1.0.0', 'aider-polyglot-pass1/1.0.0',
     ])
     wrapper.unmount()
+  })
+})
+
+describe('AgenticBenchmarks, files not read yet', () => {
+  it('reads each shown file once and shows a spinner in the section until it answered', () => {
+    const file = benchmark()
+    const benchmarkFiles = benchmarkFilesFake({})
+    const wrapper = mount(AgenticBenchmarks, {
+      props: { benchmarkFiles, shownResultsBySuite: { coding: shownFrom(file) } },
+    })
+    expect(benchmarkFiles.requested).toEqual([`agentic:${PATH}`])
+    expect(wrapper.find('[data-testid="agentic-coding-loading"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agentic-coding-details"]').attributes('disabled')).toBeDefined()
+  })
+
+  it("shows the control plane's reason in the section when a file could not be read", () => {
+    const file = benchmark()
+    const benchmarkFiles = benchmarkFilesFake({}, {
+      [PATH]: { message: 'The benchmark file could not be read: HTTP 404', errorReportId: 'er-2' },
+    })
+    const wrapper = mount(AgenticBenchmarks, {
+      props: { benchmarkFiles, shownResultsBySuite: { coding: shownFrom(file) } },
+      global: { stubs: { RouterLink: true } },
+    })
+    const error = wrapper.get('[data-testid="agentic-coding-error"]').text()
+    expect(error).toContain('HTTP 404')
+    expect(error).toContain('er-2')
   })
 })

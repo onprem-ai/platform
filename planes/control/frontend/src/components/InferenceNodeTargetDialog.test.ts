@@ -18,7 +18,7 @@ vi.mock('@/stores/liveStats', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/stores/liveStats')>()),
   useLiveStream: () => liveStats,
 }))
-vi.mock('axios', () => ({ default: { post: vi.fn() } }))
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('vue-sonner', () => ({
   toast: {
@@ -34,6 +34,11 @@ const config = {
   deploy_profile_path: 'apertus-8b-instruct',
   model_catalog_id: 'onprem-ai',
   display: { name: 'Apertus 8B Instruct', subtitle: null },
+}
+
+/** What the dialog reads when it opens: the profile's record, its weights and images. */
+const RECORD = {
+  ...config,
   sources: [{
     provider: 'onprem-ai',
     model_weights_cache_key: 'swiss-ai--apertus-8b-instruct',
@@ -60,6 +65,7 @@ beforeEach(() => {
   liveStats.inferenceNodeInventory = nodeInventory()
   liveStats.modelArtifactInventory = null
   vi.mocked(axios.post).mockReset().mockResolvedValue({ data: {} })
+  vi.mocked(axios.get).mockReset().mockResolvedValue({ data: RECORD })
 })
 
 afterEach(() => {
@@ -190,6 +196,40 @@ describe('InferenceNodeTargetDialog, a disabled row says why', () => {
     expect(printedReasons('node-1')).toHaveLength(1)
     expect(printedReasons('node-1')[0]).toContain('failed on gpu-host-01')
     expect(printedReasons('node-1')[0]).toContain('Downloads page')
+    wrapper.unmount()
+  })
+
+  it("reads the profile's weights and images when it opens, with a spinner until they answered", async () => {
+    let answer: (value: unknown) => void = () => {}
+    vi.mocked(axios.get).mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    const wrapper = mountDialog()
+    await settle()
+
+    expect(axios.get).toHaveBeenCalledWith('/api/v1/model-catalog/deploy-profiles/get', {
+      params: { model_catalog_id: 'onprem-ai', deploy_profile_path: 'apertus-8b-instruct' },
+    })
+    expect(document.body.querySelector('[data-testid="target-dialog-downloads-loading"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="target-dialog-downloads"]')).toBeNull()
+
+    answer({ data: RECORD })
+    await settle()
+    const downloads = document.body.querySelector('[data-testid="target-dialog-downloads"]')?.textContent ?? ''
+    expect(downloads).toContain('apertus-8b-instruct')
+    expect(downloads).toContain('vllm/vllm-openai:v0.19.1-cu130')
+    expect(document.body.querySelector('[data-testid="target-dialog-downloads-loading"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it("shows the control plane's reason when the profile could not be read", async () => {
+    vi.mocked(axios.get).mockRejectedValue({
+      isAxiosError: true,
+      response: { status: 404, data: { detail: "Model catalog 'onprem-ai' holds no deploy profile 'apertus-8b-instruct'" } },
+    })
+    const wrapper = mountDialog()
+    await settle()
+
+    expect(document.body.querySelector('[data-testid="target-dialog-downloads-error"]')?.textContent)
+      .toContain('holds no deploy profile')
     wrapper.unmount()
   })
 })

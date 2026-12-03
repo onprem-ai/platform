@@ -49,6 +49,24 @@ describe('the page error boundary', () => {
     expect(wrapper.find('[data-testid="page-error-report-state"]').text()).toContain('saved')
   })
 
+  it("drops the failure when another page is shown, and draws that page", async () => {
+    let broken = true
+    const wrapper = mount(PageErrorBoundary, {
+      props: { pageKey: 'servers' },
+      slots: { default: () => (broken ? h(Broken) : h('p', 'the next page')) },
+      global: { stubs: { RouterLink: RouterLinkStub } },
+    })
+    await reporter.settled()
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="page-error-boundary"]').exists()).toBe(true)
+
+    broken = false
+    await wrapper.setProps({ pageKey: 'models' })
+
+    expect(wrapper.find('[data-testid="page-error-boundary"]').exists()).toBe(false)
+    expect(wrapper.text()).toBe('the next page')
+  })
+
   it('draws the page itself when it renders', () => {
     const wrapper = mount(PageErrorBoundary, { slots: { default: () => h('p', 'the page') } })
     expect(wrapper.text()).toBe('the page')

@@ -26,9 +26,10 @@
             <template v-else-if="stored.failure !== null">The stored result could not be read.</template>
           </span>
           <Button
-            v-if="showing === 'fresh'"
             variant="ghost"
             size="xs"
+            :disabled="showing === 'stored'"
+            :title="showing === 'stored' ? 'The stored result is shown' : undefined"
             data-testid="deploy-profile-check-show-stored"
             @click="showing = 'stored'"
           >

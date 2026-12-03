@@ -9,6 +9,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 
 import FullPassBenchmarks from '@/components/FullPassBenchmarks.vue'
 import type { DeployProfileDecisionBenchmark, DeployProfileOcrBenchmark } from '@/utils/deployProfileOverview'
+import { benchmarkFileEntry, benchmarkFilesFake } from '@/testing/deployProfileBenchmarkFilesFake'
 
 const SUBJECT = {
   hardware: { gpu: { product: 'nvidia-rtx-pro-6000-blackwell', count: 1 } },
@@ -81,9 +82,27 @@ const OCR: DeployProfileOcrBenchmark = {
   },
 }
 
+function decisionProps() {
+  return {
+    kind: 'decisions' as const,
+    entries: [benchmarkFileEntry('decision', DECISIONS)],
+    shownPath: DECISIONS.path,
+    benchmarkFiles: benchmarkFilesFake({ decision: [DECISIONS] }),
+  }
+}
+
+function ocrProps() {
+  return {
+    kind: 'ocr' as const,
+    entries: [benchmarkFileEntry('ocr', OCR)],
+    shownPath: OCR.path,
+    benchmarkFiles: benchmarkFilesFake({ ocr: [OCR] }),
+  }
+}
+
 describe('FullPassBenchmarks', () => {
   it("shows the control plane's decision figures and each workload's full pass in a line", () => {
-    const wrapper = mount(FullPassBenchmarks, { props: { kind: 'decisions', benchmarks: [DECISIONS], shownPath: DECISIONS.path } })
+    const wrapper = mount(FullPassBenchmarks, { props: decisionProps() })
     expect(wrapper.get('h2').text()).toBe('Decisions')
     const figures = wrapper.get('[data-testid="decisions-benchmarks-figures"]').text()
     expect(figures).toContain('83 ms')
@@ -95,7 +114,7 @@ describe('FullPassBenchmarks', () => {
   })
 
   it('draws one radar point per accuracy group with its count, and the same in a table', () => {
-    const wrapper = mount(FullPassBenchmarks, { props: { kind: 'decisions', benchmarks: [DECISIONS], shownPath: DECISIONS.path } })
+    const wrapper = mount(FullPassBenchmarks, { props: decisionProps() })
     const radar = wrapper.get('[data-testid="decisions-benchmarks-radar"]')
     expect(radar.findAll('circle')).toHaveLength(3)
     expect(radar.findAll('svg text').map((label) => label.text())).toEqual(['aegis2 n=500', 'boolq n=3270', 'toxic n=1000'])
@@ -103,7 +122,7 @@ describe('FullPassBenchmarks', () => {
   })
 
   it('marks the accuracy absent for an OCR file whose workload makes no full pass', () => {
-    const wrapper = mount(FullPassBenchmarks, { props: { kind: 'ocr', benchmarks: [OCR], shownPath: OCR.path } })
+    const wrapper = mount(FullPassBenchmarks, { props: ocrProps() })
     expect(wrapper.get('h2').text()).toBe('OCR')
     const figures = wrapper.get('[data-testid="ocr-benchmarks-figures"]').text()
     expect(figures).toContain('5.1 s')
@@ -118,7 +137,7 @@ describe('FullPassBenchmarks', () => {
 
   it('opens the details with the full pass, the groups and every level', async () => {
     const wrapper = mount(FullPassBenchmarks, {
-      props: { kind: 'decisions', benchmarks: [DECISIONS], shownPath: DECISIONS.path },
+      props: decisionProps(),
       attachTo: document.body,
     })
     await wrapper.get('[data-testid="decisions-benchmarks-details"]').trigger('click')
@@ -131,5 +150,23 @@ describe('FullPassBenchmarks', () => {
     expect(text).toContain('boolq')
     expect(text).toContain('410 ms')
     wrapper.unmount()
+  })
+
+  it('reads the selected file and shows a spinner until it answered', () => {
+    const benchmarkFiles = benchmarkFilesFake({})
+    const wrapper = mount(FullPassBenchmarks, { props: { ...decisionProps(), benchmarkFiles } })
+    expect(benchmarkFiles.requested).toEqual([`decision:${DECISIONS.path}`])
+    expect(wrapper.find('[data-testid="decisions-benchmarks-loading"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="decisions-benchmarks-figures"]').exists()).toBe(false)
+  })
+
+  it("shows the control plane's reason when the selected file could not be read", () => {
+    const benchmarkFiles = benchmarkFilesFake({}, {
+      [DECISIONS.path]: { message: 'The benchmark file could not be read: HTTP 404', errorReportId: 'er-1' },
+    })
+    const wrapper = mount(FullPassBenchmarks, { props: { ...decisionProps(), benchmarkFiles }, global: { stubs: { RouterLink: true } } })
+    const error = wrapper.get('[data-testid="decisions-benchmarks-error"]').text()
+    expect(error).toContain('HTTP 404')
+    expect(error).toContain('er-1')
   })
 })

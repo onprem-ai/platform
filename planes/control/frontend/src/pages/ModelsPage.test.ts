@@ -8,10 +8,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
 import ModelsPage from '@/pages/ModelsPage.vue'
 import { RouteNames } from '@/router/route-names'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { fetchModelCatalogDeployProfiles } from '@/utils/modelCatalogDeployProfiles'
+import {
+  fetchDeployProfileRecord,
+  fetchModelCatalogDeployProfiles,
+  type ModelCatalogBuildStatus,
+} from '@/utils/modelCatalogDeployProfiles'
 import { fetchDeployProfileCheck, type CheckReport } from '@/utils/deployProfileChecks'
 
 const liveStats = reactive({
@@ -40,8 +45,10 @@ vi.mock('@/composables/useModelCatalogUpdates', async () => {
     }),
   }
 })
-vi.mock('@/utils/modelCatalogDeployProfiles', () => ({
+vi.mock('@/utils/modelCatalogDeployProfiles', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/modelCatalogDeployProfiles')>()),
   fetchModelCatalogDeployProfiles: vi.fn(),
+  fetchDeployProfileRecord: vi.fn(),
 }))
 // The check dialog's Investigate button reads the beta feature switch.
 vi.mock('@/composables/useControlPlaneFacts', () => ({
@@ -87,23 +94,19 @@ function listedProfile(checkWarnings: number, throughput: Record<string, unknown
     tool_use: false,
     mtp: false,
     speculative_decoding: null,
-    benchmarks: [],
-    shown_benchmark_path: null,
+    shown_benchmark_file: null,
     tps_decode: null,
     tps_prefill: null,
     plateau_concurrency: null,
-    embedding_benchmarks: [],
-    shown_embedding_benchmark_path: null,
+    shown_embedding_benchmark_file: null,
     embedding_query_latency_seconds: null,
     embedding_indexing_inputs_per_second: null,
-    ocr_benchmarks: [],
-    shown_ocr_benchmark_path: null,
+    shown_ocr_benchmark_file: null,
     ocr_seconds_per_page: null,
     ocr_pages_per_minute: null,
     ocr_accuracy_score: null,
     decisions: false,
-    decision_benchmarks: [],
-    shown_decision_benchmark_path: null,
+    shown_decision_benchmark_file: null,
     decision_seconds_per_decision: null,
     decision_decisions_per_second: null,
     decision_accuracy_score: null,
@@ -114,31 +117,19 @@ function listedProfile(checkWarnings: number, throughput: Record<string, unknown
     gpu_count: 1,
     release_date: null,
     license: null,
-    sources: [],
-    images: [],
     ...throughput,
   }
 }
 
 /** A profile's benchmark file and the figures the control plane reads from it. */
 const MEASURED = {
-  benchmarks: [
-    {
-      path: 'benchmarks/2026-11-08-1000Z-llmperfbench.yaml',
-      measured_on: '2026-11-08',
-      subject: {
-        hardware: { gpu: { product: 'nvidia-rtx-pro-6000-blackwell', count: 1 } },
-        engine: { image: 'vllm/vllm-openai:v0.27.1' },
-        compose_sha256: '0'.repeat(64),
-      },
-      results: [
-        { workload: 'max-prefill/1.0.0', stop_reason: 'plateau', plateau_concurrency: 8, levels: { concurrency: [1] } },
-        { workload: 'max-decode/1.0.0', stop_reason: 'plateau', plateau_concurrency: 64, levels: { concurrency: [1] } },
-        { workload: 'mixed-load/1.0.0', stop_reason: 'plateau', plateau_concurrency: 32, levels: { concurrency: [1] } },
-      ],
-    },
-  ],
-  shown_benchmark_path: 'benchmarks/2026-11-08-1000Z-llmperfbench.yaml',
+  shown_benchmark_file: {
+    kind: 'performance',
+    path: 'benchmarks/2026-11-08-1000Z-llmperfbench.yaml',
+    measured_on: '2026-11-08',
+    gpu_product: 'nvidia-rtx-pro-6000-blackwell',
+    gpu_count: 1,
+  },
   tps_decode: 30.7,
   tps_prefill: 2202,
   plateau_concurrency: 32,
@@ -180,16 +171,46 @@ const FILTER_OPTIONS = {
 
 let router: ReturnType<typeof createRouter>
 
+/** A catalog whose rows are built from its current revision. */
+function catalogStatus(overrides: Partial<ModelCatalogBuildStatus> = {}): ModelCatalogBuildStatus {
+  return {
+    model_catalog_id: 'onprem-ai',
+    status: 'current',
+    rows_from_revision_id: 'a'.repeat(40),
+    updating_to_revision_id: null,
+    updating_since: null,
+    updating_progress: null,
+    failure: null,
+    ...overrides,
+  }
+}
+
 async function mountPage(
   checkWarnings: number,
   throughput: Record<string, unknown> = {},
-  options: { profiles?: Record<string, unknown>[]; filterOptions?: typeof FILTER_OPTIONS; query?: Record<string, string> } = {},
+  options: {
+    profiles?: Record<string, unknown>[]
+    filterOptions?: typeof FILTER_OPTIONS
+    query?: Record<string, string>
+    catalogs?: ModelCatalogBuildStatus[]
+  } = {},
 ): Promise<void> {
+  // The page reads the one shared deploy profile list (stores/deployProfiles.ts).
+  const pinia = createPinia()
+  setActivePinia(pinia)
   vi.mocked(fetchModelCatalogDeployProfiles).mockResolvedValue({
-    deployProfiles: options.profiles ?? [listedProfile(checkWarnings, throughput)],
+    deployProfiles: (options.profiles ?? [listedProfile(checkWarnings, throughput)]) as never,
     errors: [],
-    filterOptions: options.filterOptions ?? FILTER_OPTIONS,
+    catalogs: options.catalogs ?? [catalogStatus()],
+    filterOptions: (options.filterOptions ?? FILTER_OPTIONS) as never,
   })
+  // The check dialog shows the result stored with the profile's record.
+  vi.mocked(fetchDeployProfileRecord).mockResolvedValue({
+    stored_check_result: REPORT,
+    checked_at: '2026-11-08T10:00:00Z',
+    sources: [],
+    images: [],
+  } as never)
   vi.mocked(fetchDeployProfileCheck).mockResolvedValue(REPORT)
   router = createRouter({
     history: createMemoryHistory(),
@@ -212,7 +233,7 @@ async function mountPage(
     template: '<TooltipProvider><RouterView v-slot="{ Component }"><KeepAlive><component :is="Component" /></KeepAlive></RouterView></TooltipProvider>',
   }, {
     attachTo: document.body,
-    global: { plugins: [router] },
+    global: { plugins: [router, pinia] },
   })
   await flushPromises()
 }
@@ -241,7 +262,8 @@ describe('a model card and the deploy profile checker', () => {
     // The card holds no finding's text: not the message, not a fragment of it.
     expect(document.body.textContent).not.toContain(FINDING_MESSAGE)
     expect(document.body.textContent).not.toContain('allocates 88 GiB')
-    // The report is read only when it is opened.
+    // The report is read only when it is opened, and the checker never runs on its own.
+    expect(fetchDeployProfileRecord).not.toHaveBeenCalled()
     expect(fetchDeployProfileCheck).not.toHaveBeenCalled()
   })
 
@@ -251,7 +273,9 @@ describe('a model card and the deploy profile checker', () => {
     triangle()!.click()
     await flushPromises()
 
-    expect(fetchDeployProfileCheck).toHaveBeenCalledWith('onprem-ai', PROFILE_PATH)
+    // The stored result, from the profile's record; no check runs.
+    expect(fetchDeployProfileRecord).toHaveBeenCalledWith('onprem-ai', PROFILE_PATH)
+    expect(fetchDeployProfileCheck).not.toHaveBeenCalled()
     const dialog = document.body.querySelector('[role="dialog"]')
     expect(dialog).not.toBeNull()
     expect(dialog!.textContent).toContain(FINDING_MESSAGE)
@@ -273,19 +297,13 @@ describe('a model card and the deploy profile checker', () => {
 /** An embedding model's embeddings benchmark file and the figures the control plane reads from it. */
 const EMBEDDINGS_MEASURED = {
   embedding: true,
-  embedding_benchmarks: [
-    {
-      path: 'benchmarks/2026-11-20-1040Z-embedperfbench.yaml',
-      measured_on: '2026-11-20T10:40:00Z',
-      subject: {
-        hardware: { gpu: { product: 'nvidia-rtx-pro-6000-blackwell', count: 1 } },
-        engine: { image: 'vllm/vllm-openai:v0.28.0' },
-        compose_sha256: '0'.repeat(64),
-      },
-      results: [],
-    },
-  ],
-  shown_embedding_benchmark_path: 'benchmarks/2026-11-20-1040Z-embedperfbench.yaml',
+  shown_embedding_benchmark_file: {
+    kind: 'embedding',
+    path: 'benchmarks/2026-11-20-1040Z-embedperfbench.yaml',
+    measured_on: '2026-11-20T10:40:00Z',
+    gpu_product: 'nvidia-rtx-pro-6000-blackwell',
+    gpu_count: 1,
+  },
   embedding_query_latency_seconds: 0.011,
   embedding_indexing_inputs_per_second: 2390,
 }
@@ -316,20 +334,13 @@ describe("an embedding model card's measured speed", () => {
 const OCR_MEASURED = {
   multimodal: true,
   image_input: true,
-  ocr_benchmarks: [
-    {
-      path: 'benchmarks/2026-11-20-1100Z-ocrperfbench.yaml',
-      measured_on: '2026-11-20T11:00:00Z',
-      subject: {
-        hardware: { gpu: { product: 'nvidia-h200-nvl', count: 1 } },
-        engine: { image: 'vllm/vllm-openai:v0.28.0' },
-        compose_sha256: '0'.repeat(64),
-      },
-      results: [],
-      peak_figures: { single_page: null, peak_throughput: null, accuracy: null },
-    },
-  ],
-  shown_ocr_benchmark_path: 'benchmarks/2026-11-20-1100Z-ocrperfbench.yaml',
+  shown_ocr_benchmark_file: {
+    kind: 'ocr',
+    path: 'benchmarks/2026-11-20-1100Z-ocrperfbench.yaml',
+    measured_on: '2026-11-20T11:00:00Z',
+    gpu_product: 'nvidia-h200-nvl',
+    gpu_count: 1,
+  },
   ocr_seconds_per_page: 5.1,
   ocr_pages_per_minute: 452,
   ocr_accuracy_score: 0.7634,
@@ -378,20 +389,13 @@ describe("an OCR model card's measured speed", () => {
 /** A model that answers typed decisions, its decision benchmark file and the figures the control plane reads from it. */
 const DECISIONS_MEASURED = {
   decisions: true,
-  decision_benchmarks: [
-    {
-      path: 'benchmarks/2026-12-02-0912Z-decisionperfbench.yaml',
-      measured_on: '2026-12-02T09:12:00Z',
-      subject: {
-        hardware: { gpu: { product: 'nvidia-rtx-pro-6000-blackwell', count: 1 } },
-        engine: { image: 'vllm/vllm-openai:v0.31.0' },
-        compose_sha256: '0'.repeat(64),
-      },
-      results: [],
-      peak_figures: { single_decision: null, peak_throughput: null, accuracy: null },
-    },
-  ],
-  shown_decision_benchmark_path: 'benchmarks/2026-12-02-0912Z-decisionperfbench.yaml',
+  shown_decision_benchmark_file: {
+    kind: 'decision',
+    path: 'benchmarks/2026-12-02-0912Z-decisionperfbench.yaml',
+    measured_on: '2026-12-02T09:12:00Z',
+    gpu_product: 'nvidia-rtx-pro-6000-blackwell',
+    gpu_count: 1,
+  },
   decision_seconds_per_decision: 0.083,
   decision_decisions_per_second: 17.04,
   decision_accuracy_score: 0.8421,
@@ -775,5 +779,48 @@ describe('the catalog filter', () => {
     expect(text).toContain('rtx6k/___probe___-official')
     expect(text).toContain('rtx6k/___probe___-acme')
     expect(router.currentRoute.value.query.catalog).toBe('___probe___-acme,onprem-ai')
+  })
+})
+
+describe('the catalog status beside the catalog filter', () => {
+  const status = () => document.body.querySelector<HTMLElement>('[data-testid="models-catalog-status"]')!
+
+  it('says every catalog is current', async () => {
+    await mountPage(0)
+
+    expect(status().querySelector('[data-testid="models-catalog-status-label"]')!.textContent).toBe('Current')
+  })
+
+  it('shows the progress of a catalog being updated, and keeps its rows', async () => {
+    await mountPage(0, {}, {
+      catalogs: [catalogStatus({
+        status: 'updating',
+        updating_to_revision_id: 'b'.repeat(40),
+        updating_since: '2026-12-03T10:00:00Z',
+        updating_progress: { profiles_built: 3, profiles_total: 10 },
+      })],
+    })
+
+    expect(status().querySelector('[data-testid="models-catalog-status-label"]')!.textContent).toBe('Updating 3/10')
+    expect(status().querySelector('svg.animate-spin')).not.toBeNull()
+    expect(document.body.textContent).toContain('___probe___ Model')
+  })
+
+  it("names a failed catalog, and its details give the reason and the error report", async () => {
+    await mountPage(0, {}, {
+      catalogs: [catalogStatus({
+        status: 'failed',
+        failure: { message: 'The catalog repository could not be read: HTTP 404', error_report_id: 'er-___probe___' },
+      })],
+    })
+
+    expect(status().querySelector('[data-testid="models-catalog-status-label"]')!.textContent).toBe('1 catalog failed')
+    status().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flushPromises()
+    const failure = document.body.querySelector('[data-testid="models-catalog-status-failure-onprem-ai"]')
+    expect(failure?.textContent).toContain('HTTP 404')
+    expect(failure?.textContent).toContain('er-___probe___')
+    expect(document.body.querySelector('[data-testid="models-catalog-status-onprem-ai"]')?.textContent)
+      .toContain('Failed, showing the last good state')
   })
 })

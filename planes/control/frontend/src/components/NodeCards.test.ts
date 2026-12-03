@@ -180,17 +180,16 @@ async function mountCardsWithSettle(
 }
 
 beforeEach(() => {
-  // The card's one GET is the deploy-profile list (the logos). The default
-  // answer must be the real response shape -- an empty `deploy_profiles`
-  // array -- because a bare `[]` makes the fetch throw "returned no
-  // deploy_profiles array", and that rejection lands after the test's
-  // unmount, surfacing as Vue's teardown TypeError and failing the run.
+  // The card's one GET is the shared deploy-profile list (the logos). The default
+  // answer must be the real response shape -- an empty `deploy_profiles` array with
+  // the catalog statuses and the filter options -- because a broken answer makes the
+  // list's read fail and the cards show that failure.
   vi.mocked(axios.get).mockReset().mockImplementation(async (url: string) =>
     // The Removed list reads the inference node list; everything else here is the
     // deploy-profile list.
     url === '/api/v1/inference-nodes/list'
       ? { data: { inference_nodes: removedNodes } }
-      : { data: { deploy_profiles: [] } },
+      : { data: { deploy_profiles: [], errors: [], catalogs: [], filter_options: {} } },
   )
   removedNodes = []
   withInferenceNodes(inferenceNodeInventoryEntryFixture())
@@ -2979,5 +2978,22 @@ describe('a maintenance command on its way', () => {
     expect(axios.post).toHaveBeenCalledTimes(1)
     answer({ data: {} })
     await settle()
+  })
+})
+
+describe('the deploy profile list the cards name profiles from', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is read once from the shared list, never again on a timer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const listReads = () =>
+      vi.mocked(axios.get).mock.calls.filter(([url]) => url === '/api/v1/model-catalog/deploy-profiles/list').length
+    await mountCardsWithSettle()
+    expect(listReads()).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(listReads()).toBe(1)
   })
 })

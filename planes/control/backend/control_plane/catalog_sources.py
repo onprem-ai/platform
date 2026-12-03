@@ -795,6 +795,10 @@ async def unregister_model_catalog(
     await database_session.flush()
     await database_session.delete(registry_row)
     await database_session.commit()
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    for model_catalog_id in removed_ids:
+        model_catalog_built_states.forget(model_catalog_id)
     for model_catalog_id in removed_ids:
         try:
             await object_store.delete_prefix(model_catalog_prefix(model_catalog_id))

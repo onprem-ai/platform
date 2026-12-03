@@ -36,7 +36,6 @@ from control_plane.deployment_plans import (
 )
 from control_plane.gpu_memory_allocation import engine_memory_share
 from control_plane.models import (
-    ModelCatalogDeployProfileRow,
     ControlPlaneAuditLogRow,
     DeploymentPlanFileRow,
     DeploymentPlanRow,
@@ -55,6 +54,7 @@ from control_plane.models import (
 from control_plane.observed_progress import InferenceNodeObservedProgressCache
 
 from tests.control_plane.catalog_test_support import (
+    remove_built_deploy_profiles,
     TEST_MODEL_CATALOG_ID,
     CatalogDirectoryForTests,
     catalog_directory_for_tests,
@@ -2231,7 +2231,7 @@ async def test_a_running_service_grows_from_its_snapshot_after_its_catalog_is_go
     """The deploy keeps a copy of the profile's directory; a replica added later runs
     from that copy, so removing the catalog changes nothing for the running service."""
     from control_plane.deployed_profile_snapshots import deployed_profile_snapshot_prefix
-    from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRevisionRow, ModelCatalogRow
+    from control_plane.models import ModelCatalogRevisionRow, ModelCatalogRow
 
     await _give_eight_gpus(api, api.inference_node_id)
     deployed, _ = await api.deployed(gpu_uuids=["GPU-0"])
@@ -2241,7 +2241,7 @@ async def test_a_running_service_grows_from_its_snapshot_after_its_catalog_is_go
         digest = service.deployed_profile_snapshot_digest
         assert digest.startswith("tree-")
         # The catalog goes: its rows and its stored content.
-        await session.execute(delete(ModelCatalogDeployProfileRow))
+        remove_built_deploy_profiles(TEST_MODEL_CATALOG_ID)
         await session.execute(delete(ModelCatalogRevisionRow))
         await session.execute(delete(ModelCatalogRow))
         await session.commit()
@@ -2322,9 +2322,7 @@ async def test_redeploy_onto_gpus_the_new_profile_does_not_name_warns(api: Servi
 async def test_redeploy_of_a_profile_its_catalog_no_longer_lists_is_refused(api: ServicesHarness) -> None:
     await _give_eight_gpus(api, api.inference_node_id)
     deployed, _ = await api.deployed(gpu_uuids=["GPU-0"])
-    async with api.sessions() as session:
-        await session.execute(delete(ModelCatalogDeployProfileRow))
-        await session.commit()
+    remove_built_deploy_profiles(TEST_MODEL_CATALOG_ID)
 
     response = await api.client.post(
         "/api/v1/inference-services/redeploy", json={"inference_service_id": deployed["inference_service_id"]}
@@ -3565,12 +3563,8 @@ async def test_the_running_deploy_profile_cannot_compare_once_the_catalog_is_gon
 ) -> None:
     """The service's own copy still answers; with its catalog gone there is nothing to
     compare an edited file with, which is said as null, never as a guess."""
-    from control_plane.models import ModelCatalogDeployProfileRow
-
     deployed, _ = await api.deployed(deploy_profile_file_replacements=[_gpu_memory_replacement(12)])
-    async with api.sessions() as session:
-        await session.execute(delete(ModelCatalogDeployProfileRow))
-        await session.commit()
+    remove_built_deploy_profiles(TEST_MODEL_CATALOG_ID)
 
     profile = await _running_deploy_profile(api, deployed["inference_service_id"])
     assert {each["differs_from_catalog_profile"] for each in profile["files"]} == {None}

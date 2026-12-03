@@ -15,7 +15,6 @@ from control_plane.database import get_session
 from control_plane.models import (
     DesiredInferenceServiceRow,
     ControlPlaneSettingsRow,
-    ModelCatalogDeployProfileRow,
     ModelCatalogRow,
     SmokeTestFailureRow,
 )
@@ -28,6 +27,7 @@ from tests.control_plane.smoke_test_series_fake import (
     FakeClientTraffic,
     FakeSmokeTestMetricsStore,
 )
+from tests.control_plane.catalog_test_support import hold_built_deploy_profile
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
@@ -327,19 +327,8 @@ def _deployed(
         )
     ]
     if context_length is not None:
-        rows.append(
-            ModelCatalogDeployProfileRow(
-                model_catalog_id="default",
-                deploy_profile_path=f"profile-{routing_model_id}",
-                marker_path="x/inference.yaml",
-                valid=True,
-                error=None,
-                summary={"context_length": context_length},
-                model_catalog_revision_id="rev",
-                deploy_profile_digest="tree-" + "0" * 64,
-                imported_at=datetime.now(UTC),
-            )
-        )
+        # The profile's declared context length lives in the catalog's built state.
+        hold_built_deploy_profile("default", f"profile-{routing_model_id}", {"context_length": context_length})
     return rows
 
 

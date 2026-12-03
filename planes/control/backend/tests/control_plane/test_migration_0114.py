@@ -79,7 +79,6 @@ def test_the_new_length_is_the_model_s_and_the_marker_path_s() -> None:
 
     assert DEPLOY_PROFILE_PATH_MAX_LENGTH == 1024
     tables = Base.metadata.tables
-    assert tables["model_catalog_deploy_profiles"].c.marker_path.type.length == 1024
     # Migration 0123 renames the model weight request table.
     renamed = {
         "desired_inference_node_model_weight_requests": "desired_inference_node_cached_file_set_profile_requests"

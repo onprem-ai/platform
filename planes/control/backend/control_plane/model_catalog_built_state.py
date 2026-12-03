@@ -467,7 +467,7 @@ class ModelCatalogBuiltStates:
 
     def use_object_store(self, object_store: DocumentObjectStore) -> None:
         """The object storage builds read from when a reader passes none (the
-        application's one store; set at start, and by every call that passes one)."""
+        application's one store; set at start, and by every build started with one)."""
         self._object_store = object_store
 
     def _store_for(self, object_store: DocumentObjectStore | None) -> DocumentObjectStore:
@@ -486,6 +486,13 @@ class ModelCatalogBuiltStates:
         self._running.clear()
         self._failed.clear()
         self._object_store = None
+
+    def forget(self, model_catalog_id: str) -> None:
+        """Drop one removed catalog's held state and failure. A build still running for
+        it finishes unobserved; readers never reach it, since every read starts from
+        the catalog's registry row."""
+        self._held.pop(model_catalog_id, None)
+        self._failed.pop(model_catalog_id, None)
 
     def held(self, model_catalog_id: str) -> BuiltModelCatalog | None:
         return self._held.get(model_catalog_id)
@@ -609,9 +616,10 @@ class ModelCatalogBuiltStates:
         self,
         key: ModelCatalogBuildKey,
         registry_row: ModelCatalogRow,
-        object_store: DocumentObjectStore,
+        object_store: DocumentObjectStore | None,
         hardware_catalog: HardwareCatalog,
     ) -> _RunningBuild | None:
+        store = self._store_for(object_store)
         failed = self._failed.get(key.model_catalog_id)
         if (
             failed is not None
@@ -620,13 +628,13 @@ class ModelCatalogBuiltStates:
             and key not in self._running
         ):
             return None
-        return self._start(key, registry_row.git_subdirectory, object_store, hardware_catalog)
+        return self._start(key, registry_row.git_subdirectory, store, hardware_catalog)
 
     async def built(
         self,
         database_session: AsyncSession,
         registry_row: ModelCatalogRow,
-        object_store: DocumentObjectStore,
+        object_store: DocumentObjectStore | None = None,
     ) -> BuiltModelCatalog | None:
         """The catalog's state for one profile's read: the held state when it is
         current; otherwise the running build's, awaited, falling back to the held
@@ -654,7 +662,7 @@ class ModelCatalogBuiltStates:
         catalog with no revision yet. A catalog whose build failed with no earlier state
         to answer from raises ``ModelCatalogBuildError`` with the failure's operator
         message and its error report."""
-        built = await self.built(database_session, registry_row, self._store_for(object_store))
+        built = await self.built(database_session, registry_row, object_store)
         if built is not None or registry_row.current_model_catalog_revision_id is None:
             return built
         failed = self._failed.get(registry_row.model_catalog_id)

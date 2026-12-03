@@ -39,12 +39,15 @@ from control_plane.model_weight_providers import (
 )
 from control_plane.models import (
     DesiredInferenceServiceRow,
-    ModelCatalogDeployProfileRow,
     ModelCatalogRevisionRow,
     ModelCatalogRow,
     CachedFileSetProviderSigningPolicyRow,
 )
-from tests.control_plane.catalog_test_support import patch_catalog_modules
+from tests.control_plane.catalog_test_support import (
+    built_deploy_profile_paths,
+    invalid_built_deploy_profiles,
+    patch_catalog_modules,
+)
 from tests.control_plane.model_weight_test_support import (
     add_desired_inference_service,
     inference_node_row,
@@ -269,19 +272,8 @@ async def test_a_changed_file_is_a_new_revision_and_the_old_profiles_are_replace
         second = await import_catalog(database_session, object_store, ACME)
         assert second.up_to_date is False
         assert second.model_catalog_revision_id != first.model_catalog_revision_id
-        profile_rows = (
-            (
-                await database_session.execute(
-                    select(ModelCatalogDeployProfileRow).where(
-                        ModelCatalogDeployProfileRow.model_catalog_id == ACME
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    # The index is the current revision, in full: model-a is gone, not lingering.
-    assert [row.deploy_profile_path for row in profile_rows] == ["rtx6k/model-b"]
+    # The built state is the current revision, in full: model-a is gone, not lingering.
+    assert built_deploy_profile_paths(ACME) == ["rtx6k/model-b"]
 
 
 async def test_retention_keeps_only_the_newest_revisions(imported) -> None:
@@ -370,18 +362,7 @@ async def test_two_directories_are_two_deploy_profile_paths_whatever_their_names
         result = await import_catalog(database_session, object_store, ACME)
         assert result.deploy_profile_count == 2
         assert result.invalid_deploy_profile_count == 0
-        paths = set(
-            (
-                await database_session.execute(
-                    select(ModelCatalogDeployProfileRow.deploy_profile_path).where(
-                        ModelCatalogDeployProfileRow.model_catalog_id == ACME
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-    assert paths == {"a--b", "a/b"}
+    assert set(built_deploy_profile_paths(ACME)) == {"a--b", "a/b"}
 
 
 async def test_a_profile_file_at_the_catalog_root_is_refused(imported) -> None:
@@ -515,14 +496,7 @@ async def test_a_directory_with_two_profile_files_is_refused(imported) -> None:
         result = await import_catalog(database_session, object_store, ACME)
         assert result.deploy_profile_count == 0
         assert result.invalid_deploy_profile_count == 1
-        invalid_row = (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id == ACME,
-                    ModelCatalogDeployProfileRow.valid.is_(False),
-                )
-            )
-        ).scalar_one()
+    (invalid_row,) = invalid_built_deploy_profiles(ACME)
     error = invalid_row.error or ""
     assert "ai-deploy.yaml" in error
     assert "ai-deploy.yml" in error
@@ -540,14 +514,7 @@ async def test_a_compose_profile_without_its_compose_file_is_refused(imported) -
     async with sessions() as database_session:
         result = await import_catalog(database_session, object_store, ACME)
         assert result.invalid_deploy_profile_count == 1
-        invalid_row = (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id == ACME,
-                    ModelCatalogDeployProfileRow.valid.is_(False),
-                )
-            )
-        ).scalar_one()
+    (invalid_row,) = invalid_built_deploy_profiles(ACME)
     assert "is not part of the profile's content" in (invalid_row.error or "")
 
 
@@ -571,13 +538,11 @@ async def _imported_profile_row(imported, files: dict[str, bytes]):
     synced_directory_catalog(object_store, ACME, files)
     async with sessions() as database_session:
         result = await import_catalog(database_session, object_store, ACME)
-        row = (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id == ACME
-                )
-            )
-        ).scalar_one()
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(ACME)
+    assert built is not None
+    (row,) = built.deploy_profiles
     return result, row, object_store
 
 
@@ -1142,11 +1107,9 @@ async def test_remove_deletes_the_catalog_its_index_and_its_content(api) -> None
     assert response.json()["model_catalogs"] == []
     async with api.sessions() as database_session:
         assert await database_session.get(ModelCatalogRow, ACME) is None
-        assert (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(ModelCatalogDeployProfileRow.model_catalog_id == ACME)
-            )
-        ).scalars().all() == []
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    assert model_catalog_built_states.held(ACME) is None
     assert not [key for key in api.object_store._objects if key.startswith(model_catalog_prefix(ACME))]
 
 

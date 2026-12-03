@@ -20,9 +20,9 @@ from control_plane.catalog_git import catalog_git_token
 from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.document_object_store import MemoryDocumentObjectStore
-from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRow
+from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Role
-from tests.control_plane.catalog_test_support import patch_catalog_modules
+from tests.control_plane.catalog_test_support import hold_built_deploy_profile, patch_catalog_modules
 from tests.control_plane.git_https_server import git_http_server
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import account
@@ -206,22 +206,14 @@ async def test_a_profile_is_duplicated_into_its_own_catalog_and_into_another(fil
             ],
         )
     ).json()["model_catalog_revision_id"]
-    # The index the import would have written for it.
-    async with sessions() as database_session:
-        database_session.add(
-            ModelCatalogDeployProfileRow(
-                model_catalog_id=DRAFTS,
-                deploy_profile_path="rtx6k/my-model",
-                marker_path="rtx6k/my-model/ai-deploy.yaml",
-                valid=True,
-                error=None,
-                summary=None,
-                model_catalog_revision_id=source,
-                deploy_profile_digest="tree-" + "0" * 64,
-                imported_at=datetime.now(UTC),
-            )
-        )
-        await database_session.commit()
+    # The built state the import would have made for it.
+    hold_built_deploy_profile(
+        DRAFTS,
+        "rtx6k/my-model",
+        None,
+        marker_path="rtx6k/my-model/ai-deploy.yaml",
+        model_catalog_revision_id=source,
+    )
 
     same = await client.post(
         f"{FILES}/duplicate-deploy-profile",
@@ -282,21 +274,7 @@ async def test_a_profile_is_duplicated_into_its_own_catalog_and_into_another(fil
 async def test_a_copy_outside_the_target_catalogs_subdirectory_is_refused(files_api) -> None:
     client, sessions, _bares, _imported = files_api
     source = (await _change(client, OTHER, None, writes=[("m/ai-deploy.yaml", "api: {}\n")])).json()["model_catalog_revision_id"]
-    async with sessions() as database_session:
-        database_session.add(
-            ModelCatalogDeployProfileRow(
-                model_catalog_id=OTHER,
-                deploy_profile_path="m",
-                marker_path="m/ai-deploy.yaml",
-                valid=True,
-                error=None,
-                summary=None,
-                model_catalog_revision_id=source,
-                deploy_profile_digest="tree-" + "0" * 64,
-                imported_at=datetime.now(UTC),
-            )
-        )
-        await database_session.commit()
+    hold_built_deploy_profile(OTHER, "m", None, marker_path="m/ai-deploy.yaml", model_catalog_revision_id=source)
     refused = await client.post(
         f"{FILES}/duplicate-deploy-profile",
         json={

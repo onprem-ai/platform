@@ -677,7 +677,7 @@ function groupRows(group: VisibleErrorReportGroup): ErrorReportView[] {
 }
 
 const domainOptions = computed(() =>
-  [...new Set((rows.value ?? []).map((row) => row.domain))].sort(),
+  [...new Set((rows.value ?? []).map((row) => row.domain))].sort((left, right) => left.localeCompare(right)),
 )
 
 const generatedAt = computed(() => liveStats.errorReportInventory?.generated_at ?? null)
@@ -778,7 +778,7 @@ function inventoryUnavailableReason(thing: string): string {
 /** Suggestions only: the codes of the reports on screen. The field takes any code,
  * because a filter built from incidental data would drop every code not in them. */
 const errorCodeSuggestions = computed(() =>
-  [...new Set((rows.value ?? []).map((row) => row.error.code))].sort(),
+  [...new Set((rows.value ?? []).map((row) => row.error.code))].sort((left, right) => left.localeCompare(right)),
 )
 
 /** The `datetime-local` input's own format, in the browser's time zone. */

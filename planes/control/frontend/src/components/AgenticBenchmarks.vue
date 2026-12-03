@@ -404,7 +404,7 @@ const selectedResult = computed(
   () => detailsBlock.value?.benchmark.results.find((result) => result.benchmark === filterBenchmark.value) ?? null,
 )
 const filterGroups = computed(() =>
-  [...new Set((selectedResult.value?.tasks ?? []).map((task) => task.group).filter((group): group is string => !!group))].sort(),
+  [...new Set((selectedResult.value?.tasks ?? []).map((task) => task.group).filter((group): group is string => !!group))].sort((left, right) => left.localeCompare(right)),
 )
 const selectedFigures = computed(
   () => detailsBlock.value?.benchmark.figures.results.find((figures) => figures.benchmark === filterBenchmark.value) ?? null,

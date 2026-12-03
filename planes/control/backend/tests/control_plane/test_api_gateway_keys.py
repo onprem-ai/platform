@@ -37,6 +37,7 @@ from control_plane.models import SYSTEM_USER_ID, SYSTEM_USERNAME, ApiGatewayKeyR
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import account, store_account
 from control_plane.permissions import Role
+from control_plane.request_identity import AuthenticationMethod
 
 
 @pytest.fixture
@@ -770,7 +771,7 @@ async def test_a_control_plane_api_key_makes_and_regenerates_an_api_gateway_key(
         "agent-owner",
         Role.ADMINISTRATOR,
         user_id=administrator_id,
-        authentication_method="control_plane_api_key",
+        authentication_method=AuthenticationMethod.CONTROL_PLANE_API_KEY,
     ).model_copy(update={"control_plane_api_key_id": control_plane_api_key_id})
     application = FastAPI()
     application.include_router(router)
@@ -832,7 +833,7 @@ async def test_a_control_plane_api_key_without_the_permission_makes_no_api_gatew
 
     database_engine, session_factory = await create_sqlite_sessions(tmp_path / "viewer.sqlite")
     viewer = account(
-        "viewer", Role.VIEWER, authentication_method="control_plane_api_key"
+        "viewer", Role.VIEWER, authentication_method=AuthenticationMethod.CONTROL_PLANE_API_KEY
     )
     application = FastAPI()
     application.include_router(router)

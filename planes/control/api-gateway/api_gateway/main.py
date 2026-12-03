@@ -47,6 +47,7 @@ from api_gateway.backend_kv_cache import (
 from api_gateway.backend_kv_cache import (
     BackendKvCacheCollector,
 )
+from api_gateway.background_tasks import stop_background_task
 from api_gateway.endpoint_picker import (
     EndpointPicker,
     EndpointPickerProcess,
@@ -1425,31 +1426,16 @@ async def lifespan(application: FastAPI):
         for task in (picker_task, address_task):
             task.cancel()
         for task in (picker_task, address_task):
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
-        kv_cache_task.cancel()
-        try:
-            await kv_cache_task
-        except asyncio.CancelledError:
-            pass
+            await stop_background_task(task)
+        await stop_background_task(kv_cache_task)
         if sparkline_task is not None and sparkline_publisher is not None:
-            sparkline_task.cancel()
-            try:
-                await sparkline_task
-            except asyncio.CancelledError:
-                pass
+            await stop_background_task(sparkline_task)
             await sparkline_publisher.aclose()
         if api_key_auth is not None:
             await api_key_auth.aclose()
             api_key_auth = None
         if push_task is not None and pusher is not None:
-            push_task.cancel()
-            try:
-                await push_task
-            except asyncio.CancelledError:
-                pass
+            await stop_background_task(push_task)
             await pusher.aclose()
         registry.shutting_down = True
         # In-flight requests already finished before the lifespan's shutdown ran (the
@@ -1460,11 +1446,7 @@ async def lifespan(application: FastAPI):
         await registry.aclose()
         # Last: a failure of the shutdown above is still reported if the control plane
         # answers in time; what is still waiting is named in the log.
-        error_report_task.cancel()
-        try:
-            await error_report_task
-        except asyncio.CancelledError:
-            pass
+        await stop_background_task(error_report_task)
         for waiting_id in error_report_outbox.waiting_ids():
             logger.error(
                 "Error report %s did not reach the control plane before the API gateway "

@@ -101,6 +101,7 @@ from control_plane.public_certificates import (
     uncovered_detected_address_warning,
     validate_public_certificate,
 )
+from control_plane.request_identity import AuthenticationMethod
 from control_plane.schemas import User
 from control_plane.trusted_certificate_authorities import (
     TrustedCertificateAuthority,
@@ -997,7 +998,7 @@ async def rotate_root_certificate(
 
     A browser session confirms with the administrator's password; a control plane API
     key needs certificates:rotate-root named in its scopes, which is its confirmation."""
-    if user.authentication_method == "session":
+    if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_administrator_identity(
             request, database_session, user, body.password, "Rotating the root certificate"
         )
@@ -1097,7 +1098,7 @@ async def upload_certificate(
     session confirms with the administrator's password; a provisioner that renews the
     certificate itself uploads with an administrator's control plane API key, which is
     its credential."""
-    if user.authentication_method == "session":
+    if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_administrator_identity(
             request, database_session, user, body.password, "Uploading a certificate"
         )
@@ -1182,7 +1183,7 @@ async def set_certificate_source(
     an upload, for both surfaces (one certificate covers both). A browser session
     confirms with the administrator's password; a provisioner uses an administrator's
     control plane API key, which is its credential, as for an upload."""
-    if user.authentication_method == "session":
+    if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_administrator_identity(
             request, database_session, user, body.password, "Changing the certificate source"
         )

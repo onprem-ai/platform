@@ -46,6 +46,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import asyncpg
 from pydantic import BaseModel, ConfigDict
 
+from api_gateway.background_tasks import stop_background_task
 from api_gateway.error_reports import FailureStreak
 
 logger = logging.getLogger("uvicorn.error")
@@ -232,11 +233,7 @@ class PostgresApiKeyTable:
 
     async def aclose(self) -> None:
         if self._refresh_task is not None:
-            self._refresh_task.cancel()
-            try:
-                await self._refresh_task
-            except asyncio.CancelledError:
-                pass
+            await stop_background_task(self._refresh_task)
             self._refresh_task = None
         if self._pool is not None:
             await self._pool.close()

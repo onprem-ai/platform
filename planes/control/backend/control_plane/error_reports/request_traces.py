@@ -27,7 +27,6 @@ from control_plane.audit_refusals import audit_action_of, audit_ids_of, record_r
 from control_plane.auth import identify_request
 from control_plane.error_reports.seed import configured_database_sessions
 from control_plane.error_trace_policy import (
-    Authentication,
     Caller,
     ErrorTraceDecision,
     caller_of_path,
@@ -38,11 +37,13 @@ from control_plane.log_expectations import log_expected_exception
 from control_plane.redaction import redact_text
 from control_plane.refused_request_series import UNROUTED_ROUTE, refused_request_counter
 from control_plane.request_identity import (
-    AUTHENTICATION_KEY,
-    CREDENTIAL_KEY,
     ROUTE_AUDITED_KEY,
     USER_ID_KEY,
     USERNAME_KEY,
+    AuthenticationMethod,
+    AuthenticationOutcome,
+    authentication_method_of,
+    authentication_outcome_of,
     current_mcp_tool_call,
     mark_traced,
     was_traced,
@@ -71,7 +72,7 @@ class RequestIdentity(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     caller: Caller
-    authentication: Authentication
+    authentication: AuthenticationOutcome
 
 
 def _state(request: Request) -> dict:
@@ -80,17 +81,15 @@ def _state(request: Request) -> dict:
 
 def identity_of(request: Request) -> RequestIdentity:
     """The caller and the authentication of a request already identified."""
-    state = _state(request)
-    authentication = state.get(AUTHENTICATION_KEY)
-    if authentication not in ("authenticated", "unauthenticated", "rejected"):
-        authentication = "unauthenticated"
+    authentication = authentication_outcome_of(request.scope)
+    method = authentication_method_of(request.scope)
     path = request.url.path
     caller: Caller
     if current_mcp_tool_call() is not None:
         caller = "mcp"
-    elif authentication == "authenticated" and state.get(CREDENTIAL_KEY) == "session":
+    elif method is AuthenticationMethod.SESSION:
         caller = "ui"
-    elif authentication == "authenticated" and state.get(CREDENTIAL_KEY) == "control_plane_api_key":
+    elif method is AuthenticationMethod.CONTROL_PLANE_API_KEY:
         caller = "mcp" if caller_of_path(path) == "mcp" else "api"
     else:
         caller = caller_of_path(path)
@@ -316,7 +315,7 @@ def _actor_of(request: Request, identity: RequestIdentity) -> UserActor | System
     state = _state(request)
     user_id = state.get(USER_ID_KEY)
     username = state.get(USERNAME_KEY)
-    if identity.authentication == "authenticated" and isinstance(user_id, str) and isinstance(username, str):
+    if identity.authentication is AuthenticationOutcome.AUTHENTICATED and isinstance(user_id, str) and isinstance(username, str):
         try:
             return UserActor(actor_user_id=uuid.UUID(user_id), actor_username=username)
         except ValueError:

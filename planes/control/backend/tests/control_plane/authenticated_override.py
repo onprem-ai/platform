@@ -22,9 +22,7 @@ def authenticated_as(user: User) -> Callable[[Request], Awaitable[User]]:
     async def _authenticated(request: Request) -> User:
         mark_authenticated(
             request.scope,
-            credential="control_plane_api_key"
-            if user.authentication_method == "control_plane_api_key"
-            else "session",
+            authentication_method=user.authentication_method,
             user_id=str(user.user_id),
             username=user.username,
         )

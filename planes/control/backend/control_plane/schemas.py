@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from control_plane.request_identity import AuthenticationMethod
+
 
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=128)
@@ -91,12 +93,6 @@ class AuthStatus(BaseModel):
     account_management_url: str | None = None
 
 
-#: How a request proved who it is: a signed-in browser session, or a control
-#: plane API key presented as ``Authorization: Bearer``. Both reach every route; a key
-#: reaches a privileged permission (``control_plane.permissions.PRIVILEGED_PERMISSIONS``)
-#: only when its scopes name it.
-AuthenticationMethod = Literal["session", "control_plane_api_key"]
-
 #: How a browser session was started: a password stored in the control plane, single
 #: sign-on through the identity provider, or a recovery link made on the machine.
 SignInMethod = Literal["local", "oidc", "recovery"]
@@ -113,7 +109,7 @@ class User(BaseModel):
     #: control plane (the frontend enables controls from this, never from a table of
     #: its own).
     permissions: list[str]
-    authentication_method: AuthenticationMethod = "session"
+    authentication_method: AuthenticationMethod = AuthenticationMethod.SESSION
     #: The control plane API key the request authenticated with; None for a browser
     #: session. ``permissions`` is then narrowed to the key's scopes.
     control_plane_api_key_id: uuid.UUID | None = None

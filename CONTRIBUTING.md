@@ -81,6 +81,12 @@ you to, as section 4 of the agreement says.
   reader six months from now is the audience.
 - Reference the issue (`Reference: #NN`) and close it in the landing commit
   or a closing comment that names what landed.
+- Merge or squash: squash when the commits are noise, merge when they are a
+  story. A branch of atomic Conventional Commits, each with its reasoning and
+  gate results in the body, lands with a merge commit, so `git bisect` and
+  `git blame` reach each change. A branch of "wip" and "fix review comment"
+  commits is squashed into one commit with a complete message. The merge
+  commit is this repository's default.
 - If your change adds or changes operator-visible strings: they never contain
   em dashes (enforced by ESLint on the frontend, a gate step on the lifecycle
   manager, and an AST test on the backend).

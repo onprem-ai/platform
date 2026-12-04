@@ -175,7 +175,8 @@ const router = createRouter({
     {
       // Deploy one deploy profile; the pair arrives as `?catalog=` and `?profile=` (a
       // deploy profile path is unique only within its model catalog), passed as props.
-      // `?service=` preselects one of the profile's running inference services.
+      // `?service=` preselects one of the profile's running inference services;
+      // `?revision=` deploys the profile as that commit of its catalog holds it.
       path: '/deploy',
       name: RouteNames.Deploy,
       component: DeployPage,
@@ -183,6 +184,7 @@ const router = createRouter({
         modelCatalogId: queryValue(route.query.catalog),
         deployProfilePath: queryValue(route.query.profile),
         inferenceServiceId: queryValue(route.query.service),
+        modelCatalogRevisionId: queryValue(route.query.revision),
       }),
       meta: { title: 'Deploy' }
     },

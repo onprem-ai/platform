@@ -194,6 +194,9 @@ const props = defineProps<{
   open: boolean
   modelCatalogId: string
   deployProfilePath: string
+  /** The catalog commit the deploy reads the profile at; null or absent for the
+   * catalog's current revision. Every read of the dialog names the same one. */
+  modelCatalogRevisionId?: string | null
   /** The replacements the page holds now; the dialog edits a copy of them. */
   replacements: DeployProfileFileReplacement[]
   /** What one replica books per GPU with those replacements, as the control plane said. */
@@ -262,6 +265,7 @@ async function propose(memoryBytesPerDevice: number): Promise<void> {
     const answer = await proposeGpuMemoryEdit({
       model_catalog_id: props.modelCatalogId,
       deploy_profile_path: props.deployProfilePath,
+      ...(props.modelCatalogRevisionId == null ? {} : { model_catalog_revision_id: props.modelCatalogRevisionId }),
       memory_bytes_per_device: memoryBytesPerDevice,
       deploy_profile_file_replacements: draft.value.map((replacement) => ({ ...replacement })),
     })
@@ -286,6 +290,7 @@ async function loadFiles(): Promise<void> {
     const listing = await listDeployProfileFiles({
       modelCatalogId: props.modelCatalogId,
       deployProfilePath: props.deployProfilePath,
+      modelCatalogRevisionId: props.modelCatalogRevisionId ?? null,
     })
     files.value = flatten(listing.files)
     openPath.value = files.value.some((file) => file.path === listing.default_open_path)
@@ -301,7 +306,11 @@ watch(openPath, async (path) => {
   if (path === null || path in catalogContent.value) return
   try {
     const file = await readDeployProfileFile(
-      { modelCatalogId: props.modelCatalogId, deployProfilePath: props.deployProfilePath },
+      {
+        modelCatalogId: props.modelCatalogId,
+        deployProfilePath: props.deployProfilePath,
+        modelCatalogRevisionId: props.modelCatalogRevisionId ?? null,
+      },
       path,
     )
     catalogContent.value = { ...catalogContent.value, [path]: file.content }

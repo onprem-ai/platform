@@ -15,6 +15,16 @@
       </div>
     </header>
 
+    <!-- A deploy of a named revision (`?revision=`): which one, and the running
+         services that could move to it. A container of its own: it reads the
+         profile's revisions itself, beside the form's reads. -->
+    <DeployRevisionNotice
+      v-if="modelCatalogId !== null && deployProfilePath !== null && revision !== null"
+      :model-catalog-id="modelCatalogId"
+      :deploy-profile-path="deployProfilePath"
+      :model-catalog-revision-id="revision"
+    />
+
     <!-- Said once for the whole profile: wherever its replicas land. What the deploy
          profile checker found is information here, never a reason the deploy waits. -->
     <ul
@@ -352,6 +362,7 @@
       :open="profileEditDialogOpen"
       :model-catalog-id="modelCatalogId"
       :deploy-profile-path="deployProfilePath"
+      :model-catalog-revision-id="revision"
       :replacements="profileFileReplacements"
       :memory-bytes-per-device="placement.vram_allocated_bytes_per_gpu"
       @update:open="(open: boolean) => { profileEditDialogOpen = open }"
@@ -491,6 +502,7 @@ import {
 import GpuChooser from '@/components/DeployGpuChooser.vue'
 import DeployReplicaEnvFilesDialog from '@/components/DeployReplicaEnvFilesDialog.vue'
 import DeployProfileEditDialog from '@/components/DeployProfileEditDialog.vue'
+import DeployRevisionNotice from '@/components/DeployRevisionNotice.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import ReasonHeadline from '@/components/ReasonHeadline.vue'
 import ModelLogoTile from '@/components/ModelLogoTile.vue'
@@ -539,7 +551,14 @@ const props = defineProps<{
    * page's +); null, or a service no longer running, preselects the first running
    * service the control plane lists, and a new service when none runs. */
   inferenceServiceId?: string | null
+  /** The catalog commit to deploy the profile at (`?revision=`, from the profile's
+   * Revisions tab); null or absent deploys the catalog's current revision. With one,
+   * the form is for a new service: no running service is preselected. */
+  modelCatalogRevisionId?: string | null
 }>()
+
+/** The named revision, or null for the catalog's current one. */
+const revision = computed(() => props.modelCatalogRevisionId ?? null)
 
 const router = useRouter()
 // The placement answer is asked again whenever the live inventories move, so the
@@ -895,8 +914,13 @@ async function refreshPlacement(replicaCountToAdd = 0): Promise<ProposeReplicaPl
       selected_gpus: Object.entries(selectedGpuUuidsByNode.value)
         .filter(([, gpuUuids]) => gpuUuids.length > 0)
         .map(([inferenceNodeId, gpuUuids]) => ({ inference_node_id: inferenceNodeId, gpu_uuids: [...gpuUuids] })),
+      // A new service reads the profile at the named revision; a running one runs its
+      // own copy of the profile, whatever the link names.
       ...(targetInferenceServiceId.value === null
-        ? { deploy_profile_file_replacements: profileFileReplacements.value.map((replacement) => ({ ...replacement })) }
+        ? {
+            deploy_profile_file_replacements: profileFileReplacements.value.map((replacement) => ({ ...replacement })),
+            ...(revision.value === null ? {} : { model_catalog_revision_id: revision.value }),
+          }
         : { inference_service_id: targetInferenceServiceId.value }),
     })
     if (requestNumber !== placementRequestNumber) return null
@@ -907,7 +931,8 @@ async function refreshPlacement(replicaCountToAdd = 0): Promise<ProposeReplicaPl
     // request's answer: a live inventory update right after the open supersedes that one.
     if (preselectPending) {
       preselectPending = false
-      const services = answer.existing_inference_services
+      // A named revision is deployed as a new service: nothing is preselected.
+      const services = revision.value === null ? answer.existing_inference_services : []
       const preselected = services.find((service) => service.inference_service_id === props.inferenceServiceId)
         ?? services[0]
       if (preselected !== undefined) {
@@ -1028,6 +1053,7 @@ async function startDeploy(): Promise<void> {
         deploy_request_id: requestId,
         ...(modelCatalogId === null ? {} : { model_catalog_id: modelCatalogId }),
         deploy_profile_path: deployProfilePath,
+        ...(revision.value === null ? {} : { model_catalog_revision_id: revision.value }),
         replicas: replicaCommands,
         deploy_profile_file_replacements: profileFileReplacements.value.map((replacement) => ({ ...replacement })),
       })
@@ -1083,7 +1109,7 @@ onBeforeRouteLeave(() => deployed || !busy.value)
 // Every profile the page opens on starts from an empty list and a fresh deploy request
 // id: a list left from another profile would deploy something unintended.
 watch(
-  () => [props.modelCatalogId, props.deployProfilePath, props.inferenceServiceId] as const,
+  () => [props.modelCatalogId, props.deployProfilePath, props.inferenceServiceId, revision.value] as const,
   async () => {
     deployed = false
     replicas.value = []

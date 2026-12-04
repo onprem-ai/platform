@@ -4854,8 +4854,12 @@ type LifecycleManagerReleaseSpec struct {
 	// earlier stays, and the update does not wait for a grace period. False:
 	// replicas, jobs and downloads keep running through the switch.
 	EnterMaintenanceBeforeSwitch bool `protobuf:"varint,3,opt,name=enter_maintenance_before_switch,json=enterMaintenanceBeforeSwitch,proto3" json:"enter_maintenance_before_switch,omitempty"`
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	// The id of the software update request that pinned this release, so the node's
+	// notices can name the request they belong to. Empty from a control plane that
+	// does not state it.
+	SoftwareUpdateRequestId string `protobuf:"bytes,4,opt,name=software_update_request_id,json=softwareUpdateRequestId,proto3" json:"software_update_request_id,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *LifecycleManagerReleaseSpec) Reset() {
@@ -4907,6 +4911,13 @@ func (x *LifecycleManagerReleaseSpec) GetEnterMaintenanceBeforeSwitch() bool {
 		return x.EnterMaintenanceBeforeSwitch
 	}
 	return false
+}
+
+func (x *LifecycleManagerReleaseSpec) GetSoftwareUpdateRequestId() string {
+	if x != nil {
+		return x.SoftwareUpdateRequestId
+	}
+	return ""
 }
 
 // How an inference node verifies model weights it downloads from OnPrem AI model
@@ -10686,8 +10697,11 @@ type SoftwareUpdateNotice struct {
 	// Per-node monotonic sequence within the software update event stream, resumed through
 	// ControlHello.last_received_software_update_event_sequence.
 	EventSequence uint64 `protobuf:"varint,3,opt,name=event_sequence,json=eventSequence,proto3" json:"event_sequence,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// The software_update_request_id of the pin this notice reports on, repeated
+	// unchanged. Empty from a node that does not state it.
+	SoftwareUpdateRequestId string `protobuf:"bytes,4,opt,name=software_update_request_id,json=softwareUpdateRequestId,proto3" json:"software_update_request_id,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *SoftwareUpdateNotice) Reset() {
@@ -10739,6 +10753,13 @@ func (x *SoftwareUpdateNotice) GetEventSequence() uint64 {
 		return x.EventSequence
 	}
 	return 0
+}
+
+func (x *SoftwareUpdateNotice) GetSoftwareUpdateRequestId() string {
+	if x != nil {
+		return x.SoftwareUpdateRequestId
+	}
+	return ""
 }
 
 type NodeTelemetry struct {
@@ -15877,11 +15898,12 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x19lifecycle_manager_release\x18\x10 \x01(\v22.onprem_ai.platform.v1.LifecycleManagerReleaseSpecR\x17lifecycleManagerRelease\x12C\n" +
 	"\x1elifecycle_manager_release_only\x18\x11 \x01(\bR\x1blifecycleManagerReleaseOnly\x12\\\n" +
 	"\x1dreplica_removal_request_grace\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x1areplicaRemovalRequestGrace\x12O\n" +
-	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\"\xa7\x01\n" +
+	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\"\xe4\x01\n" +
 	"\x1bLifecycleManagerReleaseSpec\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12'\n" +
 	"\x0fmanifest_sha256\x18\x02 \x01(\tR\x0emanifestSha256\x12E\n" +
-	"\x1fenter_maintenance_before_switch\x18\x03 \x01(\bR\x1centerMaintenanceBeforeSwitch\"\x95\x01\n" +
+	"\x1fenter_maintenance_before_switch\x18\x03 \x01(\bR\x1centerMaintenanceBeforeSwitch\x12;\n" +
+	"\x1asoftware_update_request_id\x18\x04 \x01(\tR\x17softwareUpdateRequestId\"\x95\x01\n" +
 	"\x10ModelStorageSpec\x12+\n" +
 	"\x11verify_signatures\x18\x01 \x01(\bR\x10verifySignatures\x12+\n" +
 	"\x11sigstore_identity\x18\x02 \x01(\tR\x10sigstoreIdentity\x12'\n" +
@@ -16505,11 +16527,12 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x1finference_service_replica_event\x18\r \x01(\v23.onprem_ai.platform.v1.InferenceServiceReplicaEventH\x00R\x1cinferenceServiceReplicaEvent\x12G\n" +
 	"\ferror_report\x18\x0e \x01(\v2\".onprem_ai.platform.v1.ErrorReportH\x00R\verrorReport\x12V\n" +
 	"\x0fsoftware_update\x18\x0f \x01(\v2+.onprem_ai.platform.v1.SoftwareUpdateNoticeH\x00R\x0esoftwareUpdateB\t\n" +
-	"\apayload\"m\n" +
+	"\apayload\"\xaa\x01\n" +
 	"\x14SoftwareUpdateNotice\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12%\n" +
-	"\x0eevent_sequence\x18\x03 \x01(\x04R\reventSequence\"\xc6\x03\n" +
+	"\x0eevent_sequence\x18\x03 \x01(\x04R\reventSequence\x12;\n" +
+	"\x1asoftware_update_request_id\x18\x04 \x01(\tR\x17softwareUpdateRequestId\"\xc6\x03\n" +
 	"\rNodeTelemetry\x12*\n" +
 	"\x11inference_node_id\x18\x01 \x01(\tR\x0finferenceNodeId\x12-\n" +
 	"\x12telemetry_sequence\x18\x02 \x01(\x04R\x11telemetrySequence\x12;\n" +

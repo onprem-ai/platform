@@ -11,6 +11,7 @@ from tests.control_plane.catalog_history_test_support import (
     GITHUB,
     PROFILE,
     RevisionCatalogs,
+    X1_MARKER,
     revision_catalogs,  # noqa: F401 -- the fixture
 )
 from tests.control_plane.catalog_test_support import test_profile_compose, test_profile_marker
@@ -36,7 +37,7 @@ async def test_a_directory_is_read_at_a_commit_by_paths_relative_to_it(revision_
     )
 
     assert files == {
-        "ai-deploy.yaml": test_profile_marker("model-x-1").encode(),
+        "ai-deploy.yaml": X1_MARKER.encode(),
         "compose.yaml": test_profile_compose().encode(),
     }
 
@@ -68,7 +69,7 @@ async def test_a_profile_loads_as_an_older_revision_holds_it(revision_catalogs: 
     older = await _load(revision_catalogs, commits["x1"])
     current = await _load(revision_catalogs, None)
 
-    assert older.marker_bytes == test_profile_marker("model-x-1").encode()
+    assert older.marker_bytes == X1_MARKER.encode()
     assert older.model_catalog_revision_id == commits["x1"]
     assert older.reference.model_catalog_revision_id == commits["x1"]
     assert older.reference.model_catalog_id == GITHUB

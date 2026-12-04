@@ -31,6 +31,13 @@ from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 GITHUB = "0199e1a2-0000-7000-8000-0000000d4af7"
 PUSHED = "0199e1a2-0000-7000-8000-00000000074e"
 PROFILE = "gpu-a/model-x"
+#: What x1 holds of model-x: the test profile, booking 4 GiB on its GPU where every
+#: later revision books 8 GiB.
+X1_MEMORY_BYTES_PER_DEVICE = 4294967296
+X1_MARKER = test_profile_marker("model-x-1").replace(
+    "memory_bytes_per_device: 8589934592", f"memory_bytes_per_device: {X1_MEMORY_BYTES_PER_DEVICE}"
+)
+assert X1_MARKER != test_profile_marker("model-x-1")
 
 
 def git(directory: Path, *arguments: str) -> str:
@@ -137,7 +144,7 @@ async def revision_catalogs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             commits_here = {
                 "x1": repository.commit_files(
                     {
-                        f"{PROFILE}/ai-deploy.yaml": test_profile_marker("model-x-1"),
+                        f"{PROFILE}/ai-deploy.yaml": X1_MARKER,
                         f"{PROFILE}/compose.yaml": test_profile_compose(),
                     },
                     "feat(catalog): model-x: first",
@@ -197,5 +204,3 @@ async def revision_catalogs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         finally:
             fastapi_app.dependency_overrides.clear()
             await engine.dispose()
-
-

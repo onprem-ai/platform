@@ -2,20 +2,12 @@
 git server standing in for the catalog git server."""
 
 import uuid
-from datetime import UTC, datetime
-from pathlib import Path
+from datetime import datetime
 
 import pytest
-from httpx import ASGITransport, AsyncClient
 
 from control_plane.auth import require_user
-from control_plane.catalog_git import catalog_git_token
 from control_plane.config import settings
-from control_plane.catalog_import import import_model_catalog_content
-from control_plane.database import get_session
-from control_plane.document_object_store import MemoryDocumentObjectStore
-from control_plane.model_catalog_built_state import model_catalog_built_states
-from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission, Role
 from tests.control_plane.accounts import account
 from tests.control_plane.catalog_history_test_support import (
@@ -25,15 +17,13 @@ from tests.control_plane.catalog_history_test_support import (
     RevisionCatalogs,
     revision_catalogs,  # noqa: F401 -- the fixture
 )
-from tests.control_plane.catalog_test_support import test_profile_compose, test_profile_marker
-from tests.control_plane.git_https_server import git_http_server
-from tests.control_plane.model_weight_test_support import add_desired_inference_service, inference_node_row
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 pytestmark = pytest.mark.asyncio
 
 
 LIST = "/api/v1/model-catalog/deploy-profiles/revisions/list"
+
+
 async def _list(harness: RevisionCatalogs, model_catalog_id: str = GITHUB, deploy_profile_path: str = PROFILE, **query):
     return await harness.client.get(
         LIST, params={"model_catalog_id": model_catalog_id, "deploy_profile_path": deploy_profile_path, **query}

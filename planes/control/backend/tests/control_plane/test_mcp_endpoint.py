@@ -827,7 +827,7 @@ async def test_the_area_tool_lists_the_overview_first_and_marks_where_to_start(h
     assert "}], total}." in first_line
     # Each area's jmespath example is over that area's own answers.
     catalog_jmespath = tools["model_catalog_read"].input_schema["properties"]["jmespath"]
-    assert "for `deploy_profiles_overview`" in catalog_jmespath["description"]
+    assert "for `deploy_profiles_list`" in catalog_jmespath["description"]
     assert "e.g. `deploy_profiles[].{" in catalog_jmespath["description"]
     list_line = next(line for line in listing.splitlines() if line.startswith("- list:"))
     assert "start with operation `overview`" in list_line
@@ -844,12 +844,11 @@ async def test_the_area_tool_lists_the_overview_first_and_marks_where_to_start(h
     description = tools["inference_nodes_read"].description or ""
     assert "Start with `overview`" in description and "jmespath" in description
     assert "the schema of its answer" in description
-    # An area of several collections: its overview is marked by its own name.
+    # A list that declares short rows is where an agent starts, marked by its own name,
+    # and points at no overview.
     catalog_listing = (tools["model_catalog_read"].description or "").split("Operations:\n")[1]
-    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_overview: START HERE")
-    assert "start with operation `deploy_profiles_overview`" in next(
-        line for line in catalog_listing.splitlines() if line.startswith("- deploy_profiles_list:")
-    )
+    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_list: START HERE")
+    assert "deploy_profiles_overview" not in catalog_listing
     # An area without an overview names none.
     assert "Start with" not in (tools["agent_skills_read"].description or "")
     from control_plane.mcp_endpoint import _INSTRUCTIONS_FLAT, _INSTRUCTIONS_HIERARCHICAL

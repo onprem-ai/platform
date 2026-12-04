@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router'
+import { createPinia, setActivePinia } from 'pinia'
+import { useDeployProfilesStore } from '@/stores/deployProfiles'
+import type { ModelCatalogBuildStatus } from '@/utils/modelCatalogDeployProfiles'
 import DeployProfileManifestPage from '@/pages/DeployProfileManifestPage.vue'
 import { RouteNames } from '@/router/route-names'
 import { joinedPath } from '@/router/deploy-profile-routes'
@@ -12,23 +15,40 @@ import {
   type DeployProfileFiles,
 } from '@/utils/deployProfileFileCommands'
 
-// What the download action reads about the profile: its weights and images.
+// The profile's record (`deploy-profiles/get`): the checker's counts and stored result,
+// what the download names, and the benchmark files in short.
+const STORED_REPORT = { deploy_profile_path: 'rtx6k/converted', problems: [], passed: [], not_checked: [] }
+const RECORD = {
+  deploy_profile_path: 'rtx6k/converted',
+  model_catalog_id: 'builtin',
+  display: { name: 'Converted Model', subtitle: null },
+  check_errors: 0,
+  check_warnings: 2,
+  stored_check_result: STORED_REPORT,
+  checked_at: '2026-11-08T10:00:00Z',
+  benchmark_files: [],
+}
+const fetchDeployProfileRecord = vi.fn(async (_modelCatalogId: string, _deployProfilePath: string) => RECORD as never)
+// The shared deploy profile list: the page reads its catalog's build status from it.
+const CURRENT_STATUS: ModelCatalogBuildStatus = {
+  model_catalog_id: 'builtin',
+  status: 'current',
+  rows_from_revision_id: 'a'.repeat(40),
+  updating_to_revision_id: null,
+  updating_since: null,
+  updating_progress: null,
+  failure: null,
+}
 const fetchModelCatalogDeployProfiles = vi.fn(async () => ({
-  deployProfiles: [
-    {
-      deploy_profile_path: 'rtx6k/converted',
-      model_catalog_id: 'builtin',
-      sources: [],
-      images: [],
-      display: { name: 'Converted Model', subtitle: null },
-      check_errors: 0,
-      check_warnings: 2,
-    },
-  ],
+  deployProfiles: [],
   errors: [],
+  catalogs: [CURRENT_STATUS],
+  filterOptions: {} as never,
 }))
 vi.mock('@/utils/modelCatalogDeployProfiles', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/modelCatalogDeployProfiles')>()),
+  fetchDeployProfileRecord: (modelCatalogId: string, deployProfilePath: string) =>
+    fetchDeployProfileRecord(modelCatalogId, deployProfilePath),
   fetchModelCatalogDeployProfiles: () => fetchModelCatalogDeployProfiles(),
 }))
 // The profile's catalog and the repository it follows.
@@ -76,8 +96,8 @@ const InferenceNodeTargetDialogStub = {
   template: '<div data-testid="download-dialog" :data-open="open" :data-profile="config?.deploy_profile_path ?? \'\'" />',
 }
 const DeployProfileCheckDialogStub = {
-  props: ['open', 'modelCatalogId', 'deployProfilePath', 'profileName'],
-  template: '<div data-testid="check-dialog" :data-open="open" />',
+  props: ['open', 'modelCatalogId', 'deployProfilePath', 'profileName', 'storedCheck'],
+  template: '<div data-testid="check-dialog" :data-open="open" :data-stored="JSON.stringify(storedCheck)" />',
 }
 
 vi.mock('@/utils/deployProfileFileCommands', async (importOriginal) => ({
@@ -136,11 +156,11 @@ const LISTING: DeployProfileFiles = {
 
 let router: Router
 
-// The overview has its own tests; the page's contract with it is the profile and the
-// benchmark files from the listing.
+// The overview has its own tests; the page's contract with it is the profile and its
+// record.
 const DeployProfileOverviewStub = {
-  props: ['modelCatalogId', 'deployProfilePath', 'benchmarks', 'benchmarksFailure', 'shownBenchmarkPath'],
-  template: '<div data-testid="overview-stub" :data-benchmarks="JSON.stringify(benchmarks)" :data-shown="shownBenchmarkPath" />',
+  props: ['modelCatalogId', 'deployProfilePath', 'record', 'recordFailure'],
+  template: '<div data-testid="overview-stub" :data-record="JSON.stringify(record)" :data-record-failure="JSON.stringify(recordFailure)" />',
 }
 
 /** Mount the page behind the router with the production routes' props: the overview
@@ -177,10 +197,12 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
   })
   const repositoryPath = file === null ? 'rtx6k/converted' : `rtx6k/converted/${file}`
   await router.push(`/models/builtin/${view === 'overview' ? 'tree/rtx6k/converted' : `blob/${repositoryPath}`}`)
+  const pinia = createPinia()
+  setActivePinia(pinia)
   const wrapper = mount(RouterView, {
     attachTo: document.body,
     global: {
-      plugins: [router],
+      plugins: [router, pinia],
       stubs: {
         CodeEditor: CodeEditorStub,
         InferenceNodeTargetDialog: InferenceNodeTargetDialogStub,
@@ -322,7 +344,8 @@ describe('the deploy profile manifest page', () => {
   it('deploys from its Deploy button and downloads from its actions menu', async () => {
     const wrapper = await mountPage()
     router.addRoute({ path: '/deploy', name: RouteNames.Deploy, component: { template: '<div />' } })
-    // What the download dialog needs is read from the catalog's listing.
+    // The download dialog names the profile from its record; it reads the rest itself.
+    expect(fetchDeployProfileRecord).toHaveBeenCalledWith('builtin', 'rtx6k/converted')
     expect(wrapper.get('[data-testid="download-dialog"]').attributes('data-profile')).toBe('rtx6k/converted')
 
     await wrapper.get('[data-testid="deploy-profile-deploy"]').trigger('click')
@@ -349,7 +372,28 @@ describe('the deploy profile manifest page', () => {
     const status = wrapper.get('[data-testid="deploy-profile-check-status"]')
     expect(status.attributes('aria-label')).toContain('2 warnings')
     await status.trigger('click')
-    expect(wrapper.get('[data-testid="check-dialog"]').attributes('data-open')).toBe('true')
+    const dialog = wrapper.get('[data-testid="check-dialog"]')
+    expect(dialog.attributes('data-open')).toBe('true')
+    // The dialog shows the stored result the record holds, with when it was made.
+    expect(JSON.parse(dialog.attributes('data-stored') ?? 'null')).toEqual({
+      report: STORED_REPORT,
+      checkedAt: '2026-11-08T10:00:00Z',
+      failure: null,
+    })
+    wrapper.unmount()
+  })
+
+  it("shows the record's failure on the check button and hands it to the check dialog", async () => {
+    fetchDeployProfileRecord.mockRejectedValueOnce({
+      isAxiosError: true,
+      response: { status: 404, data: { detail: "Model catalog 'builtin' holds no deploy profile 'rtx6k/converted'" } },
+    })
+    const wrapper = await mountPage()
+    const status = wrapper.get('[data-testid="deploy-profile-check-status"]')
+    expect(status.attributes('aria-label')).toContain('open the full report')
+    const stored = JSON.parse(wrapper.get('[data-testid="check-dialog"]').attributes('data-stored') ?? 'null')
+    expect(stored.report).toBeNull()
+    expect(stored.failure.message).toBeTruthy()
     wrapper.unmount()
   })
 
@@ -406,28 +450,15 @@ describe('the deploy profile manifest page', () => {
     }
   })
 
-  it('opens on the overview with the listing\'s benchmark files, and the Files tab opens the files', async () => {
-    fetchModelCatalogDeployProfiles.mockResolvedValueOnce({
-      deployProfiles: [
-        {
-          deploy_profile_path: 'rtx6k/converted',
-          model_catalog_id: 'builtin',
-          sources: [],
-          images: [],
-          display: { name: 'Converted Model', subtitle: null },
-          check_errors: 0,
-          check_warnings: 0,
-          benchmarks: [{ path: 'benchmarks/2026-11-09-1000Z-llmperfbench.yaml' }],
-          shown_benchmark_path: 'benchmarks/2026-11-09-1000Z-llmperfbench.yaml',
-        },
-      ] as never,
-      errors: [],
-    })
+  it("opens on the overview with the profile's record, and the Files tab opens the files", async () => {
+    const shown = { kind: 'performance', path: 'benchmarks/2026-11-09-1000Z-llmperfbench.yaml', measured_on: '2026-11-09T10:00:00Z', gpu_product: null, gpu_count: null }
+    fetchDeployProfileRecord.mockResolvedValueOnce({ ...RECORD, benchmark_files: [shown], shown_benchmark_file: shown } as never)
     const wrapper = await mountPage(null, 'overview')
 
     const overview = wrapper.get('[data-testid="overview-stub"]')
-    expect(overview.attributes('data-shown')).toBe('benchmarks/2026-11-09-1000Z-llmperfbench.yaml')
-    expect(overview.attributes('data-benchmarks')).toContain('2026-11-09-1000Z-llmperfbench.yaml')
+    const record = JSON.parse(overview.attributes('data-record') ?? 'null')
+    expect(record.shown_benchmark_file.path).toBe('benchmarks/2026-11-09-1000Z-llmperfbench.yaml')
+    expect(record.benchmark_files).toEqual([shown])
     expect(wrapper.find('[data-testid="deploy-profile-file-tree"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="deploy-profile-tab-files"]').trigger('mousedown', { button: 0 })
@@ -467,5 +498,66 @@ describe('the deploy profile manifest page', () => {
     expect(wrapper.get('[data-testid="overview-stub"]').element).toBe(overview)
     expect(listDeployProfileFiles).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="deploy-profile-manifest-title"]').text()).toBe('Test Model')
+  })
+
+  it("shows its catalog's build status, and reads the record again when the build finished", async () => {
+    fetchDeployProfileRecord.mockClear()
+    const wrapper = await mountPage(null, 'overview')
+    const status = () => wrapper.get('[data-testid="deploy-profile-catalog-status"]')
+    expect(status().text()).toContain('Current')
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(1)
+
+    // A new revision is being built: the page says so and keeps what it shows.
+    const store = useDeployProfilesStore()
+    store.catalogs = [{
+      ...CURRENT_STATUS,
+      status: 'updating',
+      updating_to_revision_id: 'b'.repeat(40),
+      updating_progress: { profiles_built: 1, profiles_total: 4 },
+    }]
+    await flushPromises()
+    expect(status().text()).toContain('Updating 1/4')
+    expect(status().find('svg.animate-spin').exists()).toBe(true)
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="overview-stub"]').attributes('data-record')).not.toBe('null')
+
+    // The build finished: the rows come from the new revision, and the record is read again.
+    store.catalogs = [{ ...CURRENT_STATUS, rows_from_revision_id: 'b'.repeat(40) }]
+    await flushPromises()
+    expect(status().text()).toContain('Current')
+    expect(fetchDeployProfileRecord).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it("names a failed build of its catalog with the reason and a link to the error report", async () => {
+    fetchModelCatalogDeployProfiles.mockResolvedValueOnce({
+      deployProfiles: [],
+      errors: [],
+      catalogs: [{ ...CURRENT_STATUS, status: 'failed', failure: { message: 'The repository could not be read', error_report_id: 'er-1' } }],
+      filterOptions: {} as never,
+    })
+    const wrapper = await mountPage(null, 'overview')
+    const status = wrapper.get('[data-testid="deploy-profile-catalog-status"]')
+    expect(status.text()).toContain('Failed, showing the last good state')
+    expect(status.attributes('title')).toContain('The repository could not be read')
+    expect(status.get('[data-testid="deploy-profile-catalog-status-report"]').attributes('href')).toContain('er-1')
+    wrapper.unmount()
+  })
+
+  it('keeps what it shows while the record is read again after a commit', async () => {
+    const wrapper = await mountPage(null, 'overview')
+    let answer: (value: never) => void = () => {}
+    fetchDeployProfileRecord.mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+    const store = useDeployProfilesStore()
+    store.catalogs = [{ ...CURRENT_STATUS, rows_from_revision_id: 'c'.repeat(40) }]
+    await flushPromises()
+
+    // Still reading: the overview keeps the record it had.
+    expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record') ?? 'null')).not.toBeNull()
+    answer({ ...RECORD, built_from_revision_id: 'c'.repeat(40) } as never)
+    await flushPromises()
+    expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record') ?? 'null').built_from_revision_id)
+      .toBe('c'.repeat(40))
+    wrapper.unmount()
   })
 })

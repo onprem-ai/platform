@@ -240,3 +240,113 @@ def patch_catalog_modules(monkeypatch, name: str, value) -> None:
             patched = True
     if not patched:
         raise AttributeError(f"no catalog module has {name!r}")
+
+
+def built_deploy_profile(model_catalog_id: str, deploy_profile_path: str):
+    """The profile as this instance's held built state lists it (after an import, which
+    builds and waits); None when the held state does not list it."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(model_catalog_id)
+    return built.deploy_profile(deploy_profile_path) if built is not None else None
+
+
+def built_deploy_profile_paths(model_catalog_id: str) -> list[str]:
+    """Every profile path the held built state lists, sorted."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(model_catalog_id)
+    assert built is not None, f"model catalog {model_catalog_id} has no built state on this instance"
+    return sorted(profile.deploy_profile_path for profile in built.deploy_profiles)
+
+
+def invalid_built_deploy_profiles(model_catalog_id: str) -> list:
+    """The profiles the held built state lists as not readable."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(model_catalog_id)
+    assert built is not None, f"model catalog {model_catalog_id} has no built state on this instance"
+    return [profile for profile in built.deploy_profiles if not profile.valid]
+
+
+def change_built_deploy_profile(model_catalog_id: str, deploy_profile_path: str, **changes) -> None:
+    """Replace fields of one profile in the held built state (its key unchanged, so no
+    reader rebuilds it): how a test makes the catalog say something else now."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(model_catalog_id)
+    assert built is not None, f"model catalog {model_catalog_id} has no built state on this instance"
+    assert built.deploy_profile(deploy_profile_path) is not None, deploy_profile_path
+    model_catalog_built_states._held[model_catalog_id] = built.model_copy(
+        update={
+            "deploy_profiles": [
+                profile.model_copy(update=changes) if profile.deploy_profile_path == deploy_profile_path else profile
+                for profile in built.deploy_profiles
+            ]
+        }
+    )
+
+
+def remove_built_deploy_profiles(model_catalog_id: str, *deploy_profile_paths: str) -> None:
+    """Drop profiles from the held built state (all of them when no path is named): the
+    catalog no longer lists them."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    built = model_catalog_built_states.held(model_catalog_id)
+    assert built is not None, f"model catalog {model_catalog_id} has no built state on this instance"
+    model_catalog_built_states._held[model_catalog_id] = built.model_copy(
+        update={
+            "deploy_profiles": [
+                profile
+                for profile in built.deploy_profiles
+                if deploy_profile_paths and profile.deploy_profile_path not in deploy_profile_paths
+            ]
+        }
+    )
+
+
+def hold_built_deploy_profile(
+    model_catalog_id: str,
+    deploy_profile_path: str,
+    summary: dict | None,
+    *,
+    valid: bool = True,
+    marker_path: str | None = None,
+    model_catalog_revision_id: str | None = None,
+) -> None:
+    """Put one profile into this instance's held built state of a catalog, creating the
+    state when there is none: for a test whose catalog was never imported."""
+    from datetime import UTC, datetime
+
+    from control_plane.model_catalog_built_state import (
+        BuiltDeployProfile,
+        BuiltModelCatalog,
+        ModelCatalogBuildKey,
+        model_catalog_built_states,
+    )
+
+    held = model_catalog_built_states.held(model_catalog_id)
+    if held is None:
+        held = BuiltModelCatalog(
+            key=ModelCatalogBuildKey(
+                model_catalog_id=model_catalog_id,
+                model_catalog_revision_id=model_catalog_revision_id or "tree-" + "0" * 64,
+                code_version="0" * 16,
+                hardware_catalog_digest="0" * 16,
+            ),
+            built_at=datetime.now(UTC),
+            deploy_profiles=[],
+        )
+    profile = BuiltDeployProfile(
+        model_catalog_id=model_catalog_id,
+        model_catalog_revision_id=model_catalog_revision_id or held.key.model_catalog_revision_id,
+        deploy_profile_path=deploy_profile_path,
+        marker_path=marker_path or f"{deploy_profile_path}/ai-deploy.yaml",
+        deploy_profile_digest="tree-" + "0" * 64,
+        valid=valid,
+        error=None if valid else "___probe___ refused",
+        listing_entry=summary,
+    )
+    model_catalog_built_states._held[model_catalog_id] = held.model_copy(
+        update={"deploy_profiles": [*held.deploy_profiles, profile]}
+    )

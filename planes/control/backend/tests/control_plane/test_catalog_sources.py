@@ -92,7 +92,7 @@ async def test_the_checked_in_catalog_imports_every_config(
             assert revision is not None
             assert revision.deploy_profile_count >= 60
             assert revision.invalid_deploy_profile_count == 0
-            deploy_profiles, errors = await _indexed_deploy_profiles(
+            deploy_profiles, errors, _catalog_statuses = await _indexed_deploy_profiles(
                 database_session, None, None, object_store
             )
         assert errors == []
@@ -126,17 +126,26 @@ async def test_the_deploy_profile_list_envelope_names_the_key_the_frontend_reads
     """
     sessions, object_store = indexed_catalog
     async with sessions() as database_session:
-        payload = await catalog.list_deploy_profiles(
+        from control_plane.deploy_profile_reads import list_deploy_profiles
+
+        answer = await list_deploy_profiles(
             request=SimpleNamespace(
                 app=SimpleNamespace(state=SimpleNamespace(document_object_store=object_store))
             ),
             hardware=None,
             model_catalog_id=None,
+            limit=None,
+            cursor=None,
             _user=_A_USER,
             database_session=database_session,
         )
+    payload = answer.model_dump(mode="json")
 
-    assert set(payload) == {"deploy_profiles", "errors", "filter_options"}
+    assert set(payload) == {
+        "deploy_profiles", "total", "next_cursor", "catalogs", "errors", "filter_options"
+    }
+    # The import built the catalog's state on this instance before it answered.
+    assert [entry["status"] for entry in payload["catalogs"]] == ["current"]
     # The fixture catalog holds three valid ai-deploy profiles.
     assert len(payload["deploy_profiles"]) == 3
     assert len(payload["errors"]) == 0
@@ -155,16 +164,18 @@ async def test_the_deploy_profile_list_envelope_names_the_key_the_frontend_reads
 
 
 def test_a_deploy_profile_that_failed_to_parse_is_reported_by_the_name_the_page_renders() -> None:
-    """`ModelsPage.vue` renders `error.deploy_profile_path` in its load-error banner. A field
+    """`ModelsPage.vue` renders `error.deploy_profile_path` in its load-error banner, after
+    the name of the catalog `error.model_catalog_id` names. A field
     rename here would print `undefined:` in front of an operator's only explanation of why a
     catalog entry vanished, which is the worst place in the product to lose a name."""
     error = DeployProfileLoadError(
+        model_catalog_id="0199e1a2-0000-7000-8000-00000000c0a1",
         deploy_profile_path="meta--llama-3.1-8b",
         file="/catalog/meta/llama-3.1-8b/inference.yaml",
         error="ValueError: routing_model_id must be a non-empty string",
     )
 
-    assert set(error.model_dump()) == {"deploy_profile_path", "file", "error"}
+    assert set(error.model_dump()) == {"model_catalog_id", "deploy_profile_path", "file", "error"}
 
 
 async def test_an_ai_deploy_profiles_weights_and_images_load_for_downloads(
@@ -189,25 +200,6 @@ async def test_an_ai_deploy_profiles_weights_and_images_load_for_downloads(
     ]
     assert [image.model_image_id for image in images] == ["vllm/vllm-openai:v0.19.1-cu130"]
     assert [image.expected_digest for image in images] == [VLLM_DIGEST]
-
-
-
-
-async def test_a_summary_stored_before_benchmark_files_lists_no_benchmark(indexed_catalog) -> None:
-    """A catalog imported before profiles kept benchmark files stored "benchmarks": null;
-    the listing answers an empty list until the next import rebuilds it, so the page
-    reads a list for every profile."""
-    from control_plane.models import ModelCatalogDeployProfileRow
-
-    sessions, object_store = indexed_catalog
-    async with sessions() as database_session:
-        rows = (await database_session.scalars(select(ModelCatalogDeployProfileRow))).all()
-        for row in rows:
-            row.summary = {**(row.summary or {}), "benchmarks": None}
-        await database_session.commit()
-        deploy_profiles, _errors = await _indexed_deploy_profiles(database_session, None, None, object_store)
-    assert deploy_profiles
-    assert all(config["benchmarks"] == [] for config in deploy_profiles)
 
 
 def _gpu_inventory(gpu_count: int, gpu_display_name: str, *, removed_mig_slice: bool = False) -> dict:

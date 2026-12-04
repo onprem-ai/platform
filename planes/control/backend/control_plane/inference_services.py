@@ -150,7 +150,6 @@ from control_plane.model_weights import (
 )
 from control_plane.ai_deploy_profiles import weights_sources
 from control_plane.models import (
-    ModelCatalogDeployProfileRow,
     ObservedInferenceNodeMaintenanceRow,
     DeploymentPlanFileRow,
     DeploymentPlanRow,
@@ -4142,17 +4141,19 @@ async def get_running_deploy_profile(
     # The profile's directory relative to the catalog's root, from the catalog's listing:
     # a profile path is written from the repository's root, which differs from it when
     # the catalog reads a subdirectory. A profile the catalog no longer lists, or a
-    # revision whose content is no longer stored, leaves nothing to compare with.
-    marker_path = (
-        await database_session.scalar(
-            select(ModelCatalogDeployProfileRow.marker_path).where(
-                ModelCatalogDeployProfileRow.model_catalog_id == service.model_catalog_id,
-                ModelCatalogDeployProfileRow.deploy_profile_path == service.deploy_profile_path,
+    # revision whose content is no longer stored, leaves nothing to compare with; so
+    # does a catalog whose state could not be built (its failure is reported, and the
+    # model list says so).
+    marker_path: str | None = None
+    if edited and service.model_catalog_revision_id is not None:
+        from control_plane.model_catalog_built_state import model_catalog_built_states
+
+        listed = (
+            await model_catalog_built_states.deploy_profiles_of(
+                database_session, {service.model_catalog_id}, object_store, skip_failed=True, wait_for_current=False
             )
-        )
-        if edited and service.model_catalog_revision_id is not None
-        else None
-    )
+        ).get((service.model_catalog_id, service.deploy_profile_path))
+        marker_path = listed.marker_path if listed is not None else None
     if marker_path is not None and service.model_catalog_revision_id is not None:
         catalog_files = (
             await read_catalog_profile_directory(

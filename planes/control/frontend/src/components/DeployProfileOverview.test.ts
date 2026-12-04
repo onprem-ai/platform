@@ -1,6 +1,10 @@
 /**
  * The deploy profile overview: the profile's GPU memory, benchmarks, journal and check
  * results, each region filled by its own read, with a spinner until it answered.
+ *
+ * The page hands it the profile's record (`deploy-profiles/get`): the benchmark files in
+ * short and the stored check result. The overview reads the document itself, and each
+ * benchmark file it shows in full from its kind's route, once.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,23 +23,44 @@ vi.mock('@unovis/vue', () => ({
   VisCrosshair: { template: '<div />' },
   VisTooltip: { template: '<div />' },
 }))
-const reads = vi.hoisted(() => ({ detail: vi.fn(), check: vi.fn() }))
+const reads = vi.hoisted(() => ({ detail: vi.fn() }))
 vi.mock('@/utils/deployProfileOverview', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/utils/deployProfileOverview')>()),
-  fetchDeployProfileDetail: reads.detail,
+  fetchDeployProfileDocument: reads.detail,
 }))
-vi.mock('@/utils/deployProfileChecks', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/utils/deployProfileChecks')>()),
-  fetchDeployProfileCheck: reads.check,
+// The benchmark files' routes: each answers the file at `params.path` as the control
+// plane does, its content and its computed figures apart.
+const benchmarkFileRoutes = vi.hoisted(() => ({
+  answers: new Map<string, unknown>(),
+  pending: false,
 }))
+vi.mock('axios', async (importOriginal) => {
+  const actual = (await importOriginal<typeof import('axios')>()).default
+  return {
+    default: {
+      isAxiosError: actual.isAxiosError,
+      get: vi.fn((url: string, config?: { params?: { path?: string } }) => {
+        if (benchmarkFileRoutes.pending) return new Promise(() => {})
+        const answer = benchmarkFileRoutes.answers.get(config?.params?.path ?? '')
+        return answer === undefined
+          ? Promise.reject(new Error(`${url} holds no benchmark file ${config?.params?.path}`))
+          : Promise.resolve({ data: answer })
+      }),
+    },
+  }
+})
 
+import axios from 'axios'
 import DeployProfileOverview from '@/components/DeployProfileOverview.vue'
+import type { CheckReport } from '@/utils/deployProfileChecks'
+import type { ApiFailure } from '@/utils/error'
 import type {
   DeployProfileBenchmark,
   DeployProfileEmbeddingBenchmark,
   DeployProfileDecisionBenchmark,
   DeployProfileOcrBenchmark,
 } from '@/utils/deployProfileOverview'
+import type { BenchmarkKind, DeployProfileBenchmarkFileEntry, DeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
 
 const GIB = 1 << 30
 
@@ -56,7 +81,7 @@ const DETAIL = {
   licenses: [],
 }
 
-const REPORT = {
+const REPORT: CheckReport = {
   deploy_profile_path: 'rtx6k/qwen',
   model_catalog_revision_id: 'a'.repeat(40),
   problems: [
@@ -196,29 +221,97 @@ const OCR_BENCHMARK: DeployProfileOcrBenchmark = {
   },
 }
 
-function mountOverview(props: Partial<InstanceType<typeof DeployProfileOverview>['$props']> = {}) {
+/** The profile as a test describes it: its benchmark files by kind, the one each card
+ * shows, and the stored check result. A kind's files null: the record has not answered. */
+interface ProfileSpec {
+  benchmarks?: DeployProfileBenchmark[] | null
+  shownBenchmarkPath?: string | null
+  embeddingModel?: boolean
+  embeddingBenchmarks?: DeployProfileEmbeddingBenchmark[] | null
+  shownEmbeddingBenchmarkPath?: string | null
+  ocrBenchmarks?: DeployProfileOcrBenchmark[]
+  shownOcrBenchmarkPath?: string | null
+  decisionBenchmarks?: DeployProfileDecisionBenchmark[]
+  shownDecisionBenchmarkPath?: string | null
+  check?: CheckReport
+  recordFailure?: ApiFailure | null
+}
+
+type AnyFile = DeployProfileBenchmark | DeployProfileEmbeddingBenchmark | DeployProfileOcrBenchmark | DeployProfileDecisionBenchmark
+
+function entryOf(kind: BenchmarkKind, file: AnyFile): DeployProfileBenchmarkFileEntry {
+  const gpu = file.subject?.hardware?.gpu
+  return { kind, path: file.path, measured_on: file.measured_on, gpu_product: gpu?.product ?? null, gpu_count: gpu?.count ?? null }
+}
+
+/** A file as its kind's route answers it: the content without its path, and the figures. */
+function answerOf(file: AnyFile): unknown {
+  const { path: filePath, ...rest } = file as AnyFile & Record<string, unknown>
+  const figures = 'peak_rates' in rest ? rest.peak_rates : rest.peak_figures
+  delete rest.peak_rates
+  delete rest.peak_figures
+  return { path: filePath, benchmark: rest, computed_figures: figures }
+}
+
+function recordOf(spec: ProfileSpec): DeployProfileRecord | null {
+  if (spec.benchmarks === null || spec.embeddingBenchmarks === null || spec.recordFailure) return null
+  const kinds: [BenchmarkKind, AnyFile[], string | null | undefined][] = [
+    ['performance', spec.benchmarks ?? [BENCHMARK], spec.benchmarks === undefined ? BENCHMARK.path : spec.shownBenchmarkPath],
+    ['embedding', spec.embeddingBenchmarks ?? [], spec.shownEmbeddingBenchmarkPath],
+    ['ocr', spec.ocrBenchmarks ?? [], spec.shownOcrBenchmarkPath],
+    ['decision', spec.decisionBenchmarks ?? [], spec.shownDecisionBenchmarkPath],
+  ]
+  const shown = (kind: BenchmarkKind) => {
+    const [, files, shownPath] = kinds.find(([candidate]) => candidate === kind)!
+    const file = files.find((candidate) => candidate.path === shownPath)
+    return file === undefined ? null : entryOf(kind, file)
+  }
+  return {
+    model_catalog_id: 'builtin',
+    deploy_profile_path: 'rtx6k/qwen',
+    embedding: spec.embeddingModel ?? false,
+    benchmark_files: kinds.flatMap(([kind, files]) => files.map((file) => entryOf(kind, file))),
+    shown_benchmark_file: shown('performance'),
+    shown_embedding_benchmark_file: shown('embedding'),
+    shown_ocr_benchmark_file: shown('ocr'),
+    shown_decision_benchmark_file: shown('decision'),
+    shown_agentic_results_by_suite: {},
+    stored_check_result: spec.check ?? REPORT,
+    checked_at: '2026-11-08T10:00:00Z',
+  } as unknown as DeployProfileRecord
+}
+
+function mountOverview(spec: ProfileSpec = {}, options: { attachTo?: HTMLElement } = {}) {
+  for (const file of [
+    ...(spec.benchmarks ?? [BENCHMARK]),
+    ...(spec.embeddingBenchmarks ?? []),
+    ...(spec.ocrBenchmarks ?? []),
+    ...(spec.decisionBenchmarks ?? []),
+  ]) {
+    benchmarkFileRoutes.answers.set(file.path, answerOf(file))
+  }
   return mount(DeployProfileOverview, {
     props: {
       modelCatalogId: 'builtin',
       deployProfilePath: 'rtx6k/qwen',
-      benchmarks: [BENCHMARK],
-      benchmarksFailure: null,
-      shownBenchmarkPath: BENCHMARK.path,
-      ...props,
+      record: recordOf(spec),
+      recordFailure: spec.recordFailure ?? null,
     },
-    global: { stubs: { InfoHint: { template: '<span />' } } },
+    global: { stubs: { InfoHint: { template: '<span />' }, RouterLink: true } },
+    ...options,
   })
 }
 
 afterEach(() => {
   reads.detail.mockReset()
-  reads.check.mockReset()
+  benchmarkFileRoutes.answers.clear()
+  benchmarkFileRoutes.pending = false
+  vi.mocked(axios.get).mockClear()
 })
 
 describe('the deploy profile overview', () => {
   it('shows a spinner in each region until its read answered, never a value', async () => {
     reads.detail.mockReturnValue(new Promise(() => {}))
-    reads.check.mockReturnValue(new Promise(() => {}))
     const wrapper = mountOverview({ benchmarks: null })
     await flushPromises()
 
@@ -230,12 +323,10 @@ describe('the deploy profile overview', () => {
 
   it('counts the journal entries and what the checker found', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
     expect(reads.detail).toHaveBeenCalledWith('builtin', 'rtx6k/qwen')
-    expect(reads.check).toHaveBeenCalledWith('builtin', 'rtx6k/qwen')
     expect(wrapper.get('[data-testid="overview-fact-journal"]').text()).toContain('2')
     expect(wrapper.get('[data-testid="overview-fact-passed"]').text()).toContain('2')
     expect(wrapper.get('[data-testid="overview-fact-errors"]').text()).toContain('0')
@@ -250,7 +341,6 @@ describe('the deploy profile overview', () => {
 
   it('breaks the GPU memory into its measured parts and the headroom of the booking', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -279,7 +369,6 @@ describe('the deploy profile overview', () => {
       ...DETAIL,
       deploy_profile: { ...DETAIL.deploy_profile, runtime: { engine: 'vllm' } },
     })
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -289,7 +378,6 @@ describe('the deploy profile overview', () => {
 
   it('states the monthly throughput and the sessions the KV cache holds', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -309,14 +397,13 @@ describe('the deploy profile overview', () => {
 
   it('lists mixed-load first in the legend, and a click shows only that workload until clicked again', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const mixed = {
       workload: 'mixed-load/1.0.0',
       stop_reason: 'plateau',
       plateau_concurrency: 2,
       levels: { concurrency: [1, 2], decode_tokens_per_second: [50, 90] },
     }
-    const wrapper = mountOverview({ benchmarks: [{ ...BENCHMARK, results: [...BENCHMARK.results, mixed] }] })
+    const wrapper = mountOverview({ benchmarks: [{ ...BENCHMARK, results: [...BENCHMARK.results, mixed] }], shownBenchmarkPath: BENCHMARK.path })
     await flushPromises()
 
     const legend = wrapper.findAll('[data-testid="overview-workloads"] button')
@@ -344,7 +431,6 @@ describe('the deploy profile overview', () => {
 
   it('draws the four performance charts for the selected benchmark', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -367,7 +453,6 @@ describe('the deploy profile overview', () => {
 
   it('states the rates of one request alone and of all requests together', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -389,7 +474,6 @@ describe('the deploy profile overview', () => {
 
   it('shows the peak rates the control plane computed, each with its workload', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     // The page computes nothing: it shows what the control plane answered, so the model
     // card and this page show the same figures.
     const benchmark = {
@@ -401,7 +485,7 @@ describe('the deploy profile overview', () => {
         concurrent_prefill: { tokens_per_second: 40000, concurrency: 8, workload: 'max-prefill/1.0.0' },
       },
     }
-    const wrapper = mountOverview({ benchmarks: [benchmark] })
+    const wrapper = mountOverview({ benchmarks: [benchmark], shownBenchmarkPath: BENCHMARK.path })
     await flushPromises()
 
     const tile = (key: string) => wrapper.get(`[data-testid="overview-capacity-${key}"]`).text()
@@ -416,7 +500,6 @@ describe('the deploy profile overview', () => {
 
   it('draws the max context and the rates above the charts: decode alone and together, then prefill', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -434,9 +517,8 @@ describe('the deploy profile overview', () => {
     expect(html.indexOf('data-testid="overview-capacity"')).toBeLessThan(html.indexOf('data-testid="overview-fact-passed"'))
   })
 
-  it('shows a spinner in the rate tiles until the benchmarks answered', async () => {
+  it('shows a spinner in the rate tiles until the record answered', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({ benchmarks: null })
     await flushPromises()
 
@@ -449,8 +531,7 @@ describe('the deploy profile overview', () => {
 
   it('names the shown benchmark by when it ran and its GPU', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
-    const wrapper = mountOverview({ benchmarks: [{ ...BENCHMARK, measured_on: '2026-11-09T10:00:00Z' }] })
+    const wrapper = mountOverview({ benchmarks: [{ ...BENCHMARK, measured_on: '2026-11-09T10:00:00Z' }], shownBenchmarkPath: BENCHMARK.path })
     await flushPromises()
 
     const select = wrapper.get('[data-testid="overview-benchmark-select"]')
@@ -461,7 +542,6 @@ describe('the deploy profile overview', () => {
 
   it('shows the absence marker when the profile has no benchmark', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({ benchmarks: [], shownBenchmarkPath: null })
     await flushPromises()
 
@@ -469,10 +549,11 @@ describe('the deploy profile overview', () => {
     expect(wrapper.get('[data-testid="overview-benchmark-select"]').attributes('disabled')).toBeDefined()
   })
 
-  it('shows the control plane reason when the check could not run', async () => {
+  it("shows the control plane's reason when the profile's record could not be read", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockRejectedValue(new Error('The catalog is still importing; retry in a minute'))
-    const wrapper = mountOverview()
+    const wrapper = mountOverview({
+      recordFailure: { message: 'The catalog is still importing; retry in a minute', errorReportId: null },
+    })
     await flushPromises()
 
     expect(wrapper.get('[data-testid="overview-fact-passed"]').text()).toContain('Could not be read')
@@ -481,7 +562,6 @@ describe('the deploy profile overview', () => {
 
   it('opens each performance chart in a large view and closes it again', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -505,7 +585,6 @@ describe('the deploy profile overview', () => {
   it('opens the GPU memory chart in a large view once the profile was read', async () => {
     let answer: (value: typeof DETAIL) => void = () => {}
     reads.detail.mockReturnValue(new Promise((resolve) => { answer = resolve }))
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview()
     await flushPromises()
 
@@ -527,7 +606,6 @@ describe('the deploy profile overview', () => {
 
   it("shows an embedding model's query latency, query and indexing throughput, never tokens per second", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({
       embeddingModel: true,
       embeddingBenchmarks: [EMBEDDING_BENCHMARK],
@@ -556,7 +634,6 @@ describe('the deploy profile overview', () => {
 
   it("marks an embedding model's figure absent with its reason when its workload was not measured", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({
       embeddingModel: true,
       embeddingBenchmarks: [{ ...EMBEDDING_BENCHMARK, peak_figures: { ...EMBEDDING_BENCHMARK.peak_figures, indexing_throughput: null } }],
@@ -571,7 +648,6 @@ describe('the deploy profile overview', () => {
 
   it('keeps OCR and decision files out of the performance view: its selector lists the text generation benchmarks only', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({
       ocrBenchmarks: [OCR_BENCHMARK],
       shownOcrBenchmarkPath: OCR_BENCHMARK.path,
@@ -592,7 +668,6 @@ describe('the deploy profile overview', () => {
 
   it('says where the OCR and decision files are when the profile has no text generation benchmark', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({
       benchmarks: [],
       shownBenchmarkPath: null,
@@ -607,15 +682,10 @@ describe('the deploy profile overview', () => {
 
   it("draws an OCR file's curves over concurrency in its section's dialog, with the performance view's charts", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
-    const attached = mount(DeployProfileOverview, {
-      props: {
-        modelCatalogId: 'builtin', deployProfilePath: 'rtx6k/qwen', benchmarks: [BENCHMARK], benchmarksFailure: null,
-        shownBenchmarkPath: BENCHMARK.path, ocrBenchmarks: [OCR_BENCHMARK], shownOcrBenchmarkPath: OCR_BENCHMARK.path,
-      },
-      global: { stubs: { InfoHint: { template: '<span />' } } },
-      attachTo: document.body,
-    })
+    const attached = mountOverview(
+      { ocrBenchmarks: [OCR_BENCHMARK], shownOcrBenchmarkPath: OCR_BENCHMARK.path },
+      { attachTo: document.body },
+    )
     await flushPromises()
     await attached.get('[data-testid="ocr-benchmarks-details"]').trigger('click')
     await flushPromises()
@@ -631,15 +701,10 @@ describe('the deploy profile overview', () => {
 
   it("draws a decision file's curves, the correct answers included, in its section's dialog", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
-    const attached = mount(DeployProfileOverview, {
-      props: {
-        modelCatalogId: 'builtin', deployProfilePath: 'rtx6k/qwen', benchmarks: [BENCHMARK], benchmarksFailure: null,
-        shownBenchmarkPath: BENCHMARK.path, decisionBenchmarks: [DECISION_BENCHMARK], shownDecisionBenchmarkPath: DECISION_BENCHMARK.path,
-      },
-      global: { stubs: { InfoHint: { template: '<span />' } } },
-      attachTo: document.body,
-    })
+    const attached = mountOverview(
+      { decisionBenchmarks: [DECISION_BENCHMARK], shownDecisionBenchmarkPath: DECISION_BENCHMARK.path },
+      { attachTo: document.body },
+    )
     await flushPromises()
     await attached.get('[data-testid="decisions-benchmarks-details"]').trigger('click')
     await flushPromises()
@@ -653,7 +718,6 @@ describe('the deploy profile overview', () => {
 
   it("marks a decision file's accuracy absent in its section when it made no full pass", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const wrapper = mountOverview({
       decisionBenchmarks: [{ ...DECISION_BENCHMARK, peak_figures: { ...DECISION_BENCHMARK.peak_figures, accuracy: null } }],
       shownDecisionBenchmarkPath: DECISION_BENCHMARK.path,
@@ -665,7 +729,6 @@ describe('the deploy profile overview', () => {
 
   it('draws a section per benchmark kind only when the profile has a file of that kind', async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
     const without = mountOverview()
     await flushPromises()
     expect(without.find('[data-testid="ocr-benchmarks"]').exists()).toBe(false)
@@ -682,14 +745,70 @@ describe('the deploy profile overview', () => {
     expect(withFiles.get('[data-testid="decisions-benchmarks"] h2').text()).toBe('Decisions')
   })
 
-  it("shows a spinner in an embedding model's tiles until the listing answered", async () => {
+  it("shows a spinner in an embedding model's tiles until its benchmark file answered", async () => {
     reads.detail.mockResolvedValue(DETAIL)
-    reads.check.mockResolvedValue(REPORT)
-    const wrapper = mountOverview({ embeddingModel: true, embeddingBenchmarks: null, benchmarks: null })
+    benchmarkFileRoutes.pending = true
+    const wrapper = mountOverview({
+      embeddingModel: true,
+      embeddingBenchmarks: [EMBEDDING_BENCHMARK],
+      shownEmbeddingBenchmarkPath: EMBEDDING_BENCHMARK.path,
+    })
     await flushPromises()
 
     const tile = wrapper.get('[data-testid="overview-capacity-query-latency"]')
     expect(tile.find('svg.animate-spin').exists()).toBe(true)
     expect(tile.text()).not.toContain('N/A')
+  })
+
+  it("reads the selected file in full from its kind's route, once, and shows a spinner until it answered", async () => {
+    reads.detail.mockResolvedValue(DETAIL)
+    benchmarkFileRoutes.pending = true
+    const wrapper = mountOverview()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="overview-performance-loading"]').exists()).toBe(true)
+    const fileReads = vi.mocked(axios.get).mock.calls.filter(([url]) => String(url).includes('-benchmarks/get'))
+    expect(fileReads).toEqual([
+      [
+        '/api/v1/model-catalog/deploy-profiles/performance-benchmarks/get',
+        { params: { model_catalog_id: 'builtin', deploy_profile_path: 'rtx6k/qwen', path: BENCHMARK.path } },
+      ],
+    ])
+  })
+
+  it("shows the control plane's reason when the selected file could not be read", async () => {
+    reads.detail.mockResolvedValue(DETAIL)
+    const wrapper = mountOverview({ benchmarks: [] , shownBenchmarkPath: null })
+    // The record names a file its route does not hold.
+    await wrapper.setProps({
+      record: recordOf({ benchmarks: [{ ...BENCHMARK, path: 'benchmarks/gone.yaml' }], shownBenchmarkPath: 'benchmarks/gone.yaml' }),
+    })
+    benchmarkFileRoutes.answers.delete('benchmarks/gone.yaml')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="overview-benchmarks-error"]').text()).toContain('holds no benchmark file benchmarks/gone.yaml')
+  })
+
+  it('reads its document and benchmark files again when the profile is built from another revision', async () => {
+    reads.detail.mockResolvedValue(DETAIL)
+    const fileReads = () =>
+      vi.mocked(axios.get).mock.calls.filter(([url]) => String(url).includes('performance-benchmarks/get')).length
+    const builtFrom = (revision: string) => ({ ...recordOf({})!, built_from_revision_id: revision }) as DeployProfileRecord
+    const wrapper = mountOverview()
+    await wrapper.setProps({ record: builtFrom('a'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(1)
+    expect(reads.detail).toHaveBeenCalledTimes(1)
+
+    // The same build answered again (the record read once more): nothing is read.
+    await wrapper.setProps({ record: builtFrom('a'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(1)
+
+    // A commit or a finished catalog build: the same path may hold other content.
+    await wrapper.setProps({ record: builtFrom('b'.repeat(40)) })
+    await flushPromises()
+    expect(fileReads()).toBe(2)
+    expect(reads.detail).toHaveBeenCalledTimes(2)
   })
 })

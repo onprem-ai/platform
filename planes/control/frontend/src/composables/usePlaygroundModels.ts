@@ -18,9 +18,9 @@
  */
 
 import { computed, ref, type Ref } from 'vue'
-import { formatApiErrorWithReport } from '@/utils/error'
 import { deriveModelModalities } from '@/utils/modelModalities'
-import { fetchModelCatalogDeployProfiles, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { deployProfileKey, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { useDeployProfiles } from '@/stores/deployProfiles'
 import { routableModelsView } from '@/utils/routableModelGroups'
 import { useLiveStream } from '@/stores/liveStats'
 import { useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
@@ -92,6 +92,7 @@ export interface PlaygroundModel {
 
 /** What the catalog deploy profile carries that the playground reads. */
 interface PlaygroundCatalogEntry {
+  model_catalog_id: string
   /** The profile's directory from its repository's root. */
   deploy_profile_path: string
   routing_model_id: string | null
@@ -153,10 +154,20 @@ function buildPlaygroundModel(
 }
 
 export function usePlaygroundModels() {
-  const catalogEntries = ref<PlaygroundCatalogEntry[]>([])
-  const loading = ref(false)
-  /** Catalog fetch failure -- the rail must show this, never an empty list. */
-  const modelListError: Ref<string | null> = ref(null)
+  // The deploy profiles come from the one shared list (stores/deployProfiles.ts), read
+  // once per sign-in and kept current by its store.
+  const deployProfiles = useDeployProfiles()
+  const catalogEntries = computed<PlaygroundCatalogEntry[]>(() => deployProfiles.rows ?? [])
+  /** No answer yet: the rail shows its spinner. */
+  const loading = computed(() => deployProfiles.loading)
+  /** Catalog read failure -- the rail must show this, never an empty list. */
+  const modelListError = computed<string | null>(() => {
+    const failure = deployProfiles.failure
+    if (failure === null) return null
+    return failure.errorReportId === null
+      ? failure.message
+      : `${failure.message} (error report ${failure.errorReportId})`
+  })
   /** Endpoint config failure -- code snippets fall back to a placeholder base URL. */
   const endpointError: Ref<string | null> = ref(null)
 
@@ -182,28 +193,30 @@ export function usePlaygroundModels() {
       {
         availability: RoutingModelAvailability
         availabilityReason: string | null
-        deployProfilePaths: string[]
+        deployProfiles: { modelCatalogId: string; deployProfilePath: string }[]
       }
     >()
     for (const group of routableModelsView(liveStats.inferenceServiceInventory).modelGroups) {
       byName.set(group.routingModelId, {
         availability: group.availability,
         availabilityReason: group.availabilityReason,
-        deployProfilePaths: group.deployProfilePaths,
+        deployProfiles: group.deployProfiles,
       })
     }
     return byName
   })
 
   const playgroundModels = computed<PlaygroundModel[]>(() => {
-    const catalogById = new Map(catalogEntries.value.map((entry) => [entry.deploy_profile_path, entry]))
+    const catalogById = new Map(
+      catalogEntries.value.map((entry) => [deployProfileKey(entry.model_catalog_id, entry.deploy_profile_path), entry]),
+    )
     const models: PlaygroundModel[] = []
     for (const [routingModelId, state] of servingModels.value) {
       // The first catalog entry among this name's deploy profiles wins; several
       // profiles (quant variants) may serve one name and they declare the same API.
       let catalogEntry: PlaygroundCatalogEntry | null = null
-      for (const profileId of state.deployProfilePaths) {
-        const candidate = catalogById.get(profileId)
+      for (const profile of state.deployProfiles) {
+        const candidate = catalogById.get(deployProfileKey(profile.modelCatalogId, profile.deployProfilePath))
         if (candidate !== undefined) {
           catalogEntry = candidate
           break
@@ -223,27 +236,15 @@ export function usePlaygroundModels() {
     return models.sort((left, right) => left.aiModelId.localeCompare(right.aiModelId))
   })
 
-  async function fetchModelList(): Promise<void> {
-    loading.value = true
-    modelListError.value = null
-    try {
-      const catalogResponse = await fetchModelCatalogDeployProfiles<PlaygroundCatalogEntry>()
-      catalogEntries.value = catalogResponse.deployProfiles
-    } catch (err: unknown) {
-      modelListError.value = formatApiErrorWithReport(err, 'Failed to load the model catalog')
-    } finally {
-      loading.value = false
-    }
-  }
-
   async function fetchEndpoints(): Promise<void> {
     endpointError.value = null
     await refreshGatewayEndpoints()
     endpointError.value = gatewayEndpointsError.value
   }
 
+  /** Read the shared deploy profile list and the endpoints again, side by side. */
   async function refresh(): Promise<void> {
-    await Promise.all([fetchModelList(), fetchEndpoints()])
+    await Promise.all([deployProfiles.refresh(), fetchEndpoints()])
   }
 
   return {

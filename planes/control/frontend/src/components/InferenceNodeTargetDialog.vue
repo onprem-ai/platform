@@ -16,13 +16,28 @@
         </DialogDescription>
       </DialogHeader>
 
-      <!-- What will appear on the node, so the operator knows before choosing it. -->
+      <!-- What will appear on the node, so the operator knows before choosing it: read
+           from the profile's record when the dialog opens. -->
+      <div
+        v-if="record === null && recordFailure === null"
+        class="flex items-center py-1"
+        data-testid="target-dialog-downloads-loading"
+      >
+        <Loader2 class="h-3.5 w-3.5 animate-spin text-muted-foreground" aria-label="Loading" />
+      </div>
+      <ApiFailureMessage
+        v-else-if="recordFailure !== null"
+        :failure="recordFailure"
+        data-testid="target-dialog-downloads-error"
+        class="select-text whitespace-pre-wrap break-words text-xs text-destructive"
+      />
       <ul
-        v-if="config && (config.sources.length > 0 || config.images.length > 0)"
+        v-else-if="record !== null && (record.sources.length > 0 || record.images.length > 0)"
         class="flex min-w-0 flex-col gap-1 text-xs text-muted-foreground"
+        data-testid="target-dialog-downloads"
       >
         <li
-          v-for="source in config.sources"
+          v-for="source in record.sources"
           :key="`model-weight/${modelWeightInventoryKey(source)}`"
           class="flex min-w-0 items-center gap-2"
         >
@@ -35,7 +50,7 @@
           </span>
         </li>
         <li
-          v-for="image in config.images"
+          v-for="image in record.images"
           :key="`model-image/${image.model_image_id}`"
           class="flex min-w-0 items-center gap-2"
         >
@@ -166,16 +181,14 @@
 
 <script lang="ts">
 import type { DeployProfileDisplay as ExportedDisplay } from '@/utils/modelCatalogDeployProfiles'
-import type { DeployProfileModelImage as ExportedImage, DeployProfileModelWeightSource as ExportedSource } from '@/utils/modelArtifactPhases'
 
-/** What the dialog needs about the deploy profile it downloads. */
+/** What the dialog needs about the deploy profile it downloads. The weights and images
+ * it fetches are read from the profile's record when the dialog opens. */
 export interface InferenceNodeTargetDialogProfile {
   /** The profile's directory from its repository's root. */
   deploy_profile_path: string
   /** The catalog the profile was listed from. */
-  model_catalog_id: string | null
-  sources: ExportedSource[]
-  images: ExportedImage[]
+  model_catalog_id: string
   /** The profile's name and the line the author highlights under it (the marker's
    * display.name and display.subtitle); the subtitle tells apart profiles that share
    * a name. */
@@ -208,7 +221,8 @@ import {
 import { RouteNames } from '@/router/route-names'
 import { useLiveStream, type InferenceNodeOverview } from '@/stores/liveStats'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
-import { errorReportIdOf, showFailureToast, type ApiFailure } from '@/utils/error'
+import { apiFailureOf, errorReportIdOf, showFailureToast, type ApiFailure } from '@/utils/error'
+import { fetchDeployProfileRecord, type DeployProfileRecord } from '@/utils/modelCatalogDeployProfiles'
 import {
   inferenceNodeDisplayName,
   inferenceNodeStatusClass,
@@ -283,16 +297,14 @@ function rowDisabledReasons(
   return [...reasons, ...downloadDisabledReasons(displayName, modelArtifactState)]
 }
 
-/** The control plane's verdict for the profile on one node. A default-catalog
- * listing without a catalog id matches the verdict for any catalog of that id,
- * as the download itself is then read from the default catalog. */
+/** The control plane's verdict for the profile on one node. */
 function stateOnNode(
-  config: { deploy_profile_path: string; model_catalog_id: string | null },
+  config: { deploy_profile_path: string; model_catalog_id: string },
   inferenceNodeId: string,
 ): DeployProfileModelArtifactStateOnNode {
   const status = (liveStats.modelArtifactInventory?.deploy_profile_download_statuses ?? []).find(
     (candidate) => candidate.deploy_profile_path === config.deploy_profile_path
-      && (config.model_catalog_id === null || candidate.model_catalog_id === config.model_catalog_id),
+      && candidate.model_catalog_id === config.model_catalog_id,
   )
   if (status === undefined) return null
   const onNode = (nodes: { inference_node_id: string }[]) =>
@@ -326,11 +338,35 @@ const errorMessage = ref<ApiFailure | null>(null)
 
 const busy = computed(() => startingOnInferenceNodeId.value !== null)
 
-// Every open starts from nothing failed.
+/** The profile's record: the weights and images the download fetches; null until the
+ * control plane answered. */
+const record = ref<DeployProfileRecord | null>(null)
+const recordFailure = ref<ApiFailure | null>(null)
+let recordRequest = 0
+
+async function loadRecord(config: InferenceNodeTargetDialogProfile): Promise<void> {
+  const request = ++recordRequest
+  record.value = null
+  recordFailure.value = null
+  try {
+    const answer = await fetchDeployProfileRecord(config.model_catalog_id, config.deploy_profile_path)
+    if (request === recordRequest) record.value = answer
+  } catch (error: unknown) {
+    if (request === recordRequest) {
+      recordFailure.value = apiFailureOf(error, 'What this model downloads could not be read')
+    }
+  }
+}
+
+// Every open starts from nothing failed, and reads what the profile downloads.
 watch(
-  () => props.open,
-  (open) => {
-    if (!open) errorMessage.value = null
+  () => [props.open, props.config?.model_catalog_id, props.config?.deploy_profile_path] as const,
+  ([open]) => {
+    if (!open) {
+      errorMessage.value = null
+      return
+    }
+    if (props.config) void loadRecord(props.config)
   },
   { immediate: true },
 )

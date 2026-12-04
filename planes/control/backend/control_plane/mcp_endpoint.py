@@ -96,6 +96,7 @@ from control_plane.jmespath_selection import (
 from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.request_identity import mark_rejected, mark_unauthenticated, mcp_tool_call
+from control_plane.short_rows import SHORT_ROWS_KEY
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -192,6 +193,9 @@ class McpOperation(BaseModel):
     #: Query parameter names, for routes that read their input from the query
     #: string; a route with a request body sends the arguments as JSON instead.
     query_parameter_names: list[str]
+    #: A list that answers one short row per record (``control_plane.short_rows``):
+    #: where an agent starts, as with an overview.
+    short_rows: bool = False
     has_body: bool
 
 
@@ -405,6 +409,7 @@ def _route_operations(application: FastAPI) -> list[McpOperation]:
                         if parameter.get("in") == "query"
                     ],
                     has_body="requestBody" in specification_operation,
+                    short_rows=bool((route.openapi_extra or {}).get(SHORT_ROWS_KEY)),
                 )
             )
     return operations
@@ -622,10 +627,13 @@ def _flat_input_schema(operation: McpOperation) -> dict[str, Any]:
 
 
 def _is_overview(operation: McpOperation) -> bool:
-    """An overview: ``overview`` itself, or ``<collection>_overview`` in an area that holds
-    several collections (``deploy_profiles_overview`` of ``model_catalog``)."""
+    """Where an agent starts reading a collection: a list that declares short rows
+    (``deploy_profiles_list`` of ``model_catalog``), or an overview beside a list that
+    still answers full records (``overview`` itself, or ``<collection>_overview`` in an
+    area that holds several collections)."""
     return operation.kind == "read" and (
-        operation.operation == OVERVIEW_OPERATION
+        operation.short_rows
+        or operation.operation == OVERVIEW_OPERATION
         or operation.operation.endswith(f"_{OVERVIEW_OPERATION}")
     )
 

@@ -32,7 +32,13 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ("GET", "/api/v1/control-plane/software-updates/status"),
         ("POST", "/api/v1/control-plane/request-software-update"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/list"),
-        ("GET", "/api/v1/model-catalog/deploy-profiles/detail"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/performance-benchmarks/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/embedding-benchmarks/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/ocr-benchmarks/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/decision-benchmarks/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/agentic-benchmarks/get"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/document/get"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/list-files"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/read-file"),
         ("GET", "/api/v1/model-catalog/catalogs/list"),
@@ -88,6 +94,11 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         # catalogs/fetch-updates, so the old bulk reload has no successor path.
         ("GET", "/api/v1/model-catalog/list"),
         ("POST", "/api/v1/model-catalog/reload"),
+        # The list answers short rows (CLAUDE.md), so the overview beside it went; the
+        # full document of one profile is deploy-profiles/document/get, beside
+        # deploy-profiles/get, the profile's record.
+        ("GET", "/api/v1/model-catalog/deploy-profiles/overview"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/detail"),
         ("GET", "/api/inference-nodes"),
         # The tokenless install command: joining needs a join token, so the dialog asks
         # for one with the commands that use it.

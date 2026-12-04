@@ -32,7 +32,7 @@ from control_plane.deployment_plans import (
     validate_deployment_plan_compose,
 )
 from control_plane.document_object_store import MemoryDocumentObjectStore
-from control_plane.models import ModelCatalogDeployProfileRow, ModelCatalogRow
+from control_plane.models import ModelCatalogRow
 from control_plane.tree_digest import tree_digest
 from sqlalchemy import select
 
@@ -40,7 +40,9 @@ from tests.control_plane.catalog_test_support import (
     DEPLOY_PROFILE_FIXTURES,
     TEST_MODEL_CATALOG_ID,
     CatalogDirectoryForTests,
+    built_deploy_profile_paths,
     import_test_catalog,
+    invalid_built_deploy_profiles,
     catalog_directory_for_tests,
     PINNED_TEST_IMAGE,
     test_profile_compose,
@@ -239,19 +241,8 @@ async def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     object_store = MemoryDocumentObjectStore()
     try:
         await import_test_catalog(sessions, object_store, catalog_directory_for_tests(), TEST_MODEL_CATALOG_ID)
-        async with sessions() as database_session:
-            invalid = (
-                (
-                    await database_session.execute(
-                        select(ModelCatalogDeployProfileRow).where(
-                            ModelCatalogDeployProfileRow.valid.is_(False)
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            assert not invalid, [(row.deploy_profile_path, row.error) for row in invalid]
+        invalid = invalid_built_deploy_profiles(TEST_MODEL_CATALOG_ID)
+        assert not invalid, [(profile.deploy_profile_path, profile.error) for profile in invalid]
         yield SimpleNamespace(sessions=sessions, object_store=object_store)
     finally:
         await engine.dispose()
@@ -722,17 +713,7 @@ async def test_every_shipped_deploy_profile_renders_a_plan_or_is_refused_by_name
     unexpected_errors: list[str] = []
     try:
         await import_test_catalog(sessions, object_store, catalog_directory_for_tests(), TEST_MODEL_CATALOG_ID)
-        async with sessions() as database_session:
-            deploy_profile_paths = sorted(
-                (
-                    await database_session.scalars(
-                        select(ModelCatalogDeployProfileRow.deploy_profile_path).where(
-                            ModelCatalogDeployProfileRow.model_catalog_id
-                            == TEST_MODEL_CATALOG_ID
-                        )
-                    )
-                ).all()
-            )
+        deploy_profile_paths = built_deploy_profile_paths(TEST_MODEL_CATALOG_ID)
         assert len(deploy_profile_paths) >= 60, (
             "the deploy profile fixtures should hold most profiles"
         )

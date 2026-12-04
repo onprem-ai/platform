@@ -246,9 +246,39 @@ describe('the grouping', () => {
     expect(group.replicas).toHaveLength(2)
     expect(group.inferenceServiceIds).toEqual(['service-1', 'service-2'])
     expect(group.deployProfilePaths).toEqual(['rtx6k/model-a', 'rtx6k/model-a-quant'])
+    expect(group.deployProfiles).toEqual([
+      { modelCatalogId: 'onprem-ai', deployProfilePath: 'rtx6k/model-a' },
+      { modelCatalogId: 'onprem-ai', deployProfilePath: 'rtx6k/model-a-quant' },
+    ])
     expect(group.inferenceNodes.map((node) => node.displayName)).toEqual(['gpu-1', 'gpu-2'])
     expect(group.servingReplicaCount).toBe(2)
     expect(group.servingInferenceServiceCount).toBe(2)
+  })
+
+  it('keeps one path deployed from two catalogs as two profiles', () => {
+    const view = routableModelsView(
+      snapshot([
+        {
+          id: 'node-1',
+          displayName: 'gpu-1',
+          replicas: [
+            replica({ inference_service_replica_id: 'r1', inference_service_id: 'service-1' }),
+            replica({
+              inference_service_replica_id: 'r2',
+              inference_service_id: 'service-2',
+              model_catalog_id: 'onprem-ai-draft',
+            }),
+          ],
+        },
+      ], [
+        routingModelAvailabilityFixture({ routing_model_id: 'model-a', serving_replica_count: 2, counted_replica_count: 2, replica_count: 2 }),
+      ]),
+    )
+
+    expect(view.modelGroups[0].deployProfiles).toEqual([
+      { modelCatalogId: 'onprem-ai', deployProfilePath: 'rtx6k/model-a' },
+      { modelCatalogId: 'onprem-ai-draft', deployProfilePath: 'rtx6k/model-a' },
+    ])
   })
 
   it('counts a service as serving when any of its replicas serves, once', () => {

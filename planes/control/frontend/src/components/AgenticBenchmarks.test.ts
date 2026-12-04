@@ -15,7 +15,9 @@ import type {
   AgenticResultFigures,
   AgenticTaskGroupFigures,
   DeployProfileAgenticBenchmark,
+  ShownAgenticResult,
 } from '@/utils/deployProfileOverview'
+import { benchmarkFilesFake } from '@/testing/deployProfileBenchmarkFilesFake'
 
 const PATH = 'benchmarks/2026-11-27-2122Z-agentbench-coding.yaml'
 
@@ -128,9 +130,15 @@ function benchmark(): DeployProfileAgenticBenchmark {
   }
 }
 
+/** Every result of a file, as the control plane names them when the file is the newest. */
+function shownFrom(file: DeployProfileAgenticBenchmark): ShownAgenticResult[] {
+  return file.results.map((entry) => ({ benchmark: entry.benchmark, path: file.path }))
+}
+
 function view() {
+  const file = benchmark()
   return mount(AgenticBenchmarks, {
-    props: { benchmarks: [benchmark()], shownPathBySuite: { coding: PATH } },
+    props: { benchmarkFiles: benchmarkFilesFake({ agentic: [file] }), shownResultsBySuite: { coding: shownFrom(file) } },
     attachTo: document.body,
   })
 }
@@ -218,7 +226,7 @@ describe('AgenticBenchmarks, a file with gaps', () => {
       rule_id: 'benchmark.agentic-task-lines', benchmark: aider.benchmark,
       message: 'aider-polyglot-pass1/1.0.0: 1 of its 4 tasks have no line', next_step: 'write one task line per attempt',
     }]
-    const wrapper = mount(AgenticBenchmarks, { props: { benchmarks: [gaps], shownPathBySuite: { coding: PATH } } })
+    const wrapper = mount(AgenticBenchmarks, { props: { benchmarkFiles: benchmarkFilesFake({ agentic: [gaps] }), shownResultsBySuite: { coding: shownFrom(gaps) } } })
     expect(wrapper.get('[data-testid="agentic-result-aider-polyglot-pass1-incomplete"]').text()).toBe('incomplete (3 of 4 task lines)')
     expect(wrapper.find('[data-testid="agentic-result-swe-bench-verified-mini-incomplete"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="agentic-radar-aider-polyglot-pass1-without-group"]').text()).toBe('· 1 task without a group')
@@ -227,5 +235,121 @@ describe('AgenticBenchmarks, a file with gaps', () => {
     expect(problems).toContain('1 of its 4 tasks have no line')
     // A file without problems draws no problem list.
     expect(view().find('[data-testid="agentic-coding-problems"]').exists()).toBe(false)
+  })
+})
+
+describe('AgenticBenchmarks, results from two runs', () => {
+  const LATER_PATH = 'benchmarks/2026-11-29-1419Z-agentbench-coding.yaml'
+  const POLYGLOT = 'swe-bench-polyglot60/1.0.0'
+
+  /** A later run that holds only SWE-bench polyglot, with its own agents and tokens. */
+  function laterRun(): DeployProfileAgenticBenchmark {
+    const earlier = benchmark()
+    const swe = earlier.results[0]
+    const figures = earlier.figures.results[0]
+    return {
+      ...earlier,
+      path: LATER_PATH,
+      measured_on: '2026-11-29T14:19:00Z',
+      run: {
+        ...earlier.run,
+        concurrency: { agents_configured: 6, replica_agents_observed_max: 6, replica_request_limit: 8 },
+        token_source: 'gateway',
+      },
+      results: [{ ...swe, benchmark: POLYGLOT }],
+      figures: {
+        results: [{ ...figures, benchmark: POLYGLOT, display_name: 'SWE-bench polyglot' }],
+        agents_observed_max: 6,
+        problems: [],
+      },
+    }
+  }
+
+  function twoRuns(earlier = benchmark()) {
+    return mount(AgenticBenchmarks, {
+      props: {
+        benchmarkFiles: benchmarkFilesFake({ agentic: [laterRun(), earlier] }),
+        shownResultsBySuite: { coding: [{ benchmark: POLYGLOT, path: LATER_PATH }, ...shownFrom(earlier)] },
+      },
+      attachTo: document.body,
+    })
+  }
+
+  it('shows the newest result of each benchmark, each with the run it comes from', () => {
+    const wrapper = twoRuns()
+    expect(wrapper.findAll('[data-testid^="agentic-result-"][data-testid$="-run"]')).toHaveLength(3)
+    expect(wrapper.get('[data-testid="agentic-result-swe-bench-polyglot60-run"]').text()).toBe(
+      'measured on 2026-11-29 14:19 UTC · tokens from the gateway',
+    )
+    expect(wrapper.get('[data-testid="agentic-result-aider-polyglot-pass1-run"]').text()).toBe(
+      'measured on 2026-11-27 21:22 UTC · tokens from the harness',
+    )
+    expect(wrapper.get('[data-testid="agentic-coding-subject"]').text()).toContain(
+      'newest result of each benchmark, from 2 runs (2026-11-29 14:19 UTC, 2026-11-27 21:22 UTC)',
+    )
+    // The earlier run's radar is still drawn.
+    expect(wrapper.find('[data-testid="agentic-radar-aider-polyglot-pass1"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('names no run per line in a section from one run', () => {
+    expect(view().find('[data-testid="agentic-result-aider-polyglot-pass1-run"]').exists()).toBe(false)
+  })
+
+  it("shows a file's checker problems only for the results the section takes from it", () => {
+    const earlier = benchmark()
+    earlier.figures.problems = [
+      { rule_id: 'benchmark.agentic-task-groups', benchmark: 'aider-polyglot-pass1/1.0.0', message: 'aider problem', next_step: 'fix it' },
+      { rule_id: 'benchmark.agentic-task-groups', benchmark: POLYGLOT, message: 'replaced problem', next_step: 'fix it' },
+    ]
+    const wrapper = twoRuns(earlier)
+    const problems = wrapper.get('[data-testid="agentic-coding-problems"]').text()
+    expect(problems).toContain('aider problem')
+    expect(problems).not.toContain('replaced problem')
+    wrapper.unmount()
+  })
+
+  it("shows the settings and the agents of the selected benchmark's run in the details", async () => {
+    const wrapper = twoRuns()
+    await wrapper.get('[data-testid="agentic-coding-details"]').trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector('[data-testid="agentic-details"]')
+    // The first result is the later run's polyglot result.
+    expect(dialog?.querySelector('[data-testid="agentic-details-run"]')?.textContent).toContain(
+      'Run of swe-bench-polyglot60/1.0.0: measured on 2026-11-29 14:19 UTC · tokens from the gateway',
+    )
+    expect(dialog?.querySelector('[data-testid="agentic-details-concurrency"]')?.textContent).toContain('Agents configured6')
+    const rows = [...(dialog?.querySelectorAll('[data-testid="agentic-details-outcomes"] tbody tr') ?? [])]
+    expect(rows.map((row) => row.querySelector('th')?.textContent)).toEqual([
+      POLYGLOT, 'swe-bench-verified-mini/1.0.0', 'aider-polyglot-pass1/1.0.0',
+    ])
+    wrapper.unmount()
+  })
+})
+
+describe('AgenticBenchmarks, files not read yet', () => {
+  it('reads each shown file once and shows a spinner in the section until it answered', () => {
+    const file = benchmark()
+    const benchmarkFiles = benchmarkFilesFake({})
+    const wrapper = mount(AgenticBenchmarks, {
+      props: { benchmarkFiles, shownResultsBySuite: { coding: shownFrom(file) } },
+    })
+    expect(benchmarkFiles.requested).toEqual([`agentic:${PATH}`])
+    expect(wrapper.find('[data-testid="agentic-coding-loading"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="agentic-coding-details"]').attributes('disabled')).toBeDefined()
+  })
+
+  it("shows the control plane's reason in the section when a file could not be read", () => {
+    const file = benchmark()
+    const benchmarkFiles = benchmarkFilesFake({}, {
+      [PATH]: { message: 'The benchmark file could not be read: HTTP 404', errorReportId: 'er-2' },
+    })
+    const wrapper = mount(AgenticBenchmarks, {
+      props: { benchmarkFiles, shownResultsBySuite: { coding: shownFrom(file) } },
+      global: { stubs: { RouterLink: true } },
+    })
+    const error = wrapper.get('[data-testid="agentic-coding-error"]').text()
+    expect(error).toContain('HTTP 404')
+    expect(error).toContain('er-2')
   })
 })

@@ -51,6 +51,11 @@ class ProfileFiles(BaseModel):
     #: caller read the profile from a catalog; None for files sent on their own.
     catalog_directory: str | None = None
     files: dict[str, bytes]
+    #: The profile's other files, known by name only: a catalog build reads the files a
+    #: rule or the summary reads by content and leaves the rest (``journal/``,
+    #: ``licenses/``, ``README.md``) unread. A rule about every file's name sees both
+    #: (``all_file_names``); no rule reads these files' content.
+    other_file_names: frozenset[str] = frozenset()
     #: True when ``files`` is the whole profile directory (push, import, the check
     #: route); False when it is only what a deploy sends (the marker, the compose file
     #: and the container files it sends), so a rule about other files cannot run.
@@ -70,6 +75,12 @@ class ProfileFiles(BaseModel):
     compose_profile: ComposeProfileDocument | None
     compose_error: str | None
 
+    @property
+    def all_file_names(self) -> list[str]:
+        """Every file of the profile by its relative path, sorted: the files read and
+        the ones known by name only."""
+        return sorted({*self.files, *self.other_file_names})
+
 
 def read_profile(
     files: dict[str, bytes],
@@ -77,6 +88,7 @@ def read_profile(
     *,
     whole_profile: bool = True,
     catalog_directory: str | None = None,
+    other_file_names: frozenset[str] = frozenset(),
 ) -> ProfileFiles:
     """Parse a profile's files as far as they parse; never raises for the profile's own
     defects (each becomes a reason a rule reports)."""
@@ -133,6 +145,7 @@ def read_profile(
         deploy_profile_path=deploy_profile_path,
         catalog_directory=catalog_directory,
         files=files,
+        other_file_names=other_file_names,
         whole_profile=whole_profile,
         marker_path=marker_path,
         marker_text=marker_text,

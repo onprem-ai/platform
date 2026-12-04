@@ -107,7 +107,6 @@ TABLE_PURPOSES: dict[str, str] = {
         "the signing policy of a party cached file sets are downloaded from"
     ),
     "model_catalog_revisions": "one fetched revision of a model catalog",
-    "model_catalog_deploy_profiles": "the index of a deploy profile in a catalog revision",
     "hardware_products": "the index of a product in the hardware catalog",
     "hardware_product_driver_names": "a GPU driver name that resolves to a product",
     # Console logs

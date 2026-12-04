@@ -23,6 +23,10 @@
         isLoginPage ? 'flex items-center justify-center' : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 w-full'
       ]">
         <RouterView v-slot="{ Component }">
+          <!-- A page whose render fails shows its error report in its place. Each page
+               has its own boundary inside the KeepAlive (pageWithErrorBoundary): a
+               failure never unmounts the cached pages, and a cached page failing while
+               hidden never blanks the page on screen. -->
           <Transition name="page-enter" appear>
             <!-- Keyed by route name, not path: path includes params, and a
                  path key would destroy/remount the page (replaying the enter
@@ -31,17 +35,18 @@
                  page share a `meta.pageKey`, so switching between them keeps the
                  page mounted. Pages react to param
                  changes with their own watchers instead. The KeepAlive is
-                 scoped via :include so only the Model Catalog page stays
-                 mounted (cached) across navigation -- returning to it is
-                 instant and futures reads resume live status via the page's
+                 scoped via :include so only the pages it names stay
+                 mounted (cached) across navigation -- returning to one is
+                 instant and it resumes its live status via its own
                  onActivated hook. -->
-            <!-- A page whose render fails shows its error report in its place; the
-                 boundary is keyed like the page, so moving to another page clears it. -->
-            <PageErrorBoundary :key="$route.meta.pageKey ?? $route.name ?? $route.path">
-              <KeepAlive :include="cachedPageNames">
-                <component :is="Component" :key="$route.meta.pageKey ?? $route.name ?? $route.path" />
-              </KeepAlive>
-            </PageErrorBoundary>
+            <KeepAlive :include="cachedPageNames">
+              <component
+                :is="pageWithErrorBoundary(Component)"
+                v-if="Component"
+                :key="$route.meta.pageKey ?? $route.name ?? $route.path"
+                :page="Component"
+              />
+            </KeepAlive>
           </Transition>
         </RouterView>
       </div>
@@ -56,7 +61,7 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue'
 import { useRoute, RouterView } from 'vue-router'
-import PageErrorBoundary from '@/components/PageErrorBoundary.vue'
+import { pageWithErrorBoundary } from '@/utils/pageWithErrorBoundary'
 import { RouteNames } from '@/router/route-names'
 import { ConfigProvider } from 'reka-ui'
 import { TooltipProvider } from '@/components/ui/tooltip'

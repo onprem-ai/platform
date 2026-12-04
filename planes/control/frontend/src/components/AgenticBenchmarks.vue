@@ -1,7 +1,42 @@
 <template>
+  <!-- A suite whose files are still being read, or could not be read: its section with
+       a spinner, or the reason. -->
+  <section
+    v-for="pending in pendingSuites"
+    :key="`pending-${pending.suite}`"
+    class="rounded-md border bg-card p-4"
+    :aria-labelledby="`agentic-${pending.suite}-title`"
+    :data-testid="`agentic-benchmarks-${pending.suite}`"
+  >
+    <div class="mb-3 flex flex-wrap items-start gap-2">
+      <h2 :id="`agentic-${pending.suite}-title`" class="min-w-0 text-sm font-medium">
+        Agentic benchmarks: {{ pending.suite }}
+      </h2>
+      <Button
+        variant="outline"
+        size="sm"
+        class="ml-auto h-7 text-xs"
+        disabled
+        :title="pending.failure === null ? 'The benchmark files are being read' : 'The benchmark files could not be read'"
+        :data-testid="`agentic-${pending.suite}-details`"
+      >
+        Details
+      </Button>
+    </div>
+    <div v-if="pending.failure === null" class="flex justify-center py-6">
+      <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" :data-testid="`agentic-${pending.suite}-loading`" />
+    </div>
+    <ApiFailureMessage
+      v-else
+      :failure="pending.failure"
+      class="select-text whitespace-pre-wrap break-words text-xs text-destructive"
+      :data-testid="`agentic-${pending.suite}-error`"
+    />
+  </section>
   <!-- The profile's agentic benchmarks: how many tasks of each benchmark it solved with
        the files and tools each task gives, and what a solved task cost. One block per
-       suite (coding, office), drawn from the newest file of that suite. -->
+       suite (coding, office), with the newest result of each of its benchmarks, which
+       may come from different runs (files) of the suite. -->
   <section
     v-for="block in blocks"
     :key="block.suite"
@@ -15,9 +50,7 @@
           Agentic benchmarks: {{ block.suite }}
         </h2>
         <p class="text-xs text-muted-foreground" :data-testid="`agentic-${block.suite}-subject`">
-          {{ block.benchmark.subject.hardware.gpu.count }} x {{ block.benchmark.subject.hardware.gpu.product }}
-          · measured on {{ formatMeasuredOn(block.benchmark.measured_on) }}
-          · tokens from the {{ block.benchmark.run.token_source }}
+          {{ block.subjectText }}
         </p>
       </div>
       <div class="ml-auto flex items-center gap-2">
@@ -56,6 +89,10 @@
             :text="result.deviation"
             :data-testid="`agentic-result-${result.name}-deviation`"
           />
+          <!-- When the section takes results from more than one run: the run of this one. -->
+          <span v-if="result.runText !== null" class="tabular-nums text-muted-foreground" :data-testid="`agentic-result-${result.name}-run`">
+            {{ result.runText }}
+          </span>
           <!-- A result with attempts that have no line, at the human's explicit request. -->
           <span v-if="result.incomplete !== null" class="tabular-nums text-destructive" :data-testid="`agentic-result-${result.name}-incomplete`">
             {{ result.incomplete }}
@@ -67,10 +104,10 @@
         </li>
       </ul>
 
-    <!-- What the checker finds in the file's content, from the same response as the
+    <!-- What the checker finds in the shown results' files, from the same response as the
          figures; drawn only when it finds something, at the human's explicit request. -->
-    <ul v-if="block.benchmark.figures.problems.length > 0" class="mt-3 space-y-1 text-xs" :data-testid="`agentic-${block.suite}-problems`">
-      <li v-for="problem in block.benchmark.figures.problems" :key="problem.message" class="flex items-start gap-1.5">
+    <ul v-if="block.problems.length > 0" class="mt-3 space-y-1 text-xs" :data-testid="`agentic-${block.suite}-problems`">
+      <li v-for="problem in block.problems" :key="problem.message" class="flex items-start gap-1.5">
         <AlertTriangle class="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden="true" />
         <span><span class="font-mono text-muted-foreground">{{ problem.rule_id }}</span> {{ problem.message }}. {{ problem.next_step }}.</span>
       </li>
@@ -108,23 +145,28 @@
       <DialogHeader>
         <DialogTitle>Agentic benchmarks: {{ detailsBlock.suite }}</DialogTitle>
         <DialogDescription>
-          {{ detailsBlock.benchmark.model.routing_model_id }} · {{ detailsBlock.benchmark.subject.hardware.gpu.count }} x
-          {{ detailsBlock.benchmark.subject.hardware.gpu.product }} · measured on {{ formatMeasuredOn(detailsBlock.benchmark.measured_on) }}
+          {{ detailsBlock.routingModelId }} · {{ detailsBlock.subjectText }}
         </DialogDescription>
       </DialogHeader>
 
-      <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" data-testid="agentic-details-settings">
-        <div><dt class="text-muted-foreground">Temperature</dt><dd>{{ value(detailsBlock.benchmark.run.settings.temperature) }}</dd></div>
-        <div><dt class="text-muted-foreground">top_p</dt><dd>{{ value(detailsBlock.benchmark.run.settings.top_p) }}</dd></div>
-        <div><dt class="text-muted-foreground">Reasoning effort</dt><dd>{{ value(detailsBlock.benchmark.run.settings.reasoning_effort) }}</dd></div>
+      <!-- The run facts follow the benchmark selected below: in a section that takes its
+           results from several runs, each benchmark ran with its own run's settings. -->
+      <p v-if="detailsRun !== null && detailsBlock.runs.length > 1" class="text-xs font-medium" data-testid="agentic-details-run">
+        Run of {{ filterBenchmark }}: measured on {{ formatMeasuredOn(detailsRun.measured_on) }} · tokens from the {{ detailsRun.run.token_source }}
+      </p>
+
+      <dl v-if="detailsRun !== null" class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" data-testid="agentic-details-settings">
+        <div><dt class="text-muted-foreground">Temperature</dt><dd>{{ value(detailsRun.run.settings.temperature) }}</dd></div>
+        <div><dt class="text-muted-foreground">top_p</dt><dd>{{ value(detailsRun.run.settings.top_p) }}</dd></div>
+        <div><dt class="text-muted-foreground">Reasoning effort</dt><dd>{{ value(detailsRun.run.settings.reasoning_effort) }}</dd></div>
       </dl>
 
       <!-- How many agents ran at once, as the file states it: the counts, no verdict. -->
-      <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" data-testid="agentic-details-concurrency">
-        <div><dt class="text-muted-foreground">Agents configured</dt><dd class="tabular-nums">{{ detailsBlock.benchmark.run.concurrency.agents_configured }}</dd></div>
-        <div><dt class="text-muted-foreground">Agents of this run at once, at most</dt><dd class="tabular-nums">{{ detailsBlock.benchmark.figures.agents_observed_max }}</dd></div>
-        <div><dt class="text-muted-foreground">Agents on the replica at once, at most</dt><dd class="tabular-nums">{{ detailsBlock.benchmark.run.concurrency.replica_agents_observed_max }}</dd></div>
-        <div><dt class="text-muted-foreground">Replica request limit</dt><dd class="tabular-nums">{{ detailsBlock.benchmark.run.concurrency.replica_request_limit ?? 'None set by the engine' }}</dd></div>
+      <dl v-if="detailsRun !== null" class="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-4" data-testid="agentic-details-concurrency">
+        <div><dt class="text-muted-foreground">Agents configured</dt><dd class="tabular-nums">{{ detailsRun.run.concurrency.agents_configured }}</dd></div>
+        <div><dt class="text-muted-foreground">Agents of this run at once, at most</dt><dd class="tabular-nums">{{ detailsRun.figures.agents_observed_max }}</dd></div>
+        <div><dt class="text-muted-foreground">Agents on the replica at once, at most</dt><dd class="tabular-nums">{{ detailsRun.run.concurrency.replica_agents_observed_max }}</dd></div>
+        <div><dt class="text-muted-foreground">Replica request limit</dt><dd class="tabular-nums">{{ detailsRun.run.concurrency.replica_request_limit ?? 'None set by the engine' }}</dd></div>
       </dl>
 
       <div class="overflow-x-auto">
@@ -142,7 +184,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="result in detailsBlock.benchmark.figures.results" :key="result.benchmark" class="border-b last:border-0">
+            <tr v-for="result in detailsBlock.entries.map((entry) => entry.figures)" :key="result.benchmark" class="border-b last:border-0">
               <th scope="row" class="py-1 pr-3 text-left font-medium">{{ result.benchmark }}</th>
               <td v-for="outcome in AGENTIC_OUTCOMES" :key="outcome" class="py-1 pr-3">{{ result.outcomes[outcome] }}</td>
               <td class="py-1 pr-3">{{ measure(result.efficiency.input_tokens, 'total_per_passed', result.task_lines, formatTokenCount) }}</td>
@@ -162,7 +204,7 @@
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem v-for="result in detailsBlock.benchmark.results" :key="result.benchmark" :value="result.benchmark" class="text-xs">{{ result.benchmark }}</SelectItem>
+            <SelectItem v-for="entry in detailsBlock.entries" :key="entry.result.benchmark" :value="entry.result.benchmark" class="text-xs">{{ entry.result.benchmark }}</SelectItem>
           </SelectContent>
         </Select>
         <span id="agentic-filter-outcome-label" class="text-muted-foreground">Outcome</span>
@@ -258,8 +300,11 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { AlertTriangle, CircleCheck, CircleX } from 'lucide-vue-next'
+import { AlertTriangle, CircleCheck, CircleX, Loader2 } from 'lucide-vue-next'
+import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import BenchmarkRadar, { type RadarAxis } from '@/components/BenchmarkRadar.vue'
+import type { DeployProfileBenchmarkFiles } from '@/composables/useDeployProfileBenchmarkFiles'
+import type { ApiFailure } from '@/utils/error'
 import InfoHint from '@/components/InfoHint.vue'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -268,28 +313,99 @@ import { formatTokenCount, smartRound } from '@/utils/formatTokenCount'
 import {
   AGENTIC_OUTCOMES,
   formatMeasuredOn,
+  type AgenticBenchmarkResult,
   type AgenticMeasureFigures,
   type AgenticOutcome,
+  type AgenticResultFigures,
   type AgenticTaskGroupFigures,
   type DeployProfileAgenticBenchmark,
+  type ShownAgenticResult,
 } from '@/utils/deployProfileOverview'
 
 const props = defineProps<{
-  /** The profile's agentic benchmark files from the catalog listing, newest first. */
-  benchmarks: DeployProfileAgenticBenchmark[]
-  /** The file the page shows for each suite, by suite. */
-  shownPathBySuite: Record<string, string>
+  /** The results the page shows for each suite, by suite: the newest of each benchmark,
+   * each with the file that holds it (the profile record's
+   * `shown_agentic_results_by_suite`). */
+  shownResultsBySuite: Record<string, ShownAgenticResult[]>
+  /** The page's benchmark files: each file a suite shows is read in full once. */
+  benchmarkFiles: DeployProfileBenchmarkFiles
 }>()
 
+// Every file a suite shows a result of, read in full: one request per file.
+watch(
+  [() => props.shownResultsBySuite, () => props.benchmarkFiles.cacheGeneration.value],
+  ([bySuite]) => {
+    for (const path of new Set(Object.values(bySuite).flat().map((shown) => shown.path))) {
+      props.benchmarkFiles.request('agentic', path)
+    }
+  },
+  { immediate: true },
+)
+
+/** The suites whose files have not all answered: still loading, or failed with the
+ * first failure's reason. */
+const pendingSuites = computed(() =>
+  Object.entries(props.shownResultsBySuite)
+    .map(([suite, shown]) => {
+      const states = shown.map((entry) => props.benchmarkFiles.stateOf('agentic', entry.path))
+      const failed = states.find((state) => state.state === 'failed')
+      if (failed !== undefined && failed.state === 'failed') return { suite, failure: failed.failure as ApiFailure | null }
+      if (states.some((state) => state.state === 'loading')) return { suite, failure: null as ApiFailure | null }
+      return null
+    })
+    .filter((pending): pending is { suite: string; failure: ApiFailure | null } => pending !== null),
+)
+
+/** A shown result with its file (its run) and the figures the control plane computed. */
+interface ShownEntry {
+  file: DeployProfileAgenticBenchmark
+  result: AgenticBenchmarkResult
+  figures: AgenticResultFigures
+}
+
+function shownEntry(shown: ShownAgenticResult): ShownEntry | null {
+  const file = props.benchmarkFiles.fileOf('agentic', shown.path)
+  if (file === null) return null
+  const index = file.results.findIndex((result) => result.benchmark === shown.benchmark)
+  if (index < 0) return null
+  return { file, result: file.results[index], figures: file.figures.results[index] }
+}
+
+/** What a run is, in a line: its GPUs, when it ran and where its tokens came from. */
+function runText(file: DeployProfileAgenticBenchmark): string {
+  return `measured on ${formatMeasuredOn(file.measured_on)} · tokens from the ${file.run.token_source}`
+}
+
+function gpuText(file: DeployProfileAgenticBenchmark): string {
+  return `${file.subject.hardware.gpu.count} x ${file.subject.hardware.gpu.product}`
+}
+
 const blocks = computed(() =>
-  Object.entries(props.shownPathBySuite)
-    .map(([suite, path]) => {
-      const benchmark = props.benchmarks.find((candidate) => candidate.path === path)
-      if (benchmark === undefined) return null
+  Object.entries(props.shownResultsBySuite)
+    .filter(([suite]) => !pendingSuites.value.some((pending) => pending.suite === suite))
+    .map(([suite, shown]) => {
+      const entries = shown.map(shownEntry).filter((entry): entry is ShownEntry => entry !== null)
+      if (entries.length === 0) return null
+      // The runs the results come from, newest first, as the control plane orders them.
+      const runs = [...new Map(entries.map((entry) => [entry.file.path, entry.file])).values()]
+      const gpus = [...new Set(runs.map(gpuText))].join(', ')
       return {
         suite,
-        benchmark,
-        radars: benchmark.figures.results
+        entries,
+        runs,
+        routingModelId: runs[0].model.routing_model_id,
+        subjectText:
+          runs.length === 1
+            ? `${gpus} · ${runText(runs[0])}`
+            : `${gpus} · newest result of each benchmark, from ${runs.length} runs (${runs.map((run) => formatMeasuredOn(run.measured_on)).join(', ')})`,
+        // Each file's checker problems, for the results shown from it.
+        problems: runs.flatMap((run) =>
+          run.figures.problems.filter((problem) =>
+            entries.some((entry) => entry.file === run && entry.result.benchmark === problem.benchmark),
+          ),
+        ),
+        radars: entries
+          .map((entry) => entry.figures)
           .filter((figures) => figures.radar_axes.length > 0)
           .map((figures) => ({
             benchmark: figures.benchmark,
@@ -298,10 +414,10 @@ const blocks = computed(() =>
             axes: figures.radar_axes.map(radarAxis),
             tasksWithoutGroup: figures.tasks_without_group,
           })),
-        lines: benchmark.results.map((result, index) => {
+        lines: entries.map(({ file, result, figures }) => {
           const name = result.benchmark.split('/')[0]
-          const figures = benchmark.figures.results[index]
           return {
+            runText: runs.length > 1 ? runText(file) : null,
             benchmark: result.benchmark,
             name,
             displayName: figures.display_name,
@@ -392,7 +508,7 @@ const filterOutcome = ref<string>('all')
 const filterGroup = ref<string>('all')
 
 watch(detailsBlock, (block) => {
-  filterBenchmark.value = block?.benchmark.results[0]?.benchmark ?? ''
+  filterBenchmark.value = block?.entries[0]?.result.benchmark ?? ''
   filterOutcome.value = 'all'
   filterGroup.value = 'all'
 })
@@ -400,15 +516,16 @@ watch(filterBenchmark, () => {
   filterGroup.value = 'all'
 })
 
-const selectedResult = computed(
-  () => detailsBlock.value?.benchmark.results.find((result) => result.benchmark === filterBenchmark.value) ?? null,
+const selectedEntry = computed(
+  () => detailsBlock.value?.entries.find((entry) => entry.result.benchmark === filterBenchmark.value) ?? null,
 )
+/** The run (file) of the selected benchmark: its settings and concurrency. */
+const detailsRun = computed(() => selectedEntry.value?.file ?? null)
+const selectedResult = computed(() => selectedEntry.value?.result ?? null)
 const filterGroups = computed(() =>
   [...new Set((selectedResult.value?.tasks ?? []).map((task) => task.group).filter((group): group is string => !!group))].sort((left, right) => left.localeCompare(right)),
 )
-const selectedFigures = computed(
-  () => detailsBlock.value?.benchmark.figures.results.find((figures) => figures.benchmark === filterBenchmark.value) ?? null,
-)
+const selectedFigures = computed(() => selectedEntry.value?.figures ?? null)
 /** The selected benchmark's groups as the dialog lists them: its radar's groups, or its
  * task groups when it has no radar; each with the file's task groups it takes. */
 const groupRows = computed(() => {

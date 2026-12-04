@@ -35,8 +35,8 @@ The fact: "this content of a catalog, at this commit, is a draft named X, and th
 its deploy profiles and check results".
 
 Every catalog fact is keyed by `model_catalog_id` today: the registry
-(`model_catalogs`), the imported revisions (`model_catalog_revisions`), the profile
-index (`model_catalog_deploy_profiles`), the stored content
+(`model_catalogs`), the imported revisions (`model_catalog_revisions`), the built
+profile state (`model-catalogs/<model_catalog_id>/built/`), the stored content
 (`model-catalogs/<model_catalog_id>/revisions/<revision>/`), the download requests and
 the services. A draft needs its own index and its own current revision, while sharing
 the catalog's repository, settings and stored content.
@@ -59,7 +59,7 @@ A draft is a row in `model_catalogs` with a new nullable column
 
 ### Option B: a branch column on every catalog-keyed table
 
-`model_catalog_revisions`, `model_catalog_deploy_profiles`, the download requests and
+`model_catalog_revisions`, the download requests and
 the services gain a `git_branch` column in their keys, and the stored content a branch
 level.
 

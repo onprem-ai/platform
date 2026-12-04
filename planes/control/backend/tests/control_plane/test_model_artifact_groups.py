@@ -24,10 +24,15 @@ from control_plane.models import (
     DesiredInferenceNodeModelImageRequestRow,
     DesiredInferenceNodeModelImageRow,
     DesiredInferenceNodeCachedFileSetProfileRequestRow,
-    ModelCatalogDeployProfileRow,
     ModelCatalogRow,
 )
-from tests.control_plane.catalog_test_support import TEST_MODEL_CATALOG_ID, profile_model_weights_cache_key
+from tests.control_plane.catalog_test_support import (
+    TEST_MODEL_CATALOG_ID,
+    built_deploy_profile,
+    change_built_deploy_profile,
+    profile_model_weights_cache_key,
+    remove_built_deploy_profiles,
+)
 from tests.control_plane.model_weight_test_support import desired_model_image_row
 from tests.control_plane.test_inference_services_api import (  # noqa: F401
     VLLM_DIGEST,
@@ -115,8 +120,7 @@ async def test_a_request_records_the_profiles_content_digest_and_name(
             await session.scalars(select(DesiredInferenceNodeCachedFileSetProfileRequestRow))
         ).all()
     assert catalog is not None
-    async with api.sessions() as session:
-        index_row = await session.get(ModelCatalogDeployProfileRow, (TEST_MODEL_CATALOG_ID, "rtx6k/model-a"))
+    index_row = built_deploy_profile(TEST_MODEL_CATALOG_ID, "rtx6k/model-a")
     assert index_row is not None and index_row.deploy_profile_digest.startswith("tree-")
     assert request.model_catalog_id == TEST_MODEL_CATALOG_ID
     assert request.deploy_profile_digest == index_row.deploy_profile_digest
@@ -246,11 +250,7 @@ async def test_a_changed_profile_and_a_removed_profile_are_reported_not_guessed(
     unchanged = _group(await _inventory(api), "rtx6k/model-a")
     assert unchanged["deploy_profile_changed_since_request"] is False
     # Its own files changed: reported.
-    async with api.sessions() as session:
-        index_row = await session.get(ModelCatalogDeployProfileRow, (TEST_MODEL_CATALOG_ID, "rtx6k/model-a"))
-        assert index_row is not None
-        index_row.deploy_profile_digest = "tree-" + "0" * 64
-        await session.commit()
+    change_built_deploy_profile(TEST_MODEL_CATALOG_ID, "rtx6k/model-a", deploy_profile_digest="tree-" + "0" * 64)
     updated = _group(await _inventory(api), "rtx6k/model-a")
     assert updated["deploy_profile_changed_since_request"] is True
     assert updated["current_deploy_profile_digest"] == "tree-" + "0" * 64
@@ -258,11 +258,7 @@ async def test_a_changed_profile_and_a_removed_profile_are_reported_not_guessed(
 
     # The catalog no longer lists the profile: the group keeps the name recorded at the
     # request, and says the profile is gone.
-    async with api.sessions() as session:
-        index_row = await session.get(ModelCatalogDeployProfileRow, (TEST_MODEL_CATALOG_ID, "rtx6k/model-a"))
-        assert index_row is not None
-        await session.delete(index_row)
-        await session.commit()
+    remove_built_deploy_profiles(TEST_MODEL_CATALOG_ID, "rtx6k/model-a")
     removed = _group(await _inventory(api), "rtx6k/model-a")
     assert removed["in_model_catalog"] is False
     assert removed["deploy_profile_changed_since_request"] is None

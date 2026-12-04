@@ -34,6 +34,7 @@ from control_plane.auth import router as auth_router
 from control_plane.build_version import ControlPlaneVersionResponse, installed_build_version
 from control_plane.catalog import router as catalog_router
 from control_plane.deploy_profile_checks.routes import router as deploy_profile_checks_router
+from control_plane.deploy_profile_reads import router as deploy_profile_reads_router
 from control_plane.service_api_keys import ServiceApiKeyManager
 from control_plane.service_uptime import router as service_uptime_router
 from control_plane.service_uptime_timeline import router as service_uptime_timeline_router
@@ -597,6 +598,14 @@ async def lifespan(application: FastAPI):
         # the package store could not reach is not one this one gets to rediscover.
         document_object_store = build_document_object_store()
         application.state.document_object_store = document_object_store
+        # The store every model catalog build reads from, for the readers that hold
+        # no request (the inference service inventory, uptime, model artifact groups).
+        from control_plane.model_catalog_built_state import model_catalog_built_states, prepare_code_version
+
+        model_catalog_built_states.use_object_store(document_object_store)
+        # Every build's key names the code version, a digest over the package's source
+        # files: read once here, in a worker thread, never by a request on the loop.
+        await prepare_code_version()
         await control_plane_notification_bus.verify_connection()
         application.state.control_plane_notification_bus = control_plane_notification_bus
         await inference_node_telemetry_cache.verify_connection()
@@ -1289,6 +1298,7 @@ fastapi_app.include_router(software_updates_router)
 fastapi_app.include_router(control_plane_software_updates_router)
 fastapi_app.include_router(software_components_router)
 fastapi_app.include_router(catalog_router)
+fastapi_app.include_router(deploy_profile_reads_router)
 fastapi_app.include_router(model_catalogs_router)
 fastapi_app.include_router(catalog_files_router)
 fastapi_app.include_router(catalog_drafts_router)

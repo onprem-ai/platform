@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select, tuple_
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.catalog import summary_display_field
@@ -31,7 +31,6 @@ from control_plane.models import (
     DesiredInferenceServiceReplicaCachedFileSetMountRow,
     DesiredInferenceServiceReplicaRow,
     DesiredInferenceServiceRow,
-    ModelCatalogDeployProfileRow,
     ModelCatalogRow,
 )
 
@@ -468,26 +467,25 @@ async def read_model_artifact_groupings(
 async def _catalog_facts(
     database_session: AsyncSession, profiles: set[tuple[str, str]]
 ) -> dict[tuple[str, str], tuple[str | None, str | None, str]]:
-    """Each profile its catalog still lists: its name, subtitle and content digest."""
+    """Each profile its catalog still lists: its name, subtitle and content digest. A
+    catalog whose state could not be built lists none (its failure is reported, and the
+    model list says so)."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
     if not profiles:
         return {}
-    listed_by_profile: dict[tuple[str, str], tuple[str | None, str | None, str]] = {}
-    for index_row in (
-        await database_session.scalars(
-            select(ModelCatalogDeployProfileRow).where(
-                tuple_(
-                    ModelCatalogDeployProfileRow.model_catalog_id,
-                    ModelCatalogDeployProfileRow.deploy_profile_path,
-                ).in_(sorted(profiles))
-            )
+    listed = await model_catalog_built_states.deploy_profiles_of(
+        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True, wait_for_current=False
+    )
+    return {
+        key: (
+            summary_display_field(profile.summary, "name"),
+            summary_display_field(profile.summary, "subtitle"),
+            profile.deploy_profile_digest,
         )
-    ).all():
-        listed_by_profile[(index_row.model_catalog_id, index_row.deploy_profile_path)] = (
-            summary_display_field(index_row.summary, "name"),
-            summary_display_field(index_row.summary, "subtitle"),
-            index_row.deploy_profile_digest,
-        )
-    return listed_by_profile
+        for key, profile in listed.items()
+        if key in profiles
+    }
 
 
 async def read_expected_deploy_profile_artifacts(
@@ -495,26 +493,23 @@ async def read_expected_deploy_profile_artifacts(
 ) -> dict[tuple[str, str], tuple[set[str], set[str]]]:
     """The weight keys and image ids each named profile lists in its catalog now.
 
-    From the catalog's index of the profile, the listing's own ``sources`` and
+    From the catalog's built state of the profile, the listing's own ``sources`` and
     ``images``. A profile its catalog no longer lists, or lists as invalid, is absent:
     nothing says what it would need, so it is never judged complete.
     """
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
     if not profiles:
         return {}
+    listed = await model_catalog_built_states.deploy_profiles_of(
+        database_session, {model_catalog_id for model_catalog_id, _path in profiles}, skip_failed=True, wait_for_current=False
+    )
     expected: dict[tuple[str, str], tuple[set[str], set[str]]] = {}
-    for index_row in (
-        await database_session.scalars(
-            select(ModelCatalogDeployProfileRow).where(
-                tuple_(
-                    ModelCatalogDeployProfileRow.model_catalog_id,
-                    ModelCatalogDeployProfileRow.deploy_profile_path,
-                ).in_(sorted(profiles)),
-                ModelCatalogDeployProfileRow.valid,
-            )
-        )
-    ).all():
-        summary = index_row.summary or {}
-        expected[(index_row.model_catalog_id, index_row.deploy_profile_path)] = (
+    for key, profile in listed.items():
+        if key not in profiles or not profile.valid or profile.summary is None:
+            continue
+        summary = profile.summary
+        expected[key] = (
             {
                 f"{source['provider']}/{source['model_weights_cache_key']}"
                 for source in summary.get("sources", [])

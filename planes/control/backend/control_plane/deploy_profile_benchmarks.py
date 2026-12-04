@@ -1676,27 +1676,63 @@ def agentic_benchmark_summary(path: str, benchmark: DeployProfileAgenticBenchmar
     }
 
 
-def shown_agentic_benchmark_path_by_suite(
+def agentic_benchmark_name(benchmark: str) -> str:
+    """The name part of a versioned benchmark id (``swe-bench-polyglot60`` of
+    ``swe-bench-polyglot60/1.0.0``)."""
+    return benchmark.split("/", 1)[0]
+
+
+def shown_agentic_results_by_suite(
     benchmarks: list[tuple[str, DeployProfileAgenticBenchmark]], qualified_products: list[str]
-) -> dict[str, str]:
-    """The agentic benchmark the profile page shows for each suite the profile has one
-    of: the newest on the GPUs the profile is qualified on, else the newest at all."""
-    shown: dict[str, str] = {}
+) -> dict[str, list[dict[str, str]]]:
+    """The results the profile page shows for each suite the profile has a file of: for
+    each benchmark of the suite its newest result, from the newest file that holds it on
+    the GPUs the profile is qualified on, else from the newest that holds it at all. A
+    newer version of a benchmark replaces an older one. Each entry names the result's
+    ``benchmark`` id and the ``path`` of its file; the entries follow their files, newest
+    first, and within a file the file's order."""
+    shown: dict[str, list[dict[str, str]]] = {}
     for suite in sorted({benchmark.suite for _path, benchmark in benchmarks}):
-        entry = card_benchmark([item for item in benchmarks if item[1].suite == suite], qualified_products)
-        if entry is not None:
-            shown[suite] = entry[0]
+        in_suite = [item for item in benchmarks if item[1].suite == suite]
+        names = sorted({agentic_benchmark_name(result.benchmark) for _path, item in in_suite for result in item.results})
+        chosen: list[tuple[str, str, int, str]] = []
+        for name in names:
+            holding = [
+                item
+                for item in in_suite
+                if any(agentic_benchmark_name(result.benchmark) == name for result in item[1].results)
+            ]
+            entry = card_benchmark(holding, qualified_products)
+            if entry is None:
+                continue
+            path, benchmark = entry
+            index, result = next(
+                (position, result)
+                for position, result in enumerate(benchmark.results)
+                if agentic_benchmark_name(result.benchmark) == name
+            )
+            chosen.append((benchmark.measured_on, path, index, result.benchmark))
+        # Newest file first; within a file, its own order.
+        chosen.sort(key=lambda item: (item[0], item[1], -item[2]), reverse=True)
+        shown[suite] = [{"benchmark": benchmark_id, "path": path} for _measured_on, path, _index, benchmark_id in chosen]
     return shown
 
 
-def listed_agentic_benchmark_figures(listed_benchmarks: list[dict[str, Any]]) -> dict[str, Any]:
+def listed_agentic_benchmark_figures(
+    listed_benchmarks: list[dict[str, Any]], qualified_products: list[str]
+) -> dict[str, Any]:
     """The agentic benchmarks of a listed profile with their ``figures`` recomputed from
-    the stored files, so a summary stored by an older release answers the same figures."""
+    the stored files, and the results the page shows for each suite
+    (``shown_agentic_results_by_suite``), so a summary stored by an older release answers
+    the same as a new import."""
     benchmarks: list[dict[str, Any]] = []
+    read: list[tuple[str, DeployProfileAgenticBenchmark]] = []
     for listed in listed_benchmarks:
         document = {key: value for key, value in listed.items() if key not in ("path", "figures")}
-        figures = agentic_benchmark_figures(
-            DeployProfileAgenticBenchmark.model_validate({"$schema": "listed", **document}, strict=False)
-        )
-        benchmarks.append({**listed, "figures": figures.model_dump(mode="json")})
-    return {"agentic_benchmarks": benchmarks}
+        benchmark = DeployProfileAgenticBenchmark.model_validate({"$schema": "listed", **document}, strict=False)
+        read.append((listed["path"], benchmark))
+        benchmarks.append({**listed, "figures": agentic_benchmark_figures(benchmark).model_dump(mode="json")})
+    return {
+        "agentic_benchmarks": benchmarks,
+        "shown_agentic_results_by_suite": shown_agentic_results_by_suite(read, qualified_products),
+    }

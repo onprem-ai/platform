@@ -2314,49 +2314,6 @@ class HardwareProductDriverNameRow(Base):
     )
 
 
-class ModelCatalogDeployProfileRow(Base):
-    """One deploy profile of one model catalog, as parsed from the current revision.
-
-    ``summary`` is the exact listing payload for this profile -- the same shape the
-    per-request file loader produced -- so the deploy-profile list reads rows instead of
-    object storage. ``valid`` is false when the profile's file could not be parsed or
-    validated; ``error`` then carries the complete reason and the row is reported in the
-    listing's errors instead of being hidden.
-    """
-
-    __tablename__ = "model_catalog_deploy_profiles"
-    __table_args__ = (
-        PrimaryKeyConstraint(
-            "model_catalog_id",
-            "deploy_profile_path",
-            name="pk_model_catalog_deploy_profiles",
-        ),
-    )
-
-    model_catalog_id: Mapped[str] = mapped_column(
-        ForeignKey("model_catalogs.model_catalog_id"), primary_key=True
-    )
-    # The profile directory's path from the repository's root, the catalog's
-    # git_subdirectory included, for example "nvidia-rtx-pro-6000-blackwell/qwen38-27b-nvfp4": the
-    # path
-    # git shows for the directory. Unique within its catalog; which catalog a profile
-    # belongs to is this row's other key and never part of the path.
-    deploy_profile_path: Mapped[str] = mapped_column(String(DEPLOY_PROFILE_PATH_MAX_LENGTH), primary_key=True)
-    # The recognized profile file relative to the catalog root, for example
-    # "nvidia-rtx-pro-6000-blackwell/qwen38-27b-nvfp4/ai-deploy.yaml".
-    marker_path: Mapped[str] = mapped_column(String(1024))
-    valid: Mapped[bool] = mapped_column(Boolean)
-    error: Mapped[str | None] = mapped_column(Text, nullable=True)
-    summary: Mapped[dict | None] = mapped_column(
-        JSON().with_variant(JSONB, "postgresql"), nullable=True
-    )
-    model_catalog_revision_id: Mapped[str] = mapped_column(String(80))
-    # The tree digest of every file of the profile's directory, by path relative to it:
-    # the digest a deploy's snapshot of it carries (control_plane.deployed_profile_snapshots).
-    deploy_profile_digest: Mapped[str] = mapped_column(String(80))
-    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-
-
 class ErrorReportRow(Base):
     """One unexpected failure on either plane (docs/architecture/error-reports.md, "Storage on the control plane").
 

@@ -134,7 +134,7 @@
         </DropdownMenuContent>
       </DropdownMenu>
       <ModelLogoTile
-        :logo-url="deployProfilesById[replica.deploy_profile_path]?.logo_url ?? null"
+        :logo-url="profileDisplayOf(replica)?.logo_url ?? null"
         :alt="deployProfileName(replica)"
         size="lg"
       />
@@ -147,10 +147,10 @@
             :display-name="deployProfileName(replica)"
           />
           <span
-            v-if="deployProfilesById[replica.deploy_profile_path]?.subtitle"
+            v-if="profileDisplayOf(replica)?.subtitle"
             :data-testid="`replica-deploy-profile-subtitle-${replica.inference_service_replica_id}`"
             class="truncate text-sm text-muted-foreground"
-          >{{ deployProfilesById[replica.deploy_profile_path]?.subtitle }}</span>
+          >{{ profileDisplayOf(replica)?.subtitle }}</span>
         </div>
         <!-- The replica's state on its own line under its name: its phase, whether
              it is retrying, whether the API gateway serves it, and Retry when failed. -->
@@ -713,7 +713,7 @@ import {
   inferenceServiceReplicasOnInferenceNode,
 } from '@/utils/inferenceServiceReplicaPhases'
 import ComputeDeviceProcessesDialog from '@/components/ComputeDeviceProcessesDialog.vue'
-import type { DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { deployProfileKey, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
 import {
   restartInferenceServiceReplica,
   retryInferenceServiceReplica,
@@ -723,10 +723,18 @@ import {
 const props = defineProps<{
   inferenceNodeId: string
   /** Deploy profile name, subtitle and logo (the marker's display block) per
-   * `deploy_profile_path`, from the hosting page's catalog list. A profile missing from
-   * it falls back to the id. */
+   * `deployProfileKey(model_catalog_id, deploy_profile_path)`, from the shared deploy
+   * profile list. A profile missing from it falls back to its path. */
   deployProfilesById: Record<string, Pick<DeployProfileDisplay, 'name' | 'subtitle' | 'logo_url'>>
 }>()
+
+/** A replica's profile as the list shows it, by its catalog and its path: a catalog and
+ * its draft share paths. */
+function profileDisplayOf(
+  replica: InferenceServiceReplicaView,
+): Pick<DeployProfileDisplay, 'name' | 'subtitle' | 'logo_url'> | undefined {
+  return props.deployProfilesById[deployProfileKey(replica.model_catalog_id, replica.deploy_profile_path)]
+}
 
 const liveStats = useLiveStatsStore()
 
@@ -759,7 +767,7 @@ const replicas = computed(() =>
 )
 
 function deployProfileName(replica: InferenceServiceReplicaView): string {
-  return props.deployProfilesById[replica.deploy_profile_path]?.name ?? replica.deploy_profile_path
+  return profileDisplayOf(replica)?.name ?? replica.deploy_profile_path
 }
 
 /** The stage's info text: the control plane's reason, whole; a serving replica has

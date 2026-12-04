@@ -3,7 +3,7 @@ import posixpath
 import re
 from collections.abc import Callable
 from http import HTTPStatus
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
@@ -33,23 +33,26 @@ from control_plane.deploy_profile_logos import (
 )
 from control_plane.models import (
     DesiredInferenceServiceRow,
-    ModelCatalogDeployProfileRow,
     ModelCatalogRow,
-)
-from control_plane.deploy_profile_benchmarks import (
-    listed_benchmark_rates,
-    listed_agentic_benchmark_figures,
-    listed_decision_benchmark_figures,
-    listed_embedding_benchmark_figures,
-    listed_ocr_benchmark_figures,
 )
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
+
+if TYPE_CHECKING:
+    # Imported for annotations only: the built state imports the checker, which imports
+    # this module through ai_deploy_profiles.
+    from control_plane.model_catalog_built_state import (
+        BuiltDeployProfile,
+        BuiltModelCatalog,
+        ModelCatalogBuildStatus,
+    )
 
 router = APIRouter(prefix="/api/v1/model-catalog", tags=["model-catalog"])
 
 
 class DeployProfileLoadError(BaseModel):
+    # A catalog and its draft share paths, so a profile is named by both.
+    model_catalog_id: str
     deploy_profile_path: str
     file: str
     error: str
@@ -154,7 +157,10 @@ class _DeployProfileDocument(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, arbitrary_types_allowed=True)
 
-    index_row: ModelCatalogDeployProfileRow
+    # ``model_catalog_built_state.BuiltDeployProfile``, and below
+    # ``deploy_profile_checks.ReadableProfile``: typed ``Any`` because both import this
+    # module, and naming them here would be an import cycle.
+    index_row: Any
     # ``deploy_profile_checks.ReadableProfile``: typed ``Any`` because the checker
     # imports this module, and naming it here would be an import cycle.
     readable: Any
@@ -204,20 +210,28 @@ async def _read_deploy_profile_document(
             f"Model catalog {model_catalog_id!r} has not been imported yet; check it "
             "for updates under Configuration → Catalogs, then retry."
         )
-    index_row = (
-        await database_session.execute(
-            select(ModelCatalogDeployProfileRow).where(
-                ModelCatalogDeployProfileRow.model_catalog_id == model_catalog_id,
-                ModelCatalogDeployProfileRow.deploy_profile_path == deploy_profile_path,
-            )
+    from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
+
+    try:
+        # A deploy reads the catalog's current revision only: when that revision could
+        # not be built, the failure is the answer, never an earlier revision's profile.
+        index_row = await model_catalog_built_states.deploy_profile(
+            database_session,
+            model_catalog_id,
+            deploy_profile_path,
+            object_store,
+            require_current_revision=True,
         )
-    ).scalar_one_or_none()
+    except ModelCatalogBuildError as error:
+        raise DeployProfileError(str(error)) from error
     if index_row is None:
         raise DeployProfileNotFoundError(
             f"Model catalog {model_catalog_id!r} holds no deploy profile "
             f"{deploy_profile_path!r}; it may have been removed by a content update. "
             "Reload the model list and pick again."
         )
+    # The revision the profile was built from: the one the model list shows.
+    revision_id = index_row.model_catalog_revision_id
     if not index_row.valid:
         raise DeployProfileError(
             f"Deploy profile {deploy_profile_path!r} of model catalog "
@@ -408,7 +422,7 @@ class DeployProfileReference(BaseModel):
 
 
 def deploy_profile_reference(
-    index_row: ModelCatalogDeployProfileRow, model_catalog_revision_id: str | None
+    index_row: "BuiltDeployProfile", model_catalog_revision_id: str | None
 ) -> DeployProfileReference:
     """The reference of one indexed profile, read at the named catalog revision."""
     return DeployProfileReference(
@@ -735,80 +749,15 @@ def _ai_deploy_profile_images(readable: Any, where: str) -> list[CatalogModelIma
     return images
 
 
-@router.get("/deploy-profiles/list", **admin_ui())
-async def list_deploy_profiles(
-    request: Request,
-    hardware: str | None = Query(
-        default=None,
-        description=(
-            "Optional hardware product id (a GPU product, for example nvidia-h200 or "
-            "nvidia-rtx-pro-6000-blackwell) to filter by: only "
-            "deploy profiles whose tested_on list names this product are returned. "
-            "Omit to list profiles for every hardware product."
-        ),
-    ),
-    model_catalog_id: str | None = Query(
-        default=None,
-        description=(
-            "Optional id of one model catalog, as listed by GET "
-            "/api/v1/model-catalog/catalogs/list, to list only its deploy profiles. "
-            "Omit to list the profiles of every enabled catalog; an unknown id is refused "
-            "with 404 and a disabled catalog with 422."
-        ),
-    ),
-    _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
-    database_session: AsyncSession = Depends(get_session),
-) -> dict[str, Any]:
-    """Every deploy profile of every enabled model catalog, from the index in PostgreSQL.
-
-    Agents: start with GET /api/v1/model-catalog/deploy-profiles/overview, one short row
-    per profile; a full entry here is thousands of characters.
-
-    Each profile carries what its catalog card shows under ``display``, with the
-    marker's own keys: ``name``, ``subtitle``, ``logo`` (the logo's path in the
-    profile, or null when it names none or its file cannot be shown),
-    ``short_description``, ``maturity`` and ``author``; and ``logo_url``, the URL of
-    GET /api/v1/model-catalog/deploy-profiles/read-logo that answers the logo's
-    image, or null when there is no logo to show.
-
-    Each profile carries ``check_errors`` and ``check_warnings``: how many errors and
-    warnings the deploy profile checker reports for it (its whole report:
-    ``POST /api/v1/model-catalog/deploy-profiles/check``). Information only; nothing
-    they count blocks a deploy.
-
-    The envelope is the same one the per-request file loader answered with, so the
-    pages that read it change nothing: ``deploy_profiles`` carries each profile's
-    summary and ``errors`` carries every profile that could not be parsed or
-    validated, with the complete reason, never hidden. A catalog's own fetch status
-    lives under Configuration → Catalogs, not in this envelope.
-
-    ``filter_options`` names what the listed profiles can be filtered by (their GPU
-    counts and the hardware products they are tested on) and, of those, what the
-    registered inference nodes have: the GPU counts that fit on one inference node and
-    the hardware products an inference node has a GPU of; and every enabled model
-    catalog, with the ids of those that follow the official deployment catalog
-    (github.com/onprem-ai/deployment-catalog). It only describes; the list is never
-    filtered by it.
-    """
-    deploy_profiles, errors = await _listed_deploy_profiles(
-        request, database_session, hardware, model_catalog_id
-    )
-    filter_options = await deploy_profile_filter_options(database_session, deploy_profiles)
-    return {
-        "deploy_profiles": deploy_profiles,
-        "errors": [error.model_dump() for error in errors],
-        "filter_options": filter_options.model_dump(),
-    }
-
-
 async def _listed_deploy_profiles(
     request: Request,
     database_session: AsyncSession,
     hardware: str | None,
     model_catalog_id: str | None,
-) -> tuple[list[dict], list[DeployProfileLoadError]]:
-    """The profiles GET .../deploy-profiles/list answers, in its order, and the
-    refusals of its filters: what the list and the overview both answer from."""
+) -> "tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]":
+    """The profiles GET .../deploy-profiles/list answers, in its order, the profiles
+    that do not read, and each listed catalog's status: what the list and the overview
+    both answer from."""
     try:
         return await _indexed_deploy_profiles(
             database_session, hardware, model_catalog_id, document_object_store_of(request)
@@ -819,176 +768,6 @@ async def _listed_deploy_profiles(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
         ) from error
-
-
-#: The rows one page of the deploy profile overview answers by default: a page an
-#: agent reads whole (about 600 characters a row), and the limit it may raise.
-DEPLOY_PROFILE_OVERVIEW_DEFAULT_LIMIT = 25
-DEPLOY_PROFILE_OVERVIEW_MAXIMUM_LIMIT = 500
-
-
-class DeployProfileOverview(BaseModel):
-    """One deploy profile as the overview answers it: the facts the Models page's table
-    shows, under the names an entry of GET /api/v1/model-catalog/deploy-profiles/list
-    gives them.
-
-    Every scalar here is the list entry's own field; the part of ``display`` a person
-    scans is flattened into fields named after its path. The benchmarks, sources,
-    images, license, passthrough smoke test and the card's descriptions and logo are
-    left to GET /api/v1/model-catalog/deploy-profiles/detail and the list.
-    """
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    model_catalog_id: str
-    deploy_profile_path: str
-    routing_model_id: str
-    # display.name, display.subtitle and display.maturity of the list entry.
-    display_name: str | None
-    display_subtitle: str | None
-    display_maturity: str | None
-    tested_on: list[str]
-    gpu_count: int
-    runtime: str | None
-    weight_format: str | None
-    speculative_decoding: str | None
-    params_b: int | float | None
-    active_params_b: int | float | None
-    context_length: int | None
-    release_date: str | None
-    tps_decode: int | float | None
-    tps_prefill: int | float | None
-    check_errors: int
-    check_warnings: int
-
-
-class DeployProfileOverviewResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    deploy_profiles: list[DeployProfileOverview]
-    # How many profiles match the filters, on every page together.
-    total: int
-    # The cursor of the next page (pass it as ``cursor``); None on the last page.
-    next_cursor: str | None
-    # Every profile that could not be parsed or validated, with the complete reason,
-    # as the list's ``errors`` carries them: never hidden.
-    errors: list[DeployProfileLoadError]
-
-
-def deploy_profile_overview_of(summary: dict[str, Any]) -> DeployProfileOverview:
-    """The overview row of one profile, projected from its list entry so the two can
-    never disagree."""
-    display = summary.get("display")
-    display = display if isinstance(display, dict) else {}
-    return DeployProfileOverview(
-        model_catalog_id=summary["model_catalog_id"],
-        deploy_profile_path=summary["deploy_profile_path"],
-        routing_model_id=summary["routing_model_id"],
-        display_name=display.get("name"),
-        display_subtitle=display.get("subtitle"),
-        display_maturity=display.get("maturity"),
-        tested_on=list(summary["tested_on"]),
-        gpu_count=summary["gpu_count"],
-        runtime=summary.get("runtime"),
-        weight_format=summary.get("weight_format"),
-        speculative_decoding=summary.get("speculative_decoding"),
-        params_b=summary.get("params_b"),
-        active_params_b=summary.get("active_params_b"),
-        context_length=summary.get("context_length"),
-        release_date=summary.get("release_date"),
-        tps_decode=summary.get("tps_decode"),
-        tps_prefill=summary.get("tps_prefill"),
-        check_errors=summary["check_errors"],
-        check_warnings=summary["check_warnings"],
-    )
-
-
-@router.get("/deploy-profiles/overview")
-async def overview_deploy_profiles(
-    request: Request,
-    hardware: str | None = Query(
-        default=None,
-        description=(
-            "Optional hardware product id (a GPU product, for example nvidia-h200 or "
-            "nvidia-rtx-pro-6000-blackwell) to filter by: only "
-            "deploy profiles whose tested_on list names this product are answered. "
-            "Omit to answer profiles for every hardware product."
-        ),
-    ),
-    model_catalog_id: str | None = Query(
-        default=None,
-        description=(
-            "Optional id of one model catalog, as listed by GET "
-            "/api/v1/model-catalog/catalogs/list, to answer only its deploy profiles. "
-            "Omit to answer the profiles of every enabled catalog; an unknown id is "
-            "refused with 404 and a disabled catalog with 422."
-        ),
-    ),
-    limit: int = Query(
-        default=DEPLOY_PROFILE_OVERVIEW_DEFAULT_LIMIT,
-        ge=1,
-        le=DEPLOY_PROFILE_OVERVIEW_MAXIMUM_LIMIT,
-        description=(
-            f"How many rows one page answers, 1 to {DEPLOY_PROFILE_OVERVIEW_MAXIMUM_LIMIT}; "
-            f"{DEPLOY_PROFILE_OVERVIEW_DEFAULT_LIMIT} when left out."
-        ),
-    ),
-    cursor: str | None = Query(
-        default=None,
-        description="The next_cursor of the previous page; omit for the first page.",
-    ),
-    _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
-    database_session: AsyncSession = Depends(get_session),
-) -> DeployProfileOverviewResponse:
-    """Every deploy profile of every enabled model catalog in one short row. tested_on
-    and the hardware filter are hardware product ids (nvidia-h200,
-    nvidia-rtx-pro-6000-blackwell); tps_decode and tps_prefill are the card's single-user
-    tokens per second (one request at a time). Paged: `limit` rows (25 by default), the
-    next page with `cursor`; `total` counts every match.
-
-    Read-only. Each row carries the profile's catalog and path (the pair every other
-    deploy profile operation takes), its routing model id, its card's name, subtitle and
-    maturity, the hardware products it is tested on and its GPU count, its runtime,
-    weight format and speculative decoding, its parameter counts in billions, context
-    length and release date, the card's single-user decode and prefill tokens per
-    second, and how many errors and warnings the deploy profile checker reports for it
-    (the report: POST /api/v1/model-catalog/deploy-profiles/check). The same profiles,
-    filters and order as GET /api/v1/model-catalog/deploy-profiles/list, under the same
-    field names (``display_name`` is the entry's ``display.name``, and so on); the
-    benchmarks, sources, images and license that make a full entry long are left to
-    GET /api/v1/model-catalog/deploy-profiles/detail for one profile's full document.
-    ``errors`` carries every profile that could not be parsed or validated.
-    """
-    deploy_profiles, errors = await _listed_deploy_profiles(
-        request, database_session, hardware, model_catalog_id
-    )
-    rows = [deploy_profile_overview_of(summary) for summary in deploy_profiles]
-    keys = [_overview_cursor_of(row) for row in rows]
-    start = 0
-    if cursor is not None:
-        if cursor not in keys:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=(
-                    f"The cursor {cursor!r} names no deploy profile of this overview: pass the "
-                    "next_cursor of the previous page with the same filters, or omit it for "
-                    "the first page."
-                ),
-            )
-        start = keys.index(cursor) + 1
-    page = rows[start : start + limit]
-    more = start + limit < len(rows)
-    return DeployProfileOverviewResponse(
-        deploy_profiles=page,
-        total=len(rows),
-        next_cursor=_overview_cursor_of(page[-1]) if more and page else None,
-        errors=errors,
-    )
-
-
-def _overview_cursor_of(row: DeployProfileOverview) -> str:
-    """A row's place in the overview: its catalog and path, the pair that names it."""
-    return f"{row.model_catalog_id}:{row.deploy_profile_path}"
 
 
 class HardwareProductFilterOption(BaseModel):
@@ -1164,8 +943,10 @@ async def _indexed_deploy_profiles(
     hardware: str | None,
     model_catalog_id: str | None,
     object_store: DocumentObjectStore,
-) -> tuple[list[dict], list[DeployProfileLoadError]]:
-    """The listing, read from the index rows of the enabled model catalogs."""
+) -> "tuple[list[dict], list[DeployProfileLoadError], list[ModelCatalogBuildStatus]]":
+    """The listing, answered from the state this instance built for each enabled model
+    catalog, and each catalog's status: whether those rows are current. Never waits for
+    a build (``model_catalog_built_state``)."""
     if model_catalog_id is None:
         registry_rows = (
             (
@@ -1196,103 +977,33 @@ async def _indexed_deploy_profiles(
             )
         registry_rows = [registry_row]
     if not registry_rows:
-        return [], []
-    index_rows = (
-        (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id.in_(
-                        [row.model_catalog_id for row in registry_rows]
-                    )
-                )
-            )
-        )
-        .scalars()
-        .all()
+        return [], [], []
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    states = await model_catalog_built_states.current_or_held(
+        database_session, list(registry_rows), object_store
     )
     deploy_profiles: list[dict] = []
     errors: list[DeployProfileLoadError] = []
-    from control_plane.hardware_catalog import read_hardware_catalog
-
-    from control_plane.deploy_profile_checks.listing import (
-        check_counts,
-        hardware_catalog_digest,
-    )
-
-    hardware_catalog = await read_hardware_catalog(database_session)
-    hardware_catalog_key = hardware_catalog_digest(hardware_catalog)
-    for index_row in index_rows:
-        if index_row.valid and index_row.summary is not None:
-            if hardware is not None and hardware not in index_row.summary.get(
-                "tested_on", []
-            ):
-                continue
-            # Which catalog this profile belongs to, added at read time so the stored
-            # summary stays the profile's own: the pages need the pair (catalog,
-            # profile) to deploy it or drill into it, never a concatenated id.
-            summary = dict(index_row.summary)
-            summary["model_catalog_id"] = index_row.model_catalog_id
-            summary["deploy_profile_path"] = index_row.deploy_profile_path
-            # A summary stored before profiles kept benchmark files carries null here;
-            # it is rebuilt at the catalog's next import, and until then has none.
-            if summary.get("benchmarks") is None:
-                summary["benchmarks"] = []
-            # Each benchmark's highest rates and the card's two figures, computed at
-            # read time from the stored benchmarks by the one function both pages'
-            # figures come from, so a summary stored by an older release answers the
-            # same values as a new import.
-            summary.update(listed_benchmark_rates(summary["benchmarks"], summary.get("shown_benchmark_path")))
-            # A summary stored before profiles kept embeddings benchmark files has none.
-            summary.update(
-                listed_embedding_benchmark_figures(
-                    summary.get("embedding_benchmarks") or [], summary.get("shown_embedding_benchmark_path")
+    statuses: list[ModelCatalogBuildStatus] = []
+    for built, build_status in states:
+        statuses.append(build_status)
+        if built is None:
+            continue
+        for profile in built.deploy_profiles:
+            if profile.valid and profile.listing_entry is not None:
+                if hardware is not None and hardware not in profile.listing_entry.get("tested_on", []):
+                    continue
+                deploy_profiles.append(profile.listing_entry)
+            else:
+                errors.append(
+                    DeployProfileLoadError(
+                        model_catalog_id=profile.model_catalog_id,
+                        deploy_profile_path=profile.deploy_profile_path,
+                        file=profile.marker_path,
+                        error=profile.error or "the profile does not read, and no reason was given",
+                    )
                 )
-            )
-            summary.setdefault("shown_embedding_benchmark_path", None)
-            # A summary stored before profiles kept OCR benchmark files has none.
-            summary.update(
-                listed_ocr_benchmark_figures(summary.get("ocr_benchmarks") or [], summary.get("shown_ocr_benchmark_path"))
-            )
-            summary.setdefault("shown_ocr_benchmark_path", None)
-            # A summary stored before profiles kept decision benchmark files has none.
-            summary.update(
-                listed_decision_benchmark_figures(
-                    summary.get("decision_benchmarks") or [], summary.get("shown_decision_benchmark_path")
-                )
-            )
-            summary.setdefault("shown_decision_benchmark_path", None)
-            # A summary stored before profiles kept agentic benchmark files has none.
-            summary.update(listed_agentic_benchmark_figures(summary.get("agentic_benchmarks") or []))
-            summary.setdefault("shown_agentic_benchmark_path_by_suite", {})
-            # Where the browser loads the card's logo from: the profile's own file at
-            # the revision this row was read from.
-            summary["display"] = {
-                **summary.get("display", {}),
-                "logo_url": _summary_display_logo_url(index_row),
-            }
-            # What the deploy profile checker finds, its GPU rules checked against the
-            # hardware catalog as it is now: a product added later checks every profile.
-            counts = await check_counts(
-                object_store,
-                model_catalog_id=index_row.model_catalog_id,
-                model_catalog_revision_id=index_row.model_catalog_revision_id,
-                deploy_profile_path=index_row.deploy_profile_path,
-                marker_path=index_row.marker_path,
-                hardware_catalog=hardware_catalog,
-                hardware_catalog_key=hardware_catalog_key,
-            )
-            summary["check_errors"] = counts.errors
-            summary["check_warnings"] = counts.warnings
-            deploy_profiles.append(summary)
-        else:
-            errors.append(
-                DeployProfileLoadError(
-                    deploy_profile_path=index_row.deploy_profile_path,
-                    file=index_row.marker_path,
-                    error=index_row.error
-                    or "no reason was recorded when this profile was imported",
-                )
-            )
     # By name, with the deploy profile path as the tiebreak so two profiles sharing a
     # name answer in a stable order.
     deploy_profiles.sort(
@@ -1302,7 +1013,7 @@ async def _indexed_deploy_profiles(
         )
     )
     errors.sort(key=lambda error: error.deploy_profile_path)
-    return deploy_profiles, errors
+    return deploy_profiles, errors, statuses
 
 
 async def _enabled_registry_row(database_session: AsyncSession, model_catalog_id: str) -> ModelCatalogRow:
@@ -1335,23 +1046,30 @@ async def _enabled_registry_row(database_session: AsyncSession, model_catalog_id
 
 async def _usable_deploy_profile_index_row(
     database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
-) -> ModelCatalogDeployProfileRow:
-    """The index row of one usable deploy profile of an enabled model catalog.
+) -> "BuiltDeployProfile":
+    """One usable deploy profile of an enabled model catalog, from the catalog's built
+    state (built first when this instance holds none).
 
     Every read of one profile's content starts here, so an unknown or disabled
     catalog and an unknown or invalid profile are refused with the same next step
     whichever of the profile's views the operator opened.
     """
+    index_row, _built = await usable_deploy_profile_and_state(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    return index_row
+
+
+async def usable_deploy_profile_and_state(
+    database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
+) -> "tuple[BuiltDeployProfile, BuiltModelCatalog]":
+    """``_usable_deploy_profile_index_row``, with the catalog state the profile was
+    taken from (one lookup, so the two always describe the same build)."""
     await _enabled_registry_row(database_session, model_catalog_id)
-    index_row = (
-        await database_session.execute(
-            select(ModelCatalogDeployProfileRow).where(
-                ModelCatalogDeployProfileRow.model_catalog_id == model_catalog_id,
-                ModelCatalogDeployProfileRow.deploy_profile_path == deploy_profile_path,
-            )
-        )
-    ).scalar_one_or_none()
-    if index_row is None:
+    index_row, built = await built_deploy_profile_and_state_or_refusal(
+        database_session, model_catalog_id, deploy_profile_path
+    )
+    if index_row is None or built is None:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
             detail=(
@@ -1368,10 +1086,36 @@ async def _usable_deploy_profile_index_row(
                 f"{model_catalog_id!r} cannot be used: {index_row.error}"
             ),
         )
+    return index_row, built
+
+
+async def built_deploy_profile_or_refusal(
+    database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
+) -> "BuiltDeployProfile | None":
+    """One profile of a catalog's built state, or None when the catalog does not hold
+    it. A catalog whose state could not be built is refused with 503 and the failure's
+    operator message, which names its error report."""
+    index_row, _built = await built_deploy_profile_and_state_or_refusal(
+        database_session, model_catalog_id, deploy_profile_path
+    )
     return index_row
 
 
-@router.get("/deploy-profiles/detail", **admin_ui())
+async def built_deploy_profile_and_state_or_refusal(
+    database_session: AsyncSession, model_catalog_id: str, deploy_profile_path: str
+) -> "tuple[BuiltDeployProfile | None, BuiltModelCatalog | None]":
+    """``built_deploy_profile_or_refusal``, with the catalog state it was taken from."""
+    from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
+
+    try:
+        return await model_catalog_built_states.deploy_profile_and_state(
+            database_session, model_catalog_id, deploy_profile_path
+        )
+    except ModelCatalogBuildError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+
+
+@router.get("/deploy-profiles/document/get", **admin_ui())
 async def deploy_profile_detail(
     request: Request,
     model_catalog_id: str = Query(
@@ -1530,15 +1274,15 @@ def summary_display_field(summary: dict[str, Any] | None, field: str) -> str | N
     return value if isinstance(value, str) and value else None
 
 
-def _summary_display_name(index_row: ModelCatalogDeployProfileRow) -> str | None:
+def _summary_display_name(index_row: "BuiltDeployProfile") -> str | None:
     return summary_display_field(index_row.summary, "name")
 
 
-def _summary_display_subtitle(index_row: ModelCatalogDeployProfileRow) -> str | None:
+def _summary_display_subtitle(index_row: "BuiltDeployProfile") -> str | None:
     return summary_display_field(index_row.summary, "subtitle")
 
 
-def _summary_display_logo_url(index_row: ModelCatalogDeployProfileRow) -> str | None:
+def _summary_display_logo_url(index_row: "BuiltDeployProfile") -> str | None:
     return deploy_profile_logo_url(
         index_row.model_catalog_id,
         index_row.deploy_profile_path,
@@ -1569,7 +1313,7 @@ def deploy_profile_file_language(path: str) -> str | None:
 
 
 def _deploy_profile_directory_prefix(
-    model_catalog_id: str, index_row: ModelCatalogDeployProfileRow
+    model_catalog_id: str, index_row: "BuiltDeployProfile"
 ) -> str:
     """The listed profile's directory in the revision the index row was parsed from:
     the views show the profile as the catalog lists it."""
@@ -1837,17 +1581,13 @@ async def find_deploy_profile_by_path(
     catalog."""
     await _enabled_registry_row(database_session, model_catalog_id)
     wanted = path.strip("/")
-    deploy_profile_paths = list(
-        (
-            await database_session.execute(
-                select(ModelCatalogDeployProfileRow.deploy_profile_path).where(
-                    ModelCatalogDeployProfileRow.model_catalog_id == model_catalog_id
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
+    from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
+
+    try:
+        listed = await model_catalog_built_states.deploy_profiles_of(database_session, {model_catalog_id})
+    except ModelCatalogBuildError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    deploy_profile_paths = [deploy_profile_path for _catalog, deploy_profile_path in listed]
     found = deploy_profile_holding(deploy_profile_paths, wanted)
     if found is None:
         raise HTTPException(

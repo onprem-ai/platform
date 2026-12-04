@@ -82,7 +82,6 @@ from control_plane.database import get_session
 from control_plane.metrics_rejections import RECENT_TRAFFIC_WINDOW_MINUTES
 from control_plane.models import (
     DesiredInferenceServiceRow,
-    ModelCatalogDeployProfileRow,
     SmokeTestFailureRow,
 )
 from control_plane.operator_actions import ACTION_DEPLOY
@@ -798,25 +797,27 @@ async def _kv_cache_capacity_by_model(request: Request) -> tuple[dict[str, int],
 async def _deployed_models(
     database_session: AsyncSession,
 ) -> dict[str, int | None]:
-    """Every routing model deployed now, with its largest declared context length."""
-    rows = (
+    """Every routing model deployed now, with its largest declared context length (from
+    its profile in the catalog's built state; none for a profile the catalog no longer
+    lists, or whose catalog could not be built)."""
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    services = (
         await database_session.execute(
             sa.select(
                 DesiredInferenceServiceRow.routing_model_id,
-                ModelCatalogDeployProfileRow.summary,
-            )
-            .outerjoin(
-                ModelCatalogDeployProfileRow,
-                sa.and_(
-                    ModelCatalogDeployProfileRow.model_catalog_id
-                    == DesiredInferenceServiceRow.model_catalog_id,
-                    ModelCatalogDeployProfileRow.deploy_profile_path
-                    == DesiredInferenceServiceRow.deploy_profile_path,
-                ),
-            )
-            .where(DesiredInferenceServiceRow.routing_model_id.is_not(None))
+                DesiredInferenceServiceRow.model_catalog_id,
+                DesiredInferenceServiceRow.deploy_profile_path,
+            ).where(DesiredInferenceServiceRow.routing_model_id.is_not(None))
         )
     ).tuples().all()
+    listed = await model_catalog_built_states.deploy_profiles_of(
+        database_session, {model_catalog_id for _model, model_catalog_id, _path in services}, skip_failed=True, wait_for_current=False
+    )
+    rows = [
+        (routing_model_id, getattr(listed.get((model_catalog_id, deploy_profile_path)), "summary", None))
+        for routing_model_id, model_catalog_id, deploy_profile_path in services
+    ]
     context_by_model: dict[str, int | None] = {}
     for routing_model_id, summary in rows:
         if routing_model_id is None:

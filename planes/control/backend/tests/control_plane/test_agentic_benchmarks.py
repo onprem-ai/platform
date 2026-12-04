@@ -214,7 +214,7 @@ def test_a_benchmark_without_task_groups_has_no_radar() -> None:
     assert all(result.groups == [] and result.radar_axes == [] and result.grouped_by is None for result in figures.results)
 
 
-def test_the_catalog_listing_carries_the_agentic_benchmarks_and_the_shown_file_per_suite() -> None:
+def test_the_catalog_listing_carries_the_agentic_benchmarks_and_the_shown_results_per_suite() -> None:
     summary = deployment_profile_summary(
         "rtx6k/test-model",
         parse_ai_deploy_profile(marker_document()),
@@ -226,18 +226,26 @@ def test_the_catalog_listing_carries_the_agentic_benchmarks_and_the_shown_file_p
     assert listed["figures"]["results"][1]["pass_rate"] == 0.75
     assert len(listed["figures"]["results"][0]["radar_axes"]) == 5
     assert len(listed["results"][2]["tasks"]) == 4
-    assert summary["shown_agentic_benchmark_path_by_suite"] == {"coding": PATH}
+    assert summary["shown_agentic_results_by_suite"] == {
+        "coding": [
+            {"benchmark": "terminal-bench-subset40/1.0.0", "path": PATH},
+            {"benchmark": "swe-bench-verified-mini/1.0.0", "path": PATH},
+            {"benchmark": "aider-polyglot-pass1/1.0.0", "path": PATH},
+        ]
+    }
     assert summary["benchmarks"] == [] and summary["ocr_benchmarks"] == []
     # The listing recomputes the figures from the stored files.
     stored = [{key: value for key, value in entry.items() if key != "figures"} for entry in summary["agentic_benchmarks"]]
-    assert listed_agentic_benchmark_figures(stored)["agentic_benchmarks"][0]["figures"] == listed["figures"]
+    recomputed = listed_agentic_benchmark_figures(stored, summary["tested_on"])
+    assert recomputed["agentic_benchmarks"][0]["figures"] == listed["figures"]
+    assert recomputed["shown_agentic_results_by_suite"] == summary["shown_agentic_results_by_suite"]
 
 
 def test_a_profile_without_agentic_benchmarks_lists_none() -> None:
     summary = deployment_profile_summary(
         "rtx6k/test-model", parse_ai_deploy_profile(marker_document()), compose_document(), profile_file_bytes={}
     )
-    assert summary["agentic_benchmarks"] == [] and summary["shown_agentic_benchmark_path_by_suite"] == {}
+    assert summary["agentic_benchmarks"] == [] and summary["shown_agentic_results_by_suite"] == {}
 
 
 def with_four_terminal_bench_tasks(document: dict) -> dict:
@@ -511,3 +519,74 @@ def test_the_listing_carries_the_checker_problems_beside_the_figures() -> None:
     )
     assert {problem["rule_id"] for problem in listed} == {"benchmark.agentic-task-lines", "benchmark.agentic-task-groups"}
     assert summary["agentic_benchmarks"][0]["figures"]["results"][1]["attempts_without_line"] == 1
+
+
+LATER_PATH = "benchmarks/2026-11-29-1419Z-agentbench-coding.yaml"
+
+
+def polyglot_only_document(measured_on: str = "2026-11-29T14:19:00Z") -> dict:
+    """A later run of the coding suite that holds only SWE-bench polyglot, built from the
+    fixture's SWE-bench Verified Mini result."""
+    document = fixture_document()
+    document["measured_on"] = measured_on
+    swe = document["results"][1]
+    swe["benchmark"] = "swe-bench-polyglot60/1.0.0"
+    document["results"] = [swe]
+    return document
+
+
+def shown_results(files: dict[str, bytes], qualified: list[str]) -> list[dict[str, str]]:
+    from control_plane.deploy_profile_benchmarks import shown_agentic_results_by_suite
+
+    benchmarks, problems = read_agentic_benchmark_files(files)
+    assert problems == []
+    return shown_agentic_results_by_suite(benchmarks, qualified)["coding"]
+
+
+def test_a_later_run_with_one_benchmark_keeps_the_other_benchmarks_of_the_earlier_run() -> None:
+    files = {PATH: FIXTURE.read_bytes(), LATER_PATH: as_file(polyglot_only_document())}
+    assert shown_results(files, ["nvidia-rtx-pro-6000-blackwell"]) == [
+        {"benchmark": "swe-bench-polyglot60/1.0.0", "path": LATER_PATH},
+        {"benchmark": "terminal-bench-subset40/1.0.0", "path": PATH},
+        {"benchmark": "swe-bench-verified-mini/1.0.0", "path": PATH},
+        {"benchmark": "aider-polyglot-pass1/1.0.0", "path": PATH},
+    ]
+
+
+def test_a_later_run_of_the_same_benchmark_replaces_it_also_in_a_newer_version() -> None:
+    later = fixture_document()
+    later["measured_on"] = "2026-11-29T14:19:00Z"
+    later["results"] = [later["results"][0]]
+    later["results"][0]["benchmark"] = "terminal-bench-subset40/1.1.0"
+    files = {PATH: FIXTURE.read_bytes(), LATER_PATH: as_file(later)}
+    assert shown_results(files, ["nvidia-rtx-pro-6000-blackwell"]) == [
+        {"benchmark": "terminal-bench-subset40/1.1.0", "path": LATER_PATH},
+        {"benchmark": "swe-bench-verified-mini/1.0.0", "path": PATH},
+        {"benchmark": "aider-polyglot-pass1/1.0.0", "path": PATH},
+    ]
+
+
+def test_a_result_on_the_qualified_gpus_is_shown_before_a_newer_one_on_other_gpus() -> None:
+    later = fixture_document()
+    later["measured_on"] = "2026-11-29T14:19:00Z"
+    later["subject"]["hardware"]["gpu"]["product"] = "nvidia-h200"
+    files = {PATH: FIXTURE.read_bytes(), LATER_PATH: as_file(later)}
+    assert {entry["path"] for entry in shown_results(files, ["nvidia-rtx-pro-6000-blackwell"])} == {PATH}
+    # Without a result on the qualified GPUs, the newest one at all.
+    assert {entry["path"] for entry in shown_results(files, ["nvidia-b200"])} == {LATER_PATH}
+
+
+def test_the_listing_answers_the_shown_results_for_a_summary_stored_before_them() -> None:
+    summary = deployment_profile_summary(
+        "rtx6k/test-model",
+        parse_ai_deploy_profile(marker_document()),
+        compose_document(),
+        profile_file_bytes={PATH: FIXTURE.read_bytes(), LATER_PATH: as_file(polyglot_only_document())},
+    )
+    stored = [{key: value for key, value in entry.items() if key != "figures"} for entry in summary["agentic_benchmarks"]]
+    recomputed = listed_agentic_benchmark_figures(stored, summary["tested_on"])
+    assert recomputed["shown_agentic_results_by_suite"]["coding"][0] == {
+        "benchmark": "swe-bench-polyglot60/1.0.0",
+        "path": LATER_PATH,
+    }
+    assert len(recomputed["shown_agentic_results_by_suite"]["coding"]) == 4

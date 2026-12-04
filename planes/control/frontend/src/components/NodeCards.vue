@@ -95,10 +95,17 @@
     </div>
 
     <div
-      v-if="error || storageError"
+      v-if="error || storageError || deployProfiles.failure"
       class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
     >
       <ApiFailureMessage v-if="error" :failure="error" />
+      <!-- The deploy profile list names the models a replica runs; a failed read keeps
+           the names already shown and says why it failed. -->
+      <ApiFailureMessage
+        v-if="deployProfiles.failure"
+        :failure="deployProfiles.failure"
+        data-testid="node-cards-deploy-profiles-error"
+      />
       <div v-if="storageError">{{ storageError }}</div>
     </div>
 
@@ -1939,7 +1946,6 @@ import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import { shortUuid } from '@/utils/shortUuid'
 import {
-  apiFailureOf,
   apiFailureWithDiagnosticsOf,
   showFailureToast,
   type ApiFailure,
@@ -1953,7 +1959,8 @@ import {
 } from '@/utils/inferenceNodeApiCommands'
 import type { HardwareFingerprintProposalView } from '@/types'
 import { osLogoForNode } from '@/utils/osLogos'
-import { fetchModelCatalogDeployProfiles, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { deployProfileKey, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { useDeployProfiles } from '@/stores/deployProfiles'
 import {
   MAINTENANCE_BADGE_CLASS,
   inferenceNodeStatusClass,
@@ -1994,15 +2001,6 @@ const openGpuProcesses = (node: InferenceNodeOverview): void => {
   gpuProcessesNodeName.value = node.display_name
   selectedGpuProcessInferenceNodeId.value = node.inference_node_id
   gpuProcessesOpen.value = true
-}
-
-// A deploy profile as the catalog list reports it; only what a replica row renders.
-interface NodeCatalogDeployProfile {
-  /** The profile's directory from its repository's root. */
-  deploy_profile_path: string
-  display: Pick<DeployProfileDisplay, 'name' | 'subtitle' | 'logo_url'>
-  routing_model_id: string | null
-  gateway_path: string | null
 }
 
 // The complete keyed inference-node inventory is owned by the Pinia store.
@@ -3096,21 +3094,9 @@ const engineDetectionClass = (status: NodeInferenceEngineDetection['status']): s
   return 'text-muted-foreground'
 }
 
-// Deploy profiles, for a replica row's display name and logo
-const catalogDeployProfiles = ref<NodeCatalogDeployProfile[]>([])
-
-let catalogPollInterval: ReturnType<typeof setInterval> | null = null
-
-const fetchCatalogDeployProfiles = async (): Promise<void> => {
-  try {
-    const listed = await fetchModelCatalogDeployProfiles<NodeCatalogDeployProfile>()
-    catalogDeployProfiles.value = listed.deployProfiles
-    error.value = null
-  } catch (err) {
-    error.value = apiFailureOf(err, 'The deploy profiles could not be loaded')
-    console.error('Failed to fetch the deploy profile list:', err)
-  }
-}
+// Deploy profiles, for a replica row's display name and logo: the one shared list
+// (stores/deployProfiles.ts), read once per sign-in and kept current by its store.
+const deployProfiles = useDeployProfiles()
 
 const setAdministrativeState = async (
   node: InferenceNodeOverview,
@@ -3232,13 +3218,12 @@ const removeNode = async (node: InferenceNodeOverview): Promise<void> => {
 }
 
 // Deploy profile display name, subtitle, and logo (the marker's display block) per deploy
-// profile id, for the replica list.
-// The catalog itself stays HTTP-polled (see fetchCatalogDeployProfiles); only the deployed
-// state is live.
+// profile, keyed by `deployProfileKey` (catalog and path: a catalog and its draft share
+// paths), for the replica list.
 const deployProfilesById = computed<Record<string, Pick<DeployProfileDisplay, 'name' | 'subtitle' | 'logo_url'>>>(
   () => Object.fromEntries(
-    catalogDeployProfiles.value.map((config) => [
-      config.deploy_profile_path,
+    (deployProfiles.rows ?? []).map((config) => [
+      deployProfileKey(config.model_catalog_id, config.deploy_profile_path),
       {
         name: config.display.name,
         subtitle: config.display.subtitle,
@@ -3470,35 +3455,6 @@ const visibleNodes = computed<InferenceNodeOverview[]>(() => {
     || node.hostname.toLowerCase().includes(search))
 })
 
-// Catalog remains HTTP-polled until its transport is redesigned; inference nodes do not.
-function startCatalogPolling(): void {
-  stopCatalogPolling()
-  catalogPollInterval = setInterval(() => void fetchCatalogDeployProfiles(), 30000)
-}
-
-function stopCatalogPolling(): void {
-  if (catalogPollInterval !== null) {
-    clearInterval(catalogPollInterval)
-    catalogPollInterval = null
-  }
-}
-
-watch(
-  () => props.active,
-  (isActive) => {
-    if (isActive) {
-      void fetchCatalogDeployProfiles()
-      startCatalogPolling()
-    } else {
-      stopCatalogPolling()
-    }
-  },
-  { immediate: true }, // handles the initial visit (active=true) on mount
-)
-
-onUnmounted(() => {
-  stopCatalogPolling()
-})
 </script>
 
 <style>

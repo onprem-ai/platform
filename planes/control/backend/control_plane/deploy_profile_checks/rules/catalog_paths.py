@@ -23,7 +23,7 @@ def paths_fit_in_object_storage(profile: ProfileFiles, _context: DeployContext) 
             "known"
         )
     problems: list[Problem] = []
-    for relative in sorted(profile.files):
+    for relative in profile.all_file_names:
         catalog_path = f"{profile.catalog_directory}/{relative}"
         length = len(catalog_path.encode("utf-8"))
         if length <= CATALOG_FILE_PATH_MAX_BYTES:

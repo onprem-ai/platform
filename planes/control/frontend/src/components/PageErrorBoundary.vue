@@ -4,7 +4,9 @@
 // so the person has something to send, and the header, the navigation and every other
 // page keep working. The crash is reported once (utils/crashHandlers.ts) and stops here
 // (onErrorCaptured returns false), so the app handler does not report it a second time.
-// Moving to another page clears it: the boundary is keyed by the route in App.vue.
+// Each page has a boundary of its own, inside App.vue's KeepAlive
+// (utils/pageWithErrorBoundary.ts): a failure belongs to its page, and the cached pages
+// survive it.
 import { onErrorCaptured, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Card, CardContent } from '@/components/ui/card'

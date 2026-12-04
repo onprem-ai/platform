@@ -55,17 +55,16 @@ from control_plane.database import session_factory
 from control_plane.atomicity import (
     conditional_update,
 )
-from control_plane.tree_digest import tree_digest
 from control_plane.document_object_store import (
     DocumentObjectKeyNotFound,
     DocumentObjectStore,
     model_catalog_object_key,
     model_catalog_prefix,
+    model_catalog_built_prefix,
     model_catalog_revision_prefix,
     MODEL_CATALOGS_OBJECT_STORAGE_PREFIX,
 )
 from control_plane.models import (
-    ModelCatalogDeployProfileRow,
     ModelCatalogRevisionRow,
     ModelCatalogRow,
 )
@@ -206,7 +205,9 @@ async def _offered_revision_waiting_for_the_first_copy(registry_row: ModelCatalo
 
 
 def _parse_catalog_files(
-    files: dict[str, bytes], git_subdirectory: str | None
+    files: dict[str, bytes],
+    git_subdirectory: str | None,
+    file_sizes: dict[str, int] | None = None,
 ) -> list[ParsedModelCatalogProfile]:
     """Every profile directory in one catalog's content, parsed and summarized.
 
@@ -220,7 +221,12 @@ def _parse_catalog_files(
     with several is refused naming all of them -- one marker per directory. A profile
     that cannot be parsed or validated becomes an invalid entry carrying the complete
     reason; it never hides its sibling profiles.
+
+    ``file_sizes`` are every file's size by the same paths, when ``files`` holds only
+    the files read by content (a catalog build); without it the sizes are the files'
+    own.
     """
+    sizes = file_sizes if file_sizes is not None else {path: len(data) for path, data in files.items()}
     markers_by_directory: dict[str, list[str]] = {}
     for path in sorted(files):
         if posixpath.basename(path) in PROFILE_MARKER_FILENAMES:
@@ -262,13 +268,16 @@ def _parse_catalog_files(
             )
             continue
         entries.append(
-            _parse_ai_deploy_profile_marker(deploy_profile_path, marker_paths[0], files)
+            _parse_ai_deploy_profile_marker(deploy_profile_path, marker_paths[0], files, sizes)
         )
     return sorted(entries, key=lambda entry: entry.marker_path)
 
 
 def _parse_ai_deploy_profile_marker(
-    deploy_profile_path: str, marker_path: str, files: dict[str, bytes]
+    deploy_profile_path: str,
+    marker_path: str,
+    files: dict[str, bytes],
+    file_sizes: dict[str, int] | None = None,
 ) -> ParsedModelCatalogProfile:
     """One ai-deploy marker, read and summarized for the listing.
 
@@ -284,13 +293,19 @@ def _parse_ai_deploy_profile_marker(
 
     profile_directory = posixpath.dirname(marker_path)
     profile_files = files_of_profile(files, profile_directory)
+    if file_sizes is None:
+        file_sizes = {path: len(data) for path, data in files.items()}
     try:
         readable = readable_profile(profile_files, deploy_profile_path)
         summary = deployment_profile_summary(
             deploy_profile_path,
             readable.document,
             readable.compose_document,
-            {path: len(data) for path, data in profile_files.items()},
+            {
+                path[len(profile_directory) + 1 :]: size
+                for path, size in file_sizes.items()
+                if path.startswith(profile_directory + "/")
+            },
             shown_logo_path=shown_logo_path(readable.document.display.logo, profile_files),
             profile_file_bytes=profile_files,
         )
@@ -336,6 +351,11 @@ async def _publish_revision_content(
     )
 
 
+#: Object storage reads at once when a revision stored without a SHA256SUMS has its
+#: list computed from its files (about a thousand files for a large catalog).
+_CONCURRENT_CHECKSUM_FILE_READS = 32
+
+
 async def read_revision_checksums(
     object_store: DocumentObjectStore, model_catalog_id: str, model_catalog_revision_id: str
 ) -> dict[str, str]:
@@ -359,7 +379,20 @@ async def read_revision_checksums(
                 "has no files in object storage. This is a defect, not a problem with your "
                 "catalog; an error report has been generated, so contact support with its id."
             ) from None
-        files = {name: await object_store.read_object(f"{prefix}{name}") for name in sorted(sizes)}
+        limit = asyncio.Semaphore(_CONCURRENT_CHECKSUM_FILE_READS)
+
+        async def read(name: str) -> bytes:
+            async with limit:
+                return await object_store.read_object(f"{prefix}{name}")
+
+        # TaskGroup, not gather: the first failed read cancels the others (fail-fast),
+        # and the reader sees the first failure's own exception.
+        try:
+            async with asyncio.TaskGroup() as group:
+                reads = {name: group.create_task(read(name)) for name in sorted(sizes)}
+        except ExceptionGroup as failed:
+            raise failed.exceptions[0] from failed
+        files = {name: task.result() for name, task in reads.items()}
         data = render_sha256sums(catalog_checksums(files))
         await object_store.write_object(key, data)
     try:
@@ -492,68 +525,25 @@ async def _prune_revisions(
     }
     pruned = [row for row in revision_rows if row.model_catalog_revision_id not in kept]
     row_revision_ids = {row.model_catalog_revision_id for row in revision_rows}
+    stored_built_revision_ids = {
+        name.split("/", 1)[0]
+        for name in await object_store.list_keys_with_sizes(
+            f"{model_catalog_prefix(model_catalog_id)}built/"
+        )
+    }
     for revision_id in sorted(
         {row.model_catalog_revision_id for row in pruned}
-        | (stored_revision_ids - row_revision_ids - kept)
+        | ((stored_revision_ids | stored_built_revision_ids) - row_revision_ids - kept)
     ):
         await object_store.delete_prefix(
             model_catalog_revision_prefix(model_catalog_id, revision_id)
         )
+        # The revision's built states go with its content.
+        await object_store.delete_prefix(
+            model_catalog_built_prefix(model_catalog_id, revision_id)
+        )
     for row in pruned:
         await database_session.delete(row)
-
-
-def deploy_profile_digests(
-    files: dict[str, bytes], entries: list[ParsedModelCatalogProfile]
-) -> dict[str, str]:
-    """Each profile's content digest: the tree digest of every file of its directory,
-    by path relative to it -- the digest a deploy's snapshot of it carries
-    (control_plane.deployed_profile_snapshots), so the two compare directly."""
-    digests: dict[str, str] = {}
-    for entry in entries:
-        directory = posixpath.dirname(entry.marker_path)
-        prefix = f"{directory}/" if directory else ""
-        digests[entry.deploy_profile_path] = tree_digest(
-            {path[len(prefix):]: data for path, data in files.items() if path.startswith(prefix)}
-        )
-    return digests
-
-
-async def _rebuild_deploy_profile_index(
-    database_session: AsyncSession,
-    model_catalog_id: str,
-    entries: list[ParsedModelCatalogProfile],
-    *,
-    revision_id: str,
-    imported_at: datetime,
-    digests: dict[str, str],
-) -> None:
-    """The deploy-profile index of one catalog, replaced by the revision's own.
-
-    Both import paths use it -- a new revision and a revert to a seen one -- so
-    the index can never hold the profiles of a revision the registry does not
-    point at (the revert used to leave the previous revision's rows behind,
-    and a listing answered profiles the content no longer carried).
-    """
-    await database_session.execute(
-        delete(ModelCatalogDeployProfileRow).where(
-            ModelCatalogDeployProfileRow.model_catalog_id == model_catalog_id
-        )
-    )
-    for entry in entries:
-        database_session.add(
-            ModelCatalogDeployProfileRow(
-                model_catalog_id=model_catalog_id,
-                deploy_profile_path=entry.deploy_profile_path,
-                marker_path=entry.marker_path,
-                valid=entry.valid,
-                error=entry.error,
-                summary=entry.summary,
-                model_catalog_revision_id=revision_id,
-                deploy_profile_digest=digests[entry.deploy_profile_path],
-                imported_at=imported_at,
-            )
-        )
 
 
 def _record_offered_revision(
@@ -568,6 +558,23 @@ def _record_offered_revision(
 
 
 async def import_model_catalog_content(
+    database_session: AsyncSession,
+    object_store: DocumentObjectStore,
+    model_catalog_id: str,
+    git_commit: str | None = None,
+) -> ModelCatalogImportResult:
+    """Import one catalog's content (``_import_model_catalog_content``), then build its
+    state on this instance and wait for it, so an import's answer means its profiles are
+    listed here. A failed build never fails the import: the list's status for the
+    catalog carries its reason and error report."""
+    result = await _import_model_catalog_content(database_session, object_store, model_catalog_id, git_commit)
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    await model_catalog_built_states.build_now(database_session, model_catalog_id, object_store)
+    return result
+
+
+async def _import_model_catalog_content(
     database_session: AsyncSession,
     object_store: DocumentObjectStore,
     model_catalog_id: str,
@@ -594,8 +601,6 @@ async def import_model_catalog_content(
         files = await _files_from_git(registry_row, revision_id)
         _refuse_reserved_paths(files, f"The content of model catalog {model_catalog_id!r}")
         entries = _parse_catalog_files(files, registry_row.git_subdirectory)
-        # Hashing every byte of a catalog: off the event loop.
-        digests = await asyncio.to_thread(deploy_profile_digests, files, entries)
         existing = (
             await database_session.execute(
                 select(ModelCatalogRevisionRow).where(
@@ -616,13 +621,9 @@ async def import_model_catalog_content(
             registry_row.last_fetch_status = "ok"
             registry_row.last_fetch_reason = None
             _record_offered_revision(registry_row, revision_id, finished_at)
-            # The index is rebuilt, not trusted: a revert (A, then B, then A
-            # again) lands here with the deploy-profile rows of B still
-            # indexed while the catalog's current revision says A -- the
-            # listing would answer profiles the content no longer carries.
-            # The revision row's own counts are what the import returns; the
-            # profile rows are what every listing reads, and both must come
-            # from the revision the registry points at.
+            # The revision row's counts are what the import returns: they come
+            # from the revision the registry points at now (a revert, A then B
+            # then A again, lands here).
             valid_count = sum(1 for entry in entries if entry.valid)
             if (valid_count, len(entries) - valid_count) != (
                 existing.deploy_profile_count,
@@ -630,14 +631,6 @@ async def import_model_catalog_content(
             ):
                 existing.deploy_profile_count = valid_count
                 existing.invalid_deploy_profile_count = len(entries) - valid_count
-            await _rebuild_deploy_profile_index(
-                database_session,
-                model_catalog_id,
-                entries,
-                revision_id=revision_id,
-                imported_at=finished_at,
-                digests=digests,
-            )
             await _prune_revisions(database_session, object_store, registry_row)
             await database_session.commit()
             return ModelCatalogImportResult(
@@ -657,12 +650,6 @@ async def import_model_catalog_content(
                 invalid_deploy_profile_count=len(entries) - valid_count,
                 imported_by_release=None,
             )
-        )
-        # The index is the current revision, in full: rows of profiles the content no
-        # longer carries are deleted rather than left to answer a listing.
-        await _rebuild_deploy_profile_index(
-            database_session, model_catalog_id, entries, revision_id=revision_id,
-            imported_at=finished_at, digests=digests,
         )
         registry_row.current_model_catalog_revision_id = revision_id
         registry_row.last_fetch_finished_at = finished_at
@@ -904,6 +891,12 @@ async def prepare_model_catalogs_at_start(object_store: DocumentObjectStore) -> 
         await remove_content_of_removed_catalogs(object_store)
         for model_catalog_id in never_imported:
             await start_model_catalog_fetch(model_catalog_id, object_store)
+        # Every enabled catalog's state, built in the background so the first list
+        # this instance answers is current.
+        from control_plane.model_catalog_built_state import model_catalog_built_states
+
+        async with session_factory() as database_session:
+            await model_catalog_built_states.build_enabled(database_session, object_store)
     except Exception as exc:
         log_expected_exception(
             "Preparing the model catalogs at start failed (%s): %s; a catalog that was not "

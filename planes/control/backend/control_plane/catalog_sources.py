@@ -49,7 +49,6 @@ from control_plane.document_object_store import (
     model_catalog_prefix,
 )
 from control_plane.models import (
-    ModelCatalogDeployProfileRow,
     ModelCatalogRevisionRow,
     ModelCatalogRow,
     UserRow,
@@ -789,9 +788,6 @@ async def unregister_model_catalog(
     ).all()
     removed_ids = [draft.model_catalog_id for draft in drafts] + [registry_row.model_catalog_id]
     await database_session.execute(
-        delete(ModelCatalogDeployProfileRow).where(ModelCatalogDeployProfileRow.model_catalog_id.in_(removed_ids))
-    )
-    await database_session.execute(
         delete(ModelCatalogRevisionRow).where(ModelCatalogRevisionRow.model_catalog_id.in_(removed_ids))
     )
     for draft in drafts:
@@ -799,6 +795,10 @@ async def unregister_model_catalog(
     await database_session.flush()
     await database_session.delete(registry_row)
     await database_session.commit()
+    from control_plane.model_catalog_built_state import model_catalog_built_states
+
+    for model_catalog_id in removed_ids:
+        model_catalog_built_states.forget(model_catalog_id)
     for model_catalog_id in removed_ids:
         try:
             await object_store.delete_prefix(model_catalog_prefix(model_catalog_id))

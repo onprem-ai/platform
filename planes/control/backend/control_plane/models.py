@@ -1324,6 +1324,12 @@ class InferenceNodeSoftwareUpdateRequestRow(Base):
     """
 
     __tablename__ = "inference_node_software_update_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IS NULL OR outcome IN ('healthy', 'failed', 'rolled-back')",
+            name="ck_inference_node_software_update_requests_outcome",
+        ),
+    )
 
     inference_node_software_update_request_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(), primary_key=True, default=uuid.uuid4
@@ -1338,6 +1344,17 @@ class InferenceNodeSoftwareUpdateRequestRow(Base):
     enter_maintenance_before_switch: Mapped[bool] = mapped_column(Boolean, default=False)
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # The release the node ran when the request was made; NULL for a request made
+    # before the control plane recorded it.
+    from_version: Mapped[str | None] = mapped_column(String(64))
+    # NULL while the update runs and for a request whose outcome was never known;
+    # then healthy, failed, or rolled-back.
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    outcome_message: Mapped[str | None] = mapped_column(Text)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The error report written for an unexpected failure; NULL for a success,
+    # an expected failure, or an update still running.
+    error_report_id: Mapped[str | None] = mapped_column(String(64))
 
 
 class ControlPlaneSoftwareUpdateRequestRow(Base):
@@ -1401,6 +1418,14 @@ class SoftwareUpdateNoticeRow(Base):
     # The notice's place in the node's software update event stream; the highest one
     # held is the stream's resume cursor in ControlHello.
     event_sequence: Mapped[int] = mapped_column(BigInteger)
+    # The request the node named in the notice; NULL when it named none.
+    inference_node_software_update_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "inference_node_software_update_requests.inference_node_software_update_request_id",
+            name="fk_software_update_notices_update_request",
+        ),
+        nullable=True,
+    )
 
 
 class DesiredInferenceNodeLifecycleManagerReleaseRow(Base):
@@ -1429,11 +1454,18 @@ class DesiredInferenceNodeLifecycleManagerReleaseRow(Base):
     enter_maintenance_before_switch: Mapped[bool] = mapped_column(Boolean, default=False)
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     requested_by_user_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
-    # The node went back to its previous release after it switched to this one (its
-    # rolled-back notice). The control plane sends this pin no more, so the node does
-    # not update, stop its models and roll back again on every connection; a new
-    # request clears it.
-    rolled_back_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The request for this pin ended failed or rolled-back. The control plane sends this
+    # pin no more, so the node does not update, stop its models and try again on every
+    # connection; a new request clears it.
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The request that wrote this pin; NULL for a pin written before the request was linked.
+    inference_node_software_update_request_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey(
+            "inference_node_software_update_requests.inference_node_software_update_request_id",
+            name="fk_desired_lifecycle_manager_releases_update_request",
+        ),
+        nullable=True,
+    )
 
 
 class ObservedInferenceNodeCachedFileSetRow(Base):

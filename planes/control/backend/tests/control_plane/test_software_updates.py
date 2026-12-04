@@ -1140,7 +1140,7 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
     )
     async with session_factory() as session:
         pin = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, node_id)
-        assert pin is not None and pin.rolled_back_at is not None
+        assert pin is not None and pin.withdrawn_at is not None
     assert not (await builder.build(node_id)).HasField("lifecycle_manager_release")
     assert await builder.build_software_update_pin_only(node_id, running_version=CURRENT_VERSION) is None
 
@@ -1151,7 +1151,7 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
     assert response.status_code == 200, response.text
     async with session_factory() as session:
         pin = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, node_id)
-        assert pin is not None and pin.rolled_back_at is None
+        assert pin is not None and pin.withdrawn_at is None
     assert (await builder.build(node_id)).lifecycle_manager_release.version == RC_VERSION
 
 

@@ -140,11 +140,11 @@ class SoftwareUpdateIngester:
                 # operator asked again since) does not withdraw the new request.
                 if (
                     desired_release is not None
-                    and desired_release.rolled_back_at is None
+                    and desired_release.withdrawn_at is None
                     and (as_utc(record.occurred_at) or record.occurred_at)
                     >= (as_utc(desired_release.requested_at) or desired_release.requested_at)
                 ):
-                    desired_release.rolled_back_at = record.occurred_at
+                    desired_release.withdrawn_at = record.occurred_at
                     withdrawn = True
                     logger.info(
                         "Inference node %s rolled back from its software update to %s; the "

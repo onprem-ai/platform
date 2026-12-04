@@ -776,7 +776,7 @@ async def request_software_update(
         desired_release.manifest_sha256 = update_request.manifest_sha256.lower()
         desired_release.enter_maintenance_before_switch = enter_maintenance_before_switch
         # A new request is the operator asking again, after a rollback too.
-        desired_release.rolled_back_at = None
+        desired_release.withdrawn_at = None
         desired_release.requested_at = datetime.now(UTC)
         desired_release.requested_by_user_id = requested_by_user_id
     await database_session.commit()

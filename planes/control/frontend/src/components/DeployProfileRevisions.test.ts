@@ -207,9 +207,12 @@ describe('the Revisions tab', () => {
 
     expect(rowOf(X3).get('[data-testid="deploy-profile-revision-status"]').text()).toContain("Catalog's current")
     expect(rowOf(X2).get('[data-testid="deploy-profile-revision-status"]').text()).not.toContain("Catalog's current")
-    const current = wrapper!.getComponent(`[data-testid="deploy-profile-revision-deploy-${X3}"]`) as VueWrapper
+    // The link is the child of an as-child button: found as the link, not as the button.
+    const deployLinkOf = (revision: string) => wrapper!.findAllComponents(RouterLinkStub)
+      .find((link) => link.attributes('data-testid') === `deploy-profile-revision-deploy-${revision}`)!
+    const current = deployLinkOf(X3)
     expect(current.props('to')).toEqual({ name: RouteNames.Deploy, query: { catalog: 'catalog-a', profile: 'gpu-a/model-x' } })
-    const older = wrapper!.getComponent(`[data-testid="deploy-profile-revision-deploy-${X2}"]`) as VueWrapper
+    const older = deployLinkOf(X2)
     expect(older.props('to')).toEqual({
       name: RouteNames.Deploy,
       query: { catalog: 'catalog-a', profile: 'gpu-a/model-x', revision: X2 },
@@ -273,7 +276,7 @@ describe('the Revisions tab', () => {
     await mountTab()
 
     const marker = rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]')
-    expect(marker.text().replace(/\s+/g, ' ')).toBe('Deployed: model-x , 3 replicas')
+    expect(marker.text().replace(/\s+/g, ' ')).toBe('Deployed:model-x, 3 replicas')
     expect(rowOf(X3).get('[data-testid="deploy-profile-revision-status"]').text()).toContain('Not deployed')
     expect(rowOf(X2).get('[data-testid="deploy-profile-revision-status"]').text()).not.toContain('Not deployed')
   })

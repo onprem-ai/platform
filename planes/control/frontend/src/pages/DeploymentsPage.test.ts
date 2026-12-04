@@ -124,7 +124,7 @@ describe('DeploymentsPage', () => {
     await flushPromises()
 
     const revision = page.get('[data-testid="deployment-revision-service-1"]')
-    expect(revision.text().replace(/\s+/g, ' ')).toBe('Revision 5418bca')
+    expect(revision.text().replace(/\s+/g, ' ')).toBe('Revision5418bca')
     expect(revision.getComponent(RouterLinkStub).props('to')).toEqual({
       name: 'deploy-profile',
       params: { modelCatalogId: 'catalog-a', deployProfilePath: ['qwen3.8-27b--nvfp4'] },
@@ -147,7 +147,7 @@ describe('DeploymentsPage', () => {
     await flushPromises()
 
     const revision = page.get('[data-testid="deployment-revision-service-1"]')
-    expect(revision.text().replace(/\s+/g, ' ')).toBe('Revision N/A')
+    expect(revision.text().replace(/\s+/g, ' ')).toBe('RevisionN/A')
     expect(revision.get('[title]').attributes('title')).toContain('before revisions were recorded')
   })
 

@@ -231,6 +231,10 @@ async def _read_catalog_history(
                 "core.quotePath=false",
                 "log",
                 "--no-merges",
+                # No rename detection: it compares file contents, and the history is
+                # fetched without them. A moved file is a removed and an added path,
+                # which is all "did this commit change the profile" needs.
+                "--no-renames",
                 "--name-only",
                 f"--format={_RECORD}%H{_FIELD}%cI{_FIELD}%s",
                 read_from,

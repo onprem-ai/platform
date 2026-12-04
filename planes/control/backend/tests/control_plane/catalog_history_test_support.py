@@ -70,6 +70,9 @@ class CatalogRepository:
         subprocess.run(
             ["git", "init", "--quiet", "--bare", "--initial-branch", "main", str(self.bare)], check=True
         )
+        # As the catalog git server: a fetch may leave file contents out, so a history
+        # read here holds no contents either, as in a deployment.
+        subprocess.run(["git", "-C", str(self.bare), "config", "uploadpack.allowFilter", "true"], check=True)
         self.work = tmp_path / f"work-{model_catalog_id}"
         subprocess.run(["git", "init", "--quiet", "--initial-branch", "main", str(self.work)], check=True)
 

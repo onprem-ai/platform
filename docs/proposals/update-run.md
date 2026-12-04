@@ -295,6 +295,22 @@ before the switch. What that does to a run:
 Checked with the rule "extend existing data structures" (`CLAUDE.md`). One new table
 is proposed, and it needs the human's approval before it is written.
 
+Where the update history lives today. Every one of these stays and stays the only
+home of its facts; the run copies none of them:
+
+| Structure | Holds |
+|---|---|
+| `control_plane_software_update_requests` | One row per update request of the control plane: from which release to which, who, when, how it ended, its message and error report. |
+| `inference_node_software_update_requests` | One row per update request of an inference node: the release, who, when, whether it entered maintenance. No outcome yet. |
+| `software_update_notices` | One row per phase a node reported during an update. |
+| `desired_inference_node_lifecycle_manager_releases` | The release pinned for a node now. Not history. |
+| `state/update-status.json` and `state/updates/<request_id>.log` on the machine | The live phase and the log of the control plane's update job. |
+| `control_plane_audit_log` | That a control plane update was requested, and by which key. |
+
+The run adds only facts that have no home today: that somebody consented to take
+every step, the consent for maintenance for all of them, the request to stop, and
+how the run as a whole ended.
+
 **New: `software_update_runs`** ("an operator's consent to take every offered update
 step, and how that ended").
 
@@ -305,10 +321,29 @@ step, and how that ended").
 | `accept_maintenance` | The consent for maintenance. |
 | `stop_requested_at`, `stop_requested_by_user_id` | The request to stop after the current step; NULL without one. |
 | `finished_at`, `outcome` | NULL while the run is active; then one of the four outcomes (a check constraint). |
-| `outcome_message` | Operator text: the reason of a `failed` run, the machines an `incomplete` run left out. No code reads it to decide anything. |
-| `error_report_id` | The report of a `failed` run. |
+| `outcome_message` | Operator text for what only the run knows: the machines an `incomplete` run left out, or why the run itself could not continue. NULL when a step failed: the step's row holds that message. |
+| `error_report_id` | The report of a failure of the run itself. NULL when a step failed: the step's row holds that report. |
 
 At most one run is active: a partial unique index on the rows with no `finished_at`.
+
+No fact is stored twice:
+
+- **The steps are not in the run's row.** Which machine, from which release to which,
+  when, and how each step ended is read from the request rows that carry the run's
+  id.
+- **A step's failure stays on the step.** A run that ended `failed` because of a step
+  stores only the outcome; `runs/get` reads the message and the error report from
+  the step's row.
+- **Who asked stays on the run.** A request row made by a run leaves
+  `requested_by_user_id` NULL and carries `software_update_run_id`; the person is
+  read through the run. A request by hand carries the person and no run. A row never
+  has both.
+- **`accept_maintenance` and `enter_maintenance_before_switch` are two facts:** what
+  the operator allowed for the run, and what one node's update did.
+- **A node's stored outcome is a decision, not a copy of the notices.** The notices
+  stay the record of what the node reported. The outcome is what the control plane
+  concluded from them and from the node's connection, written once, as the control
+  plane's request row does it for the update job's status file.
 
 Existing structures considered, and why each does not fit:
 
@@ -332,6 +367,11 @@ Existing structures considered, and why each does not fit:
   `outcome_message`, `finished_at` and `error_report_id` ("First: a step has a
   definite outcome").
 - The pin in the desired state and `SoftwareUpdateNotice` each get the request's id.
+
+Finding, outside this proposal: `desired_inference_node_lifecycle_manager_releases`
+holds the release, the manifest digest, the maintenance flag, who and when of a
+node's newest request a second time. Once the pin carries the request's id, that row
+can point at its request row and drop those columns.
 
 The start, the stop request and the end of a run are audited. Each step is audited as
 an update request. (Finding: the inference node's update request writes no audit

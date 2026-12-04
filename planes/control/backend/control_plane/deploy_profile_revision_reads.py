@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.admin_ui import admin_ui
@@ -28,6 +28,11 @@ from control_plane.deploy_profile_revisions import (
     CatalogHistoryError,
     catalog_history,
     parse_commit_subject,
+)
+from control_plane.inference_service_inventory import (
+    current_deploy_profile_digests,
+    deploy_profile_edited,
+    redeploy_unavailable_reason,
 )
 from control_plane.models import (
     DesiredInferenceServiceReplicaRow,
@@ -104,23 +109,47 @@ class DeployProfileRevisionRow(BaseModel):
 
 
 class DeployedRevision(BaseModel):
-    """One catalog commit that replicas of this deploy profile's services run."""
+    """One running inference service of this deploy profile, with the catalog commit it
+    runs and the row of revisions that commit belongs to."""
 
     model_config = ConfigDict(extra="forbid")
 
+    inference_service_id: str = Field(
+        description=(
+            "The running inference service, as GET /api/v1/inference-services/list names "
+            "it; POST /api/v1/inference-services/redeploy takes it."
+        )
+    )
+    routing_model_id: str | None = Field(
+        description="The model name clients send for this service; null for a service without one."
+    )
     model_catalog_revision_id: str = Field(
         description=(
-            "The catalog commit the replicas were deployed at: the model_catalog_revision_id "
-            "of a replica in GET /api/v1/inference-services/list. Often a commit that did "
-            "not change this profile."
+            "The catalog commit the service was deployed at. Often a commit that did not "
+            "change this profile."
         )
     )
     shown_on_revision_id: str | None = Field(
         description=(
-            "The row of revisions those replicas run, as that row's "
+            "The row of revisions the service runs, as that row's "
             "model_catalog_revision_id: the newest commit that changed the profile and is "
             "that commit or an earlier one. The row may be on another page. null when the "
             "catalog's repository no longer holds the commit."
+        )
+    )
+    replica_count: int = Field(
+        description="The service's replicas, without those being removed. At least 1."
+    )
+    deploy_profile_edited: bool = Field(
+        description=(
+            "true when the service runs the profile with files an operator replaced at "
+            "deploy: its own copy, not the content of any revision."
+        )
+    )
+    redeploy_unavailable_reason: str | None = Field(
+        description=(
+            "Why POST /api/v1/inference-services/redeploy refuses this service, at any "
+            "revision, in operator words; null when it can be redeployed."
         )
     )
 
@@ -145,9 +174,11 @@ class DeployProfileRevisionListResponse(BaseModel):
     )
     deployed_revisions: list[DeployedRevision] | None = Field(
         description=(
-            "Every catalog commit that replicas of this profile's services run, each with "
-            "the row it is shown on. Empty when nothing of the profile runs; null when the "
-            "caller may not read inference services (inference-services:read)."
+            "Every running inference service of this profile, each with the catalog "
+            "commit it runs, the row that commit is shown on and its number of replicas. "
+            "A service with no replica left but ones being removed is not listed. Empty "
+            "when nothing of the profile runs; null when the caller may not read "
+            "inference services (inference-services:read)."
         )
     )
     history_url: str | None = Field(
@@ -177,31 +208,53 @@ async def _deployed_revisions(
     model_catalog_id: str,
     deploy_profile_path: str,
 ) -> list[DeployedRevision]:
-    """Each distinct commit that a replica not being removed runs, of the services
-    deployed from this profile."""
-    deployed = (
+    """Each service deployed from this profile that has a replica not being removed,
+    with the commit it runs, by model name and then by service."""
+    replica_counts = dict(
+        (
+            await database_session.execute(
+                select(DesiredInferenceServiceReplicaRow.inference_service_id, func.count())
+                .join(
+                    DesiredInferenceServiceRow,
+                    DesiredInferenceServiceReplicaRow.inference_service_id
+                    == DesiredInferenceServiceRow.inference_service_id,
+                )
+                .where(
+                    DesiredInferenceServiceRow.model_catalog_id == model_catalog_id,
+                    DesiredInferenceServiceRow.deploy_profile_path == deploy_profile_path,
+                    DesiredInferenceServiceRow.model_catalog_revision_id.is_not(None),
+                    DesiredInferenceServiceReplicaRow.removal_requested_at.is_(None),
+                )
+                .group_by(DesiredInferenceServiceReplicaRow.inference_service_id)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    if not replica_counts:
+        return []
+    services = (
         await database_session.scalars(
-            select(DesiredInferenceServiceRow.model_catalog_revision_id)
-            .join(
-                DesiredInferenceServiceReplicaRow,
-                DesiredInferenceServiceReplicaRow.inference_service_id
-                == DesiredInferenceServiceRow.inference_service_id,
+            select(DesiredInferenceServiceRow).where(
+                DesiredInferenceServiceRow.inference_service_id.in_(replica_counts)
             )
-            .where(
-                DesiredInferenceServiceRow.model_catalog_id == model_catalog_id,
-                DesiredInferenceServiceRow.deploy_profile_path == deploy_profile_path,
-                DesiredInferenceServiceRow.model_catalog_revision_id.is_not(None),
-                DesiredInferenceServiceReplicaRow.removal_requested_at.is_(None),
-            )
-            .distinct()
         )
     ).all()
+    current_digests = await current_deploy_profile_digests(database_session, list(services))
     return [
         DeployedRevision(
+            inference_service_id=service.inference_service_id,
+            routing_model_id=service.routing_model_id,
             model_catalog_revision_id=commit,
             shown_on_revision_id=history.shown_on(deploy_profile_path, commit),
+            replica_count=replica_counts[service.inference_service_id],
+            deploy_profile_edited=deploy_profile_edited(service),
+            redeploy_unavailable_reason=redeploy_unavailable_reason(service, current_digests),
         )
-        for commit in sorted(commit for commit in deployed if commit is not None)
+        for service in sorted(
+            services, key=lambda service: (service.routing_model_id or "", service.inference_service_id)
+        )
+        if (commit := service.model_catalog_revision_id) is not None
     ]
 
 
@@ -251,9 +304,9 @@ async def list_deploy_profile_revisions(
     Read-only: it reads the catalog's history from the control plane's own catalog git
     server and writes nothing; the catalog stays at its revision. Rows with applied
     false are commits the catalog's branch holds and the catalog has not been updated
-    to yet. deployed_revisions says which commits replicas of this profile run and on
-    which row each belongs; which replica runs which commit is the
-    model_catalog_revision_id of each replica in GET /api/v1/inference-services/list.
+    to yet. deployed_revisions names each running inference service of this profile, the
+    commit it runs, the row that commit belongs to and its number of replicas; each
+    replica's own record is in GET /api/v1/inference-services/list.
 
     To run the profile as a row holds it: POST /api/v1/inference-services/deploy (a new
     service) or .../redeploy (a running one) with the row's model_catalog_revision_id.

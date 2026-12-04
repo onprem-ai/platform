@@ -4,15 +4,16 @@ The tree under ``docs_content/`` is the one source of truth for operator
 documentation, and ``docs_content.py`` is its pure reader (frontmatter,
 groups, documents) -- the secrets-documentation test reads the same module,
 so the page and the test can never disagree about what ships. This module
-adds only the HTTP surface: the index the page lists, and one document's
-content, fetched lazily on first view.
+adds only the HTTP surface: the index the page lists, one document's
+content, fetched lazily on first view, and the files a document offers for
+download, which a document links to by this API's own path.
 
 The page renders the markdown and resolves cross-page links itself; the
 backend serves text, never rendered HTML. The path stays ``/api/docs`` --
 the Documentation page's existing contract, unchanged by this module.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
@@ -22,6 +23,7 @@ from control_plane.docs_content import (
     DocumentContent,
     list_docs_groups,
     read_document,
+    read_download,
 )
 from control_plane.admin_ui import admin_ui
 
@@ -67,3 +69,34 @@ async def get_documentation_content(
             detail=f"No documentation document {file!r} in group {group!r}",
         )
     return document
+
+
+@router.get("/download")
+async def download_documentation_file(
+    group: str = Query(description="The documentation group's directory name"),
+    file: str = Query(
+        description="The file's name as the document links to it, for example "
+        "grafana-inference-and-hardware-dashboard.json"
+    ),
+    _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
+) -> Response:
+    """One file a document offers for download, unchanged, as an attachment.
+
+    A document links here by path, and the browser saves the file. A name carrying
+    path separators, or one that is not a download (a document's own .md file), is
+    refused as a bad request; a well-formed name that names no file is a plain 404.
+    """
+    try:
+        download = read_download(DOCS_CONTENT_DIR, group, file)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if download is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No documentation download {file!r} in group {group!r}",
+        )
+    return Response(
+        content=download.content,
+        media_type=download.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{download.file}"'},
+    )

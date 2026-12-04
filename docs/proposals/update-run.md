@@ -177,7 +177,7 @@ facts and takes at most one action:
    with `in-place-with-maintenance` and the run has the consent, and nothing else
    makes its update unavailable. Request that one node's update.
 6. Otherwise, the control plane is offered a release:
-   - The release server marks the step as one that crosses a major version, and the
+   - The offered release has another major version than the installed one, and the
      run may not take it ("A major release", below): end the run as
      `stopped-before-major-release`.
    - Otherwise request the control plane's update.
@@ -225,9 +225,12 @@ A major release is a big step and a rare one. A run does not walk into it: it ta
 every step up to the newest release of the installed major, stops there, and the
 operator clicks "Update all" again.
 
-- **The release server says which step it is.** The control plane's entry in the
-  answer carries `next_release_crosses_major_version`. The platform does not compare
-  version numbers for it.
+- **The platform reads it from the version.** A step crosses a major version when
+  the major of the offered release differs from the major of the installed one. The
+  major version is already a fact the platform acts on: it is the promise of wire
+  compatibility, and `software_updates/compatibility.py` reads it for the
+  `update_required` state. This is no update rule: it does not change which release
+  is taken, only whether the run asks first.
 - **The second click is the consent.** When the control plane's next step crosses a
   major version, the dialog says so, with the release and its release notes, and
   the start carries `accept_next_major_release`.
@@ -510,7 +513,7 @@ newest_version: 6.0.2              # the release server's information; not a tar
 
 ## What the release server adds
 
-Two additions to the answer of `get-next-update`, on each `control_planes` entry.
+One addition to the answer of `get-next-update`, on each `control_planes` entry.
 Readers on both sides are tolerant, so the contract grows without a new version
 (`docs/proposals/update-api.md`):
 
@@ -518,24 +521,17 @@ Readers on both sides are tolerant, so the contract grows without a new version
 control_planes:
   - machine_id: 3f6c2a9e-...
     next_release: 5.10.4
-    next_release_crosses_major_version: false
-    expected_later_releases:                 # information only
-      - {release: 5.11.3, crosses_major_version: false}
-      - {release: 5.12.1, crosses_major_version: false}
-      - {release: 6.0.2, crosses_major_version: true}
+    expected_later_releases: [5.11.3, 5.12.1, 6.0.2]   # information only
 ```
 
-- **`next_release_crosses_major_version`** is a fact about the one defined next step.
-  A run acts on it in exactly one way: it stops and asks for consent. It never
-  changes which release is taken.
-- **`expected_later_releases`** is the roadmap: the steps the release server expects
-  after `next_release`, as its rules stand now. It is information only, like
-  `newest_release`. No code installs from it or decides with it. An update request
-  that names one of these releases is refused like any other release the release
-  server does not offer now.
-- An answer without the fields (an older release server, a mirror) gives a run with
-  no roadmap and no stop: the panel then says "Then: ask for the next step". The
-  release server gets the fields before the first platform release with update runs.
+- **`expected_later_releases`** is the roadmap: the releases the release server
+  expects this control plane to take after `next_release`, in order, as its rules
+  stand now. It is information only, like `newest_release`. No code installs from it
+  or decides with it. An update request that names one of these releases is refused
+  like any other release the release server does not offer now.
+- An answer without the field (an older release server, a mirror) gives a run
+  without a roadmap: the panel then says "Then: ask for the next step". Everything
+  else works, the stop before a major release included.
 
 ## The page
 
@@ -677,9 +673,9 @@ The code that carries out a step is not always the newest:
 
 Each step is useful on its own and needs the ones before it.
 
-0. **The release server** answers `next_release_crosses_major_version` and
-   `expected_later_releases`. Its code is not in this repository; the contract in
-   `docs/proposals/update-api.md` gets the two fields. Needed before step 2.
+0. **The release server** answers `expected_later_releases`. Its code is not in this
+   repository; the contract in `docs/proposals/update-api.md` gets the field. No
+   other step waits for it: a run without the field has no roadmap, nothing else.
 1. **Definite outcomes for a step** ("First: a step has a definite outcome"): the
    node request's outcome columns and deadline, the request id on the pin and the
    notice, the pin withdrawn after `failed`, one update at a time for a node, the
@@ -745,7 +741,7 @@ Run 2026-12-04, each by a fresh agent shown only the excerpt.
 | The routes as first drafted: `start-run`, `stop-run`, `runs/get` (with `silent_until`, `left_out`), `runs/list` | Correct: one run walks the machines one release step at a time, the caller chooses no target, one at a time. For the tasks: "update everything" is the start call, with the note that left-out machines stay behind; "control plane only, one step" is not this interface; "abort and undo" does not exist, and stop is probably between steps. Questions: is there a preview; what `accept_maintenance: false` does; whether stop interrupts or undoes; what `silent_until` means; `incomplete` against `failed`. | Passes with gaps. Closed in the interface: `dry_run` on the start call; the stop call is named `runs/stop-after-current-step`; `silent_until` is `control_plane_answers_again_by`; `outcome_message` names what an `incomplete` run left out. The routes moved under `runs/`. |
 | The table `software_update_runs` with the run id column on both request tables | Correct: one row is one "update everything" operation, and the request rows point back to it. Unsure: `accept_maintenance` (consent to downtime, or "proceed during a maintenance window"). Questions: is one active run enforced; who may request a stop with an API key; `incomplete` against `failed`; who ends a run after a crash. | Passes with gaps. Closed: a partial unique index allows one active run; `outcome` has a check constraint; the user columns are NULL for a control plane API key, as on the request rows. `accept_maintenance` keeps its name, because it is the existing word of the single update request with the same meaning. A run needs nobody to end it after a crash: the loop continues from the facts. |
 
-| The release server's answer with `next_release_crosses_major_version` and `expected_later_releases`, and `runs/start` with `accept_major_release` | Correct: the flag marks the next step as a major release and triggers the consent; the list is a preview, and a client may not install from it; without the consent the run ends as `stopped-before-major-release`. Main ambiguity: whether the consent covers one major release or every one on the path. | Passes with one gap. Closed in the name: `accept_next_major_release`, one major release per start. |
+| The release server's answer with `next_release_crosses_major_version` and `expected_later_releases`, and `runs/start` with `accept_major_release` | Correct: the flag marks the next step as a major release and triggers the consent; the list is a preview, and a client may not install from it; without the consent the run ends as `stopped-before-major-release`. Main ambiguity: whether the consent covers one major release or every one on the path. | Passes with one gap. Closed in the name: `accept_next_major_release`, one major release per start. After the read, `next_release_crosses_major_version` was removed and `expected_later_releases` became a plain list: the platform reads the major from the version, as it already does for `update_required`. |
 
 The reshaped routes and the new columns of the node's request row are read cold
 again when they are implemented, as the rule asks for every changed interface.

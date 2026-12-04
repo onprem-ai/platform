@@ -281,3 +281,17 @@ async def test_the_files_of_a_profile_are_listed_and_read_at_a_revision(deploys:
     assert older_marker.json()["content"] == X1_MARKER
     assert missing.status_code == 404
     assert deploys.commits["x1"] in missing.json()["detail"]
+
+
+async def test_the_service_and_each_replica_answer_the_revision_they_run(deploys: _Deploys):
+    deployed = await deploys.deploy(model_catalog_revision_id=deploys.commits["x1"])
+    assert deployed.status_code == 202, deployed.text
+    answered = deployed.json()["inference_service"]
+
+    listed = (await deploys.client.get(f"{SERVICES}/list")).json()["inference_services"]
+    overview = (await deploys.client.get(f"{SERVICES}/overview")).json()["inference_services"]
+
+    assert answered["model_catalog_revision_id"] == deploys.commits["x1"]
+    assert [service["model_catalog_revision_id"] for service in listed] == [deploys.commits["x1"]]
+    assert [replica["model_catalog_revision_id"] for replica in listed[0]["replicas"]] == [deploys.commits["x1"]]
+    assert [service["model_catalog_revision_id"] for service in overview] == [deploys.commits["x1"]]

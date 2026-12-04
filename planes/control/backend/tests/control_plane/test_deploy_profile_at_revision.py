@@ -329,3 +329,25 @@ async def test_a_history_read_that_fails_for_any_reason_is_read_again_by_the_nex
     history = await deploy_profile_revisions.catalog_history(registry_row)
 
     assert history.is_applied(revision_catalogs.commits["x1"])
+
+
+async def test_a_commit_that_moves_a_file_is_read_without_the_contents_the_history_fetch_leaves_out(
+    revision_catalogs: RevisionCatalogs,
+):
+    # A file removed and a like one added in one commit makes git compare contents to
+    # detect a rename; the history is fetched without contents, so git must not ask.
+    import control_plane.deploy_profile_revisions as deploy_profile_revisions
+    from tests.control_plane.catalog_history_test_support import git
+
+    repository = revision_catalogs.repositories[GITHUB]
+    notes = "\n".join(f"line {number} of the notes" for number in range(40)) + "\n"
+    repository.commit(f"{PROFILE}/container-files/notes.txt", notes, "feat(catalog): model-x: notes")
+    git(repository.work, "mv", f"{PROFILE}/container-files/notes.txt", f"{PROFILE}/container-files/moved.txt")
+    git(repository.work, "commit", "--quiet", "-m", "refactor(catalog): model-x: move the notes")
+    moved = git(repository.work, "rev-parse", "HEAD")
+    repository.push()
+    await revision_catalogs.set_current_revision(GITHUB, moved)
+
+    history = await deploy_profile_revisions.catalog_history(await _row(revision_catalogs))
+
+    assert history.commits_of(PROFILE)[0].model_catalog_revision_id == moved

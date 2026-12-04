@@ -354,3 +354,77 @@ async def test_a_commit_that_moves_a_file_is_read_without_the_contents_the_histo
     history = await deploy_profile_revisions.catalog_history(await _row(revision_catalogs))
 
     assert history.commits_of(PROFILE)[0].model_catalog_revision_id == moved
+
+
+async def test_a_child_commit_is_listed_before_its_parent_whatever_their_clocks_say(
+    revision_catalogs: RevisionCatalogs,
+):
+    # A parent dated after its child, reached first through another branch: by date
+    # alone the parent would be listed as the newer revision of the profile.
+    import subprocess
+
+    import control_plane.deploy_profile_revisions as deploy_profile_revisions
+    from tests.control_plane.catalog_history_test_support import git
+
+    repository = revision_catalogs.repositories[GITHUB]
+    work = repository.work
+
+    def commit_dated(date: str, subject: str) -> str:
+        subprocess.run(
+            ["git", "-C", str(work), "commit", "--quiet", "-m", subject],
+            check=True,
+            env={
+                "GIT_AUTHOR_NAME": "___probe___",
+                "GIT_AUTHOR_EMAIL": "probe@example.invalid",
+                "GIT_COMMITTER_NAME": "___probe___",
+                "GIT_COMMITTER_EMAIL": "probe@example.invalid",
+                "GIT_AUTHOR_DATE": date,
+                "GIT_COMMITTER_DATE": date,
+                "PATH": "/usr/bin:/bin:/usr/local/bin",
+                "HOME": str(work),
+            },
+        )
+        return git(work, "rev-parse", "HEAD")
+
+    marker = work / PROFILE / "ai-deploy.yaml"
+    marker.write_text(test_profile_marker("model-x-parent"), encoding="utf-8")
+    git(work, "add", "--all")
+    parent = commit_dated("2030-01-01T00:00:00+00:00", "feat(catalog): model-x: parent with a late clock")
+    git(work, "checkout", "--quiet", "-b", "side")
+    marker.write_text(test_profile_marker("model-x-child"), encoding="utf-8")
+    git(work, "add", "--all")
+    child = commit_dated("2000-01-01T00:00:00+00:00", "feat(catalog): model-x: child with an early clock")
+    git(work, "checkout", "--quiet", "main")
+    (work / "README.md").write_text("other words\n", encoding="utf-8")
+    git(work, "add", "--all")
+    commit_dated("2020-01-01T00:00:00+00:00", "docs: readme again")
+    git(work, "merge", "--quiet", "--no-ff", "-m", "Merge side", "side")
+    merged = git(work, "rev-parse", "HEAD")
+    repository.push()
+    await revision_catalogs.set_current_revision(GITHUB, merged)
+
+    history = await deploy_profile_revisions.catalog_history(await _row(revision_catalogs))
+
+    listed = [commit.model_catalog_revision_id for commit in history.commits_of(PROFILE)]
+    assert listed.index(child) < listed.index(parent)
+    assert history.shown_on(PROFILE, merged) == child
+
+
+async def test_a_refusal_at_a_revision_is_laid_out_in_keyword_lines_with_the_place_in_the_ui(
+    revision_catalogs: RevisionCatalogs,
+):
+    await revision_catalogs.set_current_revision(GITHUB, revision_catalogs.commits["readme"])
+
+    with pytest.raises(DeployProfileError) as not_applied:
+        await _load(revision_catalogs, revision_catalogs.commits["x3"])
+    with pytest.raises(DeployProfileError) as no_commit_id:
+        await _load(revision_catalogs, "main")
+
+    for refused in (not_applied, no_commit_id):
+        lines = str(refused.value).splitlines()
+        assert any(line.startswith("Cause: ") for line in lines), lines
+        assert "Fix:" in lines, lines
+        assert any(line.startswith("1. ") for line in lines), lines
+        assert "Revisions" in str(refused.value)
+    assert "Update catalog" in str(not_applied.value)
+    assert len(str(not_applied.value)) < 1000

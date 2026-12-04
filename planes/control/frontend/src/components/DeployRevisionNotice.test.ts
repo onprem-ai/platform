@@ -141,7 +141,9 @@ describe('the deploy page revision notice', () => {
   it('says what a commit that did not change the profile deploys', async () => {
     await mountNotice(BETWEEN)
 
-    expect(inBody('deploy-revision-line')!.textContent).toContain('this commit did not change the profile')
+    const line = inBody('deploy-revision-line')!.textContent!.replace(/\s+/g, ' ')
+    expect(line).toContain('is not one of the changes of this profile')
+    expect(line).toContain('The control plane checks the revision when you deploy')
   })
 
   it('offers Move to this revision for a running service on another revision, and moves it after the dialog confirms', async () => {

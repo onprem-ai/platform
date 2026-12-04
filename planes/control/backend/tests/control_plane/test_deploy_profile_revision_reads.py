@@ -204,3 +204,34 @@ async def test_a_git_server_that_does_not_answer_is_a_503_with_the_reason(
 
     assert response.status_code == 503
     assert "catalog git server" in response.json()["detail"]
+
+
+async def test_the_history_link_encodes_the_profile_path():
+    from control_plane.deploy_profile_revision_reads import _history_url
+
+    assert (
+        _history_url("https://github.com/acme/deployment-catalog", "refs/heads/main", "gpu a/model#1")
+        == "https://github.com/acme/deployment-catalog/commits/main/gpu%20a/model%231"
+    )
+    assert _history_url(None, "main", "gpu-a/model-x") is None
+
+
+async def test_a_row_stays_within_its_size_budget(revision_catalogs: RevisionCatalogs):
+    # As MCP answers it (compact JSON), for a subject as long as a commit subject gets.
+    import json
+
+    from tests.control_plane.catalog_test_support import test_profile_marker
+
+    repository = revision_catalogs.repositories[GITHUB]
+    subject = "fix(catalog): model-x: " + "a long change description " * 6 + "(#12345)"
+    heavy = repository.commit(f"{PROFILE}/ai-deploy.yaml", test_profile_marker("model-x-heavy"), subject)
+    repository.push()
+    await revision_catalogs.set_current_revision(GITHUB, heavy)
+
+    answer = await _list(revision_catalogs)
+
+    assert answer.status_code == 200, answer.text
+    rows = answer.json()["revisions"]
+    assert rows[0]["model_catalog_revision_id"] == heavy
+    sizes = [len(json.dumps(row, separators=(",", ":"))) for row in rows]
+    assert max(sizes) <= 1200, sizes

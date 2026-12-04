@@ -329,6 +329,22 @@ describe('the Revisions tab', () => {
     expect(unlisted.text()).toContain('0000000')
   })
 
+  it('does not list a fresh deployment as unlisted before the control plane named its row', async () => {
+    // The live inventory shows the deploy first; the list is read again right after.
+    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', BETWEEN))
+    await mountTab()
+
+    expect(wrapper!.find('[data-testid="deploy-profile-revisions-unlisted"]').exists()).toBe(false)
+  })
+
+  it('says why Full history cannot open for a catalog that follows no github.com repository', async () => {
+    vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ history_url: null }))
+    await mountTab()
+
+    expect(wrapper!.get('[data-testid="deploy-profile-revisions-history-reason"]').text())
+      .toContain('follows no repository on github.com')
+  })
+
   it('says that deployments are not shown when the account cannot read inference services', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ deployed_revisions: null }))
     liveStats.inferenceServiceInventory = null

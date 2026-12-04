@@ -9,6 +9,7 @@ import {
   deployedGroups,
   deployedGroupsKey,
   fetchDeployProfileRevisions,
+  localDate,
   shortRevision,
 } from '@/utils/deployProfileRevisions'
 
@@ -136,6 +137,27 @@ describe('deployedGroups', () => {
     const [group] = deployedGroups(snapshot(replica('r1', 'service-a', X2)), 'catalog-a', 'gpu-a/model-x', deployed)
 
     expect(group.shownOnRevisionId).toBeNull()
+    // The list did not name this commit at all: its row is not answered yet, which is
+    // not the same as "the list holds no row for it".
+    expect(group.rowAnswered).toBe(false)
+  })
+
+  it('knows a commit the control plane answered no row for from one it has not answered', () => {
+    const [group] = deployedGroups(
+      snapshot(replica('r1', 'service-a', X2)),
+      'catalog-a',
+      'gpu-a/model-x',
+      [{ model_catalog_revision_id: X2, shown_on_revision_id: null }],
+    )
+
+    expect(group.shownOnRevisionId).toBeNull()
+    expect(group.rowAnswered).toBe(true)
+  })
+
+  it('shows a commit date as the local calendar date', () => {
+    const local = new Date(2026, 11, 3, 23, 30)
+
+    expect(localDate(local.toISOString())).toBe('2026-12-03')
   })
 
   it('has a key that changes with the pairs of service and commit, not with the replica count', () => {

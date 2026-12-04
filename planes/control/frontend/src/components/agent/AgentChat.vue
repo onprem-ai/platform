@@ -82,6 +82,33 @@
               >
                 The model did not answer ({{ seg.reason }}); trying again, attempt {{ seg.attempt }} of {{ seg.maximumAttempts }}.
               </div>
+              <!-- A compaction: the agent reads a summary instead of earlier answers and
+                   tool results from here on. Every message stays on the page. -->
+              <div
+                v-else-if="seg.type === 'compaction'"
+                class="my-2 text-xs text-muted-foreground"
+                data-testid="agent-compaction"
+              >
+                <div v-if="seg.state === 'running'" class="flex items-center gap-2">
+                  <Loader2 class="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  <span>Summarizing the earlier messages for the agent.</span>
+                </div>
+                <details v-else-if="seg.state === 'compacted'">
+                  <summary class="cursor-pointer">
+                    The agent reads a summary of the earlier answers and tool results from here on. Your messages and the newest steps stay word for word, and this page keeps every message.
+                  </summary>
+                  <div class="mt-2 whitespace-pre-wrap break-words" data-testid="agent-compaction-summary">{{ seg.summary }}</div>
+                </details>
+                <div v-else-if="seg.state === 'nothing-to-compact'">
+                  Nothing to summarize: the agent reads every message of this conversation in full.
+                </div>
+                <ApiFailureMessage
+                  v-else
+                  :failure="{ message: seg.message, errorReportId: seg.errorReportId }"
+                  class="text-destructive"
+                  data-testid="agent-compaction-failed"
+                />
+              </div>
             </template>
             <!-- Streaming indicator -->
             <span v-if="msg.streaming && !msg.content" class="inline-block w-2 h-4 bg-foreground/50 animate-pulse" />
@@ -187,7 +214,21 @@ interface RetrySegment {
   reason: string
 }
 
-type MessageSegment = TextSegment | ToolSegment | ChartSegment | ThinkingSegment | RetrySegment
+/** A compaction of the conversation: running, or how it ended. A stored one (a
+ * 'compaction_summary' message) is always 'compacted'. */
+type CompactionSegment =
+  | { type: 'compaction'; state: 'running' }
+  | { type: 'compaction'; state: 'compacted'; summary: string }
+  | { type: 'compaction'; state: 'nothing-to-compact' }
+  | { type: 'compaction'; state: 'failed'; message: string; errorReportId: string | null }
+
+type MessageSegment =
+  | TextSegment
+  | ToolSegment
+  | ChartSegment
+  | ThinkingSegment
+  | RetrySegment
+  | CompactionSegment
 
 interface ChatMessage {
   role: 'user' | 'assistant'
@@ -426,6 +467,13 @@ function chatMessagesFrom(stored: AgentThreadMessage[]): ChatMessage[] {
         currentAssistantMsg = { role: 'assistant', content: msg.content, createdAt: msg.created_at, segments }
         chatMessages.push(currentAssistantMsg)
       }
+    } else if (msg.role === 'compaction_summary') {
+      // Where it was written: inside the answer in progress, or before the next one.
+      if (currentAssistantMsg === null) {
+        currentAssistantMsg = { role: 'assistant', content: '', createdAt: msg.created_at, segments: [] }
+        chatMessages.push(currentAssistantMsg)
+      }
+      currentAssistantMsg.segments.push({ type: 'compaction', state: 'compacted', summary: msg.content })
     } else if (msg.role === 'tool' && currentAssistantMsg !== null) {
       const toolSeg = currentAssistantMsg.segments.find(
         (s): s is ToolSegment => s.type === 'tool' && s.toolCallId === msg.tool_call_id,
@@ -578,8 +626,18 @@ function endThinking(msg: ChatMessage) {
   }
 }
 
+/** The running compaction line becomes its result; a result whose start this page
+ * did not see (it opened during the compaction) is added. */
+function endCompaction(msg: ChatMessage, result: CompactionSegment) {
+  const running = msg.segments.findIndex((seg) => seg.type === 'compaction' && seg.state === 'running')
+  if (running >= 0) msg.segments[running] = result
+  else msg.segments.push(result)
+}
+
 function endRun(msg: ChatMessage) {
   endThinking(msg)
+  // A compaction the operator stopped has no result: its line does not stay running.
+  msg.segments = msg.segments.filter((seg) => !(seg.type === 'compaction' && seg.state === 'running'))
   msg.streaming = false
   streaming.value = false
   assistantMsgIndex.value = -1
@@ -612,6 +670,9 @@ async function followRunningRun(threadId: string) {
 const runStatus = computed(() => {
   if (!streaming.value) return 'Idle'
   const msg = messages.value[assistantMsgIndex.value]
+  if (msg?.segments.some((seg) => seg.type === 'compaction' && seg.state === 'running')) {
+    return 'Summarizing the earlier messages'
+  }
   const running = msg?.segments
     .filter((seg): seg is ToolSegment => seg.type === 'tool' && !!seg.loading)
     .at(-1)
@@ -657,6 +718,13 @@ function handleAgentEvent(event: string, data: Record<string, unknown>) {
       message: data.message as string,
       errorReportId: (data.error_report_id as string | null | undefined) ?? null,
     }
+    return
+  }
+
+  if (event === 'compaction_finished' && assistantMsgIndex.value < 0) {
+    // Compacted from another place (the API, another page) while this page shows the
+    // thread at rest: the stored messages hold the summary now.
+    if (currentThreadId.value) void loadThread(currentThreadId.value, { follow: false })
     return
   }
 
@@ -723,6 +791,25 @@ function handleAgentEvent(event: string, data: Record<string, unknown>) {
         attempt: data.attempt as number,
         maximumAttempts: data.maximum_attempts as number,
         reason: data.reason as string,
+      })
+      break
+    case 'compaction_started':
+      msg.segments.push({ type: 'compaction', state: 'running' })
+      break
+    case 'compaction_finished':
+      endCompaction(
+        msg,
+        data.outcome === 'compacted'
+          ? { type: 'compaction', state: 'compacted', summary: data.summary as string }
+          : { type: 'compaction', state: 'nothing-to-compact' },
+      )
+      break
+    case 'compaction_failed':
+      endCompaction(msg, {
+        type: 'compaction',
+        state: 'failed',
+        message: data.message as string,
+        errorReportId: (data.error_report_id as string | null | undefined) ?? null,
       })
       break
     case 'done':

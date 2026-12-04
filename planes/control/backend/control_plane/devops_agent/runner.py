@@ -23,11 +23,26 @@ What a run emits, in order, through ``emit``:
 - ``thread_title`` ``{thread_id, title}``: the thread got its title (first answer only).
 - ``model_call_retried`` ``{attempt, maximum_attempts, reason}``: a model call failed with a
   retryable error before it showed anything, and is made again.
+- ``compaction_started`` ``{trigger}``, then exactly one of ``compaction_finished``
+  ``{trigger, outcome, summary_position, first_kept_position, summarized_message_count,
+  summary}`` and ``compaction_failed`` ``{trigger, message, error_report_id}``: the
+  conversation is compacted before the next model call (``compaction``). After a failed
+  compaction the run goes on with the conversation as it was.
+
+A run compacts its conversation by itself in two cases, at most once per model call:
+before a call whose context is larger than ``COMPACTION_TRIGGER_FRACTION`` of the
+model's context window, and after the model refused a call as longer than its context.
+The context's size is the token count the model reported for its last call plus an
+estimate of what was added since; before the first call, and where a model reports no
+count, it is an estimate of everything the call sends. A compaction by threshold that
+failed or found nothing to summarize is not tried again in the same run, so a
+conversation that cannot shrink never compacts in a loop.
 - one terminal event: ``done``, ``cancelled`` (the operator stopped it), or ``error``
   ``{message, error_report_id}``.
 """
 
 import asyncio
+import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
@@ -45,10 +60,24 @@ from langchain_core.messages import (
 )
 from langchain_core.tools import BaseTool
 from langchain_core.outputs import ChatGenerationChunk
+from langchain_core.utils.function_calling import convert_to_openai_tool
 from langchain_openai import ChatOpenAI
+from langgraph.constants import TAG_NOSTREAM
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
+from control_plane.devops_agent.compaction import (
+    COMPACTION_TRIGGER_FRACTION,
+    SUMMARY_COMPLETION_MAXIMUM_TOKENS,
+    CompactionOutcome,
+    CompactionTrigger,
+    compact_thread,
+    context_overflow,
+    context_window_in_error,
+    estimated_tokens,
+    model_context_window_tokens,
+    report_compaction_failure,
+)
 from control_plane.devops_agent.prompt import (
     build_system_prompt,
     current_time_section,
@@ -58,6 +87,7 @@ from control_plane.devops_agent.prompt import (
 from control_plane.devops_agent.threads import (
     STOPPED_TOOL_RESULT,
     DevopsAgentThreadStore,
+    join_compacted_context,
     message_text,
 )
 from control_plane.devops_agent.titles import (
@@ -71,6 +101,7 @@ from control_plane.error_reports.domain import UNEXPECTED_EXCEPTION_CODE
 from control_plane.error_reports.seed import record_error_report
 from control_plane.log_expectations import log_expected_exception
 from control_plane.outbound_http import AsyncHttpClient
+from control_plane.smoke_test_failures import operator_message
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -132,6 +163,39 @@ class ChatOpenAIWithReasoning(ChatOpenAI):
         if reasoning is not None and isinstance(generation_chunk.message, AIMessageChunk):
             generation_chunk.message.additional_kwargs[REASONING_KWARG] = reasoning
         return generation_chunk
+
+
+def devops_agent_chat_model(
+    *,
+    api_gateway_v1_url: str,
+    routing_model_id: str,
+    api_gateway_key: str,
+    http_client: AsyncHttpClient,
+    max_tokens: int | None,
+) -> ChatOpenAI:
+    """The chat model of the DevOps agent, through the API gateway: streamed with the
+    token usage of each call when ``max_tokens`` is None (a run's calls), one complete
+    answer of at most ``max_tokens`` otherwise (a title, a compaction's summary)."""
+    return ChatOpenAIWithReasoning(
+        base_url=api_gateway_v1_url,
+        model=routing_model_id,
+        api_key=api_gateway_key,  # type: ignore[arg-type]
+        temperature=0.1,
+        streaming=max_tokens is None,
+        # The count a run measures its context with (the module docstring).
+        stream_usage=max_tokens is None,
+        max_completion_tokens=max_tokens,
+        timeout=MODEL_CALL_TIMEOUT_SECONDS,
+        max_retries=0,
+        http_async_client=http_client,
+    )
+
+
+def _message_characters(message: BaseMessage) -> int:
+    calls = message.tool_calls if isinstance(message, AIMessage) else []
+    return len(message_text(message)) + sum(
+        len(call["name"]) + len(json.dumps(call.get("args", {}))) for call in calls
+    )
 
 
 class DevopsAgentRunFailure(Exception):
@@ -205,9 +269,14 @@ class DevopsAgentRun:
         tools: list[BaseTool],
         emit: Emit,
         http_client: AsyncHttpClient,
+        context_window_tokens: int | None = None,
         retry_wait: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._store = store
+        #: The model's context window, from its deploy profile; None when the profile
+        #: declares none. Without it the run compacts only after the model refused a
+        #: call as too long, and takes the window from that refusal when it names one.
+        self._context_window_tokens = context_window_tokens
         # Waits before a model call is made again: asyncio.sleep, a test's gate in tests.
         self._retry_wait = retry_wait
         self._owner_user_id = owner_user_id
@@ -231,6 +300,24 @@ class DevopsAgentRun:
         self._model_steps = 0
         self._last_answer_empty = False
         self._last_answer_finish_reason: str | None = None
+        # What the model reads once the run compacted its conversation: the compacted
+        # conversation as stored at that moment, then the graph's messages from this
+        # length on. None while the run has not compacted.
+        self._compacted_view: list[BaseMessage] | None = None
+        self._compacted_at_state_length = 0
+        # How many messages the graph started with, and how many the run stored since:
+        # together the graph's length when every step is stored.
+        self._initial_state_length = 0
+        self._stored_in_run = 0
+        # The context's size: the tokens the model reported for its last call, the
+        # length of what it had read then, and the estimate of what every call sends
+        # beside the messages (the system prompt, the tools' schemas).
+        self._usage_tokens: int | None = None
+        self._usage_view_length = 0
+        self._sent_view_length = 0
+        self._fixed_prompt_tokens = 0
+        # A compaction by threshold failed or found nothing: not tried again this run.
+        self._threshold_compaction_gave_up = False
 
     @property
     def routing_model_id(self) -> str:
@@ -238,16 +325,127 @@ class DevopsAgentRun:
         return self._routing_model_id
 
     def _model(self, *, max_tokens: int | None = None) -> ChatOpenAI:
-        return ChatOpenAIWithReasoning(
-            base_url=self._api_gateway_v1_url,
-            model=self._routing_model_id,
-            api_key=self._api_gateway_key,  # type: ignore[arg-type]
-            temperature=0.1,
-            streaming=max_tokens is None,
-            max_completion_tokens=max_tokens,
-            timeout=MODEL_CALL_TIMEOUT_SECONDS,
-            max_retries=0,
-            http_async_client=self._http_client,
+        return devops_agent_chat_model(
+            api_gateway_v1_url=self._api_gateway_v1_url,
+            routing_model_id=self._routing_model_id,
+            api_gateway_key=self._api_gateway_key,
+            http_client=self._http_client,
+            max_tokens=max_tokens,
+        )
+
+    def _model_view(self, state_messages: list[BaseMessage]) -> list[BaseMessage]:
+        """The messages the next model call sends: the graph's, or, once the run
+        compacted, the compacted conversation and what the graph added since."""
+        if self._compacted_view is None:
+            return state_messages
+        return [*self._compacted_view, *state_messages[self._compacted_at_state_length :]]
+
+    def _context_tokens(self, view: list[BaseMessage]) -> int:
+        """The size of the context a call with these messages has (the module
+        docstring says how it is measured)."""
+        if self._usage_tokens is not None and self._usage_view_length <= len(view):
+            added = view[self._usage_view_length :]
+            return self._usage_tokens + sum(
+                estimated_tokens(_message_characters(message)) for message in added
+            )
+        return self._fixed_prompt_tokens + sum(
+            estimated_tokens(_message_characters(message)) for message in view
+        )
+
+    def _near_the_limit(self, state_messages: list[BaseMessage]) -> bool:
+        if self._context_window_tokens is None or self._threshold_compaction_gave_up:
+            return False
+        return (
+            self._context_tokens(self._model_view(state_messages))
+            > COMPACTION_TRIGGER_FRACTION * self._context_window_tokens
+        )
+
+    async def _compact(self, state_messages: list[BaseMessage], *, forced: bool) -> bool:
+        """Compact the stored conversation before the next model call, and read the
+        model's messages from it from now on. False when nothing was compacted: nothing
+        to summarize, or a failure, which is reported and shown, and the run goes on
+        with the conversation as it was."""
+        trigger = {"trigger": CompactionTrigger.AUTOMATIC.value}
+        if len(state_messages) != self._initial_state_length + self._stored_in_run:
+            # The compaction reads the stored conversation, so every step must be
+            # stored. LangGraph hands a step's messages to the run before it starts the
+            # next step, so this holds; were it ever not to, the summary would miss a
+            # step the model has to answer.
+            logger.warning(
+                "DevOps agent thread %s is not compacted: the run holds %d messages and "
+                "%d are stored",
+                self._thread_id,
+                len(state_messages),
+                self._initial_state_length + self._stored_in_run,
+            )
+            return False
+        await self._emit("compaction_started", trigger)
+        try:
+            result = await compact_thread(
+                store=self._store,
+                owner_user_id=self._owner_user_id,
+                thread_id=self._thread_id,
+                complete=self._summary_completion,
+                context_window_tokens=self._context_window_tokens,
+                what_to_keep=None,
+                forced=forced,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:  # noqa: BLE001 -- reported; the run goes on uncompacted
+            message, error_report_id = await report_compaction_failure(
+                error,
+                routing_model_id=self._routing_model_id,
+                owner_user_id=self._owner_user_id,
+                thread_id=self._thread_id,
+            )
+            logger.warning(
+                "The compaction of DevOps agent thread %s failed (%s): %s; error report %s",
+                self._thread_id,
+                type(error).__name__,
+                error,
+                error_report_id,
+            )
+            await self._emit(
+                "compaction_failed",
+                {**trigger, "message": message, "error_report_id": error_report_id},
+            )
+            return False
+        await self._emit("compaction_finished", {**trigger, **result.model_dump(mode="json")})
+        if result.outcome is not CompactionOutcome.COMPACTED:
+            return False
+        self._compacted_view = await self._store.conversation(self._owner_user_id, self._thread_id)
+        self._compacted_at_state_length = len(state_messages)
+        # The reported count measured the conversation before the compaction.
+        self._usage_tokens = None
+        return True
+
+    async def _summary_completion(self, messages: list[BaseMessage]) -> BaseMessage:
+        # The call runs inside the graph's model step, where LangGraph streams every
+        # model call as the agent's answer. A summary is not an answer: ``stream=False``
+        # makes it one complete completion, and the tag keeps LangGraph from handing it
+        # to the run's message stream.
+        return await self._model(max_tokens=SUMMARY_COMPLETION_MAXIMUM_TOKENS).ainvoke(
+            messages, config={"tags": [TAG_NOSTREAM]}, stream=False
+        )
+
+    def _too_long_message(self, error: BaseException, *, compacted: bool) -> str:
+        return operator_message(
+            f"The model {self._routing_model_id!r} could not read the conversation.",
+            [
+                "the conversation is longer than the model's context",
+                (
+                    "its earlier messages were summarized first, and it is still too long"
+                    if compacted
+                    else "its earlier messages could not be summarized to make it shorter"
+                ),
+                str(error),
+            ],
+            [
+                "Start a new conversation, and give it what this one found.",
+                "Or choose a model with a larger context at the top of the DevOps Agent "
+                "page, then send your message again.",
+            ],
         )
 
     async def _call_with_retries(self, call: Callable[[], Awaitable[BaseMessage]]) -> BaseMessage:
@@ -300,17 +498,49 @@ class DevopsAgentRun:
     def _graph(self) -> Any:
         model = self._model().bind_tools(self._tools)
 
-        async def call_model(state: MessagesState) -> dict[str, list[BaseMessage]]:
+        async def answer(state_messages: list[BaseMessage]) -> BaseMessage:
             prompt = SystemMessage(
                 content=f"{self._system_prompt}\n\n{current_time_section()}"
             )
-            return {
-                "messages": [
-                    await self._call_with_retries(
-                        lambda: model.ainvoke([prompt, *state["messages"]])
-                    )
-                ]
-            }
+            view = self._model_view(state_messages)
+            self._sent_view_length = len(view)
+            return await self._call_with_retries(lambda: model.ainvoke([prompt, *view]))
+
+        async def call_model(state: MessagesState) -> dict[str, list[BaseMessage]]:
+            state_messages: list[BaseMessage] = list(state["messages"])
+            # At most one compaction per model call: by threshold before it, or after
+            # the model refused it as too long. A call that is still too long after its
+            # compaction ends the run with the reason.
+            compacted = False
+            if self._near_the_limit(state_messages):
+                compacted = await self._compact(state_messages, forced=False)
+                if not compacted:
+                    self._threshold_compaction_gave_up = True
+            try:
+                return {"messages": [await answer(state_messages)]}
+            except openai.APIStatusError as error:
+                if not context_overflow(error):
+                    raise
+                if compacted:
+                    raise DevopsAgentRunFailure(
+                        self._too_long_message(error, compacted=True)
+                    ) from error
+                # The refusal names the window the replica really has.
+                self._context_window_tokens = (
+                    context_window_in_error(error) or self._context_window_tokens
+                )
+                if not await self._compact(state_messages, forced=True):
+                    raise DevopsAgentRunFailure(
+                        self._too_long_message(error, compacted=False)
+                    ) from error
+            try:
+                return {"messages": [await answer(state_messages)]}
+            except openai.APIStatusError as error:
+                if not context_overflow(error):
+                    raise
+                raise DevopsAgentRunFailure(
+                    self._too_long_message(error, compacted=True)
+                ) from error
 
         owner_user_id = self._owner_user_id
 
@@ -342,14 +572,26 @@ class DevopsAgentRun:
         fixed_prompt = await asyncio.to_thread(build_system_prompt)
         services = await own_model_services(self._store.session_factory, self._routing_model_id)
         self._system_prompt = f"{fixed_prompt}\n\n{own_model_section(self._routing_model_id, services)}"
+        if self._context_window_tokens is None:
+            self._context_window_tokens = await model_context_window_tokens(
+                self._store.session_factory, self._routing_model_id
+            )
         await self._store.ensure_thread(self._owner_user_id, self._thread_id)
         conversation = await self._store.conversation(self._owner_user_id, self._thread_id)
         user_message = HumanMessage(content=self._message)
         await self._store.append(self._owner_user_id, self._thread_id, [user_message])
+        # A compacted conversation with no message kept ends with its summary, a user
+        # message: the operator's new message is joined to it.
+        messages = join_compacted_context([*conversation, user_message])
+        self._initial_state_length = len(messages)
+        self._fixed_prompt_tokens = estimated_tokens(
+            len(self._system_prompt)
+            + sum(len(json.dumps(convert_to_openai_tool(tool))) for tool in self._tools)
+        )
         graph = self._graph()
         try:
             async for mode, data in graph.astream(
-                {"messages": [*conversation, user_message]},
+                {"messages": messages},
                 config={"recursion_limit": RECURSION_LIMIT},
                 stream_mode=["messages", "updates"],
             ):
@@ -416,6 +658,7 @@ class DevopsAgentRun:
             if not messages:
                 continue
             await self._store.append(self._owner_user_id, self._thread_id, messages)
+            self._stored_in_run += len(messages)
             if node == "agent":
                 self._unstored_text.clear()
                 self._note_answer(messages[-1])
@@ -449,6 +692,12 @@ class DevopsAgentRun:
         self._last_answer_empty = not message_text(answer).strip() and not tool_calls
         finish = (answer.response_metadata or {}).get("finish_reason")
         self._last_answer_finish_reason = finish if isinstance(finish, str) else None
+        usage = answer.usage_metadata if isinstance(answer, AIMessage) else None
+        total_tokens = (usage or {}).get("total_tokens")
+        if isinstance(total_tokens, int) and total_tokens > 0:
+            # The next call sends what this one read and what it answered.
+            self._usage_tokens = total_tokens
+            self._usage_view_length = self._sent_view_length + 1
 
     async def _store_stopped_run(self) -> None:
         """Store what the operator saw of a stopped run: the streamed text, and a stopped

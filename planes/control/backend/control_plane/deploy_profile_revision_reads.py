@@ -143,13 +143,14 @@ class DeployedRevision(BaseModel):
     deploy_profile_edited: bool = Field(
         description=(
             "true when the service runs the profile with files an operator replaced at "
-            "deploy: its own copy, not the content of any revision."
+            "deploy: its own copy, which started from the row in shown_on_revision_id and "
+            "is the content of no revision."
         )
     )
     redeploy_unavailable_reason: str | None = Field(
         description=(
             "Why POST /api/v1/inference-services/redeploy refuses this service, at any "
-            "revision, in operator words; null when it can be redeployed."
+            "revision, in operator words, as of this read; null when it can be redeployed."
         )
     )
 
@@ -176,9 +177,9 @@ class DeployProfileRevisionListResponse(BaseModel):
         description=(
             "Every running inference service of this profile, each with the catalog "
             "commit it runs, the row that commit is shown on and its number of replicas. "
-            "A service with no replica left but ones being removed is not listed. Empty "
-            "when nothing of the profile runs; null when the caller may not read "
-            "inference services (inference-services:read)."
+            "The same on every page. A service with no replica left but ones being "
+            "removed is not listed. Empty when nothing of the profile runs; null when the "
+            "caller may not read inference services (inference-services:read)."
         )
     )
     history_url: str | None = Field(

@@ -23,7 +23,7 @@ A profile's page has a **Revisions** tab. It lists every commit of the catalog t
 
 Deploying an older revision does not change the catalog: other deploys still run the catalog's current revision. A model whose profile was edited at deploy cannot be moved to a revision, for the same reason it cannot be redeployed.
 
-- **API and MCP**: `GET /api/v1/model-catalog/deploy-profiles/revisions/list` answers the revisions. `POST /api/v1/inference-services/deploy` and `.../redeploy` take a revision as `model_catalog_revision_id`.
+- **API and MCP**: `GET /api/v1/model-catalog/deploy-profiles/revisions/list` answers the revisions. Its `deployed_revisions` names each running model of the profile with the revision it runs and its number of replicas. `POST /api/v1/inference-services/deploy` and `.../redeploy` take a revision as `model_catalog_revision_id`.
 
 ## Add a catalog
 

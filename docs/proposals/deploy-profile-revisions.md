@@ -177,11 +177,13 @@ Response `DeployProfileRevisionListResponse`:
 - `catalog_current_model_catalog_revision_id`: the catalog's current revision
 - `current_revision_id`: the newest applied revision of the profile. Never null: a
   profile that exists only in available commits is not in the catalog yet (404)
-- `deployed_revisions`: one entry per distinct commit that replicas of this profile's
-  services run: `model_catalog_revision_id` (as deployed) and `shown_on_revision_id`
-  (null when the repository no longer holds the commit). No service or replica ids:
-  which replica runs which commit is the inference services' own answer, and the tab
-  joins on the commit. The whole field is null for a caller without
+- `deployed_revisions`: one entry per running inference service of this profile and
+  the commit it runs: `inference_service_id`, `routing_model_id`,
+  `model_catalog_revision_id` (as deployed), `shown_on_revision_id` (null when the
+  repository no longer holds the commit), `replica_count` (without replicas being
+  removed), `deploy_profile_edited` and `redeploy_unavailable_reason`. An agent and the
+  tab read the same answer: which service runs which row, with how many replicas, and
+  whether it can move to another row. The whole field is null for a caller without
   `inference-services:read`; null means "not yours to read", an empty list "none".
 - `history_url`: the upstream's history page for the profile directory; null without a
   github.com upstream
@@ -191,11 +193,12 @@ Errors: 404 for a catalog or a profile the catalog does not hold at its current
 revision; 503 with the reason when the catalog git server does not answer. A profile
 that does not read (its check fails) still has a history: the route answers it.
 
-Services, replicas and their state are not in this answer: the tab subscribes to the
-`inference_service_inventory` channel (the profile page does not today; the channel
-needs `inference-services:read`), takes the replicas of this profile's services, and
-places each by its `model_catalog_revision_id`. Without that
-permission the tab shows the history without markers and says so in one line.
+A replica's state is not in this answer: it is the inference services' own
+(`GET /api/v1/inference-services/list`). The tab draws the services from
+`deployed_revisions` and computes none of it. It subscribes to the
+`inference_service_inventory` channel only to know when to read the list again.
+Without `inference-services:read` the tab shows the history without markers and says
+so in one line.
 
 ### The revision in the list and the channel
 
@@ -261,8 +264,8 @@ Profile page (`DeployProfileManifestPage.vue`):
   other reads, with its own skeleton, its own `ApiFailureMessage` and its own retry. A
   failure of the history leaves Overview and Files untouched, and the reverse.
 - It fetches again when the profile's `built_from_revision_id` changes (the page
-  already reloads on that), when the catalog's `update_available` changes, and when the set of the profile's services or one's
-  revision changes in the `inference_service_inventory` channel.
+  already reloads on that), when the catalog's `update_available` changes, and when a replica of the profile is added, removed or changes its
+  revision in the `inference_service_inventory` channel.
 - The tab is addressable (`?tab=revisions`), so the Deployments page can link to it.
 
 The list (`ui/table`), one row per revision:
@@ -322,9 +325,10 @@ record of the move (from, to, state, why it stopped) and a revision label on the
 metric series; none of that is added here. This proposal is shaped so that it changes
 no interface later:
 
-- Every answer gives the revision per replica (the channel's replica view, the tab's
-  grouping, `deployed_revisions` by commit). When the storage moves from the service
-  row to the replica row, the same fields are filled from there.
+- Every answer gives the revision per replica or per service and commit (the
+  channel's replica view, `deployed_revisions` with its `replica_count`). When the
+  storage moves from the service row to the replica row, the same fields are filled
+  from there, and a service whose replicas run two commits has one entry per commit.
 - `redeploy` with `model_catalog_revision_id` states the revision the service is to
   run. Rolling adds how to get there (all at once, as now, or one replica at a time);
   the field keeps its meaning.
@@ -412,5 +416,6 @@ read it so.
 | Excerpt | Reading | Verdict and change |
 |---|---|---|
 | `GET .../deploy-profiles/revisions/list` with its parameters and response | Correct: the git history of one profile, read-only, nothing sent to github.com; `applied` says whether a row can be deployed. Asked whether `current_revision_id` and `shown_on_revision_id` are always a row's `model_catalog_revision_id`, whether that row can be on another page, what a deploy at a row with `applied` false answers, and what "a profile that does not read" means | Passes with gaps, each closed in the descriptions: both fields say they hold a row's `model_catalog_revision_id` and that the row may be on another page; the route names the 422; the sentence now says "a profile the catalog lists as invalid". |
+| `GET .../deploy-profiles/revisions/list`, `deployed_revisions` with its entry's seven fields | Correct: read-only; one entry per running service, replicas only as a count; a page joins on `shown_on_revision_id`, never on the deploy commit; null is "may not read", empty is "none". Asked whether the list is the same on every page, whether an edited service's row misleads, and whether the redeploy reason can be stale | Passes with gaps, each closed in the descriptions: the list says it is the same on every page; `deploy_profile_edited` says the copy started from the row and is the content of no revision; `redeploy_unavailable_reason` says "as of this read". |
 | `POST .../inference-services/deploy` with `model_catalog_revision_id` | Correct: a new service with the profile read at that commit; the catalog does not move. Asked whether other running services change and whether a short commit id is accepted | Passes with gaps, closed in the field's description: no other inference service changes; the full 40-character id, a short one is refused. |
 | `POST .../inference-services/redeploy` with `model_catalog_revision_id` | Correct: every replica replaced at once, the service serves nothing while the new replicas load, an older commit moves the service back, the catalog does not move. Asked what happens to a service already at the revision, and for a way to replace one replica at a time | Passes with gaps: the route says a service already at the revision is replaced all the same. Replacing one replica at a time is the rolling replacement, a proposal of its own. |

@@ -171,22 +171,10 @@ class _DeployProfileDocument(BaseModel):
     model_catalog_revision_id: str
 
 
-async def _read_deploy_profile_document(
-    database_session: AsyncSession,
-    object_store: DocumentObjectStore,
-    model_catalog_id: str,
-    deploy_profile_path: str,
-) -> "_DeployProfileDocument":
-    """One deploy profile's index row and parsed document, from the catalog it lives in.
-
-    The index row says which file the profile was imported from and whether it was
-    valid; the document's bytes come from the catalog's content in object storage, at
-    the catalog's current revision (a running service reads its own snapshot instead,
-    ``load_snapshot_profile``). The marker's bytes come back verbatim beside the parse,
-    for a deployment plan that carries them as they are.
-    Raises ``DeployProfileNotFoundError``/``DeployProfileError`` with the complete
-    reason, including when the content changed under the listing.
-    """
+async def _catalog_to_deploy_from(database_session: AsyncSession, model_catalog_id: str) -> ModelCatalogRow:
+    """The registry row of a catalog a profile can be deployed from: registered,
+    enabled and imported. Raises ``DeployProfileNotFoundError``/``DeployProfileError``
+    with the next step otherwise."""
     registry_row = (
         await database_session.execute(
             select(ModelCatalogRow).where(
@@ -204,12 +192,31 @@ async def _read_deploy_profile_document(
             f"Model catalog {model_catalog_id!r} is disabled; enable it under "
             "Configuration → Catalogs before deploying from it."
         )
-    revision_id = registry_row.current_model_catalog_revision_id
-    if revision_id is None:
+    if registry_row.current_model_catalog_revision_id is None:
         raise DeployProfileNotFoundError(
             f"Model catalog {model_catalog_id!r} has not been imported yet; check it "
             "for updates under Configuration → Catalogs, then retry."
         )
+    return registry_row
+
+
+async def _read_deploy_profile_document(
+    database_session: AsyncSession,
+    object_store: DocumentObjectStore,
+    model_catalog_id: str,
+    deploy_profile_path: str,
+) -> "_DeployProfileDocument":
+    """One deploy profile's index row and parsed document, from the catalog it lives in.
+
+    The index row says which file the profile was imported from and whether it was
+    valid; the document's bytes come from the catalog's content in object storage, at
+    the catalog's current revision (a running service reads its own snapshot instead,
+    ``load_snapshot_profile``). The marker's bytes come back verbatim beside the parse,
+    for a deployment plan that carries them as they are.
+    Raises ``DeployProfileNotFoundError``/``DeployProfileError`` with the complete
+    reason, including when the content changed under the listing.
+    """
+    await _catalog_to_deploy_from(database_session, model_catalog_id)
     from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
 
     try:
@@ -581,6 +588,7 @@ async def load_ai_deploy_profile(
     object_store: DocumentObjectStore,
     model_catalog_id: str,
     deploy_profile_path: str,
+    model_catalog_revision_id: str | None = None,
 ) -> "LoadedAiDeployProfile":
     """One ai-deploy profile's parsed marker, its compose file, and its container files.
 
@@ -588,10 +596,18 @@ async def load_ai_deploy_profile(
     under ``container-files/`` when the compose file mounts it (path relative to the
     profile directory), all fully validated so the renderer works only with checked
     input -- and the marker's and compose file's own bytes, verbatim, for a deployment
-    plan that carries them. Read at the catalog's current revision.
+    plan that carries them. Read at the catalog's current revision, or, with
+    ``model_catalog_revision_id``, as that commit of the catalog holds the profile
+    (``load_ai_deploy_profile_at_revision``); the catalog stays at its revision.
     Raises ``DeployProfileError`` with the complete reason for anything unusable,
     including an oversized container file and content that changed under the listing.
     """
+    if model_catalog_revision_id is not None:
+        registry_row = await _catalog_to_deploy_from(database_session, model_catalog_id)
+        if model_catalog_revision_id != registry_row.current_model_catalog_revision_id:
+            return await load_ai_deploy_profile_at_revision(
+                registry_row, deploy_profile_path, model_catalog_revision_id
+            )
     read = await _read_deploy_profile_document(
         database_session,
         object_store,
@@ -623,6 +639,92 @@ async def load_ai_deploy_profile(
         model_catalog_revision_id=read.model_catalog_revision_id,
         profile_directory=profile_directory,
     )
+
+
+#: Where a caller finds the revisions a profile can be read at.
+_REVISIONS_ROUTE = "GET /api/v1/model-catalog/deploy-profiles/revisions/list"
+
+
+async def load_ai_deploy_profile_at_revision(
+    registry_row: ModelCatalogRow, deploy_profile_path: str, model_catalog_revision_id: str
+) -> "LoadedAiDeployProfile":
+    """One profile as an applied commit of its catalog holds it: the files of its
+    directory at that commit, read from the catalog git server and loaded the one way
+    every profile is. Nothing of the commit is imported or stored, and the catalog
+    stays at its revision.
+
+    Raises ``DeployProfileError`` with the complete reason: for a value that is no
+    commit id, a commit the catalog has not been updated to (or its repository does not
+    hold), a commit at which the profile's directory does not exist, and a profile that
+    does not read at it.
+    """
+    from control_plane.catalog_git import GIT_COMMIT_PATTERN
+    from control_plane.catalog_repository_files import RepositoryFileChangeError, read_repository_directory
+    from control_plane.deploy_profile_revisions import CatalogHistoryError, catalog_history
+    from control_plane.deployed_profile_snapshots import MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES
+    from control_plane.tree_digest import tree_digest
+
+    model_catalog_id = registry_row.model_catalog_id
+    where = (
+        f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r} "
+        f"at revision {model_catalog_revision_id}"
+    )
+    if GIT_COMMIT_PATTERN.match(model_catalog_revision_id) is None:
+        raise DeployProfileError(
+            f"{model_catalog_revision_id!r} is not a catalog revision: a revision is a "
+            f"full 40-character commit id. {_REVISIONS_ROUTE} names every revision of "
+            "the profile."
+        )
+    try:
+        history = await catalog_history(registry_row)
+    except CatalogHistoryError as error:
+        raise DeployProfileError(f"{where} cannot be read: {error}") from error
+    if not history.is_applied(model_catalog_revision_id):
+        raise DeployProfileError(
+            f"{where} cannot be read: model catalog {model_catalog_id!r} has not been updated to "
+            "that revision, or its repository does not hold it. A profile is deployed only "
+            f"at a revision the catalog is at or was at: {_REVISIONS_ROUTE} names them with "
+            "applied true. POST /api/v1/model-catalog/catalogs/fetch-updates updates the "
+            "catalog to the revisions listed with applied false."
+        )
+    try:
+        profile_files = await read_repository_directory(
+            registry_row,
+            model_catalog_revision_id,
+            deploy_profile_path,
+            max_total_bytes=MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES,
+        )
+    except RepositoryFileChangeError as error:
+        raise DeployProfileError(f"{where} cannot be read: {error}") from error
+    subdirectory = registry_row.git_subdirectory
+    profile_directory = (
+        deploy_profile_path[len(subdirectory) + 1 :]
+        if subdirectory and deploy_profile_path.startswith(f"{subdirectory}/")
+        else deploy_profile_path
+    )
+
+    def reference(display_name: str | None, display_subtitle: str | None) -> DeployProfileReference:
+        return DeployProfileReference(
+            model_catalog_id=model_catalog_id,
+            deploy_profile_path=deploy_profile_path,
+            model_catalog_revision_id=model_catalog_revision_id,
+            deploy_profile_digest=tree_digest(profile_files),
+            deploy_profile_display_name=display_name,
+            deploy_profile_display_subtitle=display_subtitle,
+            # The logo is served at the revision the listing shows.
+            deploy_profile_display_logo_url=None,
+        )
+
+    loaded = await asyncio.to_thread(
+        loaded_profile_from_files,
+        profile_files,
+        where=where,
+        reference=reference(None, None),
+        model_catalog_revision_id=model_catalog_revision_id,
+        profile_directory=profile_directory,
+    )
+    display = loaded.document.display
+    return loaded.model_copy(update={"reference": reference(display.name or None, display.subtitle or None)})
 
 
 async def load_deploy_profile_sources(

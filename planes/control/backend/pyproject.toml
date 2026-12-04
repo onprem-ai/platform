@@ -1,6 +1,6 @@
 [project]
 name = "onprem-ai-control-plane"
-version = "5.10.2"
+version = "5.10.3"
 description = "onprem.ai control-plane backend"
 readme = "README.md"
 requires-python = ">=3.12"

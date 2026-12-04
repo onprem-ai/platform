@@ -276,7 +276,9 @@ describe('the Revisions tab', () => {
     await mountTab()
 
     const marker = rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]')
-    expect(marker.text().replace(/\s+/g, ' ')).toBe('Deployed:model-x, 3 replicas')
+    expect(marker.text().replace(/\s+/g, ' ')).toBe('Deployedmodel-x, 3 replicas')
+    // On the row itself there is nothing to explain.
+    expect(marker.find('[data-testid="info-hint"]').exists()).toBe(false)
     expect(rowOf(X3).get('[data-testid="deploy-profile-revision-status"]').text()).toContain('Not deployed')
     expect(rowOf(X2).get('[data-testid="deploy-profile-revision-status"]').text()).not.toContain('Not deployed')
   })
@@ -289,7 +291,11 @@ describe('the Revisions tab', () => {
     await mountTab()
 
     const marker = rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]')
-    expect(marker.text()).toContain(', 1 replica (at bbbbbbb)')
+    expect(marker.text()).toContain('Deployed')
+    expect(marker.text()).toContain(', 1 replica')
+    expect(marker.get('[data-testid="info-hint"]').text()).toBe(
+      'Deployed at catalog commit bbbbbbb, which did not change this profile. The model runs the profile as this row holds it.',
+    )
     expect(marker.text()).toContain('Edited')
   })
 

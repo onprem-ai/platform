@@ -14,6 +14,11 @@ A document may name a live view in its ``live`` frontmatter field (``LIVE_VIEWS`
 the page then draws that view, built from the running control plane, below the
 document's markdown. Facts that change with the code -- the control plane's
 operations -- are read from the code, never copied into a document.
+
+A group directory may also hold files a document offers for download, such as a
+Grafana dashboard (``DOWNLOAD_MEDIA_TYPES`` names the kinds). They sit beside the
+document that links to them, are never listed as documents, and are served
+unchanged by ``read_download``.
 """
 
 import re
@@ -28,6 +33,11 @@ _FRONTMATTER_PATTERN = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$"
 
 GROUP_README_NAME = "README.md"
 DEFAULT_ORDER = 999
+
+#: The kinds of file a document may offer for download, by file name suffix, each
+#: with the media type it is served as. Markdown is not among them: a document is
+#: read through ``read_document``.
+DOWNLOAD_MEDIA_TYPES = {".json": "application/json"}
 
 
 #: The live views a document may name in its ``live`` frontmatter field. A live
@@ -67,6 +77,15 @@ class DocumentContent(BaseModel):
     description: str
     content: str
     live: str | None = None
+
+
+class DocumentationDownload(BaseModel):
+    """A file a document offers for download, as it is stored in the tree."""
+
+    group: str
+    file: str
+    media_type: str
+    content: bytes
 
 
 def _live_view(fields: dict[str, str], document_path: Path) -> str | None:
@@ -183,4 +202,26 @@ def read_document(docs_dir: Path, group: str, file: str) -> DocumentContent | No
         description=fields.get("description", ""),
         content=body,
         live=_live_view(fields, document_path),
+    )
+
+
+def read_download(docs_dir: Path, group: str, file: str) -> DocumentationDownload | None:
+    """Read one file a document offers for download; None when it does not exist.
+
+    Raises ValueError on path-traversal attempts (separators, dot-prefix) and on a
+    file name whose kind is not offered for download, so the route never serves a
+    document's source or anything else that happens to lie in the tree.
+    """
+    _validate_plain_name(group, "group")
+    _validate_plain_name(file, "file")
+    media_type = DOWNLOAD_MEDIA_TYPES.get(Path(file).suffix)
+    if media_type is None:
+        raise ValueError(
+            f"file must name a download ({', '.join(sorted(DOWNLOAD_MEDIA_TYPES))}), got: {file!r}"
+        )
+    download_path = docs_dir / group / file
+    if not download_path.is_file():
+        return None
+    return DocumentationDownload(
+        group=group, file=file, media_type=media_type, content=download_path.read_bytes()
     )

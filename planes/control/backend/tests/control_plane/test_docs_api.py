@@ -23,6 +23,9 @@ from tests.control_plane.accounts import account
 from control_plane.permissions import Role
 
 
+GRAFANA_DASHBOARD_FILE = "grafana-inference-and-hardware-dashboard.json"
+
+
 @pytest.fixture
 async def harness():
     """The documentation routes as an authenticated user."""
@@ -111,6 +114,69 @@ class TestContent:
             params={"group": "concepts", "file": ".env"},
         )
         assert response.status_code == 400
+
+
+class TestDownload:
+    async def test_a_download_comes_back_unchanged_as_an_attachment(self, harness) -> None:
+        response = await harness.get(
+            "/api/docs/download",
+            params={"group": "guides", "file": GRAFANA_DASHBOARD_FILE},
+        )
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/json"
+        assert (
+            response.headers["content-disposition"]
+            == f'attachment; filename="{GRAFANA_DASHBOARD_FILE}"'
+        )
+        assert response.content == (DOCS_CONTENT_DIR / "guides" / GRAFANA_DASHBOARD_FILE).read_bytes()
+
+    async def test_a_download_is_never_listed_as_a_document(self, harness) -> None:
+        response = await harness.get("/api/docs/index")
+        files = [
+            document["file"] for group in response.json() for document in group["documents"]
+        ]
+        assert all(file.endswith(".md") for file in files)
+
+    async def test_a_document_is_not_a_download(self, harness) -> None:
+        response = await harness.get(
+            "/api/docs/download", params={"group": "guides", "file": "grafana.md"}
+        )
+        assert response.status_code == 400
+        assert ".json" in response.json()["detail"]
+
+    async def test_a_missing_download_is_a_plain_404(self, harness) -> None:
+        response = await harness.get(
+            "/api/docs/download", params={"group": "guides", "file": "no-such-file.json"}
+        )
+        assert response.status_code == 404
+        assert "no-such-file.json" in response.json()["detail"]
+
+    async def test_traversal_shaped_names_are_refused(self, harness) -> None:
+        response = await harness.get(
+            "/api/docs/download", params={"group": "../secrets", "file": "keys.json"}
+        )
+        assert response.status_code == 400
+        response = await harness.get(
+            "/api/docs/download", params={"group": "guides", "file": "../guides/x.json"}
+        )
+        assert response.status_code == 400
+
+    def test_every_link_to_a_download_names_a_file_that_exists(self) -> None:
+        """A document offers a download by this API's own path, which the browser
+        follows; a file that moves without its link leaves a link that answers 404."""
+        link_pattern = re.compile(r"\]\(/api/docs/download\?group=([^&)\s]+)&file=([^)\s]+)\)")
+        links = [
+            (document_path, group, file)
+            for document_path in sorted(DOCS_CONTENT_DIR.glob("*/*.md"))
+            for group, file in link_pattern.findall(document_path.read_text(encoding="utf-8"))
+        ]
+        assert ("guides", GRAFANA_DASHBOARD_FILE) in [(group, file) for _, group, file in links]
+        broken_links = [
+            f"{document_path.relative_to(DOCS_CONTENT_DIR)} -> {group}/{file}"
+            for document_path, group, file in links
+            if not (DOCS_CONTENT_DIR / group / file).is_file()
+        ]
+        assert broken_links == []
 
 
 class TestNoServerPathsInRefusals:

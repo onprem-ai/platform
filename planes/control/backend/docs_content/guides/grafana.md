@@ -1,7 +1,7 @@
 ---
 title: Grafana
 order: 24
-description: Read the control plane's metrics in your own Grafana: a Prometheus data source with a control plane API key that may only read metrics, what the data source can and cannot do, and why the metric names can change.
+description: Read the control plane's metrics in your own Grafana: a Prometheus data source with a control plane API key that may only read metrics, a dashboard for inference and hardware to import, what the data source can and cannot do, and why the metric names can change.
 ---
 
 The control plane keeps 30 days of metrics in its metrics store (see [Metrics](../concepts/metrics.md)). It serves them in the Prometheus HTTP API, so your own Grafana reads them as a Prometheus data source. Grafana runs on your side; it must reach the control plane's address, like a browser that opens these pages.
@@ -35,6 +35,40 @@ No configuration file or environment variable is needed, in Grafana or in the co
 
 Choose **Save & test**. Grafana says that it queried the Prometheus API successfully.
 
+## 3. Import the dashboard
+
+The platform comes with one dashboard for inference and hardware: [download the dashboard (JSON)](/api/docs/download?group=guides&file=grafana-inference-and-hardware-dashboard.json).
+
+In Grafana, open **Dashboards → New → Import**, choose **Upload dashboard JSON file**, pick the downloaded file and choose **Import**. Then pick your data source in **Data from** at the top of the dashboard.
+
+The dashboard has these sections, from "does anything need attention" at the top to the detail of one machine at the bottom:
+
+| Section | What it answers |
+|---|---|
+| Status | Which alerts fire, which machines and models are down, and one row per model with its requests, speed, failures and GPU memory |
+| Usage in the selected time range | Requests and tokens in total and per API key, GPU utilization, GPU hours working and idle, GPU energy and what it cost |
+| Throughput | Output and input tokens per second, requests per minute, tokens per request |
+| Parallel requests and speed | How many requests run at once, how long the first token takes, how fast one request is answered |
+| KV cache | How full each model copy's working memory is, and when it was full |
+| Errors and availability | Refused and failed requests by reason, the built-in test requests, interrupted answers |
+| GPUs | Utilization, memory, temperature and power of every GPU |
+| GPU health | Hardware faults, throttled GPUs and NVLink errors. Everything here should be empty or zero |
+| Machines | CPU, main memory, disk space and log errors of the GPU servers, and reports that wait to reach the control plane |
+| Model containers | CPU, main memory, network and disk traffic of each model's containers |
+
+The fields at the top narrow the dashboard to chosen models, machines and API keys. **Built-in test requests** decides whether the control plane's own test requests to every model count as traffic; they do not by default. **Electricity price per kWh** is the price the cost panel multiplies the GPU energy with: enter your own. Every panel explains itself in the text behind its info icon.
+
+The dashboard is tested with Grafana 13.
+
+To fetch the file without a browser, read the same address with a control plane API key that may read the documentation (the key of step 1 may not: it only reads metrics):
+
+```bash
+curl -H "Authorization: Bearer <control plane API key>" -o grafana-inference-and-hardware-dashboard.json \
+  "https://<control-plane-address>/api/docs/download?group=guides&file=grafana-inference-and-hardware-dashboard.json"
+```
+
+The dashboard is yours after the import: change it as you like. An update of the platform can bring a newer file. Importing it again replaces the dashboard of the same name, your changes included, so save your own version under another name first (**Save as**).
+
 ## What the data source reads
 
 Grafana reads instant and range queries, series, label names, label values and metric metadata. Queries use PromQL; MetricsQL, the store's extension of PromQL, also works. The data source only reads: nothing in Grafana can write, change or delete metrics.
@@ -46,7 +80,7 @@ It does not serve:
 
 ## The metric names can change
 
-The metric names and their labels are **experimental** for dashboards and other readers outside the platform. An update can rename, remove or relabel a metric, without notice ahead. Expect to correct dashboard queries after an update. Look up the current names before you correct a query (see [Metrics](../concepts/metrics.md), "Which metrics exist").
+The metric names and their labels are **experimental** for dashboards and other readers outside the platform. An update can rename, remove or relabel a metric, without notice ahead. Expect to correct dashboard queries after an update. Look up the current names before you correct a query (see [Metrics](../concepts/metrics.md), "Which metrics exist"). The dashboard of step 3 changes with the names: after an update, download it again and import it.
 
 ## When a panel shows an error
 

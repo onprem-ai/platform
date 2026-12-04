@@ -271,6 +271,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/agent-skills/list",
         "/api/v1/agent-skills/get",
         "/api/docs/content",
+        # Added with the documentation's downloads: whoever reads a document reads the
+        # file it offers.
+        "/api/docs/download",
         "/api/certificates/ca-info",
         "/api/certificates/ca.crt",
         "/api/certificates/list",

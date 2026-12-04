@@ -82,6 +82,7 @@ People read the metrics store with their own Grafana, or any other Prometheus cl
 - **Bounded share of the store.** Each control-plane backend instance runs at most 4 of these queries at a time; a query waits up to 30 seconds for a slot. The store's own query slots (about two per CPU core) stay mostly for the pages and vmalert.
 - **No MCP tools.** The routes are left out of the OpenAPI document and so out of MCP. Agents read the same store through `/api/v1/time-series/query`, `query-range` and `list-names`, in the control plane's own answer shape.
 - **The names are experimental outside the platform.** The compatibility rule of [`contracts/metrics.md`](../../contracts/metrics.md) binds the platform's own readers. For a dashboard or a script outside the platform, no release promises a name or a label.
+- **One dashboard comes with the documentation.** The Grafana guide offers `docs_content/guides/grafana-inference-and-hardware-dashboard.json` for download, served by `GET /api/docs/download` (`control_plane/docs.py`). It is the one reader outside the platform that the repository keeps in step with the names: `tests/control_plane/test_grafana_dashboard_metrics.py` fails when the dashboard reads a family that `contracts/metrics.md` does not list.
 
 Not served: alert rules (`/api/v1/rules`, `/api/v1/alerts`; the control plane evaluates and routes alerts itself), exemplars, and writes of any kind.
 

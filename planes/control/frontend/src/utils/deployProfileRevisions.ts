@@ -56,9 +56,8 @@ export async function fetchDeployProfileRevisions(
   deployProfilePath: string,
 ): Promise<DeployProfileRevisionList> {
   let cursor: string | null = null
-  let answer: DeployProfileRevisionList | null = null
   const revisions: DeployProfileRevisionRow[] = []
-  do {
+  for (;;) {
     const response: { data: DeployProfileRevisionList } = await axios.get<DeployProfileRevisionList>(
       DEPLOY_PROFILE_REVISIONS_LIST_PATH,
       {
@@ -70,11 +69,11 @@ export async function fetchDeployProfileRevisions(
         },
       },
     )
-    answer = response.data
-    revisions.push(...answer.revisions)
-    cursor = answer.next_cursor
-  } while (cursor !== null)
-  return { ...answer, revisions, next_cursor: null }
+    const page = response.data
+    revisions.push(...page.revisions)
+    if (page.next_cursor === null) return { ...page, revisions }
+    cursor = page.next_cursor
+  }
 }
 
 /** The first seven characters of a commit, as git hosting sites show it. */

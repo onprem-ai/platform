@@ -359,7 +359,7 @@ describe('the Revisions tab', () => {
     await flushPromises()
 
     expect(wrapper!.find('[data-testid="deploy-profile-revisions-error"]').exists()).toBe(false)
-    expect(rowOf(X3).exists()).toBe(true)
+    expect(wrapper!.find(`[data-testid="deploy-profile-revision-${X3}"]`).exists()).toBe(true)
   })
 
   it('reads again when the profile was built from another revision, keeping what it shows meanwhile', async () => {
@@ -370,7 +370,7 @@ describe('the Revisions tab', () => {
     await flushPromises()
 
     expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(2)
-    expect(rowOf(X3).exists()).toBe(true)
+    expect(wrapper!.find(`[data-testid="deploy-profile-revision-${X3}"]`).exists()).toBe(true)
     expect(wrapper!.find('[data-testid="deploy-profile-revisions-loading"]').exists()).toBe(false)
   })
 

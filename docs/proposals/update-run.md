@@ -50,6 +50,9 @@ now.
 - A run takes a step the release server did not just offer, or takes a second step
   without asking again.
 - A run continues after a failed or rolled-back step.
+- A run takes a major release the operator did not consent to in its start dialog.
+- The platform installs a release because it is on the roadmap. The roadmap is
+  information; only the release server's `next_release` is a step.
 - A machine starts or repeats an update after its run ended.
 - A run hides a step's failure, or shows "running" without a deadline while nothing
   can answer.
@@ -173,8 +176,11 @@ facts and takes at most one action:
    be requested now: it is connected, it is offered a release with `in-place`, or
    with `in-place-with-maintenance` and the run has the consent, and nothing else
    makes its update unavailable. Request that one node's update.
-6. Otherwise, the control plane is offered a release: request the control plane's
-   update.
+6. Otherwise, the control plane is offered a release:
+   - The release server marks the step as one that crosses a major version, and the
+     run may not take it ("A major release", below): end the run as
+     `stopped-before-major-release`.
+   - Otherwise request the control plane's update.
 7. Otherwise nothing can be done: end the run. The outcome is `up-to-date` when no
    machine is offered a release, and `incomplete` when machines are left (below).
 
@@ -213,9 +219,32 @@ never loses all of them at once. A node's step is `healthy` only when the node i
 connected again on the new release, and the run waits until the node has left the
 maintenance its update put it in before it takes the next node.
 
+### A major release
+
+A major release is a big step and a rare one. A run does not walk into it: it takes
+every step up to the newest release of the installed major, stops there, and the
+operator clicks "Update all" again.
+
+- **The release server says which step it is.** The control plane's entry in the
+  answer carries `next_release_crosses_major_version`. The platform does not compare
+  version numbers for it.
+- **The second click is the consent.** When the control plane's next step crosses a
+  major version, the dialog says so, with the release and its release notes, and
+  the start carries `accept_next_major_release`.
+- **The consent is for one major release.** The loop takes a step that crosses a
+  major version only when the run has the consent and has taken no control plane
+  step yet. After that step the run continues as usual, through the patch and minor
+  releases of the new major, and stops before the major after it.
+- A run started without the consent in front of a major step changes nothing and
+  ends as `stopped-before-major-release` at once.
+
+The inference nodes follow the control plane across the major as in every step: each
+connects in the `update_required` state and is updated next.
+
 ### The consent
 
-Starting a run is one consent for all of its steps. It carries `accept_maintenance`,
+Starting a run is one consent for all of its steps, up to the next major release. It
+carries `accept_maintenance`,
 the same word as the single update request: the run may put an inference node into
 maintenance when the release server says the node's update needs it. This includes a
 node and a reason that appear only after a later control plane step. The dialog says
@@ -247,11 +276,12 @@ release server's own words where it gave them.
 | `incomplete` | Nothing more can be done by the run, and machines are left. |
 | `failed` | A step failed or went back, or the run itself could not continue. The run names the step, its message and its error report. |
 | `stopped` | The operator stopped the run. |
+| `stopped-before-major-release` | Every step of the installed major is taken. The next step is a major release, and it needs a new start with the operator's consent. |
 
 - **Stop takes effect after the current step.** A running step is never interrupted:
   it ends healthy or goes back by itself, as today. Nothing is undone: the steps that
   ended healthy stay.
-- **There is no resume.** After `failed`, `incomplete` or `stopped`, the operator
+- **There is no resume.** After any outcome but `up-to-date`, the operator
   starts a new run. It begins from the facts, so it continues where the installation
   stands.
 - **A failed or stopped run leaves the control plane at most one step ahead** of the
@@ -332,8 +362,9 @@ step, and how that ended").
 | `software_update_run_id` | The run's id. |
 | `requested_by_user_id`, `requested_at` | Who gave the consent, and when; the user is NULL for a control plane API key, as on the update request rows (the audit entry names the key). |
 | `accept_maintenance` | The consent for maintenance. |
+| `accept_next_major_release` | The consent to take the one major release the start dialog showed. |
 | `stop_requested_at`, `stop_requested_by_user_id` | The request to stop after the current step; NULL without one. |
-| `finished_at`, `outcome` | NULL while the run is active; then one of the four outcomes (a check constraint). |
+| `finished_at`, `outcome` | NULL while the run is active; then one of the five outcomes (a check constraint). |
 | `outcome_message` | Operator text for what only the run knows: the machines an `incomplete` run left out, or why the run itself could not continue. NULL when a step failed: the step's row holds that message. |
 | `error_report_id` | The report of a failure of the run itself. NULL when a step failed: the step's row holds that report. |
 
@@ -397,7 +428,7 @@ MCP operation.
 
 | Route | Does |
 |---|---|
-| `POST /api/v1/software-updates/runs/start` | Starts a run. Body: `accept_maintenance`, `dry_run`. Answers the run's id. With `dry_run` it changes nothing and answers what the run would do first and which machines it would leave out. Refused with 409 while a run is active or a control plane update runs. |
+| `POST /api/v1/software-updates/runs/start` | Starts a run. Body: `accept_maintenance`, `accept_next_major_release`, `dry_run`. Answers the run's id. With `dry_run` it changes nothing and answers what the run would do first and which machines it would leave out. Refused with 409 while a run is active or a control plane update runs. |
 | `POST /api/v1/software-updates/runs/stop-after-current-step` | Asks the active run to stop. Body: `software_update_run_id`. Interrupts nothing and undoes nothing. |
 | `GET /api/v1/software-updates/runs/get` | One run by its id, with its steps (below). |
 | `GET /api/v1/software-updates/runs/list` | The runs, newest first, without their steps, paged (`limit`, a cursor), with `total`. The first row is the active run when there is one. |
@@ -415,7 +446,9 @@ software_update_run_id: 0b7e...
 requested_at: 2026-12-04T09:12:03Z
 requested_by: admin@example.com
 accept_maintenance: true
-outcome: null                      # active; then up-to-date, incomplete, failed, stopped
+accept_next_major_release: false
+outcome: null                      # active; then up-to-date, incomplete, failed, stopped,
+                                   # stopped-before-major-release
 outcome_message: null
 error_report_id: null
 stop_requested_at: null
@@ -456,20 +489,53 @@ left_out:                          # machines the run cannot update, as of now; 
     machine_name: node-b
     reason_code: reinstall-required
     message: "Releases before 5.4.0 cannot update in place. ..."
-newest_version: 5.12.1             # the release server's information; not a target
+expected_later_steps:              # the roadmap: the release server's information, never a step
+  - {machine_kind: control-plane, target_version: 5.12.1, crosses_major_version: false}
+  - {machine_kind: control-plane, target_version: 6.0.2, crosses_major_version: true}
+newest_version: 6.0.2              # the release server's information; not a target
 ```
 
-- **Steps to come are not listed.** The platform does not know them: only the release
-  server knows the path, and it is asked after each step. The list shows the steps
-  taken and the one that runs. Below them, one line says what happens next: "Then:
-  ask for the next step. Newest release: 5.12.1." (See "Open" for a preview from the
-  release server.)
+- **The steps to come are the roadmap.** The platform does not know them: only the
+  release server knows the path. Its answer names the control plane's expected later
+  releases, and `runs/get` passes them on as `expected_later_steps`. The page draws
+  them in grey below the running step, with "then the inference nodes" after each,
+  and a line where the run stops before a major release. The roadmap can change
+  from one answer to the next, and the loop never reads it.
 - **Phases are shown for the running step only.** The update job's status holds its
   current phase, not a history, and a finished step needs none: it shows its outcome
   and its duration, and its log stays readable.
 - **The two phase vocabularies stay.** A control plane step shows the update job's
   phases, a node step the node's. The backend gives each phase one of four states
   (`waiting`, `running`, `done`, `failed`), so the page draws both the same way.
+
+## What the release server adds
+
+Two additions to the answer of `get-next-update`, on each `control_planes` entry.
+Readers on both sides are tolerant, so the contract grows without a new version
+(`docs/proposals/update-api.md`):
+
+```yaml
+control_planes:
+  - machine_id: 3f6c2a9e-...
+    next_release: 5.10.4
+    next_release_crosses_major_version: false
+    expected_later_releases:                 # information only
+      - {release: 5.11.3, crosses_major_version: false}
+      - {release: 5.12.1, crosses_major_version: false}
+      - {release: 6.0.2, crosses_major_version: true}
+```
+
+- **`next_release_crosses_major_version`** is a fact about the one defined next step.
+  A run acts on it in exactly one way: it stops and asks for consent. It never
+  changes which release is taken.
+- **`expected_later_releases`** is the roadmap: the steps the release server expects
+  after `next_release`, as its rules stand now. It is information only, like
+  `newest_release`. No code installs from it or decides with it. An update request
+  that names one of these releases is refused like any other release the release
+  server does not offer now.
+- An answer without the fields (an older release server, a mirror) gives a run with
+  no roadmap and no stop: the panel then says "Then: ask for the next step". The
+  release server gets the fields before the first platform release with update runs.
 
 ## The page
 
@@ -490,7 +556,8 @@ control plane, then the inference nodes again.
 You can close this page. The update continues.
 
 First step        Control plane  5.10.2 -> 5.10.4
-Newest release    5.12.1
+Then (expected)   5.11.3, 5.12.1
+Stops before      6.0.2 (major release). Start again to take it.
 
 Needs maintenance (models stop during the update)
   node-a          GPU driver interface changes in 5.11
@@ -502,6 +569,8 @@ Not updated by this run
 
 [x] Inference nodes may go into maintenance when their update
     needs it, also in a later step.
+[ ] Take the major release 6.0.2.   (disabled: it is not the next
+    step of the control plane)
 
                                         [Cancel]  [Start update]
 ```
@@ -519,7 +588,9 @@ Update run   started 09:12 by admin@example.com        [Stop after this step]
           >>  Database      migrating
           --  Switch
           --  Health check
-     Then: ask for the next step. Newest release: 5.12.1
+     ..  Inference nodes  -> 5.11.3                      expected
+     ..  Control plane    -> 5.12.1, then the nodes      expected
+     ||  Stops here. Next is the major release 6.0.2.
 
  Not updated by this run:  node-b (reinstall needed)   node-c (not connected)
 
@@ -606,6 +677,9 @@ The code that carries out a step is not always the newest:
 
 Each step is useful on its own and needs the ones before it.
 
+0. **The release server** answers `next_release_crosses_major_version` and
+   `expected_later_releases`. Its code is not in this repository; the contract in
+   `docs/proposals/update-api.md` gets the two fields. Needed before step 2.
 1. **Definite outcomes for a step** ("First: a step has a definite outcome"): the
    node request's outcome columns and deadline, the request id on the pin and the
    notice, the pin withdrawn after `failed`, one update at a time for a node, the
@@ -651,18 +725,16 @@ Tests:
   must cover every machine.
 - The exact wording of the operator texts.
 
-## Open
+## Decided by the human
 
-For the human to decide:
+2026-12-04, in the review of this proposal:
 
-1. **The maintenance consent covers later steps too** ("The consent"). The other
-   choice is that a run stops and asks again when a node needs maintenance for a
-   reason the dialog did not show.
-2. **A preview of the steps to come.** The platform cannot list them. The release
-   server could add an information-only field to its answer, for example
-   `expected_versions: [5.10.4, 5.11.3, 5.12.1]`, the way `newest_release` is
-   information only. The step list could then show the steps to come in grey. It is
-   a change on the release server and no part of this proposal.
+- The new table `software_update_runs`.
+- The order: inference nodes that are behind catch up first, then the control plane
+  takes its next step.
+- The one consent for maintenance covers every step of the run.
+- The roadmap of expected steps, from the release server.
+- A run stops before a major release; a new start with consent takes it.
 
 ## The cold reads
 
@@ -672,6 +744,8 @@ Run 2026-12-04, each by a fresh agent shown only the excerpt.
 |---|---|---|
 | The routes as first drafted: `start-run`, `stop-run`, `runs/get` (with `silent_until`, `left_out`), `runs/list` | Correct: one run walks the machines one release step at a time, the caller chooses no target, one at a time. For the tasks: "update everything" is the start call, with the note that left-out machines stay behind; "control plane only, one step" is not this interface; "abort and undo" does not exist, and stop is probably between steps. Questions: is there a preview; what `accept_maintenance: false` does; whether stop interrupts or undoes; what `silent_until` means; `incomplete` against `failed`. | Passes with gaps. Closed in the interface: `dry_run` on the start call; the stop call is named `runs/stop-after-current-step`; `silent_until` is `control_plane_answers_again_by`; `outcome_message` names what an `incomplete` run left out. The routes moved under `runs/`. |
 | The table `software_update_runs` with the run id column on both request tables | Correct: one row is one "update everything" operation, and the request rows point back to it. Unsure: `accept_maintenance` (consent to downtime, or "proceed during a maintenance window"). Questions: is one active run enforced; who may request a stop with an API key; `incomplete` against `failed`; who ends a run after a crash. | Passes with gaps. Closed: a partial unique index allows one active run; `outcome` has a check constraint; the user columns are NULL for a control plane API key, as on the request rows. `accept_maintenance` keeps its name, because it is the existing word of the single update request with the same meaning. A run needs nobody to end it after a crash: the loop continues from the facts. |
+
+| The release server's answer with `next_release_crosses_major_version` and `expected_later_releases`, and `runs/start` with `accept_major_release` | Correct: the flag marks the next step as a major release and triggers the consent; the list is a preview, and a client may not install from it; without the consent the run ends as `stopped-before-major-release`. Main ambiguity: whether the consent covers one major release or every one on the path. | Passes with one gap. Closed in the name: `accept_next_major_release`, one major release per start. |
 
 The reshaped routes and the new columns of the node's request row are read cold
 again when they are implemented, as the rule asks for every changed interface.

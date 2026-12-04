@@ -7,16 +7,27 @@ agent calls, and the in-process client those calls travel on. A run belongs to i
 thread on this instance: its events go to every connection that follows the thread,
 and a stop finds it by the thread, from whichever connection the page has now. The
 conversation itself lives in PostgreSQL, where any instance reads it.
+
+A compaction the operator asked for (``compact_thread``: the ``/compact`` message, or
+``threads/compact``) is tracked like a run: the thread reads as running while its
+summary is written, a stop ends it, and nothing else runs on the thread meanwhile.
 """
 
 import asyncio
-import contextlib
 import uuid
 from collections.abc import Callable
 
 from control_plane.config import settings
 from control_plane.database import session_factory
-from control_plane.devops_agent.runner import DevopsAgentRun, Emit
+from control_plane.devops_agent.compaction import (
+    SUMMARY_COMPLETION_MAXIMUM_TOKENS,
+    CompactionResult,
+    CompactionTrigger,
+    SummaryCompletion,
+    compact_thread,
+    model_context_window_tokens,
+)
+from control_plane.devops_agent.runner import DevopsAgentRun, Emit, devops_agent_chat_model
 from control_plane.devops_agent.threads import DevopsAgentThreadStore
 from control_plane.devops_agent.tools import DevopsAgentTools
 from control_plane.mcp_endpoint import ControlPlaneMcpServer
@@ -29,6 +40,14 @@ DEVOPS_AGENT_SERVICE = "devops-agent"
 
 class DevopsAgentNotConfigured(RuntimeError):
     """The process runs no DevOps agent: the lifespan has not configured it."""
+
+
+class ThreadRunInProgress(RuntimeError):
+    """A run or a compaction of the thread is in progress on this instance."""
+
+
+class CompactionStopped(RuntimeError):
+    """The compaction was stopped before its summary was written: nothing changed."""
 
 
 class DevopsAgentService:
@@ -54,8 +73,8 @@ class DevopsAgentService:
         self._api_gateway_key = api_gateway_key
         self._model_client = model_client
         self.store = DevopsAgentThreadStore(session_factory)
-        self._runs_by_socket_id: dict[str, asyncio.Task[None]] = {}
-        self._runs_by_thread_id: dict[uuid.UUID, asyncio.Task[None]] = {}
+        self._runs_by_socket_id: dict[str, asyncio.Task] = {}
+        self._runs_by_thread_id: dict[uuid.UUID, asyncio.Task] = {}
 
     def start_run(
         self,
@@ -90,18 +109,108 @@ class DevopsAgentService:
             emit=emit,
             http_client=self._model_client,
         )
-        task = run_task(run)
-        self._runs_by_socket_id[socket_id] = task
+        self._track(run_task(run), socket_id=socket_id, thread_id=thread_id)
+
+    def _track(
+        self, task: asyncio.Task, *, socket_id: str | None, thread_id: uuid.UUID
+    ) -> None:
+        """Hold the task as the thread's run (and the connection's, when a connection
+        started it) until it ends."""
+        if socket_id is not None:
+            self._runs_by_socket_id[socket_id] = task
         self._runs_by_thread_id[thread_id] = task
 
-        def forget(finished: asyncio.Task[None]) -> None:
+        def forget(finished: asyncio.Task) -> None:
             # Only this task: a later run of the same connection or thread keeps its entry.
-            if self._runs_by_socket_id.get(socket_id) is finished:
+            if socket_id is not None and self._runs_by_socket_id.get(socket_id) is finished:
                 del self._runs_by_socket_id[socket_id]
             if self._runs_by_thread_id.get(thread_id) is finished:
                 del self._runs_by_thread_id[thread_id]
 
         task.add_done_callback(forget)
+
+    def summary_completion(self, routing_model_id: str) -> SummaryCompletion:
+        """The model call that writes a compaction's summary: one complete answer of the
+        chosen model, through the API gateway."""
+        model = devops_agent_chat_model(
+            api_gateway_v1_url=f"{settings.api_gateway_http_url.rstrip('/')}/v1",
+            routing_model_id=routing_model_id,
+            api_gateway_key=self._api_gateway_key(),
+            http_client=self._model_client,
+            max_tokens=SUMMARY_COMPLETION_MAXIMUM_TOKENS,
+        )
+        return model.ainvoke
+
+    async def compact_thread(
+        self,
+        *,
+        owner_user_id: uuid.UUID,
+        thread_id: uuid.UUID,
+        routing_model_id: str,
+        what_to_keep: str | None,
+        emit: Emit,
+        socket_id: str | None = None,
+    ) -> CompactionResult:
+        """Compact the thread because the operator asked: the model writes a summary of
+        the earlier messages, and the agent reads it instead of them from now on. No
+        message is deleted. Emits ``compaction_finished`` (``runner`` lists the events)
+        when it is done, so every page that shows the thread draws the summary.
+
+        Raises ``ThreadNotFound`` for a thread that is not the account's,
+        ``ThreadRunInProgress`` while a run or another compaction of the thread is going,
+        ``CompactionStopped`` when a stop ended it, and the failure itself when the
+        summary could not be written (``compaction.compaction_failure_message`` words
+        it). Nothing is written in any of these, and the caller reports the failure the
+        way its surface does: the /compact message with ``compaction_failed`` and an
+        error report, threads/compact with its answer."""
+        # Refuses a thread of another account before anything is emitted.
+        await self.store.message_views(owner_user_id, thread_id)
+        if thread_id in self._runs_by_thread_id:
+            raise ThreadRunInProgress(str(thread_id))
+        task = asyncio.create_task(
+            self._compaction(
+                owner_user_id=owner_user_id,
+                thread_id=thread_id,
+                routing_model_id=routing_model_id,
+                what_to_keep=what_to_keep,
+                emit=emit,
+            ),
+            name=f"devops-agent-compaction-{thread_id}",
+        )
+        self._track(task, socket_id=socket_id, thread_id=thread_id)
+        # asyncio.wait, not ``await task``: a stop cancels the compaction's task, and
+        # awaiting it would raise the same CancelledError as this caller's own
+        # cancellation. Waiting tells the two apart.
+        await asyncio.wait({task})
+        if task.cancelled():
+            raise CompactionStopped(str(thread_id))
+        return task.result()
+
+    async def _compaction(
+        self,
+        *,
+        owner_user_id: uuid.UUID,
+        thread_id: uuid.UUID,
+        routing_model_id: str,
+        what_to_keep: str | None,
+        emit: Emit,
+    ) -> CompactionResult:
+        result = await compact_thread(
+            store=self.store,
+            owner_user_id=owner_user_id,
+            thread_id=thread_id,
+            complete=self.summary_completion(routing_model_id),
+            context_window_tokens=await model_context_window_tokens(
+                self.store.session_factory, routing_model_id
+            ),
+            what_to_keep=what_to_keep,
+            forced=True,
+        )
+        await emit(
+            "compaction_finished",
+            {"trigger": CompactionTrigger.OPERATOR.value, **result.model_dump(mode="json")},
+        )
+        return result
 
     def is_running(self, socket_id: str) -> bool:
         return socket_id in self._runs_by_socket_id
@@ -126,10 +235,12 @@ class DevopsAgentService:
             return False
         return await self._stop(task)
 
-    async def _stop(self, task: asyncio.Task[None]) -> bool:
+    async def _stop(self, task: asyncio.Task) -> bool:
         task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        # asyncio.wait, not ``await task``: a compaction that failed as the stop arrived
+        # ends with its own exception, which belongs to its caller (compact_thread), not
+        # to the stop. The stop only waits until the task ended.
+        await asyncio.wait({task})
         return True
 
     async def aclose(self) -> None:

@@ -2636,6 +2636,13 @@ class DevopsAgentMessageRow(Base):
     and names the call it answers in ``tool_call_id``. ``stopped_by_operator`` marks an
     answer cut short by the stop button, or a tool call that never finished because of
     it.
+
+    A ``compaction_summary`` message is written when the conversation is compacted: its
+    ``content`` is the summary the model reads instead of the old messages, and
+    ``first_kept_position`` is the position of the oldest earlier message the model still
+    reads in full. The summary stands for every message before that one. No message is
+    deleted: the page shows them all, and only the model's reading starts at the newest
+    summary (``DevopsAgentThreadStore.conversation``).
     """
 
     __tablename__ = "devops_agent_messages"
@@ -2643,11 +2650,21 @@ class DevopsAgentMessageRow(Base):
         PrimaryKeyConstraint("devops_agent_thread_id", "position"),
         CheckConstraint("position >= 0", name="ck_devops_agent_messages_position"),
         CheckConstraint(
-            "role IN ('user', 'assistant', 'tool')", name="ck_devops_agent_messages_role"
+            "role IN ('user', 'assistant', 'tool', 'compaction_summary')",
+            name="ck_devops_agent_messages_role",
         ),
         CheckConstraint(
             "(role = 'tool') = (tool_call_id IS NOT NULL)",
             name="ck_devops_agent_messages_tool_call_id",
+        ),
+        CheckConstraint(
+            "(role = 'compaction_summary') = (first_kept_position IS NOT NULL)",
+            name="ck_devops_agent_messages_first_kept_position_role",
+        ),
+        CheckConstraint(
+            "first_kept_position IS NULL OR "
+            "(first_kept_position >= 0 AND first_kept_position <= position)",
+            name="ck_devops_agent_messages_first_kept_position_range",
         ),
     )
 
@@ -2655,9 +2672,12 @@ class DevopsAgentMessageRow(Base):
         ForeignKey(DEVOPS_AGENT_THREAD_ID_FK, ondelete="CASCADE")
     )
     position: Mapped[int] = mapped_column(Integer())
-    role: Mapped[str] = mapped_column(String(16))
+    role: Mapped[str] = mapped_column(String(32))
     content: Mapped[str] = mapped_column(Text)
     tool_call_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    #: Only on a ``compaction_summary`` message: the position of the oldest earlier
+    #: message the model still reads in full.
+    first_kept_position: Mapped[int | None] = mapped_column(Integer(), nullable=True)
     stopped_by_operator: Mapped[bool] = mapped_column(Boolean(), default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 

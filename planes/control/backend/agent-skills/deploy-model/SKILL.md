@@ -35,6 +35,12 @@ docs:guides/deploying-models.md. Read the section for the step you are on.
 - More or fewer replicas of a running service: operation `set_replicas`. A replica the
   list leaves out is undeployed: say which ones before you run it.
 - The profile's newest version for a running service: operation `redeploy`.
+- Another revision of the profile (an older one, to go back): `model_catalog_read`,
+  operation `deploy_profiles_revisions_list`, answers the commits that changed the
+  profile and which of them the running services use. Send a row's
+  `model_catalog_revision_id` with `deploy` (a new service) or `redeploy` (a running
+  one). Only a row with `applied` true can be deployed; the catalog stays at its own
+  revision. A redeploy replaces every replica at once: say so before you run it.
 
 ## 4. Follow until it serves
 

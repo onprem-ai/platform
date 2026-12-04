@@ -105,6 +105,18 @@ def model_catalog_built_states_forgotten() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def catalog_histories_forgotten() -> Iterator[None]:
+    """Every test starts with no kept catalog history: the control plane keeps the last
+    few in memory, each a task of the event loop that read it, and a test's loop is gone
+    when the next test runs."""
+    from control_plane.deploy_profile_revisions import forget_catalog_histories
+
+    forget_catalog_histories()
+    yield
+    forget_catalog_histories()
+
+
+@pytest.fixture(autouse=True)
 def trusted_certificate_authorities_not_loaded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test loads the trusted-certificate-authorities folder as this test's own
     settings point at it, never the set an earlier test in this process loaded.

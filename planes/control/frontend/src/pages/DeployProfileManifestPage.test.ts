@@ -163,10 +163,17 @@ const DeployProfileOverviewStub = {
   template: '<div data-testid="overview-stub" :data-record="JSON.stringify(record)" :data-record-failure="JSON.stringify(recordFailure)" />',
 }
 
+// The revisions tab has its own tests; the page's contract with it is the profile, the
+// revision its record was built from, and whether its catalog offers an update.
+const DeployProfileRevisionsStub = {
+  props: ['modelCatalogId', 'deployProfilePath', 'builtFromRevisionId', 'updateAvailable'],
+  template: '<div data-testid="revisions-stub" :data-profile="deployProfilePath" :data-built-from="builtFromRevisionId ?? \'\'" :data-update-available="String(updateAvailable)" />',
+}
+
 /** Mount the page behind the router with the production routes' props: the overview
  * names the profile, the files view a path from the repository's root (the profile's
  * directory, or a file in it). */
-async function mountPage(file: string | null = null, view: 'overview' | 'files' = 'files') {
+async function mountPage(file: string | null = null, view: 'overview' | 'files' | 'revisions' = 'files') {
   router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -180,7 +187,7 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
         props: (route) => ({
           modelCatalogId: route.params.modelCatalogId,
           deployProfilePath: joinedPath(route.params.deployProfilePath),
-          view: 'overview',
+          view: route.query.tab === 'revisions' ? 'revisions' : 'overview',
         }),
       },
       {
@@ -196,7 +203,11 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
     ],
   })
   const repositoryPath = file === null ? 'rtx6k/converted' : `rtx6k/converted/${file}`
-  await router.push(`/models/builtin/${view === 'overview' ? 'tree/rtx6k/converted' : `blob/${repositoryPath}`}`)
+  await router.push(
+    view === 'files'
+      ? `/models/builtin/blob/${repositoryPath}`
+      : `/models/builtin/tree/rtx6k/converted${view === 'revisions' ? '?tab=revisions' : ''}`,
+  )
   const pinia = createPinia()
   setActivePinia(pinia)
   const wrapper = mount(RouterView, {
@@ -208,6 +219,7 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
         InferenceNodeTargetDialog: InferenceNodeTargetDialogStub,
         DeployProfileCheckDialog: DeployProfileCheckDialogStub,
         DeployProfileOverview: DeployProfileOverviewStub,
+        DeployProfileRevisions: DeployProfileRevisionsStub,
       },
     },
   })
@@ -558,6 +570,37 @@ describe('the deploy profile manifest page', () => {
     await flushPromises()
     expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record') ?? 'null').built_from_revision_id)
       .toBe('c'.repeat(40))
+    wrapper.unmount()
+  })
+
+  it('opens its revisions from the Revisions tab, at an address of their own', async () => {
+    fetchDeployProfileRecord.mockResolvedValueOnce({ ...RECORD, built_from_revision_id: 'a'.repeat(40) } as never)
+    const wrapper = await mountPage(null, 'overview')
+    // The tab reads from the moment the page opens, whichever view is shown.
+    const revisions = wrapper.get('[data-testid="revisions-stub"]')
+    expect(revisions.attributes('data-profile')).toBe('rtx6k/converted')
+    expect(revisions.attributes('data-built-from')).toBe('a'.repeat(40))
+    expect(revisions.isVisible()).toBe(false)
+
+    await wrapper.get('[data-testid="deploy-profile-tab-revisions"]').trigger('mousedown', { button: 0 })
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/models/builtin/tree/rtx6k/converted?tab=revisions')
+    expect(wrapper.get('[data-testid="revisions-stub"]').isVisible()).toBe(true)
+    expect(wrapper.get('[data-testid="revisions-stub"]').element).toBe(revisions.element)
+    expect(wrapper.get('[data-testid="overview-stub"]').isVisible()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens on its revisions from a link, and keeps them while the record cannot be read', async () => {
+    fetchDeployProfileRecord.mockRejectedValueOnce(new Error('The deploy profile could not be read'))
+    const wrapper = await mountPage(null, 'revisions')
+
+    const revisions = wrapper.get('[data-testid="revisions-stub"]')
+    expect(revisions.isVisible()).toBe(true)
+    expect(revisions.attributes('data-profile')).toBe('rtx6k/converted')
+    // The record's failure is the overview's to show; the revisions have their own read.
+    expect(JSON.parse(wrapper.get('[data-testid="overview-stub"]').attributes('data-record-failure') ?? 'null')).not.toBeNull()
     wrapper.unmount()
   })
 })

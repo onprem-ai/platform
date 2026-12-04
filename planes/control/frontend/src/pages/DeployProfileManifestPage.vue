@@ -4,7 +4,7 @@
        padding), and the content inside it keeps that padding at its end. -->
   <div
     class="flex flex-col gap-3 min-h-[32rem]"
-    :class="view === 'overview' ? 'h-[calc(100vh-2rem)] -mb-8' : 'h-[calc(100vh-4rem)]'"
+    :class="view === 'files' ? 'h-[calc(100vh-4rem)]' : 'h-[calc(100vh-2rem)] -mb-8'"
   >
     <!-- The logo, then the title and its subtitle in one column: the subtitle starts
          where the title starts. -->
@@ -102,8 +102,8 @@
       </div>
       <!-- Top right: the view tabs, then the profile's actions. -->
       <div class="ml-auto flex items-center gap-2 self-start">
-        <!-- The profile's two views: its overview, drawn from its files, and the files
-             themselves. Each has its own address, so a link opens either. -->
+        <!-- The profile's three views: its overview, drawn from its files, the files
+             themselves, and its revisions. Each has its own address, so a link opens any. -->
         <Tabs :model-value="view" @update:model-value="switchView">
           <TabsList :aria-label="`Views of ${profileName}`">
             <TabsTrigger value="overview" data-testid="deploy-profile-tab-overview">
@@ -111,6 +111,9 @@
             </TabsTrigger>
             <TabsTrigger value="files" data-testid="deploy-profile-tab-files">
               <FileText class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Files
+            </TabsTrigger>
+            <TabsTrigger value="revisions" data-testid="deploy-profile-tab-revisions">
+              <History class="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />Revisions
             </TabsTrigger>
           </TabsList>
         </Tabs>
@@ -275,8 +278,8 @@
       @duplicated="openDuplicate"
     />
 
-    <!-- Both views stay mounted: switching tabs neither reads the profile again nor
-         redraws the overview's charts. -->
+    <!-- The overview and the revisions stay mounted: switching tabs neither reads the
+         profile again nor redraws the overview's charts. -->
     <div v-show="view === 'overview'" class="flex-1 min-h-0 overflow-y-auto pb-8">
       <Loader2
         v-if="profilePath === null"
@@ -291,6 +294,24 @@
         :record-failure="recordFailure"
         @open-check="checkDialogOpen = true"
         @open-journal="openInFiles"
+      />
+    </div>
+
+    <!-- The revisions read their own list from the moment the page opens, beside the
+         page's other reads: neither waits for the other, and neither fails with it. -->
+    <div v-show="view === 'revisions'" class="flex-1 min-h-0 overflow-y-auto pb-8">
+      <Loader2
+        v-if="profilePath === null"
+        class="h-4 w-4 animate-spin text-muted-foreground"
+        aria-label="Loading the deploy profile"
+      />
+      <DeployProfileRevisions
+        v-else
+        :model-catalog-id="modelCatalogId"
+        :deploy-profile-path="profilePath"
+        :built-from-revision-id="record?.built_from_revision_id ?? null"
+        :update-available="catalog?.update_available ?? null"
+        @catalog-updated="afterCatalogUpdate"
       />
     </div>
 
@@ -410,7 +431,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { TreeItem, TreeRoot } from 'reka-ui'
 import type { TreeItemSelectEvent } from 'reka-ui'
-import { AlertTriangle, BadgeCheck, ChevronRight, CircleCheck, Copy, Download, EllipsisVertical, FilePlus, FileText, Folder, FolderOpen, LayoutDashboard, ListChecks, Loader2, Rocket, Trash2 } from 'lucide-vue-next'
+import { AlertTriangle, BadgeCheck, ChevronRight, CircleCheck, Copy, Download, EllipsisVertical, FilePlus, FileText, Folder, FolderOpen, History, LayoutDashboard, ListChecks, Loader2, Rocket, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import DuplicateDeployProfileDialog from '@/components/DuplicateDeployProfileDialog.vue'
 import InfoHint from '@/components/InfoHint.vue'
@@ -423,6 +444,7 @@ import ButtonGroup from '@/components/ButtonGroup.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
 import DeployProfileCheckDialog, { type StoredCheckResult } from '@/components/DeployProfileCheckDialog.vue'
 import DeployProfileOverview from '@/components/DeployProfileOverview.vue'
+import DeployProfileRevisions from '@/components/DeployProfileRevisions.vue'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import InferenceNodeTargetDialog from '@/components/InferenceNodeTargetDialog.vue'
 import { Button } from '@/components/ui/button'
@@ -447,7 +469,7 @@ import type { InferenceNodeTargetDialogProfile } from '@/components/InferenceNod
 import ModelLogoTile from '@/components/ModelLogoTile.vue'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
-import { deployProfileFileRoute, deployProfileRoute } from '@/router/deploy-profile-routes'
+import { deployProfileFileRoute, deployProfileRevisionsRoute, deployProfileRoute } from '@/router/deploy-profile-routes'
 import {
   findDeployProfileByPath,
   listDeployProfileFiles,
@@ -458,17 +480,18 @@ import {
 } from '@/utils/deployProfileFileCommands'
 
 // The page's address names the catalog and either the profile (the overview,
-// `/models/<catalog>/tree/<deploy profile path>`) or a path inside it (the files,
+// `/models/<catalog>/tree/<deploy profile path>`, and with `?tab=revisions` its
+// revisions) or a path inside it (the files,
 // `/models/<catalog>/blob/<repository path>`): deploy-profile-routes.ts. A deploy
 // profile path is unique only within its catalog, so the page always names the pair.
 const props = withDefaults(defineProps<{
   modelCatalogId: string
-  /** The overview's profile. */
+  /** The overview's and the revisions' profile. */
   deployProfilePath?: string
   /** The files view's path from the repository's root: the profile's own directory, or
    * a file inside it. */
   repositoryPath?: string
-  view?: 'overview' | 'files'
+  view?: 'overview' | 'files' | 'revisions'
 }>(), { deployProfilePath: undefined, repositoryPath: undefined, view: 'files' })
 
 const router = useRouter()
@@ -797,15 +820,20 @@ function openFileToKeep(): string | null {
   return open === listing.value?.default_open_path ? null : open
 }
 
-/** Switch between the overview and the files; the files view reopens the file open
- * before. */
+/** Switch between the overview, the files and the revisions; the files view reopens
+ * the file open before. */
 function switchView(next: string | number): void {
   if (profilePath.value === null) return
-  void router.replace(
-    next === 'overview'
-      ? deployProfileRoute(props.modelCatalogId, profilePath.value)
-      : deployProfileFileRoute(props.modelCatalogId, profilePath.value, openFileToKeep()),
-  )
+  if (next === 'overview') void router.replace(deployProfileRoute(props.modelCatalogId, profilePath.value))
+  else if (next === 'revisions') void router.replace(deployProfileRevisionsRoute(props.modelCatalogId, profilePath.value))
+  else void router.replace(deployProfileFileRoute(props.modelCatalogId, profilePath.value, openFileToKeep()))
+}
+
+/** The Revisions tab updated the catalog: the page's own reads follow. */
+function afterCatalogUpdate(): void {
+  void loadCatalog()
+  void loadRecord()
+  void loadFiles()
 }
 
 /** Open one of the profile's files, from the overview. */

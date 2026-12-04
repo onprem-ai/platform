@@ -55,6 +55,14 @@ export interface DeployProfileFileContent {
 export interface DeployProfileReference {
   modelCatalogId: string
   deployProfilePath: string
+  /** The catalog commit to read the files at; absent or null reads the catalog's
+   * current revision. */
+  modelCatalogRevisionId?: string | null
+}
+
+/** The revision as a query parameter, or nothing for the catalog's current revision. */
+function revisionParameter(profile: DeployProfileReference): { model_catalog_revision_id?: string } {
+  return profile.modelCatalogRevisionId == null ? {} : { model_catalog_revision_id: profile.modelCatalogRevisionId }
 }
 
 export async function listDeployProfileFiles(
@@ -64,6 +72,7 @@ export async function listDeployProfileFiles(
     params: {
       model_catalog_id: profile.modelCatalogId,
       deploy_profile_path: profile.deployProfilePath,
+      ...revisionParameter(profile),
     },
   })
   return response.data
@@ -78,6 +87,7 @@ export async function readDeployProfileFile(
       model_catalog_id: profile.modelCatalogId,
       deploy_profile_path: profile.deployProfilePath,
       path,
+      ...revisionParameter(profile),
     },
   })
   return response.data

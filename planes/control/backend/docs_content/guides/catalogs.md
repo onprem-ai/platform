@@ -12,6 +12,19 @@ When the control plane is installed, it adds the official catalog: `https://gith
 
 Every time the control plane reads a catalog's repository, it keeps that commit's content as a revision. When a model is deployed, the control plane keeps a copy of its profile's files with the deployment. The model keeps running that copy, and replicas added later use it too, whatever the catalog does later: the catalog can be changed, moved to another repository or removed. A deployment shows when its profile changed in the catalog since; **Redeploy** on the **Deployments** page runs the new content. A model whose profile was edited at deploy ([Deploying models](deploying-models.md)) cannot be redeployed, because a redeploy would replace the edit; deploy the new content as a new service instead.
 
+## The revisions of a profile
+
+A profile's page has a **Revisions** tab. It lists every commit of the catalog that changed a file of the profile, newest first: the date, the kind of change, what changed, and the commit. For a catalog that follows a repository on github.com, the commit and its pull request open on github.com, and **Full history** opens the profile's history there.
+
+- **Catalog's current** marks the revision a deploy runs when you name no other.
+- **Deployed** shows which of your models runs which revision, with the number of replicas. The **Deployments** page shows the same revision under each model's profile.
+- **Available** marks a change the repository has and the catalog has not imported yet. It cannot be deployed before the update: choose **Update catalog** on the tab.
+- **Deploy** on a row opens the deploy page for that revision. The form there deploys a new service with the profile as that commit holds it. For each running service of the profile on another revision, **Move to this revision** replaces its replicas on the same servers and GPUs. A replica serves nothing while its new one loads.
+
+Deploying an older revision does not change the catalog: other deploys still run the catalog's current revision. A model whose profile was edited at deploy cannot be moved to a revision, for the same reason it cannot be redeployed.
+
+- **API and MCP**: `GET /api/v1/model-catalog/deploy-profiles/revisions/list` answers the revisions. Its `deployed_revisions` names each running model of the profile with the revision it runs and its number of replicas. `POST /api/v1/inference-services/deploy` and `.../redeploy` take a revision as `model_catalog_revision_id`.
+
 ## Add a catalog
 
 A catalog's profiles decide what runs on your inference nodes, so only administrators add, update and remove catalogs. A control plane API key does it only when its scopes name `model-catalog:write`: the default scope leaves it out.

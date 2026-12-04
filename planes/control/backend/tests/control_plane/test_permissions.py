@@ -145,6 +145,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/model-catalog/deploy-profiles/decision-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/agentic-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/document/get",
+        "/api/v1/model-catalog/deploy-profiles/revisions/list",
         "/api/v1/model-catalog/deploy-profiles/find-by-path",
         "/api/v1/model-catalog/deploy-profiles/list-files",
         "/api/v1/model-catalog/deploy-profiles/read-file",

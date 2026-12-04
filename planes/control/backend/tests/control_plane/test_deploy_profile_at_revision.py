@@ -343,6 +343,9 @@ async def test_a_commit_that_moves_a_file_is_read_without_the_contents_the_histo
     notes = "\n".join(f"line {number} of the notes" for number in range(40)) + "\n"
     repository.commit(f"{PROFILE}/container-files/notes.txt", notes, "feat(catalog): model-x: notes")
     git(repository.work, "mv", f"{PROFILE}/container-files/notes.txt", f"{PROFILE}/container-files/moved.txt")
+    # Edited as well as moved: only comparing the two contents can call it a rename.
+    (repository.work / PROFILE / "container-files" / "moved.txt").write_text(notes + "one more line\n", encoding="utf-8")
+    git(repository.work, "add", "--all")
     git(repository.work, "commit", "--quiet", "-m", "refactor(catalog): model-x: move the notes")
     moved = git(repository.work, "rev-parse", "HEAD")
     repository.push()

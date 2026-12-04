@@ -99,24 +99,105 @@ async def test_revisions_the_catalog_has_not_been_updated_to_are_listed_as_not_a
     assert body["current_revision_id"] == revision_catalogs.commits["x2"]
 
 
-async def test_a_deployed_commit_is_shown_on_the_profile_revision_it_runs(revision_catalogs: RevisionCatalogs):
-    await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["readme"])
-    await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["readme"])
-    await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["x3"])
-    await revision_catalogs.deploy_at(GITHUB, "0" * 40)
-    await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["x1"], removed=True)
-    await revision_catalogs.deploy_at(PUSHED, revision_catalogs.commits["pushed-x1"])
+async def test_each_running_service_is_answered_on_the_profile_revision_it_runs(revision_catalogs: RevisionCatalogs):
+    commits = revision_catalogs.commits
+    first_at_readme = await revision_catalogs.deploy_at(GITHUB, commits["readme"])
+    second_at_readme = await revision_catalogs.deploy_at(GITHUB, commits["readme"])
+    at_x3 = await revision_catalogs.deploy_at(GITHUB, commits["x3"])
+    at_a_lost_commit = await revision_catalogs.deploy_at(GITHUB, "0" * 40)
+    await revision_catalogs.deploy_at(GITHUB, commits["x1"], removed=True)
+    await revision_catalogs.deploy_at(PUSHED, commits["pushed-x1"])
 
     body = (await _list(revision_catalogs)).json()
 
-    assert sorted(body["deployed_revisions"], key=lambda entry: entry["model_catalog_revision_id"]) == sorted(
-        [
-            {"model_catalog_revision_id": revision_catalogs.commits["readme"], "shown_on_revision_id": revision_catalogs.commits["x2"]},
-            {"model_catalog_revision_id": revision_catalogs.commits["x3"], "shown_on_revision_id": revision_catalogs.commits["x3"]},
-            {"model_catalog_revision_id": "0" * 40, "shown_on_revision_id": None},
-        ],
-        key=lambda entry: entry["model_catalog_revision_id"],
-    )
+    answered = {entry["inference_service_id"]: entry for entry in body["deployed_revisions"]}
+    # One entry per running service of this profile in this catalog: not the service
+    # whose only replica is being removed, not the other catalog's.
+    assert set(answered) == {first_at_readme, second_at_readme, at_x3, at_a_lost_commit}
+    assert {
+        service: (entry["model_catalog_revision_id"], entry["shown_on_revision_id"], entry["replica_count"])
+        for service, entry in answered.items()
+    } == {
+        first_at_readme: (commits["readme"], commits["x2"], 1),
+        second_at_readme: (commits["readme"], commits["x2"], 1),
+        at_x3: (commits["x3"], commits["x3"], 1),
+        at_a_lost_commit: ("0" * 40, None, 1),
+    }
+    assert set(answered[at_x3]) == {
+        "inference_service_id",
+        "routing_model_id",
+        "model_catalog_revision_id",
+        "shown_on_revision_id",
+        "replica_count",
+        "deploy_profile_edited",
+        "redeploy_unavailable_reason",
+    }
+    assert answered[at_x3]["routing_model_id"] == "model-a"
+
+
+async def test_a_service_edited_at_deploy_is_answered_as_edited_with_why_it_cannot_be_redeployed(
+    revision_catalogs: RevisionCatalogs,
+):
+    from control_plane.inference_service_inventory import current_deploy_profile_digests
+    from control_plane.models import DesiredInferenceServiceRow
+
+    edited = await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["x3"])
+    plain = await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["x3"])
+    async with revision_catalogs.sessions() as database_session:
+        for service_id, snapshot_digest in ((edited, "sha256:" + "e" * 64), (plain, None)):
+            service = await database_session.get(DesiredInferenceServiceRow, service_id)
+            digests = await current_deploy_profile_digests(database_session, [service])
+            current_digest = digests[(GITHUB, PROFILE)]
+            service.deploy_profile_digest = current_digest
+            service.deployed_profile_snapshot_digest = snapshot_digest or current_digest
+        await database_session.commit()
+
+    answered = {
+        entry["inference_service_id"]: entry for entry in (await _list(revision_catalogs)).json()["deployed_revisions"]
+    }
+
+    assert answered[edited]["deploy_profile_edited"] is True
+    assert "edited at deploy" in answered[edited]["redeploy_unavailable_reason"]
+    assert answered[plain]["deploy_profile_edited"] is False
+    assert answered[plain]["redeploy_unavailable_reason"] is None
+
+
+async def test_the_replicas_of_one_service_are_counted_without_those_being_removed(
+    revision_catalogs: RevisionCatalogs,
+):
+    from datetime import UTC
+    from datetime import datetime as moment
+
+    from control_plane.models import DesiredInferenceServiceReplicaRow
+    from sqlalchemy import select
+
+    service_id = await revision_catalogs.deploy_at(GITHUB, revision_catalogs.commits["x3"])
+    async with revision_catalogs.sessions() as database_session:
+        replica = (
+            await database_session.scalars(
+                select(DesiredInferenceServiceReplicaRow).where(
+                    DesiredInferenceServiceReplicaRow.inference_service_id == service_id
+                )
+            )
+        ).one()
+        for number, removed in ((2, False), (3, True)):
+            database_session.add(
+                DesiredInferenceServiceReplicaRow(
+                    **{
+                        column.name: getattr(replica, column.name)
+                        for column in DesiredInferenceServiceReplicaRow.__table__.columns
+                        if column.name not in ("inference_service_replica_id", "removal_requested_at")
+                    },
+                    inference_service_replica_id=f"___probe___-replica-{number}",
+                    removal_requested_at=moment.now(UTC) if removed else None,
+                )
+            )
+        await database_session.commit()
+
+    [entry] = (await _list(revision_catalogs)).json()["deployed_revisions"]
+
+    assert entry["inference_service_id"] == service_id
+    assert entry["replica_count"] == 2
 
 
 async def test_a_profile_nothing_runs_has_an_empty_list_of_deployed_revisions(revision_catalogs: RevisionCatalogs):

@@ -144,7 +144,8 @@ const router = createRouter({
     },
     {
       // One deploy profile's overview: its GPU memory, benchmarks and check results,
-      // drawn from its files. Addressed like a directory on a git hosting site, with the
+      // drawn from its files; with `?tab=revisions`, the commits that changed it.
+      // Addressed like a directory on a git hosting site, with the
       // model catalog in place of owner/repo: /models/<catalog>/tree/<deploy profile
       // path> (deploy-profile-routes.ts).
       path: '/models/:modelCatalogId/tree/:deployProfilePath+',
@@ -153,7 +154,7 @@ const router = createRouter({
       props: (route) => ({
         modelCatalogId: route.params.modelCatalogId,
         deployProfilePath: joinedPath(route.params.deployProfilePath),
-        view: 'overview',
+        view: route.query.tab === 'revisions' ? 'revisions' : 'overview',
       }),
       meta: { title: 'Models', pageKey: 'deploy-profile-page' }
     },

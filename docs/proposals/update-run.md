@@ -169,11 +169,12 @@ facts and takes at most one action:
 2. The last step of this run ended `failed` or `rolled-back`: end the run as `failed`.
 3. The operator asked to stop the run: end the run as `stopped`.
 4. Ask the release server (`get-next-update`), as every update request does today.
-5. The control plane is offered a release: request the control plane's update.
-6. Otherwise, take the first inference node, in the order of the Updates page, whose
-   update can be requested now: it is connected, it is offered a release with
-   `in-place`, or with `in-place-with-maintenance` and the run has the consent, and
-   nothing else makes its update unavailable. Request that one node's update.
+5. Take the first inference node, in the order of the Updates page, whose update can
+   be requested now: it is connected, it is offered a release with `in-place`, or
+   with `in-place-with-maintenance` and the run has the consent, and nothing else
+   makes its update unavailable. Request that one node's update.
+6. Otherwise, the control plane is offered a release: request the control plane's
+   update.
 7. Otherwise nothing can be done: end the run. The outcome is `up-to-date` when no
    machine is offered a release, and `incomplete` when machines are left (below).
 
@@ -184,15 +185,28 @@ refusal's reason; the loop never asks the same thing twice.
 
 ### The order
 
-Rule 5 before rule 6 gives the order: the control plane goes as far as the release
-server offers, then the inference nodes catch up, each in one jump straight to the
-control plane's release. When the 3-minor window stops the control plane, the release
-server offers it nothing, the nodes catch up, and the control plane continues.
+Rule 5 before rule 6 gives the order: **the inference nodes catch up first, then the
+control plane takes its next step.**
 
-We do not update the nodes after every control plane step: each node would restart
-once per minor release, and with `in-place-with-maintenance` its models would stop
-each time. The release server already guarantees that every state on the way is a
-supported one.
+- An inference node that is behind its control plane is updated before anything
+  else. The release server says so: it offers the node a release exactly when the
+  node does not run its control plane's release.
+- When every node that can be updated runs the control plane's release, the control
+  plane takes its next step. Then the nodes follow to that release, and so on.
+- This holds for every step: a patch, a minor and a major release. The installation
+  moves as one, one release at a time, and the control plane is never more than one
+  step ahead of the nodes the run can update.
+- A node the run leaves out (below) does not hold the control plane back. The
+  release server's 3-minor window still does, when such a node falls too far behind.
+
+The loop compares no releases to decide this. "Behind" is the release server's
+answer, not a computation of the platform.
+
+What this order costs: each node restarts once for every control plane step, and a
+node whose update needs maintenance stops its models each time. We accept that: an
+installation whose machines run the same release after every step is the state that
+is tested most, and a run that fails or is stopped leaves the machines at most one
+step apart.
 
 Inference nodes are updated one at a time, so an installation with several nodes
 never loses all of them at once. A node's step is `healthy` only when the node is
@@ -240,9 +254,8 @@ release server's own words where it gave them.
 - **There is no resume.** After `failed`, `incomplete` or `stopped`, the operator
   starts a new run. It begins from the facts, so it continues where the installation
   stands.
-- **A failed run can leave the control plane ahead of its inference nodes,** by as
-  much as the release server's window allows. That is a supported state. The panel
-  says which machines are on which release.
+- **A failed or stopped run leaves the control plane at most one step ahead** of the
+  inference nodes it can update. The panel says which machines are on which release.
 - **The release server cannot be reached:** the run asks again for 10 minutes and
   shows that it does, with one error report for the streak. Then it ends as `failed`
   with today's operator message (`Cause:`, `Fix:`, `Report:`).
@@ -293,7 +306,7 @@ before the switch. What that does to a run:
 ## What is stored
 
 Checked with the rule "extend existing data structures" (`CLAUDE.md`). One new table
-is proposed, and it needs the human's approval before it is written.
+is added, `software_update_runs`. The human approved it on 2026-12-04.
 
 Where the update history lives today. Every one of these stays and stays the only
 home of its facts; the run copies none of them:
@@ -419,6 +432,12 @@ steps:                             # the run's update requests, in the order the
     outcome_message: null
     error_report_id: null
   - step_number: 2
+    machine_kind: inference-node
+    machine_name: node-a
+    from_version: 5.10.2
+    target_version: 5.10.4
+    outcome: healthy
+  - step_number: 3
     machine_kind: control-plane
     machine_name: cp-1
     from_version: 5.10.4
@@ -466,7 +485,8 @@ A click opens the dialog. Each section is always there; an empty one says "None"
 Update all                                                        [x]
 
 The platform takes every update step that is offered, one after
-the other: first the control plane, then each inference node.
+the other. Inference nodes that are behind go first, then the
+control plane, then the inference nodes again.
 You can close this page. The update continues.
 
 First step        Control plane  5.10.2 -> 5.10.4
@@ -493,7 +513,8 @@ one. Before the first run it shows "No update run yet".
 Update run   started 09:12 by admin@example.com        [Stop after this step]
 
  ok  1  Control plane   5.10.2 -> 5.10.4                 healthy, 3 min
- >>  2  Control plane   5.10.4 -> 5.11.3                 running, 2 min
+ ok  2  node-a          5.10.2 -> 5.10.4                 healthy, 2 min
+ >>  3  Control plane   5.10.4 -> 5.11.3                 running, 2 min
           ok  Download      11 of 11 images
           >>  Database      migrating
           --  Switch
@@ -634,17 +655,10 @@ Tests:
 
 For the human to decide:
 
-1. **The new table `software_update_runs`** ("What is stored").
-2. **The maintenance consent covers later steps too** ("The consent"). The other
+1. **The maintenance consent covers later steps too** ("The consent"). The other
    choice is that a run stops and asks again when a node needs maintenance for a
    reason the dialog did not show.
-3. **A major release.** The loop takes the control plane as far as the release server
-   offers. Across a major release, every inference node is then in the
-   `update_required` state at the same time until its own step: its models keep
-   running, and the control plane changes nothing else on it. If that is not wanted,
-   the order is a rule of the release server (offer the control plane nothing while a
-   node can catch up), not of the loop.
-4. **A preview of the steps to come.** The platform cannot list them. The release
+2. **A preview of the steps to come.** The platform cannot list them. The release
    server could add an information-only field to its answer, for example
    `expected_versions: [5.10.4, 5.11.3, 5.12.1]`, the way `newest_release` is
    information only. The step list could then show the steps to come in grey. It is

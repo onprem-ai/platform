@@ -57,6 +57,20 @@ function listOf(overrides: Partial<DeployProfileRevisionList> = {}): DeployProfi
   }
 }
 
+/** One running service as the control plane's list answers it. */
+function deployed(service: string, revision: string, shownOn: string | null, extra: Record<string, unknown> = {}) {
+  return {
+    inference_service_id: service,
+    routing_model_id: service === 'service-b' ? 'model-b' : 'model-x',
+    model_catalog_revision_id: revision,
+    shown_on_revision_id: shownOn,
+    replica_count: 1,
+    deploy_profile_edited: false,
+    redeploy_unavailable_reason: null,
+    ...extra,
+  }
+}
+
 function inventoryOf(...replicas: Array<{ id: string; service: string; revision: string; reason?: string | null }>) {
   return {
     generated_at: '2026-12-04T10:00:00Z',
@@ -148,12 +162,8 @@ describe('the deploy page revision notice', () => {
 
   it('offers Move to this revision for a running service on another revision, and moves it after the dialog confirms', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: X3, shown_on_revision_id: X3 }],
+      deployed_revisions: [deployed('service-a', X3, X3, { replica_count: 2 })],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(
-      { id: 'r1', service: 'service-a', revision: X3 },
-      { id: 'r2', service: 'service-a', revision: X3 },
-    )
     await mountNotice(X2)
 
     expect(inBody('deploy-revision-service-service-a')!.textContent!.replace(/\s+/g, ' ')).toContain('model-x, 2 replicas at revision 3333333')
@@ -172,15 +182,8 @@ describe('the deploy page revision notice', () => {
 
   it('does not offer a move for a service already on the revision, by its row or by its own commit', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [
-        { model_catalog_revision_id: BETWEEN, shown_on_revision_id: X2 },
-        { model_catalog_revision_id: X2, shown_on_revision_id: X2 },
-      ],
+      deployed_revisions: [deployed('service-a', BETWEEN, X2), deployed('service-b', X2, X2)],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(
-      { id: 'r1', service: 'service-a', revision: BETWEEN },
-      { id: 'r2', service: 'service-b', revision: X2 },
-    )
     await mountNotice(X2)
 
     expect(inBody('deploy-revision-none-to-move')).not.toBeNull()
@@ -189,11 +192,13 @@ describe('the deploy page revision notice', () => {
 
   it('keeps the move drawn and disabled with the reason for a service that cannot be redeployed', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: X3, shown_on_revision_id: X3 }],
+      deployed_revisions: [
+        deployed('service-a', X3, X3, {
+          deploy_profile_edited: true,
+          redeploy_unavailable_reason: 'It runs a deploy profile edited at deploy.',
+        }),
+      ],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(
-      { id: 'r1', service: 'service-a', revision: X3, reason: 'It runs a deploy profile edited at deploy.' },
-    )
     await mountNotice(X2)
 
     expect(inBody<HTMLButtonElement>('deploy-revision-move-service-a')!.disabled).toBe(true)
@@ -202,9 +207,8 @@ describe('the deploy page revision notice', () => {
 
   it("keeps the dialog open with the control plane's reason when the move is refused", async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: X3, shown_on_revision_id: X3 }],
+      deployed_revisions: [deployed('service-a', X3, X3)],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf({ id: 'r1', service: 'service-a', revision: X3 })
     vi.mocked(redeployInferenceService).mockRejectedValueOnce(
       Object.assign(new Error('refused'), {
         isAxiosError: true,
@@ -220,11 +224,11 @@ describe('the deploy page revision notice', () => {
     expect(inBody('deploy-revision-move-error')!.textContent).toContain('The catalog has not been updated to that revision.')
   })
 
-  it('shows a spinner for the services until the live inventory answered, and says when they may not be read', async () => {
+  it('shows the services without waiting for the live inventory, and says when they may not be read', async () => {
     liveStats.inferenceServiceInventory = null
+    vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ deployed_revisions: [deployed('service-a', X3, X3)] }))
     await mountNotice()
-    expect(inBody('deploy-revision-services-loading')).not.toBeNull()
-    expect(inBody('deploy-revision-none-to-move')).toBeNull()
+    expect(inBody('deploy-revision-move-service-a')).not.toBeNull()
     wrapper!.unmount()
 
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ deployed_revisions: null }))
@@ -247,5 +251,19 @@ describe('the deploy page revision notice', () => {
 
     expect(inBody('deploy-revision-error')).toBeNull()
     expect(inBody('deploy-revision-line')).not.toBeNull()
+  })
+})
+
+describe('the deploy page revision notice and the live inventory', () => {
+  it('reads the list again when a replica of the profile changes, and not for the first answer', async () => {
+    liveStats.inferenceServiceInventory = null
+    await mountNotice()
+    liveStats.inferenceServiceInventory = inventoryOf({ id: 'r1', service: 'service-a', revision: X3 })
+    await flushPromises()
+    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(1)
+
+    liveStats.inferenceServiceInventory = inventoryOf({ id: 'r1', service: 'service-a', revision: X2 })
+    await flushPromises()
+    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(2)
   })
 })

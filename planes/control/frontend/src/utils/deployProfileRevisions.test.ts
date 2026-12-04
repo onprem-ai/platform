@@ -7,7 +7,7 @@ import type { InferenceServiceInventorySnapshot } from '@/stores/liveStats'
 import {
   changeTypeLabel,
   deployedGroups,
-  deployedGroupsKey,
+  deploymentsSignal,
   fetchDeployProfileRevisions,
   localDate,
   shortRevision,
@@ -71,88 +71,30 @@ describe('changeTypeLabel', () => {
 })
 
 describe('deployedGroups', () => {
-  const deployed = [
-    { model_catalog_revision_id: X1, shown_on_revision_id: X1 },
-    { model_catalog_revision_id: BETWEEN, shown_on_revision_id: X2 },
-  ]
-
-  it('counts the replicas of one service on one commit as one group', () => {
-    const groups = deployedGroups(
-      snapshot(replica('r1', 'service-a', X1), replica('r2', 'service-a', X1)),
-      'catalog-a',
-      'gpu-a/model-x',
-      deployed,
-    )
+  it("is the control plane's answer per running service, under the page's names", () => {
+    const groups = deployedGroups([
+      {
+        inference_service_id: 'service-a',
+        routing_model_id: 'model-a',
+        model_catalog_revision_id: BETWEEN,
+        shown_on_revision_id: X2,
+        replica_count: 2,
+        deploy_profile_edited: true,
+        redeploy_unavailable_reason: 'It runs an edited profile.',
+      },
+    ])
 
     expect(groups).toEqual([
       {
         inferenceServiceId: 'service-a',
         routingModelId: 'model-a',
-        modelCatalogRevisionId: X1,
-        shownOnRevisionId: X1,
-        rowAnswered: true,
+        modelCatalogRevisionId: BETWEEN,
+        shownOnRevisionId: X2,
         replicaCount: 2,
-        edited: false,
-        redeployUnavailableReason: null,
+        edited: true,
+        redeployUnavailableReason: 'It runs an edited profile.',
       },
     ])
-  })
-
-  it('keeps replicas of one service on two commits as two groups', () => {
-    const groups = deployedGroups(
-      snapshot(replica('r1', 'service-a', X1), replica('r2', 'service-a', BETWEEN)),
-      'catalog-a',
-      'gpu-a/model-x',
-      deployed,
-    )
-
-    expect(groups.map((group) => [group.inferenceServiceId, group.modelCatalogRevisionId, group.shownOnRevisionId, group.replicaCount])).toEqual([
-      ['service-a', X1, X1, 1],
-      ['service-a', BETWEEN, X2, 1],
-    ])
-  })
-
-  it('leaves out other profiles, replicas being removed and replicas without a revision', () => {
-    const groups = deployedGroups(
-      snapshot(
-        replica('r1', 'service-a', X1, { deploy_profile_path: 'gpu-a/model-y' }),
-        replica('r2', 'service-a', X1, { model_catalog_id: 'catalog-b' }),
-        replica('r3', 'service-a', X1, { removal_requested_at: '2026-12-04T09:00:00Z' }),
-        replica('r4', 'service-a', null),
-        replica('r5', 'service-b', X1, { deploy_profile_edited: true, redeploy_unavailable_reason: 'It runs an edited profile.' }),
-      ),
-      'catalog-a',
-      'gpu-a/model-x',
-      deployed,
-    )
-
-    expect(groups).toHaveLength(1)
-    expect(groups[0]).toMatchObject({
-      inferenceServiceId: 'service-b',
-      edited: true,
-      redeployUnavailableReason: 'It runs an edited profile.',
-    })
-  })
-
-  it('shows a commit the control plane named no row for on no row', () => {
-    const [group] = deployedGroups(snapshot(replica('r1', 'service-a', X2)), 'catalog-a', 'gpu-a/model-x', deployed)
-
-    expect(group.shownOnRevisionId).toBeNull()
-    // The list did not name this commit at all: its row is not answered yet, which is
-    // not the same as "the list holds no row for it".
-    expect(group.rowAnswered).toBe(false)
-  })
-
-  it('knows a commit the control plane answered no row for from one it has not answered', () => {
-    const [group] = deployedGroups(
-      snapshot(replica('r1', 'service-a', X2)),
-      'catalog-a',
-      'gpu-a/model-x',
-      [{ model_catalog_revision_id: X2, shown_on_revision_id: null }],
-    )
-
-    expect(group.shownOnRevisionId).toBeNull()
-    expect(group.rowAnswered).toBe(true)
   })
 
   it('shows a commit date as the local calendar date', () => {
@@ -160,19 +102,31 @@ describe('deployedGroups', () => {
 
     expect(localDate(local.toISOString())).toBe('2026-12-03')
   })
+})
 
-  it('has a key that changes with the pairs of service and commit, not with the replica count', () => {
-    const one = deployedGroups(snapshot(replica('r1', 'service-a', X1)), 'catalog-a', 'gpu-a/model-x', deployed)
-    const two = deployedGroups(
-      snapshot(replica('r1', 'service-a', X1), replica('r2', 'service-a', X1)),
-      'catalog-a',
-      'gpu-a/model-x',
-      deployed,
-    )
-    const moved = deployedGroups(snapshot(replica('r1', 'service-a', BETWEEN)), 'catalog-a', 'gpu-a/model-x', deployed)
+describe('deploymentsSignal', () => {
+  const signal = (...replicas: ReturnType<typeof replica>[]) =>
+    deploymentsSignal(snapshot(...replicas), 'catalog-a', 'gpu-a/model-x')
 
-    expect(deployedGroupsKey(one)).toBe(deployedGroupsKey(two))
-    expect(deployedGroupsKey(one)).not.toBe(deployedGroupsKey(moved))
+  it('changes when a replica is added, removed or moved to another commit', () => {
+    const one = signal(replica('r1', 'service-a', X1))
+
+    expect(signal(replica('r1', 'service-a', X1), replica('r2', 'service-a', X1))).not.toBe(one)
+    expect(signal(replica('r1', 'service-a', BETWEEN))).not.toBe(one)
+    expect(signal(replica('r1', 'service-a', X1, { removal_requested_at: '2026-12-04T09:00:00Z' }))).not.toBe(one)
+  })
+
+  it('does not change with other profiles, other catalogs or the order of the replicas', () => {
+    const one = signal(replica('r1', 'service-a', X1), replica('r2', 'service-b', X1))
+
+    expect(
+      signal(
+        replica('r2', 'service-b', X1),
+        replica('r1', 'service-a', X1),
+        replica('r3', 'service-c', X1, { deploy_profile_path: 'gpu-a/model-y' }),
+        replica('r4', 'service-c', X1, { model_catalog_id: 'catalog-b' }),
+      ),
+    ).toBe(one)
   })
 })
 

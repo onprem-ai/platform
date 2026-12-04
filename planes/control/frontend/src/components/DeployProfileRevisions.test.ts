@@ -76,6 +76,20 @@ function listOf(overrides: Partial<DeployProfileRevisionList> = {}): DeployProfi
   }
 }
 
+/** One running service as the control plane's list answers it. */
+function deployed(service: string, revision: string, shownOn: string | null, extra: Record<string, unknown> = {}) {
+  return {
+    inference_service_id: service,
+    routing_model_id: 'model-x',
+    model_catalog_revision_id: revision,
+    shown_on_revision_id: shownOn,
+    replica_count: 1,
+    deploy_profile_edited: false,
+    redeploy_unavailable_reason: null,
+    ...extra,
+  }
+}
+
 function replica(id: string, service: string, revision: string, extra: Record<string, unknown> = {}) {
   return {
     inference_service_replica_id: id,
@@ -266,13 +280,9 @@ describe('the Revisions tab', () => {
 
   it('shows a deployment on the row it runs, with its replica count', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: X2, shown_on_revision_id: X2 }],
+      deployed_revisions: [deployed('service-a', X2, X2, { replica_count: 3 })],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(
-      replica('r1', 'service-a', X2),
-      replica('r2', 'service-a', X2),
-      replica('r3', 'service-a', X2),
-    )
+    // The live inventory is not what the tab draws: it stays empty here.
     await mountTab()
 
     const marker = rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]')
@@ -285,9 +295,8 @@ describe('the Revisions tab', () => {
 
   it('names the commit a deployment was made at when it is not the row itself', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: BETWEEN, shown_on_revision_id: X2 }],
+      deployed_revisions: [deployed('service-a', BETWEEN, X2, { deploy_profile_edited: true })],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', BETWEEN, { deploy_profile_edited: true }))
     await mountTab()
 
     const marker = rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]')
@@ -299,29 +308,24 @@ describe('the Revisions tab', () => {
     expect(marker.text()).toContain('Edited')
   })
 
-  it('shows a service whose replicas run two revisions on both rows', async () => {
+  it('shows two services of the profile, each on the row it runs', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
       deployed_revisions: [
-        { model_catalog_revision_id: X2, shown_on_revision_id: X2 },
-        { model_catalog_revision_id: X3, shown_on_revision_id: X3 },
+        deployed('service-a', X2, X2),
+        deployed('service-b', X3, X3, { routing_model_id: 'model-x-canary', replica_count: 2 }),
       ],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(
-      replica('r1', 'service-a', X2),
-      replica('r2', 'service-a', X3),
-      replica('r3', 'service-a', X3),
-    )
     await mountTab()
 
     expect(rowOf(X2).get('[data-testid="deploy-profile-revision-deployed-service-a"]').text()).toContain(', 1 replica')
-    expect(rowOf(X3).get('[data-testid="deploy-profile-revision-deployed-service-a"]').text()).toContain(', 2 replicas')
+    expect(rowOf(X3).get('[data-testid="deploy-profile-revision-deployed-service-b"]').text()).toContain('model-x-canary')
+    expect(rowOf(X3).get('[data-testid="deploy-profile-revision-deployed-service-b"]').text()).toContain(', 2 replicas')
   })
 
   it('lists replicas at a commit the list does not hold under the table', async () => {
     vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({
-      deployed_revisions: [{ model_catalog_revision_id: LOST, shown_on_revision_id: null }],
+      deployed_revisions: [deployed('service-a', LOST, null)],
     }))
-    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', LOST))
     await mountTab()
 
     const unlisted = wrapper!.get('[data-testid="deploy-profile-revisions-unlisted"]')
@@ -329,12 +333,22 @@ describe('the Revisions tab', () => {
     expect(unlisted.text()).toContain('0000000')
   })
 
-  it('does not list a fresh deployment as unlisted before the control plane named its row', async () => {
-    // The live inventory shows the deploy first; the list is read again right after.
+  it('draws only the services the control plane answered, whatever the live inventory holds', async () => {
+    // The live inventory shows a deploy first; the list is read again right after.
     liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', BETWEEN))
     await mountTab()
 
     expect(wrapper!.find('[data-testid="deploy-profile-revisions-unlisted"]').exists()).toBe(false)
+    expect(wrapper!.find('[data-testid="deploy-profile-revision-deployed-service-a"]').exists()).toBe(false)
+  })
+
+  it('shows the deployments without waiting for the live inventory', async () => {
+    vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ deployed_revisions: [deployed('service-a', X2, X2)] }))
+    liveStats.inferenceServiceInventory = null
+    await mountTab()
+
+    expect(rowOf(X2).find('[data-testid="deploy-profile-revision-deployed-service-a"]').exists()).toBe(true)
+    expect(rowOf(X3).text()).toContain('Not deployed')
   })
 
   it('says why Full history cannot open for a catalog that follows no github.com repository', async () => {
@@ -354,14 +368,6 @@ describe('the Revisions tab', () => {
       .toBe('Deployments are not shown: your account cannot read inference services.')
     expect(rowOf(X3).get('[data-testid="deploy-profile-revision-status"]').text()).not.toContain('Not deployed')
     expect(rowOf(X3).find('[aria-label="Loading the deployments"]').exists()).toBe(false)
-  })
-
-  it('shows a spinner for the deployments until the live inventory answered, never "Not deployed"', async () => {
-    liveStats.inferenceServiceInventory = null
-    await mountTab()
-
-    expect(rowOf(X3).find('[aria-label="Loading the deployments"]').exists()).toBe(true)
-    expect(rowOf(X3).text()).not.toContain('Not deployed')
   })
 
   it("shows the control plane's reason when the read fails, and Retry reads again", async () => {
@@ -407,17 +413,29 @@ describe('the Revisions tab', () => {
     expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(2)
   })
 
-  it("reads again when the profile's services or their revisions change, not when a replica is added", async () => {
-    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', X3))
+  it("reads again when the profile's replicas change in the live inventory, and not for its first answer", async () => {
+    liveStats.inferenceServiceInventory = null
     await mountTab()
-    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(1)
-
-    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', X3), replica('r2', 'service-a', X3))
+    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', X3))
     await flushPromises()
     expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(1)
+
+    // One more replica: the count on the row is the control plane's, so it is asked again.
+    liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', X3), replica('r2', 'service-a', X3))
+    await flushPromises()
+    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(2)
 
     liveStats.inferenceServiceInventory = inventoryOf(replica('r1', 'service-a', X2), replica('r2', 'service-a', X2))
     await flushPromises()
-    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(2)
+    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(3)
+
+    // A replica of another profile changes nothing here.
+    liveStats.inferenceServiceInventory = inventoryOf(
+      replica('r1', 'service-a', X2),
+      replica('r2', 'service-a', X2),
+      replica('r9', 'service-z', X2, { deploy_profile_path: 'gpu-a/model-y' }),
+    )
+    await flushPromises()
+    expect(fetchDeployProfileRevisions).toHaveBeenCalledTimes(3)
   })
 })

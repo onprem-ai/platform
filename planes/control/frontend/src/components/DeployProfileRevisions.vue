@@ -174,9 +174,15 @@
                     class="inline-flex flex-wrap items-center gap-1 text-xs"
                     :data-testid="`deploy-profile-revision-deployed-${group.inferenceServiceId}`"
                   >
-                    <span>Deployed:</span>
+                    <Badge variant="secondary" title="An inference service runs this revision of the profile">Deployed</Badge>
                     <RouterLink :to="{ name: RouteNames.Deployments }" class="font-mono underline underline-offset-2">{{ serviceLabel(group) }}</RouterLink>
-                    <span>{{ replicaCountLabel(group) }}{{ atCommitSuffix(group, row.model_catalog_revision_id) }}</span>
+                    <span>{{ replicaCountLabel(group) }}</span>
+                    <!-- The catalog commit of the deploy, when it is a later one that left
+                         the profile as this row holds it. -->
+                    <InfoHint
+                      v-if="group.modelCatalogRevisionId !== row.model_catalog_revision_id"
+                      :text="deployedAtAnotherCommit(group)"
+                    />
                     <span
                       v-if="group.edited"
                       class="rounded-full border border-amber-600/60 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300"
@@ -346,8 +352,8 @@ function replicaCountLabel(group: DeployedGroup): string {
 
 /** The group's own commit, when it is not the row's: the catalog was at a later commit
  * that did not change this profile. */
-function atCommitSuffix(group: DeployedGroup, rowRevisionId: string): string {
-  return group.modelCatalogRevisionId === rowRevisionId ? '' : ` (at ${shortRevision(group.modelCatalogRevisionId)})`
+function deployedAtAnotherCommit(group: DeployedGroup): string {
+  return `Deployed at catalog commit ${shortRevision(group.modelCatalogRevisionId)}, which did not change this profile. The model runs the profile as this row holds it.`
 }
 
 /** The deploy page for one row; the newest applied row is a deploy without a revision. */

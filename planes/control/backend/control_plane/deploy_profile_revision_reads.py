@@ -200,7 +200,7 @@ async def _deployed_revisions(
             model_catalog_revision_id=commit,
             shown_on_revision_id=history.shown_on(deploy_profile_path, commit),
         )
-        for commit in sorted(deployed)
+        for commit in sorted(commit for commit in deployed if commit is not None)
     ]
 
 

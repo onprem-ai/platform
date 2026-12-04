@@ -285,6 +285,15 @@ async def catalog_history(registry_row: ModelCatalogRow) -> CatalogHistory:
         # Shielded: one caller going away must not cancel the read others wait for.
         return await asyncio.shield(reading)
     except GitCatalogError as error:
-        if _histories.get(key) is reading:
-            del _histories[key]
+        _forget_failed_reading(key, reading)
         raise _not_answered(model_catalog_id, error) from error
+    except Exception:
+        # Whatever failed (a full temporary directory, a log this cannot parse): the
+        # next caller reads again, never the kept failure.
+        _forget_failed_reading(key, reading)
+        raise
+
+
+def _forget_failed_reading(key: tuple[str, str, str], reading: "asyncio.Task[CatalogHistory]") -> None:
+    if _histories.get(key) is reading:
+        del _histories[key]

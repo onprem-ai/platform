@@ -28,7 +28,7 @@
         </span>
       </p>
       <p class="text-xs text-muted-foreground">
-        The form below deploys a new service at this revision. A running service moves to it with "Move to this revision".
+        A new service from the form below runs this revision. A running service keeps its own copy of the profile until "Move to this revision".
       </p>
 
       <!-- The running services of the profile that are on another revision. -->
@@ -164,7 +164,13 @@ async function load(): Promise<void> {
 const row = computed(
   () => list.value?.revisions.find((entry) => entry.model_catalog_revision_id === props.modelCatalogRevisionId) ?? null,
 )
-const isCurrent = computed(() => list.value?.current_revision_id === props.modelCatalogRevisionId)
+// Both of the control plane's answers name the current revision: the commit the
+// catalog is at, and the row of the profile that commit runs.
+const isCurrent = computed(
+  () =>
+    list.value?.current_revision_id === props.modelCatalogRevisionId
+    || list.value?.catalog_current_model_catalog_revision_id === props.modelCatalogRevisionId,
+)
 
 /** The running services of the profile on another revision, by service and commit;
  * null until both the list and the live inventory answered. */

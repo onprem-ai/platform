@@ -1,20 +1,20 @@
 # Deploy profile revisions
 
-Status: accepted (2026-12-04).
+Status: implemented (2026-12-04).
 
-A deploy profile's page gets a third tab, **Revisions**: the commits of the catalog that
+A deploy profile's page has a third tab, **Revisions**: the commits of the catalog that
 changed this profile, newest first. The tab shows which revision each running
-deployment of the profile was deployed from, and any revision can be deployed.
+deployment of the profile was deployed from, and any applied revision can be deployed.
 
 ## Why
 
 - An operator sees what changed in a profile and when, without leaving the control
-  plane (the public website shows the same list per model; the control plane shows
-  nothing).
-- A deployment says "the profile changed since this was deployed" today, and nothing
-  more. The operator cannot see from which revision it runs, or what changed since.
-- After a catalog update breaks a model, the only way back is to wait for a fix in the
-  catalog. Deploying the revision that worked is the missing way back. Running an older
+  plane (the public website shows the same list per model).
+- "The profile changed since this was deployed" alone does not say from which revision
+  a deployment runs, or what changed since. The revision on the deployment and the tab
+  answer both.
+- After a catalog update breaks a model, waiting for a fix in the catalog is not the
+  only way back: the operator deploys the revision that worked. Running an older
   revision beside the current one, to compare them, is the same capability.
 
 ## Goals
@@ -50,9 +50,9 @@ deployment of the profile was deployed from, and any revision can be deployed.
 ## What exists
 
 - The catalog's repository with its full history is on the control plane's own catalog
-  git server (`catalogs/<model_catalog_id>`). The backend only ever fetches one commit
-  with `--depth 1` (`catalog_repository_files._Scratch.fetch`, the import). Nothing
-  lists commits.
+  git server (`catalogs/<model_catalog_id>`). An import fetches one commit with
+  `--depth 1` (`catalog_repository_files._Scratch.fetch`); the history is read apart
+  from it (`_Scratch.fetch_history`, `deploy_profile_revisions.py`).
 - Measured on the development stack (89 profiles, 177 commits): a fetch of the branch
   without file contents (`--filter=blob:none`) from the backend container took 0.02 s
   and 400 KB; `git log --no-merges -- <profile directory>` on it is immediate.
@@ -380,16 +380,6 @@ Mine, to be checked:
   differs from the row.
 - `deployed_revisions` is null without `inference-services:read`.
 - An edited deployment is shown on its base revision with the "Edited" pill.
-
-## Left to the builder
-
-- The module and function names, the cache's exact shape and its size bound.
-- Whether the history fetch and the single-commit fetch share one scratch helper.
-- How `deploy_profile_reference` (display name, subtitle, logo) is made for an older
-  revision's files.
-- The paging default; the lists are short (tens of rows).
-- Drafts (`drafts/<name>` branches): the route reads the history of the catalog it is
-  asked for; a draft is asked for as it is for `deploy-profiles/list`.
 
 ## Tests
 

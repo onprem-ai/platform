@@ -131,6 +131,13 @@ describe('the deploy page revision notice', () => {
     expect(inBody('deploy-revision-currency')!.textContent).toContain("This is the catalog's current revision.")
   })
 
+  it("says so for the catalog's own commit when it did not change the profile", async () => {
+    vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ catalog_current_model_catalog_revision_id: BETWEEN }))
+    await mountNotice(BETWEEN)
+
+    expect(inBody('deploy-revision-currency')!.textContent).toContain("This is the catalog's current revision.")
+  })
+
   it('says what a commit that did not change the profile deploys', async () => {
     await mountNotice(BETWEEN)
 

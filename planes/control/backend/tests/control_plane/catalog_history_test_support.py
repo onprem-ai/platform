@@ -10,10 +10,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from control_plane.auth import require_user
+from control_plane.catalog import forget_profile_files_at_revisions
 from control_plane.catalog_git import catalog_git_token
 from control_plane.catalog_import import import_model_catalog_content
 from control_plane.config import settings
 from control_plane.database import get_session
+from control_plane.deploy_profile_revisions import forget_catalog_histories
 from control_plane.document_object_store import MemoryDocumentObjectStore
 from control_plane.model_catalog_built_state import model_catalog_built_states
 from control_plane.models import ModelCatalogRow
@@ -134,6 +136,10 @@ async def revision_catalogs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     session_secret_path.write_text("___probe___-session-secret", encoding="utf-8")
     monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
     engine, sessions = await create_sqlite_sessions(tmp_path / "revisions.sqlite")
+    # Two tests may make the same commit ids in the same second: nothing read for
+    # another test's repository is kept.
+    forget_catalog_histories()
+    forget_profile_files_at_revisions()
     root = tmp_path / "walgit"
     with git_http_server(root, catalog_git_token()) as server:
         monkeypatch.setattr(settings, "catalog_git_url", f"http://127.0.0.1:{server.port}")

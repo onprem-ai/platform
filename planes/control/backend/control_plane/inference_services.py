@@ -2460,6 +2460,31 @@ async def _prepare_replicas(
     did since, removed included.
     A dry run (``store_plans=False``) judges and renders the same way and stores nothing.
     """
+    # The profile is read before any row is locked: at a named revision it comes from
+    # the catalog git server, and a slow read must not hold the inference nodes' rows
+    # against every other deploy.
+    document_object_store = services.document_object_store
+    try:
+        if deployed_inference_service is not None:
+            loaded = await load_snapshot_profile(
+                document_object_store,
+                deployed_inference_service.deployed_profile_snapshot_digest,
+                deployed_service_profile_reference(deployed_inference_service),
+            )
+        else:
+            loaded = await load_ai_deploy_profile(
+                database_session,
+                document_object_store,
+                model_catalog_id,
+                deploy_profile_path,
+                model_catalog_revision_id,
+            )
+    except DeployProfileNotFoundError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    except DeployProfileError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
     # Every named inference node, locked in one fixed order for the rest of this
     # transaction: the VRAM ledger reads every booking already on their GPUs, two
     # concurrent deploys onto one GPU would otherwise neither see the other, and a fixed
@@ -2472,7 +2497,6 @@ async def _prepare_replicas(
     _refuse_a_gpu_named_for_two_replicas(replicas, inference_nodes_by_id)
     for inference_node in inference_nodes_by_id.values():
         _require_deployable_inference_node(inference_node)
-    document_object_store = services.document_object_store
     observed_progress_cache = services.observed_progress_cache
 
     where = f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r}"
@@ -2496,27 +2520,6 @@ async def _prepare_replicas(
         )
         for replica in replicas
     ]
-    try:
-        if deployed_inference_service is not None:
-            loaded = await load_snapshot_profile(
-                document_object_store,
-                deployed_inference_service.deployed_profile_snapshot_digest,
-                deployed_service_profile_reference(deployed_inference_service),
-            )
-        else:
-            loaded = await load_ai_deploy_profile(
-                database_session,
-                document_object_store,
-                model_catalog_id,
-                deploy_profile_path,
-                model_catalog_revision_id,
-            )
-    except DeployProfileNotFoundError as error:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
-    except DeployProfileError as error:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
-        ) from error
     if deploy_profile_file_replacements:
         if authenticated_user is None:
             raise ValueError("A deploy with file replacements needs the account that sent it")

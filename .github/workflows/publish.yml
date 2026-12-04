@@ -2140,6 +2140,24 @@ jobs:
             fi
           done
           echo "Promotion complete: $STABLE_RELEASE_KEY is live; the release server's update API offers it by its rules."
+      # The repository's Releases page lists stable releases only, each with the
+      # stable notes this promotion rendered and verified byte for byte against
+      # the published notes.md above. Idempotent: a re-run of a promotion keeps
+      # a release that already exists. Candidates never get one.
+      - name: Create the GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="$GITHUB_WORKSPACE/bundle/$STABLE_RELEASE_KEY/notes.md"
+          if gh release view "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "The GitHub release $STABLE_TAG already exists; keeping it."
+          else
+            gh release create "$STABLE_TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$STABLE_TAG" --notes-file "$notes"
+            echo "Created the GitHub release $STABLE_TAG."
+          fi
       # The stable version is public and the pointers moved, so the README's
       # release badge follows here: the promote mode is the only writer of
       # stable releases, so the badge names exactly what it published.

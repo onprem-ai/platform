@@ -171,6 +171,15 @@ class _Scratch:
             remote=True,
         )
 
+    async def fetch_history(self, commit: str) -> None:
+        """Every commit ``commit`` descends from, with its trees and without file
+        contents: what ``git log`` on a path and an ancestry question need."""
+        await self.git(
+            ["fetch", "--quiet", "--filter=blob:none", "--no-tags", "--", self.own.repository_url, commit],
+            f"fetching the history of commit {commit}",
+            remote=True,
+        )
+
 
 async def list_repository_files(registry_row: ModelCatalogRow, commit: str) -> list[RepositoryFileEntry]:
     """Every regular file of the repository at ``commit``, with its size."""

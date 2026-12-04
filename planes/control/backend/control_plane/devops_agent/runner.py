@@ -507,7 +507,7 @@ class DevopsAgentRun:
             return await self._call_with_retries(lambda: model.ainvoke([prompt, *view]))
 
         async def call_model(state: MessagesState) -> dict[str, list[BaseMessage]]:
-            state_messages: list[BaseMessage] = state["messages"]
+            state_messages: list[BaseMessage] = list(state["messages"])
             # At most one compaction per model call: by threshold before it, or after
             # the model refused it as too long. A call that is still too long after its
             # compaction ends the run with the reason.

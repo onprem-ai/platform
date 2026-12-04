@@ -256,6 +256,8 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/devops-agent/threads/get",
         "/api/v1/devops-agent/threads/delete",
         "/api/v1/devops-agent/threads/download",
+        # Added with compaction: who chats with the agent compacts a conversation.
+        "/api/v1/devops-agent/threads/compact",
         "/api/v1/alerts/rules",
         "/api/v1/alerts/active",
         # Added with alert notifications: an Operator reads settings, so it reads the

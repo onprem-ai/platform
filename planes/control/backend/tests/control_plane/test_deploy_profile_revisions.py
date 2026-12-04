@@ -5,7 +5,6 @@ real commits, a real merge, and a commit outside every profile, and the history 
 ``git log`` on the profile's directory answers.
 """
 
-import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +20,8 @@ from control_plane.deploy_profile_revisions import (
     parse_commit_subject,
 )
 from control_plane.models import ModelCatalogRow
+from tests.control_plane.catalog_history_test_support import CatalogRepository as _Repository
+from tests.control_plane.catalog_history_test_support import git as _git
 from tests.control_plane.git_https_server import git_http_server
 
 CATALOG = "0199e1a2-0000-7000-8000-0000000d4af7"
@@ -63,50 +64,6 @@ def test_a_commit_subject_is_parsed_as_the_website_parses_it(subject, profile, e
         parsed.text,
         parsed.pull_request_number,
     ) == expected
-
-
-def _git(directory: Path, *arguments: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(directory), *arguments],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={
-            "GIT_AUTHOR_NAME": "___probe___",
-            "GIT_AUTHOR_EMAIL": "probe@example.invalid",
-            "GIT_COMMITTER_NAME": "___probe___",
-            "GIT_COMMITTER_EMAIL": "probe@example.invalid",
-            "PATH": "/usr/bin:/bin:/usr/local/bin",
-            "HOME": str(directory),
-        },
-    ).stdout.strip()
-
-
-def _commit(work: Path, path: str, content: str, subject: str) -> str:
-    target = work / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    _git(work, "add", "--all")
-    _git(work, "commit", "--quiet", "-m", subject)
-    return _git(work, "rev-parse", "HEAD")
-
-
-class _Repository:
-    """One catalog's repository on the test git server, with a working copy to commit in."""
-
-    def __init__(self, root: Path, tmp_path: Path, model_catalog_id: str) -> None:
-        self.bare = root / "catalogs" / f"{model_catalog_id}.git"
-        subprocess.run(
-            ["git", "init", "--quiet", "--bare", "--initial-branch", "main", str(self.bare)], check=True
-        )
-        self.work = tmp_path / f"work-{model_catalog_id}"
-        subprocess.run(["git", "init", "--quiet", "--initial-branch", "main", str(self.work)], check=True)
-
-    def commit(self, path: str, content: str, subject: str) -> str:
-        return _commit(self.work, path, content, subject)
-
-    def push(self) -> None:
-        _git(self.work, "push", "--quiet", "--force", str(self.bare), "main:main")
 
 
 def _row(model_catalog_id: str, current_revision: str | None, subdirectory: str | None = None) -> ModelCatalogRow:

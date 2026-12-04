@@ -366,8 +366,9 @@ func retryBackOff(initial, maximum time.Duration) *backoff.ExponentialBackOff {
 //
 // The loop NEVER acknowledges: a record on a wire is not a record the
 // consumer stored. The durable cursor moves only through
-// AcknowledgeCursor, which the consumer's handshake — never this loop —
-// calls. That is the ack-only-after-durable-processing guard.
+// AcknowledgeCursor, which is called with a cursor the consumer stated (in
+// its handshake, or while the connection stays up) — never by this loop.
+// That is the ack-only-after-durable-processing guard.
 func Deliver[Record any](ctx context.Context, stream *Stream[Record], cursor uint64, loop Loop[Record]) {
 	sentUpTo := int64(0)
 	replayDone := false

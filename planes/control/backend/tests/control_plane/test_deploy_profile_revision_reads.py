@@ -11,12 +11,15 @@ from httpx import ASGITransport, AsyncClient
 from control_plane.auth import require_user
 from control_plane.catalog_git import catalog_git_token
 from control_plane.config import settings
+from control_plane.catalog_import import import_model_catalog_content
 from control_plane.database import get_session
+from control_plane.document_object_store import MemoryDocumentObjectStore
+from control_plane.model_catalog_built_state import model_catalog_built_states
 from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission, Role
 from tests.control_plane.accounts import account
 from tests.control_plane.catalog_history_test_support import CatalogRepository
-from tests.control_plane.catalog_test_support import hold_built_deploy_profile
+from tests.control_plane.catalog_test_support import test_profile_compose, test_profile_marker
 from tests.control_plane.git_https_server import git_http_server
 from tests.control_plane.model_weight_test_support import add_desired_inference_service, inference_node_row
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
@@ -30,18 +33,17 @@ PROFILE = "gpu-a/model-x"
 
 
 class _Harness:
-    def __init__(self, client, sessions, repositories, commits, server) -> None:
+    def __init__(self, client, sessions, repositories, commits, server, object_store) -> None:
         self.client = client
         self.sessions = sessions
         self.repositories = repositories
         self.commits = commits
         self.server = server
+        self.object_store = object_store
 
     async def set_current_revision(self, model_catalog_id: str, commit: str) -> None:
-        async with self.sessions() as database_session:
-            row = await database_session.get(ModelCatalogRow, model_catalog_id)
-            row.current_model_catalog_revision_id = commit
-            await database_session.commit()
+        """Import the catalog at ``commit``, as an update to it (or a pin back to it) does."""
+        await _import_at(self.sessions, self.object_store, model_catalog_id, commit)
 
     async def deploy_at(self, model_catalog_id: str, commit: str, *, removed: bool = False) -> str:
         """One service of PROFILE with one replica, recorded as deployed at ``commit``."""
@@ -62,6 +64,11 @@ class _Harness:
             return service.inference_service_id
 
 
+async def _import_at(sessions, object_store, model_catalog_id: str, commit: str) -> None:
+    async with sessions() as database_session:
+        await import_model_catalog_content(database_session, object_store, model_catalog_id, git_commit=commit)
+
+
 @pytest.fixture
 async def revisions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     secret_key_file = tmp_path / "object_storage_secret_key"
@@ -79,12 +86,22 @@ async def revisions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         for catalog_id in (GITHUB, PUSHED):
             repository = CatalogRepository(root, tmp_path, catalog_id)
             commits_here = {
-                "x1": repository.commit(f"{PROFILE}/ai-deploy.yaml", "one\n", "feat(catalog): model-x: first"),
+                "x1": repository.commit_files(
+                    {
+                        f"{PROFILE}/ai-deploy.yaml": test_profile_marker("model-x-1"),
+                        f"{PROFILE}/compose.yaml": test_profile_compose(),
+                    },
+                    "feat(catalog): model-x: first",
+                ),
                 "x2": repository.commit(
-                    f"{PROFILE}/compose.yaml", "two\n", "fix(catalog): drop shm_size from model-x (#79)"
+                    f"{PROFILE}/ai-deploy.yaml",
+                    test_profile_marker("model-x-2"),
+                    "fix(catalog): drop shm_size from model-x (#79)",
                 ),
                 "readme": repository.commit("README.md", "words\n", "docs: readme"),
-                "x3": repository.commit(f"{PROFILE}/ai-deploy.yaml", "three\n", "Update model-x by hand"),
+                "x3": repository.commit(
+                    f"{PROFILE}/ai-deploy.yaml", test_profile_marker("model-x-3"), "Update model-x by hand"
+                ),
             }
             repository.push()
             repositories[catalog_id] = repository
@@ -103,15 +120,16 @@ async def revisions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                         source_location=source,
                         git_ref="main",
                         git_subdirectory=None,
-                        current_model_catalog_revision_id=commits["x3" if catalog_id == GITHUB else "pushed-x3"],
                         retained_revisions=3,
                         enabled=True,
                         created_at=datetime.now(UTC),
                     )
                 )
             await database_session.commit()
-        for catalog_id in (GITHUB, PUSHED):
-            hold_built_deploy_profile(catalog_id, PROFILE, {"display": {"name": "Model X"}})
+        object_store = MemoryDocumentObjectStore()
+        model_catalog_built_states.use_object_store(object_store)
+        await _import_at(sessions, object_store, GITHUB, commits["x3"])
+        await _import_at(sessions, object_store, PUSHED, commits["pushed-x3"])
 
         async def override_get_session():
             async with sessions() as database_session:
@@ -123,9 +141,10 @@ async def revisions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "___probe___-admin", Role.ADMINISTRATOR, user_id=uuid.uuid4()
         )
         fastapi_app.dependency_overrides[get_session] = override_get_session
+        fastapi_app.state.document_object_store = object_store
         try:
             async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
-                yield _Harness(client, sessions, repositories, commits, server)
+                yield _Harness(client, sessions, repositories, commits, server, object_store)
         finally:
             fastapi_app.dependency_overrides.clear()
             await engine.dispose()
@@ -282,9 +301,8 @@ async def test_a_cursor_that_is_no_row_of_the_list_is_refused(revisions: _Harnes
 
 
 async def test_a_profile_that_does_not_read_still_has_its_history(revisions: _Harness):
-    hold_built_deploy_profile(GITHUB, "gpu-a/model-broken", None, valid=False)
     repository = revisions.repositories[GITHUB]
-    broken = repository.commit("gpu-a/model-broken/ai-deploy.yaml", "no\n", "feat: broken")
+    broken = repository.commit("gpu-a/model-broken/ai-deploy.yaml", "not: a profile\n", "feat: broken")
     repository.push()
     await revisions.set_current_revision(GITHUB, broken)
 

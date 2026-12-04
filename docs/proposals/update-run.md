@@ -1,0 +1,623 @@
+# The update run: one click through every update step
+
+Status: proposed 2026-12-04. No implementation yet. It builds on
+`docs/architecture/updates.md` and `docs/proposals/update-api.md` and changes one of
+their decisions (D6), in the way the section "What changes in the update rules" says.
+Everything else about the update path stays as it is.
+
+## Why
+
+The update machinery is robust, but the operator does its bookkeeping by hand:
+
+- The control plane and each inference node are updated with separate clicks.
+- The control plane never skips a minor release, so an installation that is three
+  minor releases behind needs the sequence "update the control plane, wait, update
+  each inference node, wait" several times. The operator has to come back to the
+  Updates page after every step and know what comes next.
+- While a step runs, the page shows one phase word and one line of text. During the
+  control plane's own switch it shows nothing for minutes. A person cannot tell a
+  slow download from a stuck update.
+
+The ideal: the operator clicks once, and the platform takes every step the release
+server offers, in the right order, until nothing is offered any more. Meanwhile the
+page shows which steps are done, which one runs, and what that step is doing right
+now.
+
+## Goals
+
+- **One click, one consent, the whole path.** A single action updates the control
+  plane and every inference node through every step the release server offers.
+- **The run continues without the browser** and across the control plane's own
+  restarts.
+- **The page shows the run:** a list of steps with their state, the phases of the
+  running step, a small live log window, and download progress.
+- **Everything the button does is possible over the API and MCP.**
+
+## Not goals
+
+- **No change to the update path.** The release server still names every step. The
+  platform still holds no update rule and compares no releases as older or newer.
+- **No second update mechanism.** A step of a run is the same update request, the
+  same update job and the same node update as today, with the same rollback.
+- **The two tables of the Updates page stay,** with their per-machine update buttons.
+  An operator can still take one step by hand.
+- **No air-gapped update** (still D8 of the update API) and no parallel node updates.
+
+## What must never happen
+
+- A run names or computes a target release. A run has no target: it ends when the
+  release server offers nothing.
+- A run takes a step the release server did not just offer, or takes a second step
+  without asking again.
+- A run continues after a failed or rolled-back step.
+- A machine starts or repeats an update after its run ended.
+- A run hides a step's failure, or shows "running" without a deadline while nothing
+  can answer.
+
+## What changes in the update rules
+
+`docs/architecture/updates.md` says: "A step is never skipped and never chained. After
+each step the installation asks again." D6 says: "The control plane never chains
+updates by itself; the operator starts each step."
+
+The purpose of both is that every update path is one that was tested: each step is the
+one defined next step from the release that is installed, decided by the release
+server at that moment. An update run keeps all of this. It changes only who presses
+the button for the next step:
+
+| | Today | With an update run |
+|---|---|---|
+| Who names the release of a step | the release server | the release server |
+| When is it asked | before every step | before every step |
+| What starts the step | the operator's click | the operator's click, or the run the operator started |
+| What a failed step does | goes back, stops | goes back, stops the run |
+
+D6 becomes: **One update at a time. Every step is the one the release server names
+when it is asked after the step before it. The operator starts each step, or starts
+one update run that starts each step for them.**
+
+The sentence in `updates.md` becomes: "A step is never skipped. After each step the
+installation asks again; an update run asks for the operator." The principle "an
+update has one defined next step, nobody picks a target" is untouched.
+
+## Approaches
+
+Three ways to drive the run were considered.
+
+1. **The control plane drives it** (chosen). The run is a record in PostgreSQL. A loop
+   in the control-plane backend looks at the facts, decides the one next action and
+   requests it through the same code as the existing update requests. After the
+   control plane's own update, the backend of the new release finds the unfinished
+   run and continues it.
+   - For: works with the browser closed, works over the API and MCP, survives the
+     control plane's restart, fits "business logic resides in the backend".
+   - Cost: a run started by one release is continued by the next one, so the run's
+     record is read by more than one release (below, "A run is read by two
+     releases").
+2. **The browser drives it.** The page calls the existing routes one after the other.
+   No backend change. Rejected: the run stops when the tab closes or the laptop
+   sleeps, it does not exist for the API or MCP, and it puts ordering logic into the
+   frontend.
+3. **The program on the machine drives it** (`onprem-ai-ctl`). It is outside the
+   containers, so the control plane's restart does not interrupt it. Rejected: it
+   cannot update an inference node without the control plane, and the update replaces
+   the program itself at every step, so it has the same hand-over as approach 1 with
+   more parts.
+
+## First: a step has a definite outcome
+
+A loop that decides "the step ended healthy, take the next one" needs each step's
+outcome as a stored fact. The control plane's step has one today
+(`control_plane_software_update_requests.outcome`). The inference node's step does
+not, and a run cannot be built on it as it is:
+
+| Today (inference node step) | Why a run cannot use it |
+|---|---|
+| The request row holds no outcome. The state of an update is the newest notice after the request, matched by time (`software_updates/components.py`, `routes.py`), with the node's clock against the control plane's. | A notice is "progress, not outcome" (`software_updates/ingest.py`). Some failures send no last notice, and a `failed` notice can be followed by `healthy` for the same attempt. |
+| Only `rolled-back` withdraws the release pinned for the node. After `failed` the pin stays, and the node tries again each time it gets its desired state. | A node could update, or go into maintenance, after its run ended as failed. |
+| A pin on a node that is not connected counts as "in progress" without end. | The loop would wait forever. |
+| The node's update request has no check for an update that already runs. | "One update at a time" holds only for the control plane today. |
+
+So the inference node's update request gets the same shape as the control plane's.
+This is useful without a run too: it gives the Updates page and the history a true
+outcome.
+
+- **The request row records how it ended.**
+  `inference_node_software_update_requests` gets the columns the control plane's
+  request row has: `from_version`, `outcome` (`healthy`, `failed`, `rolled-back`),
+  `outcome_message`, `finished_at`, `error_report_id`.
+- **The control plane decides the outcome, once, from facts it holds:**
+  - `healthy`: the node is connected and reports the request's release as the one it
+    runs. This is the durable fact `ingest.py` already names. It is a check for the
+    same release, not a comparison of older and newer.
+  - `rolled-back`: the node's `rolled-back` notice for this request.
+  - `failed`: the node's `failed` notice with no `healthy` after it within the node's
+    health window, or the request's deadline passed.
+- **A notice names its request.** The pin in the desired state carries the request's
+  id, and the node's notices repeat it (one new field each; the contract only grows).
+  A node on a release without the field is matched by time, as today.
+- **A request that ended `failed` withdraws its pin,** as `rolled-back` does today.
+  The node is then sent no update until somebody asks again.
+- **A request has a deadline,** from the real timeouts: the download's retries, the
+  maintenance grace period, the 120 seconds health window. A node that disconnects
+  for longer than that during its update ends the request as `failed`.
+- **One update at a time for a node:** a second request for a node whose request is
+  open is refused.
+
+For the control plane's step, two things are added:
+
+- **Every phase of the update job has a timeout of its own** (today only the health
+  wait has one). The run never declares a step failed that may still be running: a
+  step that takes too long is ended by the update job itself, which then goes back
+  and cleans up, and the run reads that outcome.
+- **The outcome is recorded by the backend, not by a page.** Today the row's outcome
+  is written when somebody reads the status route. The loop reads the update job's
+  final status itself.
+
+## The update run
+
+**An update run** (`software_update_run`) is one operator's consent to take every
+update step the release server offers, until it offers none.
+
+### The loop
+
+The loop has no plan and no list of steps to come. Each time it runs, it reads the
+facts and takes at most one action:
+
+1. A control plane update is running, or an update request of an inference node is
+   open: wait. (Every open request has a deadline, so this wait ends.)
+2. The last step of this run ended `failed` or `rolled-back`: end the run as `failed`.
+3. The operator asked to stop the run: end the run as `stopped`.
+4. Ask the release server (`get-next-update`), as every update request does today.
+5. The control plane is offered a release: request the control plane's update.
+6. Otherwise, take the first inference node, in the order of the Updates page, whose
+   update can be requested now: it is connected, it is offered a release with
+   `in-place`, or with `in-place-with-maintenance` and the run has the consent, and
+   nothing else makes its update unavailable. Request that one node's update.
+7. Otherwise nothing can be done: end the run. The outcome is `up-to-date` when no
+   machine is offered a release, and `incomplete` when machines are left (below).
+
+Because every pass starts from the facts, the loop needs no memory of its own. A
+backend that starts in the middle of a run does the same as one that ran from the
+start. A request that is refused in rule 5 or 6 ends the run as `failed` with the
+refusal's reason; the loop never asks the same thing twice.
+
+### The order
+
+Rule 5 before rule 6 gives the order: the control plane goes as far as the release
+server offers, then the inference nodes catch up, each in one jump straight to the
+control plane's release. When the 3-minor window stops the control plane, the release
+server offers it nothing, the nodes catch up, and the control plane continues.
+
+We do not update the nodes after every control plane step: each node would restart
+once per minor release, and with `in-place-with-maintenance` its models would stop
+each time. The release server already guarantees that every state on the way is a
+supported one.
+
+Inference nodes are updated one at a time, so an installation with several nodes
+never loses all of them at once. A node's step is `healthy` only when the node is
+connected again on the new release, and the run waits until the node has left the
+maintenance its update put it in before it takes the next node.
+
+### The consent
+
+Starting a run is one consent for all of its steps. It carries `accept_maintenance`,
+the same word as the single update request: the run may put an inference node into
+maintenance when the release server says the node's update needs it. This includes a
+node and a reason that appear only after a later control plane step. The dialog says
+so, and lists the nodes that need maintenance now, with the release server's reason.
+Without the consent the run still starts, and such a node is left out and listed.
+
+### What a run leaves out
+
+A run never blocks on a machine it cannot update. It leaves the machine out and says
+so, in the panel while it runs and in the run's result:
+
+- an inference node that is not connected;
+- an inference node whose `update_method` is `reinstall` (the operator's own step);
+- an inference node that needs maintenance, when the run has no consent for it;
+- an inference node whose update is unavailable for another reason the control plane
+  already names (`update_unavailable_reason`);
+- the control plane, when the release server offers it nothing and gives a reason
+  (for example the nodes above are too far behind).
+
+A run that ends with a machine left out has the outcome `incomplete`. Its
+`outcome_message` names each machine with its reason and the next step, in the
+release server's own words where it gave them.
+
+### How a run ends
+
+| Outcome | Meaning |
+|---|---|
+| `up-to-date` | The release server offers no release to any machine. |
+| `incomplete` | Nothing more can be done by the run, and machines are left. |
+| `failed` | A step failed or went back, or the run itself could not continue. The run names the step, its message and its error report. |
+| `stopped` | The operator stopped the run. |
+
+- **Stop takes effect after the current step.** A running step is never interrupted:
+  it ends healthy or goes back by itself, as today. Nothing is undone: the steps that
+  ended healthy stay.
+- **There is no resume.** After `failed`, `incomplete` or `stopped`, the operator
+  starts a new run. It begins from the facts, so it continues where the installation
+  stands.
+- **A failed run can leave the control plane ahead of its inference nodes,** by as
+  much as the release server's window allows. That is a supported state. The panel
+  says which machines are on which release.
+- **The release server cannot be reached:** the run asks again for 10 minutes and
+  shows that it does, with one error report for the streak. Then it ends as `failed`
+  with today's operator message (`Cause:`, `Fix:`, `Report:`).
+
+### One update at a time, also by hand
+
+- While a run is active, an update request from the page or the API that is not the
+  run's own is refused with HTTP 409 and the reason "an update run is active: stop it
+  first". The buttons in the two tables are disabled with that reason.
+- Starting a run is refused while a control plane update runs. Open requests of
+  inference nodes do not refuse it: the loop waits for them (rule 1).
+- `sudo onprem-ai-ctl update` on the machine is not refused: it works without the
+  control plane, and it must keep doing so. The loop sees its update as a running
+  control plane update, waits, and continues from the facts.
+
+### A run is read by two releases
+
+The control plane's own update is a step of the run, so the backend that starts the
+run and the backend that continues it are of different releases. The rules for what
+more than one release reads apply (`updates.md`, "read tolerantly"):
+
+- The run's record holds only what the loop cannot derive: who started it, when, the
+  consent, the stop request, and how it ended. The steps are not stored in it. They
+  are the update request rows that carry the run's id.
+- A later release only adds columns. It never changes the meaning of one.
+
+The first release with update runs cannot be reached by a run: the installed release
+has no loop. The operator takes the steps to it by hand, as today.
+
+### A run and the database restore
+
+A control plane update that goes back restores the database from the dump taken
+before the switch. What that does to a run:
+
+- **The step's own dump** is taken after the run's row and the step's request row
+  were written. The restored backend finds both, reads the update job's final status
+  and ends the run as `failed`.
+- **A stop request made between the dump and the restore is lost.** It does not
+  matter: the step went back, so the run ends as `failed` anyway.
+- **An earlier, interrupted update is the hole.** A new update job first recovers an
+  interrupted earlier update and restores that update's older dump
+  (`RecoverInterruptedUpdate`). A run started after that dump would lose its row.
+  So a run never starts on top of an interrupted update: `runs/start` asks the
+  update job's recovery to finish first, and writes the run's row only after it. How
+  the backend triggers the recovery alone is left to the builder; it must be solved
+  in the first step of the plan, with a test.
+
+## What is stored
+
+Checked with the rule "extend existing data structures" (`CLAUDE.md`). One new table
+is proposed, and it needs the human's approval before it is written.
+
+**New: `software_update_runs`** ("an operator's consent to take every offered update
+step, and how that ended").
+
+| Column | Meaning |
+|---|---|
+| `software_update_run_id` | The run's id. |
+| `requested_by_user_id`, `requested_at` | Who gave the consent, and when; the user is NULL for a control plane API key, as on the update request rows (the audit entry names the key). |
+| `accept_maintenance` | The consent for maintenance. |
+| `stop_requested_at`, `stop_requested_by_user_id` | The request to stop after the current step; NULL without one. |
+| `finished_at`, `outcome` | NULL while the run is active; then one of the four outcomes (a check constraint). |
+| `outcome_message` | Operator text: the reason of a `failed` run, the machines an `incomplete` run left out. No code reads it to decide anything. |
+| `error_report_id` | The report of a `failed` run. |
+
+At most one run is active: a partial unique index on the rows with no `finished_at`.
+
+Existing structures considered, and why each does not fit:
+
+- **`control_plane_software_update_requests` and
+  `inference_node_software_update_requests`:** each row is one request for one
+  machine. A run exists before its first step and between steps, when no request row
+  is open, and its consent and stop request belong to no single step.
+- **`control_plane_audit_log`:** records that something was done. No code may re-read
+  it to decide what to do next.
+- **Redis:** not authoritative. A run must survive every restart.
+- **The update job's status file:** it is one machine's file about one step, and the
+  control plane is stateless.
+
+**Extended:**
+
+- `control_plane_software_update_requests` and
+  `inference_node_software_update_requests` each get the nullable column
+  `software_update_run_id`: the run that made the request, NULL for a request by
+  hand. This is how a run's steps are found.
+- `inference_node_software_update_requests` gets `from_version`, `outcome`,
+  `outcome_message`, `finished_at` and `error_report_id` ("First: a step has a
+  definite outcome").
+- The pin in the desired state and `SoftwareUpdateNotice` each get the request's id.
+
+The start, the stop request and the end of a run are audited. Each step is audited as
+an update request. (Finding: the inference node's update request writes no audit
+entry today; the control plane's does.)
+
+## The API
+
+Command-oriented routes in the existing `software-updates` domain. Every route is an
+MCP operation.
+
+| Route | Does |
+|---|---|
+| `POST /api/v1/software-updates/runs/start` | Starts a run. Body: `accept_maintenance`, `dry_run`. Answers the run's id. With `dry_run` it changes nothing and answers what the run would do first and which machines it would leave out. Refused with 409 while a run is active or a control plane update runs. |
+| `POST /api/v1/software-updates/runs/stop-after-current-step` | Asks the active run to stop. Body: `software_update_run_id`. Interrupts nothing and undoes nothing. |
+| `GET /api/v1/software-updates/runs/get` | One run by its id, with its steps (below). |
+| `GET /api/v1/software-updates/runs/list` | The runs, newest first, without their steps, paged (`limit`, a cursor), with `total`. The first row is the active run when there is one. |
+
+The dialog before the start reads `runs/start` with `dry_run`. The two table routes
+do not answer everything it needs: they carry no `update_method` and no reason code,
+and "not connected" hides a reinstall verdict.
+
+`runs/get` answers what the page draws. The backend assembles it from the request
+rows, the node's notices and the update job's status. The frontend computes nothing.
+Field names follow the existing update routes (`from_version`, `target_version`).
+
+```yaml
+software_update_run_id: 0b7e...
+requested_at: 2026-12-04T09:12:03Z
+requested_by: admin@example.com
+accept_maintenance: true
+outcome: null                      # active; then up-to-date, incomplete, failed, stopped
+outcome_message: null
+error_report_id: null
+stop_requested_at: null
+waiting_for_release_server_until: null
+steps:                             # the run's update requests, in the order they were made
+  - step_number: 1
+    machine_kind: control-plane    # or inference-node
+    machine_name: cp-1             # the machine's hostname, or the node's name
+    from_version: 5.10.2
+    target_version: 5.10.4
+    outcome: healthy               # null while it runs; then healthy, failed, rolled-back
+    requested_at: ...
+    finished_at: ...
+    outcome_message: null
+    error_report_id: null
+  - step_number: 2
+    machine_kind: control-plane
+    machine_name: cp-1
+    from_version: 5.10.4
+    target_version: 5.11.3
+    outcome: null
+    phases:                        # only for the step that runs
+      - {phase: downloading, state: running, progress: {completed: 4, total: 11, unit: images}}
+      - {phase: migrating, state: waiting}
+      - {phase: switching, state: waiting}
+      - {phase: verifying, state: waiting}
+    deadline_at: 2026-12-04T09:41:00Z
+    control_plane_answers_again_by: null   # set before the switch
+    console_log_stream_id: null    # a node's step, when the node sends its update log
+left_out:                          # machines the run cannot update, as of now; null once it ended
+  - machine_kind: inference-node
+    machine_name: node-b
+    reason_code: reinstall-required
+    message: "Releases before 5.4.0 cannot update in place. ..."
+newest_version: 5.12.1             # the release server's information; not a target
+```
+
+- **Steps to come are not listed.** The platform does not know them: only the release
+  server knows the path, and it is asked after each step. The list shows the steps
+  taken and the one that runs. Below them, one line says what happens next: "Then:
+  ask for the next step. Newest release: 5.12.1." (See "Open" for a preview from the
+  release server.)
+- **Phases are shown for the running step only.** The update job's status holds its
+  current phase, not a history, and a finished step needs none: it shows its outcome
+  and its duration, and its log stays readable.
+- **The two phase vocabularies stay.** A control plane step shows the update job's
+  phases, a node step the node's. The backend gives each phase one of four states
+  (`waiting`, `running`, `done`, `failed`), so the page draws both the same way.
+
+## The page
+
+The Updates page keeps its two tables. Two things are added. Both are always drawn.
+
+**The button "Update all"** at the top right of the page. With nothing offered to
+any machine it is disabled, with the info text "Everything is up to date". While a
+run is active it is disabled with "An update run is active".
+
+A click opens the dialog. Each section is always there; an empty one says "None".
+
+```
+Update all                                                        [x]
+
+The platform takes every update step that is offered, one after
+the other: first the control plane, then each inference node.
+You can close this page. The update continues.
+
+First step        Control plane  5.10.2 -> 5.10.4
+Newest release    5.12.1
+
+Needs maintenance (models stop during the update)
+  node-a          GPU driver interface changes in 5.11
+
+Not updated by this run
+  node-b          Reinstall needed: releases before 5.4.0 cannot
+                  update in place.
+  node-c          Not connected.
+
+[x] Inference nodes may go into maintenance when their update
+    needs it, also in a later step.
+
+                                        [Cancel]  [Start update]
+```
+
+**The run panel** above the two tables. It shows the active run, or else the newest
+one. Before the first run it shows "No update run yet".
+
+```
+Update run   started 09:12 by admin@example.com        [Stop after this step]
+
+ ok  1  Control plane   5.10.2 -> 5.10.4                 healthy, 3 min
+ >>  2  Control plane   5.10.4 -> 5.11.3                 running, 2 min
+          ok  Download      11 of 11 images
+          >>  Database      migrating
+          --  Switch
+          --  Health check
+     Then: ask for the next step. Newest release: 5.12.1
+
+ Not updated by this run:  node-b (reinstall needed)   node-c (not connected)
+
+ +--------------------------------------------------------------------------+
+ | 09:17:41 pulled api-gateway (9 of 11)                                    |
+ | 09:17:55 pulled frontend (11 of 11)                                      |
+ | 09:17:56 database dump written (412 MB)                                  |
+ | 09:17:58 migration 0231 ... ok                                           |
+ | 09:18:02 migration 0232 ...                                              |
+ +--------------------------------------------------------------------------+
+```
+
+- **States are never color alone:** each row has an icon and a word (WCAG 2.2 AA).
+- **"Stop after this step"** is disabled, with the reason, when no run is active or a
+  stop is already requested.
+- **The log window** is about 6 lines high, follows the newest line, and opens to
+  full height on a click. It shows the log of the running step, or of the step the
+  operator selects. It is the existing `ConsoleLogPanel`.
+- **While the control plane switches,** nothing can answer. The last answer before
+  the switch carries `control_plane_answers_again_by`. The page then shows "The
+  control plane is restarting. It answers again by 09:24." and keeps asking. After
+  that time it shows a failure with the next step, never an endless spinner. This is
+  the rule of https://github.com/onprem-ai/platform/pull/14, used for the whole run.
+- **A failed run** keeps its panel: the failed step is open, with its message in the
+  `Cause:` / `Fix:` / `Report:` layout, the link to the error report, and its log.
+- **Earlier runs** are in a history dialog, like the tables' histories.
+
+The page reads `runs/get` every 2 seconds while a run is active, as the control
+plane's card does today. No new Socket.IO channel is needed: the control plane's
+steps can only be polled anyway, because the connection drops during the switch. A
+node's log lines arrive over the existing console log channel.
+
+## The live detail
+
+The log window and the download progress need new reporting in the two update
+mechanisms.
+
+### The log
+
+| Step | Source today | Proposed |
+|---|---|---|
+| Control plane | `state/updates/<request_id>.log` on the machine. The update-sidecar answers its last 5 lines. | The update-sidecar answers the log from a byte offset (bounded size). A new read route `control-plane/software-updates/read-log` passes it on. The log is complete after the restart, because it is a file that the update job writes. |
+| Inference node | Only the notices: one phase and one message each. | The node's updater sends its log as a console log stream with the source `CONSOLE_LOG_SOURCE_NODE_SOFTWARE_UPDATE` (already in the contract, without a producer) and the update request's id as `operation_reference`. The stream gets replay and its archive from the existing machinery. |
+
+Until a node runs a release that sends its update log, the window shows the node's
+notices as lines. They always exist.
+
+The control plane's log does not go into `console_log_streams`: that table's rows
+belong to an inference node, and the log's home is already the update job's file.
+
+### Download progress
+
+| Step | Today | Proposed |
+|---|---|---|
+| Control plane images | `compose pull --quiet`: no progress. | The update job pulls the images one after the other and reports "image 4 of 11" with the image's name, in the status file and the log. Bytes per image are not proposed: the output of docker and podman differs and changes. |
+| Inference node files | Each file is read whole into memory; the notice names the file. | The node downloads each file as a stream to disk and reports `completed_bytes` and `total_bytes` (two new fields on `SoftwareUpdateNotice`, at most one notice per 2 seconds). The page shows a bar and a rate, as it does for model downloads (`observed_progress.py`). |
+
+### Which release brings what
+
+The code that carries out a step is not always the newest:
+
+- **A control plane step** is carried out by the target release's update job. So the
+  image counter, the phase timeouts and the full log work from the first update to a
+  release that has them.
+- **A node step** is downloaded and installed by the node's installed release. So a
+  node sends its request id, its update log and its byte progress only from the
+  second update on. The first one is matched by time and shows the notices.
+
+## Errors
+
+- A step's failure is the step's own, classified and reported as today. The run
+  shows the step's message and error report id on every surface: the panel, the
+  `runs/get` answer and the toast. A node's step gets its report id as a column, not
+  only inside the notice's text.
+- A failure of the loop itself (an exception, a broken invariant) is unexpected:
+  `record_error_report`, and the run ends as `failed` with the report's id.
+- A stop the operator can resolve (the release server cannot be reached, the settings
+  are not in the config file, a node went offline during its step) carries the
+  operator message of the existing refusal, with where to fix it and "then start the
+  update again". Each also leaves an error report, as every visible failure does.
+- The run never retries a failed step by itself.
+
+## Plan
+
+Each step is useful on its own and needs the ones before it.
+
+1. **Definite outcomes for a step** ("First: a step has a definite outcome"): the
+   node request's outcome columns and deadline, the request id on the pin and the
+   notice, the pin withdrawn after `failed`, one update at a time for a node, the
+   audit entry of the node's request, a timeout for every phase of the update job,
+   and the outcome recorded by the backend. The Updates page and its histories show
+   the true outcome from then on.
+2. **The run.** The table, the loop, the four routes, the refusals, the audit
+   entries, the recovery before a run, the button, the dialog and the run panel. The
+   log window shows what exists: the update job's last lines and the node's notices.
+   This step removes the repeated clicks. `docs/architecture/updates.md` and D6 of
+   `docs/proposals/update-api.md` get their new wording in the same change, and the
+   operator guide for updates describes the run.
+3. **The log.** The update-sidecar's log read with an offset and its route; the
+   node's update log as a console log stream.
+4. **Download progress.** The image counter of the update job; the streamed node
+   download with byte progress.
+
+Tests:
+
+- The loop's decisions, as a table of facts and the one action each must give
+  (rule 1 to 7), including a restart between any two actions.
+- A node's outcome: every case of the table in "First: a step has a definite
+  outcome", including `failed` then `healthy`, a failure with no last notice, and a
+  node that disconnects during its update.
+- The refusals: a second run, a request by hand during a run, a run during a control
+  plane update.
+- A run across a control plane step that goes back: the run's row is there after the
+  restore, and the run ends as `failed`. A run started with an interrupted update on
+  the machine: its row is there after the recovery.
+- `machine-e2e`, fresh-install mode: a scratch release server offers two control
+  plane steps and a node step, and one run takes all three.
+
+## Left to the builder
+
+- The loop's place in the backend and how exactly one control-plane backend instance
+  takes a pass at a time (a row lock on the run is the plain pattern).
+- The value of each deadline and timeout, from the timeouts in the code.
+- How the backend lets the update job's recovery finish before a run starts.
+- The permission of `runs/start` and `runs/stop-after-current-step`: the permissions
+  the two update requests ask for today.
+- Installations with more than one control-plane machine: the loop uses the control
+  plane's update request as it is; what it reads as "the control plane's step ended"
+  must cover every machine.
+- The exact wording of the operator texts.
+
+## Open
+
+For the human to decide:
+
+1. **The new table `software_update_runs`** ("What is stored").
+2. **The maintenance consent covers later steps too** ("The consent"). The other
+   choice is that a run stops and asks again when a node needs maintenance for a
+   reason the dialog did not show.
+3. **A major release.** The loop takes the control plane as far as the release server
+   offers. Across a major release, every inference node is then in the
+   `update_required` state at the same time until its own step: its models keep
+   running, and the control plane changes nothing else on it. If that is not wanted,
+   the order is a rule of the release server (offer the control plane nothing while a
+   node can catch up), not of the loop.
+4. **A preview of the steps to come.** The platform cannot list them. The release
+   server could add an information-only field to its answer, for example
+   `expected_versions: [5.10.4, 5.11.3, 5.12.1]`, the way `newest_release` is
+   information only. The step list could then show the steps to come in grey. It is
+   a change on the release server and no part of this proposal.
+
+## The cold reads
+
+Run 2026-12-04, each by a fresh agent shown only the excerpt.
+
+| Excerpt | Reading | Verdict and change |
+|---|---|---|
+| The routes as first drafted: `start-run`, `stop-run`, `runs/get` (with `silent_until`, `left_out`), `runs/list` | Correct: one run walks the machines one release step at a time, the caller chooses no target, one at a time. For the tasks: "update everything" is the start call, with the note that left-out machines stay behind; "control plane only, one step" is not this interface; "abort and undo" does not exist, and stop is probably between steps. Questions: is there a preview; what `accept_maintenance: false` does; whether stop interrupts or undoes; what `silent_until` means; `incomplete` against `failed`. | Passes with gaps. Closed in the interface: `dry_run` on the start call; the stop call is named `runs/stop-after-current-step`; `silent_until` is `control_plane_answers_again_by`; `outcome_message` names what an `incomplete` run left out. The routes moved under `runs/`. |
+| The table `software_update_runs` with the run id column on both request tables | Correct: one row is one "update everything" operation, and the request rows point back to it. Unsure: `accept_maintenance` (consent to downtime, or "proceed during a maintenance window"). Questions: is one active run enforced; who may request a stop with an API key; `incomplete` against `failed`; who ends a run after a crash. | Passes with gaps. Closed: a partial unique index allows one active run; `outcome` has a check constraint; the user columns are NULL for a control plane API key, as on the request rows. `accept_maintenance` keeps its name, because it is the existing word of the single update request with the same meaning. A run needs nobody to end it after a crash: the loop continues from the facts. |
+
+The reshaped routes and the new columns of the node's request row are read cold
+again when they are implemented, as the rule asks for every changed interface.

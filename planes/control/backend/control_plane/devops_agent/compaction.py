@@ -164,7 +164,9 @@ class CompactionResult(BaseModel):
     #: The position of the oldest earlier message the agent still reads in full. Equal
     #: to summary_position when it reads none of them. Null when nothing was written.
     first_kept_position: int | None
-    #: How many answers, tool results and operator messages the summary stands for.
+    #: How many earlier messages the summary covers. The agent no longer reads the
+    #: answers and tool results among them; the operator's messages among them it still
+    #: reads word for word beside the summary.
     summarized_message_count: int
     #: The summary's text; null when nothing was written.
     summary: str | None

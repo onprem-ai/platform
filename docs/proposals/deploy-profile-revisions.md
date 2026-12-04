@@ -1,6 +1,6 @@
 # Deploy profile revisions
 
-Status: proposed.
+Status: accepted (2026-12-04).
 
 A deploy profile's page gets a third tab, **Revisions**: the commits of the catalog that
 changed this profile, newest first. The tab shows which revision each running
@@ -230,6 +230,10 @@ Present:
   GPUs and environment files, no file replacements, 409 for an edited profile. A
   revision that needs another GPU count than the service runs with is refused as a
   redeploy of the current revision would be. No dry run for redeploy in this change.
+- The redeploy answer names the move: `previous_model_catalog_revision_id` (what the
+  service ran) and `model_catalog_revision_id` (what it is to run now), with or without
+  a revision in the request. A cold reader of the route said its name hides that it
+  changes the revision; the answer states it.
 - A service that runs an older revision keeps showing
   `deploy_profile_changed_since_deploy`: the catalog's current content differs from
   what it runs. That is true and wanted.

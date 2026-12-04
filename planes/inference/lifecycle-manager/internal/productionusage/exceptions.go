@@ -62,6 +62,7 @@ var productionUsageExceptions = map[string]string{
 	"internal/managementstream/fakecontrolplane.WithAuthority":                       "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.AddJoinToken":                 "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.ReceivedHeartbeats":           "fake control-plane fixture: the heartbeats the node sent, for the management-stream heartbeat test",
+	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatEventSequences":   "fake control-plane fixture: the event stream cursors the fake's heartbeat states, for the heartbeat confirmation test",
 	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatInterval":         "fake control-plane fixture: keeps the fake's heartbeat inside a test's shortened interval",
 	"internal/managementstream/fakecontrolplane.Server.StopAnswering":                "fake control-plane fixture: a control plane whose path died silently, for the dead-peer test",
 	"internal/nodeidentity/testpki.Authority.ServerTLSConfig":                        "test PKI fixture: a TLS server a test dials directly",

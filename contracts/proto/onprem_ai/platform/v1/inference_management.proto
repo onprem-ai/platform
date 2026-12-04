@@ -156,9 +156,26 @@ message ControlPlaneMessage {
 // a message, not as HTTP/2 PING frames, because the edge proxy terminates TLS and
 // HTTP/2 between the inference node and the control plane, and PING frames end at
 // the edge. docs/architecture/timeouts-and-liveness.md.
+//
+// The control plane's heartbeat also confirms the node's event streams while the
+// stream stays up: the three fields below. The node sets none of them, and the
+// control plane reads none of them from a node.
 message ManagementStreamHeartbeat {
-  // Counts from 1 per stream and per side, so a log shows a gap.
+  // Counts from 1 per stream and per side, so a log shows a gap. Nothing acts on it.
   uint64 sequence = 1;
+  // Set by the control plane only: the highest event_sequence it holds, committed in
+  // its database, in each of the node's event streams. These are the same values
+  // ControlHello carries at the handshake (ControlHello.last_received_*_event_sequence),
+  // read again from the database after the control plane handled an event on this
+  // stream; a value never moves back while the stream stays up. The node marks as
+  // delivered every event at or below a cursor that its current connection has sent,
+  // and never an event that connection has not sent, whatever the cursor says. So an
+  // event sent on a connection that stays up is confirmed within a heartbeat instead
+  // of at the next handshake. 0 confirms nothing and changes nothing on the node: the
+  // control plane holds none of that stream, or it is a release before these fields.
+  uint64 last_received_inference_service_replica_event_sequence = 2;
+  uint64 last_received_error_report_event_sequence = 3;
+  uint64 last_received_software_update_event_sequence = 4;
 }
 
 // The node asks for a new certificate at two-thirds of the current one's lifetime,

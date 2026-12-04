@@ -17,5 +17,6 @@
 //   - ack-only-after-durable-processing: the delivery loop NEVER
 //     acknowledges. What a connection has put on a wire is not what the
 //     consumer stored; the durable cursor moves only when the consumer says
-//     so (the handshake), never because records were sent.
+//     so (its handshake, or a cursor it states while the connection stays
+//     up), never because records were sent.
 package sequenceddelivery

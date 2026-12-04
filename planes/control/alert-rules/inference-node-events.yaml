@@ -20,6 +20,22 @@
 # "Report" in operator text means an error report and nothing else: the
 # payload kind error-report is named as such, every other kind is an event.
 #
+# The two delivery rules fire only while the node itself reports that its
+# delivery is failing (event_stream_delivery_failing), not on the age alone.
+# The age alone is not a fault on every node: a node counts an event as
+# delivered when the control plane confirms it, and a node of a release
+# before the control plane's heartbeat carried that confirmation hears it
+# only at its next handshake. On a connection that stays up, such a node's
+# sent events age without bound while everything works, and the age alone
+# alerted on a healthy node. What the condition gives up: an event the
+# control plane received and did not store while the node could send it. The
+# control plane writes its own error report for that one. Remove the
+# condition, back to the age alone, once no node of such a release can be
+# connected: the control plane takes no update step that leaves a node more
+# than 3 minor releases behind (docs/proposals/update-api.md), so that is
+# the fourth minor release after the one that added the heartbeat's cursors
+# (contracts/management.md, "Event streams").
+#
 # The node series carry only the inference node's id. Every rule joins the
 # display name from onprem_ai_control_plane_inference_node_connected so the alert
 # names the machine the way the Servers page does; the delivery rules join
@@ -28,14 +44,18 @@
 groups:
   - name: inference-node-events
     rules:
-      # Events waiting on the node for 10 minutes while it is connected:
-      # the control plane is not taking them, or the node cannot send them.
+      # Events waiting on the node for 10 minutes while it is connected and
+      # reports that it cannot deliver them.
       - alert: InferenceNodeEventsDelayed
         expr: >-
           (
             max by (inference_node_id, payload_kind) (
               onprem_ai_inference_node_event_stream_oldest_undelivered_age_seconds
             ) > 600
+            and on (inference_node_id, payload_kind)
+            max by (inference_node_id, payload_kind) (
+              onprem_ai_inference_node_event_stream_delivery_failing
+            ) == 1
           )
           * on (inference_node_id) group_left (display_name)
           (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected == 1) * 0 + 1)
@@ -48,13 +68,13 @@ groups:
             The inference node {{ $labels.display_name }} is connected, but
             its oldest undelivered {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event{{ else if eq $labels.payload_kind "error-report" }}error report{{ else if eq $labels.payload_kind "software-update" }}software update notice{{ else }}{{ $labels.payload_kind }} event{{ end }}
             has waited {{ $value | humanizeDuration }} to reach the control
-            plane. Until it moves, the Error reports page and the node's
-            history are missing what the node saw. The node's log names the
-            reason once when it started, and again every fifteen minutes
-            while it lasts. An event the node can never send is set aside on
-            its own, with an error report to send to support; a wait that
-            persists is usually the control plane refusing the event, so
-            check the control plane's log for the same inference node.
+            plane, and the node says that it cannot deliver it. Until it
+            moves, the Error reports page and the node's history are missing
+            what the node saw. The node's log names the reason once when it
+            started (the line "could not deliver this inference node's
+            events"), and again every fifteen minutes while it lasts. An
+            event the node can never send is set aside on its own, with an
+            error report to send to support.
 
       # The same, for an hour: whatever holds the events is not clearing on
       # its own.
@@ -64,6 +84,10 @@ groups:
             max by (inference_node_id, payload_kind) (
               onprem_ai_inference_node_event_stream_oldest_undelivered_age_seconds
             ) > 3600
+            and on (inference_node_id, payload_kind)
+            max by (inference_node_id, payload_kind) (
+              onprem_ai_inference_node_event_stream_delivery_failing
+            ) == 1
           )
           * on (inference_node_id) group_left (display_name)
           (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected == 1) * 0 + 1)

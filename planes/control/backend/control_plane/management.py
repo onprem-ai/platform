@@ -183,6 +183,11 @@ class _InboundStreamState(BaseModel):
     # (DesiredState.lifecycle_manager_release_only), and only once an operator requested
     # the update.
     update_required: bool = False
+    # The highest sequence the control plane holds of each of the node's event streams:
+    # read for ControlHello, read again after each durable event this stream stored, and
+    # sent on every heartbeat, so the node learns an event arrived while the stream
+    # stays up rather than only at its next handshake.
+    event_sequences: InferenceNodeEventSequences = InferenceNodeEventSequences()
 
 
 async def _report_unprocessable_payload(
@@ -222,6 +227,49 @@ async def _report_unprocessable_payload(
         client_ip=None,
     )
 
+
+async def _report_unreadable_event_sequences(
+    exc: BaseException, *, inference_node_id: uuid.UUID
+) -> None:
+    """The control plane stored a node's event and then could not read how far it holds
+    the node's event streams, with the whole reason.
+
+    The heartbeat keeps the last sequences it read, which stay true: the event is
+    stored, the node is only told later, on the next event this stream stores or at its
+    next handshake. Until then the node counts the event as undelivered, so the reason
+    is logged with the traceback and an error report is written.
+    """
+    logger.exception(
+        "Stored an event from inference node %s but could not read the highest event "
+        "sequences this control plane holds for it (%s: %s); its heartbeat keeps "
+        "confirming the last sequences read, and the node hears of this event on the "
+        "next one this stream stores or at its next handshake",
+        inference_node_id,
+        type(exc).__name__,
+        exc,
+    )
+    await record_error_report(
+        domain="inference-nodes",
+        operation="management stream: confirm stored events",
+        error=ErrorDetailView(
+            code=UNEXPECTED_EXCEPTION_CODE,
+            message=f"{type(exc).__name__}: {exc}",
+            retryable=False,
+            context={},
+        ),
+        exception=exc,
+        involved_object_ids={"inference_node_id": str(inference_node_id)},
+        request_capture=None,
+        authenticated_user_id=None,
+        client_ip=None,
+    )
+
+
+#: The event payloads that are one of the node's durable event streams: storing one
+#: moves a cursor the heartbeat carries.
+_EVENT_STREAM_PAYLOADS = frozenset(
+    ("inference_service_replica_event", "software_update", "error_report")
+)
 
 # The payloads the ring skips. Telemetry and heartbeats arrive from every connected
 # inference node every few seconds and add nothing to a timeline, and ``ByteSize()``
@@ -271,9 +319,10 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
     Each stream has an outbound ``asyncio.Queue``; the inbound loop runs as a task so the
     control plane can send a ``DesiredState`` at any time (``push_desired_state``).
 
-    ``ControlHello`` tells a reconnecting node the highest event sequence -- across
-    replica events and error reports, one ordered stream per node -- the control plane
-    holds for it, so the node replays exactly the events that were lost.
+    ``ControlHello`` tells a reconnecting node the highest event sequence the control
+    plane holds of each of its event streams, so the node replays exactly the events
+    that were lost. Every heartbeat repeats those sequences as they stand, so the node
+    learns that an event arrived while the stream stays up.
     """
 
     def __init__(
@@ -983,7 +1032,16 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                     message_id=str(uuid.uuid4()),
                     sent_at=_timestamp(),
                     management_stream_heartbeat=pb.ManagementStreamHeartbeat(
-                        sequence=sequence
+                        sequence=sequence,
+                        last_received_inference_service_replica_event_sequence=(
+                            state.event_sequences.inference_service_replica_events
+                        ),
+                        last_received_error_report_event_sequence=(
+                            state.event_sequences.error_reports
+                        ),
+                        last_received_software_update_event_sequence=(
+                            state.event_sequences.software_updates
+                        ),
                     ),
                 )
             )
@@ -1209,6 +1267,7 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
             event_sequences = await self._inference_node_event_cursor_reader(
                 state.inference_node_id
             )
+        state.event_sequences = event_sequences
         state.outbound.put_nowait(
             pb.ControlPlaneMessage(
                 message_id=str(uuid.uuid4()),
@@ -1676,6 +1735,38 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 inference_node_id=state.inference_node_id,
                 payload_kind=f"{event_payload} event",
             )
+            return
+        if event_payload in _EVENT_STREAM_PAYLOADS:
+            await self._read_event_sequences_again(state)
+
+    async def _read_event_sequences_again(self, state: _InboundStreamState) -> None:
+        """After an event of one of the node's event streams was handled, read what the
+        control plane now holds, for the next heartbeat to confirm.
+
+        Read from the database, never taken from the event: a handler may hold an event
+        back without storing it (a session that is no longer the node's active one), and
+        the node must only ever be told what a handshake would tell it. The read runs
+        here, on the inbound path that just stored the event, never in the heartbeat
+        loop, so a slow database cannot delay a heartbeat. A sequence never moves back.
+        """
+        if self._inference_node_event_cursor_reader is None:
+            return
+        try:
+            held = await self._inference_node_event_cursor_reader(state.inference_node_id)
+        except Exception as exc:
+            await _report_unreadable_event_sequences(
+                exc, inference_node_id=state.inference_node_id
+            )
+            return
+        confirmed = state.event_sequences
+        state.event_sequences = InferenceNodeEventSequences(
+            inference_service_replica_events=max(
+                confirmed.inference_service_replica_events,
+                held.inference_service_replica_events,
+            ),
+            error_reports=max(confirmed.error_reports, held.error_reports),
+            software_updates=max(confirmed.software_updates, held.software_updates),
+        )
 
     async def _receive_connection_event(
         self, message: pb.InferenceNodeMessage, state: _InboundStreamState

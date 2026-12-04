@@ -84,7 +84,7 @@ An inference node keeps what happens on it as events on its own disk until the c
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| InferenceNodeEventsDelayed | warning | A connected node's oldest undelivered event of one kind has waited 10 minutes to reach the control plane | Every node |
+| InferenceNodeEventsDelayed | warning | A connected node says that it cannot deliver its events of one kind, and the oldest has waited 10 minutes to reach the control plane | Every node |
 | InferenceNodeEventsStuck | critical | The same for over an hour: what happens on that node is not reaching the control plane, and it will not clear on its own | Every node |
 | InferenceNodeEventSetAside | warning | The node found an event it can never send and set it aside so the rest keep flowing; an error report was generated for support | Every node |
 

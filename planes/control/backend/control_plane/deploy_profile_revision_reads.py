@@ -1,0 +1,328 @@
+"""The read of one deploy profile's revisions: the commits of its catalog that changed
+its directory (docs/proposals/deploy-profile-revisions.md, "The read route").
+
+Its own route, not a part of the profile's record: the history comes from the catalog
+git server, never from the built state, so the profile's page reads the two side by
+side and neither waits for the other.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from datetime import datetime
+from http import HTTPStatus
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from control_plane.admin_ui import admin_ui
+from control_plane.auth import holds_permission, require_permission
+from control_plane.catalog import _enabled_registry_row, built_deploy_profile_or_refusal
+from control_plane.database import get_session
+from control_plane.deploy_profile_revisions import (
+    CatalogHistory,
+    CatalogHistoryError,
+    catalog_history,
+    parse_commit_subject,
+)
+from control_plane.models import (
+    DesiredInferenceServiceReplicaRow,
+    DesiredInferenceServiceRow,
+    ModelCatalogRow,
+)
+from control_plane.permissions import Permission
+from control_plane.schemas import User
+from control_plane.short_rows import short_rows
+
+router = APIRouter(prefix="/api/v1/model-catalog/deploy-profiles/revisions", tags=["model-catalog"])
+
+#: The most rows one page answers.
+DEPLOY_PROFILE_REVISION_LIST_MAXIMUM_LIMIT = 200
+#: A catalog whose upstream is a repository on github.com: its commits, pull requests
+#: and history have pages to link to.
+_GITHUB_REPOSITORY = re.compile(r"^https://github\.com/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$")
+
+
+class DeployProfileRevisionRow(BaseModel):
+    """One commit of the catalog that changed a file of the deploy profile."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_catalog_revision_id: str = Field(
+        description=(
+            "The catalog commit. With applied true, POST /api/v1/inference-services/deploy "
+            "and .../redeploy take it as model_catalog_revision_id to run the profile as "
+            "this commit holds it."
+        )
+    )
+    committed_at: datetime
+    subject: str = Field(description="The commit's subject, as written.")
+    change_type: str | None = Field(
+        description=(
+            "The Conventional Commits type the subject starts with, lower case (feat, fix, "
+            "docs, perf, chore, ...); null for a subject without one."
+        )
+    )
+    scope: str | None = Field(
+        description=(
+            "The scope in parentheses after the type; null when the subject has none, or "
+            "one that only repeats 'catalog' or the profile's own name."
+        )
+    )
+    breaking: bool = Field(description="true for a '!' before the subject's colon.")
+    text: str = Field(
+        description=(
+            "The subject without its type, scope, a leading '<profile name>: ' and a "
+            "trailing '(#N)': what changed, in the commit's words."
+        )
+    )
+    pull_request_number: int | None = Field(
+        description="The N of a trailing '(#N)' in the subject; null without one."
+    )
+    commit_url: str | None = Field(
+        description="The commit's page, for a catalog whose upstream is on github.com; null otherwise."
+    )
+    pull_request_url: str | None = Field(
+        description=(
+            "The pull request's page, for a catalog whose upstream is on github.com and a "
+            "subject that names one; null otherwise."
+        )
+    )
+    applied: bool = Field(
+        description=(
+            "true when the catalog's current revision is this commit or a later one: the "
+            "profile can be deployed at it. false for a commit the catalog's branch holds "
+            "and the catalog has not been updated to yet (POST "
+            "/api/v1/model-catalog/catalogs/fetch-updates applies it); it cannot be "
+            "deployed before."
+        )
+    )
+
+
+class DeployedRevision(BaseModel):
+    """One catalog commit that replicas of this deploy profile's services run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_catalog_revision_id: str = Field(
+        description=(
+            "The catalog commit the replicas were deployed at: the model_catalog_revision_id "
+            "of a replica in GET /api/v1/inference-services/list. Often a commit that did "
+            "not change this profile."
+        )
+    )
+    shown_on_revision_id: str | None = Field(
+        description=(
+            "The row of revisions those replicas run: the newest commit that changed the "
+            "profile and is that commit or an earlier one. null when the catalog's "
+            "repository no longer holds the commit."
+        )
+    )
+
+
+class DeployProfileRevisionListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revisions: list[DeployProfileRevisionRow] = Field(description="Newest first; merge commits are left out.")
+    read_at_model_catalog_revision_id: str = Field(
+        description="The head of the catalog's branch on the catalog git server, which the history was read from."
+    )
+    catalog_current_model_catalog_revision_id: str = Field(
+        description="The commit the catalog is at: what a deploy without a revision reads."
+    )
+    current_revision_id: str | None = Field(
+        description=(
+            "The newest applied row: the revision of the profile a deploy without a "
+            "revision runs. null only when no commit changed a file of the profile."
+        )
+    )
+    deployed_revisions: list[DeployedRevision] | None = Field(
+        description=(
+            "Every catalog commit that replicas of this profile's services run, each with "
+            "the row it is shown on. Empty when nothing of the profile runs; null when the "
+            "caller may not read inference services (inference-services:read)."
+        )
+    )
+    history_url: str | None = Field(
+        description=(
+            "The upstream's page of the profile directory's history, for a catalog whose "
+            "upstream is on github.com; null otherwise."
+        )
+    )
+    next_cursor: str | None = Field(
+        description="The cursor of the next page (pass it as cursor); null on the last page."
+    )
+
+
+def _github_repository_url(registry_row: ModelCatalogRow) -> str | None:
+    """The web address of the catalog's upstream repository when it is on github.com."""
+    if registry_row.source_location is None:
+        return None
+    matched = _GITHUB_REPOSITORY.match(registry_row.source_location)
+    if matched is None:
+        return None
+    return f"https://github.com/{matched.group(1)}/{matched.group(2)}"
+
+
+async def _deployed_revisions(
+    database_session: AsyncSession,
+    history: CatalogHistory,
+    model_catalog_id: str,
+    deploy_profile_path: str,
+) -> list[DeployedRevision]:
+    """Each distinct commit that a replica not being removed runs, of the services
+    deployed from this profile."""
+    deployed = (
+        await database_session.scalars(
+            select(DesiredInferenceServiceRow.model_catalog_revision_id)
+            .join(
+                DesiredInferenceServiceReplicaRow,
+                DesiredInferenceServiceReplicaRow.inference_service_id
+                == DesiredInferenceServiceRow.inference_service_id,
+            )
+            .where(
+                DesiredInferenceServiceRow.model_catalog_id == model_catalog_id,
+                DesiredInferenceServiceRow.deploy_profile_path == deploy_profile_path,
+                DesiredInferenceServiceRow.model_catalog_revision_id.is_not(None),
+                DesiredInferenceServiceReplicaRow.removal_requested_at.is_(None),
+            )
+            .distinct()
+        )
+    ).all()
+    return [
+        DeployedRevision(
+            model_catalog_revision_id=commit,
+            shown_on_revision_id=history.shown_on(deploy_profile_path, commit),
+        )
+        for commit in sorted(deployed)
+    ]
+
+
+@router.get("/list", **admin_ui(short_rows()))
+async def list_deploy_profile_revisions(
+    model_catalog_id: str = Query(
+        ...,
+        description=(
+            "Id of the model catalog that holds the deploy profile, as listed by GET "
+            "/api/v1/model-catalog/catalogs/list. The catalog must be registered and enabled."
+        ),
+    ),
+    deploy_profile_path: str = Query(
+        ...,
+        description=(
+            "The deploy profile's path in that model catalog: its directory's path from the "
+            "repository's root (the deploy_profile_path of a row of GET "
+            "/api/v1/model-catalog/deploy-profiles/list)."
+        ),
+    ),
+    limit: int = Query(
+        default=100,
+        ge=1,
+        le=DEPLOY_PROFILE_REVISION_LIST_MAXIMUM_LIMIT,
+        description=f"Page size, 1 to {DEPLOY_PROFILE_REVISION_LIST_MAXIMUM_LIMIT}.",
+    ),
+    cursor: str | None = Query(
+        default=None,
+        description="The next_cursor of the previous page; omit for the first page.",
+    ),
+    user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> DeployProfileRevisionListResponse:
+    """The revisions of one deploy profile: every commit of its catalog that changed a
+    file under the profile's directory, newest first, each with its subject as written
+    and as its parts.
+
+    Read-only: it reads the catalog's history from the control plane's own catalog git
+    server and writes nothing; the catalog stays at its revision. Rows with applied
+    false are commits the catalog's branch holds and the catalog has not been updated
+    to yet. deployed_revisions says which commits replicas of this profile run and on
+    which row each belongs; which replica runs which commit is the
+    model_catalog_revision_id of each replica in GET /api/v1/inference-services/list.
+
+    To run the profile as a row holds it: POST /api/v1/inference-services/deploy (a new
+    service) or .../redeploy (a running one) with the row's model_catalog_revision_id.
+    404 for a catalog or a profile the catalog does not hold at its current revision;
+    a profile that does not read is still answered. 503 with the reason when the
+    catalog git server does not answer.
+    """
+    registry_row = await _enabled_registry_row(database_session, model_catalog_id)
+    if await built_deploy_profile_or_refusal(database_session, model_catalog_id, deploy_profile_path) is None:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND,
+            detail=(
+                f"Model catalog {model_catalog_id!r} holds no deploy profile "
+                f"{deploy_profile_path!r}; it may have been removed by a content update. "
+                "GET /api/v1/model-catalog/deploy-profiles/list names every profile it holds."
+            ),
+        )
+    try:
+        history = await catalog_history(registry_row)
+    except CatalogHistoryError as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    commits = history.commits_of(deploy_profile_path)
+    start = 0
+    if cursor is not None:
+        position = next(
+            (index for index, commit in enumerate(commits) if commit.model_catalog_revision_id == cursor),
+            None,
+        )
+        if position is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"The cursor {cursor!r} is no row of this list. Pass the next_cursor of "
+                    "the previous page unchanged, or omit cursor for the first page."
+                ),
+            )
+        start = position + 1
+    page = commits[start : start + limit]
+    repository_url = _github_repository_url(registry_row)
+    profile_name = posixpath.basename(deploy_profile_path)
+    rows: list[DeployProfileRevisionRow] = []
+    for commit in page:
+        parsed = parse_commit_subject(commit.subject, profile_name)
+        rows.append(
+            DeployProfileRevisionRow(
+                model_catalog_revision_id=commit.model_catalog_revision_id,
+                committed_at=commit.committed_at,
+                subject=parsed.subject,
+                change_type=parsed.change_type,
+                scope=parsed.scope,
+                breaking=parsed.breaking,
+                text=parsed.text,
+                pull_request_number=parsed.pull_request_number,
+                commit_url=(
+                    f"{repository_url}/commit/{commit.model_catalog_revision_id}" if repository_url else None
+                ),
+                pull_request_url=(
+                    f"{repository_url}/pull/{parsed.pull_request_number}"
+                    if repository_url and parsed.pull_request_number is not None
+                    else None
+                ),
+                applied=commit.applied,
+            )
+        )
+    return DeployProfileRevisionListResponse(
+        revisions=rows,
+        read_at_model_catalog_revision_id=history.branch_head,
+        catalog_current_model_catalog_revision_id=history.current_revision_id,
+        current_revision_id=next(
+            (commit.model_catalog_revision_id for commit in commits if commit.applied), None
+        ),
+        deployed_revisions=(
+            await _deployed_revisions(database_session, history, model_catalog_id, deploy_profile_path)
+            if holds_permission(user, Permission.INFERENCE_SERVICES_READ)
+            else None
+        ),
+        history_url=(
+            f"{repository_url}/commits/{registry_row.git_ref.removeprefix('refs/heads/')}/{deploy_profile_path}"
+            if repository_url
+            else None
+        ),
+        next_cursor=(
+            page[-1].model_catalog_revision_id if page and start + limit < len(commits) else None
+        ),
+    )

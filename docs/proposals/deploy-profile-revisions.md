@@ -34,7 +34,6 @@ deployment of the profile was deployed from, and any revision can be deployed.
 - No diff view between two revisions (the Files tab and the upstream link cover
   reading; a diff can follow).
 - No change to which revisions a catalog import stores or retains.
-- No commits of the upstream that the catalog has not been updated to yet.
 - No pin syntax `@catalog/path#<revision>` in references (`catalogs.md` reserves it).
 
 ## Anti-goals
@@ -115,20 +114,28 @@ deployment of the profile was deployed from, and any revision can be deployed.
 A new module beside `catalog_repository_files.py`, using the same git runner and the
 same access to the catalog git server.
 
-- Fetch: the catalog's current revision (`current_model_catalog_revision_id`) from the
-  catalog git server with `--filter=blob:none --no-tags`, full depth, into a scratch
-  directory that is deleted afterwards.
-- List: `git log --no-merges --format=<date, commit, subject> <current revision> --
-  <profile directory>`. Merge commits are left out and renames are not followed, as on
+- Fetch: the head of the catalog's branch on the catalog git server (it follows the
+  upstream every 60 s, so the head is ahead of the catalog's current revision while an
+  update waits to be applied) with `--filter=blob:none --no-tags`, full depth, into a
+  scratch directory that is deleted afterwards. The current revision is an ancestor of
+  the head; where it is not (a rewritten upstream), the current revision is fetched
+  too and the history is read from it alone.
+- List: `git log --no-merges --format=<date, commit, subject> <branch head> --
+  <profile directory>`. A row is **applied** when its commit is the catalog's current
+  revision or an ancestor of it, and **available** otherwise: the upstream has it, the
+  catalog has not been updated to it. A catalog at a tag or a commit, and one without
+  an upstream, has no available rows. Merge commits are left out and renames are not followed, as on
   the website. The date is the commit date with its time.
 - Placement of services: for each distinct `model_catalog_revision_id` of the
   profile's services, `git log -1 --no-merges <that commit> -- <profile directory>`
   gives the revision it is shown on. A commit the repository does not hold (a rewritten
   upstream, a removed catalog source) gives none.
-- Cache: in memory per instance, keyed by (model catalog id, current revision id); one
+- Cache: in memory per instance, keyed by (model catalog id, branch head, current
+  revision id); the head is one `ls-remote` to the control plane's own git server per
+  read; one
   entry holds the parsed log of the whole catalog by profile directory, so the second
   profile's tab does not fetch again. One build at a time per key (the promise-cache
-  shape the built state uses). A new current revision replaces the entry. The cache is
+  shape the built state uses). A new head or current revision replaces the entry. The cache is
   an optimization only: an instance without the entry builds it.
 - The catalog has `git_subdirectory`: the profile directory is the path from the
   repository root, as `deploy_profile_path` already is.
@@ -160,9 +167,11 @@ Response `DeployProfileRevisionListResponse`:
   - `subject`, `change_type`, `scope`, `breaking`, `text`, `pull_request_number`
   - `commit_url`, `pull_request_url`: for a catalog whose upstream is on github.com;
     null otherwise
-- `read_at_model_catalog_revision_id`: the catalog's current revision, from which the
-  history was read
-- `current_revision_id`: the newest revision of the profile, the first row's commit
+  - `applied`: false for a row the catalog has not been updated to yet
+- `read_at_model_catalog_revision_id`: the branch head the history was read from
+- `catalog_current_model_catalog_revision_id`: the catalog's current revision
+- `current_revision_id`: the newest applied revision of the profile. Never null: a
+  profile that exists only in available commits is not in the catalog yet (404)
 - `services`: one entry per service of this profile:
   `inference_service_id`, `model_catalog_revision_id` (as deployed),
   `shown_on_revision_id` (null when the repository no longer holds the commit).
@@ -196,7 +205,11 @@ gain `model_catalog_revision_id`, the column that exists. No new column.
 Present:
 
 - The commit must be the catalog's current revision or an ancestor of it (checked on
-  the fetched history). Refused with 422 otherwise, naming the revisions route.
+  the fetched history). Refused with 422 otherwise, naming the revisions route. An
+  available revision is refused the same way, naming the catalog update to apply
+  first (`catalogs/fetch-updates`): the update is what builds and checks the catalog's
+  content, and a service newer than its catalog would be reported as changed against
+  older content.
 - The profile directory's files are read at that commit from the catalog git server
   (one fetch of that commit, as `read_repository_file` does; the same size limit as
   `read_catalog_profile_directory`), then `loaded_profile_from_files`, then everything
@@ -236,7 +249,7 @@ Profile page (`DeployProfileManifestPage.vue`):
   other reads, with its own skeleton, its own `ApiFailureMessage` and its own retry. A
   failure of the history leaves Overview and Files untouched, and the reverse.
 - It fetches again when the profile's `built_from_revision_id` changes (the page
-  already reloads on that), and when the set of the profile's services or one's
+  already reloads on that), when the catalog's `update_available` changes, and when the set of the profile's services or one's
   revision changes in the `inference_service_inventory` channel.
 - The tab is addressable (`?tab=revisions`), so the Deployments page can link to it.
 
@@ -252,7 +265,10 @@ The list (`ui/table`), one row per revision:
   Maintenance for chore/refactor/style/build/ci; the raw type for any other; no badge
   without a type; "breaking" beside it when set); the text; the pull request number and
   the short commit, as links when the row has URLs.
-- "Catalog's current" on the first row. One "Deployed" marker per service on the row
+- Available rows come first, under one line "N changes available, not applied yet"
+  with the catalog's existing update action beside it (for who may update the
+  catalog); they are shown dimmed, with "Available" in place of the Deploy button.
+- "Catalog's current" on the newest applied row. One "Deployed" marker per service on the row
   it is shown on, with the service's name linking to it on the Deployments page, and
   the existing "Edited" pill when its profile was edited at deploy. When the service's
   own commit differs from the row's (the catalog was at a later commit that did not
@@ -296,12 +312,15 @@ By the human (2026-12-04):
 - Deployments are marked on their revision; Deploy on a row opens the deploy page for
   that revision, which offers a new service or moving a running one.
 - Approach A for the history.
+- The history also shows the revisions available from the upstream that the catalog
+  has not been updated to yet.
 - The history is its own API call; the tab loads independently of the rest of the page.
 
 Mine, to be checked:
 
 - Approach 1 for deploying a revision.
-- The history is read up to the catalog's current revision, not the upstream's head.
+- An available revision is shown but not deployable until the catalog update is
+  applied.
 - Parsing happens in the backend, so the API and the UI use the same words.
 - `services` with `shown_on_revision_id` is part of the revisions answer, computed from
   git, instead of a new column on the service row.
@@ -331,6 +350,8 @@ Mine, to be checked:
 - The history against a real git repository built in the test: a profile directory
   with several commits, a merge commit, a commit outside the directory, a catalog with
   `git_subdirectory`.
+- Available rows: a branch head ahead of the current revision, a pinned catalog, a
+  rewritten upstream; deploy of an available revision is refused naming the update.
 - Placement: a service at a commit that did not touch the profile, at one that did, and
   at one the repository does not hold.
 - Deploy and redeploy with a revision: the current one, an ancestor, a commit that is

@@ -250,7 +250,9 @@ class DeployInferenceServiceReplicaRequest(BaseModel):
 _MODEL_CATALOG_REVISION_ID_DESCRIPTION = (
     "The catalog commit to read the deploy profile at, one of GET "
     "/api/v1/model-catalog/deploy-profiles/revisions/list with applied true. Absent: the "
-    "catalog's current revision. The catalog itself stays at its revision."
+    "catalog's current revision. The catalog itself stays at its revision, and no "
+    "other inference service changes. The full 40-character commit id; a short id is "
+    "refused."
 )
 
 
@@ -3850,7 +3852,8 @@ async def redeploy_inference_service(
     kept_inference_service_replica_ids is always empty. A new profile that asks for
     other GPUs than a replica has (another count or product, more VRAM) is redeployed
     anyway, as a deploy is, with a warning naming the replica. The answer names the
-    revision the service ran at and the one it runs at now. Refused when the catalog
+    revision the service ran at and the one it runs at now. A service already at the
+    revision is replaced all the same. Refused when the catalog
     no longer lists the profile (404), the named revision is one the catalog has not
     been updated to (422), or the service is being undeployed (409).
     """

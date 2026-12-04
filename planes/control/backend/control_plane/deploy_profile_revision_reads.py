@@ -116,9 +116,10 @@ class DeployedRevision(BaseModel):
     )
     shown_on_revision_id: str | None = Field(
         description=(
-            "The row of revisions those replicas run: the newest commit that changed the "
-            "profile and is that commit or an earlier one. null when the catalog's "
-            "repository no longer holds the commit."
+            "The row of revisions those replicas run, as that row's "
+            "model_catalog_revision_id: the newest commit that changed the profile and is "
+            "that commit or an earlier one. The row may be on another page. null when the "
+            "catalog's repository no longer holds the commit."
         )
     )
 
@@ -135,8 +136,10 @@ class DeployProfileRevisionListResponse(BaseModel):
     )
     current_revision_id: str | None = Field(
         description=(
-            "The newest applied row: the revision of the profile a deploy without a "
-            "revision runs. null only when no commit changed a file of the profile."
+            "The newest applied row, as that row's model_catalog_revision_id: the "
+            "revision of the profile a deploy without a revision runs. The same on every "
+            "page, so the row may be on another page. null only when no commit changed a "
+            "file of the profile."
         )
     )
     deployed_revisions: list[DeployedRevision] | None = Field(
@@ -245,7 +248,8 @@ async def list_deploy_profile_revisions(
     To run the profile as a row holds it: POST /api/v1/inference-services/deploy (a new
     service) or .../redeploy (a running one) with the row's model_catalog_revision_id.
     404 for a catalog or a profile the catalog does not hold at its current revision;
-    a profile that does not read is still answered. 503 with the reason when the
+    a profile the catalog lists as invalid still answers its revisions. A deploy at a
+    row with applied false is refused with 422. 503 with the reason when the
     catalog git server does not answer.
     """
     registry_row = await _enabled_registry_row(database_session, model_catalog_id)

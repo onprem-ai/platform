@@ -415,7 +415,12 @@ Mine, to be checked:
 
 ## The cold reads
 
-To run with the `cold-read` skill before the routes are final: `revisions/list` with
-its response, `deploy` and `redeploy` with `model_catalog_revision_id`. The reading to
-watch for: that a deploy with a revision moves the catalog itself to that revision (it
-does not).
+Each by a fresh agent shown only the excerpt (2026-12-04). The reading to watch for
+was that a deploy with a revision moves the catalog itself to that revision; no reader
+read it so.
+
+| Excerpt | Reading | Verdict and change |
+|---|---|---|
+| `GET .../deploy-profiles/revisions/list` with its parameters and response | Correct: the git history of one profile, read-only, nothing sent to github.com; `applied` says whether a row can be deployed. Asked whether `current_revision_id` and `shown_on_revision_id` are always a row's `model_catalog_revision_id`, whether that row can be on another page, what a deploy at a row with `applied` false answers, and what "a profile that does not read" means | Passes with gaps, each closed in the descriptions: both fields say they hold a row's `model_catalog_revision_id` and that the row may be on another page; the route names the 422; the sentence now says "a profile the catalog lists as invalid". |
+| `POST .../inference-services/deploy` with `model_catalog_revision_id` | Correct: a new service with the profile read at that commit; the catalog does not move. Asked whether other running services change and whether a short commit id is accepted | Passes with gaps, closed in the field's description: no other inference service changes; the full 40-character id, a short one is refused. |
+| `POST .../inference-services/redeploy` with `model_catalog_revision_id` | Correct: every replica replaced at once, the service serves nothing while the new replicas load, an older commit moves the service back, the catalog does not move. Asked what happens to a service already at the revision, and for a way to replace one replica at a time | Passes with gaps: the route says a service already at the revision is replaced all the same. Replacing one replica at a time is the rolling replacement, a proposal of its own. |

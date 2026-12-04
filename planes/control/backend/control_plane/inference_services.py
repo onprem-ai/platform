@@ -413,6 +413,11 @@ class InferenceServiceView(BaseModel):
     # identifies nothing, so use ``inference_service_id``.
     routing_model_id: str | None
     requested_at: datetime
+    # The catalog commit the service's profile was read at: a row of GET
+    # /api/v1/model-catalog/deploy-profiles/revisions/list, or a commit between two of
+    # its rows (its deployed_revisions says which row). None for a service deployed
+    # before revisions were recorded.
+    model_catalog_revision_id: str | None
     # The content digest of the profile the service runs: its deployed snapshot.
     deployed_profile_snapshot_digest: str
     # Whether the profile in its catalog now differs from the catalog profile the
@@ -505,6 +510,7 @@ async def inference_service_views(
             deploy_profile_path=service.deploy_profile_path,
             routing_model_id=service.routing_model_id,
             requested_at=service.requested_at,
+            model_catalog_revision_id=service.model_catalog_revision_id,
             deployed_profile_snapshot_digest=service.deployed_profile_snapshot_digest,
             deploy_profile_changed_since_deploy=deploy_profile_changed_since_deploy(service, current_digests),
             deploy_profile_edited=deploy_profile_edited(service),
@@ -3713,6 +3719,7 @@ class InferenceServiceOverview(BaseModel):
     routing_model_id: str | None
     model_catalog_id: str
     deploy_profile_path: str
+    model_catalog_revision_id: str | None
     requested_at: datetime
     deploy_profile_changed_since_deploy: bool | None
     deploy_profile_edited: bool
@@ -3736,6 +3743,7 @@ def inference_service_overview_of(service: InferenceServiceView) -> InferenceSer
         routing_model_id=service.routing_model_id,
         model_catalog_id=service.model_catalog_id,
         deploy_profile_path=service.deploy_profile_path,
+        model_catalog_revision_id=service.model_catalog_revision_id,
         requested_at=service.requested_at,
         deploy_profile_changed_since_deploy=service.deploy_profile_changed_since_deploy,
         deploy_profile_edited=service.deploy_profile_edited,

@@ -149,10 +149,9 @@ outcome.
 
 For the control plane's step, two things are added:
 
-- **Every phase of the update job has a timeout of its own** (today only the health
-  wait has one). The run never declares a step failed that may still be running: a
-  step that takes too long is ended by the update job itself, which then goes back
-  and cleans up, and the run reads that outcome.
+- **Every phase of the update job has a limit of its own** (today only the health
+  wait has one), and the update job ends a phase that passes it ("Retries and
+  timeouts").
 - **The outcome is recorded by the backend, not by a page.** Today the row's outcome
   is written when somebody reads the status route. The loop reads the update job's
   final status itself.
@@ -335,6 +334,47 @@ before the switch. What that does to a run:
   update job's recovery to finish first, and writes the run's row only after it. How
   the backend triggers the recovery alone is left to the builder; it must be solved
   in the first step of the plan, with a test.
+
+## Retries and timeouts
+
+An update step has two halves, and the switch is the line between them:
+
+- **Before the switch, nothing on the machine has changed.** The step downloads
+  files and images while the installed release keeps running. A failure here is
+  mostly a network matter, and trying again costs only time.
+- **After the switch, a failure means the new release did not work on this
+  machine.** The step goes back by itself. A second try would run the same release
+  on the same machine and very probably fail the same way, and each try costs a
+  restart or a stop of the models.
+
+From this, the rules:
+
+| | Rule |
+|---|---|
+| Downloads (the control plane's images, a node's files) | The step tries again by itself, with a growing wait, for a limited time (about 15 minutes). The panel and the log show each try: "Download failed. Next try in 40 s (try 3)." One error report for the streak. |
+| The switch and everything after it | Never tried again. The step goes back, and the run ends as `failed`. A person reads the error report. |
+| The run | Passive. It repeats no step, also not one that failed before its switch. All retries are inside the step, so a step by hand behaves the same. |
+| The release server cannot be reached | The run asks again for 10 minutes ("How a run ends"). |
+| A node goes offline during its step | The run waits until the step's deadline, then the step ends as `failed` and its pin is withdrawn. |
+
+Every wait has a limit, and the step that waits enforces it:
+
+| Wait | Limit |
+|---|---|
+| A download | A stall limit, not a total one: a slow link is fine while progress arrives. With no progress for about 5 minutes the try fails, and the retry rule applies. For the control plane's images, progress is one finished image. |
+| The database migrations | A total limit that the target release sets for its own migrations (about 30 minutes by default). They run while the installed release still serves, so ending them changes nothing for the users. |
+| The health check after the switch | As today: 5 minutes for the control plane, 120 seconds for an inference node, then the step goes back. |
+| A node's maintenance | As today: the grace period of 3 minutes. |
+| "Queued" (the update job has not started) | A short limit (about 2 minutes), then the step fails with nothing changed. |
+
+- **The step ends itself.** The update job or the node enforces each limit and cleans
+  up. The run never declares a step failed that may still be running; it reads the
+  outcome.
+- **Every wait shows its deadline.** The answer of `runs/get` carries it, and the
+  panel says "no progress since 09:20, fails at 09:25". After the deadline the panel
+  shows the failure with its error report, never an endless "running".
+- The numbers above are starting points. The builder takes the real ones from
+  measurements.
 
 ## What is stored
 
@@ -536,6 +576,7 @@ control_planes:
 ## The page
 
 The Updates page keeps its two tables. Two things are added. Both are always drawn.
+While a run is active, the whole browser shows only the run ("The update view").
 
 **The button "Update all"** at the top right of the page. With nothing offered to
 any machine it is disabled, with the info text "Everything is up to date". While a
@@ -549,7 +590,8 @@ Update all                                                        [x]
 The platform takes every update step that is offered, one after
 the other. Inference nodes that are behind go first, then the
 control plane, then the inference nodes again.
-You can close this page. The update continues.
+Until it ends, the platform shows only the update. You can close
+the browser. The update continues.
 
 First step        Control plane  5.10.2 -> 5.10.4
 Then (expected)   5.11.3, 5.12.1
@@ -605,14 +647,50 @@ Update run   started 09:12 by admin@example.com        [Stop after this step]
 - **The log window** is about 6 lines high, follows the newest line, and opens to
   full height on a click. It shows the log of the running step, or of the step the
   operator selects. It is the existing `ConsoleLogPanel`.
+- **Time is always moving.** The running step and its running phase each show the
+  time since they started, counted up every second by the page.
 - **While the control plane switches,** nothing can answer. The last answer before
   the switch carries `control_plane_answers_again_by`. The page then shows "The
-  control plane is restarting. It answers again by 09:24." and keeps asking. After
-  that time it shows a failure with the next step, never an endless spinner. This is
-  the rule of https://github.com/onprem-ai/platform/pull/14, used for the whole run.
+  control plane is restarting: 2:14. It answers again by 09:24." The timer keeps
+  counting and the page keeps asking. After that time it shows a failure with the
+  next step, never an endless spinner. This is the rule of
+  https://github.com/onprem-ai/platform/pull/14, used for the whole run.
 - **A failed run** keeps its panel: the failed step is open, with its message in the
   `Cause:` / `Fix:` / `Report:` layout, the link to the error report, and its log.
 - **Earlier runs** are in a history dialog, like the tables' histories.
+
+### The update view
+
+During a run, parts of the platform restart, and a person who moves around in the
+pages meets errors that are no errors. So while a run is active, the platform shows
+only the run:
+
+- **One page, no menu.** The browser shows the run panel on the whole page: the step
+  list with the roadmap, the timers, the log window and "Stop after this step". The
+  menu, the other pages and the two tables are not drawn. This is a conditional
+  element, asked for by the human who directs the UI.
+- **For every person and every browser.** The control plane says that a run is
+  active, and the frontend's frame asks for it when it loads and every 30 seconds.
+  A person who opens any address of the platform, or reloads, lands in the update
+  view. So does a person who signs in during a run.
+- **Read-only without the permission.** A person who may not start an update sees
+  the same view; "Stop after this step" is disabled with the reason.
+- **It covers the whole run,** the inference nodes' steps included: a node that
+  restarts gives the same false errors on its own pages.
+- **The page loads itself again after a control plane step.** The pages in the
+  browser belong to the release that served them. When the control plane answers
+  again and names another release than the one the page was loaded from, the page
+  reloads once and comes back in the update view. After a node's step nothing in the
+  browser has changed, so nothing reloads.
+- **The page never reloads while nothing answers.** A reload by hand during the
+  control plane's restart shows the browser's own error page until the control plane
+  is back; the platform cannot draw anything at that moment.
+- **When the run ends, the view stays** and shows the result, with the button "Back
+  to the platform". A failed run shows its failed step, the message and the link to
+  the error report there. A reload after the end opens the normal pages; the Updates
+  page then shows the same run in its run panel.
+- **The API and MCP stay open.** The view is for people in a browser. A program is
+  refused only what a run refuses anyway: another update request.
 
 The page reads `runs/get` every 2 seconds while a run is active, as the control
 plane's card does today. No new Socket.IO channel is needed: the control plane's
@@ -730,7 +808,11 @@ Tests:
   takes its next step.
 - The one consent for maintenance covers every step of the run.
 - The roadmap of expected steps, from the release server.
-- A run stops before a major release; a new start with consent takes it.
+- A run stops before a major release; a new start with consent takes it. The platform
+  reads the major release from the version.
+- Retries only before the switch, inside the step. The run is passive.
+- While a run is active, the browser shows only the update view, without the menu,
+  with running timers.
 
 ## The cold reads
 

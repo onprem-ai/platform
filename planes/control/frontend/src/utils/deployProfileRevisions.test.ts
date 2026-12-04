@@ -90,6 +90,7 @@ describe('deployedGroups', () => {
         routingModelId: 'model-a',
         modelCatalogRevisionId: X1,
         shownOnRevisionId: X1,
+        rowAnswered: true,
         replicaCount: 2,
         edited: false,
         redeployUnavailableReason: null,

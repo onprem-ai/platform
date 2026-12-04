@@ -840,6 +840,8 @@ Tests:
 - The new table `software_update_runs`.
 - The order: inference nodes that are behind catch up first, then the control plane
   takes its next step.
+  Accepted with its cost: each node has one interruption per control plane step
+  ("What a client of the inference API sees").
 - The one consent for maintenance covers every step of the run.
 - The roadmap of expected steps, from the release server.
 - A run stops before a major release; a new start with consent takes it. The platform

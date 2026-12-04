@@ -34,6 +34,9 @@ deployment of the profile was deployed from, and any revision can be deployed.
 - No diff view between two revisions (the Files tab and the upstream link cover
   reading; a diff can follow).
 - No change to which revisions a catalog import stores or retains.
+- No rolling replacement of a service's replicas: moving a service to a revision
+  replaces all its replicas together, as redeploy does today. Rolling is its own
+  proposal ("Prepared for rolling replacement" below says what this one does for it).
 - No pin syntax `@catalog/path#<revision>` in references (`catalogs.md` reserves it).
 
 ## Anti-goals
@@ -105,9 +108,11 @@ deployment of the profile was deployed from, and any revision can be deployed.
 - **Revision of a profile**: a commit of the catalog that changed a file under the
   profile's directory. Its id is the commit, the same `model_catalog_revision_id`
   vocabulary as everywhere else; no new id.
-- A service's `model_catalog_revision_id` is the commit the catalog was at when it was
-  deployed. That commit often did not change this profile. The service is **shown on**
-  the newest revision of the profile that is that commit or an ancestor of it.
+- A replica's `model_catalog_revision_id` is the commit the catalog was at when the
+  content it runs was deployed. Today every replica of a service has the same one (it
+  is stored on the service); the interfaces here answer it per replica all the same.
+  That commit often did not change this profile. A replica is **shown on** the newest
+  revision of the profile that is that commit or an ancestor of it.
 
 ### Reading the history (backend)
 
@@ -126,8 +131,8 @@ same access to the catalog git server.
   catalog has not been updated to it. A catalog at a tag or a commit, and one without
   an upstream, has no available rows. Merge commits are left out and renames are not followed, as on
   the website. The date is the commit date with its time.
-- Placement of services: for each distinct `model_catalog_revision_id` of the
-  profile's services, `git log -1 --no-merges <that commit> -- <profile directory>`
+- Placement: for each distinct `model_catalog_revision_id` that replicas of the
+  profile's services run, `git log -1 --no-merges <that commit> -- <profile directory>`
   gives the revision it is shown on. A commit the repository does not hold (a rewritten
   upstream, a removed catalog source) gives none.
 - Cache: in memory per instance, keyed by (model catalog id, branch head, current
@@ -172,12 +177,12 @@ Response `DeployProfileRevisionListResponse`:
 - `catalog_current_model_catalog_revision_id`: the catalog's current revision
 - `current_revision_id`: the newest applied revision of the profile. Never null: a
   profile that exists only in available commits is not in the catalog yet (404)
-- `services`: one entry per service of this profile:
-  `inference_service_id`, `model_catalog_revision_id` (as deployed),
-  `shown_on_revision_id` (null when the repository no longer holds the commit).
-  The whole field is null for a caller without `inference-services:read`: the history
-  needs only `model-catalog:read`, the services are not the catalog's to show. Null
-  means "not yours to read", an empty list means "none".
+- `deployed_revisions`: one entry per distinct commit that replicas of this profile's
+  services run: `model_catalog_revision_id` (as deployed) and `shown_on_revision_id`
+  (null when the repository no longer holds the commit). No service or replica ids:
+  which replica runs which commit is the inference services' own answer, and the tab
+  joins on the commit. The whole field is null for a caller without
+  `inference-services:read`; null means "not yours to read", an empty list "none".
 - `history_url`: the upstream's history page for the profile directory; null without a
   github.com upstream
 - `next_cursor`
@@ -186,17 +191,20 @@ Errors: 404 for a catalog or a profile the catalog does not hold at its current
 revision; 503 with the reason when the catalog git server does not answer. A profile
 that does not read (its check fails) still has a history: the route answers it.
 
-A service's name, replicas and state are not in this answer: the tab subscribes to
-the `inference_service_inventory` channel (the profile page does not today; the channel
-needs `inference-services:read`) and joins by `inference_service_id`. Without that
+Services, replicas and their state are not in this answer: the tab subscribes to the
+`inference_service_inventory` channel (the profile page does not today; the channel
+needs `inference-services:read`), takes the replicas of this profile's services, and
+places each by its `model_catalog_revision_id`. Without that
 permission the tab shows the history without markers and says so in one line.
 
-### The service's revision in the list and the channel
+### The revision in the list and the channel
 
 `InferenceServiceView` (the list), `InferenceServiceOverview` and
 `InferenceServiceReplicaView` (the `inference_service_inventory` channel, where
 service facts are repeated per replica, as `deploy_profile_changed_since_deploy` is)
-gain `model_catalog_revision_id`, the column that exists. No new column.
+gain `model_catalog_revision_id`, read from the service's column that exists. No new
+column. On the replica view it is the replica's fact: a consumer groups replicas by
+it and never assumes one revision per service.
 
 ### Deploying a revision
 
@@ -268,12 +276,15 @@ The list (`ui/table`), one row per revision:
 - Available rows come first, under one line "N changes available, not applied yet"
   with the catalog's existing update action beside it (for who may update the
   catalog); they are shown dimmed, with "Available" in place of the Deploy button.
-- "Catalog's current" on the newest applied row. One "Deployed" marker per service on the row
-  it is shown on, with the service's name linking to it on the Deployments page, and
-  the existing "Edited" pill when its profile was edited at deploy. When the service's
+- "Catalog's current" on the newest applied row. "Deployed" markers are built from
+  replicas grouped by service and commit: one marker per group on the row it is shown
+  on, with the service's name linking to it on the Deployments page and the number of
+  replicas ("Deployed: inference-a, 3 replicas"), and the existing "Edited" pill when
+  its profile was edited at deploy. A service is in one group today; nothing in the
+  tab relies on that. When the group's
   own commit differs from the row's (the catalog was at a later commit that did not
   change this profile), the marker names it: "Deployed: inference-a (at 19cfa0b)", so
-  it matches what the Deployments page shows. Services whose
+  it matches what the Deployments page shows. Replicas whose
   commit the repository no longer holds are listed under the table with their short
   revision.
 - Deploy per row: `/deploy?catalog=<id>&profile=<path>&revision=<commit>`. The first
@@ -295,8 +306,37 @@ Deploy page (`DeployPage.vue`), with `revision` in the query:
   disabled with the reason redeploy would give.
 - A revision that does not load shows the refusal's reason in place of the form.
 
-Deployments page: the service's short `model_catalog_revision_id` (the commit as
-deployed) under the deploy profile's name, linking to the profile's Revisions tab. The amber Redeploy hint stays as it is.
+Deployments page: the short `model_catalog_revision_id` of the service's replicas (the
+commit as deployed) under the deploy profile's name, linking to the profile's
+Revisions tab; each distinct one when replicas differ. The amber Redeploy hint stays as it is.
+
+### Prepared for rolling replacement
+
+Rolling replacement (one replica at a time, the service keeps answering on the others)
+is a follow-up proposal. It needs the revision and the snapshot stored per replica, a
+record of the move (from, to, state, why it stopped) and a revision label on the
+metric series; none of that is added here. This proposal is shaped so that it changes
+no interface later:
+
+- Every answer gives the revision per replica (the channel's replica view, the tab's
+  grouping, `deployed_revisions` by commit). When the storage moves from the service
+  row to the replica row, the same fields are filled from there.
+- `redeploy` with `model_catalog_revision_id` states the revision the service is to
+  run. Rolling adds how to get there (all at once, as now, or one replica at a time);
+  the field keeps its meaning.
+- The tab shows a service on two rows as soon as its replicas differ, with the count
+  on each: that is the progress display of a rolling move, without further work.
+- Nothing here assumes one snapshot per service outside the code that already does
+  (`set-replicas`, redeploy), which the follow-up changes.
+
+The cold reads behind this (2026-12-04, each by a fresh agent shown only the two table
+definitions and the job "move a 3-replica service to another revision one replica at
+a time, no spare GPU, clients keep getting answers"):
+
+| Excerpt | Reading | Verdict |
+|---|---|---|
+| Revision and snapshot on the service only (today) | The rows cannot say which replica runs which revision; either the service row is overwritten and claims the new revision for all, or a second service is made under the same model name, which splits the model's metric series over two service ids. Proposed, unprompted, to move both to the replica and keep the target on the service. | Fails for a rolling move. |
+| The service holds the revision to run, each replica the one it runs | Correct: a difference means a move is under way or stalled; finished when all replicas match. Asked: is a replica row updated or replaced; how to tell "in progress" from "stopped"; where the previous revision is once the last old replica is gone; a revision label on the metrics. | Passes with gaps, to be closed in the follow-up. |
 
 ### Documentation
 
@@ -314,6 +354,7 @@ By the human (2026-12-04):
 - Approach A for the history.
 - The history also shows the revisions available from the upstream that the catalog
   has not been updated to yet.
+- Rolling replacement is a separate follow-up proposal; this design keeps it in mind.
 - The history is its own API call; the tab loads independently of the rest of the page.
 
 Mine, to be checked:
@@ -322,8 +363,10 @@ Mine, to be checked:
 - An available revision is shown but not deployable until the catalog update is
   applied.
 - Parsing happens in the backend, so the API and the UI use the same words.
-- `services` with `shown_on_revision_id` is part of the revisions answer, computed from
-  git, instead of a new column on the service row.
+- `deployed_revisions` with `shown_on_revision_id` is part of the revisions answer,
+  computed from git, instead of a new column.
+- The revision is answered per replica now and stored per service until the rolling
+  proposal moves it; no column is added here.
 - Links only for github.com upstreams.
 - The deploy page's reads take the optional revision (placement, memory edit, the
   profile's files); `deploy-profiles/get` and `document/get` do not.
@@ -331,7 +374,7 @@ Mine, to be checked:
   its own confirm action, and redeploy gets no dry run here.
 - The Deployments page shows the commit as deployed; the tab's marker names it when it
   differs from the row.
-- `services` is null without `inference-services:read`.
+- `deployed_revisions` is null without `inference-services:read`.
 - An edited deployment is shown on its base revision with the "Edited" pill.
 
 ## Left to the builder
@@ -359,10 +402,11 @@ Mine, to be checked:
   reason), a dry run.
 - Placement, the memory edit and the profile's files at a revision answer that
   revision's content, not the current one's.
-- `services` for a caller with and without `inference-services:read`.
+- `deployed_revisions` for a caller with and without `inference-services:read`.
 - The route's permission (`test_permissions.py` covers a new route) and its refusal
   texts.
-- Frontend: the tab loads while the overview fails and the reverse; markers; the
+- Frontend: the tab loads while the overview fails and the reverse; markers, also for
+  a service whose replicas run two revisions (a fixture; no backend produces it yet); the
   deploy link; the Deployments page link.
 
 ## The cold reads

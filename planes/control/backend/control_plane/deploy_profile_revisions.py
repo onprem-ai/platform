@@ -231,6 +231,9 @@ async def _read_catalog_history(
                 "core.quotePath=false",
                 "log",
                 "--no-merges",
+                # A child before its parents, whatever the commits' clocks say: "the
+                # newest commit that changed the profile" is read off this order.
+                "--topo-order",
                 # No rename detection: it compares file contents, and the history is
                 # fetched without them. A moved file is a removed and an added path,
                 # which is all "did this commit change the profile" needs.

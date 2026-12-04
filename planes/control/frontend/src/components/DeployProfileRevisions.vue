@@ -59,6 +59,11 @@
             Full history
           </a>
         </Button>
+        <InfoHint
+          v-if="list !== null && historyUrl === null"
+          :text="historyTitle"
+          data-testid="deploy-profile-revisions-history-reason"
+        />
       </div>
 
       <p
@@ -109,7 +114,7 @@
               :data-applied="row.applied"
             >
               <TableCell class="whitespace-nowrap tabular-nums" :title="new Date(row.committed_at).toLocaleString()">
-                {{ row.committed_at.slice(0, 10) }}
+                {{ localDate(row.committed_at) }}
               </TableCell>
               <TableCell class="whitespace-nowrap">
                 <span class="inline-flex items-center gap-1">
@@ -270,6 +275,7 @@ import {
   deployedGroups,
   deployedGroupsKey,
   fetchDeployProfileRevisions,
+  localDate,
   shortRevision,
   type DeployedGroup,
   type DeployProfileRevisionList,
@@ -332,7 +338,11 @@ function groupsOn(modelCatalogRevisionId: string): DeployedGroup[] {
   return (groups.value ?? []).filter((group) => group.shownOnRevisionId === modelCatalogRevisionId)
 }
 
-const unlistedGroups = computed(() => (groups.value ?? []).filter((group) => group.shownOnRevisionId === null))
+// Only what the control plane answered no row for: a deployment the list has not
+// named yet is waiting for the next read, not unlisted.
+const unlistedGroups = computed(() =>
+  (groups.value ?? []).filter((group) => group.rowAnswered && group.shownOnRevisionId === null),
+)
 
 /** What the profile runs, whatever the list says: the pairs of service and commit in
  * the live inventory. Null until the inventory answered. */

@@ -748,9 +748,11 @@ async def deploy_profile_files_at_revision(
     where = _where_at_revision(registry_row, deploy_profile_path, model_catalog_revision_id)
     if GIT_COMMIT_PATTERN.match(model_catalog_revision_id) is None:
         raise DeployProfileError(
-            f"{model_catalog_revision_id!r} is not a catalog revision: a revision is a "
-            f"full 40-character commit id. {_REVISIONS_ROUTE} names every revision of "
-            "the profile."
+            f"{model_catalog_revision_id!r} is not a catalog revision.\n"
+            "Cause: a revision is a full 40-character commit id.\n"
+            "Fix:\n"
+            "1. Open the model's page, tab Revisions, and choose Deploy on a revision "
+            f"(API: {_REVISIONS_ROUTE} names every revision of the profile)."
         )
     try:
         history = await catalog_history(registry_row)
@@ -758,11 +760,14 @@ async def deploy_profile_files_at_revision(
         raise DeployProfileError(f"{where} cannot be read: {error}") from error
     if not history.is_applied(model_catalog_revision_id):
         raise DeployProfileError(
-            f"{where} cannot be read: model catalog {model_catalog_id!r} has not been updated to "
-            "that revision, or its repository does not hold it. A profile is deployed only "
-            f"at a revision the catalog is at or was at: {_REVISIONS_ROUTE} names them with "
-            "applied true. POST /api/v1/model-catalog/catalogs/fetch-updates updates the "
-            "catalog to the revisions listed with applied false."
+            f"{where} cannot be read.\n"
+            f"Cause: model catalog {model_catalog_id!r} has not been updated to that "
+            "revision, or its repository does not hold it.\n"
+            "Fix:\n"
+            "1. Open the model's page, tab Revisions, and choose Update catalog "
+            "(API: POST /api/v1/model-catalog/catalogs/fetch-updates).\n"
+            "2. Deploy a revision that the tab does not mark Available "
+            f"(API: {_REVISIONS_ROUTE}, rows with applied true)."
         )
     from control_plane.catalog_git import repository_catalog_id
 

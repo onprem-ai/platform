@@ -12,6 +12,7 @@ import posixpath
 import re
 from datetime import datetime
 from http import HTTPStatus
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -204,6 +205,15 @@ async def _deployed_revisions(
     ]
 
 
+def _history_url(repository_url: str | None, git_ref: str, deploy_profile_path: str) -> str | None:
+    """The upstream's page of the profile directory's history, or None for a catalog
+    with no page to open. The branch and the path are encoded as a URL path."""
+    if not repository_url:
+        return None
+    branch = quote(git_ref.removeprefix("refs/heads/"), safe="/")
+    return f"{repository_url}/commits/{branch}/{quote(deploy_profile_path, safe='/')}"
+
+
 @router.get("/list", **admin_ui(short_rows()))
 async def list_deploy_profile_revisions(
     model_catalog_id: str = Query(
@@ -321,11 +331,7 @@ async def list_deploy_profile_revisions(
             if holds_permission(user, Permission.INFERENCE_SERVICES_READ)
             else None
         ),
-        history_url=(
-            f"{repository_url}/commits/{registry_row.git_ref.removeprefix('refs/heads/')}/{deploy_profile_path}"
-            if repository_url
-            else None
-        ),
+        history_url=_history_url(repository_url, registry_row.git_ref, deploy_profile_path),
         next_cursor=(
             page[-1].model_catalog_revision_id if page and start + limit < len(commits) else None
         ),

@@ -76,6 +76,14 @@ export async function fetchDeployProfileRevisions(
   }
 }
 
+/** The calendar date of a commit in the browser's time zone, as YYYY-MM-DD: the same
+ * day the full local time shows. */
+export function localDate(committedAt: string): string {
+  const date = new Date(committedAt)
+  const two = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+}
+
 /** The first seven characters of a commit, as git hosting sites show it. */
 export function shortRevision(modelCatalogRevisionId: string): string {
   return modelCatalogRevisionId.slice(0, 7)
@@ -109,6 +117,9 @@ export interface DeployedGroup {
   modelCatalogRevisionId: string
   /** The row the group is shown on; null when no row holds its commit. */
   shownOnRevisionId: string | null
+  /** Whether the control plane's list named this commit: false for a deployment the
+   * live inventory shows before the list was read again. */
+  rowAnswered: boolean
   replicaCount: number
   /** Whether the service runs its profile with files replaced at deploy. */
   edited: boolean
@@ -145,6 +156,7 @@ export function deployedGroups(
         routingModelId: replica.routing_model_id,
         modelCatalogRevisionId: replica.model_catalog_revision_id,
         shownOnRevisionId: shownOn.get(replica.model_catalog_revision_id) ?? null,
+        rowAnswered: shownOn.has(replica.model_catalog_revision_id),
         replicaCount: 1,
         edited: replica.deploy_profile_edited,
         redeployUnavailableReason: replica.redeploy_unavailable_reason,

@@ -17,11 +17,12 @@
       <p data-testid="deploy-revision-line">
         <template v-if="row !== null">
           Revision <code class="font-mono" :title="modelCatalogRevisionId">{{ shortRevision(modelCatalogRevisionId) }}</code>
-          of {{ row.committed_at.slice(0, 10) }}: {{ row.text }}
+          of {{ localDate(row.committed_at) }}: {{ row.text }}
         </template>
         <template v-else>
           Revision <code class="font-mono" :title="modelCatalogRevisionId">{{ shortRevision(modelCatalogRevisionId) }}</code>:
-          this commit did not change the profile; the deploy runs the profile as the catalog held it then.
+          this commit is not one of the changes of this profile. If the catalog holds it, the deploy
+          runs the profile as the catalog held it then. The control plane checks the revision when you deploy.
         </template>
         <span class="text-muted-foreground" data-testid="deploy-revision-currency">
           {{ isCurrent ? " This is the catalog's current revision." : " This is not the catalog's current revision." }}
@@ -124,6 +125,7 @@ import {
   deployedGroups,
   deployedGroupsKey,
   fetchDeployProfileRevisions,
+  localDate,
   shortRevision,
   type DeployedGroup,
   type DeployProfileRevisionList,
@@ -180,7 +182,8 @@ const otherGroups = computed<DeployedGroup[] | null>(() => {
   if (snapshot === null || deployed === null) return null
   return deployedGroups(snapshot, props.modelCatalogId, props.deployProfilePath, deployed).filter(
     (group) =>
-      group.modelCatalogRevisionId !== props.modelCatalogRevisionId
+      group.rowAnswered
+      && group.modelCatalogRevisionId !== props.modelCatalogRevisionId
       && group.shownOnRevisionId !== props.modelCatalogRevisionId,
   )
 })

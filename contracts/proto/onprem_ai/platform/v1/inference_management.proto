@@ -621,6 +621,10 @@ message LifecycleManagerReleaseSpec {
   // earlier stays, and the update does not wait for a grace period. False:
   // replicas, jobs and downloads keep running through the switch.
   bool enter_maintenance_before_switch = 3;
+  // The id of the software update request that pinned this release, so the node's
+  // notices can name the request they belong to. Empty from a control plane that
+  // does not state it.
+  string software_update_request_id = 4;
 }
 
 // How an inference node verifies model weights it downloads from OnPrem AI model
@@ -1893,6 +1897,9 @@ message SoftwareUpdateNotice {
   // Per-node monotonic sequence within the software update event stream, resumed through
   // ControlHello.last_received_software_update_event_sequence.
   uint64 event_sequence = 3;
+  // The software_update_request_id of the pin this notice reports on, repeated
+  // unchanged. Empty from a node that does not state it.
+  string software_update_request_id = 4;
 }
 
 message NodeTelemetry {

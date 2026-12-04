@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from sqlalchemy import func, select
 
-from control_plane.inference_node_observed_progress import InferenceNodeObservedProgressCache
+from control_plane.observed_progress import InferenceNodeObservedProgressCache
 from control_plane.models import (
     ControlPlaneAuditLogRow,
     DesiredInferenceServiceRow,
@@ -119,7 +119,7 @@ async def test_a_dry_run_at_a_revision_answers_it_and_writes_nothing(deploys: _D
     response = await deploys.deploy(model_catalog_revision_id=deploys.commits["x1"], dry_run=True)
 
     assert response.status_code == 200, response.text
-    assert response.json()["dry_run"]["model_catalog_revision_id"] == deploys.commits["x1"]
+    assert response.json()["dry_run_result"]["model_catalog_revision_id"] == deploys.commits["x1"]
     assert await deploys.service_count() == 0
 
 

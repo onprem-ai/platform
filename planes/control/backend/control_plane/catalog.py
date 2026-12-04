@@ -653,49 +653,16 @@ async def load_ai_deploy_profile_at_revision(
     every profile is. Nothing of the commit is imported or stored, and the catalog
     stays at its revision.
 
-    Raises ``DeployProfileError`` with the complete reason: for a value that is no
-    commit id, a commit the catalog has not been updated to (or its repository does not
-    hold), a commit at which the profile's directory does not exist, and a profile that
-    does not read at it.
+    Raises ``DeployProfileError`` with the complete reason: as
+    ``deploy_profile_files_at_revision``, and for a profile that does not read at it.
     """
-    from control_plane.catalog_git import GIT_COMMIT_PATTERN
-    from control_plane.catalog_repository_files import RepositoryFileChangeError, read_repository_directory
-    from control_plane.deploy_profile_revisions import CatalogHistoryError, catalog_history
-    from control_plane.deployed_profile_snapshots import MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES
     from control_plane.tree_digest import tree_digest
 
     model_catalog_id = registry_row.model_catalog_id
-    where = (
-        f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r} "
-        f"at revision {model_catalog_revision_id}"
+    where = _where_at_revision(registry_row, deploy_profile_path, model_catalog_revision_id)
+    profile_files = await deploy_profile_files_at_revision(
+        registry_row, deploy_profile_path, model_catalog_revision_id
     )
-    if GIT_COMMIT_PATTERN.match(model_catalog_revision_id) is None:
-        raise DeployProfileError(
-            f"{model_catalog_revision_id!r} is not a catalog revision: a revision is a "
-            f"full 40-character commit id. {_REVISIONS_ROUTE} names every revision of "
-            "the profile."
-        )
-    try:
-        history = await catalog_history(registry_row)
-    except CatalogHistoryError as error:
-        raise DeployProfileError(f"{where} cannot be read: {error}") from error
-    if not history.is_applied(model_catalog_revision_id):
-        raise DeployProfileError(
-            f"{where} cannot be read: model catalog {model_catalog_id!r} has not been updated to "
-            "that revision, or its repository does not hold it. A profile is deployed only "
-            f"at a revision the catalog is at or was at: {_REVISIONS_ROUTE} names them with "
-            "applied true. POST /api/v1/model-catalog/catalogs/fetch-updates updates the "
-            "catalog to the revisions listed with applied false."
-        )
-    try:
-        profile_files = await read_repository_directory(
-            registry_row,
-            model_catalog_revision_id,
-            deploy_profile_path,
-            max_total_bytes=MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES,
-        )
-    except RepositoryFileChangeError as error:
-        raise DeployProfileError(f"{where} cannot be read: {error}") from error
     subdirectory = registry_row.git_subdirectory
     profile_directory = (
         deploy_profile_path[len(subdirectory) + 1 :]
@@ -725,6 +692,61 @@ async def load_ai_deploy_profile_at_revision(
     )
     display = loaded.document.display
     return loaded.model_copy(update={"reference": reference(display.name or None, display.subtitle or None)})
+
+
+def _where_at_revision(
+    registry_row: ModelCatalogRow, deploy_profile_path: str, model_catalog_revision_id: str
+) -> str:
+    return (
+        f"Deploy profile {deploy_profile_path!r} of model catalog {registry_row.model_catalog_id!r} "
+        f"at revision {model_catalog_revision_id}"
+    )
+
+
+async def deploy_profile_files_at_revision(
+    registry_row: ModelCatalogRow, deploy_profile_path: str, model_catalog_revision_id: str
+) -> dict[str, bytes]:
+    """The files of one profile's directory as an applied commit of its catalog holds
+    them, by their path inside the directory, read from the catalog git server.
+
+    Raises ``DeployProfileError`` with the complete reason: for a value that is no
+    commit id, a commit the catalog has not been updated to (or its repository does not
+    hold), and a commit at which the profile's directory does not exist.
+    """
+    from control_plane.catalog_git import GIT_COMMIT_PATTERN
+    from control_plane.catalog_repository_files import RepositoryFileChangeError, read_repository_directory
+    from control_plane.deploy_profile_revisions import CatalogHistoryError, catalog_history
+    from control_plane.deployed_profile_snapshots import MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES
+
+    model_catalog_id = registry_row.model_catalog_id
+    where = _where_at_revision(registry_row, deploy_profile_path, model_catalog_revision_id)
+    if GIT_COMMIT_PATTERN.match(model_catalog_revision_id) is None:
+        raise DeployProfileError(
+            f"{model_catalog_revision_id!r} is not a catalog revision: a revision is a "
+            f"full 40-character commit id. {_REVISIONS_ROUTE} names every revision of "
+            "the profile."
+        )
+    try:
+        history = await catalog_history(registry_row)
+    except CatalogHistoryError as error:
+        raise DeployProfileError(f"{where} cannot be read: {error}") from error
+    if not history.is_applied(model_catalog_revision_id):
+        raise DeployProfileError(
+            f"{where} cannot be read: model catalog {model_catalog_id!r} has not been updated to "
+            "that revision, or its repository does not hold it. A profile is deployed only "
+            f"at a revision the catalog is at or was at: {_REVISIONS_ROUTE} names them with "
+            "applied true. POST /api/v1/model-catalog/catalogs/fetch-updates updates the "
+            "catalog to the revisions listed with applied false."
+        )
+    try:
+        return await read_repository_directory(
+            registry_row,
+            model_catalog_revision_id,
+            deploy_profile_path,
+            max_total_bytes=MAX_DEPLOYED_PROFILE_SNAPSHOT_BYTES,
+        )
+    except RepositoryFileChangeError as error:
+        raise DeployProfileError(f"{where} cannot be read: {error}") from error
 
 
 async def load_deploy_profile_sources(
@@ -1472,6 +1494,27 @@ def _deploy_profile_file_tree(sizes: dict[str, int]) -> list[DeployProfileFileNo
     return ordered(root)
 
 
+async def _files_at_another_revision(
+    database_session: AsyncSession,
+    index_row: "BuiltDeployProfile",
+    model_catalog_revision_id: str | None,
+) -> dict[str, bytes] | None:
+    """The profile's files at the named revision, or None when the read is of the
+    revision the built state shows (no revision named, or that one). Refused with 422
+    and the reason for a revision the profile cannot be read at."""
+    if model_catalog_revision_id is None or model_catalog_revision_id == index_row.model_catalog_revision_id:
+        return None
+    registry_row = await _enabled_registry_row(database_session, index_row.model_catalog_id)
+    try:
+        return await deploy_profile_files_at_revision(
+            registry_row, index_row.deploy_profile_path, model_catalog_revision_id
+        )
+    except DeployProfileError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+
+
 @router.get("/deploy-profiles/list-files", **admin_ui())
 async def list_deploy_profile_files(
     request: Request,
@@ -1494,21 +1537,37 @@ async def list_deploy_profile_files(
             "profile must have been imported as valid."
         ),
     ),
+    model_catalog_revision_id: str | None = Query(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=(
+            "The catalog commit to read the profile's files at, one of GET "
+            "/api/v1/model-catalog/deploy-profiles/revisions/list with applied true. "
+            "Absent: the catalog's current revision. The catalog itself stays at its revision."
+        ),
+    ),
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployProfileFiles:
     """Every file of one deploy profile's directory, nested, as the manifest view's tree.
 
     Each file says whether the view can open it, so the tree greys out the rest
-    without the browser deciding by extension or size.
+    without the browser deciding by extension or size. With model_catalog_revision_id:
+    the files as that commit holds them, and the answer's model_catalog_revision_id
+    names it; the name, subtitle and logo stay the current profile's.
     """
     index_row = await _usable_deploy_profile_index_row(
         database_session, model_catalog_id, deploy_profile_path
     )
-    object_store = document_object_store_of(request)
-    sizes = await object_store.list_keys_with_sizes(
-        _deploy_profile_directory_prefix(model_catalog_id, index_row)
+    files_at_revision = await _files_at_another_revision(
+        database_session, index_row, model_catalog_revision_id
     )
+    if files_at_revision is None:
+        sizes = await document_object_store_of(request).list_keys_with_sizes(
+            _deploy_profile_directory_prefix(model_catalog_id, index_row)
+        )
+    else:
+        sizes = {file_path: len(content) for file_path, content in files_at_revision.items()}
     files = _deploy_profile_file_tree(sizes)
     marker_path = posixpath.basename(index_row.marker_path)
     return DeployProfileFiles(
@@ -1518,7 +1577,11 @@ async def list_deploy_profile_files(
         deploy_profile_display_subtitle=_summary_display_subtitle(index_row),
         deploy_profile_display_logo_url=_summary_display_logo_url(index_row),
         marker_path=marker_path,
-        model_catalog_revision_id=index_row.model_catalog_revision_id,
+        model_catalog_revision_id=(
+            model_catalog_revision_id
+            if files_at_revision is not None and model_catalog_revision_id is not None
+            else index_row.model_catalog_revision_id
+        ),
         default_open_path=_default_open_path(files, marker_path),
         files=files,
     )
@@ -1555,6 +1618,15 @@ async def read_deploy_profile_file(
             "marks viewable (YAML, JSON, Markdown, or text within the size limit) can be read."
         ),
     ),
+    model_catalog_revision_id: str | None = Query(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=(
+            "The catalog commit to read the file at, one of GET "
+            "/api/v1/model-catalog/deploy-profiles/revisions/list with applied true. "
+            "Absent: the catalog's current revision. The catalog itself stays at its revision."
+        ),
+    ),
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployProfileFileContent:
@@ -1562,21 +1634,37 @@ async def read_deploy_profile_file(
 
     ``path`` is served only when it is a file the directory's listing holds, so no
     spelling of it reaches outside the profile; its size is checked from the listing
-    before a byte is read.
+    before a byte is read. With model_catalog_revision_id: the file as that commit
+    holds it.
     """
     index_row = await _usable_deploy_profile_index_row(
         database_session, model_catalog_id, deploy_profile_path
     )
+    files_at_revision = await _files_at_another_revision(
+        database_session, index_row, model_catalog_revision_id
+    )
     object_store = document_object_store_of(request)
     prefix = _deploy_profile_directory_prefix(model_catalog_id, index_row)
-    sizes = await object_store.list_keys_with_sizes(prefix)
+    if files_at_revision is None:
+        sizes = await object_store.list_keys_with_sizes(prefix)
+    else:
+        sizes = {file_path: len(content) for file_path, content in files_at_revision.items()}
     if path not in sizes:
         raise HTTPException(
             status_code=HTTPStatus.NOT_FOUND,
             detail=(
-                f"Deploy profile {deploy_profile_path!r} holds no file {path!r}; the "
-                "model catalog may have been updated since the file list was shown. "
-                "Reload the page to see the current files."
+                (
+                    f"Deploy profile {deploy_profile_path!r} holds no file {path!r}; the "
+                    "model catalog may have been updated since the file list was shown. "
+                    "Reload the page to see the current files."
+                )
+                if files_at_revision is None
+                else (
+                    f"Deploy profile {deploy_profile_path!r} holds no file {path!r} at "
+                    f"revision {model_catalog_revision_id}. GET "
+                    "/api/v1/model-catalog/deploy-profiles/list-files with the same "
+                    "model_catalog_revision_id names the files it holds there."
+                )
             ),
         )
     language = deploy_profile_file_language(path)
@@ -1598,7 +1686,11 @@ async def read_deploy_profile_file(
             ),
         )
     try:
-        content_bytes = await object_store.read_object(f"{prefix}{path}")
+        content_bytes = (
+            await object_store.read_object(f"{prefix}{path}")
+            if files_at_revision is None
+            else files_at_revision[path]
+        )
     except DocumentObjectKeyNotFound as exc:
         raise HTTPException(
             status_code=HTTPStatus.CONFLICT,

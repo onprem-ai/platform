@@ -246,6 +246,14 @@ class DeployInferenceServiceReplicaRequest(BaseModel):
     )
 
 
+#: The one sentence every request that reads a deploy profile at a named revision says.
+_MODEL_CATALOG_REVISION_ID_DESCRIPTION = (
+    "The catalog commit to read the deploy profile at, one of GET "
+    "/api/v1/model-catalog/deploy-profiles/revisions/list with applied true. Absent: the "
+    "catalog's current revision. The catalog itself stays at its revision."
+)
+
+
 class DeployInferenceServiceRequest(BaseModel):
     model_config = _STRICT
 
@@ -277,6 +285,11 @@ class DeployInferenceServiceRequest(BaseModel):
             "from the repository's root), as listed by "
             "GET /api/v1/model-catalog/deploy-profiles/list for the chosen model catalog."
         ),
+    )
+    model_catalog_revision_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=_MODEL_CATALOG_REVISION_ID_DESCRIPTION,
     )
     # One entry per replica, on any inference nodes, in the operator's order.
     replicas: list[DeployInferenceServiceReplicaRequest] = Field(
@@ -1095,6 +1108,11 @@ class ProposeReplicaPlacementRequest(BaseModel):
             "GET /api/v1/model-catalog/deploy-profiles/list for the chosen model catalog."
         ),
     )
+    model_catalog_revision_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=_MODEL_CATALOG_REVISION_ID_DESCRIPTION,
+    )
     deploy_profile_file_replacements: list[DeployProfileFileReplacement] = Field(
         default_factory=list,
         description=(
@@ -1373,6 +1391,7 @@ async def propose_replica_placement(
             document_object_store_of(request),
             model_catalog_id,
             placement_request.deploy_profile_path,
+            placement_request.model_catalog_revision_id,
         )
     except DeployProfileNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -2142,6 +2161,11 @@ class ProposeGpuMemoryEditRequest(BaseModel):
     deploy_profile_path: str = Field(
         description="The path of the deploy profile, as in POST /api/v1/inference-services/deploy."
     )
+    model_catalog_revision_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=_MODEL_CATALOG_REVISION_ID_DESCRIPTION,
+    )
     memory_bytes_per_device: int = Field(
         gt=0,
         description=(
@@ -2211,6 +2235,7 @@ async def propose_gpu_memory_edit(
             document_object_store_of(request),
             model_catalog_id,
             edit_request.deploy_profile_path,
+            edit_request.model_catalog_revision_id,
         )
     except DeployProfileNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -2404,6 +2429,7 @@ async def _prepare_replicas(
     *,
     model_catalog_id: str,
     deploy_profile_path: str,
+    model_catalog_revision_id: str | None = None,
     replicas: list[DeployInferenceServiceReplicaRequest],
     inference_service_env_file_ids: list[uuid.UUID],
     leaving_inference_service_replica_ids: frozenset[str] = frozenset(),
@@ -2418,8 +2444,9 @@ async def _prepare_replicas(
     a replica by the same rules and render it the same way. Locks every named inference
     node, refuses a GPU named twice, and collects every warning. The replicas leaving in
     the same change (``leaving_inference_service_replica_ids``) give their VRAM back.
-    A deploy reads the profile at the catalog's current revision and stores it as a
-    deployed profile snapshot; set-replicas names the running service
+    A deploy reads the profile at the catalog's current revision, or as the named
+    applied commit of the catalog holds it (``model_catalog_revision_id``), and stores
+    it as a deployed profile snapshot; set-replicas names the running service
     (``deployed_inference_service``) and reads the profile from its own snapshot, so a replica
     added to a running service runs exactly what the others run, whatever the catalog
     did since, removed included.
@@ -2474,6 +2501,7 @@ async def _prepare_replicas(
                 document_object_store,
                 model_catalog_id,
                 deploy_profile_path,
+                model_catalog_revision_id,
             )
     except DeployProfileNotFoundError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
@@ -2827,6 +2855,7 @@ async def deploy_inference_service(
         ReplicaPreparationServices.of(request),
         model_catalog_id=model_catalog_id,
         deploy_profile_path=deploy_request.deploy_profile_path,
+        model_catalog_revision_id=deploy_request.model_catalog_revision_id,
         replicas=deploy_request.replicas,
         inference_service_env_file_ids=parsed_env_file_ids(
             "inference_service_env_file_ids", deploy_request.inference_service_env_file_ids
@@ -3005,6 +3034,7 @@ async def _dry_run_deploy(
             ReplicaPreparationServices.of(request),
             model_catalog_id=model_catalog_id,
             deploy_profile_path=deploy_request.deploy_profile_path,
+            model_catalog_revision_id=deploy_request.model_catalog_revision_id,
             replicas=deploy_request.replicas,
             inference_service_env_file_ids=parsed_env_file_ids(
                 "inference_service_env_file_ids", deploy_request.inference_service_env_file_ids
@@ -3294,6 +3324,21 @@ class SetInferenceServiceReplicasResponse(BaseModel):
     kept_inference_service_replica_ids: list[str]
     # Each naming its replica and its next step, as a deploy's.
     warnings: list[ReplicaWarning]
+    previous_model_catalog_revision_id: str | None = Field(
+        default=None,
+        description=(
+            "From redeploy: the catalog commit the service ran at before. null from "
+            "set-replicas, which never changes the revision, and for a service deployed "
+            "before revisions were recorded."
+        ),
+    )
+    model_catalog_revision_id: str | None = Field(
+        default=None,
+        description=(
+            "From redeploy: the catalog commit the service runs at now. null from "
+            "set-replicas, which never changes the revision."
+        ),
+    )
 
 
 class RedeployInferenceServiceRequest(BaseModel):
@@ -3304,6 +3349,11 @@ class RedeployInferenceServiceRequest(BaseModel):
             "The id of the running inference service to redeploy, from "
             "GET /api/v1/inference-services/list."
         ),
+    )
+    model_catalog_revision_id: str | None = Field(
+        default=None,
+        pattern=r"^[0-9a-f]{40}$",
+        description=_MODEL_CATALOG_REVISION_ID_DESCRIPTION,
     )
 
 
@@ -3775,10 +3825,13 @@ async def redeploy_inference_service(
     authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
     database_session: AsyncSession = Depends(get_session),
 ) -> SetInferenceServiceReplicasResponse:
-    """Run a running inference service on its deploy profile's current content.
+    """Run a running inference service on its deploy profile's current content, or on
+    the profile as a named revision of its catalog holds it (model_catalog_revision_id:
+    an older revision moves the service back).
 
     Every running replica is replaced by a new one on the same inference node, GPUs and
-    env files, rendered from the profile as its catalog holds it now. Not a rolling
+    env files, rendered from the profile as its catalog holds it now, or at the named
+    revision. Not a rolling
     update: each inference node stops the old replica before it starts the new one on
     the GPUs it freed, so each replica serves nothing while its new one loads. The
     change is written to the desired state at once, all replicas together; the answer
@@ -3788,8 +3841,10 @@ async def redeploy_inference_service(
     service runs from a new snapshot of the profile (deployed_profile_snapshot_digest).
     kept_inference_service_replica_ids is always empty. A new profile that asks for
     other GPUs than a replica has (another count or product, more VRAM) is redeployed
-    anyway, as a deploy is, with a warning naming the replica. Refused when the catalog
-    no longer lists the profile (404) or the service is being undeployed (409).
+    anyway, as a deploy is, with a warning naming the replica. The answer names the
+    revision the service ran at and the one it runs at now. Refused when the catalog
+    no longer lists the profile (404), the named revision is one the catalog has not
+    been updated to (422), or the service is being undeployed (409).
     """
     observed_progress_cache = observed_progress_cache_of(request)
     inference_service = await _require_inference_service(
@@ -3846,6 +3901,7 @@ async def redeploy_inference_service(
         ReplicaPreparationServices.of(request),
         model_catalog_id=inference_service.model_catalog_id,
         deploy_profile_path=inference_service.deploy_profile_path,
+        model_catalog_revision_id=redeploy_request.model_catalog_revision_id,
         replicas=await replica_requests_of(database_session, running),
         inference_service_env_file_ids=await service_env_file_ids(
             database_session, inference_service.inference_service_id
@@ -3861,6 +3917,7 @@ async def redeploy_inference_service(
     for column, value in routing_columns.items():
         setattr(inference_service, column, value)
     previous_snapshot_digest = inference_service.deployed_profile_snapshot_digest
+    previous_model_catalog_revision_id = inference_service.model_catalog_revision_id
     inference_service.model_catalog_revision_id = prepared.loaded.model_catalog_revision_id
     inference_service.deployed_profile_snapshot_digest = prepared.loaded.deployed_profile_snapshot_digest
     inference_service.deploy_profile_digest = prepared.loaded.reference.deploy_profile_digest
@@ -3914,6 +3971,7 @@ async def redeploy_inference_service(
         parameters={
             "deploy_profile_path": inference_service.deploy_profile_path,
             "model_catalog_id": inference_service.model_catalog_id,
+            "previous_model_catalog_revision_id": previous_model_catalog_revision_id,
             "model_catalog_revision_id": inference_service.model_catalog_revision_id,
             "previous_deployed_profile_snapshot_digest": previous_snapshot_digest,
             "deployed_profile_snapshot_digest": inference_service.deployed_profile_snapshot_digest,
@@ -3957,6 +4015,8 @@ async def redeploy_inference_service(
         removed_inference_service_replica_ids=leaving_ids,
         kept_inference_service_replica_ids=[],
         warnings=prepared.warnings,
+        previous_model_catalog_revision_id=previous_model_catalog_revision_id,
+        model_catalog_revision_id=inference_service.model_catalog_revision_id,
     )
 
 

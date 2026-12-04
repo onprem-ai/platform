@@ -923,6 +923,10 @@ export interface InferenceServiceReplicaView {
    * catalog), whatever the catalog's source -- built in, pushed, or git. */
   model_catalog_id: string
   deploy_profile_path: string
+  /** The catalog commit this replica's profile was read at. Answered per replica: never
+   * assume every replica of a service runs the same one. Null for a replica deployed
+   * before revisions were recorded. */
+  model_catalog_revision_id: string | null
   /** Whether the service's profile in its catalog now differs from the catalog profile
    * it was deployed from; redeploy applies the change. Null when the catalog no longer
    * lists the profile. */

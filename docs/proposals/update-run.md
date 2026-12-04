@@ -335,6 +335,40 @@ before the switch. What that does to a run:
   the backend triggers the recovery alone is left to the builder; it must be solved
   in the first step of the plan, with a test.
 
+## What a client of the inference API sees
+
+A run changes no step, so each step interrupts inference as it does today. A run
+only puts the interruptions in a row, and with the order "nodes follow after every
+control plane step" a long path has more of them. Read from the code and the
+documents on 2026-12-04; no duration but one is measured.
+
+| Step | What a client of the API gateway sees |
+|---|---|
+| Control plane: download, database dump, migrations | Nothing. The installed release keeps serving. |
+| Control plane: switch and health check | One gap for every model. The containers of the new release replace the old ones with no overlap, the API gateway and the nodes' connection endpoint among them. Every node's connection drops, and a request gets HTTP 503 `model_not_available` until the nodes are connected again. Requests in progress at the old API gateway get up to 600 seconds to finish. The one measured value is about 54 seconds for a restart of all containers. |
+| Control plane: a step that goes back | A second, longer gap: every container stops, the database is restored, the previous release starts. |
+| Inference node, `in-place` | The models stay loaded, but the node's requests travel through the node's own service, which restarts. Requests in progress on that node fail, and it takes no requests for the restart (at least 5 seconds, plus start and reconnect). Other nodes with the same model keep serving. |
+| Inference node, `in-place-with-maintenance` | The node serves for the grace period of 3 minutes, then its models stop. After the update they start again by themselves. Loading takes seconds to minutes, up to 30 minutes for a large model. |
+
+- The API gateway sends a request only to nodes that are connected, so a model on
+  two nodes stays reachable during a node's step. It does not hold requests back
+  while a node reconnects, and it does not repeat a request that a dropped
+  connection cut off.
+- With one node per model, every step is a gap for that model.
+
+What the run adds for this:
+
+- **The start dialog says it before the click:** how many control plane steps and
+  node steps are expected (from the roadmap), which models run on one node only, and
+  which nodes need maintenance.
+- **The durations are measured.** `machine-e2e` sends requests through the API
+  gateway during its run and records the gap of each step, so the dialog can name a
+  real number.
+
+Finding, outside this proposal: `docs/architecture/inference-mesh-connectivity.md`
+says a node's models keep serving through the restart of an `in-place` update. That
+holds for the model containers, not for requests through the API gateway.
+
 ## Retries and timeouts
 
 An update step has two halves, and the switch is the line between them:

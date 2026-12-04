@@ -117,14 +117,17 @@ the only writer.
    a registry-side name for the same digest: nothing is rebuilt or copied, and a stable
    tag that already names another image is refused). It moves the pointers, creates the
    annotated stable tag on the candidate's commit and deletes that version's candidate
-   tags. A promotion that failed half way runs again against the same upload session and
-   finishes.
+   tags. It then creates the repository's GitHub release for the stable tag, with the
+   stable notes it verified against the published `notes.md`; candidates get none. A
+   promotion that failed half way runs again against the same upload session and
+   finishes, and keeps a GitHub release that already exists.
 
 A promoted release is byte for byte the candidate that was tested.
 
 | Never by hand | Why |
 |---|---|
 | creating or pushing a `vX.Y.Z` tag | only the promote mode creates stable tags |
+| creating a GitHub release | only the promote mode creates one, for a stable tag, with the notes it published |
 | publishing a version a second time | versioned paths are immutable |
 | rebuilding for the stable release | promotion publishes the tested bytes; digests never change |
 | editing `VERSION.toml` or `StableReleaseVersion` | the release script owns the bump commit |

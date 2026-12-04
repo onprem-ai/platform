@@ -370,6 +370,24 @@ describe('the Revisions tab', () => {
     expect(rowOf(X3).find('[aria-label="Loading the deployments"]').exists()).toBe(false)
   })
 
+  it('keeps the deployments drawn and says they do not update on their own when the live channel is refused', async () => {
+    vi.mocked(fetchDeployProfileRevisions).mockResolvedValue(listOf({ deployed_revisions: [deployed('service-a', X2, X2)] }))
+    liveStats.subscriptionRefusals = { inference_service_inventory: 'Your account may not read the live inventory.' }
+    liveStats.inferenceServiceInventory = null
+    await mountTab()
+
+    expect(rowOf(X2).find('[data-testid="deploy-profile-revision-deployed-service-a"]').exists()).toBe(true)
+    expect(wrapper!.get('[data-testid="deploy-profile-revisions-inventory-refused"]').text()).toBe(
+      'Deployments here do not update on their own: Your account may not read the live inventory. Reload the page to read them again.',
+    )
+  })
+
+  it('shows no note about the live channel when it is not refused', async () => {
+    await mountTab()
+
+    expect(wrapper!.find('[data-testid="deploy-profile-revisions-inventory-refused"]').exists()).toBe(false)
+  })
+
   it("shows the control plane's reason when the read fails, and Retry reads again", async () => {
     vi.mocked(fetchDeployProfileRevisions).mockRejectedValueOnce(
       Object.assign(new Error('refused'), {

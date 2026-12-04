@@ -75,7 +75,7 @@
         v-else-if="inventoryRefusal !== null"
         class="select-text text-xs text-destructive"
         data-testid="deploy-profile-revisions-inventory-refused"
-      >Deployments are not shown: {{ inventoryRefusal }}</p>
+      >Deployments here do not update on their own: {{ inventoryRefusal }} Reload the page to read them again.</p>
 
       <div class="rounded-md border">
         <Table>
@@ -167,12 +167,6 @@
                     variant="default"
                     title="What a deploy without a revision runs"
                   >Catalog's current</Badge>
-                  <!-- Not answered yet is a spinner, never "not deployed". -->
-                  <Loader2
-                    v-if="groups === null && deploymentsShown"
-                    class="h-3.5 w-3.5 animate-spin text-muted-foreground"
-                    aria-label="Loading the deployments"
-                  />
                   <span
                     v-for="group in groupsOn(row.model_catalog_revision_id)"
                     :key="`${group.inferenceServiceId}-${group.modelCatalogRevisionId}`"
@@ -273,7 +267,7 @@ import { useLiveStream } from '@/stores/liveStats'
 import {
   changeTypeLabel,
   deployedGroups,
-  deployedGroupsKey,
+  deploymentsSignal,
   fetchDeployProfileRevisions,
   localDate,
   shortRevision,
@@ -320,36 +314,31 @@ async function load(): Promise<void> {
   }
 }
 
+/** Why the live inventory, which tells the tab when to read again, was refused; null
+ * when it was not. */
 const inventoryRefusal = computed(() => liveStats.subscriptionRefusals.inference_service_inventory ?? null)
-/** Whether the status column says what is deployed: the account may read it and the
- * channel was not refused. */
-const deploymentsShown = computed(() => list.value?.deployed_revisions != null && inventoryRefusal.value === null)
+/** Whether the status column says what is deployed: the account may read it. */
+const deploymentsShown = computed(() => list.value?.deployed_revisions != null)
 
-/** The profile's replicas by service and commit; null until both the list and the live
- * inventory answered. */
+/** The profile's running services as the control plane's list answers them; null until
+ * it answered, and for an account that may not read inference services. */
 const groups = computed<DeployedGroup[] | null>(() => {
-  const snapshot = liveStats.inferenceServiceInventory
   const deployed = list.value?.deployed_revisions ?? null
-  if (snapshot === null || deployed === null) return null
-  return deployedGroups(snapshot, props.modelCatalogId, props.deployProfilePath, deployed)
+  return deployed === null ? null : deployedGroups(deployed)
 })
 
 function groupsOn(modelCatalogRevisionId: string): DeployedGroup[] {
   return (groups.value ?? []).filter((group) => group.shownOnRevisionId === modelCatalogRevisionId)
 }
 
-// Only what the control plane answered no row for: a deployment the list has not
-// named yet is waiting for the next read, not unlisted.
-const unlistedGroups = computed(() =>
-  (groups.value ?? []).filter((group) => group.rowAnswered && group.shownOnRevisionId === null),
-)
+/** The services whose commit the catalog's repository no longer holds. */
+const unlistedGroups = computed(() => (groups.value ?? []).filter((group) => group.shownOnRevisionId === null))
 
-/** What the profile runs, whatever the list says: the pairs of service and commit in
- * the live inventory. Null until the inventory answered. */
+/** When to ask again: the profile's replicas in the live inventory. Null until the
+ * inventory answered. */
 const inventoryPairs = computed<string | null>(() => {
   const snapshot = liveStats.inferenceServiceInventory
-  if (snapshot === null) return null
-  return deployedGroupsKey(deployedGroups(snapshot, props.modelCatalogId, props.deployProfilePath, []))
+  return snapshot === null ? null : deploymentsSignal(snapshot, props.modelCatalogId, props.deployProfilePath)
 })
 
 function serviceLabel(group: DeployedGroup): string {

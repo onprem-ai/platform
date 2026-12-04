@@ -30,11 +30,20 @@ export interface DeployProfileRevisionRow {
   applied: boolean
 }
 
-/** One catalog commit that replicas of the profile's services run, with the row it is
- * shown on; null when the catalog's repository no longer holds the commit. */
+/** Mirrors the control-plane Pydantic `DeployedRevision`: one running inference service
+ * of the profile, the catalog commit it runs and the row that commit is shown on. */
 export interface DeployedRevision {
+  inference_service_id: string
+  /** The model name clients send; null for a service that answers only to its id. */
+  routing_model_id: string | null
   model_catalog_revision_id: string
+  /** null when the catalog's repository no longer holds the commit. */
   shown_on_revision_id: string | null
+  /** The service's replicas, without those being removed. */
+  replica_count: number
+  deploy_profile_edited: boolean
+  /** Why redeploy is not available for the service; null when it is. */
+  redeploy_unavailable_reason: string | null
 }
 
 /** Mirrors the control-plane Pydantic `DeployProfileRevisionListResponse`. */
@@ -109,17 +118,14 @@ export function changeTypeLabel(changeType: string | null): string | null {
   return CHANGE_TYPE_LABELS[changeType] ?? changeType
 }
 
-/** The replicas of one inference service that run one catalog commit. */
+/** One running inference service of the profile, as the page draws it. */
 export interface DeployedGroup {
   inferenceServiceId: string
   /** The model name clients send; null for a service that answers only to its id. */
   routingModelId: string | null
   modelCatalogRevisionId: string
-  /** The row the group is shown on; null when no row holds its commit. */
+  /** The row the service is shown on; null when no row holds its commit. */
   shownOnRevisionId: string | null
-  /** Whether the control plane's list named this commit: false for a deployment the
-   * live inventory shows before the list was read again. */
-  rowAnswered: boolean
   replicaCount: number
   /** Whether the service runs its profile with files replaced at deploy. */
   edited: boolean
@@ -127,51 +133,42 @@ export interface DeployedGroup {
   redeployUnavailableReason: string | null
 }
 
+/** The control plane's answer per running service, under the page's names. Which
+ * service runs which commit, on which row, with how many replicas, is the control
+ * plane's answer; the page computes none of it. */
+export function deployedGroups(deployedRevisions: DeployedRevision[]): DeployedGroup[] {
+  return deployedRevisions.map((entry) => ({
+    inferenceServiceId: entry.inference_service_id,
+    routingModelId: entry.routing_model_id,
+    modelCatalogRevisionId: entry.model_catalog_revision_id,
+    shownOnRevisionId: entry.shown_on_revision_id,
+    replicaCount: entry.replica_count,
+    edited: entry.deploy_profile_edited,
+    redeployUnavailableReason: entry.redeploy_unavailable_reason,
+  }))
+}
+
 /**
- * The profile's replicas in the live inventory, by service and commit: one group per
- * pair, never one per service, so replicas of one service on two commits are two
- * groups. A replica being removed, and one deployed before revisions were recorded, is
- * in no group.
+ * What tells a page to read the revisions again: the profile's replicas in the live
+ * inventory, each with its service and commit. A deploy, an undeploy, a redeploy and a
+ * replica added or removed change it; a replica's progress does not. It decides only
+ * when to ask, never what is drawn.
  */
-export function deployedGroups(
+export function deploymentsSignal(
   snapshot: InferenceServiceInventorySnapshot,
   modelCatalogId: string,
   deployProfilePath: string,
-  deployedRevisions: DeployedRevision[],
-): DeployedGroup[] {
-  const shownOn = new Map(deployedRevisions.map((entry) => [entry.model_catalog_revision_id, entry.shown_on_revision_id]))
-  const groups = new Map<string, DeployedGroup>()
+): string {
+  const replicas: string[] = []
   for (const node of Object.values(snapshot.inference_nodes_by_id)) {
     for (const replica of Object.values(node.inference_service_replicas_by_id)) {
       if (replica.model_catalog_id !== modelCatalogId || replica.deploy_profile_path !== deployProfilePath) continue
-      if (replica.removal_requested_at !== null || replica.model_catalog_revision_id === null) continue
-      const key = `${replica.inference_service_id}\u0000${replica.model_catalog_revision_id}`
-      const group = groups.get(key)
-      if (group !== undefined) {
-        group.replicaCount += 1
-        continue
-      }
-      groups.set(key, {
-        inferenceServiceId: replica.inference_service_id,
-        routingModelId: replica.routing_model_id,
-        modelCatalogRevisionId: replica.model_catalog_revision_id,
-        shownOnRevisionId: shownOn.get(replica.model_catalog_revision_id) ?? null,
-        rowAnswered: shownOn.has(replica.model_catalog_revision_id),
-        replicaCount: 1,
-        edited: replica.deploy_profile_edited,
-        redeployUnavailableReason: replica.redeploy_unavailable_reason,
-      })
+      if (replica.removal_requested_at !== null) continue
+      replicas.push(
+        `${replica.inference_service_replica_id}@${replica.inference_service_id}@${replica.model_catalog_revision_id ?? ''}`,
+      )
     }
   }
-  return [...groups.values()].sort((left, right) =>
-    (left.routingModelId ?? left.inferenceServiceId).localeCompare(right.routingModelId ?? right.inferenceServiceId)
-    || left.inferenceServiceId.localeCompare(right.inferenceServiceId)
-    || left.modelCatalogRevisionId.localeCompare(right.modelCatalogRevisionId),
-  )
+  return replicas.sort().join(',')
 }
 
-/** What tells the tab to read again: the pairs of service and commit the profile runs.
- * A deploy, an undeploy and a redeploy change it; a replica's progress does not. */
-export function deployedGroupsKey(groups: DeployedGroup[]): string {
-  return groups.map((group) => `${group.inferenceServiceId}@${group.modelCatalogRevisionId}`).join(',')
-}

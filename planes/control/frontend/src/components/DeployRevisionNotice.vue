@@ -36,12 +36,6 @@
       <p v-if="list.deployed_revisions === null" class="text-xs text-muted-foreground" data-testid="deploy-revision-no-deployments">
         Running services are not shown: your account cannot read inference services.
       </p>
-      <Loader2
-        v-else-if="otherGroups === null"
-        class="h-4 w-4 animate-spin text-muted-foreground"
-        aria-label="Loading the running services"
-        data-testid="deploy-revision-services-loading"
-      />
       <p v-else-if="otherGroups.length === 0" class="text-xs text-muted-foreground" data-testid="deploy-revision-none-to-move">
         No running service of this profile is on another revision.
       </p>
@@ -123,7 +117,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useLiveStream } from '@/stores/liveStats'
 import {
   deployedGroups,
-  deployedGroupsKey,
+  deploymentsSignal,
   fetchDeployProfileRevisions,
   localDate,
   shortRevision,
@@ -174,25 +168,20 @@ const isCurrent = computed(
     || list.value?.catalog_current_model_catalog_revision_id === props.modelCatalogRevisionId,
 )
 
-/** The running services of the profile on another revision, by service and commit;
- * null until both the list and the live inventory answered. */
-const otherGroups = computed<DeployedGroup[] | null>(() => {
-  const snapshot = liveStats.inferenceServiceInventory
-  const deployed = list.value?.deployed_revisions ?? null
-  if (snapshot === null || deployed === null) return null
-  return deployedGroups(snapshot, props.modelCatalogId, props.deployProfilePath, deployed).filter(
+/** The running services of the profile on another revision, as the control plane's
+ * list answers them. */
+const otherGroups = computed<DeployedGroup[]>(() =>
+  deployedGroups(list.value?.deployed_revisions ?? []).filter(
     (group) =>
-      group.rowAnswered
-      && group.modelCatalogRevisionId !== props.modelCatalogRevisionId
+      group.modelCatalogRevisionId !== props.modelCatalogRevisionId
       && group.shownOnRevisionId !== props.modelCatalogRevisionId,
-  )
-})
+  ),
+)
 
-/** The pairs of service and commit the profile runs, whatever the list says. */
+/** When to ask again: the profile's replicas in the live inventory. */
 const inventoryPairs = computed<string | null>(() => {
   const snapshot = liveStats.inferenceServiceInventory
-  if (snapshot === null) return null
-  return deployedGroupsKey(deployedGroups(snapshot, props.modelCatalogId, props.deployProfilePath, []))
+  return snapshot === null ? null : deploymentsSignal(snapshot, props.modelCatalogId, props.deployProfilePath)
 })
 
 function serviceLabel(group: DeployedGroup): string {

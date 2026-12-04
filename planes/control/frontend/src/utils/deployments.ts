@@ -42,6 +42,10 @@ export interface Deployment {
   /** The deploy profile it was deployed from, by its pair. */
   modelCatalogId: string
   deployProfilePath: string
+  /** Each distinct catalog commit its replicas were deployed at, in the replicas'
+   * order: one today, and more than one only while replicas of one service differ.
+   * Empty for a service deployed before revisions were recorded. */
+  modelCatalogRevisionIds: string[]
   /** Whether the profile in its catalog changed since it was deployed; null when the
    * catalog no longer lists it. */
   deployProfileChangedSinceDeploy: boolean | null
@@ -102,6 +106,7 @@ export function deploymentsOf(snapshot: InferenceServiceInventorySnapshot): Depl
           routingModelId: replica.routing_model_id,
           modelCatalogId: replica.model_catalog_id,
           deployProfilePath: replica.deploy_profile_path,
+          modelCatalogRevisionIds: replica.model_catalog_revision_id === null ? [] : [replica.model_catalog_revision_id],
           deployProfileChangedSinceDeploy: replica.deploy_profile_changed_since_deploy,
           deployProfileEdited: replica.deploy_profile_edited,
           redeployUnavailableReason: replica.redeploy_unavailable_reason,
@@ -114,6 +119,12 @@ export function deploymentsOf(snapshot: InferenceServiceInventorySnapshot): Depl
         })
       } else {
         existing.replicas.push(view)
+        if (
+          replica.model_catalog_revision_id !== null
+          && !existing.modelCatalogRevisionIds.includes(replica.model_catalog_revision_id)
+        ) {
+          existing.modelCatalogRevisionIds.push(replica.model_catalog_revision_id)
+        }
         if (view.serving) existing.servingReplicaCount += 1
         if (view.requestedAt < existing.deployedAt) existing.deployedAt = view.requestedAt
       }
@@ -121,6 +132,7 @@ export function deploymentsOf(snapshot: InferenceServiceInventorySnapshot): Depl
   }
   const deployments = [...byService.values()]
   for (const deployment of deployments) {
+    deployment.modelCatalogRevisionIds.sort()
     deployment.replicas.sort((left, right) =>
       left.inferenceNodeDisplayName.localeCompare(right.inferenceNodeDisplayName)
       || left.inferenceServiceReplicaId.localeCompare(right.inferenceServiceReplicaId),

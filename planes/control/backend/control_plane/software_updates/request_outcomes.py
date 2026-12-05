@@ -192,7 +192,7 @@ def decide_request_outcome(
     return None
 
 
-async def _request_notices(
+async def request_notices(
     database_session: AsyncSession, request_row: InferenceNodeSoftwareUpdateRequestRow
 ) -> list[SoftwareUpdateNoticeRecord]:
     """The request's notices, oldest first: the ones that name it, and the ones that
@@ -252,7 +252,7 @@ async def settle_open_software_update_request(
         await connection_status_of_inference_node(database_session, inference_node_id, now)
     )
     requested_at = as_utc(request_row.requested_at) or request_row.requested_at
-    notices = await _request_notices(database_session, request_row)
+    notices = await request_notices(database_session, request_row)
     outcome = decide_request_outcome(
         inference_node_display_name=inference_node.display_name,
         request_version=request_row.version,

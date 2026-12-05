@@ -590,13 +590,21 @@ def test_the_request_model_requires_a_full_digest():
         )
 
 
+async def _history_of(client, node_id: uuid.UUID) -> list[dict]:
+    response = await client.get(
+        "/api/v1/inference-nodes/software-updates/history",
+        params={"inference_node_id": str(node_id)},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["attempts"]
+
+
 @pytest.mark.asyncio
 async def test_the_history_assembles_requests_notices_and_outcomes(
     software_updates_rc_api,
 ):
-    """One attempt per request: who pinned what, the ordered phases inside
-    its window, and the last terminal phase as its outcome -- with an
-    in-flight attempt's outcome honestly None.
+    """One attempt per request: who pinned what, the ordered phases that belong to
+    it, and its stored outcome -- with the open request in flight and no outcome yet.
     """
     from control_plane.models import (
         InferenceNodeSoftwareUpdateRequestRow,
@@ -606,18 +614,24 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
     client, session_factory, _ = software_updates_rc_api
     node_id = uuid.UUID(int=1)
     earlier = datetime.now(UTC) - timedelta(minutes=10)
+    older_id = uuid.uuid4()
+    newer_id = uuid.uuid4()
     async with session_factory() as session:
         session.add(
             InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_software_update_request_id=older_id,
                 inference_node_id=node_id,
                 version="3.0.9",
                 manifest_sha256="a" * 64,
                 requested_by_user_id=None,
                 requested_at=earlier - timedelta(minutes=5),
+                outcome="healthy",
+                finished_at=earlier - timedelta(minutes=4),
             )
         )
         session.add(
             InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_software_update_request_id=newer_id,
                 inference_node_id=node_id,
                 version=RC_VERSION,
                 manifest_sha256="b" * 64,
@@ -625,54 +639,45 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
                 requested_at=earlier,
             )
         )
-        # The older attempt completed; the newer one is mid-flight.
         session.add(
-            SoftwareUpdateNoticeRow(
+            DesiredInferenceNodeLifecycleManagerReleaseRow(
                 inference_node_id=node_id,
-                phase="downloading",
-                message="Downloading the new version",
-                occurred_at=earlier - timedelta(minutes=4, seconds=50),
-                event_id="___probe___-notice-1",
-                event_sequence=1,
+                version=RC_VERSION,
+                manifest_sha256="b" * 64,
+                requested_at=earlier,
+                inference_node_software_update_request_id=newer_id,
             )
         )
-        session.add(
-            SoftwareUpdateNoticeRow(
-                inference_node_id=node_id,
-                phase="healthy",
-                message="The update completed",
-                occurred_at=earlier - timedelta(minutes=4),
-                event_id="___probe___-notice-2",
-                event_sequence=2,
+        for sequence, (phase, message, occurred_at, request_id) in enumerate(
+            [
+                ("downloading", "Downloading the new version", earlier - timedelta(minutes=4, seconds=50), older_id),
+                ("healthy", "The update completed", earlier - timedelta(minutes=4), older_id),
+                ("downloading", "Downloading the new version", earlier + timedelta(seconds=30), newer_id),
+            ],
+            start=1,
+        ):
+            session.add(
+                SoftwareUpdateNoticeRow(
+                    inference_node_id=node_id,
+                    phase=phase,
+                    message=message,
+                    occurred_at=occurred_at,
+                    event_id=f"___probe___-notice-{sequence}",
+                    event_sequence=sequence,
+                    inference_node_software_update_request_id=request_id,
+                )
             )
-        )
-        session.add(
-            SoftwareUpdateNoticeRow(
-                inference_node_id=node_id,
-                phase="downloading",
-                message="Downloading the new version",
-                occurred_at=earlier + timedelta(seconds=30),
-                event_id="___probe___-notice-3",
-                event_sequence=3,
-            )
-        )
         await session.commit()
 
-    response = await client.get(
-        "/api/v1/inference-nodes/software-updates/history",
-        params={"inference_node_id": str(node_id)},
-    )
-    assert response.status_code == 200, response.text
-    attempts = response.json()["attempts"]
+    attempts = await _history_of(client, node_id)
     assert len(attempts) == 2
-    # Newest first: the in-flight rc attempt, no terminal phase yet.
+    # Newest first: the open request, in flight, with no outcome.
     assert attempts[0]["version"] == RC_VERSION
     assert attempts[0]["requested_by"] == "admin"
     assert [phase["phase"] for phase in attempts[0]["phases"]] == ["downloading"]
     assert attempts[0]["outcome"] is None
-    # The older attempt: its window closed at the next request, its outcome
-    # is its last terminal phase, and the newer attempt's notice is not in
-    # its window.
+    assert attempts[0]["in_flight"] is True
+    # The older attempt: its notices name it, its outcome is the stored one.
     assert attempts[1]["version"] == "3.0.9"
     assert attempts[1]["requested_by"] is None
     assert [phase["phase"] for phase in attempts[1]["phases"]] == [
@@ -680,6 +685,89 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
         "healthy",
     ]
     assert attempts[1]["outcome"] == "healthy"
+    assert attempts[1]["in_flight"] is False
+
+
+@pytest.mark.asyncio
+async def test_history_answers_the_stored_outcome_and_its_message(software_updates_rc_api):
+    from control_plane.models import InferenceNodeSoftwareUpdateRequestRow
+
+    client, session_factory, _ = software_updates_rc_api
+    message = "The update of inference node gpu-1 to 3.1.0 failed.\nCause: ___probe___"
+    finished_at = datetime.now(UTC) - timedelta(minutes=1)
+    async with session_factory() as session:
+        session.add(
+            InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_id=NODE_ID,
+                version="3.1.0",
+                manifest_sha256="a" * 64,
+                requested_by_user_id=None,
+                requested_at=finished_at - timedelta(minutes=5),
+                from_version="5.10.2",
+                outcome="failed",
+                outcome_message=message,
+                finished_at=finished_at,
+                error_report_id="___probe___-report",
+            )
+        )
+        await session.commit()
+
+    (attempt,) = await _history_of(client, NODE_ID)
+
+    assert attempt["outcome"] == "failed"
+    assert attempt["outcome_message"].startswith("The update of inference node")
+    assert attempt["outcome_message"] == message
+    assert attempt["from_version"] == "5.10.2"
+    assert attempt["error_report_id"] == "___probe___-report"
+    assert attempt["finished_at"] is not None
+    assert attempt["in_flight"] is False
+
+
+@pytest.mark.asyncio
+async def test_history_of_a_row_from_before_the_change_has_no_outcome_and_is_not_in_flight(
+    software_updates_rc_api,
+):
+    """A request written before outcomes were stored has no outcome and no pin: it is
+    neither in flight nor given an invented outcome, and its phases are the notices
+    after it that name no request, up to the next request."""
+    from control_plane.models import (
+        InferenceNodeSoftwareUpdateRequestRow,
+        SoftwareUpdateNoticeRow,
+    )
+
+    client, session_factory, _ = software_updates_rc_api
+    requested_at = datetime.now(UTC) - timedelta(minutes=10)
+    async with session_factory() as session:
+        session.add(
+            InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_id=NODE_ID,
+                version="3.0.9",
+                manifest_sha256="a" * 64,
+                requested_by_user_id=None,
+                requested_at=requested_at,
+            )
+        )
+        session.add(
+            SoftwareUpdateNoticeRow(
+                inference_node_id=NODE_ID,
+                phase="healthy",
+                message="The update completed",
+                occurred_at=requested_at + timedelta(minutes=1),
+                event_id="___probe___-notice-1",
+                event_sequence=1,
+            )
+        )
+        await session.commit()
+
+    (attempt,) = await _history_of(client, NODE_ID)
+
+    assert attempt["outcome"] is None
+    assert attempt["outcome_message"] is None
+    assert attempt["from_version"] is None
+    assert attempt["error_report_id"] is None
+    assert attempt["finished_at"] is None
+    assert attempt["in_flight"] is False
+    assert [phase["phase"] for phase in attempt["phases"]] == ["healthy"]
 
 
 @pytest.mark.asyncio

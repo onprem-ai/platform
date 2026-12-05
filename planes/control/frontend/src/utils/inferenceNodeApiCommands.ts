@@ -240,15 +240,23 @@ export interface SoftwareUpdateAttemptPhase {
 export interface SoftwareUpdateAttempt {
   inference_node_id: string
   version: string
+  /** The release the node ran when the request was made; null when not recorded. */
+  from_version: string | null
   requested_by: string | null
   requested_at: string
   phases: SoftwareUpdateAttemptPhase[]
-  outcome: string | null
+  /** True only for the node's open request: its update has not ended. */
+  in_flight: boolean
+  /** Null while in flight, and for a request whose outcome was never decided. */
+  outcome: 'healthy' | 'failed' | 'rolled-back' | null
+  outcome_message: string | null
+  finished_at: string | null
+  error_report_id: string | null
 }
 
 /** One inference node's update history: who requested each pin, the phases
- * the node reported, and each attempt's outcome — assembled by the control
- * plane from the requests and the persisted notices. */
+ * the node reported, and each attempt's stored outcome, its message and the
+ * error report written for it. */
 export async function fetchSoftwareUpdateHistory<T>(
   inferenceNodeId: string,
 ): Promise<T> {

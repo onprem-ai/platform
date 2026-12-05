@@ -245,25 +245,89 @@ async def test_a_node_that_reports_why_it_cannot_update_shows_its_reason(api) ->
     assert node["update_unavailable_reason"] == reason
 
 
+async def _request_of(
+    sessions: Any, node_id: uuid.UUID, *, outcome: str | None = None, pinned: bool = True
+) -> uuid.UUID:
+    """A request of the node, made a minute ago; the node's pin names it when ``pinned``
+    (the open request is the one its pin names)."""
+    now = datetime.now(UTC)
+    request_id = uuid.uuid4()
+    async with sessions() as session:
+        session.add(InferenceNodeSoftwareUpdateRequestRow(
+            inference_node_software_update_request_id=request_id,
+            inference_node_id=node_id, version=TARGET, manifest_sha256="a" * 64,
+            requested_by_user_id=None, requested_at=now - timedelta(minutes=1),
+            outcome=outcome, finished_at=None if outcome is None else now,
+        ))
+        if pinned:
+            session.add(DesiredInferenceNodeLifecycleManagerReleaseRow(
+                inference_node_id=node_id, version=TARGET, manifest_sha256="a" * 64,
+                requested_at=now - timedelta(minutes=1),
+                inference_node_software_update_request_id=request_id,
+            ))
+        await session.commit()
+    return request_id
+
+
+async def _notice(sessions: Any, node_id: uuid.UUID, phase: str, request_id: uuid.UUID | None) -> None:
+    async with sessions() as session:
+        session.add(SoftwareUpdateNoticeRow(
+            inference_node_id=node_id, phase=phase, message=phase,
+            occurred_at=datetime.now(UTC), event_id=f"___probe___-notice-{phase}", event_sequence=1,
+            inference_node_software_update_request_id=request_id,
+        ))
+        await session.commit()
+
+
 async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -> None:
     client, sessions, _application = api
     node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
-    now = datetime.now(UTC)
-    async with sessions() as session:
-        session.add(InferenceNodeSoftwareUpdateRequestRow(
-            inference_node_id=node_id, version=TARGET, manifest_sha256="a" * 64,
-            requested_by_user_id=None, requested_at=now - timedelta(minutes=1),
-        ))
-        session.add(SoftwareUpdateNoticeRow(
-            inference_node_id=node_id, phase="downloading", message="downloading",
-            occurred_at=now, event_id="___probe___-notice-1", event_sequence=1,
-        ))
-        await session.commit()
+    request_id = await _request_of(sessions, node_id)
+    await _notice(sessions, node_id, "downloading", request_id)
 
     node = (await client.get(NODES)).json()["inference_nodes"][0]
 
     assert node["status"] == "Downloading"
     assert "is running" in node["update_unavailable_reason"]
+
+
+async def test_node_with_an_open_request_is_in_flight_even_with_a_failed_notice(api) -> None:
+    # a failed notice inside the settle time: the request is still open
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
+    request_id = await _request_of(sessions, node_id)
+    await _notice(sessions, node_id, "failed", request_id)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["update_unavailable_reason"] is not None
+    assert "is running" in node["update_unavailable_reason"]
+    assert node["status"] == "Update failed"
+
+
+async def test_a_closed_request_shows_its_stored_outcome_and_blocks_nothing(api) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-done", "3.3.0-rc.1")
+    request_id = await _request_of(sessions, node_id, outcome="rolled-back")
+    # The notices say healthy; the stored outcome is the answer.
+    await _notice(sessions, node_id, "healthy", request_id)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["status"] == "Rolled back"
+    assert "is running" not in (node["update_unavailable_reason"] or "")
+
+
+async def test_a_request_from_before_outcomes_were_stored_is_not_in_flight(api) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-old", "3.3.0-rc.1")
+    await _request_of(sessions, node_id, pinned=False)
+    await _notice(sessions, node_id, "downloading", None)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["status"] is None
+    assert "is running" not in (node["update_unavailable_reason"] or "")
 
 
 async def test_the_control_plane_without_its_update_helper_says_why(api) -> None:

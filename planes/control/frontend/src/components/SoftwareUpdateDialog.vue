@@ -63,7 +63,7 @@
           class="text-xs text-muted-foreground"
           data-testid="software-update-history-empty"
         >No update of this inference node has been requested yet.</p>
-        <div v-else class="max-h-48 space-y-2 overflow-y-auto pr-1">
+        <div v-else class="max-h-64 space-y-2 overflow-y-auto pr-1">
           <div
             v-for="attempt in history"
             :key="attempt.requested_at"
@@ -71,15 +71,33 @@
             :data-testid="`software-update-attempt-${attempt.version}`"
           >
             <div class="flex items-baseline justify-between gap-2">
-              <span class="font-mono">{{ attempt.version }}</span>
-              <span class="text-muted-foreground">
-                {{ attempt.outcome ?? 'in flight' }}
+              <span class="font-mono" data-testid="software-update-attempt-versions">
+                {{ attempt.from_version ?? 'N/A' }} -> {{ attempt.version }}
+              </span>
+              <span class="text-muted-foreground" data-testid="software-update-attempt-outcome">
+                Outcome: {{ attempt.in_flight ? 'in flight' : (attempt.outcome ?? 'N/A') }}
               </span>
             </div>
             <div class="text-muted-foreground">
               {{ attempt.requested_by ?? 'an operator' }} ·
               {{ new Date(attempt.requested_at).toLocaleString() }} ·
               {{ attempt.phases.length }} phase{{ attempt.phases.length === 1 ? '' : 's' }}
+            </div>
+            <!-- The outcome's reason and the error report written for it: always
+                 drawn, the absence marker when the control plane stored none. -->
+            <div
+              class="select-text whitespace-pre-wrap break-words"
+              data-testid="software-update-attempt-message"
+            >Message: {{ attempt.outcome_message ?? 'N/A' }}</div>
+            <div data-testid="software-update-attempt-report">
+              Error report ID:
+              <ShortUuid
+                v-if="attempt.error_report_id !== null"
+                :uuid="attempt.error_report_id"
+                :to="errorReportDetailPath(attempt.error_report_id)"
+                :link-title="`Error report ${attempt.error_report_id}: an error report was generated for this failure; open it, or copy the id and send it to support`"
+              />
+              <span v-else class="font-mono" title="No error report was written for this update">N/A</span>
             </div>
           </div>
         </div>
@@ -154,6 +172,7 @@ import {
   type SoftwareUpdateOffer,
 } from '@/utils/inferenceNodeApiCommands'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import ShortUuid from '@/components/ShortUuid.vue'
 import { errorReportDetailPath } from '@/utils/errorReports'
 import { apiFailureOf, showFailureToast, type ApiFailure } from '@/utils/error'
 

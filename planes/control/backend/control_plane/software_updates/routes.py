@@ -11,7 +11,7 @@ connection pool, per the transport rules.
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Literal
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -34,7 +34,10 @@ from control_plane.outbound_http import (
     external_http_client,
 )
 from control_plane.software_updates.domain import software_update_unavailable_reason
-from control_plane.software_updates.request_outcomes import open_software_update_request
+from control_plane.software_updates.request_outcomes import (
+    open_software_update_request,
+    request_notices,
+)
 from control_plane.software_updates.release_version import ReleaseVersion
 from control_plane.software_updates.update_api import (
     GetNextUpdateAnswer,
@@ -48,6 +51,7 @@ from control_plane.software_updates.update_api import (
 from control_plane.build_version import installed_build_version
 from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
 from control_plane.redaction import redact_text
+from control_plane.stored_moments import as_utc
 from control_plane.smoke_test_failures import operator_message
 from control_plane.models import (
     ControlPlaneSettingsRow,
@@ -277,18 +281,51 @@ class SoftwareUpdateAttemptPhase(BaseModel):
 
 
 class SoftwareUpdateAttempt(BaseModel):
-    """One update attempt, assembled from three existing facts: the request
-    row's who and pin, the notices' ordered phases, and the attempt's
-    outcome -- the last terminal phase, or None while it is in flight.
-    Never a second copy of any fact.
+    """One update attempt: the request row (who asked, for which release, from which),
+    the phases the node reported for it, and how it ended, exactly as the request row
+    stores it. Never a second copy of any fact.
     """
 
     inference_node_id: uuid.UUID
     version: str
+    from_version: str | None = Field(
+        description=(
+            "The release the inference node ran when the request was made; null for a "
+            "request made before the control plane recorded it."
+        )
+    )
     requested_by: str | None
     requested_at: datetime
     phases: list[SoftwareUpdateAttemptPhase]
-    outcome: str | None
+    in_flight: bool = Field(
+        description=(
+            "True while this is the inference node's open request: its update has not "
+            "ended yet and outcome is null. False for every other request."
+        )
+    )
+    outcome: Literal["healthy", "failed", "rolled-back"] | None = Field(
+        description=(
+            "How the attempt ended: healthy, failed or rolled-back. Null while in_flight "
+            "is true, and null for a request made before outcomes were stored (its "
+            "outcome was never decided)."
+        )
+    )
+    outcome_message: str | None = Field(
+        description=(
+            "The reason a failed or rolled-back attempt ended, in the node's words or the "
+            "control plane's operator message; null for a healthy attempt, an attempt in "
+            "flight and a request made before outcomes were stored."
+        )
+    )
+    finished_at: datetime | None = Field(
+        description="When the attempt ended; null while in_flight is true or when never decided."
+    )
+    error_report_id: str | None = Field(
+        description=(
+            "The error report written for a failure of this attempt, to open under Error "
+            "Reports or send to support; null when none was written."
+        )
+    )
 
 
 class SoftwareUpdateAttemptListResponse(BaseModel):
@@ -882,20 +919,6 @@ async def request_software_update(
     }
 
 
-# The attempt's terminal phases, in the contract's stable vocabulary: the
-# last one of these in an attempt's window is the attempt's outcome.
-TERMINAL_SOFTWARE_UPDATE_PHASES = frozenset({"healthy", "failed", "rolled-back"})
-
-
-def _aware_utc(value: datetime) -> datetime:
-    """Normalize a stored timestamp to offset-aware UTC: SQLite returns
-    naive datetimes, PostgreSQL aware ones, and the window comparisons
-    below must not care which database answered."""
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value
-
-
 @router.get(
     "/software-updates/history", **admin_ui())
 async def read_software_update_history(
@@ -908,13 +931,14 @@ async def read_software_update_history(
     _administrator: User = Depends(require_permission(Permission.SOFTWARE_UPDATES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> SoftwareUpdateAttemptListResponse:
-    """One inference node's update history: who requested each pin, the
-    ordered phases the node reported for it, and the attempt's outcome.
+    """One inference node's update history, newest request first: who requested each
+    pin, from which release, the phases the node reported for it, and how it ended
+    (outcome, outcome_message, finished_at, error_report_id), as the control plane
+    stored it when the update ended.
 
-    Assembled from the request rows and the persisted notices -- one attempt
-    is one request, its phases are the notices between that request and the
-    next -- never a second copy of any fact. An attempt with no terminal
-    phase yet is in flight; its outcome is None, honestly.
+    in_flight is true only for the node's open request, whose outcome is null. A
+    request made before outcomes were stored also has a null outcome, and is not in
+    flight: its outcome was never decided.
     """
     requests = (
         await database_session.scalars(
@@ -951,43 +975,52 @@ async def read_software_update_history(
             row[0]: row[1] for row in rows
         }
 
+    open_request = await open_software_update_request(database_session, inference_node_id)
+    open_request_id = (
+        open_request.inference_node_software_update_request_id
+        if open_request is not None
+        else None
+    )
     attempts: list[SoftwareUpdateAttempt] = []
     for index, request in enumerate(requests):
-        # This attempt's window: from its request until the next request
-        # (the previous attempt ends where the next begins), or until now.
-        window_start = _aware_utc(request.requested_at)
-        # The requests are newest-first: this attempt's window closes at the
-        # next request after it (the entry above), or now for the newest.
-        window_end = (
-            _aware_utc(requests[index - 1].requested_at)
-            if index > 0
-            else datetime.now(UTC)
-        )
-        window = [
+        # The requests are newest-first: the request above this one is the next one.
+        # A notice that names no request (a node that does not state the request it
+        # reports on) belongs to the attempt it arrived in, so it ends where the next
+        # request begins; a notice that names this request belongs to it wherever it
+        # arrived.
+        next_requested_at = requests[index - 1].requested_at if index > 0 else None
+        phases = [
             SoftwareUpdateAttemptPhase(
                 phase=notice.phase,
                 message=notice.message,
                 occurred_at=notice.occurred_at,
             )
-            for notice in notices
-            if window_start <= _aware_utc(notice.occurred_at) <= window_end
+            for notice in await request_notices(database_session, request)
+            if notice.software_update_request_id is not None
+            or next_requested_at is None
+            or notice.occurred_at <= (as_utc(next_requested_at) or next_requested_at)
         ]
-        outcome = None
-        for phase in window:
-            if phase.phase in TERMINAL_SOFTWARE_UPDATE_PHASES:
-                outcome = phase.phase
+        # A request written before outcomes were stored has no outcome and no pin
+        # naming it: its outcome was never decided, so it is neither in flight nor
+        # given one here. Only the node's open request is in flight.
         attempts.append(
             SoftwareUpdateAttempt(
                 inference_node_id=inference_node_id,
                 version=request.version,
+                from_version=request.from_version,
                 requested_by=(
                     requester_names.get(request.requested_by_user_id)
                     if request.requested_by_user_id is not None
                     else None
                 ),
                 requested_at=request.requested_at,
-                phases=window,
-                outcome=outcome,
+                phases=phases,
+                in_flight=request.inference_node_software_update_request_id
+                == open_request_id,
+                outcome=request.outcome,
+                outcome_message=request.outcome_message,
+                finished_at=request.finished_at,
+                error_report_id=request.error_report_id,
             )
         )
     return SoftwareUpdateAttemptListResponse(attempts=attempts)

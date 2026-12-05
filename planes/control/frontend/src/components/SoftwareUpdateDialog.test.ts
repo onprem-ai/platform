@@ -49,6 +49,7 @@ function mountDialog(currentVersion = '3.0.0', unavailableReason: string | null 
       unavailableReason,
     },
     attachTo: document.body,
+    global: { stubs: { RouterLink: { props: ['to'], template: '<a :href="String(to)"><slot /></a>' } } },
   })
 }
 
@@ -195,23 +196,33 @@ describe('the update history list', () => {
         {
           inference_node_id: '00000000-0000-0000-0000-000000000001',
           version: '3.1.0',
+          from_version: '3.0.0',
           requested_by: 'admin',
           requested_at: '2026-09-18T19:00:00Z',
           phases: [
             { phase: 'downloading', message: 'Downloading', occurred_at: '2026-09-18T19:00:01Z' },
             { phase: 'healthy', message: 'Completed', occurred_at: '2026-09-18T19:02:00Z' },
           ],
+          in_flight: false,
           outcome: 'healthy',
+          outcome_message: null,
+          finished_at: '2026-09-18T19:02:00Z',
+          error_report_id: null,
         },
         {
           inference_node_id: '00000000-0000-0000-0000-000000000001',
           version: '3.1.0-rc.2',
+          from_version: null,
           requested_by: null,
           requested_at: '2026-09-18T10:00:00Z',
           phases: [
             { phase: 'downloading', message: 'Downloading', occurred_at: '2026-09-18T10:00:01Z' },
           ],
+          in_flight: true,
           outcome: null,
+          outcome_message: null,
+          finished_at: null,
+          error_report_id: null,
         },
       ],
     })
@@ -228,6 +239,78 @@ describe('the update history list', () => {
     expect(body).toContain('3.1.0-rc.2')
     // The in-flight attempt honestly names its unknown requester.
     expect(body).toContain('an operator')
+  })
+
+  it('renders the outcome message and the error report link of a failed attempt', async () => {
+    const reportId = '11111111-2222-3333-4444-555555555555'
+    vi.mocked(fetchAvailableSoftwareUpdate).mockResolvedValue(OFFER)
+    vi.mocked(fetchSoftwareUpdateHistory).mockResolvedValue({
+      attempts: [
+        {
+          inference_node_id: '00000000-0000-0000-0000-000000000001',
+          version: '3.1.0',
+          from_version: '3.0.0',
+          requested_by: 'admin',
+          requested_at: '2026-09-18T19:00:00Z',
+          phases: [],
+          in_flight: false,
+          outcome: 'failed',
+          outcome_message: '___probe___ The update of inference node gpu-1 failed.\nCause: no disk space',
+          finished_at: '2026-09-18T19:02:00Z',
+          error_report_id: reportId,
+        },
+      ],
+    })
+    mountDialog()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')).not.toBeNull()
+    })
+    const attempt = document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')!
+    expect(attempt.querySelector('[data-testid="software-update-attempt-versions"]')?.textContent).toContain(
+      '3.0.0 -> 3.1.0',
+    )
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain('failed')
+    expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain(
+      'Cause: no disk space',
+    )
+    const link = attempt.querySelector('[data-testid="short-uuid-link"]')
+    expect(link?.getAttribute('href')).toBe(`/error-reports/${reportId}`)
+  })
+
+  it('draws the absence marker for an attempt with no message and no error report', async () => {
+    vi.mocked(fetchAvailableSoftwareUpdate).mockResolvedValue(OFFER)
+    vi.mocked(fetchSoftwareUpdateHistory).mockResolvedValue({
+      attempts: [
+        {
+          inference_node_id: '00000000-0000-0000-0000-000000000001',
+          version: '3.1.0',
+          from_version: null,
+          requested_by: null,
+          requested_at: '2026-09-18T19:00:00Z',
+          phases: [],
+          in_flight: false,
+          outcome: null,
+          outcome_message: null,
+          finished_at: null,
+          error_report_id: null,
+        },
+      ],
+    })
+    mountDialog()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')).not.toBeNull()
+    })
+    const attempt = document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')!
+    expect(attempt.querySelector('[data-testid="software-update-attempt-versions"]')?.textContent).toContain(
+      'N/A -> 3.1.0',
+    )
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain('N/A')
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).not.toContain(
+      'in flight',
+    )
+    expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain('N/A')
+    expect(attempt.querySelector('[data-testid="software-update-attempt-report"]')?.textContent).toContain('N/A')
+    expect(attempt.querySelector('[data-testid="short-uuid-link"]')).toBeNull()
   })
 
   it('shows loading until the history arrives, never "no history"', async () => {

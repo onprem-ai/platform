@@ -537,7 +537,7 @@ func (u *Updater) byHandFix() string {
 // that the ones it ended are gone, or that none was left.
 func sessionsGone(what string, ended int) string {
 	if ended > 0 {
-		return "its database session ended and is gone"
+		return "its database session is gone"
 	}
 	return fmt.Sprintf("no database session of the %s is left", what)
 }

@@ -743,7 +743,7 @@ func TestUpdateFailsWhenTheDatabaseSavePassesItsLimit(t *testing.T) {
 	if !docker.Ran("application_name = '"+UpdateDatabaseSaveApplicationName+"'") || docker.Ran("run init") || docker.Ran("stop-run-once") {
 		t.Errorf("the save's session was not ended by its name, or the migrations started: %q", docker.Calls)
 	}
-	if !strings.Contains(failure.Message, "database session ended and is gone") || len(failure.Message) > 1000 {
+	if !strings.Contains(failure.Message, "database session is gone") || len(failure.Message) > 1000 {
 		t.Errorf("%d characters: %s", len(failure.Message), failure.Message)
 	}
 }
@@ -927,7 +927,7 @@ func TestWhenNoSessionWasLeftTheMessageSaysWhatWasChecked(t *testing.T) {
 			_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 			failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
-			if !strings.Contains(failure.Message, scenario.want) || strings.Contains(failure.Message, "ended and is gone") || strings.Contains(failure.Message, "session is gone") {
+			if !strings.Contains(failure.Message, scenario.want) || strings.Contains(failure.Message, "session is gone") {
 				t.Errorf("the message claims more than the check found, or lacks %q: %s", scenario.want, failure.Message)
 			}
 		})
@@ -961,7 +961,7 @@ func TestASessionThatAppearsLateIsEndedToo(t *testing.T) {
 			ends++
 		}
 	}
-	if ends != 2 || !strings.Contains(failure.Message, "its database session ended and is gone") {
+	if ends != 2 || !strings.Contains(failure.Message, "its database session is gone") {
 		t.Errorf("the sessions were asked to end %d times, want 2, and the message says: %s", ends, failure.Message)
 	}
 }

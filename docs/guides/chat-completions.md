@@ -5,14 +5,14 @@ topic: Inference API
 description: POST /v1/chat/completions -- request body incl. vision content parts, SSE streaming format, usage reporting, and common errors.
 ---
 
-`POST http://<platform-address>/v1/chat/completions`. Your platform's real
+`POST https://<platform-address>/v1/chat/completions`. Your platform's real
 endpoint and model ids are on the APIs page (`/apis`).
 
 ## Request headers
 
 ```
 Content-Type: application/json
-Authorization: Bearer sk-your-key
+Authorization: Bearer onprem-gw-your-key
 ```
 
 The `anthropic-version` header has no effect on this route. `/v1/chat/completions`

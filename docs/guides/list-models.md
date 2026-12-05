@@ -6,8 +6,8 @@ description: GET /v1/models -- response shape, which deployed models appear, and
 ---
 
 ```
-GET http://<platform-address>/v1/models
-Authorization: Bearer sk-your-key
+GET https://<platform-address>/v1/models
+Authorization: Bearer onprem-gw-your-key
 ```
 
 ## Response

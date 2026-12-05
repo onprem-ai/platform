@@ -12,8 +12,8 @@ a `model` field. It checks the same Bearer key as on every other path. Each
 passthrough API answers under a **path prefix**.
 
 ```
-POST http://<platform-address>/<path-prefix>/<service-path>
-Authorization: Bearer sk-your-key
+POST https://<platform-address>/<path-prefix>/<service-path>
+Authorization: Bearer onprem-gw-your-key
 ```
 
 ## How the routing works
@@ -75,8 +75,8 @@ the audio file you choose in place of the sample.
 Illustrative shape for a PaddleOCR-style layout-parsing service:
 
 ```bash
-curl -X POST http://<platform-address>/<path-prefix>/layout-parsing \
-  -H "Authorization: Bearer sk-your-key" \
+curl -X POST https://<platform-address>/<path-prefix>/layout-parsing \
+  -H "Authorization: Bearer onprem-gw-your-key" \
   -H "Content-Type: application/json" \
   -d '{"file": "'$(base64 -w0 document.png)'", "fileType": 1}'
 ```
@@ -85,8 +85,8 @@ And for an OpenAI-style audio transcription service, which takes a multipart
 upload:
 
 ```bash
-curl -X POST http://<platform-address>/<path-prefix>/v1/audio/transcriptions \
-  -H "Authorization: Bearer sk-your-key" \
+curl -X POST https://<platform-address>/<path-prefix>/v1/audio/transcriptions \
+  -H "Authorization: Bearer onprem-gw-your-key" \
   -F "file=@hello.wav;type=audio/wav" \
   -F "language=en"
 ```

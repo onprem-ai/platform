@@ -5,7 +5,7 @@ topic: Inference API
 description: The gateway surface: /v1 endpoints with one path per schema, passthrough APIs, auth, and the error envelope.
 ---
 
-Every deployed model is served through the API gateway. You call the gateway, not the engines. The examples in these API pages use the placeholder base URL `http://<platform-address>` and a placeholder key -- your platform's real endpoint, your API gateway keys, and per-model curl examples are shown on the **APIs** page (`/apis`) in this app. For interactive use, the **Playground** page (`/playground`) sends real requests through this same gateway.
+Every deployed model is served through the API gateway. You call the gateway, not the engines. The examples in these API pages use the placeholder base URL `https://<platform-address>` and a placeholder key. The API gateway answers over HTTPS only, by default on port 443, with a certificate from the control plane's root CA (see [Trusting the control plane in your browser](browser-certificate-trust.md)). Your platform's real endpoint, your API gateway keys, and per-model curl examples are shown on the **APIs** page (`/apis`) in this app. For interactive use, the **Playground** page (`/playground`) sends real requests through this same gateway.
 
 ## Endpoints
 
@@ -28,15 +28,19 @@ You do not choose the replica and do not need to: send the same system prompt an
 
 `/v1/chat/completions` is always parsed as an OpenAI chat completion. `/v1/messages` is always parsed as an Anthropic Messages request. The path selects the schema. No header changes it.
 
-## Authentication: Bearer only
+## Authentication
 
-All endpoints (except health) require:
+All endpoints (except health) require an API gateway key. A key starts with `onprem-gw-`. Send it in one of two headers:
 
 ```
-Authorization: Bearer sk-your-key
+Authorization: Bearer onprem-gw-your-key
 ```
 
-**The gateway does NOT accept the `x-api-key` header.** This differs from stock Anthropic: even Anthropic-schema requests to `/v1/messages` must use `Authorization: Bearer`. The `Bearer` prefix is case-sensitive and followed by exactly one space.
+```
+x-api-key: onprem-gw-your-key
+```
+
+OpenAI clients send the first header and Anthropic clients send the second. Both work on every path. When a request has both, the gateway reads `Authorization`.
 
 A missing, unknown, or revoked key returns HTTP 401. An unreachable key database returns 503. Keys are created and shown on the APIs page (`/apis`).
 

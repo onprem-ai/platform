@@ -2,10 +2,10 @@
 title: Messages (Anthropic schema)
 order: 22
 topic: Inference API
-description: POST /v1/messages -- Anthropic-compatible body, Bearer auth instead of x-api-key, anthropic-version handling, and streaming events.
+description: POST /v1/messages -- Anthropic-compatible body, both key headers, anthropic-version handling, and streaming events.
 ---
 
-`POST http://<platform-address>/v1/messages`. The `/v1/messages` path is
+`POST https://<platform-address>/v1/messages`. The `/v1/messages` path is
 always parsed with the Anthropic schema -- the path selects the schema, no
 header changes it (see [API Overview](api-overview.md)).
 
@@ -13,7 +13,7 @@ header changes it (see [API Overview](api-overview.md)).
 
 | Aspect | Stock Anthropic | This gateway |
 |---|---|---|
-| Auth header | `x-api-key: ...` | `Authorization: Bearer sk-your-key` -- **`x-api-key` is not accepted** |
+| Auth header | `x-api-key: ...` | `x-api-key: onprem-gw-your-key` or `Authorization: Bearer onprem-gw-your-key`; both are accepted |
 | `anthropic-version` | Required | Optional. If present and not `2023-06-01`, the gateway logs a server-side warning and processes the request anyway -- it never rejects on version |
 | Model ids | `claude-*` | The platform's deployed model ids (see the APIs page) |
 
@@ -21,7 +21,7 @@ header changes it (see [API Overview](api-overview.md)).
 
 ```
 Content-Type: application/json
-Authorization: Bearer sk-your-key
+Authorization: Bearer onprem-gw-your-key
 anthropic-version: 2023-06-01
 ```
 

@@ -18,7 +18,8 @@ guide's address: `guides/<topic>/<file>`. Getting Started stands in this
 folder itself and is listed before the topics.
 
 Guides hold the detail the DevOps agent's skills point to; how both are
-written, and the words they use, is in `devops-agent/debug-guides-overview.md`.
+written, and the words they use, is in the developer document
+`docs/architecture/writing-skills-and-guides.md`.
 
 The inference API pages (the folder `inference-api/`) are written
 against the API gateway source (`planes/control/api-gateway/api_gateway`) --

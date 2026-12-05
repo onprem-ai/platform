@@ -62,23 +62,7 @@ Running it again on an installed machine repairs the installation: it puts the i
 
 ## The command line on the machine
 
-The control plane's machine has its command line, `onprem-ai-ctl`, installed and updated with it. As root:
-
-| Command | What it does |
-|---|---|
-| `sudo onprem-ai-ctl status` | The installed release, whether it is kept running or stopped, every service's state, and the automatic repairs of the last 24 hours. `--json` for scripts |
-| `sudo onprem-ai-ctl start` | Starts the installed release and keeps it running, also after a reboot. Downloads nothing |
-| `sudo onprem-ai-ctl stop` | Stops it and keeps it stopped, also after a reboot, until `start`. Removes nothing |
-| `sudo onprem-ai-ctl restart` | `stop`, then `start` |
-| `sudo onprem-ai-ctl doctor` | Checks the control plane here and names the next step for each finding: the release, the container engine, the secrets, whether it is kept running, and every service |
-| `sudo onprem-ai-ctl install` | Installs or repairs the control plane, keeping the data |
-| `sudo onprem-ai-ctl update` | Updates it, as the Updates page does, when the page cannot be reached |
-| `sudo onprem-ai-ctl update --dry-run` | Says which release the next update would take and changes nothing (`--json` for a program) |
-| `sudo onprem-ai-ctl uninstall` | Removes it, keeping the data (below) |
-| `sudo onprem-ai-ctl join-token` | A join token for an inference node on this same machine |
-| `sudo onprem-ai-ctl recovery sign-in-link --username NAME` | A recovery link for a lost password or when nobody can sign in: it sets a new password, or signs in once (see **Single sign-on**, Getting back in) |
-
-`onprem-ai-ctl --help` lists them all, and `onprem-ai-ctl COMMAND --help` explains one.
+The control plane's machine has its command line, `onprem-ai-ctl`, installed and updated with it. It starts, stops, checks, updates and removes the control plane, also when the pages cannot be reached. Every command is in [The command line (onprem-ai-ctl)](../automation/command-line.md).
 
 ## How the control plane is kept running
 

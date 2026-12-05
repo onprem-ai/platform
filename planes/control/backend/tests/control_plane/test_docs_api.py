@@ -306,7 +306,7 @@ class TestTopics:
             "Models and deployments",
             "Inference API",
             "Integrations",
-            "Connect your agent",
+            "Automation",
             "DevOps Agent",
             "Certificates and network",
             "Machine administration",
@@ -495,3 +495,62 @@ class TestOnlyThePublishedGroupsAreDocumentation:
             path.name for path in (REPOSITORY_ROOT / "docs").iterdir() if path.is_file()
         )
         assert loose_pages == ["README.md"]
+
+
+class TestTheCommandLineGuideListsEveryCommand:
+    """docs/guides/automation/command-line.md is the one page that lists what
+    onprem-ai-ctl can do: every command its own help names, and every command its
+    program answers to, is on the page."""
+
+    PROGRAM = REPOSITORY_ROOT / "planes/control/ctl/cmd/onprem-ai-ctl/main.go"
+    #: Commands the program answers to that are not an operator's: the steps its own
+    #: service units and its update run, the help and version spellings, and the
+    #: removed catalog command, which only says where catalogs are changed now.
+    NOT_AN_OPERATORS_COMMAND = frozenset(
+        {
+            "help",
+            "--help",
+            "-h",
+            "--version",
+            "-v",
+            "catalog",
+            "update-job",
+            "run",
+            "keeper-unit",
+            "shutdown-stop",
+        }
+    )
+
+    def _guide(self) -> str:
+        document = read_document(
+            DOCUMENTATION_DIRECTORY, "guides", "command-line.md", topic="automation"
+        )
+        assert document is not None
+        return document.content
+
+    def test_every_command_of_the_help_text_is_on_the_page(self) -> None:
+        source = self.PROGRAM.read_text(encoding="utf-8")
+        usage = source[source.index("const usageText = `") : source.index("\n`\n")]
+        commands = set(re.findall(r"^  onprem-ai-ctl ([a-z-]+(?: [a-z-]+)?)", usage, re.MULTILINE))
+        assert {"install", "login", "api", "error-reports list"} <= commands
+        guide = self._guide()
+        missing = sorted(
+            command for command in commands if f"onprem-ai-ctl {command}" not in guide
+        )
+        assert missing == []
+
+    def test_every_command_the_program_answers_to_is_on_the_page(self) -> None:
+        source = self.PROGRAM.read_text(encoding="utf-8")
+        dispatch = source[source.index("func run(") :]
+        dispatch = dispatch[: dispatch.index("\n}\n")]
+        commands = {
+            name
+            for case in re.findall(r"^\tcase (.+):$", dispatch, re.MULTILINE)
+            for name in re.findall(r'"([^"]+)"', case)
+        } - self.NOT_AN_OPERATORS_COMMAND
+        assert {"status", "start", "stop", "restart", "doctor"} <= commands
+        guide = self._guide()
+        missing = sorted(
+            command for command in commands if f"onprem-ai-ctl {command}" not in guide
+        )
+        assert missing == []

@@ -700,7 +700,7 @@ manager`, `management stream`, and `compute device` are engineering terms; in UI
 strings, error messages, and the user-facing documentation (`docs/guides/`,
 `docs/concepts/`, `docs/reference/`),
 say `inference node`, `the node's connection to the control plane`, and `GPU`. The
-mapping table in `docs/guides/devops-agent/debug-guides-overview.md` is
+mapping table in `docs/architecture/writing-skills-and-guides.md` is
 authoritative for operator-facing wording.
 
 ## Non-negotiable: no emojis

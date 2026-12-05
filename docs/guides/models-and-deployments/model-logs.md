@@ -54,7 +54,7 @@ memory or crashed), the deployment log ends as **interrupted** once the inferenc
 is connected again, and the lines written until then are kept like any other deployment
 log.
 
-## Searching a log from a script or an agent
+## Searching a log over the API or MCP
 
 The same kept logs can be searched through the API the way `grep`, `head` and `tail`
 search a file, which is how the DevOps agent reads them:

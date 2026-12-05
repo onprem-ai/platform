@@ -58,4 +58,4 @@ A failed run shows the id of its error report. Send that report to support when 
 
 ## Your own agent
 
-An agent of your own, for example a coding agent on your laptop, gets the same skills, the same documentation and the same commands through the control plane's MCP endpoint, with a control plane API key. See [Scripts and Agents](../connect-your-agent/scripts-and-agents.md).
+An agent of your own, for example a coding agent on your laptop, gets the same skills, the same documentation and the same commands through the control plane's MCP endpoint, with a control plane API key. See [Automation via APIs and CLI](../automation/apis-and-cli.md).

@@ -52,6 +52,7 @@ This file is the only file at this folder's first level. Keep component setup in
 - [`architecture/replica-benchmarks.md`](architecture/replica-benchmarks.md): how the control plane measures one deployed replica: the kinds of benchmark (throughput, coding, OCR, decisions), which part knows what, data sets published once and pinned by content, the checks before a run, and where the figures go.
 - [`architecture/inference-service-lifecycle.md`](architecture/inference-service-lifecycle.md): container and direct-process inference nodes, model weights, model images, inference service replicas, the safe Compose subset, replacement ordering, and VRAM draining.
 - [`architecture/timeouts-and-liveness.md`](architecture/timeouts-and-liveness.md): every limit on a request's path and on the long-lived gRPC connections, how the limits relate, how each side notices the other is gone, and which alert catches a broken limit.
+- [`architecture/writing-skills-and-guides.md`](architecture/writing-skills-and-guides.md): how a skill and a user-facing guide are written, what goes where, and the terminology table that is the authority for every text an operator reads.
 - [`architecture/devops-agent.md`](architecture/devops-agent.md): the DevOps agent: it acts as the signed-in operator through the control plane's commands, its tools, how a run works, and its knowledge in three levels (the skill list in the prompt, a skill read on demand, the documents a skill points to) with the skill format and its rules.
 
 ## Proposals

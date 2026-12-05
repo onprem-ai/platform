@@ -1,14 +1,12 @@
----
-title: Writing Skills and Guides
-order: 29
-description: How the DevOps agent's skills and the guides they point to are written, what goes where, and the words both use.
----
+# Writing skills and guides
+
+For the people who write the DevOps agent's skills and the user-facing guides (`docs/guides/`, `docs/concepts/`): what goes where, how each is structured, and the words both use. The terminology table at the end is the authority for every text an operator reads. What the agent is and how a run works: [the DevOps agent](devops-agent.md).
 
 The DevOps agent, and any agent connected to the control plane's MCP endpoint, reads in three levels, and takes only the detail a task needs:
 
 1. **The skill list**: every skill's name and one-paragraph description. The DevOps agent always has it; an agent on the MCP endpoint reads it with `agent_skills_read`, operation `list` (`GET /api/v1/agent-skills/list`).
 2. **A skill**: short steps for one kind of task, read when a task matches its description (`agent_skills_read`, operation `get`).
-3. **The guides and concepts** in this documentation: the full detail, read only for the step that needs it (`docs_read`, operation `content`).
+3. **The guides and concepts** of the user-facing documentation: the full detail, read only for the step that needs it (`docs_read`, operation `content`).
 
 A fact lives in one place. A skill says what to do and in which order, and points to the document that explains it. It never copies the document.
 
@@ -16,7 +14,7 @@ Documents explain; the control plane's commands answer. A skill or a guide never
 
 ## Writing a skill
 
-A skill ships with the control plane, in `agent-skills/<name>/SKILL.md` beside this documentation, in the open Agent Skills format:
+A skill ships with the control plane, in `planes/control/backend/agent-skills/<name>/SKILL.md`, in the open Agent Skills format:
 
 ```markdown
 ---

@@ -10,7 +10,7 @@
             size="icon"
             class="h-6 w-6"
             data-testid="mcp-access-info"
-            title="How your scripts and agents sign in"
+            title="How your automation and agents sign in"
             @click="infoOpen = true"
           >
             <Info class="h-4 w-4" />
@@ -295,7 +295,7 @@
             Name
             <Input v-model="controlPlaneApiKeyName" data-testid="control-plane-api-key-name-input" placeholder="claude-code" required />
             <span class="text-xs text-muted-foreground" data-testid="control-plane-api-key-name-rule">
-              {{ controlPlaneApiKeyNameRule ?? 'N/A' }} Name it after the script or agent that
+              {{ controlPlaneApiKeyNameRule ?? 'N/A' }} Name it after the program or agent that
               will use it.
             </span>
           </label>
@@ -383,7 +383,7 @@
               >No permission matches "{{ controlPlaneApiKeyScopeFilter.trim() }}".</span>
             </div>
             <span class="text-xs text-muted-foreground">
-              A key never does more than your roles allow. A key for a script that only
+              A key never does more than your roles allow. A key for a program that only
               reads is safer with only the reads it needs.
             </span>
           </fieldset>
@@ -529,7 +529,7 @@
     <Dialog v-model:open="infoOpen">
       <DialogContent class="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>How your scripts and agents sign in</DialogTitle>
+          <DialogTitle>How your automation and agents sign in</DialogTitle>
           <DialogDescription>Control plane API keys and the MCP endpoint.</DialogDescription>
         </DialogHeader>
         <div class="flex flex-col gap-3 text-sm" data-testid="mcp-access-info-text">
@@ -541,7 +541,7 @@
             audit log under their name.
           </p>
           <p>
-            Create one control plane API key for each script or agent and name it after it:
+            Create one control plane API key for each program or agent and name it after it:
             the list then shows which one was last used, and revoking one stops that client
             alone. Control plane API keys open the control plane only; clients of the
             inference API use API gateway keys.
@@ -565,7 +565,7 @@
           <p>
             The same operations are HTTP routes: the control plane's OpenAPI document is
             <code class="font-mono">GET /api/v1/openapi.json</code> at this address. The
-            Scripts and Agents guide under Documentation explains the API, MCP and the
+            Automation via APIs and CLI guide under Documentation explains the API, MCP and the
             command line.
           </p>
         </div>
@@ -579,7 +579,7 @@
 
 <script setup lang="ts">
 /**
- * The MCP access page: the control plane API keys a user's scripts and agents
+ * The MCP access page: the control plane API keys a user's automation and agents
  * operate the platform with, acting as that user.
  *
  * The commands need the privileged permission control-plane-api-keys:write, which a
@@ -639,7 +639,7 @@ import {
 
 /** What control plane API keys are for, behind the info icon beside their title. */
 const CONTROL_PLANE_API_KEYS_INFO =
-  'Control plane API keys let your scripts and agents operate the platform through its API '
+  'Control plane API keys let your automation and agents operate the platform through its API '
   + 'and MCP endpoint, as you, with your permissions.'
 
 const auth = useAuthStore()

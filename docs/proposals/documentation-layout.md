@@ -61,7 +61,7 @@ Both are in `docs/`, at its first level, for three reasons:
   pattern the tree has already: the folder's `README.md` holds its label and order in
   frontmatter, as each group's `README.md` does. A guide carries no `topic` line. The
   ten folders: `installation`, `authentication`,
-  `models-and-deployments`, `inference-api`, `integrations`, `connect-your-agent`,
+  `models-and-deployments`, `inference-api`, `integrations`, `automation`,
   `devops-agent`, `certificates-and-network`, `machine-administration`,
   `errors-and-debugging`.
 

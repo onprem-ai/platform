@@ -1,5 +1,5 @@
 ---
-label: Connect your agent
+label: Automation
 order: 6
 ---
 

@@ -480,7 +480,7 @@ class CreateControlPlaneApiKeyRequest(BaseModel):
     name: str = Field(
         max_length=200,
         description=(
-            "The key's name, unique among your keys; name it after the script or agent "
+            "The key's name, unique among your keys; name it after the program or agent "
             f"that will use it. {CONTROL_PLANE_API_KEY_NAME_RULE}"
         ),
     )

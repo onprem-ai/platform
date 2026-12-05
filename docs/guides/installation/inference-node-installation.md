@@ -210,7 +210,7 @@ It keeps the inference node's data, its model weights and its model container im
 |---|---|
 | `--remove-data` | Also removes the data, the model weights (which can be hundreds of gigabytes), the model container images and the service account, and removes the inference node from the control plane, which then lists it under **Removed** on the **Servers** page |
 | `--dry-run` | Changes nothing: it only shows what would be removed |
-| `--yes` | Does not ask, for scripts |
+| `--yes` | Does not ask, for automation |
 
 With `--remove-data`: if you moved the model weights to a directory of your own, only the model weights the inference node downloaded there are removed; other files in it stay, and the summary lists them. Removing the inference node from the control plane is automatic: the inference node proves who it is with its own certificate, so no other machine can remove it. If the control plane cannot be reached, or runs a version that cannot do this, the uninstall still completes and says so; remove the inference node there yourself: **Servers**, its menu, **Remove**.
 

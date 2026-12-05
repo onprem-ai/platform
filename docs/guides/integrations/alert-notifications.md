@@ -88,6 +88,6 @@ Beside the title, the page says whether the notification service runs the stored
 
 When a notification cannot be delivered (the Teams workflow was deleted, the mail server refuses the password), the alert **AlertNotificationDeliveryFailures** fires on the **Alerts** page and names the kind of receiver. Check its address and secret, then send a test notification.
 
-## From scripts and agents
+## Over the API and MCP
 
 Everything on the page is a command of the API and of the MCP endpoint (`alert_notifications_read`, `alert_notifications_change`): `config/get` and `config/update`, `templates/get` and `templates/update`, `secrets/reveal` and `secrets/update`, and `send-test-notification`. Each update replaces the whole value, names the SHA-256 of the value it started from, and accepts `dry_run` to check without storing. A control plane API key reaches the secrets only when its scopes name `alert-notification-secrets:reveal`.

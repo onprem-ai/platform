@@ -1,16 +1,16 @@
 ---
-title: Scripts and Agents
+title: Automation via APIs and CLI
 order: 28
 description: Operate the control plane without the browser: control plane API keys and their scopes, the HTTP API and its OpenAPI document, the MCP endpoint for agents, and the command line.
 ---
 
-Everything you can do in the control plane's pages, a script or an agent can do too, with a **control plane API key**. The key acts as the account that created it, within the scopes it was given, and every change it makes is recorded in the audit log under the key's name.
+Everything you can do in the control plane's pages, a program or an agent can do too, with a **control plane API key**. The key acts as the account that created it, within the scopes it was given, and every change it makes is recorded in the audit log under the key's name.
 
 There are three ways in, all with the same key and the same operations:
 
 | Way in | For | Address |
 |---|---|---|
-| HTTP API | scripts, provisioning systems | `https://<control-plane-address>/api/...` |
+| HTTP API | your own programs, provisioning systems | `https://<control-plane-address>/api/...` |
 | MCP endpoint | AI agents and MCP clients | `https://<control-plane-address>/mcp` |
 | Command line | a shell | `onprem-ai-ctl api METHOD PATH` |
 
@@ -20,11 +20,11 @@ There are three ways in, all with the same key and the same operations:
 
 ## Create a control plane API key
 
-Open **Settings → MCP access** (the page for every control plane API key, whether a script, an agent or the command line uses it) and choose **Add key**.
+Open **Settings → MCP access** (the page for every control plane API key, whether a program, an agent or the command line uses it) and choose **Add key**.
 
-- **Name**: name it after the script or agent that will use it.
+- **Name**: name it after the program or agent that will use it.
 - **Expires after**: 7, 30, 90 or 365 days, or never; 30 days is preselected. On that day the key stops working.
-- **May do**: *Everything your roles allow, except the privileged permissions*, or only the permissions you tick. A key for a script that only reads is safer with only the reads it needs.
+- **May do**: *Everything your roles allow, except the privileged permissions*, or only the permissions you tick. A key for a program that only reads is safer with only the reads it needs.
 - **Also allow (privileged)**: permissions a key never gets unless you tick them here: managing control plane API keys, showing env file values, managing accounts, the single sign-on settings, and rotating the root certificate. A key that leaks with them can create more keys or change who may sign in, so give them only to a key that needs them.
 
 The key is shown once, when it is created. Copy it then. Revoke a key on the same page; it stops working on its next request. An expiry cannot be extended: create a new key before the old one expires.
@@ -80,7 +80,7 @@ onprem-ai-ctl api GET /api/v1/inference-nodes/list
 onprem-ai-ctl api POST /api/v1/inference-services/undeploy --data '{"inference_service_id": "..."}'
 ```
 
-`login` asks for a control plane API key once and stores it in `~/.config/onprem-ai/control-plane.json`, readable only by you; in a script, pipe the key into it (`echo "$CONTROL_PLANE_API_KEY" | onprem-ai-ctl login 10.0.4.10:3443`). `api` sends any route of the HTTP API and prints the answer. `onprem-ai-ctl --help` lists the other commands.
+`login` asks for a control plane API key once and stores it in `~/.config/onprem-ai/control-plane.json`, readable only by you; in a script, pipe the key into it (`echo "$CONTROL_PLANE_API_KEY" | onprem-ai-ctl login 10.0.4.10:3443`). `api` sends any route of the HTTP API and prints the answer. Every command of the program is in [The command line (onprem-ai-ctl)](command-line.md).
 
 ## What a key cannot do
 

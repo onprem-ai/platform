@@ -1326,7 +1326,7 @@ class InferenceNodeSoftwareUpdateRequestRow(Base):
     __tablename__ = "inference_node_software_update_requests"
     __table_args__ = (
         CheckConstraint(
-            "outcome IS NULL OR outcome IN ('healthy', 'failed', 'rolled-back')",
+            "outcome IS NULL OR outcome IN ('healthy', 'failed', 'rolled-back', 'replaced')",
             name="ck_inference_node_software_update_requests_outcome",
         ),
     )
@@ -1348,12 +1348,14 @@ class InferenceNodeSoftwareUpdateRequestRow(Base):
     # before the control plane recorded it.
     from_version: Mapped[str | None] = mapped_column(String(64))
     # NULL while the update runs and for a request whose outcome was never known;
-    # then healthy, failed, or rolled-back.
+    # then healthy, failed, rolled-back, or replaced (a later request for the node
+    # replaced it before it ended).
     outcome: Mapped[str | None] = mapped_column(String(32))
     outcome_message: Mapped[str | None] = mapped_column(Text)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The error report written for an unexpected failure; NULL for a success,
-    # an expected failure, or an update still running.
+    # The error report of the failure: the one the control plane wrote when the
+    # request's deadline passed, or the one the node sent for its rollback; NULL when
+    # none was written, and while the update runs.
     error_report_id: Mapped[str | None] = mapped_column(String(64))
 
 

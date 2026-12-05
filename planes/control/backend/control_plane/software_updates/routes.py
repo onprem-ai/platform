@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
@@ -305,16 +305,17 @@ class SoftwareUpdateAttempt(BaseModel):
     )
     outcome: RequestOutcomeName | None = Field(
         description=(
-            "How the attempt ended: healthy, failed or rolled-back. Null while in_flight "
+            "How the attempt ended: healthy, failed, rolled-back, or replaced (a later "
+            "request for the node replaced it before it ended). Null while in_flight "
             "is true, and null for a request made before outcomes were stored (its "
             "outcome was never decided)."
         )
     )
     outcome_message: str | None = Field(
         description=(
-            "The reason a failed or rolled-back attempt ended, in the node's words or the "
-            "control plane's operator message; null for a healthy attempt, an attempt in "
-            "flight and a request made before outcomes were stored."
+            "The reason a failed, rolled-back or replaced attempt ended, in the node's "
+            "words or the control plane's operator message; null for a healthy attempt, an "
+            "attempt in flight and a request made before outcomes were stored."
         )
     )
     finished_at: datetime | None = Field(
@@ -343,9 +344,9 @@ REINSTALL_NEXT_STEP = "Run the install command from Servers, Add Inference Node 
 #: The refusal code (REFUSAL_CODE_HEADER) of an update that needs the operator's
 #: consent to the node's maintenance.
 MAINTENANCE_CONSENT_REQUIRED = "maintenance-consent-required"
-#: The refusal code (REFUSAL_CODE_HEADER) of a request for a node whose earlier update
-#: request has no outcome yet.
-SOFTWARE_UPDATE_ALREADY_REQUESTED = "software-update-already-requested"
+#: The outcome message of a request that a later request for the same inference node
+#: replaced before it ended.
+REPLACED_BY_A_LATER_REQUEST_MESSAGE = "A later update request for this inference node replaced this one."
 
 
 class SoftwareUpdateRequest(BaseModel):
@@ -691,27 +692,32 @@ async def read_available_software_update(
     )
 
 
-async def _refuse_when_an_update_request_is_open(
-    database_session: AsyncSession, inference_node: InferenceNodeRow
+async def _close_the_replaced_request(
+    database_session: AsyncSession, inference_node_id: uuid.UUID, now: datetime
 ) -> None:
-    """Refuse a software update request with 409 while the node's earlier request has
-    not ended: nothing is changed, and the refusal names the release it is being
-    updated to and what to do."""
-    open_request = await open_software_update_request(
-        database_session, inference_node.inference_node_id
-    )
+    """Give the node's open request, if it has one, the outcome ``replaced``: the new
+    request takes over its pin. Conditional, so an outcome written meanwhile (the node's
+    rollback, the deadline) stays; written in the transaction of the new request.
+
+    No lock: of two requests that arrive together, the one that commits second leaves
+    the first one's request row open with no pin naming it. Such a row is not in
+    flight, because every reader finds the open request through the pin."""
+    open_request = await open_software_update_request(database_session, inference_node_id)
     if open_request is None:
         return
-    raise HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=(
-            f"Nothing was changed: {inference_node.display_name} is being updated to "
-            f"{open_request.version}.\n"
-            "Cause: an earlier update request for this inference node has not ended.\n"
-            "Fix: 1. Wait until the update ends. Its state is on the Updates page. "
-            "2. Request the update again if it failed."
-        ),
-        headers={REFUSAL_CODE_HEADER: SOFTWARE_UPDATE_ALREADY_REQUESTED},
+    await database_session.execute(
+        update(InferenceNodeSoftwareUpdateRequestRow)
+        .where(
+            InferenceNodeSoftwareUpdateRequestRow.inference_node_software_update_request_id
+            == open_request.inference_node_software_update_request_id,
+            InferenceNodeSoftwareUpdateRequestRow.outcome.is_(None),
+        )
+        .values(
+            outcome="replaced",
+            outcome_message=REPLACED_BY_A_LATER_REQUEST_MESSAGE,
+            finished_at=now,
+        )
+        .execution_options(synchronize_session=False)
     )
 
 
@@ -762,7 +768,6 @@ async def request_software_update(
                 "removed and cannot receive a software update."
             ),
         )
-    await _refuse_when_an_update_request_is_open(database_session, inference_node)
     await verified_release_manifest(
         distribution_service_client,
         update_request.version,
@@ -820,16 +825,10 @@ async def request_software_update(
     requested_by_user_id = await database_session.scalar(
         select(UserRow.user_id).where(UserRow.username == administrator.username)
     )
-    # The claim: the node's row is locked until this request commits, and the check
-    # runs again under the lock, so of two requests for one node that both passed the
-    # check above, the second waits for the first and is refused. Locked only now, after
-    # the calls to the release server, so the lock is never held across the network.
-    await database_session.execute(
-        select(InferenceNodeRow.inference_node_id)
-        .where(InferenceNodeRow.inference_node_id == update_request.inference_node_id)
-        .with_for_update()
+    # A new request is accepted at any time; the request it replaces ends ``replaced``.
+    await _close_the_replaced_request(
+        database_session, update_request.inference_node_id, datetime.now(UTC)
     )
-    await _refuse_when_an_update_request_is_open(database_session, inference_node)
     # The attempt's origin record: who requested which exact pin, when.
     # Append-only -- the desired row above stays authoritative for the pin
     # in force, this row is the history the update's phases join onto.
@@ -844,6 +843,9 @@ async def request_software_update(
         from_version=inference_node.lifecycle_manager_version,
     )
     database_session.add(request_row)
+    # Written before the pin that names it: the pin's foreign key points at this row, and
+    # without a relationship() between the two mappers one flush does not order them.
+    await database_session.flush()
     desired_release = await database_session.get(
         DesiredInferenceNodeLifecycleManagerReleaseRow,
         update_request.inference_node_id,

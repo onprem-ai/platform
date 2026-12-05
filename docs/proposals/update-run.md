@@ -116,14 +116,17 @@ outcome as a stored fact. Both steps have one:
 - **The control plane's step:** `control_plane_software_update_requests.outcome`,
   from the update job's final status.
 - **An inference node's step:** `inference_node_software_update_requests.outcome`
-  (`healthy`, `failed`, `rolled-back`) with `from_version`, `outcome_message`,
-  `finished_at` and `error_report_id`. The control plane decides it once, from the
-  release the node reports, its connection, its notices and a deadline of 30 minutes
-  (`docs/architecture/updates.md`, "How an inference node's update ends").
-- **Recorded by the backend, not by a page:** a periodic pass every 5 seconds records
-  both outcomes, also when no page is open and no node sends anything.
-- **One update at a time for a node:** a request for a node whose request is open is
-  refused (`software-update-already-requested`), and every request is audited.
+  (`healthy`, `failed`, `rolled-back`, `replaced`) with `from_version`,
+  `outcome_message`, `finished_at` and `error_report_id`. The control plane decides it
+  once, from the release the node reports, its connection, its notices and a deadline
+  of 30 minutes (`docs/architecture/updates.md`, "How an inference node's update ends").
+- **Recorded without a page for a node:** a periodic pass every 5 seconds decides an
+  inference node's open request, also when no page is open and the node sends nothing.
+  The control plane's own outcome is still recorded only by its status route
+  (`docs/proposals/update-mechanism-changes.md`, change 5).
+- **A new request replaces an open one:** a request for a node whose request is open is
+  accepted, and the open request ends `replaced`; every request is audited. Refusing it
+  instead is a proposed change (`docs/proposals/update-mechanism-changes.md`, change 2).
 
 The recorded outcome observes the two update procedures and changes nothing in them.
 What they do today leaves gaps for a run:

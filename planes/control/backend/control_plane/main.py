@@ -953,7 +953,7 @@ async def lifespan(application: FastAPI):
         certificate_maintenance_task = start_certificate_maintenance_runner(session_factory)
         # Records how open software update requests ended (the deadline, a healthy
         # node whose notice was lost) without a page or a node message.
-        software_update_outcome_task = start_software_update_outcome_runner(application)
+        software_update_outcome_task = start_software_update_outcome_runner(session_factory)
         # The one client the gateway's health check uses also asks the transport
         # endpoint: both are plain HTTP on the compose network.
         transport_endpoint_health_task = start_transport_endpoint_health_check(

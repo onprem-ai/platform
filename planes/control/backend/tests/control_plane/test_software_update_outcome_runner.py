@@ -1,7 +1,6 @@
-"""The periodic pass that records software update outcomes without a page or a node
-message: the inference node requests it decides, the control plane's own update it
-records, and the ways one pass can fail or be skipped. The pass only records: the pin
-stays as the update left it.
+"""The periodic pass that records inference node software update outcomes without a
+page or a node message: the requests it decides, and the ways one pass can fail or be
+skipped. The pass only records: the pin stays as the update left it.
 
 Every pass is called directly with an explicit ``now``; nothing waits.
 """
@@ -10,7 +9,6 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -25,7 +23,6 @@ from control_plane.error_reports.rings import (
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.models import (
     ControlPlaneBackendInstanceRow,
-    ControlPlaneSoftwareUpdateRequestRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     ErrorReportRow,
     InferenceNodeRow,
@@ -34,13 +31,12 @@ from control_plane.models import (
 )
 from control_plane.package_store import MemoryPackageStore
 from control_plane.software_updates import outcome_runner
-from control_plane.software_updates.control_plane_updates import UpdateSidecarClient
 from control_plane.software_updates.outcome_runner import (
     record_software_update_outcomes_once,
     run_software_update_outcome_pass_guarded,
 )
 from control_plane.software_updates.request_outcomes import (
-    FAILED_NOTICE_SETTLE_TIME,
+    CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER,
     INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE,
 )
 
@@ -51,25 +47,6 @@ NODE_ID = uuid.UUID(int=11)
 REQUESTED = "5.10.4"
 RUNNING = "5.10.2"
 BASE = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
-
-
-class FakeSidecar:
-    """The update-sidecar's status, answered from a dict; counts the reads."""
-
-    def __init__(self, status: dict[str, Any] | Exception) -> None:
-        self.status = status
-        self.status_calls = 0
-
-    async def read_status(self) -> dict[str, Any]:
-        self.status_calls += 1
-        if isinstance(self.status, Exception):
-            raise self.status
-        return self.status
-
-
-def as_sidecar(fake: FakeSidecar) -> UpdateSidecarClient:
-    """The fake where the pass wants the client (the pass only reads the status)."""
-    return fake  # type: ignore[return-value]
 
 
 @pytest.fixture
@@ -174,7 +151,7 @@ async def _error_reports(sessions: async_sessionmaker[AsyncSession]) -> list[Err
 async def test_pass_closes_a_node_request_past_its_deadline(sessions, error_reports):
     request_id = await _node_with_open_request(sessions, requested_at=BASE)
     await record_software_update_outcomes_once(
-        sessions, None, now=BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+        sessions, now=BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
     )
     request_row, pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "failed"
@@ -186,93 +163,28 @@ async def test_pass_closes_a_node_request_past_its_deadline(sessions, error_repo
     assert pin_row.inference_node_software_update_request_id == request_id
 
 
-async def test_pass_ends_a_node_connected_on_the_release_for_the_settle_time_healthy(sessions):
+async def test_pass_ends_a_node_connected_on_the_release_for_150_seconds_healthy(sessions):
     """A healthy notice that was lost: the session's connected time reaches the decision."""
     connected_at = BASE + timedelta(minutes=1)
     request_id = await _node_with_open_request(sessions, requested_at=BASE)
     await _connect_the_node_since(sessions, connected_at, version=REQUESTED)
-    before = connected_at + FAILED_NOTICE_SETTLE_TIME - timedelta(seconds=1)
-    await record_software_update_outcomes_once(sessions, None, now=before)
+    before = connected_at + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER - timedelta(seconds=1)
+    await record_software_update_outcomes_once(sessions, now=before)
     request_row, _pin_row = await _rows(sessions, request_id)
     assert request_row.outcome is None
     await record_software_update_outcomes_once(
-        sessions, None, now=connected_at + timedelta(seconds=150)
+        sessions, now=connected_at + timedelta(seconds=150)
     )
     request_row, pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "healthy" and request_row.error_report_id is None
     assert pin_row.rolled_back_at is None
 
 
-async def test_pass_without_a_sidecar_still_settles_node_requests(sessions, error_reports):
-    request_id = await _node_with_open_request(sessions, requested_at=BASE)
-    await record_software_update_outcomes_once(
-        sessions, None, now=BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE + timedelta(seconds=1)
-    )
-    request_row, _pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "failed"
-
-
-async def test_pass_records_a_finished_control_plane_update(sessions):
-    request_id = uuid.uuid4()
-    async with sessions() as session:
-        session.add(
-            ControlPlaneSoftwareUpdateRequestRow(
-                control_plane_software_update_request_id=request_id,
-                from_version=RUNNING,
-                target_version=REQUESTED,
-                manifest_sha256="b" * 64,
-                requested_by_user_id=None,
-                requested_at=datetime.now(UTC) - timedelta(minutes=10),
-            )
-        )
-        await session.commit()
-    sidecar = FakeSidecar(
-        {
-            "update_status": {
-                "phase": "healthy",
-                "update_request_id": str(request_id),
-                "message": "___probe___ the control plane runs the new release",
-            },
-            "update_job": {"update_request_id": str(request_id), "running": False},
-        }
-    )
-    await record_software_update_outcomes_once(sessions, as_sidecar(sidecar), now=BASE)
-    async with sessions() as session:
-        row = await session.get(ControlPlaneSoftwareUpdateRequestRow, request_id)
-    assert row is not None
-    assert row.outcome == "healthy" and row.finished_at is not None
-    assert sidecar.status_calls == 1
-
-
-async def test_a_failing_pass_writes_one_error_report_and_does_not_raise(
-    sessions, error_reports
-):
-    sidecar = FakeSidecar(RuntimeError("___probe___ the update-sidecar answered nonsense"))
-    request_id = await _node_with_open_request(sessions, requested_at=BASE)
-    await record_software_update_outcomes_once(
-        sessions, as_sidecar(sidecar), now=BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
-    )
-    reports = await _error_reports(sessions)
-    sidecar_reports = [
-        report
-        for report in reports
-        if report.error_code == outcome_runner.CONTROL_PLANE_UPDATE_OUTCOME_FAILED_CODE
-    ]
-    assert len(sidecar_reports) == 1
-    assert "___probe___ the update-sidecar answered nonsense" in str(
-        sidecar_reports[0].error_context
-    )
-    # The control plane half failing does not stop the inference node half.
-    request_row, _pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "failed"
-
-
 async def test_second_instance_skips_the_pass_while_the_lock_is_held(
-    sessions, monkeypatch: pytest.MonkeyPatch
+    sessions, error_reports, monkeypatch: pytest.MonkeyPatch
 ):
-    sidecar = FakeSidecar({})
-    await record_software_update_outcomes_once(sessions, as_sidecar(sidecar), now=BASE)
-    assert sidecar.status_calls == 1
+    request_id = await _node_with_open_request(sessions, requested_at=BASE)
+    now = BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
 
     async def lock_held_elsewhere(database_session: AsyncSession, key: str) -> bool:
         del database_session
@@ -280,8 +192,9 @@ async def test_second_instance_skips_the_pass_while_the_lock_is_held(
         return False
 
     monkeypatch.setattr(outcome_runner, "try_advisory_transaction_lock", lock_held_elsewhere)
-    await record_software_update_outcomes_once(sessions, as_sidecar(sidecar), now=BASE)
-    assert sidecar.status_calls == 1
+    await record_software_update_outcomes_once(sessions, now=now)
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None
 
 
 async def test_a_pass_that_fails_outside_its_guarded_steps_is_reported_and_the_next_one_runs(
@@ -295,7 +208,7 @@ async def test_a_pass_that_fails_outside_its_guarded_steps_is_reported_and_the_n
         raise RuntimeError("___probe___ the node query broke")
 
     monkeypatch.setattr(outcome_runner, "_inference_node_ids_with_an_open_request", broken_query)
-    await run_software_update_outcome_pass_guarded(sessions, None, now=now)
+    await run_software_update_outcome_pass_guarded(sessions, now=now)
     reports = [
         report
         for report in await _error_reports(sessions)
@@ -307,6 +220,6 @@ async def test_a_pass_that_fails_outside_its_guarded_steps_is_reported_and_the_n
     assert request_row.outcome is None
 
     monkeypatch.setattr(outcome_runner, "_inference_node_ids_with_an_open_request", working_query)
-    await run_software_update_outcome_pass_guarded(sessions, None, now=now)
+    await run_software_update_outcome_pass_guarded(sessions, now=now)
     request_row, _pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "failed"

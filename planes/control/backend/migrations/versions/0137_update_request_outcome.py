@@ -1,7 +1,7 @@
 """An inference node's software update request records how it ended.
 
 - ``inference_node_software_update_requests`` gains ``from_version``, ``outcome``
-  (``healthy``, ``failed`` or ``rolled-back``), ``outcome_message``, ``finished_at``
+  (``healthy``, ``failed``, ``rolled-back`` or ``replaced``), ``outcome_message``, ``finished_at``
   and ``error_report_id``. Every existing request keeps NULL in all five: how it
   ended is not known, and nothing invents it.
 - ``software_update_notices`` gains ``inference_node_software_update_request_id``, the
@@ -43,7 +43,8 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("finished_at", sa.DateTime(timezone=True), nullable=True))
         batch_op.add_column(sa.Column("error_report_id", sa.String(length=64), nullable=True))
         batch_op.create_check_constraint(
-            OUTCOME_CHECK, "outcome IS NULL OR outcome IN ('healthy', 'failed', 'rolled-back')"
+            OUTCOME_CHECK,
+            "outcome IS NULL OR outcome IN ('healthy', 'failed', 'rolled-back', 'replaced')",
         )
     with op.batch_alter_table(NOTICES) as batch_op:
         batch_op.add_column(sa.Column(REQUEST_ID, sa.Uuid(), nullable=True))

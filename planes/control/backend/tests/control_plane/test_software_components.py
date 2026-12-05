@@ -292,9 +292,10 @@ async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -
     assert "is running" in node["update_unavailable_reason"]
 
 
-async def test_node_with_an_open_request_is_in_flight_even_with_a_failed_notice(api) -> None:
-    # a failed notice ends nothing by itself (the node tries again): the request is
-    # still open until a healthy or rolled-back notice or its deadline
+async def test_a_failed_notice_leaves_the_request_open_and_a_new_request_available(api) -> None:
+    # A failed notice ends nothing by itself (the node tries again), so the request
+    # stays open; the operator can request the update again at once, as before the
+    # outcome was recorded.
     client, sessions, _application = api
     node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
     request_id = await _request_of(sessions, node_id)
@@ -302,9 +303,11 @@ async def test_node_with_an_open_request_is_in_flight_even_with_a_failed_notice(
 
     node = (await client.get(NODES)).json()["inference_nodes"][0]
 
-    assert node["update_unavailable_reason"] is not None
-    assert "is running" in node["update_unavailable_reason"]
     assert node["status"] == "Update failed"
+    assert "is running" not in (node["update_unavailable_reason"] or "")
+    async with sessions() as session:
+        request_row = await session.get(InferenceNodeSoftwareUpdateRequestRow, request_id)
+    assert request_row is not None and request_row.outcome is None
 
 
 async def test_a_closed_request_shows_its_stored_outcome_and_blocks_nothing(api) -> None:

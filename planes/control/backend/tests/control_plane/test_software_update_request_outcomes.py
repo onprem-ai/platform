@@ -48,7 +48,7 @@ from control_plane.software_updates.domain import (
 )
 from control_plane.software_updates.ingest import SoftwareUpdateIngester
 from control_plane.software_updates.request_outcomes import (
-    FAILED_NOTICE_SETTLE_TIME,
+    CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER,
     INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE,
     RequestOutcome,
     decide_request_outcome,
@@ -94,9 +94,9 @@ def decide(**overrides: Any) -> RequestOutcome | None:
 # --- The decision ---------------------------------------------------------------------
 
 
-def test_the_deadline_and_the_settle_time_are_the_agreed_values():
+def test_the_deadline_and_the_healthy_fallback_are_the_agreed_values():
     assert INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE == timedelta(minutes=30)
-    assert FAILED_NOTICE_SETTLE_TIME == timedelta(seconds=150)
+    assert CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER == timedelta(seconds=150)
 
 
 HEALTHY = [notice("healthy", "ok", T0 + timedelta(seconds=50))]
@@ -118,16 +118,20 @@ def test_hello_on_the_requested_release_without_a_healthy_notice_is_open():
         decide(
             reported_version=REQUESTED,
             connected_since=connected_since,
-            now=connected_since + FAILED_NOTICE_SETTLE_TIME - timedelta(seconds=1),
+            now=(
+                connected_since
+                + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER
+                - timedelta(seconds=1)
+            ),
         )
         is None
     )
 
 
-def test_connected_on_the_requested_release_for_the_settle_time_is_healthy():
+def test_connected_on_the_requested_release_for_150_seconds_is_healthy():
     """The fallback for a healthy notice that was lost."""
     connected_since = T0 + timedelta(seconds=30)
-    now = connected_since + FAILED_NOTICE_SETTLE_TIME
+    now = connected_since + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER
     outcome = decide(reported_version=REQUESTED, connected_since=connected_since, now=now)
     assert outcome is not None and outcome.outcome == "healthy" and outcome.finished_at == now
 
@@ -185,7 +189,8 @@ def test_a_failed_notice_leaves_the_request_open_until_the_deadline():
     message names the failure."""
     failed_at = T0 + timedelta(seconds=60)
     notices = [notice("failed", "marker not cleared", failed_at)]
-    assert decide(notices=notices, now=failed_at + FAILED_NOTICE_SETTLE_TIME) is None
+    after_150_seconds = failed_at + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER
+    assert decide(notices=notices, now=after_150_seconds) is None
     assert decide(notices=notices, now=T0 + timedelta(minutes=29, seconds=59)) is None
     outcome = decide(notices=notices, now=T0 + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE)
     assert outcome is not None and outcome.outcome == "failed"
@@ -808,7 +813,7 @@ async def test_node_with_no_open_request_is_left_alone(sessions):
 async def test_seam_a_failed_notice_leaves_the_pin_and_pushes_nothing(sessions):
     """A failed notice changes nothing the update procedures act on: the pin keeps
     every column, the caller is told nothing was withdrawn (so it pushes no desired
-    state), and the request stays open past the settle time, because the node tries
+    state), and the request stays open long after 150 seconds, because the node tries
     the release again."""
     requested_at = datetime.now(UTC) - timedelta(minutes=10)
     inference_node_session_id, request_id = await _node_with_open_request(
@@ -829,10 +834,10 @@ async def test_seam_a_failed_notice_leaves_the_pin_and_pushes_nothing(sessions):
     )
     assert not withdrawn
     assert await _the_update_as_it_stands(sessions) == before
-    # Decided again eight minutes after the failure, long past the settle time, while
+    # Decided again eight minutes after the failure, long after 150 seconds, while
     # the node's connection is live.
     now = datetime.now(UTC)
-    assert now >= failed_at + FAILED_NOTICE_SETTLE_TIME
+    assert now >= failed_at + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER
     async with sessions() as session:
         assert await settle_open_software_update_request(session, NODE_ID, now=now) is None
     request_row, _pin_row = await _rows(sessions, request_id)
@@ -854,7 +859,7 @@ async def test_seam_the_deadline_records_failed_and_leaves_the_pin(sessions, err
     )
     before = await _the_update_as_it_stands(sessions)
     await record_software_update_outcomes_once(
-        sessions, None, now=requested_at + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+        sessions, now=requested_at + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
     )
     request_row, _pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "failed" and request_row.error_report_id is not None

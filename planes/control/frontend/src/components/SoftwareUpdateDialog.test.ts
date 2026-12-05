@@ -277,6 +277,38 @@ describe('the update history list', () => {
     expect(link?.getAttribute('href')).toBe(`/error-reports/${reportId}`)
   })
 
+  it('names a request a later one replaced, with its message', async () => {
+    vi.mocked(fetchAvailableSoftwareUpdate).mockResolvedValue(OFFER)
+    vi.mocked(fetchSoftwareUpdateHistory).mockResolvedValue({
+      attempts: [
+        {
+          inference_node_id: '00000000-0000-0000-0000-000000000001',
+          version: '3.1.0',
+          from_version: '3.0.0',
+          requested_by: 'admin',
+          requested_at: '2026-09-18T19:00:00Z',
+          phases: [],
+          in_flight: false,
+          outcome: 'replaced',
+          outcome_message: 'A later update request for this inference node replaced this one.',
+          finished_at: '2026-09-18T19:05:00Z',
+          error_report_id: null,
+        },
+      ],
+    })
+    mountDialog()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')).not.toBeNull()
+    })
+    const attempt = document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')!
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain(
+      'replaced',
+    )
+    expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain(
+      'A later update request',
+    )
+  })
+
   it('draws the absence marker for an attempt with no message and no error report', async () => {
     vi.mocked(fetchAvailableSoftwareUpdate).mockResolvedValue(OFFER)
     vi.mocked(fetchSoftwareUpdateHistory).mockResolvedValue({

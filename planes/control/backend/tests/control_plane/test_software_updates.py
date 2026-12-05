@@ -944,7 +944,6 @@ async def test_a_second_pin_request_updates_the_existing_pin(software_updates_rc
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
     )
     assert first.status_code == 200, first.text
-    await _close_open_requests(session_factory)
     second = await client.post(
         "/api/v1/inference-nodes/request-software-update",
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
@@ -980,86 +979,66 @@ async def test_request_records_from_version_and_pin_names_the_request(software_u
 
 
 @pytest.mark.asyncio
-async def test_second_request_while_one_is_open_is_refused(software_updates_api):
+async def test_a_request_while_one_is_open_is_accepted_and_replaces_it(software_updates_api):
+    """A new request is accepted at any time, as it always was. The open request it
+    replaces ends ``replaced`` in the same commit, with a one-line message and no error
+    report, and the pin names the new request."""
     client, session_factory, pushed = software_updates_api
     first = await client.post(
         "/api/v1/inference-nodes/request-software-update", json=_pin_request()
     )
     assert first.status_code == 200, first.text
     pushed.clear()
-    response = await client.post(
+    second = await client.post(
         "/api/v1/inference-nodes/request-software-update", json=_pin_request()
     )
-    assert response.status_code == 409, response.text
-    assert response.headers[REFUSAL_CODE_HEADER] == "software-update-already-requested"
-    detail = response.json()["detail"]
-    assert f"is being updated to {VERSION}" in detail
-    assert "Cause:" in detail and "Fix:" in detail
-    assert pushed == []
+    assert second.status_code == 200, second.text
+    assert pushed != []
     async with session_factory() as session:
         request_rows = (
-            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+            await session.scalars(
+                select(InferenceNodeSoftwareUpdateRequestRow).order_by(
+                    InferenceNodeSoftwareUpdateRequestRow.requested_at
+                )
+            )
         ).all()
-    assert len(request_rows) == 1
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+    replaced, newest = request_rows
+    assert replaced.outcome == "replaced"
+    assert replaced.outcome_message == (
+        "A later update request for this inference node replaced this one."
+    )
+    assert "\n" not in replaced.outcome_message
+    assert replaced.finished_at is not None and replaced.error_report_id is None
+    assert newest.outcome is None
+    assert pin_row is not None
+    assert (
+        pin_row.inference_node_software_update_request_id
+        == newest.inference_node_software_update_request_id
+    )
 
 
 @pytest.mark.asyncio
-async def test_a_request_that_lands_while_another_is_checked_is_refused_under_the_lock(
-    software_updates_api, monkeypatch: pytest.MonkeyPatch
-):
-    """Two requests for one node both pass the first check; the one that writes second
-    checks again with the node's row locked, sees the first, and changes nothing. The
-    first request commits while the second one asks the release server."""
-    from control_plane.software_updates import routes as routes_module
-
-    client, session_factory, pushed = software_updates_api
-    competing_request_id = uuid.uuid4()
-    checked = routes_module.verified_release_manifest
-
-    async def the_other_request_commits_meanwhile(*args, **kwargs):
-        async with session_factory() as session:
-            session.add(
-                InferenceNodeSoftwareUpdateRequestRow(
-                    inference_node_software_update_request_id=competing_request_id,
-                    inference_node_id=NODE_ID,
-                    version=VERSION,
-                    manifest_sha256=MANIFEST_SHA256,
-                    requested_at=datetime.now(UTC),
-                    from_version=CURRENT_VERSION,
-                )
-            )
-            await session.flush()
-            session.add(
-                DesiredInferenceNodeLifecycleManagerReleaseRow(
-                    inference_node_id=NODE_ID,
-                    version=VERSION,
-                    manifest_sha256=MANIFEST_SHA256,
-                    requested_at=datetime.now(UTC),
-                    inference_node_software_update_request_id=competing_request_id,
-                )
-            )
-            await session.commit()
-        return await checked(*args, **kwargs)
-
-    monkeypatch.setattr(
-        routes_module, "verified_release_manifest", the_other_request_commits_meanwhile
-    )
-    response = await client.post(
+async def test_a_request_keeps_an_outcome_written_before_it(software_updates_api):
+    """Only a request without an outcome is replaced: one that ended keeps its outcome."""
+    client, session_factory, _ = software_updates_api
+    first = await client.post(
         "/api/v1/inference-nodes/request-software-update", json=_pin_request()
     )
-    assert response.status_code == 409, response.text
-    assert response.headers[REFUSAL_CODE_HEADER] == "software-update-already-requested"
-    assert pushed == []
+    assert first.status_code == 200, first.text
+    await _close_open_requests(session_factory, "rolled-back")
+    second = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert second.status_code == 200, second.text
     async with session_factory() as session:
-        request_rows = (
-            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
-        ).all()
-        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
-    assert [row.inference_node_software_update_request_id for row in request_rows] == [
-        competing_request_id
-    ]
-    assert pin_row is not None
-    assert pin_row.inference_node_software_update_request_id == competing_request_id
+        outcomes = sorted(
+            str(row.outcome)
+            for row in (
+                await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+            ).all()
+        )
+    assert outcomes == ["None", "rolled-back"]
 
 
 @pytest.mark.asyncio

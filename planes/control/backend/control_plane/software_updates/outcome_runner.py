@@ -1,17 +1,11 @@
-"""The periodic pass that decides open software update requests without waiting for
-anybody to open a page or for an inference node's next message.
+"""The periodic pass that decides open inference node software update requests without
+waiting for anybody to open a page or for an inference node's next message.
 
-Each pass does two things, under one advisory lock so one control-plane backend
-instance works per pass:
-
-1. For the control plane's own update: it reads the update-sidecar's status and records
-   the finished update and the update whose job is gone, as the status route does (the
-   route keeps doing it too; both go through the same conditional update).
-2. For every inference node whose pin names an open request: it decides the request
-   (the deadline, a healthy node whose notice was lost) and records its outcome.
-
-The pass records and changes nothing else: it withdraws no pin and sends no inference
-node a desired state.
+Each pass, under one advisory lock so one control-plane backend instance works per
+pass, decides the request of every inference node whose pin names an open one (the
+deadline, a healthy node whose notice was lost) and records its outcome. It records and
+changes nothing else: it withdraws no pin, sends no inference node a desired state, and
+does not touch the control plane's own update, whose outcome the status route records.
 
 The shape follows ``certificate_maintenance.py``: a start function, an interval loop
 that logs a failed pass and goes on, and a lifespan task.
@@ -21,24 +15,16 @@ import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
 
-from fastapi import FastAPI
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.atomicity import try_advisory_transaction_lock
-from control_plane.database import session_factory
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports.seed import record_error_report
 from control_plane.models import (
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeSoftwareUpdateRequestRow,
-)
-from control_plane.software_updates.control_plane_updates import (
-    UpdateSidecarClient,
-    close_updates_without_a_job,
-    record_finished_update,
 )
 from control_plane.software_updates.request_outcomes import (
     settle_open_software_update_request_or_report,
@@ -52,8 +38,7 @@ SOFTWARE_UPDATE_OUTCOME_INTERVAL = timedelta(seconds=5)
 #: the pass and exactly one runs it.
 _OUTCOME_PASS_LOCK_KEY = "software-update-outcomes"
 
-#: Error codes of a failure inside the pass (a defect: no operator action resolves it).
-CONTROL_PLANE_UPDATE_OUTCOME_FAILED_CODE = "control-plane-update-outcome-recording-failed"
+#: The error code of a failure inside the pass (a defect: no operator action resolves it).
 OUTCOME_PASS_FAILED_CODE = "software-update-outcome-pass-failed"
 
 
@@ -93,18 +78,6 @@ async def _report_failure(
     logger.warning("Error report %s records: %s", error_report_id, what_failed)
 
 
-async def _record_control_plane_update_outcomes(
-    database_sessions: async_sessionmaker[AsyncSession],
-    update_sidecar_client: UpdateSidecarClient,
-) -> None:
-    sidecar_status: dict[str, Any] = await update_sidecar_client.read_status()
-    async with database_sessions() as database_session:
-        update_status = sidecar_status.get("update_status")
-        if isinstance(update_status, dict):
-            await record_finished_update(database_session, update_status)
-        await close_updates_without_a_job(database_session, sidecar_status)
-
-
 async def _inference_node_ids_with_an_open_request(
     database_session: AsyncSession,
 ) -> list[uuid.UUID]:
@@ -141,53 +114,24 @@ async def _settle_inference_node_requests(
 
 
 async def record_software_update_outcomes_once(
-    database_sessions: async_sessionmaker[AsyncSession],
-    update_sidecar_client: UpdateSidecarClient | None,
-    *,
-    now: datetime,
+    database_sessions: async_sessionmaker[AsyncSession], *, now: datetime
 ) -> None:
     """One pass, on the instance that takes the pass's lock (another instance that tries
-    at the same moment skips the pass).
-
-    Without an update-sidecar (``None``) the control plane's own update is skipped. A
-    failure of the control plane half is reported and does not stop the inference node
-    half.
-    """
+    at the same moment skips the pass)."""
     async with database_sessions() as lock_session:
         async with lock_session.begin():
             if not await try_advisory_transaction_lock(lock_session, _OUTCOME_PASS_LOCK_KEY):
                 return
-            if update_sidecar_client is not None:
-                try:
-                    await _record_control_plane_update_outcomes(
-                        database_sessions, update_sidecar_client
-                    )
-                except Exception as exc:
-                    await _report_failure(
-                        exc,
-                        code=CONTROL_PLANE_UPDATE_OUTCOME_FAILED_CODE,
-                        operation="control plane software update: record the outcome",
-                        what_failed=(
-                            "The control plane could not record how its own software "
-                            "update ended."
-                        ),
-                        involved_object_ids={},
-                    )
             await _settle_inference_node_requests(database_sessions, now)
 
 
 async def run_software_update_outcome_pass_guarded(
-    database_sessions: async_sessionmaker[AsyncSession],
-    update_sidecar_client: UpdateSidecarClient | None,
-    *,
-    now: datetime,
+    database_sessions: async_sessionmaker[AsyncSession], *, now: datetime
 ) -> None:
     """One pass whose failure is logged in full and reported, never raised: the loop
     goes on with the next pass."""
     try:
-        await record_software_update_outcomes_once(
-            database_sessions, update_sidecar_client, now=now
-        )
+        await record_software_update_outcomes_once(database_sessions, now=now)
     except Exception as exc:  # noqa: BLE001 -- last-resort cycle guard, reason kept
         await _report_failure(
             exc,
@@ -201,20 +145,16 @@ async def run_software_update_outcome_pass_guarded(
         )
 
 
-async def _run_forever(
-    database_sessions: async_sessionmaker[AsyncSession],
-    update_sidecar_client: UpdateSidecarClient | None,
-) -> None:
+async def _run_forever(database_sessions: async_sessionmaker[AsyncSession]) -> None:
     while True:
-        await run_software_update_outcome_pass_guarded(
-            database_sessions, update_sidecar_client, now=datetime.now(UTC)
-        )
+        await run_software_update_outcome_pass_guarded(database_sessions, now=datetime.now(UTC))
         await asyncio.sleep(SOFTWARE_UPDATE_OUTCOME_INTERVAL.total_seconds())
 
 
-def start_software_update_outcome_runner(app: FastAPI) -> asyncio.Task[None]:
+def start_software_update_outcome_runner(
+    database_sessions: async_sessionmaker[AsyncSession],
+) -> asyncio.Task[None]:
     """Start the periodic pass as a lifespan task."""
     return asyncio.create_task(
-        _run_forever(session_factory, app.state.update_sidecar_client),
-        name="software-update-outcome-runner",
+        _run_forever(database_sessions), name="software-update-outcome-runner"
     )

@@ -248,7 +248,7 @@ export interface SoftwareUpdateAttempt {
   /** True only for the node's open request: its update has not ended. */
   in_flight: boolean
   /** Null while in flight, and for a request whose outcome was never decided. */
-  outcome: 'healthy' | 'failed' | 'rolled-back' | null
+  outcome: 'healthy' | 'failed' | 'rolled-back' | 'replaced' | null
   outcome_message: string | null
   finished_at: string | null
   error_report_id: string | null

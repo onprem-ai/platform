@@ -107,7 +107,7 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_rollback() -> Non
                 {"request_id": unknown_request_id},
             )
 
-            for outcome in ("healthy", "failed", "rolled-back"):
+            for outcome in ("healthy", "failed", "rolled-back", "replaced"):
                 _insert_request(connection, migration, outcome)
             with pytest.raises(IntegrityError):
                 _insert_request(connection, migration, "unknown")

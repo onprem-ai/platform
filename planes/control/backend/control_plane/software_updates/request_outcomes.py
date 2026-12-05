@@ -46,10 +46,11 @@ logger = logging.getLogger("uvicorn.error")
 #: How long an inference node's software update may take before the control plane
 #: decides it failed.
 INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE = timedelta(minutes=30)
-#: The node's health window after it switched (120 s) plus a margin: a node connected
-#: on the requested release this long has passed it, so its update ended healthy even
-#: when its healthy notice was lost.
-FAILED_NOTICE_SETTLE_TIME = timedelta(seconds=150)
+#: How long an inference node is connected on the requested release before a missing
+#: ``healthy`` notice no longer keeps its request open: the node's health window after
+#: it switched (120 s) plus a margin, so a node connected this long has passed it and
+#: its update ended healthy even when its healthy notice was lost.
+CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER = timedelta(seconds=150)
 
 #: The error code of an inference node software update that did not finish before the
 #: deadline (the error report's code; contract vocabulary, never reworded).
@@ -59,7 +60,9 @@ INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE_PASSED_CODE = (
 
 
 #: The closed vocabulary of how a software update request ends (the stored ``outcome``).
-RequestOutcomeName = Literal["healthy", "failed", "rolled-back"]
+#: ``replaced`` is written by the request route only, when a later request for the
+#: node replaces an open one; ``decide_request_outcome`` never answers it.
+RequestOutcomeName = Literal["healthy", "failed", "rolled-back", "replaced"]
 
 
 class RequestOutcome(BaseModel):
@@ -142,9 +145,9 @@ def decide_request_outcome(
     2. The node is connected and runs the requested release (``runs_release``, the
        comparison the desired state uses to skip a pin the node already runs), and
        either it reported healthy, or its connection has lasted
-       ``FAILED_NOTICE_SETTLE_TIME`` (a healthy notice that was lost): healthy. A node
-       says hello on the new release before its health window ends, and may still
-       roll back, so the hello alone decides nothing.
+       ``CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER`` (a healthy notice that was
+       lost): healthy. A node says hello on the new release before its health window
+       ends, and may still roll back, so the hello alone decides nothing.
     3. The deadline has passed: failed, with the operator message that names the last
        report.
 
@@ -171,7 +174,7 @@ def decide_request_outcome(
         and runs_release(reported_version, request_version)
         and (
             any(notice.phase == "healthy" for notice in notices)
-            or now >= connected_since + FAILED_NOTICE_SETTLE_TIME
+            or now >= connected_since + CONNECTED_ON_REQUESTED_RELEASE_HEALTHY_AFTER
         )
     ):
         return RequestOutcome(outcome="healthy", outcome_message=None, finished_at=now)

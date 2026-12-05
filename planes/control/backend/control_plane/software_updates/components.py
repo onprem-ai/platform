@@ -78,7 +78,12 @@ UPDATE_PHASE_LABELS = {
     "healthy": "Updated",
     "rolled-back": "Rolled back",
     "failed": "Update failed",
+    "replaced": "Replaced by a later request",
 }
+
+#: The notice phases an inference node's update attempt ends with: after one of them
+#: no update of the node is running, and a new request is available to the operator.
+_ATTEMPT_ENDING_NOTICE_PHASES = frozenset({"healthy", "failed", "rolled-back"})
 
 #: The phases of an update still running.
 _IN_FLIGHT_PHASES = frozenset({"queued", "downloading", "verifying", "installing", "migrating", "switching"})
@@ -255,10 +260,13 @@ async def _inference_node_status(
 ) -> tuple[str | None, bool]:
     """The node's update status in operator words, and whether an update is in flight.
 
-    An update is in flight exactly while the node has an open request (its pin names a
-    request without an outcome): the newest phase its notices reported names the
-    status. Otherwise the status is the newest request's stored outcome; a request
-    written before outcomes were stored has none, so it has no status.
+    While the node has an open request (its pin names a request without an outcome),
+    the newest phase its notices reported names the status. The update is in flight
+    while that phase is not one an attempt ends with (or no notice came yet): after a
+    ``failed`` notice the request stays open, because the node tries again by itself,
+    but a new request stays available to the operator. Otherwise the status is the
+    newest request's stored outcome; a request written before outcomes were stored has
+    none, so it has no status.
     """
     open_request = await open_software_update_request(database_session, inference_node_id)
     if open_request is not None:
@@ -266,7 +274,10 @@ async def _inference_node_status(
         if not notices:
             return "Requested", True
         latest_phase = notices[-1].phase
-        return UPDATE_PHASE_LABELS.get(latest_phase, latest_phase), True
+        return (
+            UPDATE_PHASE_LABELS.get(latest_phase, latest_phase),
+            latest_phase not in _ATTEMPT_ENDING_NOTICE_PHASES,
+        )
     latest_outcome = await database_session.scalar(
         select(InferenceNodeSoftwareUpdateRequestRow.outcome)
         .where(InferenceNodeSoftwareUpdateRequestRow.inference_node_id == inference_node_id)

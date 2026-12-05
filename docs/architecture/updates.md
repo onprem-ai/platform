@@ -283,9 +283,9 @@ The platform holds no update rule and compares no releases as older or newer. It
 
 - **The request matches the answer.** An update request names the release the release
   server names now, or it is refused with HTTP 409 and the release it offers instead.
-- **One update at a time.** No update starts while one is running. For an inference
-  node, a request while its earlier request is open is refused (below, "How an
-  inference node's update ends").
+- **One update at a time.** No update starts while one is running. A new request for
+  an inference node whose request is still open replaces it (below, "How an inference
+  node's update ends").
 - **The settings in effect are in the config file.** An update does not start on a
   machine that has an administrator's setting in effect which
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only
@@ -309,8 +309,11 @@ reach it (`docs/learnings/261124-update-paths-cover-only-inference-nodes.md`).
 ## How an inference node's update ends
 
 The control plane records how each update request of an inference node ended, as it
-does for its own update (`control_plane_software_update_requests`). The record observes
-the update: it changes nothing in what the control plane or the inference node does.
+does for its own update (`control_plane_software_update_requests`). This part adds four
+things: the outcome columns of the request row, a periodic pass that decides open
+requests, the readers that show the outcome, and an audit entry for each request. The
+pin, the desired state and the inference node's update procedure are as described in
+"What stays as it was" below.
 
 ### The stored outcome
 
@@ -320,8 +323,8 @@ when:
 | Column | Holds |
 |---|---|
 | `from_version` | The release the inference node ran when the request was made. |
-| `outcome` | `healthy`, `failed` or `rolled-back` (a check constraint); NULL while the request is open. |
-| `outcome_message` | Why a request ended `failed` or `rolled-back`: the inference node's words for a rollback, the control plane's operator message for a deadline. NULL for `healthy`. |
+| `outcome` | `healthy`, `failed`, `rolled-back` or `replaced` (a check constraint); NULL while the request is open. |
+| `outcome_message` | Why a request ended `failed`, `rolled-back` or `replaced`: the inference node's words for a rollback, the control plane's operator message for a deadline or a replaced request. NULL for `healthy`. |
 | `finished_at` | When the request ended. |
 | `error_report_id` | The error report of the failure: the one the control plane wrote at the deadline, or the one the inference node sent for its rollback. NULL when none was written. |
 
@@ -355,6 +358,10 @@ the time:
    notice ("Cause: failed: ...", or that the node sent none), and the control plane
    writes an error report (`inference-node-software-update-deadline-passed`).
 
+The fourth outcome, **`replaced`**, is not decided by these rules: the request route
+writes it when a new request for the same node arrives while one is open (below, "The
+request and the audit entry").
+
 A `failed` notice ends nothing by itself. The pin stays in force after it, and the
 inference node tries the same release again with every desired state it receives
 (the first one of each connection included), so a `healthy` notice can still follow.
@@ -371,8 +378,8 @@ what the node itself reports.
 - The node's hello, after it recorded the release the node runs.
 - A periodic pass every 5 seconds (`software_updates/outcome_runner.py`), on one
   control-plane backend instance at a time (an advisory lock), for every node whose pin
-  names an open request. The same pass records how the control plane's own update ended
-  from the update-sidecar's status, as the status route does.
+  names an open request. The pass decides inference node requests only; the control
+  plane's own update is recorded by its status route.
 
 Each writes the outcome with one conditional update, so of two control-plane backend
 instances only one writes it and its error report. A failure to decide is logged with
@@ -393,14 +400,14 @@ inference node's update procedure are untouched by it:
 - **After a `failed` notice and after the deadline, the pin stays,** and nothing is
   sent to the inference node because of the outcome.
 
-### The refusal and the audit entry
+### The request and the audit entry
 
-- **One request at a time for a node.** `POST /api/v1/inference-nodes/request-software-update`
-  for a node whose request is open is refused with HTTP 409 and the header
-  `X-Refusal-Code: software-update-already-requested`; nothing changes, and the
-  message names the release the node is being updated to and what to do. The check runs
-  again with the node's row locked before the request is written, so of two requests
-  that arrive together, one is refused.
+- **A new request is accepted at any time.** `POST /api/v1/inference-nodes/request-software-update`
+  for a node whose request is open closes that request with the outcome `replaced`
+  (`finished_at` now, a one-line message, no error report) in the same transaction as
+  the new request and the pin that names it. No lock is taken: of two requests that
+  arrive together, the first one's row can stay open with no pin naming it, and such a
+  row is not open, because the readers find the open request through the pin.
 - **Every accepted request is audited** as `inference-node.request-software-update`,
   with the request as its target (`inference-node-software-update-request`) and the
   release, the manifest digest and `enter_maintenance_before_switch` as its parameters
@@ -414,7 +421,9 @@ inference node's update procedure are untouched by it:
   inference node's update dialog (on the Servers page and the Updates page) draws them,
   with a link to the error report.
 - The Updates page shows a node's status from its open request's newest phase, or else
-  from its newest request's outcome.
+  from its newest request's outcome. The update action stays available after a `failed`
+  notice, while the request stays open; it is unavailable only while the newest phase
+  is one of a running attempt.
 
 ## The frozen files
 

@@ -173,6 +173,8 @@ func (c *Consumer) handlePinLocked(ctx context.Context, revision uint64, pin Pin
 		// the pin in force.
 		return false, nil //nolint:nilerr // a stopping process is no update failure; the next start retries
 	}
+	// A pin's identity includes its request id: a notice must carry the id of the
+	// request it reports on, so the same version asked again is a new pin.
 	if c.waiting != nil && c.waiting.pin != pin {
 		// The pin that waited for maintenance is replaced or withdrawn: its
 		// maintenance ends, and the new pin (if any) is handled below.
@@ -267,7 +269,7 @@ func (c *Consumer) switchWhenInMaintenance(ctx context.Context, revision uint64,
 	}
 	c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseSwitching,
 		fmt.Sprintf("Switching to %s; the previous version stays for rollback and the node restarts into the new one", pin.Version.Exact()))
-	if err := c.Executor.SwitchForRequest(pin.Version, pin.SoftwareUpdateRequestID); err != nil {
+	if err := c.Executor.switchForRequest(pin.Version, pin.SoftwareUpdateRequestID); err != nil {
 		return c.endFailedAttempt(ctx, revision, pin, err)
 	}
 	c.recordSwitched(ctx, pin)

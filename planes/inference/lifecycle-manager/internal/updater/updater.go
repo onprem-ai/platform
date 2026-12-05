@@ -531,13 +531,13 @@ func (e *Executor) unpackInto(ctx context.Context, manifest *manifest, versionDi
 // The caller then exits; the service manager restarts the node from the new
 // version, and the marker is cleared once that version is healthy.
 func (e *Executor) Switch(target version.ReleaseVersion) error {
-	return e.SwitchForRequest(target, "")
+	return e.switchForRequest(target, "")
 }
 
-// SwitchForRequest is Switch for an update the control plane requested: the
+// switchForRequest is Switch for an update the control plane requested: the
 // marker records the request's id (empty when the node knows none), so the
 // notice after the restart names the request.
-func (e *Executor) SwitchForRequest(target version.ReleaseVersion, softwareUpdateRequestID string) error {
+func (e *Executor) switchForRequest(target version.ReleaseVersion, softwareUpdateRequestID string) error {
 	previous, err := e.CurrentVersion()
 	if err != nil {
 		return err

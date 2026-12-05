@@ -787,9 +787,9 @@ Each step is useful on its own and needs the ones before it.
    repository; the contract in `docs/proposals/update-api.md` gets the field. No
    other step waits for it: a run without the field has no roadmap, nothing else.
 1. **Definite outcomes for a step** ("First: a step has a definite outcome"). The
-   stored outcome of a node's request exists in the code
-   (`docs/architecture/updates.md`). The proposal adds the node repeating the request
-   id and a timeout for every phase of the update job.
+   stored outcome of a node's request, the node repeating the request id in its
+   notices and a time limit for every phase of the update job exist in the code
+   (`docs/architecture/updates.md`).
 2. **The run.** The table, the loop, the four routes, the refusals, the audit
    entries, the recovery before a run, the button, the dialog and the run panel. The
    log window shows what exists: the update job's last lines and the node's notices.

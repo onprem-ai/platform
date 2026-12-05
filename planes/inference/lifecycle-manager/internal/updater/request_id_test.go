@@ -113,7 +113,7 @@ func TestHealthyNoticeAfterRestartCarriesTheMarkersRequestID(t *testing.T) {
 		RunningVersion: mustVersion(t, "3.2.0"), // the restarted process IS the switched-to version
 		EmitNotice:     notices.emit,
 	}
-	if err := executor.SwitchForRequest(mustVersion(t, "3.2.0"), "req-1"); err != nil {
+	if err := executor.switchForRequest(mustVersion(t, "3.2.0"), "req-1"); err != nil {
 		t.Fatal(err)
 	}
 	health := healthEndpoint(t, http.StatusOK)
@@ -150,7 +150,7 @@ func TestRolledBackNoticeCarriesTheMarkersRequestID(t *testing.T) {
 		Restart:        func(string) {},
 	}
 	// The marker names 3.2.0 as the target and 3.1.0 as the rollback target.
-	if err := executor.SwitchForRequest(mustVersion(t, "3.2.0"), "req-1"); err != nil {
+	if err := executor.switchForRequest(mustVersion(t, "3.2.0"), "req-1"); err != nil {
 		t.Fatal(err)
 	}
 	health := healthEndpoint(t, http.StatusServiceUnavailable)
@@ -203,5 +203,62 @@ func TestMarkerWithoutARequestIDGivesAnEmptyID(t *testing.T) {
 	ids := notices.idsOf(noticePhaseHealthy)
 	if len(ids) != 1 || ids[0] != "" {
 		t.Fatalf("the healthy notice of an older marker names request ids %q, want [\"\"]: %q", ids, notices.lines())
+	}
+}
+
+// waitingConsumerForRequest is a consumer holding a pin of release 3.2.0 that
+// waits for the node's maintenance, with the request id req-1.
+func waitingConsumerForRequest(t *testing.T) (*Consumer, *fakeMaintenance, Pin) {
+	t.Helper()
+	fake := newFakeDistribution(t, "")
+	pin := fake.buildRelease(t, "3.2.0", RuntimeTarget())
+	pin.EnterMaintenanceBeforeSwitch = true
+	pin.SoftwareUpdateRequestID = "req-1"
+	executor, installRoot, _ := newTestExecutor(t, fake)
+	installedRelease(t, installRoot, "3.1.0")
+	maintenance := &fakeMaintenance{}
+	consumer := &Consumer{Executor: executor, RunningVersion: mustVersion(t, "3.1.0"),
+		EmitNotice: (&recordingNotices{}).emit, Maintenance: maintenance}
+	if _, err := consumer.HandlePin(context.Background(), 42, pin); err != nil || consumer.waiting == nil {
+		t.Fatalf("the pin does not wait for maintenance: %v", err)
+	}
+	return consumer, maintenance, pin
+}
+
+// The same version asked again under another request id is a new pin: the
+// maintenance of the waiting one ends and the new one is handled from the start.
+func TestAWaitingPinReplacedByTheSameVersionWithAnotherRequestIDIsANewPin(t *testing.T) {
+	consumer, maintenance, pin := waitingConsumerForRequest(t)
+	replacement := pin
+	replacement.SoftwareUpdateRequestID = "req-2"
+
+	if _, err := consumer.HandlePin(context.Background(), 43, replacement); err != nil {
+		t.Fatal(err)
+	}
+
+	if maintenance.ends != 1 {
+		t.Fatalf("the replaced pin's maintenance ended %d times, want 1", maintenance.ends)
+	}
+	if len(maintenance.starts) != 2 {
+		t.Fatalf("maintenance starts = %v, want one per pin (the new pin is handled as new)", maintenance.starts)
+	}
+	if consumer.waiting == nil || consumer.waiting.pin.SoftwareUpdateRequestID != "req-2" {
+		t.Fatalf("the waiting pin is %+v, want the one of req-2", consumer.waiting)
+	}
+}
+
+// The same pin sent again with every revision (same id) is unchanged.
+func TestAWaitingPinSentAgainWithTheSameRequestIDIsUnchanged(t *testing.T) {
+	consumer, maintenance, pin := waitingConsumerForRequest(t)
+
+	if _, err := consumer.HandlePin(context.Background(), 43, pin); err != nil {
+		t.Fatal(err)
+	}
+
+	if maintenance.ends != 0 {
+		t.Fatalf("the same pin ended its maintenance %d times, want 0", maintenance.ends)
+	}
+	if consumer.waiting == nil || consumer.waiting.pin.SoftwareUpdateRequestID != "req-1" {
+		t.Fatalf("the waiting pin is %+v, want the one of req-1", consumer.waiting)
 	}
 }

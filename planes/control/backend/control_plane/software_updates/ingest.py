@@ -121,6 +121,8 @@ class SoftwareUpdateIngester:
             named_request_id = await self._named_request_of_this_node(
                 database_session, inference_node_id, record.software_update_request_id
             )
+            # The bus carries the request the row names, never one this node does not hold.
+            record = record.model_copy(update={"software_update_request_id": named_request_id})
             # The durable half of the notice: the phase is persisted before
             # the bus delivers it, so a browser that was not subscribed still
             # has the history -- the transient bus delivery was always

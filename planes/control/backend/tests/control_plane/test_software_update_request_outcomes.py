@@ -371,6 +371,36 @@ async def test_notice_without_a_request_id_closes_the_open_request_by_time(sessi
     assert request_row.outcome_message == "___probe___ went back to 5.10.2"
 
 
+async def test_a_notice_naming_a_request_the_control_plane_does_not_hold_is_matched_by_time(
+    sessions, caplog: pytest.LogCaptureFixture
+):
+    requested_at = datetime.now(UTC) - timedelta(minutes=5)
+    inference_node_session_id, request_id = await _node_with_open_request(
+        sessions, requested_at=requested_at
+    )
+    unknown_request_id = uuid.uuid4()
+    with caplog.at_level("WARNING"):
+        withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
+            inference_node_id=NODE_ID,
+            inference_node_session_id=inference_node_session_id,
+            notice=pb.SoftwareUpdateNotice(
+                phase="rolled-back",
+                message="___probe___ went back",
+                event_sequence=1,
+                software_update_request_id=str(unknown_request_id),
+            ),
+            occurred_at=requested_at + timedelta(minutes=1),
+            event_id="___probe___-unknown-request",
+        )
+    assert withdrawn
+    assert str(unknown_request_id) in caplog.text
+    async with sessions() as session:
+        stored = (await session.scalars(select(SoftwareUpdateNoticeRow))).one()
+    assert stored.inference_node_software_update_request_id is None
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "rolled-back"
+
+
 async def test_late_notice_of_an_earlier_request_does_not_touch_the_new_one(sessions):
     requested_at = datetime.now(UTC) - timedelta(minutes=10)
     inference_node_session_id, request_a = await _node_with_open_request(

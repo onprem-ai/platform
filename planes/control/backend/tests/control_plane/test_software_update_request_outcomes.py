@@ -74,7 +74,9 @@ def decide(**overrides: Any) -> RequestOutcome | None:
         "request_version": REQUESTED,
         "requested_at": T0,
         "reported_version": RUNNING,
-        "connected": True,
+        # The node's current connection began 30 seconds before ``now``: inside the
+        # health window, so the hello alone decides nothing.
+        "connected_since": T0 + timedelta(seconds=30),
         "notices": [],
         "now": T0 + timedelta(minutes=1),
     }
@@ -90,15 +92,52 @@ def test_the_deadline_and_the_settle_time_are_the_agreed_values():
     assert FAILED_NOTICE_SETTLE_TIME == timedelta(seconds=150)
 
 
-def test_connected_on_the_requested_release_is_healthy():
-    now = T0 + timedelta(minutes=4)
-    outcome = decide(reported_version=REQUESTED, now=now)
+HEALTHY = [notice("healthy", "ok", T0 + timedelta(seconds=50))]
+
+
+def test_connected_on_the_requested_release_with_a_healthy_notice_is_healthy():
+    now = T0 + timedelta(minutes=1)
+    outcome = decide(reported_version=REQUESTED, notices=HEALTHY, now=now)
     assert outcome is not None
     assert (outcome.outcome, outcome.outcome_message, outcome.finished_at) == ("healthy", None, now)
 
 
+def test_hello_on_the_requested_release_without_a_healthy_notice_is_open():
+    """The node says hello on the new release while its health window still runs; it
+    may still roll back."""
+    assert decide(reported_version=REQUESTED) is None
+    connected_since = T0 + timedelta(seconds=30)
+    assert (
+        decide(
+            reported_version=REQUESTED,
+            connected_since=connected_since,
+            now=connected_since + FAILED_NOTICE_SETTLE_TIME - timedelta(seconds=1),
+        )
+        is None
+    )
+
+
+def test_connected_on_the_requested_release_for_the_settle_time_is_healthy():
+    """The fallback for a healthy notice that was lost."""
+    connected_since = T0 + timedelta(seconds=30)
+    now = connected_since + FAILED_NOTICE_SETTLE_TIME
+    outcome = decide(reported_version=REQUESTED, connected_since=connected_since, now=now)
+    assert outcome is not None and outcome.outcome == "healthy" and outcome.finished_at == now
+
+
 def test_requested_release_but_not_connected_is_open():
-    assert decide(reported_version=REQUESTED, connected=False) is None
+    assert decide(reported_version=REQUESTED, notices=HEALTHY, connected_since=None) is None
+
+
+def test_a_rolled_back_notice_wins_over_a_connection_on_the_release():
+    rolled_back_at = T0 + timedelta(minutes=3)
+    outcome = decide(
+        reported_version=REQUESTED,
+        connected_since=T0,
+        notices=[*HEALTHY, notice("rolled-back", "went back", rolled_back_at)],
+        now=T0 + timedelta(minutes=10),
+    )
+    assert outcome is not None and outcome.outcome == "rolled-back"
 
 
 def test_reconnect_on_the_old_release_is_open():
@@ -110,13 +149,16 @@ def test_a_release_candidate_counts_only_in_its_own_spelling():
     when it reports that spelling, and a development build of the release counts the
     way it does for the pin the desired state skips sending."""
     candidate = "5.10.4-rc.2"
-    healthy = decide(request_version=candidate, reported_version=candidate)
+    healthy = decide(request_version=candidate, reported_version=candidate, notices=HEALTHY)
     assert healthy is not None and healthy.outcome == "healthy"
-    assert decide(request_version=candidate, reported_version="5.10.4-rc.1") is None
-    assert decide(request_version=REQUESTED, reported_version=candidate) is None
-    development_build = decide(reported_version=f"{REQUESTED}-dirty")
+    assert (
+        decide(request_version=candidate, reported_version="5.10.4-rc.1", notices=HEALTHY)
+        is None
+    )
+    assert decide(request_version=REQUESTED, reported_version=candidate, notices=HEALTHY) is None
+    development_build = decide(reported_version=f"{REQUESTED}-dirty", notices=HEALTHY)
     assert development_build is not None and development_build.outcome == "healthy"
-    assert decide(reported_version="not a release") is None
+    assert decide(reported_version="not a release", notices=HEALTHY) is None
 
 
 def test_rolled_back_notice_ends_it():
@@ -182,7 +224,7 @@ def test_deadline_fails_with_the_last_report():
 
 
 def test_deadline_with_no_report_says_so():
-    outcome = decide(connected=False, now=T0 + timedelta(minutes=30))
+    outcome = decide(connected_since=None, now=T0 + timedelta(minutes=30))
     assert outcome is not None
     assert "Cause: the inference node sent no report" in (outcome.outcome_message or "")
 
@@ -371,34 +413,35 @@ async def test_notice_without_a_request_id_closes_the_open_request_by_time(sessi
     assert request_row.outcome_message == "___probe___ went back to 5.10.2"
 
 
-async def test_a_notice_naming_a_request_the_control_plane_does_not_hold_is_matched_by_time(
-    sessions, caplog: pytest.LogCaptureFixture
+async def test_a_notice_naming_a_request_the_control_plane_does_not_hold_belongs_to_none(
+    sessions,
 ):
+    """A restored database, or a node moved from another control plane: the notice is
+    stored with the id the node named, and it neither ends the open request nor
+    withdraws its pin."""
     requested_at = datetime.now(UTC) - timedelta(minutes=5)
     inference_node_session_id, request_id = await _node_with_open_request(
         sessions, requested_at=requested_at
     )
     unknown_request_id = uuid.uuid4()
-    with caplog.at_level("WARNING"):
-        withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
-            inference_node_id=NODE_ID,
-            inference_node_session_id=inference_node_session_id,
-            notice=pb.SoftwareUpdateNotice(
-                phase="rolled-back",
-                message="___probe___ went back",
-                event_sequence=1,
-                software_update_request_id=str(unknown_request_id),
-            ),
-            occurred_at=requested_at + timedelta(minutes=1),
-            event_id="___probe___-unknown-request",
-        )
-    assert withdrawn
-    assert str(unknown_request_id) in caplog.text
+    withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="rolled-back",
+            message="___probe___ went back",
+            event_sequence=1,
+            software_update_request_id=str(unknown_request_id),
+        ),
+        occurred_at=requested_at + timedelta(minutes=1),
+        event_id="___probe___-unknown-request",
+    )
+    assert not withdrawn
     async with sessions() as session:
         stored = (await session.scalars(select(SoftwareUpdateNoticeRow))).one()
-    assert stored.inference_node_software_update_request_id is None
-    request_row, _pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "rolled-back"
+    assert stored.inference_node_software_update_request_id == unknown_request_id
+    request_row, pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None and pin_row.withdrawn_at is None
 
 
 async def test_late_notice_of_an_earlier_request_does_not_touch_the_new_one(sessions):
@@ -539,50 +582,178 @@ async def test_settling_twice_writes_once(sessions, monkeypatch: pytest.MonkeyPa
     assert len(reports) == 1
 
 
-async def test_hello_on_the_requested_release_closes_the_request_healthy(sessions):
-    requested_at = datetime.now(UTC) - timedelta(minutes=3)
-    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+async def _hello(
+    sessions: async_sessionmaker[AsyncSession], lifecycle_manager_version: str
+) -> uuid.UUID:
+    """The node connects again, reporting ``lifecycle_manager_version``; returns its new
+    session id."""
     async with sessions() as session:
         current_session = (
             await session.scalars(
-                select(InferenceNodeSessionRow).where(
-                    InferenceNodeSessionRow.inference_node_id == NODE_ID
-                )
+                select(InferenceNodeSessionRow)
+                .where(InferenceNodeSessionRow.inference_node_id == NODE_ID)
+                .limit(1)
             )
         ).one()
-    registry = InferenceNodeRegistry(sessions)
-    await registry.register_connection(
+    inference_node_session_id = uuid.uuid4()
+    await InferenceNodeRegistry(sessions).register_connection(
         inference_node_hello=pb.NodeHello(
             inference_node_id=str(NODE_ID),
             boot_id="___probe___-boot-2",
-            lifecycle_manager_version=REQUESTED,
+            lifecycle_manager_version=lifecycle_manager_version,
             capabilities=pb.NodeCapabilities(hostname="gpu-1"),
         ),
-        inference_node_session_id=uuid.uuid4(),
+        inference_node_session_id=inference_node_session_id,
         control_plane_node_id=current_session.control_plane_node_id,
         cp_backend_instance_id=current_session.cp_backend_instance_id,
     )
+    return inference_node_session_id
+
+
+async def test_hello_on_the_requested_release_without_a_healthy_notice_stays_open(sessions):
+    requested_at = datetime.now(UTC) - timedelta(minutes=3)
+    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+    await _hello(sessions, REQUESTED)
+    request_row, pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None and pin_row.withdrawn_at is None
+
+
+async def test_hello_on_the_release_then_a_rollback_ends_rolled_back(sessions):
+    """The node switched, said hello on the new release, and its health window failed:
+    it rolled back. The request ends rolled-back and the pin is withdrawn, so the node
+    does not update, stop its models and roll back on every connection."""
+    requested_at = datetime.now(UTC) - timedelta(minutes=3)
+    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+    new_session_id = await _hello(sessions, REQUESTED)
+    withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=new_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="rolled-back",
+            message="___probe___ the new release did not become healthy",
+            event_sequence=1,
+            software_update_request_id=str(request_id),
+        ),
+        occurred_at=datetime.now(UTC),
+        event_id="___probe___-rolled-back-after-hello",
+    )
+    assert withdrawn
+    request_row, pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "rolled-back" and pin_row.withdrawn_at is not None
+
+
+async def test_hello_on_the_release_then_a_healthy_notice_ends_healthy(sessions):
+    requested_at = datetime.now(UTC) - timedelta(minutes=3)
+    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+    new_session_id = await _hello(sessions, REQUESTED)
+    withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=new_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="healthy",
+            message="___probe___ healthy",
+            event_sequence=1,
+            software_update_request_id=str(request_id),
+        ),
+        occurred_at=datetime.now(UTC),
+        event_id="___probe___-healthy-after-hello",
+    )
+    assert not withdrawn
     request_row, pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "healthy" and pin_row.withdrawn_at is None
     assert request_row.finished_at is not None and request_row.error_report_id is None
 
 
+async def test_a_failure_to_decide_is_reported_and_the_hello_still_registers(
+    sessions, monkeypatch: pytest.MonkeyPatch
+):
+    requested_at = datetime.now(UTC) - timedelta(minutes=3)
+    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+    reports: list[dict[str, Any]] = []
+
+    async def broken_settle(*args: Any, **kwargs: Any) -> RequestOutcome | None:
+        raise RuntimeError("___probe___ settling broke")
+
+    async def counting_report(**kwargs: Any) -> str:
+        reports.append(kwargs)
+        return "01aaaaaa-0000-7000-8000-0000000000c3"
+
+    monkeypatch.setattr(request_outcomes, "settle_open_software_update_request", broken_settle)
+    monkeypatch.setattr(request_outcomes, "record_error_report", counting_report)
+    new_session_id = await _hello(sessions, REQUESTED)
+    async with sessions() as session:
+        new_session = await session.get(InferenceNodeSessionRow, new_session_id)
+    assert new_session is not None and new_session.ended_at is None
+    assert len(reports) == 1
+    assert "___probe___ settling broke" in reports[0]["error"].context["exception"]
+    assert reports[0]["error"].code == request_outcomes.SOFTWARE_UPDATE_REQUEST_SETTLING_FAILED_CODE
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None
+
+
+async def test_a_failure_to_decide_after_a_notice_is_reported_and_the_replay_decides(
+    sessions, monkeypatch: pytest.MonkeyPatch
+):
+    """The notice is stored and published although deciding failed; the node's replay
+    of the same notice finds it stored and decides the request."""
+    requested_at = datetime.now(UTC) - timedelta(minutes=3)
+    inference_node_session_id, request_id = await _node_with_open_request(
+        sessions, requested_at=requested_at
+    )
+    published: list[SoftwareUpdateNoticeRecord] = []
+
+    class RecordingBus:
+        async def publish(self, record: SoftwareUpdateNoticeRecord) -> None:
+            published.append(record)
+
+    reports: list[dict[str, Any]] = []
+    working_settle = request_outcomes.settle_open_software_update_request
+
+    async def broken_settle(*args: Any, **kwargs: Any) -> RequestOutcome | None:
+        raise RuntimeError("___probe___ settling broke")
+
+    async def counting_report(**kwargs: Any) -> str:
+        reports.append(kwargs)
+        return "01aaaaaa-0000-7000-8000-0000000000c4"
+
+    monkeypatch.setattr(request_outcomes, "settle_open_software_update_request", broken_settle)
+    monkeypatch.setattr(request_outcomes, "record_error_report", counting_report)
+    ingester = SoftwareUpdateIngester(sessions, RecordingBus())
+    rolled_back = pb.SoftwareUpdateNotice(
+        phase="rolled-back",
+        message="___probe___ went back",
+        event_sequence=1,
+        software_update_request_id=str(request_id),
+    )
+    occurred_at = requested_at + timedelta(minutes=1)
+    assert not await ingester.record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=rolled_back,
+        occurred_at=occurred_at,
+        event_id="___probe___-rolled-back-replayed",
+    )
+    assert len(published) == 1 and len(reports) == 1
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None
+
+    monkeypatch.setattr(request_outcomes, "settle_open_software_update_request", working_settle)
+    assert await ingester.record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=rolled_back,
+        occurred_at=occurred_at,
+        event_id="___probe___-rolled-back-replayed",
+    )
+    assert len(published) == 1
+    request_row, pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "rolled-back" and pin_row.withdrawn_at is not None
+
+
 async def test_hello_on_the_old_release_leaves_the_request_open(sessions):
     requested_at = datetime.now(UTC) - timedelta(minutes=3)
     _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
-    async with sessions() as session:
-        current_session = (await session.scalars(select(InferenceNodeSessionRow))).one()
-    await InferenceNodeRegistry(sessions).register_connection(
-        inference_node_hello=pb.NodeHello(
-            inference_node_id=str(NODE_ID),
-            boot_id="___probe___-boot-2",
-            lifecycle_manager_version=RUNNING,
-            capabilities=pb.NodeCapabilities(hostname="gpu-1"),
-        ),
-        inference_node_session_id=uuid.uuid4(),
-        control_plane_node_id=current_session.control_plane_node_id,
-        cp_backend_instance_id=current_session.cp_backend_instance_id,
-    )
+    await _hello(sessions, RUNNING)
     request_row, pin_row = await _rows(sessions, request_id)
     assert request_row.outcome is None and pin_row.withdrawn_at is None
 

@@ -1418,13 +1418,12 @@ class SoftwareUpdateNoticeRow(Base):
     # The notice's place in the node's software update event stream; the highest one
     # held is the stream's resume cursor in ControlHello.
     event_sequence: Mapped[int] = mapped_column(BigInteger)
-    # The request the node named in the notice; NULL when it named none.
+    # The request the node named in the notice, verbatim; NULL when it named none. The
+    # node's statement, not a reference: no foreign key, so a notice naming a request
+    # this control plane does not hold (a restored database, a node moved from another
+    # control plane) is kept as the node sent it and belongs to no request.
     inference_node_software_update_request_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey(
-            "inference_node_software_update_requests.inference_node_software_update_request_id",
-            name="fk_software_update_notices_update_request",
-        ),
-        nullable=True,
+        Uuid(), nullable=True
     )
 
 

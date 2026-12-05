@@ -1307,6 +1307,30 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
         async def publish(self, record):
             pass
 
+    # The node switched and says hello on the new release while its health window
+    # still runs: the request stays open, so the rollback that follows still ends it.
+    from control_plane.inference_nodes import InferenceNodeRegistry
+    from control_plane.models import InferenceNodeSessionRow
+
+    async with session_factory() as session:
+        first_session = await session.get(InferenceNodeSessionRow, session_id)
+        assert first_session is not None
+    session_id = uuid.uuid4()
+    await InferenceNodeRegistry(session_factory).register_connection(
+        inference_node_hello=pb.NodeHello(
+            inference_node_id=str(node_id),
+            boot_id="___probe___-boot-after-switch",
+            lifecycle_manager_version=RC_VERSION,
+            capabilities=pb.NodeCapabilities(hostname="gpu-1"),
+        ),
+        inference_node_session_id=session_id,
+        control_plane_node_id=first_session.control_plane_node_id,
+        cp_backend_instance_id=first_session.cp_backend_instance_id,
+    )
+    async with session_factory() as session:
+        request_row = await session.get(InferenceNodeSoftwareUpdateRequestRow, request_id)
+        assert request_row is not None and request_row.outcome is None
+
     ingester = SoftwareUpdateIngester(session_factory, FakeBus())
     # A notice of an attempt before the request in force does not withdraw it.
     assert not await ingester.record_software_update_notice(

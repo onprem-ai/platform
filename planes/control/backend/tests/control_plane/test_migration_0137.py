@@ -84,6 +84,22 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> N
             assert "rolled_back_at" not in pin
             notice = connection.execute(sa.text(f"SELECT * FROM {migration.NOTICES}")).mappings().one()
             assert notice[migration.REQUEST_ID] is None
+            # A notice holds the request the node named, a statement and no reference;
+            # the pin's request is a reference to the request that wrote it.
+            inspector = sa.inspect(connection)
+            assert inspector.get_foreign_keys(migration.NOTICES) == []
+            assert [
+                (foreign_key["name"], foreign_key["constrained_columns"], foreign_key["referred_table"])
+                for foreign_key in inspector.get_foreign_keys(migration.PINS)
+            ] == [(migration.PIN_REQUEST_FK, [migration.REQUEST_ID], migration.REQUESTS)]
+            unknown_request_id = uuid.uuid4().hex
+            connection.execute(
+                sa.text(
+                    f"INSERT INTO {migration.NOTICES} (software_update_notice_id, phase, {migration.REQUEST_ID}) "
+                    "VALUES ('n2', 'rolled-back', :request_id)"
+                ),
+                {"request_id": unknown_request_id},
+            )
 
             for outcome in ("healthy", "failed", "rolled-back"):
                 _insert_request(connection, migration, outcome)

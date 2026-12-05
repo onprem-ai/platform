@@ -4,9 +4,12 @@
   (``healthy``, ``failed`` or ``rolled-back``), ``outcome_message``, ``finished_at``
   and ``error_report_id``. Every existing request keeps NULL in all five: how it
   ended is not known, and nothing invents it.
-- ``software_update_notices`` and ``desired_inference_node_lifecycle_manager_releases``
-  gain ``inference_node_software_update_request_id``, the request a notice named and
-  the request that wrote a pin. Every existing row: NULL.
+- ``software_update_notices`` gains ``inference_node_software_update_request_id``, the
+  request the node named in a notice, verbatim and with no foreign key: it is the
+  node's statement, and a request the control plane does not hold may be named.
+- ``desired_inference_node_lifecycle_manager_releases`` gains
+  ``inference_node_software_update_request_id``, the request that wrote the pin, a
+  foreign key to it. Every existing row of both tables: NULL.
 - ``desired_inference_node_lifecycle_manager_releases.rolled_back_at`` becomes
   ``withdrawn_at``: a pin is withdrawn after a failed update too, not only after a
   rollback. The values stay.
@@ -30,7 +33,6 @@ REQUEST_ID = "inference_node_software_update_request_id"
 NOTICES = "software_update_notices"
 PINS = "desired_inference_node_lifecycle_manager_releases"
 OUTCOME_CHECK = "ck_inference_node_software_update_requests_outcome"
-NOTICE_REQUEST_FK = "fk_software_update_notices_update_request"
 PIN_REQUEST_FK = "fk_desired_lifecycle_manager_releases_update_request"
 
 
@@ -46,7 +48,6 @@ def upgrade() -> None:
         )
     with op.batch_alter_table(NOTICES) as batch_op:
         batch_op.add_column(sa.Column(REQUEST_ID, sa.Uuid(), nullable=True))
-        batch_op.create_foreign_key(NOTICE_REQUEST_FK, REQUESTS, [REQUEST_ID], [REQUEST_ID])
     with op.batch_alter_table(PINS) as batch_op:
         batch_op.alter_column("rolled_back_at", new_column_name="withdrawn_at")
         batch_op.add_column(sa.Column(REQUEST_ID, sa.Uuid(), nullable=True))
@@ -59,7 +60,6 @@ def downgrade() -> None:
         batch_op.drop_column(REQUEST_ID)
         batch_op.alter_column("withdrawn_at", new_column_name="rolled_back_at")
     with op.batch_alter_table(NOTICES) as batch_op:
-        batch_op.drop_constraint(NOTICE_REQUEST_FK, type_="foreignkey")
         batch_op.drop_column(REQUEST_ID)
     with op.batch_alter_table(REQUESTS) as batch_op:
         batch_op.drop_constraint(OUTCOME_CHECK, type_="check")

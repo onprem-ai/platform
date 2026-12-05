@@ -110,6 +110,9 @@ async def _node_with_open_request(
     """A node running RUNNING, pinned to REQUESTED by an open request; returns the
     request id."""
     await add_connected_inference_node(sessions, NODE_ID)
+    # Connected on the old release since the request was made, with leases that are live
+    # at every moment these tests decide at.
+    await _connect_the_node_since(sessions, requested_at, version=RUNNING)
     request_id = uuid.uuid4()
     async with sessions() as session:
         node = await session.get(InferenceNodeRow, NODE_ID)

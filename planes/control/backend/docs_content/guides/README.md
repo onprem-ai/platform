@@ -9,6 +9,14 @@ and describes this group for the Documentation UI page and the DevOps
 agent's system prompt. README.md files are group metadata, not pages --
 they never appear in document listings.
 
+Every guide names its topic in its frontmatter (`topic: Installation`): the
+heading it is listed under on the Documentation page. The guides of one topic
+have `order` values that follow each other, and the topics are listed in the
+order of their first guide. A new guide takes an existing topic when one
+fits; a guide without a topic, or one that stands apart from its topic's
+other guides, is refused when the documentation is listed. The topic is not
+part of a guide's address, which stays `guides/<file>`.
+
 Guides hold the detail the DevOps agent's skills point to; how both are
 written, and the words they use, is in `debug-guides-overview.md`.
 

@@ -1,6 +1,7 @@
 ---
 title: Trusting your own certificate authority
-order: 12
+order: 32
+topic: Certificates and network
 description: How the platform trusts your company's certificate authority, for example the one of a proxy that inspects TLS - through each machine's own trust store, which usually holds it already, or through the platform's folder for a certificate authority only the platform should trust.
 ---
 

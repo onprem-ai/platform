@@ -1,6 +1,7 @@
 ---
 title: Signing in with Zitadel
-order: 9
+order: 28
+topic: Sign-in
 description: Connect the control plane to Zitadel step by step, with Zitadel roles for the control plane's roles and sign-out at Zitadel.
 ---
 

@@ -1,6 +1,7 @@
 ---
 title: Signing in with Keycloak
-order: 9
+order: 26
+topic: Sign-in
 description: Connect the control plane to Keycloak step by step, on the Configuration page or from the deployment, with groups for the roles, sign-out at Keycloak and a Keycloak certificate from your own certificate authority.
 ---
 

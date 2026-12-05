@@ -1,6 +1,7 @@
 ---
 title: Measuring a Model's GPU Memory
-order: 18
+order: 7
+topic: Models
 description: Load a model, benchmark it, and measure the GPU memory it really holds at its peak (weights, drafters, CUDA graphs, overhead, KV cache); compare the peak with the profile's hardware booking, and write the measurement into the profile.
 ---
 

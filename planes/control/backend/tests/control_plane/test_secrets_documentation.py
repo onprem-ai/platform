@@ -34,7 +34,8 @@ class TestSecretsPageFrontmatter:
         assert page_path.is_file()
         fields, _body = parse_frontmatter(page_path.read_text(encoding="utf-8"))
         assert fields.get("title") == "Secrets"
-        assert fields.get("order") == "5"
+        assert fields.get("order") == "36"
+        assert fields.get("topic") == "Files on the machine"
         assert fields.get("description", "") != ""
 
     def test_it_orders_after_data_directories_in_the_guides_group(self) -> None:

@@ -1,6 +1,7 @@
 ---
 title: Alert notifications
 order: 15
+topic: Integrations
 description: Send alerts to a Microsoft Teams channel, email or a webhook, with the notification service's own configuration, secrets kept apart and encrypted.
 ---
 

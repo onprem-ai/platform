@@ -1,6 +1,7 @@
 ---
 title: Certificates from files on the machine
-order: 12
+order: 31
+topic: Certificates and network
 description: Hand the control plane a certificate your provisioner manages as files, how renewals are followed, and how to take over from the Configuration page.
 ---
 

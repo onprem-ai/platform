@@ -1,6 +1,7 @@
 ---
 title: Outbound proxy
-order: 12
+order: 33
+topic: Certificates and network
 description: What you set up and what the platform does when the machines reach the internet only through a forward proxy, including a proxy that inspects TLS - every outbound connection, its proxy setting and its trust (the machine's own trust store), the steps in order, the checks, and what to do when a connection fails.
 ---
 

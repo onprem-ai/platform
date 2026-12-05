@@ -1,6 +1,7 @@
 ---
 title: Inference Node Container Detection
-order: 17
+order: 40
+topic: Operation and diagnosis
 description: An inference node reports direct-process instead of container execution, shows no container capacity, or fails container verification. Covers every Docker detection reason code and its fix.
 ---
 

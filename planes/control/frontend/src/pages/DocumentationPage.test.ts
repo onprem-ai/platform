@@ -66,7 +66,23 @@ const INDEX = [
     order: 0,
     description: 'Task-oriented how-to.',
     documents: [
-      { file: 'getting-started.md', title: 'Getting Started', order: 1, description: '', live: null },
+      {
+        file: 'getting-started.md',
+        title: 'Getting Started',
+        order: 1,
+        description: '',
+        live: null,
+        topic: 'Getting started',
+      },
+      {
+        file: 'deploying-models.md',
+        title: 'Deploying models',
+        order: 2,
+        description: '',
+        live: null,
+        topic: 'Models',
+      },
+      { file: 'catalogs.md', title: 'Catalogs', order: 3, description: '', live: null, topic: 'Models' },
     ],
   },
   {
@@ -75,8 +91,8 @@ const INDEX = [
     order: 1,
     description: 'How the system works.',
     documents: [
-      { file: 'architecture.md', title: 'Architecture', order: 1, description: '', live: null },
-      { file: 'replica-routing.md', title: 'Replica Routing', order: 3, description: '', live: null },
+      { file: 'architecture.md', title: 'Architecture', order: 1, description: '', live: null, topic: null },
+      { file: 'replica-routing.md', title: 'Replica Routing', order: 3, description: '', live: null, topic: null },
     ],
   },
   {
@@ -91,6 +107,7 @@ const INDEX = [
         order: 6,
         description: '',
         live: 'operator-surfaces',
+        topic: null,
       },
     ],
   },
@@ -241,6 +258,70 @@ describe('the Documentation page', () => {
     // Outside the 80-character text column, so it takes the full width.
     expect(table.element.closest('.max-w-\\[80ch\\]')).toBeNull()
     expect(wrapper.find('[data-testid="documentation-index-column"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('the topics of the index', () => {
+  function topicButton(wrapper: Awaited<ReturnType<typeof mountPage>>, topic: string) {
+    return wrapper.find(`[data-testid="documentation-index-topic-${topic}"]`)
+  }
+
+  it('lists every topic, and the pages of the topic the page on screen is in', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    expect(wrapper.findAll('button.doc-toc-topic').map((button) => button.text())).toEqual([
+      'Getting started',
+      'Models',
+    ])
+    expect(topicButton(wrapper, 'Getting started').attributes('aria-expanded')).toBe('true')
+    expect(topicButton(wrapper, 'Models').attributes('aria-expanded')).toBe('false')
+    expect(indexEntries(wrapper)).toEqual(['Getting Started'])
+    wrapper.unmount()
+  })
+
+  it('opens and closes a topic on a click, without leaving the page on screen', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    await topicButton(wrapper, 'Models').trigger('click')
+    await flushPromises()
+    expect(topicButton(wrapper, 'Models').attributes('aria-expanded')).toBe('true')
+    expect(indexEntries(wrapper)).toEqual(['Getting Started', 'Deploying models', 'Catalogs'])
+    expect(wrapper.find('[data-testid="documentation-title"]').text()).toBe('Getting Started')
+
+    await topicButton(wrapper, 'Models').trigger('click')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Getting Started'])
+    wrapper.unmount()
+  })
+
+  it('keeps the topic of the page on screen open', async () => {
+    const wrapper = await mountPage('/docs/guides/catalogs')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Deploying models', 'Catalogs'])
+    await topicButton(wrapper, 'Models').trigger('click')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Deploying models', 'Catalogs'])
+    wrapper.unmount()
+  })
+
+  it('lists the pages of a group without topics directly, under no heading', async () => {
+    const wrapper = await mountPage('/docs/concepts/architecture')
+    await flushPromises()
+    expect(wrapper.findAll('button.doc-toc-topic')).toHaveLength(0)
+    expect(indexEntries(wrapper)).toEqual(['Architecture', 'Replica Routing'])
+    wrapper.unmount()
+  })
+
+  it('groups the page selector of a narrow screen by topic', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    const groups = wrapper.findAll('select optgroup')
+    expect(groups.map((group) => group.attributes('label'))).toEqual(['Getting started', 'Models'])
+    expect(groups[1].findAll('option').map((option) => option.text())).toEqual([
+      'Deploying models',
+      'Catalogs',
+    ])
     wrapper.unmount()
   })
 })

@@ -23,6 +23,9 @@ export interface DocumentationPage {
   /** API file name, e.g. 'inference-node-container-detection.md' */
   file: string
   description: string
+  /** The heading the page is listed under in its group's index, e.g.
+   * 'Installation'; null in a group that lists its pages without topics. */
+  topic: string | null
   headings: DocumentationHeading[]
   /** Fetched lazily from /api/docs/content on first view */
   rawContent: string | null
@@ -35,11 +38,20 @@ export interface DocumentationPage {
 export type DocumentationLiveView = 'operator-surfaces'
 
 
+/** The pages of a group that stand under one topic, in the group's order. */
+export interface DocumentationTopic {
+  /** The topic's heading; null for the pages of a group without topics. */
+  topic: string | null
+  pages: DocumentationPage[]
+}
+
 export interface DocumentationCategoryGroup {
   /** API group name, e.g. 'guides' */
   group: string
   category: string
   pages: DocumentationPage[]
+  /** The same pages as the index draws them: under their topics, in order. */
+  topics: DocumentationTopic[]
 }
 
 // API response shapes -- mirror control_plane/docs_content.py models.
@@ -51,6 +63,7 @@ interface ApiDocumentSummary {
   order: number
   description: string
   live: DocumentationLiveView | null
+  topic: string | null
 }
 
 interface ApiDocsGroup {
@@ -79,6 +92,21 @@ interface ApiDocumentContent {
 export function documentationPageLocation(slug: string): RouteLocationRaw {
   const [group, ...rest] = slug.split('/')
   return { name: RouteNames.Docs, params: { group, page: rest.join('/') } }
+}
+
+// --- Topics ---
+
+/** A group's pages under their topics. The control plane answers the pages in
+ * order, with one topic's pages together, so each run of pages with the same
+ * topic is one entry here. */
+function pagesByTopic(groupPages: DocumentationPage[]): DocumentationTopic[] {
+  const topics: DocumentationTopic[] = []
+  for (const page of groupPages) {
+    const last = topics[topics.length - 1]
+    if (last && last.topic === page.topic) last.pages.push(page)
+    else topics.push({ topic: page.topic, pages: [page] })
+  }
+  return topics
 }
 
 // --- Heading parsing ---
@@ -230,13 +258,19 @@ export function useDocumentation() {
           group: group.name,
           file: doc.file,
           description: doc.description,
+          topic: doc.topic,
           headings: [],
           rawContent: null,
           live: doc.live,
         }))
         loadedPages.push(...groupPages)
         if (groupPages.length > 0) {
-          loadedGroups.push({ group: group.name, category: group.label, pages: groupPages })
+          loadedGroups.push({
+            group: group.name,
+            category: group.label,
+            pages: groupPages,
+            topics: pagesByTopic(groupPages),
+          })
         }
       }
       pages.value = loadedPages

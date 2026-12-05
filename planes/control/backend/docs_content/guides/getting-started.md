@@ -1,6 +1,7 @@
 ---
 title: Getting Started
 order: 1
+topic: Getting started
 description: First steps: log in, deploy a model from a catalog, watch the download, and send your first request.
 ---
 

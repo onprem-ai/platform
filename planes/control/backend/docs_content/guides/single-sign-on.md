@@ -1,6 +1,7 @@
 ---
 title: Single sign-on
-order: 9
+order: 25
+topic: Sign-in
 description: Let people sign in with the accounts your identity provider manages (Keycloak, Entra ID, Authentik, Okta or any OpenID Connect provider), by hand or from the deployment's environment.
 ---
 

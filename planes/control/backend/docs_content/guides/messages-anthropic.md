@@ -1,6 +1,7 @@
 ---
 title: Messages (Anthropic schema)
-order: 21
+order: 10
+topic: Inference API
 description: POST /v1/messages -- Anthropic-compatible body, Bearer auth instead of x-api-key, anthropic-version handling, and streaming events.
 ---
 

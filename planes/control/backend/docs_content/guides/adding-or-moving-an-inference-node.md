@@ -1,6 +1,7 @@
 ---
 title: Adding or moving an inference node
-order: 11
+order: 24
+topic: Installation
 description: Add a machine with GPUs to a control plane, or move a machine that already is an inference node to another control plane, step by step, with the one fix for every refusal on the way.
 ---
 

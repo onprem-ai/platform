@@ -1,6 +1,7 @@
 ---
 title: Tuning a Model's Performance
-order: 17
+order: 6
+topic: Models
 description: Make a model faster on its GPUs with a guided search, research first, the answers checked, one engine option per round measured with a short probe, and the full benchmark once at the end.
 ---
 

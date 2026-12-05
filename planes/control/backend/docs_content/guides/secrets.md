@@ -1,6 +1,7 @@
 ---
 title: Secrets
-order: 5
+order: 36
+topic: Files on the machine
 description: The secret files the control plane needs, where they come from, and what changing one costs.
 ---
 

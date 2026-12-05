@@ -24,7 +24,7 @@ unchanged by ``read_download``.
 import re
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 # One level up: control_plane/docs_content.py -> docs_content/
 DOCS_CONTENT_DIR = Path(__file__).resolve().parents[1] / "docs_content"
@@ -56,6 +56,16 @@ class DocumentSummary(BaseModel):
     description: str
     #: The live view the page draws below the body; None for a plain document.
     live: str | None = None
+    topic: str | None = Field(
+        default=None,
+        description=(
+            "The heading this document is listed under in its group, for example "
+            "'Installation'. The documents of one topic follow each other in the list, "
+            "and the topics are in the order of their first document. Null for every "
+            "document of a group that lists its documents without topics. Not part of "
+            "a document's address: a document is read by its group and file."
+        ),
+    )
 
 
 class DocsGroup(BaseModel):
@@ -134,7 +144,32 @@ def _document_summary_from_file(document_path: Path) -> DocumentSummary:
         order=int(fields.get("order", DEFAULT_ORDER)),
         description=fields.get("description", ""),
         live=_live_view(fields, document_path),
+        topic=fields.get("topic") or None,
     )
+
+
+def _check_topics(group_name: str, documents: list[DocumentSummary]) -> None:
+    """A group lists its documents under topics, or without them, never half of each;
+    and one topic's documents stand together, so the listing shows each topic once."""
+    without_topic = [document.file for document in documents if document.topic is None]
+    if without_topic and len(without_topic) != len(documents):
+        raise ValueError(
+            f"docs group '{group_name}' lists its documents under topics, but "
+            f"{', '.join(without_topic)} names none; give each a 'topic' in its frontmatter"
+        )
+    closed_topics: set[str] = set()
+    previous_topic: str | None = None
+    for document in documents:
+        if document.topic != previous_topic:
+            if document.topic in closed_topics:
+                raise ValueError(
+                    f"docs group '{group_name}' lists the topic {document.topic!r} in two "
+                    f"places: '{document.file}' stands apart from the topic's other "
+                    f"documents; set its 'order' so that they stand together"
+                )
+            if previous_topic is not None:
+                closed_topics.add(previous_topic)
+            previous_topic = document.topic
 
 
 def list_docs_groups(docs_dir: Path, group: str | None = None) -> list[DocsGroup]:
@@ -142,7 +177,8 @@ def list_docs_groups(docs_dir: Path, group: str | None = None) -> list[DocsGroup
 
     Fails loudly (ValueError) when a group directory is missing its
     README.md or the README lacks label/description -- incomplete group
-    metadata is an authoring error, not something to paper over.
+    metadata is an authoring error, not something to paper over. The same
+    holds for a group whose topics are incomplete or stand apart.
     """
     if group is not None:
         _validate_plain_name(group, "group")
@@ -168,6 +204,7 @@ def list_docs_groups(docs_dir: Path, group: str | None = None) -> list[DocsGroup
             ),
             key=lambda summary: summary.order,
         )
+        _check_topics(group_dir.name, documents)
         groups.append(
             DocsGroup(
                 name=group_dir.name,

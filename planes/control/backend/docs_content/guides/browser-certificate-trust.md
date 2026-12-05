@@ -1,6 +1,7 @@
 ---
 title: Trusting the control plane in your browser
-order: 11
+order: 30
+topic: Certificates and network
 description: Install the control plane's root CA so browsers and API clients trust it, use your own certificate instead, and what a root rotation means for both.
 ---
 

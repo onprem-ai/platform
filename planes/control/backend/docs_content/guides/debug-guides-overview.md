@@ -1,6 +1,7 @@
 ---
 title: Writing Skills and Guides
-order: 16
+order: 17
+topic: Scripts and agents
 description: How the DevOps agent's skills and the guides they point to are written, what goes where, and the words both use.
 ---
 

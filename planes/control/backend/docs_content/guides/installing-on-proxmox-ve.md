@@ -1,6 +1,7 @@
 ---
 title: Installing on Proxmox VE
-order: 8
+order: 20
+topic: Installation
 description: One VM for the control plane, GPU VMs added and removed as demand changes.
 ---
 

@@ -242,6 +242,60 @@ class TestLiveViews:
             list_docs_groups(tmp_path)
 
 
+def _write_group(directory, documents: list[tuple[str, int, str | None]]) -> None:
+    """A docs group under ``directory``: one document per (file, order, topic)."""
+    group = directory / "guides"
+    group.mkdir()
+    (group / "README.md").write_text(
+        "---\nlabel: Guides\ndescription: ___probe___\n---\n", encoding="utf-8"
+    )
+    for file, order, topic in documents:
+        topic_line = f"topic: {topic}\n" if topic is not None else ""
+        (group / file).write_text(
+            f"---\ntitle: ___probe___\norder: {order}\n{topic_line}---\nbody\n",
+            encoding="utf-8",
+        )
+
+
+class TestTopics:
+    def test_every_guide_is_listed_under_a_topic(self) -> None:
+        """The guides are many, so the page lists them under topics; the other groups
+        are short and list their documents without."""
+        (guides,) = list_docs_groups(DOCS_CONTENT_DIR, group="guides")
+        topics = list(dict.fromkeys(document.topic for document in guides.documents))
+        assert None not in topics
+        assert topics[0] == "Getting started"
+        assert 1 < len(topics) < len(guides.documents)
+
+    def test_a_document_is_listed_with_its_topic(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, "Installation"), ("b.md", 2, "Sign-in")])
+        (group,) = list_docs_groups(tmp_path)
+        assert [(document.file, document.topic) for document in group.documents] == [
+            ("a.md", "Installation"),
+            ("b.md", "Sign-in"),
+        ]
+
+    def test_a_group_without_topics_lists_none(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, None), ("b.md", 2, None)])
+        (group,) = list_docs_groups(tmp_path)
+        assert [document.topic for document in group.documents] == [None, None]
+
+    def test_a_document_without_a_topic_among_topics_is_an_authoring_error(
+        self, tmp_path
+    ) -> None:
+        _write_group(tmp_path, [("a.md", 1, "Installation"), ("b.md", 2, None)])
+        with pytest.raises(ValueError, match=r"b\.md names none"):
+            list_docs_groups(tmp_path)
+
+    def test_a_topic_listed_in_two_places_is_an_authoring_error(self, tmp_path) -> None:
+        _write_group(
+            tmp_path,
+            [("a.md", 1, "Installation"), ("b.md", 2, "Sign-in"), ("c.md", 3, "Installation")],
+        )
+        with pytest.raises(ValueError, match=r"'Installation' in two places: 'c\.md'"):
+            list_docs_groups(tmp_path)
+
+
 class TestLinksBetweenDocuments:
     def test_every_link_to_a_document_names_a_document_that_exists(self) -> None:
         """A link between documents is a relative path to a ``.md`` file; the

@@ -75,6 +75,7 @@ AUDIT_ACTIONS = frozenset({
     "inference-node.restart",
     "inference-node.start-maintenance",
     "inference-node.end-maintenance",
+    "inference-node.request-software-update",
     "api-gateway-key.create",
     "api-gateway-key.revoke",
     "api-gateway-key.regenerate",

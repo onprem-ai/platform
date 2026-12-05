@@ -22,6 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
+from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.config import settings
@@ -32,6 +34,7 @@ from control_plane.outbound_http import (
     external_http_client,
 )
 from control_plane.software_updates.domain import software_update_unavailable_reason
+from control_plane.software_updates.request_outcomes import open_software_update_request
 from control_plane.software_updates.release_version import ReleaseVersion
 from control_plane.software_updates.update_api import (
     GetNextUpdateAnswer,
@@ -298,6 +301,9 @@ REINSTALL_NEXT_STEP = "Run the install command from Servers, Add Inference Node 
 #: The refusal code (REFUSAL_CODE_HEADER) of an update that needs the operator's
 #: consent to the node's maintenance.
 MAINTENANCE_CONSENT_REQUIRED = "maintenance-consent-required"
+#: The refusal code (REFUSAL_CODE_HEADER) of a request for a node whose earlier update
+#: request has no outcome yet.
+SOFTWARE_UPDATE_ALREADY_REQUESTED = "software-update-already-requested"
 
 
 class SoftwareUpdateRequest(BaseModel):
@@ -643,7 +649,10 @@ async def read_available_software_update(
     )
 
 
-@router.post("/request-software-update", **admin_ui())
+@router.post(
+    "/request-software-update",
+    **admin_ui(audited("inference-node.request-software-update")),
+)
 async def request_software_update(
     update_request: SoftwareUpdateRequest,
     request: Request,
@@ -686,6 +695,21 @@ async def request_software_update(
                 f"Inference node {update_request.inference_node_id} has been "
                 "removed and cannot receive a software update."
             ),
+        )
+    open_request = await open_software_update_request(
+        database_session, update_request.inference_node_id
+    )
+    if open_request is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Nothing was changed: {inference_node.display_name} is being updated to "
+                f"{open_request.version}.\n"
+                "Cause: an earlier update request for this inference node has not ended.\n"
+                "Fix: 1. Wait until the update ends. Its state is on the Updates page. "
+                "2. Request the update again if it failed."
+            ),
+            headers={REFUSAL_CODE_HEADER: SOFTWARE_UPDATE_ALREADY_REQUESTED},
         )
     await verified_release_manifest(
         distribution_service_client,
@@ -747,16 +771,17 @@ async def request_software_update(
     # The attempt's origin record: who requested which exact pin, when.
     # Append-only -- the desired row above stays authoritative for the pin
     # in force, this row is the history the update's phases join onto.
-    database_session.add(
-        InferenceNodeSoftwareUpdateRequestRow(
-            inference_node_id=update_request.inference_node_id,
-            version=update_request.version.exact,
-            manifest_sha256=update_request.manifest_sha256.lower(),
-            enter_maintenance_before_switch=enter_maintenance_before_switch,
-            requested_by_user_id=requested_by_user_id,
-            requested_at=datetime.now(UTC),
-        )
+    request_row = InferenceNodeSoftwareUpdateRequestRow(
+        inference_node_software_update_request_id=uuid.uuid4(),
+        inference_node_id=update_request.inference_node_id,
+        version=update_request.version.exact,
+        manifest_sha256=update_request.manifest_sha256.lower(),
+        enter_maintenance_before_switch=enter_maintenance_before_switch,
+        requested_by_user_id=requested_by_user_id,
+        requested_at=datetime.now(UTC),
+        from_version=inference_node.lifecycle_manager_version,
     )
+    database_session.add(request_row)
     desired_release = await database_session.get(
         DesiredInferenceNodeLifecycleManagerReleaseRow,
         update_request.inference_node_id,
@@ -769,6 +794,9 @@ async def request_software_update(
             enter_maintenance_before_switch=enter_maintenance_before_switch,
             requested_at=datetime.now(UTC),
             requested_by_user_id=requested_by_user_id,
+            inference_node_software_update_request_id=(
+                request_row.inference_node_software_update_request_id
+            ),
         )
         database_session.add(desired_release)
     else:
@@ -779,6 +807,35 @@ async def request_software_update(
         desired_release.withdrawn_at = None
         desired_release.requested_at = datetime.now(UTC)
         desired_release.requested_by_user_id = requested_by_user_id
+        desired_release.inference_node_software_update_request_id = (
+            request_row.inference_node_software_update_request_id
+        )
+    await record_audit(
+        database_session,
+        action="inference-node.request-software-update",
+        trigger=AuditTrigger(
+            kind="api",
+            context={
+                "method": "POST",
+                "route": "/api/v1/inference-nodes/request-software-update",
+                "request_id": str(uuid.uuid4()),
+            },
+        ),
+        actor=UserActor.of(administrator),
+        inference_node_id=update_request.inference_node_id,
+        targets=[
+            AuditTarget(
+                kind="inference-node-software-update-request",
+                id=str(request_row.inference_node_software_update_request_id),
+            )
+        ],
+        parameters={
+            "version": update_request.version.exact,
+            "manifest_sha256": update_request.manifest_sha256.lower(),
+            "enter_maintenance_before_switch": enter_maintenance_before_switch,
+        },
+        outcome="succeeded",
+    )
     await database_session.commit()
     # The pin advances the desired state exactly as any other desired fact
     # does: the next built revision carries it to the node.

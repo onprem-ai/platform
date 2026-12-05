@@ -81,7 +81,9 @@ with a value outside it fails loudly, and a route that declares an unknown actio
 that introduces the command, because the audited actions correspond to the state
 machines they drive. Where a command route already names the operation, the action
 reuses that name (`inference-service.deploy`, `cached-file-set.remove`,
-`control-plane-api-key.create`, `settings.error-trace-policy.update`); the area names
+`control-plane-api-key.create`, `settings.error-trace-policy.update`,
+`inference-node.request-software-update`, whose one target is the
+`inference-node-software-update-request`); the area names
 come first so the list sorts by area. `GET /api/v1/audit-log/list-actions` answers the
 whole vocabulary. The vocabulary holds only actions the code writes: an action for a
 command that does not exist yet (first-user setup, a retention purge, the delivery of an

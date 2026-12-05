@@ -195,6 +195,18 @@ def _pin_request(version: str = VERSION, manifest_sha256: str = MANIFEST_SHA256,
     }
 
 
+async def _close_open_requests(session_factory, outcome: str = "failed") -> None:
+    """Give every request without an outcome one, as the end of its update does."""
+    async with session_factory() as session:
+        for request_row in (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).all():
+            if request_row.outcome is None:
+                request_row.outcome = outcome
+                request_row.finished_at = datetime.now(UTC)
+        await session.commit()
+
+
 async def _nothing_pinned(session_factory) -> None:
     async with session_factory() as session:
         assert (
@@ -843,6 +855,7 @@ async def test_a_second_pin_request_updates_the_existing_pin(software_updates_rc
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
     )
     assert first.status_code == 200, first.text
+    await _close_open_requests(session_factory)
     second = await client.post(
         "/api/v1/inference-nodes/request-software-update",
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
@@ -853,6 +866,109 @@ async def test_a_second_pin_request_updates_the_existing_pin(software_updates_rc
         assert [(pin.version, pin.requested_by_user_id is not None) for pin in pins] == [(RC_VERSION, True)]
         requests = (await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))).all()
         assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_request_records_from_version_and_pin_names_the_request(software_updates_api):
+    client, session_factory, _ = software_updates_api
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 200, response.text
+    async with session_factory() as session:
+        request_row = (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).one()
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+    assert request_row.from_version == CURRENT_VERSION
+    assert request_row.outcome is None
+    assert pin_row is not None
+    assert (
+        pin_row.inference_node_software_update_request_id
+        == request_row.inference_node_software_update_request_id
+    )
+    assert pin_row.withdrawn_at is None
+
+
+@pytest.mark.asyncio
+async def test_second_request_while_one_is_open_is_refused(software_updates_api):
+    client, session_factory, pushed = software_updates_api
+    first = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert first.status_code == 200, first.text
+    pushed.clear()
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 409, response.text
+    assert response.headers[REFUSAL_CODE_HEADER] == "software-update-already-requested"
+    detail = response.json()["detail"]
+    assert f"is being updated to {VERSION}" in detail
+    assert "Cause:" in detail and "Fix:" in detail
+    assert pushed == []
+    async with session_factory() as session:
+        request_rows = (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).all()
+    assert len(request_rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_request_after_a_closed_request_is_accepted(software_updates_api):
+    client, session_factory, _ = software_updates_api
+    first = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert first.status_code == 200, first.text
+    await _close_open_requests(session_factory, "failed")
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 200, response.text
+    async with session_factory() as session:
+        request_rows = (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).all()
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+    assert len(request_rows) == 2
+    assert pin_row is not None
+    open_ids = {
+        row.inference_node_software_update_request_id
+        for row in request_rows
+        if row.outcome is None
+    }
+    assert open_ids == {pin_row.inference_node_software_update_request_id}
+
+
+@pytest.mark.asyncio
+async def test_request_writes_an_audit_entry(software_updates_api):
+    from control_plane.models import ControlPlaneAuditLogRow
+
+    client, session_factory, _ = software_updates_api
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 200, response.text
+    async with session_factory() as session:
+        request_row = (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).one()
+        audit_entry = (await session.scalars(select(ControlPlaneAuditLogRow))).one()
+    assert audit_entry.action == "inference-node.request-software-update"
+    assert audit_entry.outcome == "succeeded"
+    assert audit_entry.inference_node_id == NODE_ID
+    assert audit_entry.targets == [
+        {
+            "kind": "inference-node-software-update-request",
+            "id": str(request_row.inference_node_software_update_request_id),
+        }
+    ]
+    assert audit_entry.parameters == {
+        "version": VERSION,
+        "manifest_sha256": MANIFEST_SHA256,
+        "enter_maintenance_before_switch": False,
+    }
 
 
 @pytest.mark.asyncio

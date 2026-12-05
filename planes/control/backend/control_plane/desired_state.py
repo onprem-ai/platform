@@ -73,6 +73,19 @@ GPU_DRAIN_TIMEOUT_SECONDS = 120
 GPU_DRAIN_POLL_INTERVAL_SECONDS = 1
 
 
+def _lifecycle_manager_release_spec(
+    desired_release: DesiredInferenceNodeLifecycleManagerReleaseRow,
+) -> pb.LifecycleManagerReleaseSpec:
+    """The pin as the contract carries it; a pin that names no request carries an empty id."""
+    request_id = desired_release.inference_node_software_update_request_id
+    return pb.LifecycleManagerReleaseSpec(
+        version=desired_release.version,
+        manifest_sha256=desired_release.manifest_sha256,
+        enter_maintenance_before_switch=desired_release.enter_maintenance_before_switch,
+        software_update_request_id="" if request_id is None else str(request_id),
+    )
+
+
 def _pin_is_stale(pinned_version: str) -> bool:
     """Whether a software update pin no longer names this control plane's own release,
     the only target the release server gives an inference node: a pin left from before
@@ -731,11 +744,7 @@ class DesiredStateBuilder:
         desired_state = pb.DesiredState(
             inference_node_id=str(inference_node_id),
             desired_state_revision=desired_state_revision,
-            lifecycle_manager_release=pb.LifecycleManagerReleaseSpec(
-                version=desired_release.version,
-                manifest_sha256=desired_release.manifest_sha256,
-                enter_maintenance_before_switch=desired_release.enter_maintenance_before_switch,
-            ),
+            lifecycle_manager_release=_lifecycle_manager_release_spec(desired_release),
             lifecycle_manager_release_only=True,
         )
         desired_state.created_at.CopyFrom(_timestamp(datetime.now(UTC)))
@@ -857,11 +866,7 @@ class DesiredStateBuilder:
                     control_plane_settings
                 ),
                 lifecycle_manager_release=(
-                    pb.LifecycleManagerReleaseSpec(
-                        version=desired_release.version,
-                        manifest_sha256=desired_release.manifest_sha256,
-                        enter_maintenance_before_switch=desired_release.enter_maintenance_before_switch,
-                    )
+                    _lifecycle_manager_release_spec(desired_release)
                     if desired_release is not None
                     else None
                 ),

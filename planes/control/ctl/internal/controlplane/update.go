@@ -47,6 +47,15 @@ const (
 // before it is rolled back: the images are already pulled.
 const UpdateHealthTimeout = 5 * time.Minute
 
+// The longest the images of a release may take to download. Part 4 of the update
+// run replaces this total limit with a stall limit per image.
+const UpdateImagePullTimeout = 60 * time.Minute
+
+// The longest the database dump and the migrations of this release may take
+// together. They run while the installed release still serves, so ending them
+// changes nothing for the users. A release with a longer migration raises it.
+const UpdateMigrationTimeout = 30 * time.Minute
+
 var imageDigestPattern = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
 
 // UpdateStatus is the status file the control plane reads through the
@@ -365,46 +374,11 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		return u.stopBefore(err)
 	}
 	u.status(PhaseDownloading, "", fmt.Sprintf("Downloading the images of %s; the control plane keeps serving.", release.Name))
-	if err := u.Stack.PullImages(ctx, next, u.logWriter()); err != nil {
-		// The same diagnosis as the install's (issue #348), classified from
-		// the engine's own answer with the two proxy settings read only now,
-		// after the failure; its message goes into the update's status, which
-		// the Configuration page shows.
-		return u.stopBefore(u.imagesNotDownloaded(ctx, release, err, "update"))
+	if err := u.pullImages(ctx, release, next); err != nil {
+		return u.stopBefore(err)
 	}
-	// The database as the running release left it, before any migration: going
-	// back after the migrations restores it, because the previous release refuses
-	// a database a newer one migrated.
-	u.status(PhaseMigrating, "", fmt.Sprintf("Saving the database before updating it for %s; the control plane keeps serving.", release.Name))
-	dump, err := u.dumpDatabase(ctx, u.request.UpdateRequestID)
-	if err != nil {
-		return u.stopBefore(Unexpected("database-not-saved", fmt.Sprintf(
-			"The database could not be saved before the update to %s, so nothing was changed and %s keeps serving. Saving it said: %v",
-			release.Name, u.previousOr("the running release"), err)))
-	}
-	u.databaseDump = dump
-	u.log("Saved the database to %s; the newest %d saves are kept.", dump, DatabaseDumpsKept)
-	// The new release's init step, against the running database, before any of
-	// its services start: migrations only add, so the running release keeps
-	// working on the migrated database. The status names the dump before the
-	// migrations begin, so an update that stops from here on without its
-	// outcome has its database put back (RecoverInterruptedUpdate); without
-	// that record the migrations do not run.
-	if err := u.writeStatus(PhaseMigrating, "", fmt.Sprintf("Updating the database for %s; the control plane keeps serving.", release.Name)); err != nil {
-		return u.stopBefore(Unexpected("update-status-not-written", fmt.Sprintf(
-			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
-			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release"))))
-	}
-	output, err := u.Stack.RunOnce(ctx, next, "init", nil, nil)
-	// The init step's own lines name the schema revisions it applied and the
-	// one it ended at, so the update's log says what changed in the database.
-	for line := range strings.Lines(output) {
-		u.log("%s", line)
-	}
-	if err != nil {
-		return u.stopBefore(Unexpected("migration-failed", fmt.Sprintf(
-			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %v",
-			release.Name, u.previousOr("the running release"), err)))
+	if err := u.saveAndMigrateDatabase(ctx, release, next); err != nil {
+		return u.stopBefore(err)
 	}
 
 	u.composeSHA256 = fmt.Sprintf("%x", sha256.Sum256(composeFile))
@@ -443,6 +417,113 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		return nil
 	}
 	return u.rollBack(ctx, release, upErr)
+}
+
+// pullImages downloads the next release's images, for at most
+// UpdateImagePullTimeout. The command runs with the limit's context, so
+// reaching the limit ends it.
+func (u *Updater) pullImages(ctx context.Context, release Release, next engine.Release) error {
+	pullCtx, cancel := context.WithTimeout(ctx, UpdateImagePullTimeout)
+	defer cancel()
+	err := u.Stack.PullImages(pullCtx, next, u.logWriter())
+	switch {
+	case err == nil:
+		return nil
+	case phaseLimitReached(ctx, pullCtx):
+		return u.limitReached("image-download-limit-reached", release, UpdateImagePullTimeout,
+			"downloading its container images", err, []string{
+				"Check the connection from this machine to the image registry.",
+				"Start the update again.",
+			})
+	}
+	// The same diagnosis as the install's (issue #348), classified from
+	// the engine's own answer with the two proxy settings read only now,
+	// after the failure; its message goes into the update's status, which
+	// the Configuration page shows.
+	return u.imagesNotDownloaded(ctx, release, err, "update")
+}
+
+// saveAndMigrateDatabase saves the database as the running release left it and
+// runs the next release's migrations on it, for at most UpdateMigrationTimeout
+// together. Nothing is switched yet and the running release keeps serving, so
+// a failure here changes nothing for the users.
+func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, next engine.Release) error {
+	migrationCtx, cancel := context.WithTimeout(ctx, UpdateMigrationTimeout)
+	defer cancel()
+	// The database as the running release left it, before any migration: going
+	// back after the migrations restores it, because the previous release refuses
+	// a database a newer one migrated.
+	u.status(PhaseMigrating, "", fmt.Sprintf("Saving the database before updating it for %s; the control plane keeps serving.", release.Name))
+	dump, err := u.dumpDatabase(migrationCtx, u.request.UpdateRequestID)
+	if err != nil {
+		if phaseLimitReached(ctx, migrationCtx) {
+			return u.migrationLimitReached(release, err)
+		}
+		return Unexpected("database-not-saved", fmt.Sprintf(
+			"The database could not be saved before the update to %s, so nothing was changed and %s keeps serving. Saving it said: %v",
+			release.Name, u.previousOr("the running release"), err))
+	}
+	u.databaseDump = dump
+	u.log("Saved the database to %s; the newest %d saves are kept.", dump, DatabaseDumpsKept)
+	// The new release's init step, against the running database, before any of
+	// its services start: migrations only add, so the running release keeps
+	// working on the migrated database. The status names the dump before the
+	// migrations begin, so an update that stops from here on without its
+	// outcome has its database put back (RecoverInterruptedUpdate); without
+	// that record the migrations do not run.
+	if err := u.writeStatus(PhaseMigrating, "", fmt.Sprintf("Updating the database for %s; the control plane keeps serving.", release.Name)); err != nil {
+		return Unexpected("update-status-not-written", fmt.Sprintf(
+			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
+			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release")))
+	}
+	output, err := u.Stack.RunOnce(migrationCtx, next, "init", nil, nil)
+	// The init step's own lines name the schema revisions it applied and the
+	// one it ended at, so the update's log says what changed in the database.
+	for line := range strings.Lines(output) {
+		u.log("%s", line)
+	}
+	if err != nil {
+		if phaseLimitReached(ctx, migrationCtx) {
+			return u.migrationLimitReached(release, err)
+		}
+		return Unexpected("migration-failed", fmt.Sprintf(
+			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %v",
+			release.Name, u.previousOr("the running release"), err))
+	}
+	return nil
+}
+
+// migrationLimitReached is the failure of the database save and update that
+// passed UpdateMigrationTimeout.
+func (u *Updater) migrationLimitReached(release Release, err error) *Failure {
+	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
+		"saving and updating the database", err, []string{
+			"Check the size of the database and how busy this machine is.",
+			"Start the update again.",
+		})
+}
+
+// phaseLimitReached reports whether the phase's own limit ended it: the
+// phase's context ran out while the update's context did not. A stop of the
+// whole update (the parent's context) is not a limit.
+func phaseLimitReached(parent, phase context.Context) bool {
+	return parent.Err() == nil && errors.Is(phase.Err(), context.DeadlineExceeded)
+}
+
+// limitReached is the expected failure of a phase that passed its limit, in
+// the operator-message layout. It keeps the text of the error the ended
+// command answered, redacted and cropped, and says that nothing was changed.
+func (u *Updater) limitReached(code string, release Release, limit time.Duration, doing string, err error, fix []string) *Failure {
+	minutes := fmt.Sprintf("%d minutes", int(limit/time.Minute))
+	return ExpectedLayout(code, OperatorMessage{
+		What: fmt.Sprintf("The update to %s stopped: %s took longer than %s.", release.Name, doing, minutes),
+		Cause: []string{
+			fmt.Sprintf("The limit for this step is %s.", minutes),
+			fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+			"The ended step said: " + redactPullAnswer(err.Error()),
+		},
+		Fix: fix,
+	})
 }
 
 // rollBack puts the previous release back after the new one did not become

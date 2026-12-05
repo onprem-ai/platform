@@ -156,9 +156,6 @@ history a true outcome without a run.
   `software-update-already-requested`, and writes the audit action
   `inference-node.request-software-update`.
 
-The proposal adds one thing to this step: every phase of the control plane's update
-job gets a limit of its own ("Retries and timeouts").
-
 ## The update run
 
 **An update run** (`software_update_run`) is one operator's consent to take every

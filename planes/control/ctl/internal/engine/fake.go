@@ -23,6 +23,11 @@ type Fake struct {
 	Fail func(operation string) error
 	// Answer is an operation's output (RunOnce, Exec).
 	Answer func(operation string) string
+	// Block makes PullImages and RunOnce wait, once recorded, until their
+	// context ends and then answer its error, for the operation it matches
+	// ("pull", "run init"): a call that never finishes on its own. nil blocks
+	// none.
+	Block func(operation string) bool
 	// Services is what ListServices answers.
 	Services []ServiceState
 	// Images is what ControlPlaneImages answers.
@@ -82,8 +87,24 @@ func (f *Fake) Check(context.Context) error { return f.record("check", Release{}
 func (f *Fake) Validate(_ context.Context, release Release) error {
 	return f.record("validate", release)
 }
-func (f *Fake) PullImages(_ context.Context, release Release, _ io.Writer) error {
-	return f.record("pull", release)
+func (f *Fake) PullImages(ctx context.Context, release Release, _ io.Writer) error {
+	if err := f.record("pull", release); err != nil {
+		return err
+	}
+	return f.blockUntilDone(ctx, "pull")
+}
+
+// blockUntilDone waits for the context to end, and answers its error, when
+// Block matches the operation; otherwise it answers nil at once.
+func (f *Fake) blockUntilDone(ctx context.Context, operation string) error {
+	f.mutex.Lock()
+	block := f.Block
+	f.mutex.Unlock()
+	if block == nil || !block(operation) {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 func (f *Fake) ReleaseImages(_ context.Context, release Release) ([]string, error) {
 	if err := f.record("list-images", release); err != nil {
@@ -101,9 +122,12 @@ func (f *Fake) EngineProxy(context.Context) (EngineProxySetting, error) {
 	defer f.mutex.Unlock()
 	return f.ProxySetting, nil
 }
-func (f *Fake) RunOnce(_ context.Context, release Release, service string, command []string, _ io.Writer) (string, error) {
+func (f *Fake) RunOnce(ctx context.Context, release Release, service string, command []string, _ io.Writer) (string, error) {
 	operation := strings.TrimSpace("run " + service + " " + strings.Join(command, " "))
 	err := f.record(operation, release)
+	if err == nil {
+		err = f.blockUntilDone(ctx, operation)
+	}
 	return f.answer(operation), err
 }
 func (f *Fake) StartAndWaitHealthy(_ context.Context, release Release, services []string, _ time.Duration, _ io.Writer) error {

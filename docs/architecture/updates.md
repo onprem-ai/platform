@@ -248,7 +248,11 @@ change on the release server. Every installation gets it the next time it asks.
   runs it in the update job (`onprem-ai-ctl update-job`, the update job container's
   program), with the install directory, the data folder and, read-only, the
   administrator's folder `/etc/onprem-ai` mounted. When the new release does not become
-  healthy, it goes back one step on its own. Run it again for the next step. The
+  healthy, it goes back one step on its own. Two phases have a time limit, so an update
+  step never stays in progress without end: downloading the images ends after 60
+  minutes, and saving the database together with its migrations ends after 30 minutes.
+  The installed release keeps serving in both phases, so a phase that reaches its limit
+  ends the step as `failed` with nothing switched. Run it again for the next step. The
   update replaces `onprem-ai-ctl`, so the unit that keeps the control plane running
   starts the new program right after it. That start keeps a control plane that runs: it
   brings up only what does not run, and it does not compare the containers with the

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
@@ -617,4 +618,89 @@ func TestSettingsWithTheirDefaultsAndWaitingEditsAreNotOutsideTheConfigFile(t *t
 	if err != nil || len(names) != 1 || names[0] != "DISTRIBUTION_BASE_URL" || len(files) != 1 || files[0] != layout.EnvironmentFile() {
 		t.Fatalf("want only DISTRIBUTION_BASE_URL from %s, got %v %v %v", layout.EnvironmentFile(), names, files, err)
 	}
+}
+
+// updateInVirtualTime runs the update in a synctest bubble, where the update's
+// time limits pass in virtual time as soon as every goroutine waits: no test
+// waits for a real limit. The distribution client's idle connections are closed
+// before the bubble starts and before it ends, so none outlives the bubble
+// that opened it.
+func updateInVirtualTime(t *testing.T, updater *Updater, request UpdateRequest) error {
+	t.Helper()
+	updater.Distribution.Client.CloseIdleConnections()
+	var err error
+	synctest.Test(t, func(*testing.T) {
+		err = updater.Update(context.Background(), request)
+		updater.Distribution.Client.CloseIdleConnections()
+	})
+	return err
+}
+
+// assertUpdateEndedAtItsLimit checks what both limits promise: the update failed
+// as an expected failure whose message names the limit and the next step and
+// keeps the ended step's own text, the status says the same, and nothing was
+// switched.
+func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMachine, docker *engine.Fake, err error, limit string) UpdateFailure {
+	t.Helper()
+	var failure *UpdateFailure
+	if !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseExpected {
+		t.Fatalf("want failed/%s, got %v", CauseExpected, err)
+	}
+	for _, want := range []string{limit, "Cause:", "Fix:", "1. ", "2. ", "Start the update again.", "context deadline exceeded"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the message lacks %q: %s", want, failure.Message)
+		}
+	}
+	if len(failure.Message) > 1000 {
+		t.Errorf("the message has %d characters: %s", len(failure.Message), failure.Message)
+	}
+	status := readStatus(t, machine, updater.Layout)
+	if status.Phase != PhaseFailed || status.Cause != CauseExpected || status.Message != failure.Message {
+		t.Errorf("status %+v", status)
+	}
+	if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") || machine.Exists(updater.Layout.NextComposeFile()) ||
+		slices.Contains(docker.Calls, "start") || slices.Contains(docker.Calls, "stop") ||
+		machine.read(t, updater.Layout.Program()) != "onprem-ai-ctl 4.5.0" {
+		t.Errorf("something was switched or stopped: %q", docker.Calls)
+	}
+	return *failure
+}
+
+func TestUpdateFailsWhenTheImagePullPassesItsLimit(t *testing.T) {
+	updater, machine, docker, sha := installedForUpdate(t)
+	docker.Block = func(operation string) bool { return operation == "pull" }
+
+	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "60 minutes")
+	if docker.Ran("run init") || docker.Ran("pg_dump") {
+		t.Errorf("the update went on after the download passed its limit: %q", docker.Calls)
+	}
+}
+
+func TestUpdateFailsWhenTheMigrationsPassTheirLimit(t *testing.T) {
+	updater, machine, docker, sha := installedForUpdate(t)
+	docker.Block = func(operation string) bool { return operation == "run init" }
+
+	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	if !docker.Ran("pg_dump") || !docker.Ran("run init") {
+		t.Errorf("the database was not saved before its migrations started: %q", docker.Calls)
+	}
+}
+
+func TestUpdateWithinTheLimitsIsUnchanged(t *testing.T) {
+	updater, machine, docker, sha := installedForUpdate(t)
+	docker.Block = func(string) bool { return false }
+
+	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := readStatus(t, machine, updater.Layout); status.Phase != PhaseHealthy {
+		t.Errorf("status %+v", status)
+	}
+	callOrder(t, docker, "pull", "run init", "start")
 }

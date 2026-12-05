@@ -117,8 +117,8 @@ type Updater struct {
 	databaseDump string
 	// detail is the complete text of the failure the update ends with, written
 	// into the status beside the message (UpdateStatus.Detail).
-	detail  string
-	logFile *os.File
+	detail        string
+	logFile       *os.File
 	composeSHA256 string
 	// dataMove is what this update moved out of the install directory into
 	// the data folder; dataMovedBack says it was moved back.

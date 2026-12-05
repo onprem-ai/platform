@@ -52,6 +52,8 @@ message DesiredState field 17 lifecycle_manager_release_only LABEL_OPTIONAL TYPE
 message LifecycleManagerReleaseSpec field 1 version LABEL_OPTIONAL TYPE_STRING json=version
 message LifecycleManagerReleaseSpec field 2 manifest_sha256 LABEL_OPTIONAL TYPE_STRING json=manifestSha256
 message LifecycleManagerReleaseSpec field 3 enter_maintenance_before_switch LABEL_OPTIONAL TYPE_BOOL json=enterMaintenanceBeforeSwitch
+message LifecycleManagerReleaseSpec field 4 software_update_request_id LABEL_OPTIONAL TYPE_STRING json=softwareUpdateRequestId
 message SoftwareUpdateNotice field 1 phase LABEL_OPTIONAL TYPE_STRING json=phase
 message SoftwareUpdateNotice field 2 message LABEL_OPTIONAL TYPE_STRING json=message
 message SoftwareUpdateNotice field 3 event_sequence LABEL_OPTIONAL TYPE_UINT64 json=eventSequence
+message SoftwareUpdateNotice field 4 software_update_request_id LABEL_OPTIONAL TYPE_STRING json=softwareUpdateRequestId

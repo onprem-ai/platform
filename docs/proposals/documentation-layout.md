@@ -206,10 +206,7 @@ second changes addresses. A failure in one is then not mixed with the other.
 
 ## Decisions for review
 
-- D9: build the backend image from the repository root, or accept a named build
-  context as an exception.
-- D11: F2 (one environment variable set in the image) or F1 (the image keeps the
-  repository's layout).
 - The new places of the loose pages.
 
-Decided: D5, Getting Started stays in `guides/` itself.
+Decided: D5, Getting Started stays in `guides/` itself. D9, the backend image is
+built from the repository root. D11, one environment variable set in the image (F2).

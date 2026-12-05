@@ -297,13 +297,6 @@ class SoftwareUpdateAttempt(BaseModel):
     requested_by: str | None
     requested_at: datetime
     phases: list[SoftwareUpdateAttemptPhase]
-    in_flight: bool = Field(
-        description=(
-            "True while an update is running by the node's notices: none of the "
-            "attempt's phases is healthy, failed or rolled-back yet. It does not depend "
-            "on the stored outcome."
-        )
-    )
     outcome: RequestOutcomeName | None = Field(
         description=(
             "How the attempt ended: healthy, failed, rolled-back, or replaced (a later "
@@ -330,7 +323,7 @@ class SoftwareUpdateAttempt(BaseModel):
         )
     )
     finished_at: datetime | None = Field(
-        description="When the attempt ended; null while in_flight is true or when never decided."
+        description="When the attempt ended; null when the request has no stored outcome."
     )
     error_report_id: str | None = Field(
         description=(
@@ -985,8 +978,7 @@ async def read_software_update_history(
     words).
 
     The outcome is the stored one; a request made before outcomes were stored shows the
-    last terminal phase its notices reported, as this history always did. in_flight
-    follows the notices alone: no terminal phase yet.
+    last terminal phase its notices reported, as this history always did.
     """
     requests = (
         await database_session.scalars(
@@ -1055,7 +1047,6 @@ async def read_software_update_history(
                 ),
                 requested_at=request.requested_at,
                 phases=phases,
-                in_flight=noticed_outcome is None,
                 outcome=outcome,
                 status=attempt_status,
                 outcome_message=request.outcome_message,

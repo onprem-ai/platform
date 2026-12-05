@@ -245,8 +245,6 @@ export interface SoftwareUpdateAttempt {
   requested_by: string | null
   requested_at: string
   phases: SoftwareUpdateAttemptPhase[]
-  /** True while an update is running by the node's notices (no terminal phase yet). */
-  in_flight: boolean
   /** The stored outcome, or for an older request the last terminal phase it reported. */
   outcome: 'healthy' | 'failed' | 'rolled-back' | 'replaced' | null
   /** The attempt's status in operator words, worded by the control plane. */

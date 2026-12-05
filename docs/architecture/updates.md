@@ -286,7 +286,7 @@ The platform holds no update rule and compares no releases as older or newer. It
 - **One update at a time.** The Updates page offers no update while one is running:
   for the control plane while its update job runs, for an inference node while the
   newest phase its notices reported since its last request is not `healthy`, `failed`
-  or `rolled-back`. The API accepts an inference node's update request at any time; a
+  or `rolled-back`, or no phase came yet. The API accepts an inference node's update request at any time; a
   request that is still open when a new one arrives ends `replaced` (below, "How an
   inference node's update ends").
 - **The settings in effect are in the config file.** An update does not start on a
@@ -421,10 +421,8 @@ inference node's update procedure are untouched by it:
 ### Where it is read
 
 - `GET /api/v1/inference-nodes/software-updates/history` answers each request with
-  `from_version`, the phases the node reported for it, `in_flight`, `outcome`,
-  `status`, `outcome_message`, `finished_at` and `error_report_id`. `in_flight` is true
-  while none of the request's phases is `healthy`, `failed` or `rolled-back`: it
-  follows the notices and not the stored outcome. `outcome` is the stored one, or for
+  `from_version`, the phases the node reported for it, `outcome`, `status`,
+  `outcome_message`, `finished_at` and `error_report_id`. `outcome` is the stored one, or for
   a request made before outcomes were stored the last terminal phase its notices
   reported. `status` is the operator words for it (the outcome's label, or else the
   newest phase's). The inference node's update dialog (on the Servers page and the

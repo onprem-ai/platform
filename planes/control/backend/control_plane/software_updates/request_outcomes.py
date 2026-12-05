@@ -53,12 +53,16 @@ INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE_PASSED_CODE = (
 )
 
 
+#: The closed vocabulary of how a software update request ends (the stored ``outcome``).
+RequestOutcomeName = Literal["healthy", "failed", "rolled-back"]
+
+
 class RequestOutcome(BaseModel):
     """How one software update request ended."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
-    outcome: Literal["healthy", "failed", "rolled-back"]
+    outcome: RequestOutcomeName
     #: The node's own words for a rollback or a failure it reported, the operator
     #: message for a deadline failure; None for a healthy update.
     outcome_message: str | None

@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +35,7 @@ from control_plane.outbound_http import (
 )
 from control_plane.software_updates.domain import software_update_unavailable_reason
 from control_plane.software_updates.request_outcomes import (
+    RequestOutcomeName,
     open_software_update_request,
     request_notices,
 )
@@ -58,7 +59,6 @@ from control_plane.models import (
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeRow,
     InferenceNodeSoftwareUpdateRequestRow,
-    SoftwareUpdateNoticeRow,
     UserRow,
 )
 from control_plane.admin_ui import admin_ui
@@ -303,7 +303,7 @@ class SoftwareUpdateAttempt(BaseModel):
             "ended yet and outcome is null. False for every other request."
         )
     )
-    outcome: str | None = Field(
+    outcome: RequestOutcomeName | None = Field(
         description=(
             "How the attempt ended: healthy, failed or rolled-back. Null while in_flight "
             "is true, and null for a request made before outcomes were stored (its "
@@ -326,6 +326,11 @@ class SoftwareUpdateAttempt(BaseModel):
             "Reports or send to support; null when none was written."
         )
     )
+
+
+#: Validates the stored outcome column into the closed vocabulary where a row becomes
+#: the response.
+_OUTCOME_ADAPTER: TypeAdapter[RequestOutcomeName | None] = TypeAdapter(RequestOutcomeName | None)
 
 
 class SoftwareUpdateAttemptListResponse(BaseModel):
@@ -952,13 +957,6 @@ async def read_software_update_history(
     ).all()
     if not requests:
         return SoftwareUpdateAttemptListResponse(attempts=[])
-    notices = (
-        await database_session.scalars(
-            select(SoftwareUpdateNoticeRow)
-            .where(SoftwareUpdateNoticeRow.inference_node_id == inference_node_id)
-            .order_by(SoftwareUpdateNoticeRow.occurred_at)
-        )
-    ).all()
     requester_ids = {
         request.requested_by_user_id for request in requests if request.requested_by_user_id
     }
@@ -1017,7 +1015,7 @@ async def read_software_update_history(
                 phases=phases,
                 in_flight=request.inference_node_software_update_request_id
                 == open_request_id,
-                outcome=request.outcome,
+                outcome=_OUTCOME_ADAPTER.validate_python(request.outcome),
                 outcome_message=request.outcome_message,
                 finished_at=request.finished_at,
                 error_report_id=request.error_report_id,

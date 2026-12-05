@@ -75,7 +75,7 @@
                 {{ attempt.from_version ?? 'N/A' }} -> {{ attempt.version }}
               </span>
               <span class="text-muted-foreground" data-testid="software-update-attempt-outcome">
-                Outcome: {{ attempt.in_flight ? 'in flight' : (attempt.outcome ?? 'N/A') }}
+                Status: {{ attempt.status }}
               </span>
             </div>
             <div class="text-muted-foreground">

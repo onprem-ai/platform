@@ -24,6 +24,7 @@ requests and notices. Nothing is copied, and nothing here decides an update.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
@@ -41,6 +42,7 @@ from control_plane.models import (
     ControlPlaneNodeRow,
     ControlPlaneSoftwareUpdateRequestRow,
     InferenceNodeSoftwareUpdateRequestRow,
+    SoftwareUpdateNoticeRow,
 )
 from control_plane.software_updates.control_plane_updates import (
     NO_UPDATE_SIDECAR_REASON,
@@ -49,6 +51,8 @@ from control_plane.software_updates.control_plane_updates import (
 from control_plane.software_updates.routes import (
     REINSTALL_NEXT_STEP,
     DistributionServiceClient,
+    TERMINAL_SOFTWARE_UPDATE_PHASES,
+    UPDATE_PHASE_LABELS,
     _distribution_service_client,
     ask_next_update_or_reason,
     inference_node_offer_from,
@@ -57,33 +61,11 @@ from control_plane.software_updates.routes import (
 from control_plane.build_version import installed_build_version
 from control_plane.software_updates.compatibility import update_required_reason
 from control_plane.software_updates.connection_status import OperatorConnectionStatus
-from control_plane.software_updates.request_outcomes import (
-    open_software_update_request,
-    request_notices,
-)
 from control_plane.software_updates.update_api import GetNextUpdateAnswer
 
 router = APIRouter(prefix="/api/v1/software-updates", tags=["software updates"])
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
-
-#: The update phases in operator words, for the Status column; both planes share them.
-UPDATE_PHASE_LABELS = {
-    "queued": "Waiting to start",
-    "downloading": "Downloading",
-    "verifying": "Verifying",
-    "installing": "Installing",
-    "migrating": "Updating the database",
-    "switching": "Restarting",
-    "healthy": "Updated",
-    "rolled-back": "Rolled back",
-    "failed": "Update failed",
-    "replaced": "Replaced by a later request",
-}
-
-#: The notice phases an inference node's update attempt ends with: after one of them
-#: no update of the node is running, and a new request is available to the operator.
-_ATTEMPT_ENDING_NOTICE_PHASES = frozenset({"healthy", "failed", "rolled-back"})
 
 #: The phases of an update still running.
 _IN_FLIGHT_PHASES = frozenset({"queued", "downloading", "verifying", "installing", "migrating", "switching"})
@@ -258,35 +240,41 @@ async def _control_plane_machines(
 async def _inference_node_status(
     database_session: AsyncSession, inference_node_id: uuid.UUID
 ) -> tuple[str | None, bool]:
-    """The node's update status in operator words, and whether an update is in flight.
-
-    While the node has an open request (its pin names a request without an outcome),
-    the newest phase its notices reported names the status. The update is in flight
-    while that phase is not one an attempt ends with (or no notice came yet): after a
-    ``failed`` notice the request stays open, because the node tries again by itself,
-    but a new request stays available to the operator. Otherwise the status is the
-    newest request's stored outcome; a request written before outcomes were stored has
-    none, so it has no status.
-    """
-    open_request = await open_software_update_request(database_session, inference_node_id)
-    if open_request is not None:
-        notices = await request_notices(database_session, open_request)
-        if not notices:
-            return "Requested", True
-        latest_phase = notices[-1].phase
-        return (
-            UPDATE_PHASE_LABELS.get(latest_phase, latest_phase),
-            latest_phase not in _ATTEMPT_ENDING_NOTICE_PHASES,
+    """The node's update status in operator words, and whether an update is in flight:
+    the phases reported since its last update request. The stored outcome of that
+    request, when it has one, names the status; it never changes whether an update is
+    in flight, which the phases alone decide."""
+    latest_request_at: datetime | None = await database_session.scalar(
+        select(func.max(InferenceNodeSoftwareUpdateRequestRow.requested_at)).where(
+            InferenceNodeSoftwareUpdateRequestRow.inference_node_id == inference_node_id
         )
-    latest_outcome = await database_session.scalar(
+    )
+    if latest_request_at is None:
+        return None, False
+    latest_phase = await database_session.scalar(
+        select(SoftwareUpdateNoticeRow.phase)
+        .where(
+            SoftwareUpdateNoticeRow.inference_node_id == inference_node_id,
+            SoftwareUpdateNoticeRow.occurred_at >= latest_request_at,
+        )
+        .order_by(SoftwareUpdateNoticeRow.occurred_at.desc())
+        .limit(1)
+    )
+    stored_outcome = await database_session.scalar(
         select(InferenceNodeSoftwareUpdateRequestRow.outcome)
         .where(InferenceNodeSoftwareUpdateRequestRow.inference_node_id == inference_node_id)
         .order_by(InferenceNodeSoftwareUpdateRequestRow.requested_at.desc())
         .limit(1)
     )
-    if latest_outcome is None:
-        return None, False
-    return UPDATE_PHASE_LABELS.get(latest_outcome, latest_outcome), False
+    if latest_phase is None:
+        status = "Requested"
+        in_flight = True
+    else:
+        status = UPDATE_PHASE_LABELS.get(latest_phase, latest_phase)
+        in_flight = latest_phase not in TERMINAL_SOFTWARE_UPDATE_PHASES
+    if stored_outcome is not None:
+        status = UPDATE_PHASE_LABELS.get(stored_outcome, stored_outcome)
+    return status, in_flight
 
 
 async def _inference_nodes(

@@ -283,9 +283,12 @@ The platform holds no update rule and compares no releases as older or newer. It
 
 - **The request matches the answer.** An update request names the release the release
   server names now, or it is refused with HTTP 409 and the release it offers instead.
-- **One update at a time.** No update starts while one is running. A new request for
-  an inference node whose request is still open replaces it (below, "How an inference
-  node's update ends").
+- **One update at a time.** The Updates page offers no update while one is running:
+  for the control plane while its update job runs, for an inference node while the
+  newest phase its notices reported since its last request is not `healthy`, `failed`
+  or `rolled-back`. The API accepts an inference node's update request at any time; a
+  request that is still open when a new one arrives ends `replaced` (below, "How an
+  inference node's update ends").
 - **The settings in effect are in the config file.** An update does not start on a
   machine that has an administrator's setting in effect which
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only
@@ -330,8 +333,10 @@ when:
 
 A request is open while the node's pin (`desired_inference_node_lifecycle_manager_releases`)
 names it (`inference_node_software_update_request_id`) and it has no outcome. A request
-made before outcomes were stored has none and is not open: its outcome was never
-decided, and none is invented for it.
+made before outcomes were stored has none stored and is not open. The column stays
+NULL and is never filled afterwards; the readers show for such a request the last
+`healthy`, `failed` or `rolled-back` phase its notices reported (the node's own
+statement, read each time), with no message, end time or error report.
 
 The pin carries the request's id to the inference node
 (`LifecycleManagerReleaseSpec.software_update_request_id`), and the notice has a field
@@ -416,14 +421,19 @@ inference node's update procedure are untouched by it:
 ### Where it is read
 
 - `GET /api/v1/inference-nodes/software-updates/history` answers each request with
-  `from_version`, the phases the node reported for it, `in_flight` (true only for the
-  open request), `outcome`, `outcome_message`, `finished_at` and `error_report_id`. The
-  inference node's update dialog (on the Servers page and the Updates page) draws them,
-  with a link to the error report.
-- The Updates page shows a node's status from its open request's newest phase, or else
-  from its newest request's outcome. The update action stays available after a `failed`
-  notice, while the request stays open; it is unavailable only while the newest phase
-  is one of a running attempt.
+  `from_version`, the phases the node reported for it, `in_flight`, `outcome`,
+  `status`, `outcome_message`, `finished_at` and `error_report_id`. `in_flight` is true
+  while none of the request's phases is `healthy`, `failed` or `rolled-back`: it
+  follows the notices and not the stored outcome. `outcome` is the stored one, or for
+  a request made before outcomes were stored the last terminal phase its notices
+  reported. `status` is the operator words for it (the outcome's label, or else the
+  newest phase's). The inference node's update dialog (on the Servers page and the
+  Updates page) draws them, with a link to the error report.
+- The Updates page shows a node's status from its newest request: its stored outcome
+  when it has one, or else the newest phase its notices reported since the request.
+  Whether the update action is available follows the phases alone: it is unavailable
+  while the newest phase is not `healthy`, `failed` or `rolled-back` (or no phase came
+  yet), whatever outcome is stored.
 
 ## The frozen files
 

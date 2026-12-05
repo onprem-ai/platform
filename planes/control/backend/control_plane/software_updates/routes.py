@@ -299,23 +299,34 @@ class SoftwareUpdateAttempt(BaseModel):
     phases: list[SoftwareUpdateAttemptPhase]
     in_flight: bool = Field(
         description=(
-            "True while this is the inference node's open request: its update has not "
-            "ended yet and outcome is null. False for every other request."
+            "True while an update is running by the node's notices: none of the "
+            "attempt's phases is healthy, failed or rolled-back yet. It does not depend "
+            "on the stored outcome."
         )
     )
     outcome: RequestOutcomeName | None = Field(
         description=(
             "How the attempt ended: healthy, failed, rolled-back, or replaced (a later "
-            "request for the node replaced it before it ended). Null while in_flight "
-            "is true, and null for a request made before outcomes were stored (its "
-            "outcome was never decided)."
+            "request for the node replaced it before it ended), as the control plane "
+            "stored it. A request made before outcomes were stored has none stored: its "
+            "outcome is then the last healthy, failed or rolled-back phase the node "
+            "reported for it, read from the phases and never stored. Null when there is "
+            "neither."
+        )
+    )
+    status: str = Field(
+        description=(
+            "The attempt's status in operator words, as the Updates page words it: the "
+            "outcome's label, or else the newest phase's label, or 'Requested' before the "
+            "node reported a phase."
         )
     )
     outcome_message: str | None = Field(
         description=(
             "The reason a failed, rolled-back or replaced attempt ended, in the node's "
-            "words or the control plane's operator message; null for a healthy attempt, an "
-            "attempt in flight and a request made before outcomes were stored."
+            "words or the control plane's operator message, as stored; null for a healthy "
+            "attempt, an attempt without a stored outcome, and a request made before "
+            "outcomes were stored."
         )
     )
     finished_at: datetime | None = Field(
@@ -329,9 +340,38 @@ class SoftwareUpdateAttempt(BaseModel):
     )
 
 
-#: Validates the stored outcome column into the closed vocabulary where a row becomes
-#: the response.
+#: Validates an outcome into the closed vocabulary where it becomes the response.
 _OUTCOME_ADAPTER: TypeAdapter[RequestOutcomeName | None] = TypeAdapter(RequestOutcomeName | None)
+
+#: The update phases and outcomes in operator words; the Updates page's status column
+#: and the update history's status share them, for both planes.
+UPDATE_PHASE_LABELS = {
+    "queued": "Waiting to start",
+    "downloading": "Downloading",
+    "verifying": "Verifying",
+    "installing": "Installing",
+    "migrating": "Updating the database",
+    "switching": "Restarting",
+    "healthy": "Updated",
+    "rolled-back": "Rolled back",
+    "failed": "Update failed",
+    "replaced": "Replaced by a later request",
+}
+
+# The attempt's terminal phases, in the contract's stable vocabulary: the
+# last one of these in an attempt's window is the attempt's outcome.
+TERMINAL_SOFTWARE_UPDATE_PHASES = frozenset({"healthy", "failed", "rolled-back"})
+
+
+def outcome_from_notices(phases: list[str]) -> RequestOutcomeName | None:
+    """The outcome an attempt's own notices state: the last terminal phase among
+    ``phases`` (oldest first), or None while none came. Read for a request that has no
+    stored outcome (one made before outcomes were stored); never written back."""
+    outcome: str | None = None
+    for phase in phases:
+        if phase in TERMINAL_SOFTWARE_UPDATE_PHASES:
+            outcome = phase
+    return _OUTCOME_ADAPTER.validate_python(outcome)
 
 
 class SoftwareUpdateAttemptListResponse(BaseModel):
@@ -829,9 +869,10 @@ async def request_software_update(
     await _close_the_replaced_request(
         database_session, update_request.inference_node_id, datetime.now(UTC)
     )
-    # The attempt's origin record: who requested which exact pin, when.
-    # Append-only -- the desired row above stays authoritative for the pin
-    # in force, this row is the history the update's phases join onto.
+    # The attempt's origin record: who requested which exact pin, when. It is
+    # written once here and updated once more, with its outcome; the desired row
+    # stays authoritative for the pin in force, this row is the history the
+    # update's phases join onto.
     request_row = InferenceNodeSoftwareUpdateRequestRow(
         inference_node_software_update_request_id=uuid.uuid4(),
         inference_node_id=update_request.inference_node_id,
@@ -840,7 +881,8 @@ async def request_software_update(
         enter_maintenance_before_switch=enter_maintenance_before_switch,
         requested_by_user_id=requested_by_user_id,
         requested_at=datetime.now(UTC),
-        from_version=inference_node.lifecycle_manager_version,
+        # NULL, not an empty string, when the node reported no version.
+        from_version=inference_node.lifecycle_manager_version or None,
     )
     database_session.add(request_row)
     # Written before the pin that names it: the pin's foreign key points at this row, and
@@ -939,12 +981,12 @@ async def read_software_update_history(
 ) -> SoftwareUpdateAttemptListResponse:
     """One inference node's update history, newest request first: who requested each
     pin, from which release, the phases the node reported for it, and how it ended
-    (outcome, outcome_message, finished_at, error_report_id), as the control plane
-    stored it when the update ended.
+    (outcome, outcome_message, finished_at, error_report_id, and status in operator
+    words).
 
-    in_flight is true only for the node's open request, whose outcome is null. A
-    request made before outcomes were stored also has a null outcome, and is not in
-    flight: its outcome was never decided.
+    The outcome is the stored one; a request made before outcomes were stored shows the
+    last terminal phase its notices reported, as this history always did. in_flight
+    follows the notices alone: no terminal phase yet.
     """
     requests = (
         await database_session.scalars(
@@ -974,12 +1016,6 @@ async def read_software_update_history(
             row[0]: row[1] for row in rows
         }
 
-    open_request = await open_software_update_request(database_session, inference_node_id)
-    open_request_id = (
-        open_request.inference_node_software_update_request_id
-        if open_request is not None
-        else None
-    )
     attempts: list[SoftwareUpdateAttempt] = []
     for index, request in enumerate(requests):
         # The requests are newest-first: the request above this one is the next one.
@@ -999,9 +1035,14 @@ async def read_software_update_history(
             or next_requested_at is None
             or notice.occurred_at <= (as_utc(next_requested_at) or next_requested_at)
         ]
-        # A request written before outcomes were stored has no outcome and no pin
-        # naming it: its outcome was never decided, so it is neither in flight nor
-        # given one here. Only the node's open request is in flight.
+        noticed_outcome = outcome_from_notices([phase.phase for phase in phases])
+        outcome = _OUTCOME_ADAPTER.validate_python(request.outcome) or noticed_outcome
+        if outcome is not None:
+            attempt_status = UPDATE_PHASE_LABELS.get(outcome, outcome)
+        elif phases:
+            attempt_status = UPDATE_PHASE_LABELS.get(phases[-1].phase, phases[-1].phase)
+        else:
+            attempt_status = "Requested"
         attempts.append(
             SoftwareUpdateAttempt(
                 inference_node_id=inference_node_id,
@@ -1014,9 +1055,9 @@ async def read_software_update_history(
                 ),
                 requested_at=request.requested_at,
                 phases=phases,
-                in_flight=request.inference_node_software_update_request_id
-                == open_request_id,
-                outcome=_OUTCOME_ADAPTER.validate_python(request.outcome),
+                in_flight=noticed_outcome is None,
+                outcome=outcome,
+                status=attempt_status,
                 outcome_message=request.outcome_message,
                 finished_at=request.finished_at,
                 error_report_id=request.error_report_id,

@@ -777,12 +777,14 @@ Each step is useful on its own and needs the ones before it.
    other step waits for it: a run without the field has no roadmap, nothing else.
 1. **Definite outcomes for a step** ("First: a step has a definite outcome"). What
    exists: the node request's outcome columns and deadline, the request id on the pin
-   and a field for it on the notice, one update at a time for a node, the audit entry
-   of the node's request, and the outcome recorded by the backend. The Updates page
-   and its histories show the recorded outcome. What remains are the changes to the
-   two update procedures, proposed in `docs/proposals/update-mechanism-changes.md`:
-   the node repeats the request id, a failed update and the deadline withdraw the pin,
-   the update job's time limits, and a stricter `healthy`.
+   and a field for it on the notice, the audit entry of the node's request, and the
+   outcome of an inference node's update request, recorded by the backend. The Updates
+   page and its histories show the recorded outcome. What remains are the changes to
+   the two update procedures, proposed in `docs/proposals/update-mechanism-changes.md`:
+   the node repeats the request id, a failed update and the deadline withdraw the pin
+   (with the refusal of a second request while one is open), the update job's time
+   limits, a stricter `healthy`, and recording the control plane update's outcome
+   without a page open.
 2. **The run.** The table, the loop, the four routes, the refusals, the audit
    entries, the recovery before a run, the button, the dialog and the run panel. The
    log window shows what exists: the update job's last lines and the node's notices.

@@ -604,7 +604,7 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
     software_updates_rc_api,
 ):
     """One attempt per request: who pinned what, the ordered phases that belong to
-    it, and its stored outcome -- with the open request in flight and no outcome yet.
+    it, and its stored outcome -- with the running request in flight by its notices.
     """
     from control_plane.models import (
         InferenceNodeSoftwareUpdateRequestRow,
@@ -672,12 +672,13 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
 
     attempts = await _history_of(client, node_id)
     assert len(attempts) == 2
-    # Newest first: the open request, in flight, with no outcome.
+    # Newest first: the running request, in flight, with no outcome.
     assert attempts[0]["version"] == RC_VERSION
     assert attempts[0]["requested_by"] == "admin"
     assert [phase["phase"] for phase in attempts[0]["phases"]] == ["downloading"]
     assert attempts[0]["outcome"] is None
     assert attempts[0]["in_flight"] is True
+    assert attempts[0]["status"] == "Downloading"
     # The older attempt: its notices name it, its outcome is the stored one.
     assert attempts[1]["version"] == "3.0.9"
     assert attempts[1]["requested_by"] is None
@@ -687,6 +688,7 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
     ]
     assert attempts[1]["outcome"] == "healthy"
     assert attempts[1]["in_flight"] is False
+    assert attempts[1]["status"] == "Updated"
 
 
 @pytest.mark.asyncio
@@ -721,16 +723,58 @@ async def test_history_answers_the_stored_outcome_and_its_message(software_updat
     assert attempt["from_version"] == "5.10.2"
     assert attempt["error_report_id"] == "___probe___-report"
     assert attempt["finished_at"] is not None
+    assert attempt["status"] == "Update failed"
+    # in_flight follows the notices alone: the node reported no terminal phase.
+    assert attempt["in_flight"] is True
+
+
+@pytest.mark.asyncio
+async def test_history_of_a_stored_outcome_wins_over_the_notices(software_updates_rc_api):
+    from control_plane.models import (
+        InferenceNodeSoftwareUpdateRequestRow,
+        SoftwareUpdateNoticeRow,
+    )
+
+    client, session_factory, _ = software_updates_rc_api
+    requested_at = datetime.now(UTC) - timedelta(minutes=10)
+    async with session_factory() as session:
+        session.add(
+            InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_id=NODE_ID,
+                version="3.0.9",
+                manifest_sha256="a" * 64,
+                requested_by_user_id=None,
+                requested_at=requested_at,
+                outcome="rolled-back",
+                finished_at=requested_at + timedelta(minutes=3),
+            )
+        )
+        session.add(
+            SoftwareUpdateNoticeRow(
+                inference_node_id=NODE_ID,
+                phase="healthy",
+                message="The update completed",
+                occurred_at=requested_at + timedelta(minutes=1),
+                event_id="___probe___-notice-1",
+                event_sequence=1,
+            )
+        )
+        await session.commit()
+
+    (attempt,) = await _history_of(client, NODE_ID)
+
+    assert attempt["outcome"] == "rolled-back"
+    assert attempt["status"] == "Rolled back"
     assert attempt["in_flight"] is False
 
 
 @pytest.mark.asyncio
-async def test_history_of_a_row_from_before_the_change_has_no_outcome_and_is_not_in_flight(
+async def test_history_of_a_row_from_before_the_change_shows_the_outcome_its_notices_state(
     software_updates_rc_api,
 ):
-    """A request written before outcomes were stored has no outcome and no pin: it is
-    neither in flight nor given an invented outcome, and its phases are the notices
-    after it that name no request, up to the next request."""
+    """A request written before outcomes were stored has no stored outcome: the history
+    answers the last terminal phase its notices reported (the notices after it that name
+    no request, up to the next request), and stores nothing."""
     from control_plane.models import (
         InferenceNodeSoftwareUpdateRequestRow,
         SoftwareUpdateNoticeRow,
@@ -762,13 +806,17 @@ async def test_history_of_a_row_from_before_the_change_has_no_outcome_and_is_not
 
     (attempt,) = await _history_of(client, NODE_ID)
 
-    assert attempt["outcome"] is None
+    assert attempt["outcome"] == "healthy"
+    assert attempt["status"] == "Updated"
     assert attempt["outcome_message"] is None
     assert attempt["from_version"] is None
     assert attempt["error_report_id"] is None
     assert attempt["finished_at"] is None
     assert attempt["in_flight"] is False
     assert [phase["phase"] for phase in attempt["phases"]] == ["healthy"]
+    async with session_factory() as session:
+        stored = await session.scalar(select(InferenceNodeSoftwareUpdateRequestRow.outcome))
+    assert stored is None
 
 
 @pytest.mark.asyncio

@@ -294,8 +294,8 @@ async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -
 
 async def test_a_failed_notice_leaves_the_request_open_and_a_new_request_available(api) -> None:
     # A failed notice ends nothing by itself (the node tries again), so the request
-    # stays open; the operator can request the update again at once, as before the
-    # outcome was recorded.
+    # stays open; a failed phase is terminal, so the update action is available, as it
+    # always was.
     client, sessions, _application = api
     node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
     request_id = await _request_of(sessions, node_id)
@@ -323,7 +323,38 @@ async def test_a_closed_request_shows_its_stored_outcome_and_blocks_nothing(api)
     assert "is running" not in (node["update_unavailable_reason"] or "")
 
 
-async def test_a_request_from_before_outcomes_were_stored_is_not_in_flight(api) -> None:
+async def test_a_request_closed_failed_at_the_deadline_while_running_stays_unavailable(api) -> None:
+    # (a) The stored outcome names the status; whether an update is running is the
+    # phases' answer, as it always was: the last phase is a running one.
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-deadline", "3.3.0-rc.1")
+    request_id = await _request_of(sessions, node_id, outcome="failed")
+    await _notice(sessions, node_id, "downloading", request_id)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["status"] == "Update failed"
+    assert "is running" in node["update_unavailable_reason"]
+
+
+async def test_a_request_closed_healthy_by_the_connected_time_while_switching_stays_unavailable(
+    api,
+) -> None:
+    # (b) Closed healthy after 150 seconds connected, the last notice still switching.
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-switched", "3.3.0-rc.1")
+    request_id = await _request_of(sessions, node_id, outcome="healthy")
+    await _notice(sessions, node_id, "switching", request_id)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["status"] == "Updated"
+    assert "is running" in node["update_unavailable_reason"]
+
+
+async def test_a_request_from_before_outcomes_were_stored_follows_its_phases(api) -> None:
+    # (c) A request that was running across the upgrade: no pin names it and it has no
+    # stored outcome; its phases decide, as they always did.
     client, sessions, _application = api
     node_id = await _connected_node(sessions, "gpu-old", "3.3.0-rc.1")
     await _request_of(sessions, node_id, pinned=False)
@@ -331,7 +362,19 @@ async def test_a_request_from_before_outcomes_were_stored_is_not_in_flight(api) 
 
     node = (await client.get(NODES)).json()["inference_nodes"][0]
 
-    assert node["status"] is None
+    assert node["status"] == "Downloading"
+    assert "is running" in node["update_unavailable_reason"]
+
+
+async def test_a_request_from_before_outcomes_were_stored_shows_its_last_phase(api) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-old-done", "3.3.0-rc.1")
+    await _request_of(sessions, node_id, pinned=False)
+    await _notice(sessions, node_id, "healthy", None)
+
+    node = (await client.get(NODES)).json()["inference_nodes"][0]
+
+    assert node["status"] == "Updated"
     assert "is running" not in (node["update_unavailable_reason"] or "")
 
 

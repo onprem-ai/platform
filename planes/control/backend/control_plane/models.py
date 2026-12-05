@@ -1318,9 +1318,10 @@ class DesiredInferenceNodeModelImageRequestRow(Base):
 
 class InferenceNodeSoftwareUpdateRequestRow(Base):
     """One operator's software update request: the who, the exact pin, and
-    when -- the append-only origin record every update attempt joins onto.
-    The desired row stays authoritative for what is pinned now; this table
-    is the history of every pin ever requested.
+    when -- the origin record every update attempt joins onto, written once
+    and updated once more with its outcome. The desired row stays
+    authoritative for what is pinned now; this table is the history of every
+    pin ever requested.
     """
 
     __tablename__ = "inference_node_software_update_requests"

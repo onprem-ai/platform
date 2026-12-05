@@ -205,6 +205,7 @@ describe('the update history list', () => {
           ],
           in_flight: false,
           outcome: 'healthy',
+          status: 'Updated',
           outcome_message: null,
           finished_at: '2026-09-18T19:02:00Z',
           error_report_id: null,
@@ -220,6 +221,7 @@ describe('the update history list', () => {
           ],
           in_flight: true,
           outcome: null,
+          status: 'Downloading',
           outcome_message: null,
           finished_at: null,
           error_report_id: null,
@@ -233,9 +235,9 @@ describe('the update history list', () => {
       ).not.toBeNull()
     })
     const body = document.body.textContent ?? ''
-    expect(body).toContain('healthy')
+    expect(body).toContain('Status: Updated')
     expect(body).toContain('admin')
-    expect(body).toContain('in flight')
+    expect(body).toContain('Status: Downloading')
     expect(body).toContain('3.1.0-rc.2')
     // The in-flight attempt honestly names its unknown requester.
     expect(body).toContain('an operator')
@@ -255,6 +257,7 @@ describe('the update history list', () => {
           phases: [],
           in_flight: false,
           outcome: 'failed',
+          status: 'Update failed',
           outcome_message: '___probe___ The update of inference node gpu-1 failed.\nCause: no disk space',
           finished_at: '2026-09-18T19:02:00Z',
           error_report_id: reportId,
@@ -269,7 +272,7 @@ describe('the update history list', () => {
     expect(attempt.querySelector('[data-testid="software-update-attempt-versions"]')?.textContent).toContain(
       '3.0.0 -> 3.1.0',
     )
-    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain('failed')
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain('Update failed')
     expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain(
       'Cause: no disk space',
     )
@@ -290,6 +293,7 @@ describe('the update history list', () => {
           phases: [],
           in_flight: false,
           outcome: 'replaced',
+          status: 'Replaced by a later request',
           outcome_message: 'A later update request for this inference node replaced this one.',
           finished_at: '2026-09-18T19:05:00Z',
           error_report_id: null,
@@ -302,7 +306,7 @@ describe('the update history list', () => {
     })
     const attempt = document.body.querySelector('[data-testid="software-update-attempt-3.1.0"]')!
     expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain(
-      'replaced',
+      'Status: Replaced by a later request',
     )
     expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain(
       'A later update request',
@@ -319,9 +323,10 @@ describe('the update history list', () => {
           from_version: null,
           requested_by: null,
           requested_at: '2026-09-18T19:00:00Z',
-          phases: [],
+          phases: [{ phase: 'healthy', message: 'Completed', occurred_at: '2026-09-18T19:02:00Z' }],
           in_flight: false,
-          outcome: null,
+          outcome: 'healthy',
+          status: 'Updated',
           outcome_message: null,
           finished_at: null,
           error_report_id: null,
@@ -336,9 +341,9 @@ describe('the update history list', () => {
     expect(attempt.querySelector('[data-testid="software-update-attempt-versions"]')?.textContent).toContain(
       'N/A -> 3.1.0',
     )
-    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain('N/A')
-    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).not.toContain(
-      'in flight',
+    // The status is the control plane's words, drawn as they are.
+    expect(attempt.querySelector('[data-testid="software-update-attempt-outcome"]')?.textContent).toContain(
+      'Status: Updated',
     )
     expect(attempt.querySelector('[data-testid="software-update-attempt-message"]')?.textContent).toContain('N/A')
     expect(attempt.querySelector('[data-testid="software-update-attempt-report"]')?.textContent).toContain('N/A')

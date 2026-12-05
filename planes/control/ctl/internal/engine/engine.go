@@ -105,6 +105,12 @@ type Stack interface {
 	// removed afterwards, without the service's dependencies, and answers its
 	// output: the database preparation, the certificate check.
 	RunOnce(ctx context.Context, release Release, service string, command []string, output io.Writer) (string, error)
+	// StopRunOnce stops and removes every container RunOnce started for the
+	// service that is still there, and answers nil when none is. Ending the
+	// context of a RunOnce ends only the engine's client program: the
+	// container belongs to the engine and keeps running, so a caller that
+	// ended a RunOnce at a time limit calls this with a context of its own.
+	StopRunOnce(ctx context.Context, service string) error
 	// StartAndWaitHealthy brings the whole stack (services empty) or the named
 	// services and their dependencies to the release: creates or recreates
 	// what is missing or differs, starts what is stopped, removes services the

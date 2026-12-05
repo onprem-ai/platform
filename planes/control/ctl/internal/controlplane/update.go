@@ -431,7 +431,9 @@ func (u *Updater) pullImages(ctx context.Context, release Release, next engine.R
 		return nil
 	case phaseLimitReached(ctx, pullCtx):
 		return u.limitReached("image-download-limit-reached", release, UpdateImagePullTimeout,
-			"downloading its container images", err, []string{
+			"downloading its container images", err,
+			fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+			[]string{
 				"Check the connection from this machine to the image registry.",
 				"Start the update again.",
 			})
@@ -457,7 +459,7 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 	dump, err := u.dumpDatabase(migrationCtx, u.request.UpdateRequestID)
 	if err != nil {
 		if phaseLimitReached(ctx, migrationCtx) {
-			return u.migrationLimitReached(release, err)
+			return u.databaseSaveLimitReached(release, err)
 		}
 		return Unexpected("database-not-saved", fmt.Sprintf(
 			"The database could not be saved before the update to %s, so nothing was changed and %s keeps serving. Saving it said: %v",
@@ -484,7 +486,7 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 	}
 	if err != nil {
 		if phaseLimitReached(ctx, migrationCtx) {
-			return u.migrationLimitReached(release, err)
+			return u.migrationLimitReached(ctx, release, err)
 		}
 		return Unexpected("migration-failed", fmt.Sprintf(
 			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %v",
@@ -493,11 +495,52 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 	return nil
 }
 
-// migrationLimitReached is the failure of the database save and update that
-// passed UpdateMigrationTimeout.
-func (u *Updater) migrationLimitReached(release Release, err error) *Failure {
+// MigrationStopTimeout is how long the update job waits for the engine to
+// stop and remove the database update's container after its limit.
+const MigrationStopTimeout = 2 * time.Minute
+
+// databaseSaveLimitReached is the failure of the database save that passed
+// UpdateMigrationTimeout. The save runs inside the running database's own
+// container and changes nothing in it.
+func (u *Updater) databaseSaveLimitReached(release Release, err error) *Failure {
 	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
-		"saving and updating the database", err, []string{
+		"saving the database", err,
+		fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+		[]string{
+			"Check the size of the database and how busy this machine is.",
+			"Start the update again.",
+		})
+}
+
+// migrationLimitReached is the failure of the database update that passed
+// UpdateMigrationTimeout. Ending the phase's context ends only the engine's
+// client program, not the container it started, so the container is stopped
+// and removed here, with a context of its own (the phase's has ended). The
+// update runs as one transaction (migrations/env.py: no transaction per
+// migration, one commit after the last), so a stopped update leaves the
+// schema as it was. A stop that failed is part of the message, with how to
+// look for the container by hand.
+func (u *Updater) migrationLimitReached(ctx context.Context, release Release, err error) *Failure {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), MigrationStopTimeout)
+	defer cancel()
+	stopErr := u.Stack.StopRunOnce(stopCtx, "init")
+	if stopErr != nil {
+		u.log("The database update's container could not be stopped: %v", stopErr)
+		return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
+			"updating the database", err,
+			fmt.Sprintf("The database update could not be stopped, so it may still run (%s), and %s keeps serving.",
+				errorreportsCrop(errorreports.RedactText(stopErr.Error(), 200), 200), u.previousOr("the running release")),
+			[]string{
+				fmt.Sprintf("List all containers in %s (including stopped ones) and force-remove the one whose name starts with %s-init-run.", u.Stack.Words(), engine.ProjectName),
+				"Check the size of the database and how busy this machine is.",
+				"Start the update again.",
+			})
+	}
+	u.log("Stopped the database update's container.")
+	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
+		"updating the database", err,
+		fmt.Sprintf("The database update was stopped and undone, so nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+		[]string{
 			"Check the size of the database and how busy this machine is.",
 			"Start the update again.",
 		})
@@ -513,14 +556,14 @@ func phaseLimitReached(parent, phase context.Context) bool {
 // limitReached is the expected failure of a phase that passed its limit, in
 // the operator-message layout. It keeps the text of the error the ended
 // command answered, redacted and cropped, and says that nothing was changed.
-func (u *Updater) limitReached(code string, release Release, limit time.Duration, doing string, err error, fix []string) *Failure {
+func (u *Updater) limitReached(code string, release Release, limit time.Duration, doing string, err error, state string, fix []string) *Failure {
 	minutes := fmt.Sprintf("%d minutes", int(limit/time.Minute))
 	return ExpectedLayout(code, OperatorMessage{
 		What: fmt.Sprintf("The update to %s stopped: %s took longer than %s.", release.Name, doing, minutes),
 		Cause: []string{
 			fmt.Sprintf("The limit for this step is %s.", minutes),
-			fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
-			"The ended step said: " + redactPullAnswer(err.Error()),
+			state,
+			"The ended step said: " + errorreportsCrop(errorreports.RedactText(err.Error(), 250), 250),
 		},
 		Fix: fix,
 	})

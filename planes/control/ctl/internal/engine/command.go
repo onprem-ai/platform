@@ -310,6 +310,27 @@ func (c Command) RunOnce(ctx context.Context, release Release, service string, c
 	return c.compose(ctx, release, output, arguments...)
 }
 
+// StopRunOnce removes (with --force: stops first) the one-off containers of a
+// service. Compose labels every container of `compose run` with the project,
+// the service and oneoff=True; the labels are the plain way to find them,
+// because the client that started one (and was ended by its context) is gone.
+func (c Command) StopRunOnce(ctx context.Context, service string) error {
+	found, err := c.docker(ctx, nil, "ps", "--all", "--quiet",
+		"--filter", "label=com.docker.compose.project="+ProjectName,
+		"--filter", "label=com.docker.compose.service="+service,
+		"--filter", "label=com.docker.compose.oneoff=True")
+	if err != nil {
+		return fmt.Errorf("could not list the one-off containers of %s: %w", service, err)
+	}
+	var failures []error
+	for _, container := range strings.Fields(found) {
+		if _, err := c.docker(ctx, nil, "rm", "--force", container); err != nil {
+			failures = append(failures, fmt.Errorf("container %s: %w", container, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
 func waitSeconds(timeout time.Duration) string { return strconv.Itoa(int(timeout.Seconds())) }
 
 // Recreating is this command with Recreate set.

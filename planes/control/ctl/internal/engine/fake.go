@@ -130,6 +130,9 @@ func (f *Fake) RunOnce(ctx context.Context, release Release, service string, com
 	}
 	return f.answer(operation), err
 }
+func (f *Fake) StopRunOnce(_ context.Context, service string) error {
+	return f.record("stop-run-once "+service, Release{})
+}
 func (f *Fake) StartAndWaitHealthy(_ context.Context, release Release, services []string, _ time.Duration, _ io.Writer) error {
 	if err := f.record(strings.TrimSpace("start "+strings.Join(services, " ")), release); err != nil {
 		return err

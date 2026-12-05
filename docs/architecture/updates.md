@@ -252,7 +252,11 @@ change on the release server. Every installation gets it the next time it asks.
   step never stays in progress without end: downloading the images ends after 60
   minutes, and saving the database together with its migrations ends after 30 minutes.
   The installed release keeps serving in both phases, so a phase that reaches its limit
-  ends the step as `failed` with nothing switched. Run it again for the next step. The
+  ends the step as `failed` with nothing switched. At the migration limit the update job
+  first stops and removes the migration's container, because ending the job's command
+  does not end the container; the migrations run as one transaction, so the database
+  undoes a stopped migration. When the container cannot be stopped, the failure says so
+  and how to find the container. Run it again for the next step. The
   update replaces `onprem-ai-ctl`, so the unit that keeps the control plane running
   starts the new program right after it. That start keeps a control plane that runs: it
   brings up only what does not run, and it does not compare the containers with the

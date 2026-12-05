@@ -86,6 +86,7 @@ or the Kubernetes API) can implement it later:
 | `PullImages` | Downloads every image of the release | `compose pull --quiet` |
 | `EngineProxy` | The engine's own proxy setting (HTTPProxy, HTTPSProxy, NoProxy), each empty when unset, read only to diagnose a failed image download | `info --format {{json .}}` |
 | `RunOnce` | Runs one service's command to its end in a removed container: database preparation, the certificate check | `compose run --rm --no-deps` |
+| `StopRunOnce` | Stops and removes the one-off containers of a service that `RunOnce` started and left running, when ending its context ended only the client | `ps --all --filter label=com.docker.compose.{project,service,oneoff}`, `rm --force` |
 | `StartAndWaitHealthy` | Brings the stack, or the named services and their dependencies, to the release and waits until each is healthy; never pulls; names the services that are not healthy | `compose up --detach --pull never --wait [--remove-orphans]` |
 | `StartService` | Creates or starts one service alone, without pulling, and waits until it is healthy | `compose up --detach --no-deps --pull never --wait` |
 | `RestartService` | Restarts one service's existing container (the same container) and waits until it is healthy, at most its timeout, also when the container disappears meanwhile | `compose restart`, then `ps` every 2 seconds |

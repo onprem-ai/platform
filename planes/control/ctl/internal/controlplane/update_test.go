@@ -673,7 +673,7 @@ func TestUpdateFailsWhenTheImagePullPassesItsLimit(t *testing.T) {
 	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "60 minutes")
-	if docker.Ran("run init") || docker.Ran("pg_dump") {
+	if docker.Ran("run init") || docker.Ran("pg_dump") || docker.Ran("stop-run-once") {
 		t.Errorf("the update went on after the download passed its limit: %q", docker.Calls)
 	}
 }
@@ -684,9 +684,58 @@ func TestUpdateFailsWhenTheMigrationsPassTheirLimit(t *testing.T) {
 
 	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
-	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
 	if !docker.Ran("pg_dump") || !docker.Ran("run init") {
 		t.Errorf("the database was not saved before its migrations started: %q", docker.Calls)
+	}
+	// The container the limit left running is stopped, after the migration
+	// began and for the migration's service, before the failure is answered.
+	callOrder(t, docker, "run init", "stop-run-once init")
+	if !strings.Contains(failure.Message, "stopped and undone") {
+		t.Errorf("the message does not say the migration was stopped: %s", failure.Message)
+	}
+}
+
+func TestAMigrationThatCannotBeStoppedAtItsLimitSaysSoAndHowToFindIt(t *testing.T) {
+	updater, machine, docker, sha := installedForUpdate(t)
+	docker.Block = func(operation string) bool { return operation == "run init" }
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "stop-run-once") {
+			return errors.New("___probe___ cannot remove the container")
+		}
+		return nil
+	}
+
+	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	for _, want := range []string{"___probe___ cannot remove the container", "may still run", "onprem-ai-control-plane-init-run", "force-remove"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the message lacks %q: %s", want, failure.Message)
+		}
+	}
+	if strings.Contains(failure.Message, "stopped and undone") {
+		t.Errorf("the message says the migration was stopped: %s", failure.Message)
+	}
+}
+
+func TestAnOrdinaryMigrationFailureDoesNotStopAContainer(t *testing.T) {
+	updater, _, docker, sha := installedForUpdate(t)
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "run init") {
+			return errors.New("___probe___ migration failed")
+		}
+		return nil
+	}
+
+	err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	var failure *UpdateFailure
+	if !errors.As(err, &failure) || failure.Phase != PhaseFailed {
+		t.Fatalf("want failed, got %v", err)
+	}
+	if docker.Ran("stop-run-once") {
+		t.Errorf("a container was stopped after an ordinary failure: %q", docker.Calls)
 	}
 }
 

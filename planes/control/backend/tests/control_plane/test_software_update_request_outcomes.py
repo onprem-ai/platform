@@ -5,6 +5,11 @@ the node reports, its update notices and the deadline.
 the open request, its notices and the node's connection from the database, and writes
 the outcome with one conditional update, so two control-plane backend instances that
 settle the same request write one outcome and one error report.
+
+Recording an outcome only observes the update: the seam tests pin that a failed notice
+and the deadline leave the pin and the desired state as they were, and that a
+rolled-back notice withdraws the pin and tells the caller exactly as the notice ingest
+always has.
 """
 
 import uuid
@@ -14,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.error_reports.rings import (
@@ -34,7 +39,9 @@ from control_plane.models import (
     SoftwareUpdateNoticeRow,
 )
 from control_plane.package_store import MemoryPackageStore
+from control_plane.stored_moments import as_utc
 from control_plane.software_updates import request_outcomes
+from control_plane.software_updates.outcome_runner import record_software_update_outcomes_once
 from control_plane.software_updates.domain import (
     SoftwareUpdateNoticeRecord,
     software_update_notice_record_from_protobuf,
@@ -172,22 +179,29 @@ def test_rolled_back_notice_ends_it():
     )
 
 
-def test_failed_notice_is_not_final_before_the_settle_time():
+def test_a_failed_notice_leaves_the_request_open_until_the_deadline():
+    """The pin stays after a failed notice and the node tries the release again with its
+    next desired state, so a failure ends nothing by itself: the deadline does, and its
+    message names the failure."""
     failed_at = T0 + timedelta(seconds=60)
-    assert (
-        decide(notices=[notice("failed", "m", failed_at)], now=failed_at + timedelta(seconds=149))
-        is None
-    )
+    notices = [notice("failed", "marker not cleared", failed_at)]
+    assert decide(notices=notices, now=failed_at + FAILED_NOTICE_SETTLE_TIME) is None
+    assert decide(notices=notices, now=T0 + timedelta(minutes=29, seconds=59)) is None
+    outcome = decide(notices=notices, now=T0 + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE)
+    assert outcome is not None and outcome.outcome == "failed"
+    assert "Cause: failed: marker not cleared" in (outcome.outcome_message or "")
 
 
-def test_failed_notice_is_final_after_the_settle_time():
-    failed_at = T0 + timedelta(seconds=60)
+def test_a_failed_notice_then_a_retry_that_ends_healthy_is_healthy():
+    notices = [
+        notice("failed", "the download stopped", T0 + timedelta(minutes=1)),
+        notice("downloading", "again", T0 + timedelta(minutes=8)),
+        notice("healthy", "ok", T0 + timedelta(minutes=12)),
+    ]
     outcome = decide(
-        notices=[notice("failed", "marker not cleared", failed_at)],
-        now=failed_at + timedelta(seconds=150),
+        notices=notices, reported_version=REQUESTED, now=T0 + timedelta(minutes=12)
     )
-    assert outcome is not None
-    assert outcome.outcome == "failed" and outcome.outcome_message == "marker not cleared"
+    assert outcome is not None and outcome.outcome == "healthy"
 
 
 def test_failed_then_healthy_is_not_failed():
@@ -314,7 +328,7 @@ async def _open_request(
         pin.version = version
         pin.manifest_sha256 = "a" * 64
         pin.requested_at = requested_at
-        pin.withdrawn_at = None
+        pin.rolled_back_at = None
         pin.inference_node_software_update_request_id = request_id
         await session.commit()
     return request_id
@@ -352,6 +366,22 @@ async def _rows(
         pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
     assert request_row is not None and pin_row is not None
     return request_row, pin_row
+
+
+async def _the_update_as_it_stands(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> tuple[dict[str, Any], int]:
+    """Every column of the node's pin, and the node's desired state revision: what the
+    update procedures act on. A push of a new desired state makes a new revision."""
+    async with session_factory() as session:
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+        node = await session.get(InferenceNodeRow, NODE_ID)
+    assert pin_row is not None and node is not None
+    pin = {
+        attribute.key: getattr(pin_row, attribute.key)
+        for attribute in inspect(DesiredInferenceNodeLifecycleManagerReleaseRow).column_attrs
+    }
+    return pin, node.desired_state_revision
 
 
 def _node_error_report(error_report_id: str, occurred_at: datetime) -> ErrorReportRow:
@@ -409,7 +439,7 @@ async def test_notice_without_a_request_id_closes_the_open_request_by_time(sessi
     )
     assert withdrawn
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "rolled-back" and pin_row.withdrawn_at is not None
+    assert request_row.outcome == "rolled-back" and pin_row.rolled_back_at is not None
     assert request_row.outcome_message == "___probe___ went back to 5.10.2"
 
 
@@ -417,8 +447,9 @@ async def test_a_notice_naming_a_request_the_control_plane_does_not_hold_belongs
     sessions,
 ):
     """A restored database, or a node moved from another control plane: the notice is
-    stored with the id the node named, and it neither ends the open request nor
-    withdraws its pin."""
+    stored with the id the node named, and it does not end the open request. The pin is
+    withdrawn by the rolled-back notice as the notice ingest always did, by its time
+    and not by the request it names."""
     requested_at = datetime.now(UTC) - timedelta(minutes=5)
     inference_node_session_id, request_id = await _node_with_open_request(
         sessions, requested_at=requested_at
@@ -436,15 +467,18 @@ async def test_a_notice_naming_a_request_the_control_plane_does_not_hold_belongs
         occurred_at=requested_at + timedelta(minutes=1),
         event_id="___probe___-unknown-request",
     )
-    assert not withdrawn
+    assert withdrawn
     async with sessions() as session:
         stored = (await session.scalars(select(SoftwareUpdateNoticeRow))).one()
     assert stored.inference_node_software_update_request_id == unknown_request_id
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome is None and pin_row.withdrawn_at is None
+    assert request_row.outcome is None and pin_row.rolled_back_at is not None
 
 
-async def test_late_notice_of_an_earlier_request_does_not_touch_the_new_one(sessions):
+async def test_late_notice_of_an_earlier_request_does_not_end_the_new_one(sessions):
+    """A notice that names the earlier request is not the new request's notice, so the
+    new request stays open. The pin is the notice ingest's, as always: a rolled-back
+    notice after the new request was made withdraws it."""
     requested_at = datetime.now(UTC) - timedelta(minutes=10)
     inference_node_session_id, request_a = await _node_with_open_request(
         sessions, requested_at=requested_at
@@ -469,36 +503,36 @@ async def test_late_notice_of_an_earlier_request_does_not_touch_the_new_one(sess
         occurred_at=requested_at + timedelta(minutes=3),
         event_id="___probe___-late-rolled-back",
     )
-    assert not withdrawn
+    assert withdrawn
     request_row_b, pin_row = await _rows(sessions, request_b)
-    assert request_row_b.outcome is None and pin_row.withdrawn_at is None
+    assert request_row_b.outcome is None and pin_row.rolled_back_at is not None
     async with sessions() as session:
         stored = (await session.scalars(select(SoftwareUpdateNoticeRow))).one()
     assert stored.inference_node_software_update_request_id == request_a
 
 
-async def test_failed_request_withdraws_the_pin_and_keeps_the_report_id(sessions):
+async def test_rolled_back_request_keeps_the_report_the_node_sent(sessions):
     requested_at = datetime.now(UTC) - timedelta(minutes=10)
     _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
-    failed_at = requested_at + timedelta(minutes=2)
+    rolled_back_at = requested_at + timedelta(minutes=2)
     await _add_notice(
         sessions,
-        phase="failed",
+        phase="rolled-back",
         message="___probe___ the new release did not report healthy",
-        occurred_at=failed_at,
+        occurred_at=rolled_back_at,
         request_id=request_id,
     )
     the_report_the_node_sent = "01aaaaaa-0000-7000-8000-0000000000a1"
     async with sessions() as session:
-        session.add(_node_error_report(the_report_the_node_sent, failed_at))
+        session.add(_node_error_report(the_report_the_node_sent, rolled_back_at))
         await session.commit()
     async with sessions() as session:
         outcome = await settle_open_software_update_request(
-            session, NODE_ID, now=failed_at + FAILED_NOTICE_SETTLE_TIME
+            session, NODE_ID, now=datetime.now(UTC)
         )
-    assert outcome is not None and outcome.outcome == "failed"
-    request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "failed" and pin_row.withdrawn_at is not None
+    assert outcome is not None and outcome.outcome == "rolled-back"
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "rolled-back"
     assert request_row.outcome_message == "___probe___ the new release did not report healthy"
     assert request_row.error_report_id == the_report_the_node_sent
 
@@ -533,7 +567,8 @@ async def test_deadline_failure_writes_one_error_report(sessions, error_reports)
     await drain_seed_tasks()
     request_row, pin_row = await _rows(sessions, request_id)
     assert request_row.outcome == "failed" and request_row.error_report_id is not None
-    assert pin_row.withdrawn_at is not None
+    # Recording the outcome leaves the pin in force, as the update left it.
+    assert pin_row.rolled_back_at is None
     message = request_row.outcome_message or ""
     assert "did not finish in 30 minutes" in message
     assert message.splitlines()[-1] == f"Report: {request_row.error_report_id}"
@@ -615,7 +650,7 @@ async def test_hello_on_the_requested_release_without_a_healthy_notice_stays_ope
     _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
     await _hello(sessions, REQUESTED)
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome is None and pin_row.withdrawn_at is None
+    assert request_row.outcome is None and pin_row.rolled_back_at is None
 
 
 async def test_hello_on_the_release_then_a_rollback_ends_rolled_back(sessions):
@@ -639,7 +674,7 @@ async def test_hello_on_the_release_then_a_rollback_ends_rolled_back(sessions):
     )
     assert withdrawn
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "rolled-back" and pin_row.withdrawn_at is not None
+    assert request_row.outcome == "rolled-back" and pin_row.rolled_back_at is not None
 
 
 async def test_hello_on_the_release_then_a_healthy_notice_ends_healthy(sessions):
@@ -660,7 +695,7 @@ async def test_hello_on_the_release_then_a_healthy_notice_ends_healthy(sessions)
     )
     assert not withdrawn
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "healthy" and pin_row.withdrawn_at is None
+    assert request_row.outcome == "healthy" and pin_row.rolled_back_at is None
     assert request_row.finished_at is not None and request_row.error_report_id is None
 
 
@@ -694,8 +729,9 @@ async def test_a_failure_to_decide_is_reported_and_the_hello_still_registers(
 async def test_a_failure_to_decide_after_a_notice_is_reported_and_the_replay_decides(
     sessions, monkeypatch: pytest.MonkeyPatch
 ):
-    """The notice is stored and published although deciding failed; the node's replay
-    of the same notice finds it stored and decides the request."""
+    """The notice is stored, withdraws the pin and is published although deciding
+    failed, and the caller is told of the withdrawal as before; the node's replay of
+    the same notice finds it stored and decides the request, and withdraws nothing."""
     requested_at = datetime.now(UTC) - timedelta(minutes=3)
     inference_node_session_id, request_id = await _node_with_open_request(
         sessions, requested_at=requested_at
@@ -726,7 +762,7 @@ async def test_a_failure_to_decide_after_a_notice_is_reported_and_the_replay_dec
         software_update_request_id=str(request_id),
     )
     occurred_at = requested_at + timedelta(minutes=1)
-    assert not await ingester.record_software_update_notice(
+    assert await ingester.record_software_update_notice(
         inference_node_id=NODE_ID,
         inference_node_session_id=inference_node_session_id,
         notice=rolled_back,
@@ -734,11 +770,11 @@ async def test_a_failure_to_decide_after_a_notice_is_reported_and_the_replay_dec
         event_id="___probe___-rolled-back-replayed",
     )
     assert len(published) == 1 and len(reports) == 1
-    request_row, _pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome is None
+    request_row, pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None and pin_row.rolled_back_at is not None
 
     monkeypatch.setattr(request_outcomes, "settle_open_software_update_request", working_settle)
-    assert await ingester.record_software_update_notice(
+    assert not await ingester.record_software_update_notice(
         inference_node_id=NODE_ID,
         inference_node_session_id=inference_node_session_id,
         notice=rolled_back,
@@ -747,7 +783,7 @@ async def test_a_failure_to_decide_after_a_notice_is_reported_and_the_replay_dec
     )
     assert len(published) == 1
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome == "rolled-back" and pin_row.withdrawn_at is not None
+    assert request_row.outcome == "rolled-back" and pin_row.rolled_back_at is not None
 
 
 async def test_hello_on_the_old_release_leaves_the_request_open(sessions):
@@ -755,7 +791,7 @@ async def test_hello_on_the_old_release_leaves_the_request_open(sessions):
     _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
     await _hello(sessions, RUNNING)
     request_row, pin_row = await _rows(sessions, request_id)
-    assert request_row.outcome is None and pin_row.withdrawn_at is None
+    assert request_row.outcome is None and pin_row.rolled_back_at is None
 
 
 async def test_node_with_no_open_request_is_left_alone(sessions):
@@ -764,3 +800,109 @@ async def test_node_with_no_open_request_is_left_alone(sessions):
         assert await settle_open_software_update_request(
             session, NODE_ID, now=datetime.now(UTC)
         ) is None
+
+
+# --- The seam: recording an outcome changes nothing in the update ------------------------
+
+
+async def test_seam_a_failed_notice_leaves_the_pin_and_pushes_nothing(sessions):
+    """A failed notice changes nothing the update procedures act on: the pin keeps
+    every column, the caller is told nothing was withdrawn (so it pushes no desired
+    state), and the request stays open past the settle time, because the node tries
+    the release again."""
+    requested_at = datetime.now(UTC) - timedelta(minutes=10)
+    inference_node_session_id, request_id = await _node_with_open_request(
+        sessions, requested_at=requested_at
+    )
+    before = await _the_update_as_it_stands(sessions)
+    failed_at = requested_at + timedelta(minutes=2)
+    withdrawn = await SoftwareUpdateIngester(sessions, _NoBus()).record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="failed",
+            message="___probe___ the download stopped",
+            event_sequence=1,
+        ),
+        occurred_at=failed_at,
+        event_id="___probe___-failed",
+    )
+    assert not withdrawn
+    assert await _the_update_as_it_stands(sessions) == before
+    async with sessions() as session:
+        assert (
+            await settle_open_software_update_request(
+                session, NODE_ID, now=failed_at + timedelta(minutes=10)
+            )
+            is None
+        )
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None
+    assert await _the_update_as_it_stands(sessions) == before
+
+
+async def test_seam_the_deadline_records_failed_and_leaves_the_pin(sessions, error_reports):
+    """The periodic pass ends a request at its deadline: it writes the outcome and its
+    error report, and the pin and the desired state revision stay as they were."""
+    requested_at = datetime.now(UTC) - timedelta(minutes=40)
+    _session_id, request_id = await _node_with_open_request(sessions, requested_at=requested_at)
+    await _add_notice(
+        sessions,
+        phase="failed",
+        message="___probe___ the download stopped",
+        occurred_at=requested_at + timedelta(minutes=2),
+        request_id=None,
+    )
+    before = await _the_update_as_it_stands(sessions)
+    await record_software_update_outcomes_once(
+        sessions, None, now=requested_at + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+    )
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "failed" and request_row.error_report_id is not None
+    assert "Cause: failed: ___probe___ the download stopped" in (
+        request_row.outcome_message or ""
+    )
+    assert await _the_update_as_it_stands(sessions) == before
+
+
+async def test_seam_a_rolled_back_notice_withdraws_the_pin_as_the_ingest_always_did(sessions):
+    """The one withdrawal: a rolled-back notice at or after the pin's request time sets
+    the pin's rolled_back_at to the notice's time and answers True, so the caller
+    pushes a desired state without the pin. Nothing else of the pin changes, and a
+    second rolled-back notice withdraws nothing more."""
+    requested_at = datetime.now(UTC) - timedelta(minutes=5)
+    inference_node_session_id, request_id = await _node_with_open_request(
+        sessions, requested_at=requested_at
+    )
+    pin_before, revision_before = await _the_update_as_it_stands(sessions)
+    ingester = SoftwareUpdateIngester(sessions, _NoBus())
+    rolled_back_at = requested_at + timedelta(minutes=1)
+    assert await ingester.record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="rolled-back", message="___probe___ went back", event_sequence=1
+        ),
+        occurred_at=rolled_back_at,
+        event_id="___probe___-rolled-back-seam",
+    )
+    pin_after, revision_after = await _the_update_as_it_stands(sessions)
+    assert as_utc(pin_after.pop("rolled_back_at")) == rolled_back_at
+    assert pin_before.pop("rolled_back_at") is None
+    assert pin_after == pin_before
+    # The push is the caller's (it follows the True answer), never this ingest's.
+    assert revision_after == revision_before
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "rolled-back"
+
+    assert not await ingester.record_software_update_notice(
+        inference_node_id=NODE_ID,
+        inference_node_session_id=inference_node_session_id,
+        notice=pb.SoftwareUpdateNotice(
+            phase="rolled-back", message="___probe___ went back again", event_sequence=2
+        ),
+        occurred_at=rolled_back_at + timedelta(minutes=1),
+        event_id="___probe___-rolled-back-seam-again",
+    )
+    _request_row, pin_row = await _rows(sessions, request_id)
+    assert as_utc(pin_row.rolled_back_at) == rolled_back_at

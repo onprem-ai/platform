@@ -293,7 +293,8 @@ async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -
 
 
 async def test_node_with_an_open_request_is_in_flight_even_with_a_failed_notice(api) -> None:
-    # a failed notice inside the settle time: the request is still open
+    # a failed notice ends nothing by itself (the node tries again): the request is
+    # still open until a healthy or rolled-back notice or its deadline
     client, sessions, _application = api
     node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
     request_id = await _request_of(sessions, node_id)

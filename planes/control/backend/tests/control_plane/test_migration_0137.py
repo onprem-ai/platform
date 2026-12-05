@@ -1,6 +1,6 @@
 """Migration 0137: the update request's outcome columns start NULL for every existing
-request, a pin keeps its withdrawal time under the new name, and the downgrade restores
-the old name with its value."""
+request, a pin keeps its rollback time as it was, and the downgrade removes only what
+the upgrade added."""
 
 import importlib.util
 import uuid
@@ -61,7 +61,7 @@ def _insert_request(connection, migration, outcome: str) -> None:
     )
 
 
-def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> None:
+def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_rollback() -> None:
     migration = _load()
     assert (migration.revision, migration.down_revision) == (
         "0137_update_request_outcome",
@@ -79,11 +79,15 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> N
             assert request["outcome_message"] is None
             assert request["finished_at"] is None and request["error_report_id"] is None
             pin = connection.execute(sa.text(f"SELECT * FROM {migration.PINS}")).mappings().one()
-            assert pin["withdrawn_at"] == ROLLED_BACK_AT
+            # Nothing is renamed: the pin keeps its rollback time under its own name.
+            assert pin["rolled_back_at"] == ROLLED_BACK_AT
             assert pin[migration.REQUEST_ID] is None
-            # A pin withdrawn before the migration was not announced as withdrawn.
-            assert pin["withdrawal_announced_at"] is None
-            assert "rolled_back_at" not in pin
+            assert set(pin.keys()) == {
+                "inference_node_id",
+                "version",
+                "rolled_back_at",
+                migration.REQUEST_ID,
+            }
             notice = connection.execute(sa.text(f"SELECT * FROM {migration.NOTICES}")).mappings().one()
             assert notice[migration.REQUEST_ID] is None
             # A notice holds the request the node named, a statement and no reference;
@@ -109,10 +113,11 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> N
                 _insert_request(connection, migration, "unknown")
 
             migration.downgrade()
-            pin_columns = _columns(connection, migration.PINS)
-            assert "rolled_back_at" in pin_columns and "withdrawn_at" not in pin_columns
-            assert migration.REQUEST_ID not in pin_columns
-            assert "withdrawal_announced_at" not in pin_columns
+            assert _columns(connection, migration.PINS) == {
+                "inference_node_id",
+                "version",
+                "rolled_back_at",
+            }
             assert migration.REQUEST_ID not in _columns(connection, migration.NOTICES)
             assert "outcome" not in _columns(connection, migration.REQUESTS)
             restored = connection.execute(sa.text(f"SELECT rolled_back_at FROM {migration.PINS}")).scalar_one()

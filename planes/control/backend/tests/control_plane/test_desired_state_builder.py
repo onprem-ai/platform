@@ -408,11 +408,17 @@ async def test_a_changed_replica_removal_grace_is_a_new_revision_with_the_same_r
     await engine.dispose()
 
 
-async def _desired_state_with_pin(tmp_path, request_id: uuid.UUID | None) -> pb.DesiredState:
+async def _desired_state_with_pin(
+    tmp_path, monkeypatch, request_id: uuid.UUID | None
+) -> pb.DesiredState:
     from control_plane.models import (
         DesiredInferenceNodeLifecycleManagerReleaseRow,
         InferenceNodeSoftwareUpdateRequestRow,
     )
+    from tests.control_plane.release_server_fake import control_plane_runs
+
+    # The pin names this control plane's own release; any other pin is stale and unsent.
+    control_plane_runs(monkeypatch, tmp_path, "5.10.4")
 
     engine, sessions = await create_sqlite_sessions(tmp_path / "pin.sqlite")
     inference_node_id = uuid.uuid4()
@@ -448,16 +454,18 @@ async def _desired_state_with_pin(tmp_path, request_id: uuid.UUID | None) -> pb.
 
 
 @pytest.mark.asyncio
-async def test_pin_spec_carries_the_request_id(tmp_path) -> None:
+async def test_pin_spec_carries_the_request_id(tmp_path, monkeypatch) -> None:
     request_id = uuid.uuid4()
-    desired_state = await _desired_state_with_pin(tmp_path, request_id)
+    desired_state = await _desired_state_with_pin(tmp_path, monkeypatch, request_id)
     assert desired_state.lifecycle_manager_release.version == "5.10.4"
     assert desired_state.lifecycle_manager_release.software_update_request_id == str(request_id)
 
 
 @pytest.mark.asyncio
-async def test_pin_written_before_the_change_carries_an_empty_request_id(tmp_path) -> None:
-    desired_state = await _desired_state_with_pin(tmp_path, None)
+async def test_pin_written_before_the_change_carries_an_empty_request_id(
+    tmp_path, monkeypatch
+) -> None:
+    desired_state = await _desired_state_with_pin(tmp_path, monkeypatch, None)
     assert desired_state.lifecycle_manager_release.version == "5.10.4"
     assert desired_state.lifecycle_manager_release.software_update_request_id == ""
 

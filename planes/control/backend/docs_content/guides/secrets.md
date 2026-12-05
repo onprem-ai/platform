@@ -1,7 +1,7 @@
 ---
 title: Secrets
 order: 36
-topic: Files on the machine
+topic: Machine administration
 description: The secret files the control plane needs, where they come from, and what changing one costs.
 ---
 

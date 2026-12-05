@@ -1,6 +1,6 @@
 ---
 title: Model logs
-order: 5
+order: 12
 topic: Models
 description: Read a model's deployment log, even days later, follow a running model's live output from the Servers page, and read an inference node's own, kernel and out-of-memory daemon logs through the API.
 ---

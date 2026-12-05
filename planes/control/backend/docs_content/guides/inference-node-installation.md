@@ -1,6 +1,6 @@
 ---
 title: Installing, updating, moving and removing an inference node
-order: 23
+order: 7
 topic: Installation
 description: The one-line install of an inference node, the commands on the machine itself, updating it from the command line, adding it back or moving it to another control plane, and removing it completely.
 ---

@@ -1,6 +1,6 @@
 ---
 title: Installing on KVM and libvirt
-order: 22
+order: 6
 topic: Installation
 description: One VM for the control plane, GPU VMs added and removed as demand changes.
 ---

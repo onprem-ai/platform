@@ -1,7 +1,7 @@
 ---
 title: Scripts and Agents
-order: 16
-topic: Scripts and agents
+order: 23
+topic: Control plane API and agents
 description: Operate the control plane without the browser: control plane API keys and their scopes, the HTTP API and its OpenAPI document, the MCP endpoint for agents, and the command line.
 ---
 

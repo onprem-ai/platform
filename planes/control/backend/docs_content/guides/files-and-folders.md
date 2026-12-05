@@ -1,7 +1,7 @@
 ---
 title: Files and folders on the machine
 order: 34
-topic: Files on the machine
+topic: Machine administration
 description: Where the platform keeps its files on a Linux machine - your settings, the program, the data and the secrets - who writes each one, what each place promises across releases, and which file to edit for what.
 ---
 

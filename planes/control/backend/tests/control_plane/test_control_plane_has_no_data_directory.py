@@ -141,7 +141,7 @@ def test_the_guide_keeps_its_frontmatter(guide: str) -> None:
     frontmatter = guide.split("---\n")[1]
     assert "title: Data directories" in frontmatter
     assert "order: 35" in frontmatter
-    assert "topic: Files on the machine" in frontmatter
+    assert "topic: Machine administration" in frontmatter
     assert re.search(r"^description: \S", frontmatter, re.M)
 
 

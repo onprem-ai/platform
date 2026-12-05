@@ -1,7 +1,7 @@
 ---
 title: Error reports for failed requests
 order: 39
-topic: Operation and diagnosis
+topic: Errors and debugging
 description: Which traces a failed request leaves (an error report, an audit event, a log line, a count for the alerts), the built-in rules, and how an administrator refines them under Configuration → Diagnostics → Error trace policy.
 ---
 

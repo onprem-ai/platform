@@ -1,6 +1,6 @@
 ---
 title: Installing and updating the control plane
-order: 18
+order: 2
 topic: Installation
 description: The one-line install of the control plane, its command line onprem-ai-ctl, what it leaves on the machine, how it updates itself, and how it is removed.
 ---

@@ -1,6 +1,6 @@
 ---
 title: API Overview
-order: 8
+order: 15
 topic: Inference API
 description: The gateway surface: /v1 endpoints with one path per schema, passthrough APIs, auth, and the error envelope.
 ---

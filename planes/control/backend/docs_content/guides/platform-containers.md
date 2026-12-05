@@ -1,7 +1,7 @@
 ---
 title: Finding the platform's containers on a machine
 order: 37
-topic: Files on the machine
+topic: Machine administration
 description: How a machine administrator tells the containers, networks and volumes of the platform apart from other containers with docker ps or podman ps, by name prefix and by label.
 ---
 

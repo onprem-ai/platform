@@ -1,7 +1,7 @@
 ---
 title: Data directories
 order: 35
-topic: Files on the machine
+topic: Machine administration
 description: Where each inference node keeps its files, how to change its cached file set directory, and how to bring model weights you already have.
 ---
 

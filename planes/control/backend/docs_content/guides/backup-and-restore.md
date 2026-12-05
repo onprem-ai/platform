@@ -1,7 +1,7 @@
 ---
 title: Backing up and restoring
 order: 38
-topic: Operation and diagnosis
+topic: Machine administration
 description: What to back up on the control plane and on an inference node, how to make a consistent backup, and how to restore the control plane onto the same or a new machine.
 ---
 

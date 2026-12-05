@@ -1,6 +1,6 @@
 ---
 title: Grafana
-order: 14
+order: 21
 topic: Integrations
 description: Read the control plane's metrics in your own Grafana: a Prometheus data source with a control plane API key that may only read metrics, a dashboard for inference and hardware to import, what the data source can and cannot do, and why the metric names can change.
 ---

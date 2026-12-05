@@ -1,6 +1,6 @@
 ---
 title: Installing on Nutanix AHV
-order: 21
+order: 5
 topic: Installation
 description: One VM for the control plane, GPU VMs added and removed as demand changes.
 ---

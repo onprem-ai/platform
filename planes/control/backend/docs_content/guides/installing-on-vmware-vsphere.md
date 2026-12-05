@@ -1,6 +1,6 @@
 ---
 title: Installing on VMware vSphere
-order: 19
+order: 3
 topic: Installation
 description: One VM for the control plane, GPU VMs added and removed as demand changes.
 ---

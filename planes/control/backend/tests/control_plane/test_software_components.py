@@ -259,6 +259,7 @@ async def _request_of(
             requested_by_user_id=None, requested_at=now - timedelta(minutes=1),
             outcome=outcome, finished_at=None if outcome is None else now,
         ))
+        await session.flush()
         if pinned:
             session.add(DesiredInferenceNodeLifecycleManagerReleaseRow(
                 inference_node_id=node_id, version=TARGET, manifest_sha256="a" * 64,

@@ -639,6 +639,7 @@ async def test_the_history_assembles_requests_notices_and_outcomes(
                 requested_at=earlier,
             )
         )
+        await session.flush()
         session.add(
             DesiredInferenceNodeLifecycleManagerReleaseRow(
                 inference_node_id=node_id,

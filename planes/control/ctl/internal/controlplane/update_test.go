@@ -758,7 +758,7 @@ func TestUpdateFailsWhenTheMigrationsPassTheirLimit(t *testing.T) {
 	// The container is removed, then the migration's database session is ended
 	// by its name and checked gone, before the failure is answered.
 	callOrder(t, docker, "exec postgres pg_dump", "run init", "stop-run-once init", "exec postgres psql", "exec postgres psql")
-	if !docker.Ran("application_name = '"+UpdateMigrationApplicationName+"'") {
+	if !docker.Ran("application_name = '" + UpdateMigrationApplicationName + "'") {
 		t.Errorf("the migration's session was not ended by its name: %q", docker.Calls)
 	}
 	for _, want := range []string{"container is removed and its database session is gone", "starting the update again is safe"} {
@@ -921,4 +921,3 @@ func TestTheInitStepNamesItsMigrationSession(t *testing.T) {
 		t.Errorf("control_plane/initialize.py does not hold %s", want)
 	}
 }
-

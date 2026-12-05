@@ -917,7 +917,10 @@ class InferenceNodeRegistry:
                 )
             await database_session.commit()
             # The hello names the release the node runs: a node that connects on the
-            # release of its open software update request ends that request healthy.
+            # release of its open software update request ends that request healthy
+            # only once a healthy notice came or its connection has lasted the settle
+            # time; the hello alone decides nothing, so this call settles a request a
+            # notice or the periodic pass already made decidable.
             # A failure to decide is reported and does not refuse the connection.
             await settle_open_software_update_request_or_report(
                 database_session, inference_node_id, now=current_time

@@ -196,6 +196,7 @@ from control_plane.devops_agent.service import (
 )
 from control_plane.management import InferenceManagementService, ManagementServer
 from control_plane.certificate_maintenance import start_certificate_maintenance_runner
+from control_plane.software_updates.outcome_runner import start_software_update_outcome_runner
 from control_plane.transport_endpoint_health import start_transport_endpoint_health_check
 from control_plane.ip_locations import (
     IpLocationLookup,
@@ -489,6 +490,7 @@ async def lifespan(application: FastAPI):
     snapshot_request_task: asyncio.Task | None = None
     node_liveness_series_task: asyncio.Task | None = None
     certificate_maintenance_task: asyncio.Task | None = None
+    software_update_outcome_task: asyncio.Task | None = None
     transport_endpoint_health_task: asyncio.Task | None = None
     ip_location_lookup_task: asyncio.Task | None = None
     # The one pool for the license server's location and public address answers. The
@@ -949,6 +951,9 @@ async def lifespan(application: FastAPI):
         # and the edge proxy's built-in certificates are issued from it.
         await require_active_root(session_factory)
         certificate_maintenance_task = start_certificate_maintenance_runner(session_factory)
+        # Decides open software update requests (a settled failure, the deadline, a
+        # healthy node whose notice was lost) without a page or a node message.
+        software_update_outcome_task = start_software_update_outcome_runner(application)
         # The one client the gateway's health check uses also asks the transport
         # endpoint: both are plain HTTP on the compose network.
         transport_endpoint_health_task = start_transport_endpoint_health_check(
@@ -1040,6 +1045,9 @@ async def lifespan(application: FastAPI):
         if certificate_maintenance_task is not None:
             certificate_maintenance_task.cancel()
             await asyncio.gather(certificate_maintenance_task, return_exceptions=True)
+        if software_update_outcome_task is not None:
+            software_update_outcome_task.cancel()
+            await asyncio.gather(software_update_outcome_task, return_exceptions=True)
         if transport_endpoint_health_task is not None:
             transport_endpoint_health_task.cancel()
             await asyncio.gather(transport_endpoint_health_task, return_exceptions=True)

@@ -1668,7 +1668,7 @@ func runNode(args []string) error {
 				handled := updater.Pin{
 					Version: pinnedRelease, ManifestSHA256: pin.GetManifestSha256(),
 					EnterMaintenanceBeforeSwitch: pin.GetEnterMaintenanceBeforeSwitch(),
-					SoftwareUpdateRequestID:     pin.GetSoftwareUpdateRequestId(),
+					SoftwareUpdateRequestID:      pin.GetSoftwareUpdateRequestId(),
 				}
 				switching, unexpectedErr := updateConsumer.HandlePin(ctx, desiredState.GetDesiredStateRevision(), handled)
 				if unexpectedErr != nil {

@@ -283,7 +283,9 @@ The platform holds no update rule and compares no releases as older or newer. It
 
 - **The request matches the answer.** An update request names the release the release
   server names now, or it is refused with HTTP 409 and the release it offers instead.
-- **One update at a time.** No update starts while one is running.
+- **One update at a time.** No update starts while one is running. For an inference
+  node, a request while its earlier request is open is refused (below, "How an
+  inference node's update ends").
 - **The settings in effect are in the config file.** An update does not start on a
   machine that has an administrator's setting in effect which
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only
@@ -303,6 +305,116 @@ We do not put an update rule into installed code, because installed code cannot
 change: a rule shipped in a release, or a record read by its strict reader, is fixed
 for as long as that release runs somewhere, and the first rule it did not foresee cannot
 reach it (`docs/learnings/261124-update-paths-cover-only-inference-nodes.md`).
+
+## How an inference node's update ends
+
+The control plane records how each update request of an inference node ended, as it
+does for its own update (`control_plane_software_update_requests`). The record observes
+the update: it changes nothing in what the control plane or the inference node does.
+
+### The stored outcome
+
+`inference_node_software_update_requests` holds, beside who asked for which release and
+when:
+
+| Column | Holds |
+|---|---|
+| `from_version` | The release the inference node ran when the request was made. |
+| `outcome` | `healthy`, `failed` or `rolled-back` (a check constraint); NULL while the request is open. |
+| `outcome_message` | Why a request ended `failed` or `rolled-back`: the inference node's words for a rollback, the control plane's operator message for a deadline. NULL for `healthy`. |
+| `finished_at` | When the request ended. |
+| `error_report_id` | The error report of the failure: the one the control plane wrote at the deadline, or the one the inference node sent for its rollback. NULL when none was written. |
+
+A request is open while the node's pin (`desired_inference_node_lifecycle_manager_releases`)
+names it (`inference_node_software_update_request_id`) and it has no outcome. A request
+made before outcomes were stored has none and is not open: its outcome was never
+decided, and none is invented for it.
+
+The pin carries the request's id to the inference node
+(`LifecycleManagerReleaseSpec.software_update_request_id`), and the notice has a field
+for it (`SoftwareUpdateNotice.software_update_request_id`). The inference node does
+not fill that field, so a notice belongs to the open request by its time: a notice that
+names no request and arrived at or after the request was made. A notice that names a
+request belongs to that request only; one that names a request this control plane does
+not hold belongs to none.
+
+### The rules, in order
+
+`decide_request_outcome` (`control_plane/software_updates/request_outcomes.py`) decides
+from the release the node reports, the connection it holds, the request's notices and
+the time:
+
+1. **`rolled-back`:** the node sent a `rolled-back` notice. The outcome takes its
+   message and its time.
+2. **`healthy`:** the node is connected and runs the requested release, and either it
+   sent a `healthy` notice, or its connection has lasted 150 seconds (its 120 seconds
+   health window and a margin, for a `healthy` notice that was lost). A node says hello
+   on the new release before its health window ends and may still roll back, so the
+   hello alone decides nothing.
+3. **`failed`:** 30 minutes have passed since the request. The message names the last
+   notice ("Cause: failed: ...", or that the node sent none), and the control plane
+   writes an error report (`inference-node-software-update-deadline-passed`).
+
+A `failed` notice ends nothing by itself. The pin stays in force after it, and the
+inference node tries the same release again with every desired state it receives
+(the first one of each connection included), so a `healthy` notice can still follow.
+
+**The limit of an observed outcome.** The outcome records what the control plane saw
+until it closed the request. The update procedure may still act afterwards: after a
+`failed` at the deadline the pin stays, and the inference node may still take the
+release later. The stored outcome does not change for it; the release the node runs is
+what the node itself reports.
+
+### Who decides, and when
+
+- The notice ingest, after it stored each notice (a replayed notice included).
+- The node's hello, after it recorded the release the node runs.
+- A periodic pass every 5 seconds (`software_updates/outcome_runner.py`), on one
+  control-plane backend instance at a time (an advisory lock), for every node whose pin
+  names an open request. The same pass records how the control plane's own update ended
+  from the update-sidecar's status, as the status route does.
+
+Each writes the outcome with one conditional update, so of two control-plane backend
+instances only one writes it and its error report. A failure to decide is logged with
+its complete reason and writes an error report (`software-update-request-settling-failed`);
+the request stays open and is decided at the next notice, hello or pass. A failure
+inside the pass writes its own error report, and the next pass runs.
+
+### What stays as it was
+
+Recording an outcome writes the request row only. The pin, the desired state and the
+inference node's update procedure are untouched by it:
+
+- **The pin is withdrawn by a rollback only.** The notice ingest sets the pin's
+  `rolled_back_at` when the node reports `rolled-back` at or after the pin's request
+  time, and the control plane then sends the node a desired state without the pin, so
+  the node does not update, stop its models and roll back on every connection. A new
+  request clears `rolled_back_at`.
+- **After a `failed` notice and after the deadline, the pin stays,** and nothing is
+  sent to the inference node because of the outcome.
+
+### The refusal and the audit entry
+
+- **One request at a time for a node.** `POST /api/v1/inference-nodes/request-software-update`
+  for a node whose request is open is refused with HTTP 409 and the header
+  `X-Refusal-Code: software-update-already-requested`; nothing changes, and the
+  message names the release the node is being updated to and what to do. The check runs
+  again with the node's row locked before the request is written, so of two requests
+  that arrive together, one is refused.
+- **Every accepted request is audited** as `inference-node.request-software-update`,
+  with the request as its target (`inference-node-software-update-request`) and the
+  release, the manifest digest and `enter_maintenance_before_switch` as its parameters
+  ([audit-log.md](audit-log.md)).
+
+### Where it is read
+
+- `GET /api/v1/inference-nodes/software-updates/history` answers each request with
+  `from_version`, the phases the node reported for it, `in_flight` (true only for the
+  open request), `outcome`, `outcome_message`, `finished_at` and `error_report_id`. The
+  inference node's update dialog (on the Servers page and the Updates page) draws them,
+  with a link to the error report.
+- The Updates page shows a node's status from its open request's newest phase, or else
+  from its newest request's outcome.
 
 ## The frozen files
 

@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from control_plane.audit import AuditTrigger, SystemActor, record_audit
 from control_plane.error_reports.rings import (
     ApiAccessRing,
     ConnectionMessageRing,
@@ -23,6 +24,7 @@ from control_plane.error_reports.rings import (
 )
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.models import (
+    ControlPlaneAuditLogRow,
     ControlPlaneBackendInstanceRow,
     ControlPlaneSoftwareUpdateRequestRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
@@ -34,7 +36,10 @@ from control_plane.models import (
 from control_plane.package_store import MemoryPackageStore
 from control_plane.software_updates import outcome_runner
 from control_plane.software_updates.control_plane_updates import UpdateSidecarClient
-from control_plane.software_updates.outcome_runner import record_software_update_outcomes_once
+from control_plane.software_updates.outcome_runner import (
+    record_software_update_outcomes_once,
+    run_software_update_outcome_pass_guarded,
+)
 from control_plane.software_updates.request_outcomes import (
     FAILED_NOTICE_SETTLE_TIME,
     INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE,
@@ -327,3 +332,101 @@ async def test_second_instance_skips_the_pass_while_the_lock_is_held(
         sessions, as_sidecar(sidecar), Announcements(), now=BASE
     )
     assert sidecar.status_calls == 1
+
+
+async def test_a_pass_that_fails_outside_its_guarded_steps_is_reported_and_the_next_one_runs(
+    sessions, error_reports, monkeypatch: pytest.MonkeyPatch
+):
+    request_id = await _node_with_open_request(sessions, requested_at=BASE)
+    now = BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+    working_query = outcome_runner._inference_node_ids_with_an_open_request
+
+    async def broken_query(database_session: AsyncSession) -> list[uuid.UUID]:
+        raise RuntimeError("___probe___ the node query broke")
+
+    monkeypatch.setattr(outcome_runner, "_inference_node_ids_with_an_open_request", broken_query)
+    await run_software_update_outcome_pass_guarded(sessions, None, Announcements(), now=now)
+    reports = [
+        report
+        for report in await _error_reports(sessions)
+        if report.error_code == outcome_runner.OUTCOME_PASS_FAILED_CODE
+    ]
+    assert len(reports) == 1
+    assert "___probe___ the node query broke" in str(reports[0].error_context)
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome is None
+
+    monkeypatch.setattr(outcome_runner, "_inference_node_ids_with_an_open_request", working_query)
+    await run_software_update_outcome_pass_guarded(sessions, None, Announcements(), now=now)
+    request_row, _pin_row = await _rows(sessions, request_id)
+    assert request_row.outcome == "failed"
+
+
+async def _record_a_revision_built_at(
+    sessions: async_sessionmaker[AsyncSession], built_at: datetime
+) -> None:
+    """The audit record every built desired state revision leaves, at ``built_at``."""
+    async with sessions() as session:
+        await record_audit(
+            session,
+            action="desired-state.revision-built",
+            trigger=AuditTrigger(kind="internal", context={}),
+            actor=SystemActor(),
+            inference_node_id=NODE_ID,
+            outcome="succeeded",
+        )
+        await session.commit()
+    async with sessions() as session:
+        row = (await session.scalars(select(ControlPlaneAuditLogRow))).one()
+        row.occurred_at = built_at
+        await session.commit()
+
+
+async def test_an_announcement_that_failed_is_made_again_until_a_newer_revision_exists(
+    sessions, error_reports
+):
+    await _node_with_open_request(sessions, requested_at=BASE)
+    now = BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+
+    async def broken_announce(inference_node_id: uuid.UUID) -> None:
+        raise RuntimeError(f"___probe___ cannot push to {inference_node_id}")
+
+    await record_software_update_outcomes_once(sessions, None, broken_announce, now=now)
+    _request_row, pin_row = await _rows(
+        sessions, (await _only_request_id(sessions))
+    )
+    assert pin_row.withdrawn_at is not None
+    withdrawn_at = now
+
+    # The next pass announces again: the request is closed, the withdrawal is the fact.
+    announcements = Announcements()
+    await record_software_update_outcomes_once(
+        sessions, None, announcements, now=now + timedelta(seconds=5)
+    )
+    assert announcements.inference_node_ids == [NODE_ID]
+
+    # A revision built before the withdrawal does not count as given since.
+    await _record_a_revision_built_at(sessions, withdrawn_at - timedelta(seconds=1))
+    await record_software_update_outcomes_once(
+        sessions, None, announcements, now=now + timedelta(seconds=10)
+    )
+    assert announcements.inference_node_ids == [NODE_ID, NODE_ID]
+
+    # Once a revision newer than the withdrawal exists, no further announcement.
+    async with sessions() as session:
+        row = (await session.scalars(select(ControlPlaneAuditLogRow))).one()
+        row.occurred_at = withdrawn_at + timedelta(seconds=1)
+        await session.commit()
+    await record_software_update_outcomes_once(
+        sessions, None, announcements, now=now + timedelta(seconds=15)
+    )
+    assert announcements.inference_node_ids == [NODE_ID, NODE_ID]
+
+
+async def _only_request_id(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
+    async with sessions() as session:
+        return (
+            await session.scalars(
+                select(InferenceNodeSoftwareUpdateRequestRow.inference_node_software_update_request_id)
+            )
+        ).one()

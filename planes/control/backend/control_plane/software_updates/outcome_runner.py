@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.atomicity import try_advisory_transaction_lock
@@ -33,6 +33,7 @@ from control_plane.database import session_factory
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports.seed import record_error_report
 from control_plane.models import (
+    ControlPlaneAuditLogRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeSoftwareUpdateRequestRow,
 )
@@ -56,6 +57,7 @@ _OUTCOME_PASS_LOCK_KEY = "software-update-outcomes"
 
 #: Error codes of a failure inside the pass (a defect: no operator action resolves it).
 CONTROL_PLANE_UPDATE_OUTCOME_FAILED_CODE = "control-plane-update-outcome-recording-failed"
+OUTCOME_PASS_FAILED_CODE = "software-update-outcome-pass-failed"
 INFERENCE_NODE_DESIRED_STATE_AFTER_UPDATE_FAILED_CODE = (
     "inference-node-desired-state-after-update-failed"
 )
@@ -132,6 +134,29 @@ async def _inference_node_ids_with_an_open_request(
     )
 
 
+async def _inference_node_ids_not_given_a_desired_state_since_a_withdrawal(
+    database_session: AsyncSession,
+) -> list[uuid.UUID]:
+    """The nodes whose pin is withdrawn and for which no desired state revision was
+    built since: the stored facts that say a node was not yet given its new desired
+    state (a revision is built, and audited, for every push)."""
+    pin = DesiredInferenceNodeLifecycleManagerReleaseRow
+    built_since_the_withdrawal = exists().where(
+        ControlPlaneAuditLogRow.action == "desired-state.revision-built",
+        ControlPlaneAuditLogRow.inference_node_id == pin.inference_node_id,
+        ControlPlaneAuditLogRow.occurred_at >= pin.withdrawn_at,
+    )
+    return list(
+        (
+            await database_session.scalars(
+                select(pin.inference_node_id)
+                .where(pin.withdrawn_at.is_not(None), ~built_since_the_withdrawal)
+                .order_by(pin.inference_node_id)
+            )
+        ).all()
+    )
+
+
 async def _settle_inference_node_requests(
     database_sessions: async_sessionmaker[AsyncSession],
     announce_desired_state_change: AnnounceDesiredStateChange,
@@ -143,12 +168,18 @@ async def _settle_inference_node_requests(
         # One node at a time, each in its own session: a failure for one node is logged
         # and reported by the settle function and never stops the pass for the others.
         async with database_sessions() as database_session:
-            outcome = await settle_open_software_update_request_or_report(
+            await settle_open_software_update_request_or_report(
                 database_session, inference_node_id, now=now
             )
-        if outcome is None or outcome.outcome == "healthy":
-            continue
-        # The pin was withdrawn: the node gets its desired state without it.
+    # A request that ended failed or rolled-back withdrew its pin: the node gets its
+    # desired state without it. Selected from stored facts, not from this pass's
+    # outcomes, so an announcement that failed (or a pass that stopped before it) is
+    # made again by the next pass until a revision newer than the withdrawal exists.
+    async with database_sessions() as database_session:
+        announce_ids = await _inference_node_ids_not_given_a_desired_state_since_a_withdrawal(
+            database_session
+        )
+    for inference_node_id in announce_ids:
         try:
             await announce_desired_state_change(inference_node_id)
         except Exception as exc:
@@ -204,27 +235,44 @@ async def record_software_update_outcomes_once(
             )
 
 
+async def run_software_update_outcome_pass_guarded(
+    database_sessions: async_sessionmaker[AsyncSession],
+    update_sidecar_client: UpdateSidecarClient | None,
+    announce_desired_state_change: AnnounceDesiredStateChange,
+    *,
+    now: datetime,
+) -> None:
+    """One pass whose failure is logged in full and reported, never raised: the loop
+    goes on with the next pass."""
+    try:
+        await record_software_update_outcomes_once(
+            database_sessions, update_sidecar_client, announce_desired_state_change, now=now
+        )
+    except Exception as exc:  # noqa: BLE001 -- last-resort cycle guard, reason kept
+        await _report_failure(
+            exc,
+            code=OUTCOME_PASS_FAILED_CODE,
+            operation="software update: outcome pass",
+            what_failed=(
+                "The control plane's periodic check of software updates failed "
+                f"(next check in {SOFTWARE_UPDATE_OUTCOME_INTERVAL.total_seconds():.0f} seconds)."
+            ),
+            involved_object_ids={},
+        )
+
+
 async def _run_forever(
     database_sessions: async_sessionmaker[AsyncSession],
     update_sidecar_client: UpdateSidecarClient | None,
     announce_desired_state_change: AnnounceDesiredStateChange,
 ) -> None:
     while True:
-        try:
-            await record_software_update_outcomes_once(
-                database_sessions,
-                update_sidecar_client,
-                announce_desired_state_change,
-                now=datetime.now(UTC),
-            )
-        except Exception as error:  # noqa: BLE001 -- last-resort cycle guard, reason kept
-            logger.exception(
-                "The software update outcome pass failed (%s: %s); the next pass runs in "
-                "%.0f seconds",
-                type(error).__name__,
-                error,
-                SOFTWARE_UPDATE_OUTCOME_INTERVAL.total_seconds(),
-            )
+        await run_software_update_outcome_pass_guarded(
+            database_sessions,
+            update_sidecar_client,
+            announce_desired_state_change,
+            now=datetime.now(UTC),
+        )
         await asyncio.sleep(SOFTWARE_UPDATE_OUTCOME_INTERVAL.total_seconds())
 
 
@@ -234,16 +282,20 @@ def start_software_update_outcome_runner(app: FastAPI) -> asyncio.Task[None]:
     control_plane_notification_bus = app.state.control_plane_notification_bus
 
     async def announce_desired_state_change(inference_node_id: uuid.UUID) -> None:
-        # As the notice ingest does after a withdrawal (a new revision, pushed on this
-        # instance), plus the announcement the other instances act on: the node's
-        # management stream may be held by one of them.
-        await inference_management_service.push_desired_state(
-            inference_node_id, force_new_revision=True
-        )
-        await control_plane_notification_bus.publish_inference_node_state_changed(
-            event_type=INFERENCE_NODE_DESIRED_STATE_REVISION_CREATED,
-            inference_node_id=inference_node_id,
-        )
+        # As the notice ingest does after a withdrawal: a new revision, pushed on this
+        # instance. The announcement on the bus follows even when this push fails: the
+        # instance that holds the node's connection may be another one, and it pushes
+        # on the announcement. A failure of either reaches the pass, which reports it
+        # (the second carries the first as its context) and tries again at its next pass.
+        try:
+            await inference_management_service.push_desired_state(
+                inference_node_id, force_new_revision=True
+            )
+        finally:
+            await control_plane_notification_bus.publish_inference_node_state_changed(
+                event_type=INFERENCE_NODE_DESIRED_STATE_REVISION_CREATED,
+                inference_node_id=inference_node_id,
+            )
 
     return asyncio.create_task(
         _run_forever(

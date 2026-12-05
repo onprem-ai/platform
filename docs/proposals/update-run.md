@@ -110,51 +110,52 @@ Three ways to drive the run were considered.
 ## First: a step has a definite outcome
 
 A loop that decides "the step ended healthy, take the next one" needs each step's
-outcome as a stored fact. The control plane's step has one today
-(`control_plane_software_update_requests.outcome`). The inference node's step does
-not, and a run cannot be built on it as it is:
-
-| Today (inference node step) | Why a run cannot use it |
-|---|---|
-| The request row holds no outcome. The state of an update is the newest notice after the request, matched by time (`software_updates/components.py`, `routes.py`), with the node's clock against the control plane's. | A notice is "progress, not outcome" (`software_updates/ingest.py`). Some failures send no last notice, and a `failed` notice can be followed by `healthy` for the same attempt. |
-| Only `rolled-back` withdraws the release pinned for the node. After `failed` the pin stays, and the node tries again each time it gets its desired state. | A node could update, or go into maintenance, after its run ended as failed. |
-| A pin on a node that is not connected counts as "in progress" without end. | The loop would wait forever. |
-| The node's update request has no check for an update that already runs. | "One update at a time" holds only for the control plane today. |
-
-So the inference node's update request gets the same shape as the control plane's.
-This is useful without a run too: it gives the Updates page and the history a true
-outcome.
+outcome as a stored fact. The control plane's step has one
+(`control_plane_software_update_requests.outcome`), and so has the inference node's
+step: its request row records how it ended, and a notice is progress, not the outcome.
+This is built; the sections below that follow take it as given. It gives the Updates
+page and the history a true outcome without a run.
 
 - **The request row records how it ended.**
-  `inference_node_software_update_requests` gets the columns the control plane's
-  request row has: `from_version`, `outcome` (`healthy`, `failed`, `rolled-back`),
-  `outcome_message`, `finished_at`, `error_report_id`.
-- **The control plane decides the outcome, once, from facts it holds:**
-  - `healthy`: the node is connected and reports the request's release as the one it
-    runs. This is the durable fact `ingest.py` already names. It is a check for the
-    same release, not a comparison of older and newer.
-  - `rolled-back`: the node's `rolled-back` notice for this request.
-  - `failed`: the node's `failed` notice with no `healthy` after it within the node's
-    health window, or the request's deadline passed.
+  `inference_node_software_update_requests` has `from_version`, `outcome` (`healthy`,
+  `failed`, `rolled-back`), `outcome_message`, `finished_at` and `error_report_id`. A
+  request written before outcomes were stored has no outcome (NULL) and is never "in
+  progress"; the readers show the absence marker.
+- **The control plane decides the outcome, once, in this order**
+  (`software_updates/request_outcomes.py`):
+  1. `rolled-back`: the node sent a `rolled-back` notice of this request. It ends the
+     request first.
+  2. `healthy`: the node is connected, reports the request's release as the one it
+     runs (a check for the same release, not a comparison of older and newer), and
+     either sent a `healthy` notice of this request or its current connection has
+     lasted at least 150 seconds. The hello of the new release alone decides nothing:
+     the node may still roll back inside its 120 second health window.
+  3. `failed`: the node sent a `failed` notice, no `healthy` notice followed it, and
+     150 seconds passed.
+  4. `failed` at the deadline: 30 minutes after the request without an outcome. The
+     request ends with an error report that names the last notice.
 - **A notice names its request.** The pin in the desired state carries the request's
-  id, and the node's notices repeat it (one new field each; the contract only grows).
-  A node on a release without the field is matched by time, as today.
-- **A request that ended `failed` withdraws its pin,** as `rolled-back` does today.
-  The node is then sent no update until somebody asks again.
-- **A request has a deadline,** from the real timeouts: the download's retries, the
-  maintenance grace period, the 120 seconds health window. A node that disconnects
-  for longer than that during its update ends the request as `failed`.
-- **One update at a time for a node:** a second request for a node whose request is
-  open is refused.
+  id and the notice carries it too (`software_update_request_id`, field 4 of the
+  pinned release and of the notice; the part of the contract that never breaks). A
+  notice belongs to a request when it names the request's id. A notice that names no
+  request belongs to it by time. A notice that names another id never belongs to it.
+  The notice row stores the id the node named, as sent, with no foreign key.
+- **A request that ended `failed` or `rolled-back` withdraws its pin.** The outcome is
+  written once, together with the withdrawal. The pin row stores
+  `withdrawal_announced_at`, when the node was told. The node is sent no update until
+  somebody asks again.
+- **A background pass decides open requests.** Every 5 seconds, on one control-plane
+  backend instance at a time, it decides the open requests and repeats the
+  announcement of a withdrawal until it succeeded. A failure while deciding an outcome
+  writes an error report and never blocks the node's connection.
+- **One update at a time for a node:** the request route refuses a second request
+  while one is open, with HTTP 409 and the refusal code
+  `software-update-already-requested`, and writes the audit action
+  `inference-node.request-software-update`.
 
-For the control plane's step, two things are added:
-
-- **Every phase of the update job has a limit of its own** (today only the health
-  wait has one), and the update job ends a phase that passes it ("Retries and
-  timeouts").
-- **The outcome is recorded by the backend, not by a page.** Today the row's outcome
-  is written when somebody reads the status route. The loop reads the update job's
-  final status itself.
+Still to build for this step: the node repeats the request id in its notices, and
+every phase of the control plane's update job has a limit of its own ("Retries and
+timeouts"). Until the node repeats the id, its notices belong to a request by time.
 
 ## The update run
 
@@ -421,7 +422,7 @@ home of its facts; the run copies none of them:
 | Structure | Holds |
 |---|---|
 | `control_plane_software_update_requests` | One row per update request of the control plane: from which release to which, who, when, how it ended, its message and error report. |
-| `inference_node_software_update_requests` | One row per update request of an inference node: the release, who, when, whether it entered maintenance. No outcome yet. |
+| `inference_node_software_update_requests` | One row per update request of an inference node: the release, `from_version`, who, when, whether it entered maintenance, how it ended (`outcome`, `outcome_message`, `finished_at`, `error_report_id`). |
 | `software_update_notices` | One row per phase a node reported during an update. |
 | `desired_inference_node_lifecycle_manager_releases` | The release pinned for a node now. Not history. |
 | `state/update-status.json` and `state/updates/<request_id>.log` on the machine | The live phase and the log of the control plane's update job. |
@@ -495,8 +496,7 @@ node's newest request a second time. Once the pin carries the request's id, that
 can point at its request row and drop those columns.
 
 The start, the stop request and the end of a run are audited. Each step is audited as
-an update request. (Finding: the inference node's update request writes no audit
-entry today; the control plane's does.)
+an update request (`inference-node.request-software-update` for a node).
 
 ## The API
 
@@ -788,12 +788,12 @@ Each step is useful on its own and needs the ones before it.
 0. **The release server** answers `expected_later_releases`. Its code is not in this
    repository; the contract in `docs/proposals/update-api.md` gets the field. No
    other step waits for it: a run without the field has no roadmap, nothing else.
-1. **Definite outcomes for a step** ("First: a step has a definite outcome"): the
-   node request's outcome columns and deadline, the request id on the pin and the
+1. **Definite outcomes for a step** ("First: a step has a definite outcome"). Built:
+   the node request's outcome columns and deadline, the request id on the pin and the
    notice, the pin withdrawn after `failed`, one update at a time for a node, the
-   audit entry of the node's request, a timeout for every phase of the update job,
-   and the outcome recorded by the backend. The Updates page and its histories show
-   the true outcome from then on.
+   audit entry of the node's request, and the outcome recorded by the backend. The
+   Updates page and its histories show the true outcome. Still to build: the node
+   repeating the request id, and a timeout for every phase of the update job.
 2. **The run.** The table, the loop, the four routes, the refusals, the audit
    entries, the recovery before a run, the button, the dialog and the run panel. The
    log window shows what exists: the update job's last lines and the node's notices.

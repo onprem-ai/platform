@@ -276,6 +276,32 @@ change on the release server. Every installation gets it the next time it asks.
   installed again with the command from Servers, Add Inference Node; its cached model
   weights stay unless `--remove-data` is given. The only rollback is the automatic one
   of a failed update, back to the release the node ran before it.
+- **The outcome of an inference node's update request.** Each request has one stored
+  outcome: `healthy`, `failed` or `rolled-back`. It stays empty while the request is
+  open, and a request written before outcomes were stored has none and is never shown
+  as in progress. The control plane decides the outcome once, in this order:
+  1. The node sent a `rolled-back` notice of the request: `rolled-back`.
+  2. The node is connected on the requested release and either sent a `healthy` notice
+     of the request or has been connected for at least 150 seconds: `healthy`. The
+     hello of the new release alone decides nothing, because the node may still roll
+     back inside its health window.
+  3. The node sent a `failed` notice, no `healthy` notice followed it, and 150 seconds
+     passed: `failed`, in the node's words.
+  4. 30 minutes passed since the request without an outcome: `failed`, with an error
+     report that names the last notice (or that the node sent none).
+
+  A notice belongs to a request when it names the request's id (`software_update_request_id`
+  on the pin and on the notice). A notice that names no request belongs to the request
+  by time. A notice that names another id never belongs to it; the notice row stores the
+  id the node named, as sent.
+  The outcome is written once, together with the withdrawal of the pin for `failed` and
+  `rolled-back`: the control plane sends the node no pin for that release until an
+  operator requests an update again. The pin records when the node was told
+  (`withdrawal_announced_at`). A background pass, every 5 seconds on one control-plane
+  backend instance at a time, decides the open requests and repeats the announcement
+  until it succeeded, so the outcome does not wait for the node's next message. A
+  failure while the control plane decides an outcome writes an error report and never
+  blocks the node's connection.
 
 ## What the platform still checks
 
@@ -283,7 +309,11 @@ The platform holds no update rule and compares no releases as older or newer. It
 
 - **The request matches the answer.** An update request names the release the release
   server names now, or it is refused with HTTP 409 and the release it offers instead.
-- **One update at a time.** No update starts while one is running.
+- **One update at a time.** No update starts while one is running. For an inference
+  node this holds for its own request: while the node's request has no outcome, a second
+  request is refused with HTTP 409 and the header `X-Refusal-Code:
+  software-update-already-requested`. A request writes the audit action
+  `inference-node.request-software-update`.
 - **The settings in effect are in the config file.** An update does not start on a
   machine that has an administrator's setting in effect which
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only

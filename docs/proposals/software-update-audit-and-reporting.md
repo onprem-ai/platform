@@ -35,7 +35,7 @@ replacing them.
 - **Progress notices**: `SoftwareUpdateNotice` events flow node → outbox →
   management stream → control-plane ingester → Redis bus → the panel, with
   the stable phase vocabulary. They are transient by design — no replay, no
-  persistence: the durable view was the node's reported version.
+  persistence: the durable view is the request row's stored outcome.
 
 ## The gaps
 
@@ -83,8 +83,11 @@ surface assembles the history per inference node —
 
 - who requested the pin, and when (the desired row),
 - the ordered phases the node reported (the persisted notices),
-- the outcome: the node's reported version before and after (the node rows'
-  history of `lifecycle_manager_version` values across hellos).
+- the outcome: the request row's stored outcome (`healthy`, `failed` or
+  `rolled-back`, with its message, time and error report), decided once by the control
+  plane from the notices, the node's reported release and a 30 minute deadline
+  (docs/architecture/updates.md, "Carrying out one step"). The notices are progress,
+  never the outcome.
 
 Surface: one API route (`/api/v1/inference-nodes/software-updates/history`,
 command-oriented, administrator-scoped) and one panel section on the node

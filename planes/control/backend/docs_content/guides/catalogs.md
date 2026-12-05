@@ -1,7 +1,7 @@
 ---
 title: Catalogs
 order: 15
-topic: Models
+topic: Models and deployments
 description: Add a catalog of model profiles, change its profiles in the browser or over the API, try changes in drafts, and keep it up to date.
 ---
 

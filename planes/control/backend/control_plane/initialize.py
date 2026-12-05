@@ -45,7 +45,12 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+)
 
 from control_plane.api_gateway_database_role import (
     API_GATEWAY_DATABASE_ROLE,
@@ -61,6 +66,14 @@ logger = logging.getLogger("control_plane.initialize")
 #: The advisory lock key every init step takes: a fixed 64-bit number for this one
 #: purpose (the ASCII bytes of "onprem-ai"), so no other lock in the database shares it.
 MIGRATION_ADVISORY_LOCK_KEY = 0x6F6E7072656D6169
+
+#: The application name of the database connection that runs the migrations. The
+#: control plane's update job ends the sessions with this name when its time limit
+#: ends the update's migrations (UpdateMigrationApplicationName in
+#: planes/control/ctl/internal/controlplane/database_dump.go): removing the init
+#: container does not end a statement inside the database. The Go constant must stay
+#: the same text, and no other connection of the stack may use this name.
+MIGRATION_APPLICATION_NAME = "onprem-ai-update-migration"
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
 
@@ -199,9 +212,22 @@ async def prepare_api_gateway_database_role(database_engine: AsyncEngine) -> Non
     )
 
 
+async def name_migration_session(connection: AsyncConnection) -> None:
+    """Give the connection that runs the migrations its application name (PostgreSQL).
+
+    The setting is session-wide, and committed at once so no rollback takes it back."""
+    await connection.execute(
+        sa.text("SELECT set_config('application_name', :name, false)"),
+        {"name": MIGRATION_APPLICATION_NAME},
+    )
+    await connection.commit()
+
+
 async def run(database_engine: AsyncEngine) -> None:
     config = alembic_config()
     async with database_engine.connect() as connection:
+        if database_engine.dialect.name == "postgresql":
+            await name_migration_session(connection)
         await connection.run_sync(migrate_under_lock, config)
     # A migration edited in place after a database applied it leaves the
     # revision numbers lined up with the columns wrong; refuse that state here

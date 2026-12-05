@@ -79,6 +79,29 @@ async def test_an_empty_database_is_brought_to_head_and_says_so(
 
 
 @needs_postgresql
+async def test_the_migration_connection_carries_the_name_the_update_job_ends_it_by(
+    empty_database: AsyncEngine,
+) -> None:
+    # The control plane's update job ends the sessions with this name when its time
+    # limit ends the migrations (UpdateMigrationApplicationName in the ctl module).
+    assert initialize.MIGRATION_APPLICATION_NAME == "onprem-ai-update-migration"
+    async with empty_database.connect() as connection:
+        await initialize.name_migration_session(connection)
+        await connection.rollback()
+        name = (await connection.execute(sa.text("SHOW application_name"))).scalar_one()
+        listed = (
+            await connection.execute(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE application_name = :name"
+                ),
+                {"name": initialize.MIGRATION_APPLICATION_NAME},
+            )
+        ).scalar_one()
+    assert name == initialize.MIGRATION_APPLICATION_NAME
+    assert listed == 1
+
+
+@needs_postgresql
 async def test_a_database_already_at_head_applies_nothing(
     empty_database: AsyncEngine, caplog: pytest.LogCaptureFixture
 ) -> None:

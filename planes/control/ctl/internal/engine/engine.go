@@ -162,6 +162,12 @@ type Stack interface {
 	// ServiceLogHint is the command an operator runs to read one service's
 	// log, for messages.
 	ServiceLogHint(service string) string
+	// RunOnceContainersHint is the command an operator runs to remove the
+	// one-off containers StopRunOnce removes, for messages.
+	RunOnceContainersHint(service string) string
+	// ExecHint is the command an operator runs to run a command in a service's
+	// container, for messages.
+	ExecHint(service string, command []string) string
 	// AfterFirewallReload puts the engine's own firewall entries back after a
 	// firewalld reload; nothing on an engine that keeps none.
 	AfterFirewallReload(ctx context.Context) error

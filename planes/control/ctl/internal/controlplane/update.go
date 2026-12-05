@@ -51,9 +51,14 @@ const UpdateHealthTimeout = 5 * time.Minute
 // run replaces this total limit with a stall limit per image.
 const UpdateImagePullTimeout = 60 * time.Minute
 
-// The longest the database dump and the migrations of this release may take
-// together. They run while the installed release still serves, so ending them
-// changes nothing for the users. A release with a longer migration raises it.
+// The longest the database save may take. The migrations' limit starts after
+// it, so a save that takes its whole time leaves them theirs. Both run while
+// the installed release still serves, so ending them does not stop it. A
+// database that needs longer to save raises it.
+const UpdateDatabaseSaveTimeout = 30 * time.Minute
+
+// The longest the migrations of this release may take, counted from the end of
+// the save. A release with a longer migration raises it.
 const UpdateMigrationTimeout = 30 * time.Minute
 
 var imageDigestPattern = regexp.MustCompile(`sha256:[0-9a-f]{64}`)
@@ -432,7 +437,7 @@ func (u *Updater) pullImages(ctx context.Context, release Release, next engine.R
 	case phaseLimitReached(ctx, pullCtx):
 		return u.limitReached("image-download-limit-reached", release, UpdateImagePullTimeout,
 			"downloading its container images", err,
-			fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+			[]string{fmt.Sprintf("%s keeps serving, and the control plane was not switched.", u.previousOr("the running release"))},
 			[]string{
 				"Check the connection from this machine to the image registry.",
 				"Start the update again.",
@@ -446,27 +451,30 @@ func (u *Updater) pullImages(ctx context.Context, release Release, next engine.R
 }
 
 // saveAndMigrateDatabase saves the database as the running release left it and
-// runs the next release's migrations on it, for at most UpdateMigrationTimeout
-// together. Nothing is switched yet and the running release keeps serving, so
-// a failure here changes nothing for the users.
+// runs the next release's migrations on it: the save for at most
+// UpdateDatabaseSaveTimeout, then the migrations for at most
+// UpdateMigrationTimeout, each on its own clock. Nothing is switched yet and
+// the running release keeps serving.
 func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, next engine.Release) error {
-	migrationCtx, cancel := context.WithTimeout(ctx, UpdateMigrationTimeout)
-	defer cancel()
 	// The database as the running release left it, before any migration: going
 	// back after the migrations restores it, because the previous release refuses
 	// a database a newer one migrated.
 	u.status(PhaseMigrating, "", fmt.Sprintf("Saving the database before updating it for %s; the control plane keeps serving.", release.Name))
-	dump, err := u.dumpDatabase(migrationCtx, u.request.UpdateRequestID)
+	saveCtx, cancelSave := context.WithTimeout(ctx, UpdateDatabaseSaveTimeout)
+	saveStarted := time.Now()
+	dump, err := u.dumpDatabase(saveCtx, u.request.UpdateRequestID)
+	saveLimitReached := err != nil && phaseLimitReached(ctx, saveCtx)
+	cancelSave()
 	if err != nil {
-		if phaseLimitReached(ctx, migrationCtx) {
-			return u.databaseSaveLimitReached(release, err)
+		if saveLimitReached {
+			return u.databaseSaveLimitReached(ctx, release, err)
 		}
 		return Unexpected("database-not-saved", fmt.Sprintf(
 			"The database could not be saved before the update to %s, so nothing was changed and %s keeps serving. Saving it said: %v",
 			release.Name, u.previousOr("the running release"), err))
 	}
 	u.databaseDump = dump
-	u.log("Saved the database to %s; the newest %d saves are kept.", dump, DatabaseDumpsKept)
+	u.log("Saved the database to %s in %s; the newest %d saves are kept.", dump, time.Since(saveStarted).Round(time.Second), DatabaseDumpsKept)
 	// The new release's init step, against the running database, before any of
 	// its services start: migrations only add, so the running release keeps
 	// working on the migrated database. The status names the dump before the
@@ -478,6 +486,8 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
 			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release")))
 	}
+	migrationCtx, cancelMigration := context.WithTimeout(ctx, UpdateMigrationTimeout)
+	defer cancelMigration()
 	output, err := u.Stack.RunOnce(migrationCtx, next, "init", nil, nil)
 	// The init step's own lines name the schema revisions it applied and the
 	// one it ended at, so the update's log says what changed in the database.
@@ -495,17 +505,42 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 	return nil
 }
 
-// MigrationStopTimeout is how long the update job waits for the engine to
-// stop and remove the database update's container after its limit.
-const MigrationStopTimeout = 2 * time.Minute
+// UpdateLimitCleanupTimeout is how long the update job takes, after a limit
+// ended a phase, to end what the phase left running (the container of the
+// migrations, the database sessions): a context of its own, because the
+// phase's has ended.
+const UpdateLimitCleanupTimeout = 2 * time.Minute
 
 // databaseSaveLimitReached is the failure of the database save that passed
-// UpdateMigrationTimeout. The save runs inside the running database's own
-// container and changes nothing in it.
-func (u *Updater) databaseSaveLimitReached(release Release, err error) *Failure {
-	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
+// UpdateDatabaseSaveTimeout. Ending the save's client does not end its session
+// inside the database, which would keep its locks, so the session is ended and
+// checked gone before the message says so.
+func (u *Updater) databaseSaveLimitReached(ctx context.Context, release Release, err error) *Failure {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), UpdateLimitCleanupTimeout)
+	defer cancel()
+	serving := u.previousOr("the running release")
+	sessionsErr := u.endDatabaseSessions(cleanupCtx, UpdateDatabaseSaveApplicationName)
+	if sessionsErr != nil {
+		u.log("The database save's session could not be ended: %v", sessionsErr)
+		return u.limitReached("database-save-limit-reached", release, UpdateDatabaseSaveTimeout,
+			"saving the database", err,
+			[]string{
+				fmt.Sprintf("The save of the database could not be ended completely, so it may still run: %s", crop(sessionsErr, 250)),
+				fmt.Sprintf("%s keeps serving, and the control plane was not switched.", serving),
+			},
+			[]string{
+				"End the save's database session: " + u.Stack.ExecHint(databaseService, databaseSessionCommand(
+					"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '"+UpdateDatabaseSaveApplicationName+"'")),
+				"Start the update again.",
+			})
+	}
+	u.log("Ended the database save's session.")
+	return u.limitReached("database-save-limit-reached", release, UpdateDatabaseSaveTimeout,
 		"saving the database", err,
-		fmt.Sprintf("Nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+		[]string{
+			"The save of the database was ended: its database session ended and is gone.",
+			fmt.Sprintf("%s keeps serving, and the control plane was not switched.", serving),
+		},
 		[]string{
 			"Check the size of the database and how busy this machine is.",
 			"Start the update again.",
@@ -514,36 +549,52 @@ func (u *Updater) databaseSaveLimitReached(release Release, err error) *Failure 
 
 // migrationLimitReached is the failure of the database update that passed
 // UpdateMigrationTimeout. Ending the phase's context ends only the engine's
-// client program, not the container it started, so the container is stopped
-// and removed here, with a context of its own (the phase's has ended). The
-// update runs as one transaction (migrations/env.py: no transaction per
-// migration, one commit after the last), so a stopped update leaves the
-// schema as it was. A stop that failed is part of the message, with how to
-// look for the container by hand.
+// client program, not the container it started, and removing the container
+// does not end a statement inside the database, which keeps running with its
+// locks until it ends. So the job removes the container, then ends the
+// migration's database sessions and checks them gone, and the message claims
+// only what that checked. The migrations run as one transaction
+// (migrations/env.py: no transaction per migration, one commit after the
+// last), so the database is at its old schema, or at the new one when the
+// commit had happened: starting the update again is safe either way. What
+// could not be done is part of the message, with the command to do it by hand.
 func (u *Updater) migrationLimitReached(ctx context.Context, release Release, err error) *Failure {
-	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), MigrationStopTimeout)
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), UpdateLimitCleanupTimeout)
 	defer cancel()
-	stopErr := u.Stack.StopRunOnce(stopCtx, "init")
-	if stopErr != nil {
-		u.log("The database update's container could not be stopped: %v", stopErr)
-		return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
-			"updating the database", err,
-			fmt.Sprintf("The database update could not be stopped, so it may still run (%s), and %s keeps serving.",
-				errorreportsCrop(errorreports.RedactText(stopErr.Error(), 200), 200), u.previousOr("the running release")),
-			[]string{
-				fmt.Sprintf("List all containers in %s (including stopped ones) and force-remove the one whose name starts with %s-init-run.", u.Stack.Words(), engine.ProjectName),
-				"Check the size of the database and how busy this machine is.",
-				"Start the update again.",
-			})
+	serving := u.previousOr("the running release")
+	removeErr := u.Stack.StopRunOnce(cleanupCtx, "init")
+	sessionsErr := u.endDatabaseSessions(cleanupCtx, UpdateMigrationApplicationName)
+	if removeErr != nil || sessionsErr != nil {
+		u.log("The database update could not be ended completely: %v", errors.Join(removeErr, sessionsErr))
+		cause := []string{fmt.Sprintf("The database update could not be ended completely, so it may still run: %s", crop(errors.Join(removeErr, sessionsErr), 250))}
+		var fix []string
+		if removeErr != nil {
+			fix = append(fix, "Remove the update's container: "+u.Stack.RunOnceContainersHint("init"))
+		}
+		if sessionsErr != nil {
+			fix = append(fix, "End the update's database session: "+u.Stack.ExecHint(databaseService, databaseSessionCommand(
+				"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = '"+UpdateMigrationApplicationName+"'")))
+		}
+		return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout, "updating the database", err,
+			append(cause, fmt.Sprintf("%s keeps serving, and the control plane was not switched.", serving)),
+			append(fix, "Start the update again."))
 	}
-	u.log("Stopped the database update's container.")
-	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout,
-		"updating the database", err,
-		fmt.Sprintf("The database update was stopped and undone, so nothing was changed, and %s keeps serving.", u.previousOr("the running release")),
+	u.log("Ended the database update: its container is removed and its database session is gone.")
+	return u.limitReached("migration-limit-reached", release, UpdateMigrationTimeout, "updating the database", err,
+		[]string{
+			"The database update was ended: its container is removed and its database session is gone.",
+			fmt.Sprintf("%s keeps serving. The database holds the schema it had before, or the new one if the update had finished: starting the update again is safe.", serving),
+		},
 		[]string{
 			"Check the size of the database and how busy this machine is.",
 			"Start the update again.",
 		})
+}
+
+// crop is an error's text as an operator message holds it: redacted, on one
+// line, cropped.
+func crop(err error, limit int) string {
+	return errorreportsCrop(errorreports.RedactText(err.Error(), limit), limit)
 }
 
 // phaseLimitReached reports whether the phase's own limit ended it: the
@@ -556,16 +607,13 @@ func phaseLimitReached(parent, phase context.Context) bool {
 // limitReached is the expected failure of a phase that passed its limit, in
 // the operator-message layout. It keeps the text of the error the ended
 // command answered, redacted and cropped, and says that nothing was changed.
-func (u *Updater) limitReached(code string, release Release, limit time.Duration, doing string, err error, state string, fix []string) *Failure {
+func (u *Updater) limitReached(code string, release Release, limit time.Duration, doing string, err error, state []string, fix []string) *Failure {
 	minutes := fmt.Sprintf("%d minutes", int(limit/time.Minute))
+	cause := append([]string{fmt.Sprintf("The limit for this step is %s.", minutes)}, state...)
 	return ExpectedLayout(code, OperatorMessage{
-		What: fmt.Sprintf("The update to %s stopped: %s took longer than %s.", release.Name, doing, minutes),
-		Cause: []string{
-			fmt.Sprintf("The limit for this step is %s.", minutes),
-			state,
-			"The ended step said: " + errorreportsCrop(errorreports.RedactText(err.Error(), 250), 250),
-		},
-		Fix: fix,
+		What:  fmt.Sprintf("The update to %s stopped: %s took longer than %s.", release.Name, doing, minutes),
+		Cause: append(cause, "The ended step said: "+crop(err, 250)),
+		Fix:   fix,
 	})
 }
 

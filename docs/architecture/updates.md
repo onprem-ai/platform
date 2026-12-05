@@ -248,15 +248,26 @@ change on the release server. Every installation gets it the next time it asks.
   runs it in the update job (`onprem-ai-ctl update-job`, the update job container's
   program), with the install directory, the data folder and, read-only, the
   administrator's folder `/etc/onprem-ai` mounted. When the new release does not become
-  healthy, it goes back one step on its own. Two phases have a time limit, so an update
-  step never stays in progress without end: downloading the images ends after 60
-  minutes, and saving the database together with its migrations ends after 30 minutes.
-  The installed release keeps serving in both phases, so a phase that reaches its limit
-  ends the step as `failed` with nothing switched. At the migration limit the update job
-  first stops and removes the migration's container, because ending the job's command
-  does not end the container; the migrations run as one transaction, so the database
-  undoes a stopped migration. When the container cannot be stopped, the failure says so
-  and how to find the container. Run it again for the next step. The
+  healthy, it goes back one step on its own. Three phases have a time limit, each
+  on its own clock, so an update step never stays in progress without end: downloading
+  the images ends after 60 minutes, saving the database after 30 minutes, and the
+  migrations after 30 minutes counted from the end of the save. The installed release
+  keeps serving in all three, so a phase that reaches its limit ends the step as
+  `failed` before the switch, as an expected failure with its own code
+  (`image-download-limit-reached`, `database-save-limit-reached`,
+  `migration-limit-reached`). A command's end does not end what it started: the
+  update job kills the container engine's command line at the limit (and gives up on
+  its output five seconds later), then ends what is left. At the save limit it ends the
+  save's database session; at the migration limit it removes the migration's
+  container and ends the migration's database session. Both sessions are found by an
+  application name (the save sets its own, the init step sets
+  `MIGRATION_APPLICATION_NAME`), ended with `pg_terminate_backend` through the
+  database service, and checked gone before the message says so. The message claims
+  only what the job checked. A statement that was ended rolls back, because the
+  migrations run as one transaction; a migration that had already committed leaves the
+  database at the new schema, and starting the update again is safe in both cases.
+  When something could not be ended, the failure keeps the reason and names the command
+  that does it by hand. Run it again for the next step. The
   update replaces `onprem-ai-ctl`, so the unit that keeps the control plane running
   starts the new program right after it. That start keeps a control plane that runs: it
   brings up only what does not run, and it does not compare the containers with the

@@ -23,10 +23,10 @@ type Fake struct {
 	Fail func(operation string) error
 	// Answer is an operation's output (RunOnce, Exec).
 	Answer func(operation string) string
-	// Block makes PullImages and RunOnce wait, once recorded, until their
-	// context ends and then answer its error, for the operation it matches
-	// ("pull", "run init"): a call that never finishes on its own. nil blocks
-	// none.
+	// Block makes PullImages, RunOnce and ExecAttached wait, once recorded,
+	// until their context ends and then answer its error, for the operation
+	// it matches ("pull", "run init", "exec postgres pg_dump ..."): a call
+	// that never finishes on its own. nil blocks none.
 	Block func(operation string) bool
 	// Services is what ListServices answers.
 	Services []ServiceState
@@ -212,9 +212,12 @@ func (f *Fake) Exec(_ context.Context, service string, command []string) (string
 	err := f.record(operation, Release{})
 	return f.answer(operation), err
 }
-func (f *Fake) ExecAttached(_ context.Context, service string, command []string, _ io.Reader, stdout, _ io.Writer) (int, error) {
+func (f *Fake) ExecAttached(ctx context.Context, service string, command []string, _ io.Reader, stdout, _ io.Writer) (int, error) {
 	operation := "exec " + service + " " + strings.Join(command, " ")
 	if err := f.record(operation, Release{}); err != nil {
+		return 1, err
+	}
+	if err := f.blockUntilDone(ctx, operation); err != nil {
 		return 1, err
 	}
 	_, _ = io.WriteString(stdout, f.answer(operation))
@@ -246,6 +249,12 @@ func (f *Fake) AfterFirewallReload(context.Context) error {
 		return nil
 	}
 	return f.record("after-firewall-reload", Release{})
+}
+func (f *Fake) RunOnceContainersHint(service string) string {
+	return runOnceContainersHint(Command{Name: f.Name}.SocketPath(), service)
+}
+func (f *Fake) ExecHint(service string, command []string) string {
+	return execHint(Command{Name: f.Name}.SocketPath(), service, command)
 }
 func (f *Fake) Words() string {
 	if f.Name == Podman {

@@ -96,6 +96,7 @@ or the Kubernetes API) can implement it later:
 | `Remove` | Removes the stack, with its volumes and images when asked | `compose down --remove-orphans [--volumes --rmi all]` |
 | `RemoveFinishedUpdateJobs` | Removes update jobs that have ended | `ps --filter label=ai.onprem.update-job`, `rm` |
 | `ControlPlaneImages`, `RemoveImage` | The control plane's images on the machine, and one removed | `image ls --digests`, `image rm` |
+| `RunOnceContainersHint`, `ExecHint` | The command an operator runs as root to remove a service's one-off containers, or to run a command in a service, for messages | |
 | `ServiceLogHint` | The command an operator runs as root to read one service's log, for messages: `sudo DOCKER_HOST=unix://<socket> docker compose --project-name onprem-ai-control-plane logs <service>` | |
 | `AfterFirewallReload` | Puts Podman's firewall entries back after a firewalld reload; nothing on Docker | `podman network reload --all` (host only) |
 | `Words` | The engine's name for an operator: Docker or Podman | |

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +22,14 @@ const testRequestID = "0199e1a2-7c3d-7e4f-8a1b-2c3d4e5f6a7b"
 // installedForUpdate is a control plane installed at 4.5.0 with 4.5.1 published.
 func installedForUpdate(t *testing.T) (*Updater, *testMachine, *engine.Fake, string) {
 	t.Helper()
+	updater, machine, docker, next, _ := installedForUpdateOver(t)
+	return updater, machine, docker, next
+}
+
+// installedForUpdateOver is installedForUpdate that also answers the
+// distribution the releases are published on.
+func installedForUpdateOver(t *testing.T) (*Updater, *testMachine, *engine.Fake, string, *fakeDistribution) {
+	t.Helper()
 	installer, machine, docker, distribution := newTestInstaller(t)
 	first := distribution.publish(t, "4.5.0")
 	if _, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: first}); err != nil {
@@ -29,7 +39,7 @@ func installedForUpdate(t *testing.T) (*Updater, *testMachine, *engine.Fake, str
 	docker.Calls = nil
 	next := distribution.publish(t, "4.5.1")
 	updater := &Updater{Installer: installer, Now: func() time.Time { return time.Date(2026, 10, 13, 12, 0, 0, 0, time.UTC) }}
-	return updater, machine, docker, next
+	return updater, machine, docker, next, distribution
 }
 
 // callOrder fails unless each part is recorded, each after the one before.
@@ -620,26 +630,50 @@ func TestSettingsWithTheirDefaultsAndWaitingEditsAreNotOutsideTheConfigFile(t *t
 	}
 }
 
-// updateInVirtualTime runs the update in a synctest bubble, where the update's
-// time limits pass in virtual time as soon as every goroutine waits: no test
-// waits for a real limit. The distribution client's idle connections are closed
-// before the bubble starts and before it ends, so none outlives the bubble
-// that opened it.
-func updateInVirtualTime(t *testing.T, updater *Updater, request UpdateRequest) error {
-	t.Helper()
-	updater.Distribution.Client.CloseIdleConnections()
-	var err error
-	synctest.Test(t, func(*testing.T) {
-		err = updater.Update(context.Background(), request)
-		updater.Distribution.Client.CloseIdleConnections()
-	})
-	return err
+// handlerTransport answers a request from a handler in memory: no socket, so
+// nothing in a synctest bubble waits on the network.
+type handlerTransport struct{ handler http.Handler }
+
+func (transport handlerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	transport.handler.ServeHTTP(recorder, request)
+	response := recorder.Result()
+	response.Request = request
+	return response, nil
 }
 
-// assertUpdateEndedAtItsLimit checks what both limits promise: the update failed
+// updateInVirtualTime runs the update in a synctest bubble: the update's time
+// limits pass in virtual time as soon as every goroutine waits, so no test
+// waits for a real limit, and it answers how much virtual time the update
+// took. The distribution is answered in memory (handlerTransport): the bubble
+// holds no network I/O.
+func updateInVirtualTime(t *testing.T, updater *Updater, distribution *fakeDistribution, request UpdateRequest) (elapsed time.Duration, err error) {
+	t.Helper()
+	updater.Distribution.Client = &http.Client{Transport: handlerTransport{distribution}}
+	synctest.Test(t, func(*testing.T) {
+		started := time.Now()
+		err = updater.Update(context.Background(), request)
+		elapsed = time.Since(started)
+	})
+	return elapsed, err
+}
+
+// databaseSessionAnswers answers the database service's session questions: the
+// sessions were ended and none is left open.
+func databaseSessionAnswers(operation string) string {
+	switch {
+	case strings.Contains(operation, "count(*)"):
+		return "0\n"
+	case strings.Contains(operation, "pg_terminate_backend"):
+		return "1\n"
+	}
+	return ""
+}
+
+// assertUpdateEndedAtItsLimit checks what every limit promises: the update failed
 // as an expected failure whose message names the limit and the next step and
 // keeps the ended step's own text, the status says the same, and nothing was
-// switched.
+// switched or stopped.
 func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMachine, docker *engine.Fake, err error, limit string) UpdateFailure {
 	t.Helper()
 	var failure *UpdateFailure
@@ -651,8 +685,8 @@ func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMa
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
 	}
-	if len(failure.Message) > 1000 {
-		t.Errorf("the message has %d characters: %s", len(failure.Message), failure.Message)
+	if strings.Contains(failure.Message, "Nothing was changed") {
+		t.Errorf("the message claims more than the job checked: %s", failure.Message)
 	}
 	status := readStatus(t, machine, updater.Layout)
 	if status.Phase != PhaseFailed || status.Cause != CauseExpected || status.Message != failure.Message {
@@ -666,39 +700,103 @@ func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMa
 	return *failure
 }
 
+func blockOperation(prefix string) func(string) bool {
+	return func(operation string) bool { return strings.HasPrefix(operation, prefix) }
+}
+
 func TestUpdateFailsWhenTheImagePullPassesItsLimit(t *testing.T) {
-	updater, machine, docker, sha := installedForUpdate(t)
-	docker.Block = func(operation string) bool { return operation == "pull" }
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("pull")
 
-	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
-	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "60 minutes")
-	if docker.Ran("run init") || docker.Ran("pg_dump") || docker.Ran("stop-run-once") {
-		t.Errorf("the update went on after the download passed its limit: %q", docker.Calls)
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "60 minutes")
+	if elapsed != UpdateImagePullTimeout {
+		t.Errorf("the download ended after %s, want exactly its limit %s", elapsed, UpdateImagePullTimeout)
+	}
+	if docker.Ran("run init") || docker.Ran("pg_dump") || docker.Ran("stop-run-once") || docker.Ran("pg_terminate_backend") {
+		t.Errorf("the update went on, or ended a database session, after the download passed its limit: %q", docker.Calls)
+	}
+	if len(failure.Message) > 1000 {
+		t.Errorf("%d characters: %s", len(failure.Message), failure.Message)
+	}
+}
+
+func TestUpdateFailsWhenTheDatabaseSavePassesItsLimit(t *testing.T) {
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("exec postgres pg_dump")
+	docker.Answer = databaseSessionAnswers
+
+	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	if elapsed != UpdateDatabaseSaveTimeout {
+		t.Errorf("the save ended after %s, want exactly its limit %s", elapsed, UpdateDatabaseSaveTimeout)
+	}
+	// The save's session is ended by its own name and checked gone before the
+	// message says so; the migrations never started.
+	callOrder(t, docker, "exec postgres pg_dump", "exec postgres psql", "exec postgres psql")
+	if !docker.Ran("application_name = '"+UpdateDatabaseSaveApplicationName+"'") || docker.Ran("run init") || docker.Ran("stop-run-once") {
+		t.Errorf("the save's session was not ended by its name, or the migrations started: %q", docker.Calls)
+	}
+	if !strings.Contains(failure.Message, "database session ended and is gone") || len(failure.Message) > 1000 {
+		t.Errorf("%d characters: %s", len(failure.Message), failure.Message)
 	}
 }
 
 func TestUpdateFailsWhenTheMigrationsPassTheirLimit(t *testing.T) {
-	updater, machine, docker, sha := installedForUpdate(t)
-	docker.Block = func(operation string) bool { return operation == "run init" }
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	docker.Answer = databaseSessionAnswers
 
-	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
-	if !docker.Ran("pg_dump") || !docker.Ran("run init") {
-		t.Errorf("the database was not saved before its migrations started: %q", docker.Calls)
+	if elapsed != UpdateMigrationTimeout {
+		t.Errorf("the migrations ended after %s, want exactly their limit %s", elapsed, UpdateMigrationTimeout)
 	}
-	// The container the limit left running is stopped, after the migration
-	// began and for the migration's service, before the failure is answered.
-	callOrder(t, docker, "run init", "stop-run-once init")
-	if !strings.Contains(failure.Message, "stopped and undone") {
-		t.Errorf("the message does not say the migration was stopped: %s", failure.Message)
+	// The container is removed, then the migration's database session is ended
+	// by its name and checked gone, before the failure is answered.
+	callOrder(t, docker, "exec postgres pg_dump", "run init", "stop-run-once init", "exec postgres psql", "exec postgres psql")
+	if !docker.Ran("application_name = '"+UpdateMigrationApplicationName+"'") {
+		t.Errorf("the migration's session was not ended by its name: %q", docker.Calls)
+	}
+	for _, want := range []string{"container is removed and its database session is gone", "starting the update again is safe"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the message lacks %q: %s", want, failure.Message)
+		}
+	}
+	if len(failure.Message) > 1000 {
+		t.Errorf("%d characters: %s", len(failure.Message), failure.Message)
 	}
 }
 
-func TestAMigrationThatCannotBeStoppedAtItsLimitSaysSoAndHowToFindIt(t *testing.T) {
-	updater, machine, docker, sha := installedForUpdate(t)
-	docker.Block = func(operation string) bool { return operation == "run init" }
+// TestTheMigrationsClockStartsAfterTheSave: a save that takes a while leaves the
+// migrations their own whole limit.
+func TestTheMigrationsClockStartsAfterTheSave(t *testing.T) {
+	updater, _, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	docker.Answer = databaseSessionAnswers
+	const saveTook = 10 * time.Minute
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "exec postgres pg_dump") {
+			// Stands for the work of the save: virtual time in the bubble, no real wait.
+			time.Sleep(saveTook)
+		}
+		return nil
+	}
+
+	elapsed, _ := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	if want := saveTook + UpdateMigrationTimeout; elapsed != want {
+		t.Errorf("the update ended after %s, want the save's %s plus the migrations' own limit: %s", elapsed, saveTook, want)
+	}
+}
+
+func TestAMigrationWhoseContainerCannotBeRemovedAtItsLimitSaysSoAndHowToFindIt(t *testing.T) {
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	docker.Answer = databaseSessionAnswers
 	docker.Fail = func(operation string) error {
 		if strings.HasPrefix(operation, "stop-run-once") {
 			return errors.New("___probe___ cannot remove the container")
@@ -706,20 +804,73 @@ func TestAMigrationThatCannotBeStoppedAtItsLimitSaysSoAndHowToFindIt(t *testing.
 		return nil
 	}
 
-	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+	_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
-	for _, want := range []string{"___probe___ cannot remove the container", "may still run", "onprem-ai-control-plane-init-run", "force-remove"} {
+	for _, want := range []string{"___probe___ cannot remove the container", "may still run", docker.RunOnceContainersHint("init")} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
 	}
-	if strings.Contains(failure.Message, "stopped and undone") {
-		t.Errorf("the message says the migration was stopped: %s", failure.Message)
+	if strings.Contains(failure.Message, "is gone") {
+		t.Errorf("the message says the update ended: %s", failure.Message)
 	}
 }
 
-func TestAnOrdinaryMigrationFailureDoesNotStopAContainer(t *testing.T) {
+func TestADatabaseSessionThatCannotBeEndedAtALimitReachesTheMessage(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		block   string
+		session string
+	}{
+		"the save":       {block: "exec postgres pg_dump", session: UpdateDatabaseSaveApplicationName},
+		"the migrations": {block: "run init", session: UpdateMigrationApplicationName},
+	} {
+		t.Run(name, func(t *testing.T) {
+			updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+			docker.Block = blockOperation(scenario.block)
+			docker.Answer = databaseSessionAnswers
+			docker.Fail = func(operation string) error {
+				if strings.Contains(operation, "pg_terminate_backend") {
+					return errors.New("___probe___ permission denied")
+				}
+				return nil
+			}
+
+			_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+			failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+			for _, want := range []string{"___probe___ permission denied", "may still run", "pg_terminate_backend", scenario.session} {
+				if !strings.Contains(failure.Message, want) {
+					t.Errorf("the message lacks %q: %s", want, failure.Message)
+				}
+			}
+		})
+	}
+}
+
+func TestASessionStillOpenWhenTheCleanupEndsIsNotReportedAsEnded(t *testing.T) {
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	docker.Answer = func(operation string) string {
+		if strings.Contains(operation, "count(*)") {
+			return "1\n"
+		}
+		return ""
+	}
+
+	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	if !strings.Contains(failure.Message, "1 database sessions named "+UpdateMigrationApplicationName+" were still open") ||
+		strings.Contains(failure.Message, "is gone") {
+		t.Errorf("the message does not say the session is still open: %s", failure.Message)
+	}
+	if want := UpdateMigrationTimeout + UpdateLimitCleanupTimeout; elapsed != want {
+		t.Errorf("the update ended after %s, want its limit plus the cleanup's: %s", elapsed, want)
+	}
+}
+
+func TestAnOrdinaryMigrationFailureEndsNothing(t *testing.T) {
 	updater, _, docker, sha := installedForUpdate(t)
 	docker.Fail = func(operation string) error {
 		if strings.HasPrefix(operation, "run init") {
@@ -734,22 +885,40 @@ func TestAnOrdinaryMigrationFailureDoesNotStopAContainer(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Phase != PhaseFailed {
 		t.Fatalf("want failed, got %v", err)
 	}
-	if docker.Ran("stop-run-once") {
-		t.Errorf("a container was stopped after an ordinary failure: %q", docker.Calls)
+	if docker.Ran("stop-run-once") || docker.Ran("pg_terminate_backend") {
+		t.Errorf("something was ended after an ordinary failure: %q", docker.Calls)
 	}
 }
 
 func TestUpdateWithinTheLimitsIsUnchanged(t *testing.T) {
-	updater, machine, docker, sha := installedForUpdate(t)
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
 	docker.Block = func(string) bool { return false }
 
-	err := updateInVirtualTime(t, updater, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 	if err != nil {
 		t.Fatal(err)
+	}
+	if elapsed != 0 {
+		t.Errorf("an update with nothing slow took %s of virtual time", elapsed)
 	}
 	if status := readStatus(t, machine, updater.Layout); status.Phase != PhaseHealthy {
 		t.Errorf("status %+v", status)
 	}
 	callOrder(t, docker, "pull", "run init", "start")
 }
+
+// TestTheInitStepNamesItsMigrationSession: the update job ends the migration's
+// database session by an application name the init step sets; the two texts
+// are one.
+func TestTheInitStepNamesItsMigrationSession(t *testing.T) {
+	source, err := os.ReadFile("../../../backend/control_plane/initialize.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `MIGRATION_APPLICATION_NAME = "` + UpdateMigrationApplicationName + `"`
+	if !strings.Contains(string(source), want) {
+		t.Errorf("control_plane/initialize.py does not hold %s", want)
+	}
+}
+

@@ -713,6 +713,44 @@ func serviceLogHint(socket, service string) string {
 	return fmt.Sprintf("sudo DOCKER_HOST=unix://%s docker compose --project-name %s logs %s", socket, ProjectName, service)
 }
 
+// RunOnceContainersHint names the command that removes the one-off containers
+// of a service, for the message of a failure that could not remove them.
+func (c Command) RunOnceContainersHint(service string) string {
+	return runOnceContainersHint(c.SocketPath(), service)
+}
+
+// runOnceContainersHint is the one text of that command, for the adapter and
+// the fake alike. The command substitution runs inside sh, so it reaches the
+// engine's socket too.
+func runOnceContainersHint(socket, service string) string {
+	return fmt.Sprintf("sudo DOCKER_HOST=unix://%s sh -c 'docker rm --force $(docker ps --all --quiet --filter label=com.docker.compose.project=%s --filter label=com.docker.compose.service=%s --filter label=com.docker.compose.oneoff=True)'",
+		socket, ProjectName, service)
+}
+
+// ExecHint names the command that runs a command in a service's container, for
+// the message of a failure that tells the operator to run it by hand. The
+// words are quoted for a shell.
+func (c Command) ExecHint(service string, command []string) string {
+	return execHint(c.SocketPath(), service, command)
+}
+
+func execHint(socket, service string, command []string) string {
+	quoted := make([]string, len(command))
+	for index, word := range command {
+		quoted[index] = shellWord(word)
+	}
+	return fmt.Sprintf("sudo DOCKER_HOST=unix://%s docker compose --project-name %s exec -T %s %s", socket, ProjectName, service, strings.Join(quoted, " "))
+}
+
+// shellWord quotes a word for a shell: as it is when it holds only safe
+// characters, else in single quotes.
+func shellWord(word string) string {
+	if word != "" && strings.Trim(word, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:=@") == "" {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", `'\''`) + "'"
+}
+
 // AfterFirewallReload puts Podman's network entries back: Podman writes its
 // networks' address ranges into firewalld at runtime, and a reload drops them.
 // It needs the podman command, which the host has; the update job never
@@ -729,10 +767,20 @@ func (c Command) AfterFirewallReload(ctx context.Context) error {
 	return err
 }
 
+// commandWaitDelay is how long a command waits, after its context ended and the
+// program was killed, for the output pipes to close. The docker command line
+// runs the compose plugin as a child process: the kill reaches only the command
+// line, the plugin keeps the pipe open until its own work ends (a `compose run`
+// until the container's command ends), and without this limit Run would wait
+// for that, so a time limit would not end the call. After the delay Run closes
+// the pipes and returns.
+const commandWaitDelay = 5 * time.Second
+
 func runProgram(ctx context.Context, output io.Writer, environment []string, program string, arguments ...string) (string, error) {
 	var captured bytes.Buffer
 	command := exec.CommandContext(ctx, program, arguments...) //nolint:gosec // the engine's command line with the adapter's own arguments
 	command.Env = environment
+	command.WaitDelay = commandWaitDelay
 	writer := io.Writer(&captured)
 	if output != nil {
 		writer = io.MultiWriter(&captured, output)
@@ -753,6 +801,7 @@ func runProgram(ctx context.Context, output io.Writer, environment []string, pro
 func runProgramAttached(ctx context.Context, environment []string, program string, arguments []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	command := exec.CommandContext(ctx, program, arguments...) //nolint:gosec // the engine's command line with the adapter's own arguments
 	command.Env = environment
+	command.WaitDelay = commandWaitDelay // why: see commandWaitDelay
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	err := command.Run()
 	var exitError *exec.ExitError

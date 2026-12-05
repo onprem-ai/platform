@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,7 +48,71 @@ func (l Layout) DatabaseDumpFile(updateRequestID string) string {
 const databaseService = "postgres"
 
 // The database's name and owner in the compose file's postgres service.
-var dumpCommand = []string{"pg_dump", "-U", "onprem_ai", "-d", "onprem_ai", "-Fc"}
+//
+// The dump's session carries its own application name, so that the update job
+// can end exactly that session when its time limit ends the save (an ended
+// client does not end the session inside the database): no other session of
+// the stack, and no backup an operator runs by hand with pg_dump's own default
+// name, is named so (endDatabaseSessions).
+var dumpCommand = []string{"pg_dump", "-U", "onprem_ai", "-d", "dbname=onprem_ai application_name=" + UpdateDatabaseSaveApplicationName, "-Fc"}
+
+// UpdateDatabaseSaveApplicationName is the application name of the database
+// session of the update's save.
+const UpdateDatabaseSaveApplicationName = "onprem-ai-update-database-save"
+
+// UpdateMigrationApplicationName is the application name of the database
+// session of the update's migrations. The init step sets it on the connection
+// that runs them: MIGRATION_APPLICATION_NAME in
+// planes/control/backend/control_plane/initialize.py, which must stay the same
+// text (TestTheInitStepNamesItsMigrationSession reads it there).
+const UpdateMigrationApplicationName = "onprem-ai-update-migration"
+
+// sessionsEndPollInterval is how often endDatabaseSessions asks the database
+// whether the sessions it ended are gone.
+const sessionsEndPollInterval = time.Second
+
+// endDatabaseSessions ends the database sessions that carry an application name
+// and waits until the database lists none: ending the client program or the
+// container of a statement does not end the statement inside the database,
+// which keeps running, with its locks, until it ends by itself. The sessions
+// are asked of the database service the way the dump is, as its own user. An
+// error says what could not be done; a session still listed when ctx ends is
+// an error, never a success.
+func (u *Updater) endDatabaseSessions(ctx context.Context, applicationName string) error {
+	const (
+		endSessions = "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = '%s' AND pid <> pg_backend_pid()"
+		countOpen   = "SELECT count(*) FROM pg_stat_activity WHERE application_name = '%s'"
+	)
+	if _, err := u.Stack.Exec(ctx, databaseService, databaseSessionCommand(fmt.Sprintf(endSessions, applicationName))); err != nil {
+		return fmt.Errorf("the database was not asked to end the sessions named %s: %w", applicationName, err)
+	}
+	for {
+		output, err := u.Stack.Exec(ctx, databaseService, databaseSessionCommand(fmt.Sprintf(countOpen, applicationName)))
+		if err != nil {
+			return fmt.Errorf("the database did not say whether the sessions named %s ended: %w", applicationName, err)
+		}
+		open, parseErr := strconv.Atoi(strings.TrimSpace(output))
+		if parseErr != nil {
+			return fmt.Errorf("the database answered %q, not a number, when asked how many sessions named %s are open", errorreportsCrop(output, 100), applicationName)
+		}
+		if open == 0 {
+			return nil
+		}
+		timer := time.NewTimer(sessionsEndPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("%d database sessions named %s were still open when the wait for them ended: %w", open, applicationName, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// databaseSessionCommand is psql's command line for one statement that answers
+// one value, in the database service.
+func databaseSessionCommand(statement string) []string {
+	return []string{"psql", "-X", "-q", "-t", "-A", "-U", "onprem_ai", "-d", "onprem_ai", "-c", statement}
+}
 
 // restoreScript puts a dump (on its standard input) back as the whole public
 // schema, run in the postgres service by restoreCommand. pg_restore --clean

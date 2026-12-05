@@ -216,6 +216,45 @@ func TestThePinOnlyDesiredStateKeepsTheReplicasAndAppliesOnlyThePin(t *testing.T
 	}
 }
 
+// TestPinOnlyDesiredStateKeepsTheRequestID: the pin the observer receives from
+// a pin-only desired state is the control plane's pin as sent, the id of the
+// software update request included, so the node can repeat it in its notices.
+func TestPinOnlyDesiredStateKeepsTheRequestID(t *testing.T) {
+	fake := startFake(t)
+	store, nodeID, _ := openStoreWithEndpoints(t, fake.Address())
+	var mu sync.Mutex
+	var observed []*platformv1.DesiredState
+	_, _, _ = startClient(t, store, testSettings(nodeID), func(client *Client) {
+		client.SetDesiredStateObserver(func(_ context.Context, desiredState *platformv1.DesiredState) *ApplyError {
+			mu.Lock()
+			defer mu.Unlock()
+			observed = append(observed, cloneDesiredState(desiredState))
+			return nil
+		})
+	})
+
+	fake.PushDesiredState(&platformv1.DesiredState{
+		InferenceNodeId:      nodeID,
+		DesiredStateRevision: 4,
+		LifecycleManagerRelease: &platformv1.LifecycleManagerReleaseSpec{
+			Version: "5.0.0", ManifestSha256: strings.Repeat("a", 64), SoftwareUpdateRequestId: "req-1",
+		},
+		LifecycleManagerReleaseOnly: true,
+	})
+	testwait.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(observed) == 1
+	}, "the pin to reach the observer")
+
+	mu.Lock()
+	applied := observed[0]
+	mu.Unlock()
+	if got := applied.GetLifecycleManagerRelease().GetSoftwareUpdateRequestId(); got != "req-1" {
+		t.Fatalf("the observer saw software update request id %q, want req-1", got)
+	}
+}
+
 // versionLogs records each line's message and its string attributes.
 type versionLogs struct {
 	mu    sync.Mutex

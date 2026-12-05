@@ -208,7 +208,7 @@ func (r RootProgramsUpdate) rootUpdaterMissing() (string, error) {
 // new node never runs against an old program root runs. It returns nil when the
 // switch may go ahead, and the classified reason to stop otherwise; a failed
 // answer is reported by the caller with an error report.
-func (c *Consumer) updateRootPrograms(ctx context.Context, revision uint64, release *manifest) error {
+func (c *Consumer) updateRootPrograms(ctx context.Context, revision uint64, softwareUpdateRequestID string, release *manifest) error {
 	if !c.RootPrograms.applies() {
 		return nil
 	}
@@ -237,7 +237,7 @@ func (c *Consumer) updateRootPrograms(ctx context.Context, revision uint64, rele
 		return err
 	}
 	minutes := int(rootProgramsAnswerTimeout / time.Minute)
-	c.notice(ctx, revision, noticePhaseInstalling, fmt.Sprintf(
+	c.notice(ctx, revision, softwareUpdateRequestID, noticePhaseInstalling, fmt.Sprintf(
 		"Release %s changes programs this inference node runs as root (%s); the machine installs them before the node switches, waiting up to %d minutes for its answer",
 		release.Release.Exact(), programs, minutes))
 	answer, err := c.awaitRootProgramsAnswer(ctx, requestID, release.Release, programs)
@@ -247,7 +247,7 @@ func (c *Consumer) updateRootPrograms(ctx context.Context, revision uint64, rele
 	message := redactForUpdate(answer.Message)
 	switch answer.Outcome {
 	case RootProgramsOutcomeInstalled:
-		c.notice(ctx, revision, noticePhaseInstalling, fmt.Sprintf(
+		c.notice(ctx, revision, softwareUpdateRequestID, noticePhaseInstalling, fmt.Sprintf(
 			"The machine installed the programs this inference node runs as root from release %s: %s", release.Release.Exact(), message))
 		return nil
 	case RootProgramsOutcomeRefused:

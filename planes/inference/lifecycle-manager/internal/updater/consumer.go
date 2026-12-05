@@ -77,8 +77,10 @@ type Consumer struct {
 	// names, falling back to the compiled identity for development trees.
 	RunningVersion version.ReleaseVersion
 	// EmitNotice carries one progress line to the operator surface; the
-	// composition wires it to the node-events outbox with the revision.
-	EmitNotice func(ctx context.Context, revision uint64, phase, message string)
+	// composition wires it to the node-events outbox with the revision and the
+	// id of the software update request the notice belongs to ("" when the
+	// node knows none).
+	EmitNotice func(ctx context.Context, revision uint64, softwareUpdateRequestID, phase, message string)
 	// Restart asks the process to stop gracefully so the service manager
 	// starts the node again; the composition wires it to the same shutdown
 	// path a manual stop runs.
@@ -207,13 +209,13 @@ func (c *Consumer) handlePinLocked(ctx context.Context, revision uint64, pin Pin
 		return c.switchWhenInMaintenance(ctx, revision, pin, nil)
 	}
 	c.recordPinned(ctx, revision, pin)
-	c.notice(ctx, revision, noticePhaseDownloading,
+	c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseDownloading,
 		fmt.Sprintf("Updating this inference node's software to %s; downloading the release by its digest", pin.Version.Exact()))
 	// The executor's per-file progress is one process's one path (the CLI
 	// runs in its own process with its own printer), so it is wired here to
 	// the same notices: downloading, verifying, installing, file by file.
 	c.Executor.Progress = func(stage, detail string) {
-		c.notice(ctx, revision, stage, detail)
+		c.notice(ctx, revision, pin.SoftwareUpdateRequestID, stage, detail)
 	}
 	manifest, err := c.Executor.FetchManifest(ctx, pin)
 	if err != nil {
@@ -247,7 +249,7 @@ func (c *Consumer) switchWhenInMaintenance(ctx context.Context, revision uint64,
 		}
 		if !inMaintenance {
 			if c.waiting == nil {
-				c.notice(ctx, revision, noticePhaseInstalling,
+				c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseInstalling,
 					fmt.Sprintf("%s is installed; the inference node enters maintenance and switches to it once it is in maintenance", pin.Version.Exact()))
 			}
 			c.waiting = &pinWaiting{revision: revision, pin: pin, manifest: installed}
@@ -260,12 +262,12 @@ func (c *Consumer) switchWhenInMaintenance(ctx context.Context, revision uint64,
 	// version never starts against an old one of them
 	// (docs/architecture/inference-node-root-program-updates.md, "Where it
 	// sits in an update").
-	if err := c.updateRootPrograms(ctx, revision, manifest); err != nil {
+	if err := c.updateRootPrograms(ctx, revision, pin.SoftwareUpdateRequestID, manifest); err != nil {
 		return c.endFailedAttempt(ctx, revision, pin, err)
 	}
-	c.notice(ctx, revision, noticePhaseSwitching,
+	c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseSwitching,
 		fmt.Sprintf("Switching to %s; the previous version stays for rollback and the node restarts into the new one", pin.Version.Exact()))
-	if err := c.Executor.Switch(pin.Version); err != nil {
+	if err := c.Executor.SwitchForRequest(pin.Version, pin.SoftwareUpdateRequestID); err != nil {
 		return c.endFailedAttempt(ctx, revision, pin, err)
 	}
 	c.recordSwitched(ctx, pin)
@@ -390,7 +392,7 @@ func (c *Consumer) endFailedAttempt(ctx context.Context, revision uint64, pin Pi
 	}
 	var failure *Failure
 	if errors.As(cause, &failure) && failure.Retryable {
-		c.notice(ctx, revision, noticePhaseFailed,
+		c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseFailed,
 			fmt.Sprintf("The software update did not complete, so this inference node keeps running %s: %s",
 				c.RunningVersion.Exact(), failure.Message))
 		return false, nil
@@ -399,7 +401,7 @@ func (c *Consumer) endFailedAttempt(ctx context.Context, revision uint64, pin Pi
 		// The machine's own answer is the failure: the report is written here,
 		// so the notice the operator reads can name it, and nothing is returned
 		// for the caller to report a second time.
-		c.notice(ctx, revision, noticePhaseFailed,
+		c.notice(ctx, revision, pin.SoftwareUpdateRequestID, noticePhaseFailed,
 			fmt.Sprintf("The software update did not complete, so this inference node keeps running %s: %s. %s",
 				c.RunningVersion.Exact(), strings.TrimSuffix(failure.Message, "."), reportSentence(c.ReportUpdateFailure(cause))))
 		return false, nil
@@ -450,7 +452,7 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 			// an unreadable marker is not "nothing is pending" — it once
 			// discarded readMarker's own actionable reason (delete it and
 			// roll back by hand) with a bare return.
-			c.watchDefect(ctx, fmt.Sprintf(
+			c.watchDefect(ctx, "", fmt.Sprintf(
 				"the pending version switch marker on this inference node could not be read: %s. "+
 					"Nothing was changed; the node keeps running the version it started with. If the node is mid-update, "+
 					"delete the marker file (.pending-switch beside the current version symlink) and roll back by hand: "+
@@ -463,7 +465,7 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 		// The switch already resolved some other way (a rollback ran, or the
 		// symlink was fixed by hand): nothing is pending for this version.
 		if err := c.Executor.clearMarker(); err != nil {
-			c.watchDefect(ctx, fmt.Sprintf(
+			c.watchDefect(ctx, marker.SoftwareUpdateRequestID, fmt.Sprintf(
 				"a stale pending version switch marker on this inference node could not be cleared: %s. "+
 					"Nothing was changed; the node keeps running the version it started with. Delete the marker file "+
 					"(.pending-switch beside the current version symlink) by hand if it keeps reappearing",
@@ -481,7 +483,7 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 			// A health URL the watch cannot even ask: the marker stays and
 			// the window below never resolves it — the defect is named now
 			// instead of a silent forever-pending marker.
-			c.watchDefect(ctx, fmt.Sprintf(
+			c.watchDefect(ctx, marker.SoftwareUpdateRequestID, fmt.Sprintf(
 				"this inference node could not build the health check for its pending version switch: %s. "+
 					"Nothing was changed; the node keeps running the version it started with. This is a defect; "+
 					"an error report has the detail; contact support with the error report id",
@@ -493,14 +495,14 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 			_ = response.Body.Close()
 			if response.StatusCode == http.StatusOK {
 				if err := c.Executor.clearMarker(); err != nil {
-					c.watchDefect(ctx, fmt.Sprintf(
+					c.watchDefect(ctx, marker.SoftwareUpdateRequestID, fmt.Sprintf(
 						"the new software version proved healthy but its pending switch marker could not be cleared: %s. "+
 							"The new version keeps running; delete the marker file (.pending-switch beside the current "+
 							"version symlink) by hand so a later restart does not mistake this for a pending switch",
 						redactForUpdate(err.Error())))
 				}
 				c.recordHealthy(ctx)
-				c.notice(ctx, 0, noticePhaseHealthy,
+				c.notice(ctx, 0, marker.SoftwareUpdateRequestID, noticePhaseHealthy,
 					fmt.Sprintf("The software update to %s completed: the new version is running and healthy", c.RunningVersion.Exact()))
 				c.pruneAfterHealthySwitch(ctx, marker.Previous)
 				return false, true
@@ -514,7 +516,7 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 				// became healthy, and the operator must act — the defect
 				// names the break-glass path rather than leaving a silent
 				// forever-pending switch.
-				c.watchDefect(ctx, fmt.Sprintf(
+				c.watchDefect(ctx, marker.SoftwareUpdateRequestID, fmt.Sprintf(
 					"the new software version did not become healthy in time, and rolling this inference node back to %s failed: %s. "+
 						"The node is still running the version that never became healthy. Point the current symlink at the previous "+
 						"version directory by hand and restart the service",
@@ -527,7 +529,7 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 			}
 			c.recordRolledBack(ctx, previous)
 			c.reportBootRecordFinding(marker.Target)
-			c.notice(ctx, 0, noticePhaseRolledBack,
+			c.notice(ctx, 0, marker.SoftwareUpdateRequestID, noticePhaseRolledBack,
 				fmt.Sprintf("The new software version did not become healthy in time, so this inference node rolled back to %s; the previous version stays available for inspection", previous.Exact()))
 			if c.Restart != nil {
 				c.Restart(fmt.Sprintf("software update to %s never became healthy; rolled back to %s", c.RunningVersion.Exact(), previous.Exact()))
@@ -553,8 +555,8 @@ func (c *Consumer) watchMarker(ctx context.Context, client *http.Client, healthU
 // seam is what the developers read after it. A watch branch that
 // swallowed its reason once left a failed switch silently
 // forever-pending.
-func (c *Consumer) watchDefect(ctx context.Context, message string) {
-	c.notice(ctx, 0, noticePhaseFailed, message)
+func (c *Consumer) watchDefect(ctx context.Context, softwareUpdateRequestID, message string) {
+	c.notice(ctx, 0, softwareUpdateRequestID, noticePhaseFailed, message)
 	if c.ReportUnexpected != nil {
 		c.ReportUnexpected(errors.New(message))
 	}
@@ -589,9 +591,9 @@ func (c *Consumer) reportBootRecordFinding(target version.ReleaseVersion) {
 	c.ReportUnexpected(errors.New(detail))
 }
 
-func (c *Consumer) notice(ctx context.Context, revision uint64, phase, message string) {
+func (c *Consumer) notice(ctx context.Context, revision uint64, softwareUpdateRequestID, phase, message string) {
 	if c.EmitNotice != nil {
-		c.EmitNotice(ctx, revision, phase, message)
+		c.EmitNotice(ctx, revision, softwareUpdateRequestID, phase, message)
 	}
 }
 

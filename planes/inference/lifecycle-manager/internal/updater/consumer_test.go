@@ -21,14 +21,30 @@ import (
 
 // recordingNotices captures every notice one consumer emits.
 type recordingNotices struct {
-	mu      sync.Mutex
-	entries []string
+	mu         sync.Mutex
+	entries    []string
+	requestIDs []string
 }
 
-func (r *recordingNotices) emit(_ context.Context, revision uint64, phase, message string) {
+func (r *recordingNotices) emit(_ context.Context, revision uint64, softwareUpdateRequestID, phase, message string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.entries = append(r.entries, fmt.Sprintf("%d/%s: %s", revision, phase, message))
+	r.requestIDs = append(r.requestIDs, softwareUpdateRequestID)
+}
+
+// idsOf is the software update request id of every notice recorded in phase,
+// in order.
+func (r *recordingNotices) idsOf(phase string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var ids []string
+	for index, entry := range r.entries {
+		if strings.Contains(entry, "/"+phase+": ") {
+			ids = append(ids, r.requestIDs[index])
+		}
+	}
+	return ids
 }
 
 func (r *recordingNotices) lines() []string {
@@ -609,7 +625,7 @@ func TestTheUpdateAttemptWritesItsLedgerRows(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string, string) {},
 		Restart:        func(string) {},
 	}
 
@@ -633,7 +649,7 @@ func TestAFailedAttemptWritesItsFailedRowAndNothingMore(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string, string) {},
 	}
 	// An unpublished release: the expected refusal, row and notice, no
 	// switch, and the pin's origin is the desired-state revision.
@@ -672,7 +688,7 @@ func TestTheWatchWritesItsTerminalRows(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string, string) {},
 		Restart:        func(string) {},
 	}
 	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -716,7 +732,7 @@ func TestTheSurvivingReaderReportsEachBootRecordVerdict(t *testing.T) {
 			Executor:       executor,
 			DataDirectory:  dataDirectory,
 			RunningVersion: target,
-			EmitNotice:     func(context.Context, uint64, string, string) {},
+			EmitNotice:     func(context.Context, uint64, string, string, string) {},
 			Restart:        func(string) {},
 			ReportUnexpected: func(err error) {
 				reports = err.Error()

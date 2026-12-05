@@ -293,7 +293,9 @@ change on the release server. Every installation gets it the next time it asks.
   A notice belongs to a request when it names the request's id (`software_update_request_id`
   on the pin and on the notice). A notice that names no request belongs to the request
   by time. A notice that names another id never belongs to it; the notice row stores the
-  id the node named, as sent.
+  id the node named, as sent. The inference node repeats the id of its pinned release
+  in every software update notice, also after its restart, and sends none when it does
+  not know one.
   The outcome is written once. For `failed` and `rolled-back` the outcome and the
   withdrawal of the pin are stored together; the error report id and the final message
   follow right after. The control plane sends the node no pin for that release until an

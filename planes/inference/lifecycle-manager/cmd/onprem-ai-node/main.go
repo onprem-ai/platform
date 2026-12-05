@@ -596,14 +596,16 @@ func runNode(args []string) error {
 	// installation state.
 	// One software update notice onto the node's durable event stream: the
 	// update's progress, and a development checkout's refusal.
-	emitSoftwareUpdateNotice := func(ctx context.Context, revision uint64, phase, message string) {
+	emitSoftwareUpdateNotice := func(ctx context.Context, revision uint64, softwareUpdateRequestID, phase, message string) {
 		occurredAt := time.Now().UTC()
 		nodeEvent := &platformv1.NodeEvent{
 			EventId:               uuid.NewString(),
 			ObservedStateRevision: revision,
 			OccurredAt:            timestamppb.New(occurredAt),
 			Payload: &platformv1.NodeEvent_SoftwareUpdate{
-				SoftwareUpdate: &platformv1.SoftwareUpdateNotice{Phase: phase, Message: message},
+				SoftwareUpdate: &platformv1.SoftwareUpdateNotice{
+					Phase: phase, Message: message, SoftwareUpdateRequestId: softwareUpdateRequestID,
+				},
 			},
 		}
 		if _, err := outbox.Append(ctx, nodeEvent, nodeevents.PayloadKindSoftwareUpdate, occurredAt); err != nil {
@@ -1638,7 +1640,7 @@ func runNode(args []string) error {
 			// revision -- and the node reconciles the revision normally.
 			logger.WarnContext(ctx, "refused a software update: this inference node runs as a development checkout",
 				"error_code", "software-update-development-checkout", "pinned_version", pin.GetVersion())
-			emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), "failed",
+			emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), pin.GetSoftwareUpdateRequestId(), "failed",
 				fmt.Sprintf("This inference node runs from a development checkout, not an installed release, so it "+
 					"did not update to %s: nothing would start it again afterwards. It keeps running its current "+
 					"version; restart its development session to run newer code.", pin.GetVersion()))
@@ -1666,6 +1668,7 @@ func runNode(args []string) error {
 				handled := updater.Pin{
 					Version: pinnedRelease, ManifestSHA256: pin.GetManifestSha256(),
 					EnterMaintenanceBeforeSwitch: pin.GetEnterMaintenanceBeforeSwitch(),
+					SoftwareUpdateRequestID:     pin.GetSoftwareUpdateRequestId(),
 				}
 				switching, unexpectedErr := updateConsumer.HandlePin(ctx, desiredState.GetDesiredStateRevision(), handled)
 				if unexpectedErr != nil {

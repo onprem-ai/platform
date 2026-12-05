@@ -156,10 +156,8 @@ history a true outcome without a run.
   `software-update-already-requested`, and writes the audit action
   `inference-node.request-software-update`.
 
-The proposal adds two things to this step: the node repeats the request id in its
-notices, and every phase of the control plane's update job gets a limit of its own
-("Retries and timeouts"). Until the node repeats the id, its notices belong to a
-request by time.
+The proposal adds one thing to this step: every phase of the control plane's update
+job gets a limit of its own ("Retries and timeouts").
 
 ## The update run
 

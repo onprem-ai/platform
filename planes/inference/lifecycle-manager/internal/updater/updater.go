@@ -52,6 +52,12 @@ type Pin struct {
 	// running models, jobs and downloads hold open, so the node enters
 	// maintenance before it switches (LifecycleManagerReleaseSpec).
 	EnterMaintenanceBeforeSwitch bool
+	// SoftwareUpdateRequestID is the id of the control plane's update request
+	// this pin belongs to, repeated in every software update notice of the
+	// attempt. Empty when the node knows none (a pin from a control plane that
+	// states none, a switch started from the local command line): never
+	// invented.
+	SoftwareUpdateRequestID string
 }
 
 // imageRef is one control-plane image in the release manifest's binding
@@ -118,6 +124,11 @@ type switchMarker struct {
 	Target   version.ReleaseVersion
 	Previous version.ReleaseVersion
 	At       time.Time
+	// SoftwareUpdateRequestID is the request that started the switch, so the
+	// notice after the restart (healthy, rolled-back) names it. A marker
+	// written without the field (a switch started from the local command line,
+	// or by an earlier release) reads as the empty id.
+	SoftwareUpdateRequestID string
 }
 
 // Failure is a classified updater failure: Code is stable vocabulary,
@@ -520,11 +531,18 @@ func (e *Executor) unpackInto(ctx context.Context, manifest *manifest, versionDi
 // The caller then exits; the service manager restarts the node from the new
 // version, and the marker is cleared once that version is healthy.
 func (e *Executor) Switch(target version.ReleaseVersion) error {
+	return e.SwitchForRequest(target, "")
+}
+
+// SwitchForRequest is Switch for an update the control plane requested: the
+// marker records the request's id (empty when the node knows none), so the
+// notice after the restart names the request.
+func (e *Executor) SwitchForRequest(target version.ReleaseVersion, softwareUpdateRequestID string) error {
 	previous, err := e.CurrentVersion()
 	if err != nil {
 		return err
 	}
-	marker := switchMarker{Target: target, Previous: previous, At: time.Now().UTC()}
+	marker := switchMarker{Target: target, Previous: previous, At: time.Now().UTC(), SoftwareUpdateRequestID: softwareUpdateRequestID}
 	markerBytes, err := json.Marshal(marker)
 	if err != nil {
 		return fmt.Errorf("could not record the version switch: %w", err)

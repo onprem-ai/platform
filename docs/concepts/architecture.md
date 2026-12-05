@@ -23,7 +23,7 @@ The control plane runs these services:
 | Redis | Live updates between backend instances |
 | Object storage | Error report packages and other large objects |
 
-A control-plane backend instance keeps no files of its own. See [Data Directories](../guides/data-directories.md).
+A control-plane backend instance keeps no files of its own. See [Data Directories](../guides/machine-administration/data-directories.md).
 
 ## Inference Node
 

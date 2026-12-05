@@ -13,8 +13,8 @@ description: >-
 ---
 
 What each part means, the two bookings, where the engines print the numbers and how to
-work them out is in docs:guides/measuring-gpu-memory.md; the benchmark's workloads and
-figures are in docs:guides/tuning-model-performance.md. Read both before you start.
+work them out is in docs:guides/models-and-deployments/measuring-gpu-memory.md; the benchmark's workloads and
+figures are in docs:guides/models-and-deployments/tuning-model-performance.md. Read both before you start.
 Before you call an operation the first time, read its arguments with
 `describe_operation`.
 

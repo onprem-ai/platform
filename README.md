@@ -69,7 +69,7 @@ The *Add inference node* dialog on the Servers page hands you the last command w
 
 > **Requirements:** the control plane needs Docker (x86-64 or ARM64) and about 1 GB of disk; the first install downloads about 450 MB. An inference node needs the GPU's driver and outbound access to the control plane, nothing more.
 
-After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](docs/guides/control-plane-installation.md).
+After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](docs/guides/installation/control-plane-installation.md).
 
 ## Features
 

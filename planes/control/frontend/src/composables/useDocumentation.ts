@@ -23,8 +23,8 @@ export interface DocumentationPage {
   /** API file name, e.g. 'inference-node-container-detection.md' */
   file: string
   description: string
-  /** The heading the page is listed under in its group's index, e.g.
-   * 'Installation'; null in a group that lists its pages without topics. */
+  /** The directory name of the page's topic, e.g. 'installation', a part of the
+   * page's address; null for a page that stands in its group itself. */
   topic: string | null
   headings: DocumentationHeading[]
   /** Fetched lazily from /api/docs/content on first view */
@@ -40,8 +40,10 @@ export type DocumentationLiveView = 'operator-surfaces'
 
 /** The pages of a group that stand under one topic, in the group's order. */
 export interface DocumentationTopic {
-  /** The topic's heading; null for the pages of a group without topics. */
+  /** The topic's directory name; null for the pages that stand in the group itself. */
   topic: string | null
+  /** The topic's heading, e.g. 'Installation'; null where `topic` is null. */
+  label: string | null
   pages: DocumentationPage[]
 }
 
@@ -66,11 +68,18 @@ interface ApiDocumentSummary {
   topic: string | null
 }
 
+interface ApiDocsTopic {
+  name: string
+  label: string
+  order: number
+}
+
 interface ApiDocsGroup {
   name: string
   label: string
   order: number
   description: string
+  topics: ApiDocsTopic[]
   documents: ApiDocumentSummary[]
 }
 
@@ -85,26 +94,38 @@ interface ApiDocumentContent {
 // --- Page addresses ---
 
 /**
- * The Documentation page's address of one page: /docs/<group>/<page>, from the
- * page's slug '<group>/<file without .md>' (e.g. 'guides/chat-completions'). Every
- * link into the documentation goes through here, so the address has one shape.
+ * The Documentation page's address of one page: /docs/<group>/<topic>/<page>, or
+ * /docs/<group>/<page> for a page without a topic, from the page's slug
+ * '<group>/<topic>/<file without .md>' (e.g. 'guides/inference-api/chat-completions').
+ * Every link into the documentation goes through here, so the address has one shape.
  */
 export function documentationPageLocation(slug: string): RouteLocationRaw {
   const [group, ...rest] = slug.split('/')
-  return { name: RouteNames.Docs, params: { group, page: rest.join('/') } }
+  return { name: RouteNames.Docs, params: { group, page: rest } }
 }
 
 // --- Topics ---
 
 /** A group's pages under their topics. The control plane answers the pages in
- * order, with one topic's pages together, so each run of pages with the same
- * topic is one entry here. */
-function pagesByTopic(groupPages: DocumentationPage[]): DocumentationTopic[] {
+ * order, with one topic's pages together (first the pages of the group itself),
+ * so each run of pages with the same topic is one entry here, under the heading
+ * the control plane gives that topic. */
+function pagesByTopic(
+  groupPages: DocumentationPage[],
+  groupTopics: ApiDocsTopic[],
+): DocumentationTopic[] {
+  const labels = new Map(groupTopics.map((topic) => [topic.name, topic.label]))
   const topics: DocumentationTopic[] = []
   for (const page of groupPages) {
     const last = topics[topics.length - 1]
     if (last && last.topic === page.topic) last.pages.push(page)
-    else topics.push({ topic: page.topic, pages: [page] })
+    else {
+      topics.push({
+        topic: page.topic,
+        label: page.topic === null ? null : (labels.get(page.topic) ?? page.topic),
+        pages: [page],
+      })
+    }
   }
   return topics
 }
@@ -251,7 +272,7 @@ export function useDocumentation() {
       const loadedGroups: DocumentationCategoryGroup[] = []
       for (const group of data) {
         const groupPages: DocumentationPage[] = group.documents.map((doc) => ({
-          slug: `${group.name}/${doc.file.replace(/\.md$/, '')}`,
+          slug: [group.name, ...(doc.topic === null ? [] : [doc.topic]), doc.file.replace(/\.md$/, '')].join('/'),
           title: doc.title,
           order: doc.order,
           category: group.label,
@@ -269,7 +290,7 @@ export function useDocumentation() {
             group: group.name,
             category: group.label,
             pages: groupPages,
-            topics: pagesByTopic(groupPages),
+            topics: pagesByTopic(groupPages, group.topics),
           })
         }
       }
@@ -285,7 +306,11 @@ export function useDocumentation() {
   async function fetchPageContent(page: DocumentationPage): Promise<string> {
     if (page.rawContent !== null) return page.rawContent
     const { data } = await axios.get<ApiDocumentContent>('/api/docs/content', {
-      params: { group: page.group, file: page.file },
+      params: {
+        group: page.group,
+        file: page.file,
+        ...(page.topic === null ? {} : { topic: page.topic }),
+      },
     })
     page.rawContent = data.content
     return data.content

@@ -292,7 +292,7 @@ at.
   registry is refused with the reason, not an empty room.
 
 Operator-facing wording follows the mapping table in
-`docs/guides/debug-guides-overview.md`: the UI says "inference node", "the
+`docs/guides/devops-agent/debug-guides-overview.md`: the UI says "inference node", "the
 node's connection to the control plane", "console log" — never "lifecycle manager",
 "management stream", or "Redis".
 

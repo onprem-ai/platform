@@ -5,7 +5,7 @@ has, how the control plane remembers it, and how an operator gets back in when n
 sign in. This document is
 the map; the code that holds each rule is named beside it. The operator's view, with the
 setup of common identity providers, is the guide
-`docs/guides/single-sign-on.md`.
+`docs/guides/authentication/single-sign-on.md`.
 
 ## Rules
 

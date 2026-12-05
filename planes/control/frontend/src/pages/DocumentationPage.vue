@@ -115,7 +115,7 @@
                   v-for="topic in activeCategoryGroup?.topics ?? []"
                   :key="topic.topic ?? ''"
                 >
-                  <optgroup v-if="topic.topic !== null" :label="topic.topic">
+                  <optgroup v-if="topic.label !== null" :label="topic.label">
                     <option v-for="page in topic.pages" :key="page.slug" :value="page.slug">
                       {{ page.title }}
                     </option>
@@ -188,7 +188,7 @@
                       :class="{ 'rotate-90': isTopicOpen(topic) }"
                       aria-hidden="true"
                     />
-                    {{ topic.topic }}
+                    {{ topic.label }}
                   </button>
                 </li>
                 <template v-if="isTopicOpen(topic)">
@@ -303,10 +303,15 @@ function routeParam(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? ''
 }
 
+/** The address's part after the group: '<topic>/<page>' or '<page>'. */
+function routePath(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value.join('/') : value) ?? ''
+}
+
 function showPageOfAddress(): void {
   if (loading.value || pages.value.length === 0) return
   const group = routeParam(currentRoute.params.group)
-  const page = routeParam(currentRoute.params.page)
+  const page = routePath(currentRoute.params.page)
   const slug = page ? `${group}/${page}` : group ? firstPageSlugOfGroup(group) : null
   if (slug && pages.value.some((candidate) => candidate.slug === slug)) {
     if (!page) {
@@ -321,7 +326,12 @@ function showPageOfAddress(): void {
 }
 
 watch(
-  [() => currentRoute.params.group, () => currentRoute.params.page, () => currentRoute.hash, loading],
+  [
+    () => currentRoute.params.group,
+    () => routePath(currentRoute.params.page),
+    () => currentRoute.hash,
+    loading,
+  ],
   () => showPageOfAddress(),
   { immediate: true },
 )

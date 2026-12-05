@@ -266,9 +266,10 @@ const router = createRouter({
       meta: { title: 'Updates' }
     },
     {
-      // One address per page: /docs/<group>/<page>. /docs and /docs/<group> open
+      // One address per page: /docs/<group>/<topic>/<page>, or /docs/<group>/<page>
+      // for a page without a topic. /docs and /docs/<group> open
       // the first page (of the first group, of that group).
-      path: '/docs/:group?/:page?',
+      path: '/docs/:group?/:page*',
       name: RouteNames.Docs,
       component: DocumentationPage,
       meta: { title: 'Documentation' }

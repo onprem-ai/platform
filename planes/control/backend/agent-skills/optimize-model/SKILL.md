@@ -10,7 +10,7 @@ description: >-
   compose.yaml.
 ---
 
-The method, the probe and the answer checks are in docs:guides/tuning-model-performance.md.
+The method, the probe and the answer checks are in docs:guides/models-and-deployments/tuning-model-performance.md.
 Read it before you start. A guided search, not a grid: find by reading the few levers this
 model, checkpoint, engine and GPU have; check the answers before any speed number; change one
 lever per round and measure it with a short probe; run the full benchmark once, on the chosen
@@ -69,7 +69,7 @@ section lists what to read.
   `catalogs_files_commit`).
 - Deploy it as the test service on the agreed GPUs (`inference_services_change`, operation
   `deploy`, with `dry_run` first), and wait until its replica is ready (`wait_seconds`
-  between checks). docs:guides/deploying-models.md explains the deploy.
+  between checks). docs:guides/models-and-deployments/deploying-models.md explains the deploy.
 
 ## 3. Check the answers before any speed number
 
@@ -77,7 +77,7 @@ A faster model that answers worse is a failed result. With the baseline settings
 through the path clients use: every reasoning mode, tool calls (parallel ones if claimed), an
 answer built from a tool result, every input type and API the card claims, a fixed set of
 short questions with known answers repeated several times, and a hidden fact at increasing
-context lengths up to the card's maximum. Read the start-up log (docs:guides/model-logs.md):
+context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
 weights, KV cache tokens, kernels and backends chosen, every warning. Repeat the checks in
 every round that can change answers: precision, quantization, speculative settings that are
 not lossless.

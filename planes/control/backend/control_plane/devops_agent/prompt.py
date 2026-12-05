@@ -72,7 +72,7 @@ Skills:
 {skills}
 
 The docs_read tool reads the control plane's documentation (operation "index" lists a \
-group's documents, "content" reads one). Groups:
+group's documents with their topics, "content" reads one). Groups:
 {docs_groups}
 
 ## Working style

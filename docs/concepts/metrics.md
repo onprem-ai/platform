@@ -47,6 +47,6 @@ The commands need the permission `metrics:read`. A query the metrics store refus
 
 ## Read the metrics in Grafana
 
-The metrics store's reads are also served in the Prometheus HTTP API, at `https://<control-plane-address>/api/v1/prometheus`, so your own Grafana reads them as a Prometheus data source with a key that holds only the scope `prometheus:read`. See [Grafana](../guides/grafana.md).
+The metrics store's reads are also served in the Prometheus HTTP API, at `https://<control-plane-address>/api/v1/prometheus`, so your own Grafana reads them as a Prometheus data source with a key that holds only the scope `prometheus:read`. See [Grafana](../guides/integrations/grafana.md).
 
 For dashboards and every other reader outside the platform, the metric names and labels are experimental: an update can rename, remove or relabel a metric, without notice ahead. Look the names up with the commands above, and correct a dashboard's queries after an update.

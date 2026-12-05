@@ -62,7 +62,7 @@ A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds 
 | every `docs:<group>/<file>.md` pointer names a document that exists | a broken pointer sends the agent to an error |
 | only `SKILL.md` in the directory | the detail lives in the documents, and the agent runs no scripts |
 
-`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is the operator document `docs/guides/debug-guides-overview.md`.
+`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is the operator document `docs/guides/devops-agent/debug-guides-overview.md`.
 
 ### We do not load skills through a framework's middleware
 

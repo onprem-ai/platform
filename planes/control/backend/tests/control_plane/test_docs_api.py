@@ -129,7 +129,7 @@ class TestDownload:
     async def test_a_download_comes_back_unchanged_as_an_attachment(self, harness) -> None:
         response = await harness.get(
             "/api/docs/download",
-            params={"group": "guides", "file": GRAFANA_DASHBOARD_FILE},
+            params={"group": "guides", "topic": "integrations", "file": GRAFANA_DASHBOARD_FILE},
         )
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/json"
@@ -137,7 +137,9 @@ class TestDownload:
             response.headers["content-disposition"]
             == f'attachment; filename="{GRAFANA_DASHBOARD_FILE}"'
         )
-        assert response.content == (DOCUMENTATION_DIRECTORY / "guides" / GRAFANA_DASHBOARD_FILE).read_bytes()
+        assert response.content == (
+            DOCUMENTATION_DIRECTORY / "guides" / "integrations" / GRAFANA_DASHBOARD_FILE
+        ).read_bytes()
 
     async def test_a_download_is_never_listed_as_a_document(self, harness) -> None:
         response = await harness.get("/api/docs/index")
@@ -148,7 +150,8 @@ class TestDownload:
 
     async def test_a_document_is_not_a_download(self, harness) -> None:
         response = await harness.get(
-            "/api/docs/download", params={"group": "guides", "file": "grafana.md"}
+            "/api/docs/download",
+            params={"group": "guides", "topic": "integrations", "file": "grafana.md"},
         )
         assert response.status_code == 400
         assert ".json" in response.json()["detail"]
@@ -173,17 +176,23 @@ class TestDownload:
     def test_every_link_to_a_download_names_a_file_that_exists(self) -> None:
         """A document offers a download by this API's own path, which the browser
         follows; a file that moves without its link leaves a link that answers 404."""
-        link_pattern = re.compile(r"\]\(/api/docs/download\?group=([^&)\s]+)&file=([^)\s]+)\)")
+        link_pattern = re.compile(
+            r"\]\(/api/docs/download\?group=([^&)\s]+)(?:&topic=([^&)\s]+))?&file=([^)\s]+)\)"
+        )
         links = [
-            (document_path, group, file)
-            for document_path in sorted(DOCUMENTATION_DIRECTORY.glob("*/*.md"))
-            for group, file in link_pattern.findall(document_path.read_text(encoding="utf-8"))
+            (document_path, group, topic, file)
+            for document_path in _published_documents()
+            for group, topic, file in link_pattern.findall(
+                document_path.read_text(encoding="utf-8")
+            )
         ]
-        assert ("guides", GRAFANA_DASHBOARD_FILE) in [(group, file) for _, group, file in links]
+        assert ("guides", "integrations", GRAFANA_DASHBOARD_FILE) in [
+            link[1:] for link in links
+        ]
         broken_links = [
-            f"{document_path.relative_to(DOCUMENTATION_DIRECTORY)} -> {group}/{file}"
-            for document_path, group, file in links
-            if not (DOCUMENTATION_DIRECTORY / group / file).is_file()
+            f"{document_path.relative_to(DOCUMENTATION_DIRECTORY)} -> {group}/{topic}/{file}"
+            for document_path, group, topic, file in links
+            if read_download(DOCUMENTATION_DIRECTORY, group, file, topic or None) is None
         ]
         assert broken_links == []
 
@@ -251,58 +260,129 @@ class TestLiveViews:
             list_docs_groups(tmp_path)
 
 
+def _published_documents() -> list[Path]:
+    """Every markdown file of the published groups, in a group or in a topic."""
+    return sorted(
+        document_path
+        for group in PUBLISHED_GROUPS
+        for document_path in (DOCUMENTATION_DIRECTORY / group).rglob("*.md")
+    )
+
+
 def _write_group(directory, documents: list[tuple[str, int, str | None]]) -> None:
-    """A docs group under ``directory``: one document per (file, order, topic)."""
+    """A docs group under ``directory``: one document per (file, order, topic), each
+    in its topic's directory, or in the group's own for no topic. A topic's order is
+    the order its first document gives it here."""
     group = directory / "guides"
     group.mkdir()
     (group / "README.md").write_text(
         "---\nlabel: Guides\ndescription: ___probe___\n---\n", encoding="utf-8"
     )
     for file, order, topic in documents:
-        topic_line = f"topic: {topic}\n" if topic is not None else ""
-        (group / file).write_text(
-            f"---\ntitle: ___probe___\norder: {order}\n{topic_line}---\nbody\n",
-            encoding="utf-8",
+        folder = group if topic is None else group / topic
+        if not folder.is_dir():
+            folder.mkdir()
+            (folder / "README.md").write_text(
+                f"---\nlabel: ___probe___ {topic}\norder: {order}\n---\n", encoding="utf-8"
+            )
+        (folder / file).write_text(
+            f"---\ntitle: ___probe___\norder: {order}\n---\nbody\n", encoding="utf-8"
         )
 
 
 class TestTopics:
-    def test_every_guide_is_listed_under_a_topic(self) -> None:
-        """The guides are many, so the page lists them under topics; the other groups
-        are short and list their documents without."""
-        (guides,) = list_docs_groups(DOCUMENTATION_DIRECTORY, group="guides")
-        topics = list(dict.fromkeys(document.topic for document in guides.documents))
-        assert None not in topics
-        assert topics[0] == "Getting started"
-        assert 1 < len(topics) < len(guides.documents)
+    def test_the_guides_stand_in_topics_and_getting_started_before_them(self) -> None:
+        """The guides are many, so each stands in a topic's folder; Getting Started
+        stands in the group itself and is listed first. The other groups have no
+        topics."""
+        guides, concepts, reference = list_docs_groups(DOCUMENTATION_DIRECTORY)
+        assert [document.file for document in guides.documents if document.topic is None] == [
+            "getting-started.md"
+        ]
+        assert guides.documents[0].file == "getting-started.md"
+        assert [topic.label for topic in guides.topics] == [
+            "Installation",
+            "Authentication",
+            "Models and deployments",
+            "Inference API",
+            "Integrations",
+            "Connect your agent",
+            "DevOps Agent",
+            "Certificates and network",
+            "Machine administration",
+            "Errors and debugging",
+        ]
+        listed_topics = list(
+            dict.fromkeys(document.topic for document in guides.documents if document.topic)
+        )
+        assert listed_topics == [topic.name for topic in guides.topics]
+        assert concepts.topics == [] and reference.topics == []
 
-    def test_a_document_is_listed_with_its_topic(self, tmp_path) -> None:
-        _write_group(tmp_path, [("a.md", 1, "Installation"), ("b.md", 2, "Sign-in")])
+    def test_a_group_lists_its_own_documents_then_each_topic_in_the_topics_order(
+        self, tmp_path
+    ) -> None:
+        _write_group(
+            tmp_path,
+            [
+                ("z.md", 9, "second"),
+                ("b.md", 2, "first"),
+                ("a.md", 3, "first"),
+                ("own.md", 50, None),
+            ],
+        )
         (group,) = list_docs_groups(tmp_path)
+        assert [(topic.name, topic.label) for topic in group.topics] == [
+            ("first", "___probe___ first"),
+            ("second", "___probe___ second"),
+        ]
         assert [(document.file, document.topic) for document in group.documents] == [
-            ("a.md", "Installation"),
-            ("b.md", "Sign-in"),
+            ("own.md", None),
+            ("b.md", "first"),
+            ("a.md", "first"),
+            ("z.md", "second"),
         ]
 
     def test_a_group_without_topics_lists_none(self, tmp_path) -> None:
         _write_group(tmp_path, [("a.md", 1, None), ("b.md", 2, None)])
         (group,) = list_docs_groups(tmp_path)
+        assert group.topics == []
         assert [document.topic for document in group.documents] == [None, None]
 
-    def test_a_document_without_a_topic_among_topics_is_an_authoring_error(
-        self, tmp_path
-    ) -> None:
-        _write_group(tmp_path, [("a.md", 1, "Installation"), ("b.md", 2, None)])
-        with pytest.raises(ValueError, match=r"b\.md names none"):
+    def test_a_topic_without_its_readme_is_an_authoring_error(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, "installation")])
+        (tmp_path / "guides" / "installation" / "README.md").unlink()
+        with pytest.raises(ValueError, match="docs topic 'guides/installation' is missing"):
             list_docs_groups(tmp_path)
 
-    def test_a_topic_listed_in_two_places_is_an_authoring_error(self, tmp_path) -> None:
-        _write_group(
-            tmp_path,
-            [("a.md", 1, "Installation"), ("b.md", 2, "Sign-in"), ("c.md", 3, "Installation")],
+    def test_a_document_in_a_topic_is_read_with_its_topic_only(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, "installation"), ("own.md", 2, None)])
+        document = read_document(tmp_path, "guides", "a.md", topic="installation")
+        assert document is not None and document.topic == "installation"
+        assert read_document(tmp_path, "guides", "a.md") is None
+        assert read_document(tmp_path, "guides", "own.md", topic="installation") is None
+        assert read_document(tmp_path, "guides", "README.md", topic="installation") is None
+        with pytest.raises(ValueError, match="topic must be a plain name"):
+            read_document(tmp_path, "guides", "a.md", topic="../guides")
+
+    async def test_the_api_reads_a_guide_by_group_topic_and_file(self, harness) -> None:
+        response = await harness.get(
+            "/api/docs/content",
+            params={"group": "guides", "topic": "authentication", "file": "keycloak.md"},
         )
-        with pytest.raises(ValueError, match=r"'Installation' in two places: 'c\.md'"):
-            list_docs_groups(tmp_path)
+        assert response.status_code == 200, response.text
+        assert response.json()["topic"] == "authentication"
+
+        without_topic = await harness.get(
+            "/api/docs/content", params={"group": "guides", "file": "keycloak.md"}
+        )
+        assert without_topic.status_code == 404
+        assert "/api/docs/index" in without_topic.json()["detail"]
+
+        traversal = await harness.get(
+            "/api/docs/content",
+            params={"group": "guides", "topic": "../concepts", "file": "metrics.md"},
+        )
+        assert traversal.status_code == 400
 
 
 class TestLinksBetweenDocuments:
@@ -313,7 +393,7 @@ class TestLinksBetweenDocuments:
         link_pattern = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
         broken_links = [
             f"{document_path.relative_to(DOCUMENTATION_DIRECTORY)} -> {target}"
-            for document_path in sorted(DOCUMENTATION_DIRECTORY.glob("*/*.md"))
+            for document_path in _published_documents()
             for target in link_pattern.findall(document_path.read_text(encoding="utf-8"))
             if "://" not in target and not (document_path.parent / target).resolve().is_file()
         ]

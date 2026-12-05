@@ -33,7 +33,7 @@ hostname when there is none, computed in Python and in SQL alike.
 
 ## Where each kind of data lives
 
-How an operator backs these up and restores them (PostgreSQL, the object storage and the secrets together; the metrics optional) is in the operator guide `docs/guides/backup-and-restore.md`, tested by a restore onto a wiped machine.
+How an operator backs these up and restores them (PostgreSQL, the object storage and the secrets together; the metrics optional) is in the operator guide `docs/guides/machine-administration/backup-and-restore.md`, tested by a restore onto a wiped machine.
 
 | Data | Where | Authoritative |
 |---|---|---|

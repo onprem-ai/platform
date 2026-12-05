@@ -1,8 +1,8 @@
 # Documentation layout: user-facing documentation in `docs/`, one folder per topic
 
-Status: decided (2026-12-05). Phase 1 is built: the folders are in `docs/`, the
-backend image is built from the repository root, and the reader takes the published
-groups by name. Phase 2 (one folder per topic) is not built. Tracked in the issue that names
+Status: decided and built (2026-12-05), both phases: the folders are in `docs/`, the
+backend image is built from the repository root, the reader takes the published
+groups by name, and each guide stands in its topic's folder. Tracked in the issue that names
 this file.
 
 ## Why
@@ -19,10 +19,9 @@ Both are in `docs/`, at its first level, for three reasons:
 - **The user-facing documentation must be easy to find.** We do not keep it inside
   the backend's source, although the backend image ships it: a build detail must not
   decide where people look for the manual.
-- **A folder shows its structure.** The guides are 40 files under eleven topics. As
-  long as they are one flat folder with a `topic` line in each guide's frontmatter,
-  the folder does not show the topics, and a topic's name is repeated in every guide
-  of it (phase 2 below).
+- **A folder shows its structure.** The guides are 40 files under ten topics. We do
+  not keep them in one flat folder with a `topic` line in each guide: the folder would
+  not show the topics, and a topic's name would be repeated in every guide of it.
 - **A documentation website builds its menu from folders.** Docusaurus, MkDocs and Hugo
   read one folder per menu section, with one file per folder for its label and order.
   A flat folder with a `topic` line per page needs custom code on the website.
@@ -38,7 +37,7 @@ Both are in `docs/`, at its first level, for three reasons:
       authentication/
       ...            one folder per topic
     concepts/        user-facing
-    reference/       user-facing (today `api-reference`)
+    reference/       user-facing
     architecture/    developers only
     proposals/       developers only
     learnings/       developers only
@@ -60,9 +59,8 @@ Both are in `docs/`, at its first level, for three reasons:
 
 - **D4. One folder per topic, under `guides`.** A topic is a group inside a group, the
   pattern the tree has already: the folder's `README.md` holds its label and order in
-  frontmatter, as each group's `README.md` does today. The `topic` line in each guide
-  and the checks that keep its copies in agreement are removed. The eleven folders:
-  `getting-started` (see D5), `installation`, `authentication`,
+  frontmatter, as each group's `README.md` does. A guide carries no `topic` line. The
+  ten folders: `installation`, `authentication`,
   `models-and-deployments`, `inference-api`, `integrations`, `connect-your-agent`,
   `devops-agent`, `certificates-and-network`, `machine-administration`,
   `errors-and-debugging`.
@@ -194,12 +192,19 @@ plane refuses to start), so the comment beside the variable now says both. Verdi
 the name stays; `BUNDLED_...` was offered as a small gain, and the name follows
 `BUILT_IN_HARDWARE_CATALOG_DIR`.
 
-**To run in phase 2,** before each interface changes, with only the excerpt a newcomer
-meets:
-
-- the index and content routes with their new shapes (does `topic` read as a folder of
-  the address, and is it clear which groups have none);
-- a skill pointer `docs:guides/authentication/keycloak.md`.
+**Done, phase 2: the index route, the content route and a skill pointer.** A fresh
+agent saw the index's answer with `topics` (`name`, `label`, `order`) and each
+document's `topic`, the content route's three parameters, and the line
+`read docs:guides/authentication/keycloak.md`. Its reading: a topic is a directory
+inside a group; a document names its topic's `name` or null; it wrote the right
+requests for a page in a topic (`group=guides&topic=authentication&file=keycloak.md`)
+and for one without (`group=guides&file=getting-started.md`), mapped the pointer to
+the same three parameters, and guessed `docs:guides/getting-started.md` for a page
+without a topic. All of that is what the routes do, and no call changes anything.
+Its gaps: what a document's `order` sorts within, where documents without a topic are
+listed, and what a request without the topic answers. The field descriptions now say
+the first two, and the content route's description and its 404 say the third.
+Verdict: the shapes stay.
 
 ## Phases
 
@@ -209,7 +214,7 @@ meets:
    loose pages move. The guides
    stay flat with their `topic` line. The only address that changes is
    `api-reference` to `reference`. All gates, with the image build gate.
-2. **One folder per topic.** D4, D5 and D6: the folders, the per-folder `README.md`,
+2. **One folder per topic (built).** D4, D5 and D6: the folders, the per-folder `README.md`,
    the API, the page address, the skill pointers; the `topic` line and its checks are
    removed.
 

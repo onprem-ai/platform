@@ -1,7 +1,6 @@
 ---
 title: Getting Started
 order: 1
-topic: Getting started
 description: First steps: log in, deploy a model from a catalog, watch the download, and send your first request.
 ---
 
@@ -19,7 +18,7 @@ To change your own password, open the account menu at the bottom of the navigati
 
 1. Open the **Configuration → Catalogs** tab.
 2. Pick a model. The card shows the VRAM and disk space it needs.
-3. Deploy the model: choose its replicas, on one or more inference nodes. See [Deploying models](deploying-models.md).
+3. Deploy the model: choose its replicas, on one or more inference nodes. See [Deploying models](models-and-deployments/deploying-models.md).
 4. Open the **Downloads** page. The model weights stream to each node's disk. The page shows the progress.
 5. When the service is ready, it appears on the **Models** page.
 
@@ -48,5 +47,5 @@ The control plane sends a small real test request through the gateway for every 
 - **Servers**: every inference node, its GPUs, and its live resource use.
 - **Error reports**: failure packages the platform collected for you.
 - **Usage**: request and token usage per model and per API gateway key.
-- **Settings → MCP access**: control plane API keys for scripts and agents; [Scripts and Agents](scripts-and-agents.md) explains the HTTP API, its OpenAPI document (`/api/v1/openapi.json`), the MCP endpoint and the command line.
+- **Settings → MCP access**: control plane API keys for scripts and agents; [Scripts and Agents](connect-your-agent/scripts-and-agents.md) explains the HTTP API, its OpenAPI document (`/api/v1/openapi.json`), the MCP endpoint and the command line.
 - **Documentation**: the rest of this manual.

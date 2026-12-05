@@ -5,4 +5,4 @@ description: Every operation of the control plane, what running it does, and whe
 live: operator-surfaces
 ---
 
-Every operation of the control plane, read from the running control plane. Open one to read what an agent reads about it: its description and its arguments. Scripts, agents and the command line: [Scripts and Agents](../guides/scripts-and-agents.md).
+Every operation of the control plane, read from the running control plane. Open one to read what an agent reads about it: its description and its arguments. Scripts, agents and the command line: [Scripts and Agents](../guides/connect-your-agent/scripts-and-agents.md).

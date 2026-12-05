@@ -652,14 +652,14 @@ import {
 
 /** The absence marker: nothing to show. */
 const ABSENT = 'N/A'
-const BROWSER_TRUST_DOCS = 'guides/browser-certificate-trust'
+const BROWSER_TRUST_DOCS = 'guides/certificates-and-network/browser-certificate-trust'
 const ADMINISTRATORS_ONLY =
   'Changing certificates needs the permission certificates:write (the Administrator role).'
 /** The guide that says where the installer keeps certificate files and how to give it
  * others. The card names no path, variable or command of the installer: they live in
  * that guide alone, which a Go test (ctl/internal/controlplane) checks against the
  * installer's own layout, so a moved folder cannot leave stale text on this card. */
-const PROVISIONED_CERTIFICATES_DOCS = 'guides/provisioned-certificates'
+const PROVISIONED_CERTIFICATES_DOCS = 'guides/certificates-and-network/provisioned-certificates'
 const SOURCE_PATHS_INFO =
   'The certificate files given when the control plane was installed, which it keeps a copy of and follows. Where they are kept, and how to give other files:'
 const PASSWORD_HINT =

@@ -37,7 +37,7 @@ snapshot of an area: it is what the operator's pages show now.
 - Model weights and images on each node, with downloads in progress:
   `live_channels_read`, operation `snapshot_model_artifact_inventory`.
 - The test requests over time: `service_uptime_read`, operation `timeline`.
-- What a stage or an availability means: docs:guides/deploying-models.md
+- What a stage or an availability means: docs:guides/models-and-deployments/deploying-models.md
   ("After you deploy").
 
 ## 4. The API gateway and its traffic

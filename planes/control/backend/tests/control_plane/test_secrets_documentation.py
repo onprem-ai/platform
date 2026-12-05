@@ -23,27 +23,33 @@ SECRET_NAMES = (
 
 
 def _secrets_page_body() -> str:
-    document = read_document(DOCUMENTATION_DIRECTORY, "guides", "secrets.md")
-    assert document is not None, "docs/guides/secrets.md is missing"
+    document = read_document(
+        DOCUMENTATION_DIRECTORY, "guides", "secrets.md", topic="machine-administration"
+    )
+    assert document is not None, "docs/guides/machine-administration/secrets.md is missing"
     return document.content
 
 
 class TestSecretsPageFrontmatter:
     def test_the_file_exists_with_the_three_required_fields(self) -> None:
-        page_path = DOCUMENTATION_DIRECTORY / "guides" / "secrets.md"
+        page_path = DOCUMENTATION_DIRECTORY / "guides" / "machine-administration" / "secrets.md"
         assert page_path.is_file()
         fields, _body = parse_frontmatter(page_path.read_text(encoding="utf-8"))
         assert fields.get("title") == "Secrets"
         assert fields.get("order") == "36"
-        assert fields.get("topic") == "Machine administration"
+        assert "topic" not in fields
         assert fields.get("description", "") != ""
 
     def test_it_orders_after_data_directories_in_the_guides_group(self) -> None:
         data_directories_fields, _ = parse_frontmatter(
-            (DOCUMENTATION_DIRECTORY / "guides" / "data-directories.md").read_text(encoding="utf-8")
+            (
+                DOCUMENTATION_DIRECTORY / "guides" / "machine-administration" / "data-directories.md"
+            ).read_text(encoding="utf-8")
         )
         secrets_fields, _ = parse_frontmatter(
-            (DOCUMENTATION_DIRECTORY / "guides" / "secrets.md").read_text(encoding="utf-8")
+            (
+                DOCUMENTATION_DIRECTORY / "guides" / "machine-administration" / "secrets.md"
+            ).read_text(encoding="utf-8")
         )
         assert int(secrets_fields["order"]) > int(data_directories_fields["order"])
 
@@ -52,7 +58,7 @@ class TestSecretsPageContent:
     def test_it_names_every_secret_file(self) -> None:
         body = _secrets_page_body()
         for name in SECRET_NAMES:
-            assert name in body, f"{name} is not mentioned in guides/secrets.md"
+            assert name in body, f"{name} is not mentioned in guides/machine-administration/secrets.md"
 
     def test_it_names_the_four_environment_variables(self) -> None:
         body = _secrets_page_body()

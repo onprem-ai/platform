@@ -226,7 +226,7 @@ func (l Layout) TLSDirectory() string { return filepath.Join(l.DataDirectory(), 
 
 // TLSCertificateFileName and TLSPrivateKeyFileName are the names the installer
 // gives the certificate files it is handed, in TLSDirectory. The operator guide
-// docs/guides/provisioned-certificates.md names them and the folder;
+// docs/guides/certificates-and-network/provisioned-certificates.md names them and the folder;
 // TestTheProvisionedCertificatesGuideNamesTheInstallersPaths keeps it right.
 const (
 	TLSCertificateFileName = "certificate.pem"

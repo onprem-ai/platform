@@ -1,6 +1,6 @@
 # Documentation layout: user-facing documentation in `docs/`, one folder per topic
 
-Status: proposed (2026-12-05). Nothing of it is built. Tracked in the issue that names
+Status: decided (2026-12-05), not built yet. Tracked in the issue that names
 this file.
 
 ## Why
@@ -204,9 +204,9 @@ The readings and verdicts go into the pull request that makes the change.
 The phases are separate pull requests: the first changes the release build, the
 second changes addresses. A failure in one is then not mixed with the other.
 
-## Decisions for review
+## Decided
 
-- The new places of the loose pages.
-
-Decided: D5, Getting Started stays in `guides/` itself. D9, the backend image is
-built from the repository root. D11, one environment variable set in the image (F2).
+All points are decided by the human who directs the documentation: D5 (Getting Started
+stays in `guides/` itself), D9 (the backend image is built from the repository root),
+D11 (one environment variable set in the image, F2), and the new places of the loose
+pages.

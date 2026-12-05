@@ -108,6 +108,9 @@ from control_plane.software_updates.compatibility import (
 from control_plane.software_updates.update_api import latest_next_update_answer
 from control_plane.software_updates.domain import software_update_unavailable_reason
 from control_plane.software_updates.ingest import latest_software_update_event_sequence
+from control_plane.software_updates.request_outcomes import (
+    settle_open_software_update_request,
+)
 from control_plane.software_updates.connection_status import (
     OperatorConnectionStatus,
     degraded_connections_of,
@@ -913,6 +916,11 @@ class InferenceNodeRegistry:
                     )
                 )
             await database_session.commit()
+            # The hello names the release the node runs: a node that connects on the
+            # release of its open software update request ends that request healthy.
+            await settle_open_software_update_request(
+                database_session, inference_node_id, now=current_time
+            )
         if self._control_plane_notification_bus is not None:
             await self._control_plane_notification_bus.publish_inference_node_state_changed(
                 event_type="inference_node.session_started",

@@ -915,6 +915,65 @@ async def test_second_request_while_one_is_open_is_refused(software_updates_api)
 
 
 @pytest.mark.asyncio
+async def test_a_request_that_lands_while_another_is_checked_is_refused_under_the_lock(
+    software_updates_api, monkeypatch: pytest.MonkeyPatch
+):
+    """Two requests for one node both pass the first check; the one that writes second
+    checks again with the node's row locked, sees the first, and changes nothing. The
+    first request commits while the second one asks the release server."""
+    from control_plane.software_updates import routes as routes_module
+
+    client, session_factory, pushed = software_updates_api
+    competing_request_id = uuid.uuid4()
+    checked = routes_module.verified_release_manifest
+
+    async def the_other_request_commits_meanwhile(*args, **kwargs):
+        async with session_factory() as session:
+            session.add(
+                InferenceNodeSoftwareUpdateRequestRow(
+                    inference_node_software_update_request_id=competing_request_id,
+                    inference_node_id=NODE_ID,
+                    version=VERSION,
+                    manifest_sha256=MANIFEST_SHA256,
+                    requested_at=datetime.now(UTC),
+                    from_version=CURRENT_VERSION,
+                )
+            )
+            await session.flush()
+            session.add(
+                DesiredInferenceNodeLifecycleManagerReleaseRow(
+                    inference_node_id=NODE_ID,
+                    version=VERSION,
+                    manifest_sha256=MANIFEST_SHA256,
+                    requested_at=datetime.now(UTC),
+                    inference_node_software_update_request_id=competing_request_id,
+                )
+            )
+            await session.commit()
+        return await checked(*args, **kwargs)
+
+    monkeypatch.setattr(
+        routes_module, "verified_release_manifest", the_other_request_commits_meanwhile
+    )
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 409, response.text
+    assert response.headers[REFUSAL_CODE_HEADER] == "software-update-already-requested"
+    assert pushed == []
+    async with session_factory() as session:
+        request_rows = (
+            await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow))
+        ).all()
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+    assert [row.inference_node_software_update_request_id for row in request_rows] == [
+        competing_request_id
+    ]
+    assert pin_row is not None
+    assert pin_row.inference_node_software_update_request_id == competing_request_id
+
+
+@pytest.mark.asyncio
 async def test_request_after_a_closed_request_is_accepted(software_updates_api):
     client, session_factory, _ = software_updates_api
     first = await client.post(
@@ -1212,16 +1271,31 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
     client, session_factory, _pushed = software_updates_rc_api
     node_id = uuid.UUID(int=2)
     session_id = await add_connected_inference_node(session_factory, node_id)
+    requested_at = datetime.now(UTC)
     async with session_factory() as session:
         node = await session.get(InferenceNodeRow, node_id)
         assert node is not None
         node.lifecycle_manager_version = CURRENT_VERSION
+        # The request and its pin, as the request route writes them.
+        request_id = uuid.uuid4()
+        session.add(
+            InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_software_update_request_id=request_id,
+                inference_node_id=node_id,
+                version=RC_VERSION,
+                manifest_sha256=RC_MANIFEST_SHA256,
+                requested_at=requested_at,
+                from_version=CURRENT_VERSION,
+            )
+        )
+        await session.flush()
         session.add(
             DesiredInferenceNodeLifecycleManagerReleaseRow(
                 inference_node_id=node_id,
                 version=RC_VERSION,
                 manifest_sha256=RC_MANIFEST_SHA256,
-                requested_at=datetime.now(UTC),
+                requested_at=requested_at,
+                inference_node_software_update_request_id=request_id,
             )
         )
         await session.commit()
@@ -1257,6 +1331,8 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
     async with session_factory() as session:
         pin = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, node_id)
         assert pin is not None and pin.withdrawn_at is not None
+        request_row = await session.get(InferenceNodeSoftwareUpdateRequestRow, request_id)
+        assert request_row is not None and request_row.outcome == "rolled-back"
     assert not (await builder.build(node_id)).HasField("lifecycle_manager_release")
     assert await builder.build_software_update_pin_only(node_id, running_version=CURRENT_VERSION) is None
 

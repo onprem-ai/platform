@@ -5,6 +5,7 @@ management contract); the message is the node's operator wording and is
 bounded before it crosses the bus, exactly as the console log chunk is.
 """
 
+import logging
 import uuid
 from datetime import datetime
 
@@ -16,6 +17,8 @@ from control_plane.smoke_test_failures import (
     OPERATOR_MESSAGE_MAX_CHARACTERS,
     bounded_error_message,
 )
+
+logger = logging.getLogger("uvicorn.error")
 
 #: The notice phases the contract names; anything else is refused, not
 #: paraphrased into a nearby phase.
@@ -39,6 +42,9 @@ class SoftwareUpdateNoticeRecord(BaseModel):
     phase: str
     message: str = Field(min_length=1, max_length=500)
     occurred_at: datetime
+    #: The software update request the node named in the notice; None when it named
+    #: none, or named something that is no request id.
+    software_update_request_id: uuid.UUID | None = None
 
 
 def software_update_notice_record_from_protobuf(
@@ -67,7 +73,32 @@ def software_update_notice_record_from_protobuf(
         # Cropped, never refused: a node's long message still reaches the history.
         message=bounded_error_message(notice.message.strip(), OPERATOR_MESSAGE_MAX_CHARACTERS),
         occurred_at=occurred_at,
+        software_update_request_id=_named_request_id(inference_node_id, notice),
     )
+
+
+def _named_request_id(
+    inference_node_id: uuid.UUID, notice: pb.SoftwareUpdateNotice
+) -> uuid.UUID | None:
+    """The request a notice names; None when it names none. A value that is no request
+    id is logged with the value and read as naming none: the notice itself (its phase
+    and message) is still the node's report, and it is matched to the open request by
+    its time, as a notice of a node that names no request is."""
+    if not notice.software_update_request_id:
+        return None
+    try:
+        return uuid.UUID(notice.software_update_request_id)
+    except ValueError as invalid:
+        logger.warning(
+            "Inference node %s sent a software update notice (phase %s) naming request "
+            "%r, which is not a request id (%s); the notice is matched to the open "
+            "request by its time instead",
+            inference_node_id,
+            notice.phase,
+            notice.software_update_request_id,
+            invalid,
+        )
+        return None
 
 
 #: The installation a node reports when the development launcher started it

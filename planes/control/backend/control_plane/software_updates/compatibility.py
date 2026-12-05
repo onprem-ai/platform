@@ -62,6 +62,15 @@ def release_of_build(version: str) -> ReleaseVersion | None:
     return ReleaseVersion(exact=stamp.group(1))
 
 
+def runs_release(reported_version: str, release: str) -> bool:
+    """Whether an inference node that reports ``reported_version`` runs ``release``, the
+    exact spelling a software update pin names: the reported version names that release
+    exactly, or is a development build of it. A release candidate is its own release
+    (3.1.0-rc.2 is not 3.1.0), and a version that names no release runs none."""
+    running = release_of_build(reported_version)
+    return running is not None and running.exact == release
+
+
 def judge_version_compatibility(
     inference_node_version: str, control_plane_version: str
 ) -> VersionCompatibility:

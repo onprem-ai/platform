@@ -355,6 +355,24 @@ def _error_report_sentence(error_report_id: str | None) -> str:
     )
 
 
+async def latest_software_update_error_report_id(
+    database_session: AsyncSession, inference_node_id: uuid.UUID, *, since: datetime
+) -> str | None:
+    """The newest error report the inference node sent for a software update or its
+    rollback since ``since`` (the request's time); None when it sent none."""
+    return await database_session.scalar(
+        select(ErrorReportRow.error_report_id)
+        .where(
+            ErrorReportRow.inference_node_id == inference_node_id,
+            ErrorReportRow.domain == _UPDATE_ERROR_REPORT_DOMAIN,
+            ErrorReportRow.operation.in_(_UPDATE_ERROR_REPORT_OPERATIONS),
+            ErrorReportRow.last_occurred_at >= since,
+        )
+        .order_by(ErrorReportRow.last_occurred_at.desc())
+        .limit(1)
+    )
+
+
 async def operator_connection_status_of_inference_node(
     database_session: AsyncSession,
     *,
@@ -421,16 +439,8 @@ async def operator_connection_status_of_inference_node(
             occurred_at=as_utc(latest_notice_row.occurred_at) or latest_notice_row.occurred_at,
         )
     )
-    update_error_report_id = await database_session.scalar(
-        select(ErrorReportRow.error_report_id)
-        .where(
-            ErrorReportRow.inference_node_id == inference_node_id,
-            ErrorReportRow.domain == _UPDATE_ERROR_REPORT_DOMAIN,
-            ErrorReportRow.operation.in_(_UPDATE_ERROR_REPORT_OPERATIONS),
-            ErrorReportRow.last_occurred_at >= desired_release.requested_at,
-        )
-        .order_by(ErrorReportRow.last_occurred_at.desc())
-        .limit(1)
+    update_error_report_id = await latest_software_update_error_report_id(
+        database_session, inference_node_id, since=desired_release.requested_at
     )
     now = as_utc(database_current_time)
     assert now is not None  # the database answered its clock; narrows for the type checker

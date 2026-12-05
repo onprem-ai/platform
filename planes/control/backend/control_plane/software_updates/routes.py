@@ -649,6 +649,30 @@ async def read_available_software_update(
     )
 
 
+async def _refuse_when_an_update_request_is_open(
+    database_session: AsyncSession, inference_node: InferenceNodeRow
+) -> None:
+    """Refuse a software update request with 409 while the node's earlier request has
+    not ended: nothing is changed, and the refusal names the release it is being
+    updated to and what to do."""
+    open_request = await open_software_update_request(
+        database_session, inference_node.inference_node_id
+    )
+    if open_request is None:
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"Nothing was changed: {inference_node.display_name} is being updated to "
+            f"{open_request.version}.\n"
+            "Cause: an earlier update request for this inference node has not ended.\n"
+            "Fix: 1. Wait until the update ends. Its state is on the Updates page. "
+            "2. Request the update again if it failed."
+        ),
+        headers={REFUSAL_CODE_HEADER: SOFTWARE_UPDATE_ALREADY_REQUESTED},
+    )
+
+
 @router.post(
     "/request-software-update",
     **admin_ui(audited("inference-node.request-software-update")),
@@ -696,21 +720,7 @@ async def request_software_update(
                 "removed and cannot receive a software update."
             ),
         )
-    open_request = await open_software_update_request(
-        database_session, update_request.inference_node_id
-    )
-    if open_request is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Nothing was changed: {inference_node.display_name} is being updated to "
-                f"{open_request.version}.\n"
-                "Cause: an earlier update request for this inference node has not ended.\n"
-                "Fix: 1. Wait until the update ends. Its state is on the Updates page. "
-                "2. Request the update again if it failed."
-            ),
-            headers={REFUSAL_CODE_HEADER: SOFTWARE_UPDATE_ALREADY_REQUESTED},
-        )
+    await _refuse_when_an_update_request_is_open(database_session, inference_node)
     await verified_release_manifest(
         distribution_service_client,
         update_request.version,
@@ -768,6 +778,16 @@ async def request_software_update(
     requested_by_user_id = await database_session.scalar(
         select(UserRow.user_id).where(UserRow.username == administrator.username)
     )
+    # The claim: the node's row is locked until this request commits, and the check
+    # runs again under the lock, so of two requests for one node that both passed the
+    # check above, the second waits for the first and is refused. Locked only now, after
+    # the calls to the release server, so the lock is never held across the network.
+    await database_session.execute(
+        select(InferenceNodeRow.inference_node_id)
+        .where(InferenceNodeRow.inference_node_id == update_request.inference_node_id)
+        .with_for_update()
+    )
+    await _refuse_when_an_update_request_is_open(database_session, inference_node)
     # The attempt's origin record: who requested which exact pin, when.
     # Append-only -- the desired row above stays authoritative for the pin
     # in force, this row is the history the update's phases join onto.

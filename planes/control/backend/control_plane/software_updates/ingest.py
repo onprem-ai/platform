@@ -2,32 +2,34 @@
 
 One call: validate into the one record shape, check the session honestly
 (notices from a dead session are dropped with the complete reason logged,
-never silently), and publish on the bus. One database write happens here: the notice row,
-the history the panel reads (the transient bus delivery was always lossy by
-design, the row is the record). The durable records of an update's OUTCOME
-are the node's own audit ledger and the reconnecting ``NodeHello`` that
-names the version the update reached -- the row here is progress, not
-outcome.
+never silently), store the notice row (the history the panel reads; the transient
+bus delivery was always lossy by design, the row is the record), settle the node's
+open software update request (``request_outcomes``: a rollback or a failure the node
+reports ends it), and publish on the bus. The row is progress; the request's outcome
+is decided by the control plane, once.
 """
 
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
+
 from control_plane.log_expectations import log_expected_exception
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from control_plane.stored_moments import as_utc
 from control_plane.models import (
-    DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeSessionRow,
+    InferenceNodeSoftwareUpdateRequestRow,
     SoftwareUpdateNoticeRow,
 )
 from control_plane.software_updates.bus import SoftwareUpdateBus
 from control_plane.software_updates.domain import (
     software_update_notice_record_from_protobuf,
+)
+from control_plane.software_updates.request_outcomes import (
+    settle_open_software_update_request,
 )
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
@@ -53,8 +55,9 @@ class SoftwareUpdateIngester:
         event_id: str,
     ) -> bool:
         """Ingest one ``SoftwareUpdateNotice`` from a node's management stream, and
-        answer whether it withdrew the node's software update pin (a rollback of the
-        request in force): the caller then sends the node a desired state without it.
+        answer whether it withdrew the node's software update pin (the notice ended
+        the open request failed or rolled-back): the caller then sends the node a
+        desired state without it.
 
         Notices arrive on the node's software update event stream, at least once: a
         notice whose ``event_id`` is already stored is the node replaying after a
@@ -62,7 +65,6 @@ class SoftwareUpdateIngester:
         A notice without its ``event_id`` or its ``event_sequence`` is refused like any
         other invalid notice: every node sends both.
         """
-        withdrawn = False
         try:
             if not event_id:
                 raise ValueError("Software update notice carries no event_id")
@@ -116,6 +118,9 @@ class SoftwareUpdateIngester:
                     notice.event_sequence,
                 )
                 return False
+            named_request_id = await self._named_request_of_this_node(
+                database_session, inference_node_id, record.software_update_request_id
+            )
             # The durable half of the notice: the phase is persisted before
             # the bus delivers it, so a browser that was not subscribed still
             # has the history -- the transient bus delivery was always
@@ -128,33 +133,51 @@ class SoftwareUpdateIngester:
                     occurred_at=record.occurred_at,
                     event_id=event_id,
                     event_sequence=notice.event_sequence,
+                    inference_node_software_update_request_id=named_request_id,
                 )
             )
-            if record.phase == "rolled-back":
-                # The rolled-back release is the pin in force: the node switched to
-                # it and went back. It is sent no more until an operator asks again.
-                desired_release = await database_session.get(
-                    DesiredInferenceNodeLifecycleManagerReleaseRow, inference_node_id
-                )
-                # A notice of an attempt older than the request in force (the
-                # operator asked again since) does not withdraw the new request.
-                if (
-                    desired_release is not None
-                    and desired_release.withdrawn_at is None
-                    and (as_utc(record.occurred_at) or record.occurred_at)
-                    >= (as_utc(desired_release.requested_at) or desired_release.requested_at)
-                ):
-                    desired_release.withdrawn_at = record.occurred_at
-                    withdrawn = True
-                    logger.info(
-                        "Inference node %s rolled back from its software update to %s; the "
-                        "update is not sent again until an operator requests it",
-                        inference_node_id,
-                        desired_release.version,
-                    )
             await database_session.commit()
+            # The notice may end the open request (a rollback, a failure, and later a
+            # deadline); a failed or rolled-back request withdraws the pin, and the
+            # caller then sends the node a desired state without it.
+            outcome = await settle_open_software_update_request(
+                database_session, inference_node_id, now=datetime.now(UTC)
+            )
+            withdrawn = outcome is not None and outcome.outcome != "healthy"
         await self._software_update_bus.publish(record)
         return withdrawn
+
+    @staticmethod
+    async def _named_request_of_this_node(
+        database_session: AsyncSession,
+        inference_node_id: uuid.UUID,
+        software_update_request_id: uuid.UUID | None,
+    ) -> uuid.UUID | None:
+        """The request a notice names, when it is one of this node's requests; None
+        otherwise. A request id the control plane does not hold for this node (a
+        database restored to an earlier state, a node moved to another control plane)
+        is logged and stored as naming none: the notice is then matched to the open
+        request by its time."""
+        if software_update_request_id is None:
+            return None
+        named_node_id = await database_session.scalar(
+            select(InferenceNodeSoftwareUpdateRequestRow.inference_node_id).where(
+                InferenceNodeSoftwareUpdateRequestRow.inference_node_software_update_request_id
+                == software_update_request_id
+            )
+        )
+        if named_node_id == inference_node_id:
+            return software_update_request_id
+        logger.warning(
+            "Inference node %s sent a software update notice naming request %s, which "
+            "%s; the notice is matched to the open request by its time instead",
+            inference_node_id,
+            software_update_request_id,
+            "this control plane does not hold"
+            if named_node_id is None
+            else f"belongs to inference node {named_node_id}",
+        )
+        return None
 
 
 async def latest_software_update_event_sequence(

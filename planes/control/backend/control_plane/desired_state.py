@@ -40,7 +40,7 @@ from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports.seed import record_error_report
 from control_plane.smoke_test_failures import bounded_error_message
 from control_plane.certificate_authority import trusted_roots
-from control_plane.software_updates.compatibility import release_of_build
+from control_plane.software_updates.compatibility import release_of_build, runs_release
 from control_plane.build_version import installed_build_version
 from control_plane.control_plane_address import address_in_effect_of, every_machine
 from control_plane.models import (
@@ -738,8 +738,7 @@ class DesiredStateBuilder:
             return None
         # The pin is the release server's answer, checked when it was requested: it is
         # sent as it is, until the node runs it. No release is compared as older or newer.
-        running = release_of_build(running_version)
-        if running is not None and running.exact == desired_release.version:
+        if runs_release(running_version, desired_release.version):
             return None
         desired_state = pb.DesiredState(
             inference_node_id=str(inference_node_id),
@@ -826,8 +825,9 @@ class DesiredStateBuilder:
             )
             if desired_release is not None and desired_release.withdrawn_at is not None:
                 logger.info(
-                    "The software update pin %s of inference node %s rolled back on the "
-                    "node; it is not sent until an operator requests an update again",
+                    "The software update pin %s of inference node %s was withdrawn (its "
+                    "request ended failed or rolled-back); it is not sent until an operator "
+                    "requests an update again",
                     desired_release.version,
                     inference_node_id,
                 )

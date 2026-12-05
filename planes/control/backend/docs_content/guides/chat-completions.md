@@ -1,6 +1,6 @@
 ---
 title: Chat Completions (OpenAI schema)
-order: 16
+order: 21
 topic: Inference API
 description: POST /v1/chat/completions -- request body incl. vision content parts, SSE streaming format, usage reporting, and common errors.
 ---

@@ -1,6 +1,6 @@
 ---
 title: Env files
-order: 11
+order: 16
 topic: Models
 description: Pass variables, secrets and files to a model's containers with versioned env files, attached per replica and pinned.
 ---

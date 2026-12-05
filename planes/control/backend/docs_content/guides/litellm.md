@@ -1,6 +1,6 @@
 ---
 title: LiteLLM
-order: 20
+order: 25
 topic: Integrations
 description: Call the platform's models through your own LiteLLM, the proxy or the Python SDK: an API gateway key of its own, the inference API's address with /v1, the root CA, one config.yaml entry per model, what works and what does not, and the errors LiteLLM shows.
 ---

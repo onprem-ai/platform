@@ -1,7 +1,7 @@
 ---
 title: Writing Skills and Guides
-order: 24
-topic: Control plane API and agents
+order: 29
+topic: DevOps Agent
 description: How the DevOps agent's skills and the guides they point to are written, what goes where, and the words both use.
 ---
 

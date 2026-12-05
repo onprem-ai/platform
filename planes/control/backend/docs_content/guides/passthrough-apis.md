@@ -1,6 +1,6 @@
 ---
 title: Passthrough APIs (path prefix)
-order: 19
+order: 24
 topic: Inference API
 description: How APIs that are not OpenAI or Anthropic APIs (OCR and others) are routed by path prefix through the gateway, and where to find each model's request example.
 ---

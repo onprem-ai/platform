@@ -1,6 +1,6 @@
 ---
 title: Deploying models
-order: 9
+order: 14
 topic: Models
 description: Deploy a model as one inference service with any number of replicas on any inference nodes, and read the GPU memory each replica allocates.
 ---

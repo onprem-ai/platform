@@ -1,7 +1,7 @@
 ---
 title: Signing in with authentik
-order: 27
-topic: Sign-in
+order: 11
+topic: Authentication
 description: Connect the control plane to authentik step by step, on the Configuration page or from the deployment, with groups for the roles and sign-out at authentik.
 ---
 

@@ -1,7 +1,7 @@
 ---
 title: Signing in with Better Auth
-order: 29
-topic: Sign-in
+order: 13
+topic: Authentication
 description: Connect the control plane to a Better Auth server as its identity provider, step by step, with groups for the roles and sign-out at Better Auth.
 ---
 

@@ -1,6 +1,6 @@
 ---
 title: List Models
-order: 18
+order: 23
 topic: Inference API
 description: GET /v1/models -- response shape, which deployed models appear, and the embeddings gap.
 ---

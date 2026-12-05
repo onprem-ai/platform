@@ -72,7 +72,11 @@ MIGRATION_ADVISORY_LOCK_KEY = 0x6F6E7072656D6169
 #: ends the update's migrations (UpdateMigrationApplicationName in
 #: planes/control/ctl/internal/controlplane/database_dump.go): removing the init
 #: container does not end a statement inside the database. The Go constant must stay
-#: the same text, and no other connection of the stack may use this name.
+#: the same text. The name stays on this connection for the rest of the init step
+#: (the connection pool may hand it to a later step of the same process), and the
+#: update job ends sessions
+#: by it only when its time limit ends the migrations; no other connection of the
+#: stack carries this name.
 MIGRATION_APPLICATION_NAME = "onprem-ai-update-migration"
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"

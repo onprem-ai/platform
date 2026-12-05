@@ -75,37 +75,63 @@ const sessionsEndPollInterval = time.Second
 // and waits until the database lists none: ending the client program or the
 // container of a statement does not end the statement inside the database,
 // which keeps running, with its locks, until it ends by itself. The sessions
-// are asked of the database service the way the dump is, as its own user. An
-// error says what could not be done; a session still listed when ctx ends is
-// an error, never a success.
-func (u *Updater) endDatabaseSessions(ctx context.Context, applicationName string) error {
-	const (
-		endSessions = "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = '%s' AND pid <> pg_backend_pid()"
-		countOpen   = "SELECT count(*) FROM pg_stat_activity WHERE application_name = '%s'"
-	)
-	if _, err := u.Stack.Exec(ctx, databaseService, databaseSessionCommand(fmt.Sprintf(endSessions, applicationName))); err != nil {
-		return fmt.Errorf("the database was not asked to end the sessions named %s: %w", applicationName, err)
-	}
+// are asked of the database service the way the dump is, as its own user, and
+// only in this database (datname). Every round asks to end the sessions again
+// before it counts them, so a session that appeared late is ended too. It
+// answers how many sessions it ended in all. An error says what could not be
+// done; a session still listed when ctx ends is an error, never a success.
+func (u *Updater) endDatabaseSessions(ctx context.Context, applicationName string) (ended int, err error) {
 	for {
-		output, err := u.Stack.Exec(ctx, databaseService, databaseSessionCommand(fmt.Sprintf(countOpen, applicationName)))
+		output, err := u.Stack.Exec(ctx, databaseService, databaseSessionCommand(endSessionsStatement(applicationName)))
 		if err != nil {
-			return fmt.Errorf("the database did not say whether the sessions named %s ended: %w", applicationName, err)
+			return ended, fmt.Errorf("the database was not asked to end the sessions named %s: %w", applicationName, err)
 		}
-		open, parseErr := strconv.Atoi(strings.TrimSpace(output))
-		if parseErr != nil {
-			return fmt.Errorf("the database answered %q, not a number, when asked how many sessions named %s are open", errorreportsCrop(output, 100), applicationName)
+		endedNow, err := sessionCount(output, applicationName, "ended")
+		if err != nil {
+			return ended, err
+		}
+		ended += endedNow
+		output, err = u.Stack.Exec(ctx, databaseService, databaseSessionCommand(countSessionsStatement(applicationName)))
+		if err != nil {
+			return ended, fmt.Errorf("the database did not say whether the sessions named %s ended: %w", applicationName, err)
+		}
+		open, err := sessionCount(output, applicationName, "open")
+		if err != nil {
+			return ended, err
 		}
 		if open == 0 {
-			return nil
+			return ended, nil
 		}
 		timer := time.NewTimer(sessionsEndPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return fmt.Errorf("%d database sessions named %s were still open when the wait for them ended: %w", open, applicationName, ctx.Err())
+			return ended, fmt.Errorf("%d database sessions named %s were still open when the wait for them ended: %w", open, applicationName, ctx.Err())
 		case <-timer.C:
 		}
 	}
+}
+
+// endSessionsStatement asks the database to end the sessions of an
+// application name in the current database, and answers how many it ended.
+func endSessionsStatement(applicationName string) string {
+	return "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE application_name = '" + applicationName +
+		"' AND datname = current_database() AND pid <> pg_backend_pid()"
+}
+
+// countSessionsStatement asks how many sessions of an application name the
+// current database has.
+func countSessionsStatement(applicationName string) string {
+	return "SELECT count(*) FROM pg_stat_activity WHERE application_name = '" + applicationName + "' AND datname = current_database()"
+}
+
+// sessionCount reads the one number the database answered.
+func sessionCount(output, applicationName, what string) (int, error) {
+	count, err := strconv.Atoi(strings.TrimSpace(output))
+	if err != nil {
+		return 0, fmt.Errorf("the database answered %q, not a number, when asked how many sessions named %s were %s", errorreportsCrop(output, 100), applicationName, what)
+	}
+	return count, nil
 }
 
 // databaseSessionCommand is psql's command line for one statement that answers

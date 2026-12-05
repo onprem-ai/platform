@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -685,6 +686,9 @@ func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMa
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
 	}
+	if len(failure.Message) > 1000 {
+		t.Errorf("the message has %d characters, over the 1000 an operator message is designed for: %s", len(failure.Message), failure.Message)
+	}
 	if strings.Contains(failure.Message, "Nothing was changed") {
 		t.Errorf("the message claims more than the job checked: %s", failure.Message)
 	}
@@ -807,13 +811,47 @@ func TestAMigrationWhoseContainerCannotBeRemovedAtItsLimitSaysSoAndHowToFindIt(t
 	_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
-	for _, want := range []string{"___probe___ cannot remove the container", "may still run", docker.RunOnceContainersHint("init")} {
+	for _, want := range []string{"___probe___ cannot remove the container", "may still run", "End by hand", updater.updateLogFile()} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
 	}
 	if strings.Contains(failure.Message, "is gone") {
 		t.Errorf("the message says the update ended: %s", failure.Message)
+	}
+	// The exact command is in the update's log, which the message names.
+	if log := machine.read(t, updater.updateLogFile()); !strings.Contains(log, "End by hand: "+docker.RunOnceContainersHint("init")) {
+		t.Errorf("the update's log lacks the command to remove the container: %s", log)
+	}
+}
+
+// TestTheWorstCleanupFailureStaysWithinTheMessageLimit: both the container
+// removal and the session end fail with long engine answers; the message stays
+// within its length (assertUpdateEndedAtItsLimit), and the complete texts and
+// both commands are in the update's log.
+func TestTheWorstCleanupFailureStaysWithinTheMessageLimit(t *testing.T) {
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	docker.Answer = databaseSessionAnswers
+	long := strings.Repeat("the engine said something long about the cause ", 12)
+	docker.Fail = func(operation string) error {
+		switch {
+		case strings.HasPrefix(operation, "stop-run-once"):
+			return errors.New("___probe___ remove: " + long)
+		case strings.Contains(operation, "pg_terminate_backend"):
+			return errors.New("___probe___ terminate: " + long)
+		}
+		return nil
+	}
+
+	_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	log := machine.read(t, updater.updateLogFile())
+	for _, want := range []string{"End by hand: " + docker.RunOnceContainersHint("init"), "End by hand: " + docker.ExecHint(databaseService, databaseSessionCommand(endSessionsStatement(UpdateMigrationApplicationName))), "___probe___ remove: ", "___probe___ terminate: "} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the update's log lacks %q", want)
+		}
 	}
 }
 
@@ -839,10 +877,13 @@ func TestADatabaseSessionThatCannotBeEndedAtALimitReachesTheMessage(t *testing.T
 			_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
 
 			failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
-			for _, want := range []string{"___probe___ permission denied", "may still run", "pg_terminate_backend", scenario.session} {
+			for _, want := range []string{"___probe___ permission denied", "may still run", "End by hand"} {
 				if !strings.Contains(failure.Message, want) {
 					t.Errorf("the message lacks %q: %s", want, failure.Message)
 				}
+			}
+			if log := machine.read(t, updater.updateLogFile()); !strings.Contains(log, "pg_terminate_backend") || !strings.Contains(log, scenario.session) {
+				t.Errorf("the update's log lacks the command to end the session %s: %s", scenario.session, log)
 			}
 		})
 	}
@@ -855,7 +896,7 @@ func TestASessionStillOpenWhenTheCleanupEndsIsNotReportedAsEnded(t *testing.T) {
 		if strings.Contains(operation, "count(*)") {
 			return "1\n"
 		}
-		return ""
+		return "0\n"
 	}
 
 	elapsed, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
@@ -867,6 +908,104 @@ func TestASessionStillOpenWhenTheCleanupEndsIsNotReportedAsEnded(t *testing.T) {
 	}
 	if want := UpdateMigrationTimeout + UpdateLimitCleanupTimeout; elapsed != want {
 		t.Errorf("the update ended after %s, want its limit plus the cleanup's: %s", elapsed, want)
+	}
+}
+
+func TestWhenNoSessionWasLeftTheMessageSaysWhatWasChecked(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		block string
+		want  string
+	}{
+		"the save":       {block: "exec postgres pg_dump", want: "no database session of the save is left"},
+		"the migrations": {block: "run init", want: "no database session of the migration is left"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+			docker.Block = blockOperation(scenario.block)
+			docker.Answer = func(string) string { return "0\n" }
+
+			_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+			failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+			if !strings.Contains(failure.Message, scenario.want) || strings.Contains(failure.Message, "ended and is gone") || strings.Contains(failure.Message, "session is gone") {
+				t.Errorf("the message claims more than the check found, or lacks %q: %s", scenario.want, failure.Message)
+			}
+		})
+	}
+}
+
+// TestASessionThatAppearsLateIsEndedToo: the database is asked to end the
+// sessions on every round of the wait, not once.
+func TestASessionThatAppearsLateIsEndedToo(t *testing.T) {
+	updater, machine, docker, sha, distribution := installedForUpdateOver(t)
+	docker.Block = blockOperation("run init")
+	opened := 1
+	docker.Answer = func(operation string) string {
+		switch {
+		case strings.Contains(operation, "count(*)"):
+			// The first count still finds the session that appeared after the first end.
+			defer func() { opened = 0 }()
+			return fmt.Sprintf("%d\n", opened)
+		case strings.Contains(operation, "pg_terminate_backend"):
+			return "1\n"
+		}
+		return ""
+	}
+
+	_, err := updateInVirtualTime(t, updater, distribution, UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	failure := assertUpdateEndedAtItsLimit(t, updater, machine, docker, err, "30 minutes")
+	ends := 0
+	for _, call := range docker.Calls {
+		if strings.Contains(call, "pg_terminate_backend") {
+			ends++
+		}
+	}
+	if ends != 2 || !strings.Contains(failure.Message, "its database session ended and is gone") {
+		t.Errorf("the sessions were asked to end %d times, want 2, and the message says: %s", ends, failure.Message)
+	}
+}
+
+func TestTheSessionStatementsReachOnlyThisDatabase(t *testing.T) {
+	for _, statement := range []string{endSessionsStatement("x"), countSessionsStatement("x")} {
+		if !strings.Contains(statement, "datname = current_database()") {
+			t.Errorf("the statement can reach another database: %s", statement)
+		}
+	}
+}
+
+// TestEachLimitHasItsOwnStableCode: the code is on the failure each phase
+// answers. It is observable nowhere after that: the job's result (UpdateFailure
+// and the status file) carries phase, cause and message, never the code.
+func TestEachLimitHasItsOwnStableCode(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		block string
+		run   func(*Updater) error
+		code  string
+	}{
+		"the download": {block: "pull", code: "image-download-limit-reached", run: func(u *Updater) error {
+			return u.pullImages(context.Background(), Release{Name: "4.5.1"}, engine.Release{})
+		}},
+		"the save": {block: "exec postgres pg_dump", code: "database-save-limit-reached", run: func(u *Updater) error {
+			return u.saveAndMigrateDatabase(context.Background(), Release{Name: "4.5.1"}, engine.Release{})
+		}},
+		"the migrations": {block: "run init", code: "migration-limit-reached", run: func(u *Updater) error {
+			return u.saveAndMigrateDatabase(context.Background(), Release{Name: "4.5.1"}, engine.Release{})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			updater, _, docker, _ := installedForUpdate(t)
+			updater.request = UpdateRequest{Release: "4.5.1", UpdateRequestID: testRequestID}
+			docker.Block = blockOperation(scenario.block)
+			docker.Answer = databaseSessionAnswers
+			var err error
+			synctest.Test(t, func(*testing.T) { err = scenario.run(updater) })
+
+			var failure *Failure
+			if !errors.As(err, &failure) || failure.Code != scenario.code || !failure.IsExpected {
+				t.Fatalf("want the expected failure %s, got %v", scenario.code, err)
+			}
+		})
 	}
 }
 

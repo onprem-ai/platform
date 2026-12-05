@@ -732,7 +732,7 @@ class DesiredStateBuilder:
                 DesiredInferenceNodeLifecycleManagerReleaseRow, inference_node_id
             )
             desired_state_revision = inference_node.desired_state_revision
-        if desired_release is None or desired_release.withdrawn_at is not None:
+        if desired_release is None or desired_release.rolled_back_at is not None:
             return None
         if _pin_is_stale(desired_release.version):
             return None
@@ -823,11 +823,10 @@ class DesiredStateBuilder:
             desired_release = await database_session.get(
                 DesiredInferenceNodeLifecycleManagerReleaseRow, inference_node_id
             )
-            if desired_release is not None and desired_release.withdrawn_at is not None:
+            if desired_release is not None and desired_release.rolled_back_at is not None:
                 logger.info(
-                    "The software update pin %s of inference node %s was withdrawn (its "
-                    "request ended failed or rolled-back); it is not sent until an operator "
-                    "requests an update again",
+                    "The software update pin %s of inference node %s rolled back on the "
+                    "node; it is not sent until an operator requests an update again",
                     desired_release.version,
                     inference_node_id,
                 )

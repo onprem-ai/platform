@@ -3,10 +3,11 @@
 One call: validate into the one record shape, check the session honestly
 (notices from a dead session are dropped with the complete reason logged,
 never silently), store the notice row (the history the panel reads; the transient
-bus delivery was always lossy by design, the row is the record), settle the node's
-open software update request (``request_outcomes``: a rollback or a failure the node
-reports ends it), and publish on the bus. The row is progress; the request's outcome
-is decided by the control plane, once.
+bus delivery was always lossy by design, the row is the record), withdraw the pin a
+``rolled-back`` notice names, and publish on the bus. In addition, the node's open
+software update request is decided (``request_outcomes``), which only records the
+outcome: the row is progress, and the request's outcome is what the control plane
+observed, decided once.
 """
 
 import logging
@@ -19,7 +20,9 @@ from control_plane.log_expectations import log_expected_exception
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from control_plane.stored_moments import as_utc
 from control_plane.models import (
+    DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeSessionRow,
     SoftwareUpdateNoticeRow,
 )
@@ -54,9 +57,10 @@ class SoftwareUpdateIngester:
         event_id: str,
     ) -> bool:
         """Ingest one ``SoftwareUpdateNotice`` from a node's management stream, and
-        answer whether it withdrew the node's software update pin (the notice ended
-        the open request failed or rolled-back): the caller then sends the node a
-        desired state without it.
+        answer whether it withdrew the node's software update pin (a rollback of the
+        request in force): the caller then sends the node a desired state without it.
+        The node's open software update request is decided in addition; that only
+        records its outcome and never changes what this answers.
 
         Notices arrive on the node's software update event stream, at least once: a
         notice whose ``event_id`` is already stored is the node replaying after a
@@ -64,6 +68,7 @@ class SoftwareUpdateIngester:
         A notice without its ``event_id`` or its ``event_sequence`` is refused like any
         other invalid notice: every node sends both.
         """
+        withdrawn = False
         try:
             if not event_id:
                 raise ValueError("Software update notice carries no event_id")
@@ -118,8 +123,10 @@ class SoftwareUpdateIngester:
                 )
                 # The node replays a notice it is not sure arrived; the first delivery
                 # may have stored it without deciding the request (a failure there is
-                # reported), so the replay decides it again.
-                return await self._settle(database_session, inference_node_id)
+                # reported), so the replay decides it again. The replay withdraws
+                # nothing: the first delivery did.
+                await self._record_outcome(database_session, inference_node_id)
+                return False
             # The durable half of the notice: the phase is persisted before
             # the bus delivers it, so a browser that was not subscribed still
             # has the history -- the transient bus delivery was always
@@ -137,21 +144,43 @@ class SoftwareUpdateIngester:
                     inference_node_software_update_request_id=record.software_update_request_id,
                 )
             )
+            if record.phase == "rolled-back":
+                # The rolled-back release is the pin in force: the node switched to
+                # it and went back. It is sent no more until an operator asks again.
+                desired_release = await database_session.get(
+                    DesiredInferenceNodeLifecycleManagerReleaseRow, inference_node_id
+                )
+                # A notice of an attempt older than the request in force (the
+                # operator asked again since) does not withdraw the new request.
+                if (
+                    desired_release is not None
+                    and desired_release.rolled_back_at is None
+                    and (as_utc(record.occurred_at) or record.occurred_at)
+                    >= (as_utc(desired_release.requested_at) or desired_release.requested_at)
+                ):
+                    desired_release.rolled_back_at = record.occurred_at
+                    withdrawn = True
+                    logger.info(
+                        "Inference node %s rolled back from its software update to %s; the "
+                        "update is not sent again until an operator requests it",
+                        inference_node_id,
+                        desired_release.version,
+                    )
             await database_session.commit()
-            withdrawn = await self._settle(database_session, inference_node_id)
+            await self._record_outcome(database_session, inference_node_id)
         await self._software_update_bus.publish(record)
         return withdrawn
 
     @staticmethod
-    async def _settle(database_session: AsyncSession, inference_node_id: uuid.UUID) -> bool:
-        """Decide the node's open request after a notice; True when it ended failed or
-        rolled-back, so its pin is withdrawn and the caller sends the node a desired
-        state without it. A failure to decide is reported and answers False: the
-        notice is stored and published all the same."""
-        outcome = await settle_open_software_update_request_or_report(
+    async def _record_outcome(
+        database_session: AsyncSession, inference_node_id: uuid.UUID
+    ) -> None:
+        """Decide the node's open request after a notice and record its outcome. It
+        writes the request row only: the pin and the answer to the caller stay as the
+        notice left them, and a failure to decide is reported, never raised."""
+        await settle_open_software_update_request_or_report(
             database_session, inference_node_id, now=datetime.now(UTC)
         )
-        return outcome is not None and outcome.outcome != "healthy"
 
 
 async def latest_software_update_event_sequence(

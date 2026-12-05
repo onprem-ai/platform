@@ -10,12 +10,8 @@
 - ``desired_inference_node_lifecycle_manager_releases`` gains
   ``inference_node_software_update_request_id``, the request that wrote the pin, a
   foreign key to it. Every existing row of both tables: NULL.
-- ``desired_inference_node_lifecycle_manager_releases.rolled_back_at`` becomes
-  ``withdrawn_at``: a pin is withdrawn after a failed update too, not only after a
-  rollback. The values stay.
-- the same table gains ``withdrawal_announced_at``, when the node was told its pin was
-  withdrawn. A pin withdrawn before this migration has NULL there: the control plane
-  announces its withdrawal once more and then marks it.
+
+Nothing is renamed, and no existing value changes.
 
 The downgrade reverses all of it; the outcome columns and the links are lost.
 
@@ -52,8 +48,6 @@ def upgrade() -> None:
     with op.batch_alter_table(NOTICES) as batch_op:
         batch_op.add_column(sa.Column(REQUEST_ID, sa.Uuid(), nullable=True))
     with op.batch_alter_table(PINS) as batch_op:
-        batch_op.alter_column("rolled_back_at", new_column_name="withdrawn_at")
-        batch_op.add_column(sa.Column("withdrawal_announced_at", sa.DateTime(timezone=True), nullable=True))
         batch_op.add_column(sa.Column(REQUEST_ID, sa.Uuid(), nullable=True))
         batch_op.create_foreign_key(PIN_REQUEST_FK, REQUESTS, [REQUEST_ID], [REQUEST_ID])
 
@@ -62,8 +56,6 @@ def downgrade() -> None:
     with op.batch_alter_table(PINS) as batch_op:
         batch_op.drop_constraint(PIN_REQUEST_FK, type_="foreignkey")
         batch_op.drop_column(REQUEST_ID)
-        batch_op.drop_column("withdrawal_announced_at")
-        batch_op.alter_column("withdrawn_at", new_column_name="rolled_back_at")
     with op.batch_alter_table(NOTICES) as batch_op:
         batch_op.drop_column(REQUEST_ID)
     with op.batch_alter_table(REQUESTS) as batch_op:

@@ -1736,9 +1736,8 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 event_id=message.event.event_id,
             )
             if withdrawn:
-                # The notice ended the request failed or rolled-back, and its pin is
-                # withdrawn: the node receives a desired state without it, so it does
-                # not take that release again by itself.
+                # The rolled-back pin is no longer sent: the node receives a desired
+                # state without it, so it does not take that release again by itself.
                 await self.push_desired_state(state.inference_node_id, force_new_revision=True)
 
     async def _receive_error_report_event(

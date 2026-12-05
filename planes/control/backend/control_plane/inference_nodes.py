@@ -2001,7 +2001,7 @@ async def read_inference_nodes(
                     DesiredInferenceNodeLifecycleManagerReleaseRow.version,
                 ).where(
                     DesiredInferenceNodeLifecycleManagerReleaseRow.enter_maintenance_before_switch.is_(True),
-                    DesiredInferenceNodeLifecycleManagerReleaseRow.withdrawn_at.is_(None),
+                    DesiredInferenceNodeLifecycleManagerReleaseRow.rolled_back_at.is_(None),
                 )
             )
         ).tuples()

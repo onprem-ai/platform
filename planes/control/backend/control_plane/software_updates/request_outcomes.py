@@ -8,7 +8,11 @@ The outcome is decided once, by the control plane, from what the node reports: t
 release it runs when it connects, its update notices, and a deadline
 (``decide_request_outcome``). ``settle_open_software_update_request`` writes it with one
 conditional update, so of two control-plane backend instances that settle the same
-request one writes the outcome, withdraws a failed pin and writes the error report.
+request one writes the outcome and the error report.
+
+Recording an outcome changes nothing in the update itself: it writes the request row
+only. The pin, the desired state and what the node does stay with the update
+procedures (the pin of a rolled-back update is withdrawn by the notice ingest).
 """
 
 import logging
@@ -42,8 +46,9 @@ logger = logging.getLogger("uvicorn.error")
 #: How long an inference node's software update may take before the control plane
 #: decides it failed.
 INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE = timedelta(minutes=30)
-# A failed notice is final only when no healthy notice followed within the node's
-# health window (120 s) plus a margin.
+#: The node's health window after it switched (120 s) plus a margin: a node connected
+#: on the requested release this long has passed it, so its update ended healthy even
+#: when its healthy notice was lost.
 FAILED_NOTICE_SETTLE_TIME = timedelta(seconds=150)
 
 #: The error code of an inference node software update that did not finish before the
@@ -98,24 +103,6 @@ async def open_software_update_request(
     return request_row
 
 
-def _failed_notice_that_is_final(
-    notices: Sequence[SoftwareUpdateNoticeRecord], now: datetime
-) -> SoftwareUpdateNoticeRecord | None:
-    """The newest failed notice when no healthy notice followed it and its settle time
-    has passed; None otherwise."""
-    failed = [notice for notice in notices if notice.phase == "failed"]
-    if not failed:
-        return None
-    latest_failed = failed[-1]
-    healthy_after = any(
-        notice.phase == "healthy" and notice.occurred_at > latest_failed.occurred_at
-        for notice in notices
-    )
-    if healthy_after or now < latest_failed.occurred_at + FAILED_NOTICE_SETTLE_TIME:
-        return None
-    return latest_failed
-
-
 def _deadline_message(
     inference_node_display_name: str,
     request_version: str,
@@ -158,10 +145,18 @@ def decide_request_outcome(
        ``FAILED_NOTICE_SETTLE_TIME`` (a healthy notice that was lost): healthy. A node
        says hello on the new release before its health window ends, and may still
        roll back, so the hello alone decides nothing.
-    3. The node reported a failure, no healthy notice followed it, and its settle time
-       has passed: failed, in its words, at its time.
-    4. The deadline has passed: failed, with the operator message that names the last
+    3. The deadline has passed: failed, with the operator message that names the last
        report.
+
+    A ``failed`` notice ends nothing by itself: the pin stays after it, and the node
+    tries the same release again with every desired state it receives (the first one
+    of each connection included), so a ``healthy`` may still follow. The last notice
+    is named by the deadline's message.
+
+    The limit of an observed outcome: it records what the control plane saw until it
+    closed the request. The update procedure may still act afterwards (a node retries
+    a pin that stays in force after the deadline), and the stored outcome does not
+    change for it.
     """
     rolled_back = [notice for notice in notices if notice.phase == "rolled-back"]
     if rolled_back:
@@ -180,11 +175,6 @@ def decide_request_outcome(
         )
     ):
         return RequestOutcome(outcome="healthy", outcome_message=None, finished_at=now)
-    failed = _failed_notice_that_is_final(notices, now)
-    if failed is not None:
-        return RequestOutcome(
-            outcome="failed", outcome_message=failed.message, finished_at=failed.occurred_at
-        )
     if now >= requested_at + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE:
         return RequestOutcome(
             outcome="failed",
@@ -240,10 +230,10 @@ async def settle_open_software_update_request(
 
     Returns the outcome this call wrote; None when the node has no open request, the
     request is still open, or another caller wrote its outcome first. The writer whose
-    conditional update changed the row goes on alone: for ``failed`` and
-    ``rolled-back`` it withdraws the pin (the node is sent it no more until an operator
-    asks again); for a failure the node reported it names the error report the node
-    sent; for the deadline it writes the error report itself. Commits.
+    conditional update changed the row goes on alone: for ``rolled-back`` it names the
+    error report the node sent; for the deadline it writes the error report itself.
+    It writes the request row and nothing else: the pin and the node's desired state
+    stay as they are. Commits.
     """
     request_row = await open_software_update_request(database_session, inference_node_id)
     if request_row is None:
@@ -272,9 +262,7 @@ async def settle_open_software_update_request(
     )
     if outcome is None:
         return None
-    # Claim the row: only the caller whose conditional update changed it goes on. The
-    # claim and the pin's withdrawal commit together, so a request never ends failed
-    # or rolled-back while its pin stays in force.
+    # Claim the row: only the caller whose conditional update changed it goes on.
     claimed = await database_session.execute(
         update(InferenceNodeSoftwareUpdateRequestRow)
         .where(
@@ -292,8 +280,8 @@ async def settle_open_software_update_request(
     if not getattr(claimed, "rowcount", 0):
         await database_session.rollback()
         return None
+    await database_session.commit()
     if outcome.outcome == "healthy":
-        await database_session.commit()
         logger.info(
             "Inference node %s runs %s: its software update request %s ended healthy",
             inference_node_id,
@@ -301,24 +289,9 @@ async def settle_open_software_update_request(
             request_id,
         )
         return outcome
-    # Withdrawn only while the pin still names this request: a new request since has
-    # its own pin, which this outcome does not touch.
-    await database_session.execute(
-        update(DesiredInferenceNodeLifecycleManagerReleaseRow)
-        .where(
-            DesiredInferenceNodeLifecycleManagerReleaseRow.inference_node_id == inference_node_id,
-            DesiredInferenceNodeLifecycleManagerReleaseRow.inference_node_software_update_request_id
-            == request_id,
-        )
-        .values(withdrawn_at=outcome.finished_at)
-        .execution_options(synchronize_session=False)
-    )
-    await database_session.commit()
-    deadline_failure = (
-        outcome.outcome == "failed" and _failed_notice_that_is_final(notices, now) is None
-    )
     outcome_message = outcome.outcome_message
-    if deadline_failure:
+    # A request ends failed only at its deadline (``decide_request_outcome``).
+    if outcome.outcome == "failed":
         assert outcome.outcome_message is not None  # the deadline rule always words its message
         context = {
             "request_version": request_row.version,
@@ -355,19 +328,16 @@ async def settle_open_software_update_request(
             error_report_id,
         )
     else:
-        # The report the node sent for its own failure or rollback, when it sent one.
+        # The report the node sent for its rollback, when it sent one.
         error_report_id = await latest_software_update_error_report_id(
             database_session, inference_node_id, since=request_row.requested_at
         )
         logger.info(
-            "Inference node %s reported its software update to %s %s; request %s ended "
-            "%s and its release is not sent again until an operator requests it "
-            "(error report %s)",
+            "Inference node %s reported its software update to %s rolled back; request "
+            "%s ended rolled-back (error report %s)",
             inference_node_id,
             request_row.version,
-            outcome.outcome,
             request_id,
-            outcome.outcome,
             error_report_id,
         )
     await database_session.execute(

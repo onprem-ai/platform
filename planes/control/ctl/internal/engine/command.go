@@ -776,11 +776,33 @@ func (c Command) AfterFirewallReload(ctx context.Context) error {
 // the pipes and returns.
 const commandWaitDelay = 5 * time.Second
 
+type endAtDeadlineKey struct{}
+
+// EndAtDeadline marks a context as a phase's time limit: a command started with
+// it is ended for good when the context ends (commandWaitDelay), not left
+// waiting for the engine's child processes. Only the update job's phases that
+// have a time limit use it. Every other command keeps the behaviour it had
+// before the limits: it waits for its pipes however long that takes, because a
+// command without a limit that is cut off at some arbitrary time would lose
+// output (an install's image download, a start that waits for health) that a
+// caller reads to the end.
+func EndAtDeadline(ctx context.Context) context.Context {
+	return context.WithValue(ctx, endAtDeadlineKey{}, true)
+}
+
+// endsAtDeadline reports whether ctx came from EndAtDeadline.
+func endsAtDeadline(ctx context.Context) bool {
+	marked, _ := ctx.Value(endAtDeadlineKey{}).(bool)
+	return marked
+}
+
 func runProgram(ctx context.Context, output io.Writer, environment []string, program string, arguments ...string) (string, error) {
 	var captured bytes.Buffer
 	command := exec.CommandContext(ctx, program, arguments...) //nolint:gosec // the engine's command line with the adapter's own arguments
 	command.Env = environment
-	command.WaitDelay = commandWaitDelay
+	if endsAtDeadline(ctx) {
+		command.WaitDelay = commandWaitDelay
+	}
 	writer := io.Writer(&captured)
 	if output != nil {
 		writer = io.MultiWriter(&captured, output)
@@ -801,7 +823,9 @@ func runProgram(ctx context.Context, output io.Writer, environment []string, pro
 func runProgramAttached(ctx context.Context, environment []string, program string, arguments []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	command := exec.CommandContext(ctx, program, arguments...) //nolint:gosec // the engine's command line with the adapter's own arguments
 	command.Env = environment
-	command.WaitDelay = commandWaitDelay // why: see commandWaitDelay
+	if endsAtDeadline(ctx) {
+		command.WaitDelay = commandWaitDelay
+	}
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	err := command.Run()
 	var exitError *exec.ExitError

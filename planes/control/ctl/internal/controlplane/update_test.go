@@ -678,10 +678,12 @@ func databaseSessionAnswers(operation string) string {
 func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMachine, docker *engine.Fake, err error, limit string) UpdateFailure {
 	t.Helper()
 	var failure *UpdateFailure
-	if !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseExpected {
-		t.Fatalf("want failed/%s, got %v", CauseExpected, err)
+	// A reached limit is the update job's own: unexpected, so the control plane
+	// writes the error report; the message says it is not the operator's error.
+	if !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseUnexpected {
+		t.Fatalf("want failed/%s, got %v", CauseUnexpected, err)
 	}
-	for _, want := range []string{limit, "Cause:", "Fix:", "1. ", "2. ", "Start the update again.", "context deadline exceeded"} {
+	for _, want := range []string{limit, "Cause:", "Fix:", "1. ", "2. ", "not an error of yours", "keeps serving", "Start the update again: this is safe.", "error report of this update", "context deadline exceeded"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
@@ -693,8 +695,15 @@ func assertUpdateEndedAtItsLimit(t *testing.T, updater *Updater, machine *testMa
 		t.Errorf("the message claims more than the job checked: %s", failure.Message)
 	}
 	status := readStatus(t, machine, updater.Layout)
-	if status.Phase != PhaseFailed || status.Cause != CauseExpected || status.Message != failure.Message {
+	if status.Phase != PhaseFailed || status.Cause != CauseUnexpected || status.Message != failure.Message {
 		t.Errorf("status %+v", status)
+	}
+	// The complete facts for the error report ride in the status: the limit, how
+	// long the parts took, and the ended step's complete words.
+	for _, want := range []string{"Time limit reached (", limit, "The limits of the update job", "The ended step said (complete): ", "context deadline exceeded"} {
+		if !strings.Contains(status.Detail, want) {
+			t.Errorf("the status detail lacks %q: %s", want, status.Detail)
+		}
 	}
 	if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") || machine.Exists(updater.Layout.NextComposeFile()) ||
 		slices.Contains(docker.Calls, "start") || slices.Contains(docker.Calls, "stop") ||
@@ -721,8 +730,8 @@ func TestUpdateFailsWhenTheImagePullPassesItsLimit(t *testing.T) {
 	if docker.Ran("run init") || docker.Ran("pg_dump") || docker.Ran("stop-run-once") || docker.Ran("pg_terminate_backend") {
 		t.Errorf("the update went on, or ended a database session, after the download passed its limit: %q", docker.Calls)
 	}
-	if len(failure.Message) > 1000 {
-		t.Errorf("%d characters: %s", len(failure.Message), failure.Message)
+	if len(failure.Message) > 1000 || !strings.Contains(failure.Message, "slow connection to the release server") {
+		t.Errorf("%d characters, or no word about a slow connection: %s", len(failure.Message), failure.Message)
 	}
 }
 
@@ -762,10 +771,16 @@ func TestUpdateFailsWhenTheMigrationsPassTheirLimit(t *testing.T) {
 	// The container is removed, then the migration's database session is ended
 	// by its name and checked gone, before the failure is answered.
 	callOrder(t, docker, "exec postgres pg_dump", "run init", "stop-run-once init", "exec postgres psql", "exec postgres psql")
+	detail := readStatus(t, machine, updater.Layout).Detail
+	for _, want := range []string{"The database save took ", "The migrations took 30m0s before the limit ended them.", "Ended by the job: the migration's container is removed"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("the report's detail lacks %q: %s", want, detail)
+		}
+	}
 	if !docker.Ran("application_name = '" + UpdateMigrationApplicationName + "'") {
 		t.Errorf("the migration's session was not ended by its name: %q", docker.Calls)
 	}
-	for _, want := range []string{"container is removed and its database session is gone", "starting the update again is safe"} {
+	for _, want := range []string{"container is removed and its database session is gone", "the new one if the update had finished"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the message lacks %q: %s", want, failure.Message)
 		}
@@ -1002,8 +1017,8 @@ func TestEachLimitHasItsOwnStableCode(t *testing.T) {
 			synctest.Test(t, func(*testing.T) { err = scenario.run(updater) })
 
 			var failure *Failure
-			if !errors.As(err, &failure) || failure.Code != scenario.code || !failure.IsExpected {
-				t.Fatalf("want the expected failure %s, got %v", scenario.code, err)
+			if !errors.As(err, &failure) || failure.Code != scenario.code || failure.IsExpected {
+				t.Fatalf("want the unexpected failure %s, got %v", scenario.code, err)
 			}
 		})
 	}

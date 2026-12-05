@@ -667,3 +667,12 @@ func TestARecreatingStackForcesEveryStartToRecreate(t *testing.T) {
 		t.Errorf("the services come last: %v", r.calls)
 	}
 }
+
+func TestOnlyAPhaseLimitMarksACommandToEndAtItsDeadline(t *testing.T) {
+	if endsAtDeadline(context.Background()) {
+		t.Error("a context without a phase limit ends its commands at the deadline: every other command of the update job changed")
+	}
+	if !endsAtDeadline(EndAtDeadline(context.Background())) {
+		t.Error("a phase limit's context does not mark its commands to end at the deadline")
+	}
+}

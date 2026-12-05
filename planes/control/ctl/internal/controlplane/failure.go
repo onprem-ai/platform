@@ -31,6 +31,11 @@ type Failure struct {
 	// id as its Report line, instead of a line after the message. Nil when
 	// the message was given as a plain string.
 	layout *OperatorMessage
+	// Detail is the failure's complete text for support, which the operator
+	// message crops: the update job writes it into the update's status
+	// (UpdateStatus.Detail), the control plane's error report keeps it. Empty
+	// for a failure whose message holds everything.
+	Detail string
 	// Diagnostics is what the services said when a start did not become
 	// healthy; the failure's error report keeps them as files.
 	Diagnostics []engine.DiagnosticFile
@@ -107,4 +112,12 @@ func ExpectedAndReportedLayout(code string, message OperatorMessage) *Failure {
 // Unexpected is a failure nothing the operator does resolves.
 func Unexpected(code, message string) *Failure {
 	return &Failure{Code: code, Message: message}
+}
+
+// UnexpectedLayout is a failure nothing the operator does resolves, whose
+// message is built in the project's operator-message layout. detail is the
+// complete text the message crops: the update's status carries it to the
+// control plane, whose error report keeps it for support.
+func UnexpectedLayout(code string, message OperatorMessage, detail string) *Failure {
+	return &Failure{Code: code, Message: message.Render(), layout: &message, Detail: detail}
 }

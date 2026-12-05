@@ -297,6 +297,18 @@ async def record_finished_update(
     message = str(update_status.get("message", ""))
     error_report_id: str | None = None
     if phase != "healthy" and update_status.get("cause") == "unexpected":
+        report_context = {
+            "from_version": row.from_version,
+            "target_version": row.target_version,
+            "phase": str(phase),
+        }
+        # The complete text of the failure, which the operator message crops: the
+        # update job writes it beside the message (a reached time limit: the limit
+        # and each part's duration, what was ended and what was not, and the ended
+        # step's own words).
+        detail = update_status.get("detail")
+        if isinstance(detail, str) and detail:
+            report_context["update_job_detail"] = detail
         error_report_id = await record_error_report(
             domain="control-plane",
             operation="control plane software update",
@@ -304,11 +316,7 @@ async def record_finished_update(
                 code=CONTROL_PLANE_UPDATE_FAILED_CODE,
                 message=message,
                 retryable=False,
-                context={
-                    "from_version": row.from_version,
-                    "target_version": row.target_version,
-                    "phase": str(phase),
-                },
+                context=report_context,
             ),
             exception=None,
             involved_object_ids={

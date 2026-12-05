@@ -385,6 +385,51 @@ async def test_an_unexpected_failure_writes_one_error_report_and_names_it(sessio
         assert (row.outcome, row.error_report_id) == ("rolled-back", "01aaaaaa-0000-7000-8000-000000000001")
 
 
+async def test_a_reached_update_limit_writes_a_report_with_the_complete_detail(
+    session_factory_only,
+) -> None:
+    # The update job ends a phase at its time limit as an unexpected failure and writes
+    # the complete facts beside the cropped operator message; the report keeps them.
+    session_factory = session_factory_only
+    request_id = uuid.uuid4()
+    async with session_factory() as session:
+        session.add(
+            ControlPlaneSoftwareUpdateRequestRow(
+                control_plane_software_update_request_id=request_id, from_version=INSTALLED,
+                target_version=TARGET, manifest_sha256="a" * 64, requested_at=datetime.now(UTC),
+            )
+        )
+        await session.commit()
+    calls: list[dict[str, Any]] = []
+
+    async def fake_report(**kwargs: Any) -> str:
+        calls.append(kwargs)
+        return "01aaaaaa-0000-7000-8000-000000000002"
+
+    original = control_plane_updates.record_error_report
+    control_plane_updates.record_error_report = fake_report
+    try:
+        async with session_factory() as session:
+            await record_finished_update(
+                session,
+                {
+                    "update_request_id": str(request_id), "phase": "failed", "cause": "unexpected",
+                    "message": "The update stopped: updating the database took longer than 30 minutes.",
+                    "detail": "Time limit reached (migration-limit-reached).\nThe database save took 4m0s.",
+                },
+            )
+    finally:
+        control_plane_updates.record_error_report = original
+    assert len(calls) == 1
+    error = calls[0]["error"]
+    assert error.context["update_job_detail"].endswith("The database save took 4m0s.")
+    assert error.context["phase"] == "failed"
+    async with session_factory() as session:
+        row = await session.get(ControlPlaneSoftwareUpdateRequestRow, request_id)
+        assert row is not None
+        assert (row.outcome, row.error_report_id) == ("failed", "01aaaaaa-0000-7000-8000-000000000002")
+
+
 async def test_an_expected_failure_writes_no_error_report(session_factory_only) -> None:
     session_factory = session_factory_only
     request_id = uuid.uuid4()

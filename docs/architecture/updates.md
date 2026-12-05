@@ -253,11 +253,20 @@ change on the release server. Every installation gets it the next time it asks.
   the images ends after 60 minutes, saving the database after 30 minutes, and the
   migrations after 30 minutes counted from the end of the save. The installed release
   keeps serving in all three, so a phase that reaches its limit ends the step as
-  `failed` before the switch, as an expected failure with its own code
+  `failed` before the switch, as an unexpected failure with its own code
   (`image-download-limit-reached`, `database-save-limit-reached`,
-  `migration-limit-reached`). A command's end does not end what it started: the
-  update job kills the container engine's command line at the limit (and gives up on
-  its output five seconds later), then ends what is left. At the save limit it ends the
+  `migration-limit-reached`): the limit is the update job's own, so the operator did not
+  cause it. The status carries the unexpected cause, and the control plane writes the
+  error report. The status's `detail` holds the complete facts for the report (the limit,
+  how long the save and the migrations each took, what the job ended and what it could
+  not end, the ended step's complete words), which the operator message crops to stay
+  within 1000 characters. The message says that it is not the operator's error, that the
+  installed release keeps serving, that starting the update again is safe, and sends the
+  operator to the error report whose id the control plane shows beside the failure.
+  A command's end does not end what it started: the
+  update job kills the container engine's command line at the limit and, for the three
+  phase commands only (every other command keeps waiting for its output), gives up on
+  its output five seconds later, then ends what is left. At the save limit it ends the
   save's database session; at the migration limit it removes the migration's
   container and ends the migration's database session. Both sessions are found by an
   application name (the save sets its own, the init step sets

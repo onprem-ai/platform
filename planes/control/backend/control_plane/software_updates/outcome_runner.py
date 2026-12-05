@@ -139,7 +139,7 @@ async def _withdrawn_pins_not_announced(
     """The nodes whose pin is withdrawn and whose node was not yet told so, each with
     the withdrawal time that was read."""
     pin = DesiredInferenceNodeLifecycleManagerReleaseRow
-    return list(
+    rows = (
         (
             await database_session.execute(
                 select(pin.inference_node_id, pin.withdrawn_at)
@@ -150,6 +150,8 @@ async def _withdrawn_pins_not_announced(
         .tuples()
         .all()
     )
+    # The query keeps only withdrawn pins; the filter states that to the type checker.
+    return [(node_id, withdrawn) for node_id, withdrawn in rows if withdrawn is not None]
 
 
 async def _mark_withdrawal_announced(

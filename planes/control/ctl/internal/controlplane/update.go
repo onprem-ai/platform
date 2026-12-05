@@ -511,7 +511,6 @@ func (u *Updater) saveAndMigrateDatabase(ctx context.Context, release Release, n
 // phase's has ended.
 const UpdateLimitCleanupTimeout = 2 * time.Minute
 
-
 // The operator message of a limit holds at most these many characters of an
 // error text, so the whole message stays within its 1000 characters; the
 // complete texts, and the commands to end by hand what is left, are in the

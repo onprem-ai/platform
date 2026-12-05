@@ -409,13 +409,28 @@ async def test_a_changed_replica_removal_grace_is_a_new_revision_with_the_same_r
 
 
 async def _desired_state_with_pin(tmp_path, request_id: uuid.UUID | None) -> pb.DesiredState:
-    from control_plane.models import DesiredInferenceNodeLifecycleManagerReleaseRow
+    from control_plane.models import (
+        DesiredInferenceNodeLifecycleManagerReleaseRow,
+        InferenceNodeSoftwareUpdateRequestRow,
+    )
 
     engine, sessions = await create_sqlite_sessions(tmp_path / "pin.sqlite")
     inference_node_id = uuid.uuid4()
     async with sessions() as session:
         session.add(inference_node_row(inference_node_id))
         session.add(this_machine_row(mode="manual", address="cp.example"))
+        await session.flush()
+        if request_id is not None:
+            session.add(
+                InferenceNodeSoftwareUpdateRequestRow(
+                    inference_node_software_update_request_id=request_id,
+                    inference_node_id=inference_node_id,
+                    version="5.10.4",
+                    manifest_sha256="a" * 64,
+                    requested_at=datetime.now(UTC),
+                )
+            )
+            await session.flush()
         session.add(
             DesiredInferenceNodeLifecycleManagerReleaseRow(
                 inference_node_id=inference_node_id,

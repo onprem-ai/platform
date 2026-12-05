@@ -1,6 +1,8 @@
 # The update run: one click through every update step
 
-Status: proposed 2026-12-04. No implementation yet. It builds on
+Status: proposed 2026-12-04. The stored outcome of an inference node's update request
+exists in the code ("First: a step has a definite outcome"); the run itself and the
+rest of the plan are proposed. It builds on
 `docs/architecture/updates.md` and `docs/proposals/update-api.md` and changes one of
 their decisions (D6), in the way the section "What changes in the update rules" says.
 Everything else about the update path stays as it is.
@@ -113,8 +115,9 @@ A loop that decides "the step ended healthy, take the next one" needs each step'
 outcome as a stored fact. The control plane's step has one
 (`control_plane_software_update_requests.outcome`), and so has the inference node's
 step: its request row records how it ended, and a notice is progress, not the outcome.
-This is built; the sections below that follow take it as given. It gives the Updates
-page and the history a true outcome without a run.
+This exists in the code and `docs/architecture/updates.md` ("Carrying out one step")
+describes it. The sections below take it as given. It gives the Updates page and the
+history a true outcome without a run.
 
 - **The request row records how it ended.**
   `inference_node_software_update_requests` has `from_version`, `outcome` (`healthy`,
@@ -153,9 +156,10 @@ page and the history a true outcome without a run.
   `software-update-already-requested`, and writes the audit action
   `inference-node.request-software-update`.
 
-Still to build for this step: the node repeats the request id in its notices, and
-every phase of the control plane's update job has a limit of its own ("Retries and
-timeouts"). Until the node repeats the id, its notices belong to a request by time.
+The proposal adds two things to this step: the node repeats the request id in its
+notices, and every phase of the control plane's update job gets a limit of its own
+("Retries and timeouts"). Until the node repeats the id, its notices belong to a
+request by time.
 
 ## The update run
 
@@ -479,20 +483,19 @@ Existing structures considered, and why each does not fit:
 - **The update job's status file:** it is one machine's file about one step, and the
   control plane is stateless.
 
-**Extended:**
+**Extended:** `control_plane_software_update_requests` and
+`inference_node_software_update_requests` each get the nullable column
+`software_update_run_id`: the run that made the request, NULL for a request by
+hand. This is how a run's steps are found.
 
-- `control_plane_software_update_requests` and
-  `inference_node_software_update_requests` each get the nullable column
-  `software_update_run_id`: the run that made the request, NULL for a request by
-  hand. This is how a run's steps are found.
-- `inference_node_software_update_requests` gets `from_version`, `outcome`,
-  `outcome_message`, `finished_at` and `error_report_id` ("First: a step has a
-  definite outcome").
-- The pin in the desired state and `SoftwareUpdateNotice` each get the request's id.
+Already extended: `inference_node_software_update_requests` has `from_version`,
+`outcome`, `outcome_message`, `finished_at` and `error_report_id`, and the pin in the
+desired state and `SoftwareUpdateNotice` each carry the request's id ("First: a step
+has a definite outcome").
 
 Finding, outside this proposal: `desired_inference_node_lifecycle_manager_releases`
 holds the release, the manifest digest, the maintenance flag, who and when of a
-node's newest request a second time. Once the pin carries the request's id, that row
+node's newest request a second time. The pin carries the request's id, so that row
 can point at its request row and drop those columns.
 
 The start, the stop request and the end of a run are audited. Each step is audited as
@@ -788,12 +791,10 @@ Each step is useful on its own and needs the ones before it.
 0. **The release server** answers `expected_later_releases`. Its code is not in this
    repository; the contract in `docs/proposals/update-api.md` gets the field. No
    other step waits for it: a run without the field has no roadmap, nothing else.
-1. **Definite outcomes for a step** ("First: a step has a definite outcome"). Built:
-   the node request's outcome columns and deadline, the request id on the pin and the
-   notice, the pin withdrawn after `failed`, one update at a time for a node, the
-   audit entry of the node's request, and the outcome recorded by the backend. The
-   Updates page and its histories show the true outcome. Still to build: the node
-   repeating the request id, and a timeout for every phase of the update job.
+1. **Definite outcomes for a step** ("First: a step has a definite outcome"). The
+   stored outcome of a node's request exists in the code
+   (`docs/architecture/updates.md`). The proposal adds the node repeating the request
+   id and a timeout for every phase of the update job.
 2. **The run.** The table, the loop, the four routes, the refusals, the audit
    entries, the recovery before a run, the button, the dialog and the run panel. The
    log window shows what exists: the update job's last lines and the node's notices.

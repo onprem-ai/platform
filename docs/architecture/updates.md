@@ -294,8 +294,9 @@ change on the release server. Every installation gets it the next time it asks.
   on the pin and on the notice). A notice that names no request belongs to the request
   by time. A notice that names another id never belongs to it; the notice row stores the
   id the node named, as sent.
-  The outcome is written once, together with the withdrawal of the pin for `failed` and
-  `rolled-back`: the control plane sends the node no pin for that release until an
+  The outcome is written once. For `failed` and `rolled-back` the outcome and the
+  withdrawal of the pin are stored together; the error report id and the final message
+  follow right after. The control plane sends the node no pin for that release until an
   operator requests an update again. The pin records when the node was told
   (`withdrawal_announced_at`). A background pass, every 5 seconds on one control-plane
   backend instance at a time, decides the open requests and repeats the announcement

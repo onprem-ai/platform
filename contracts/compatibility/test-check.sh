@@ -94,7 +94,7 @@ hello_added="$(fixture hello_added 's.replace("  NodeCapabilities capabilities =
 expect "an addition to NodeHello fails" fail 4 "$hello_added" "never changes"
 expect "an addition to NodeHello fails in a major release too" fail 5 "$hello_added" "never changes"
 
-notice_changed="$(fixture notice_changed 's.replace("  uint64 event_sequence = 3;\n}", "  uint64 event_sequence = 3;\n  string fixture_added_field = 4;\n}", 1)')"
+notice_changed="$(fixture notice_changed 's.replace("  uint64 event_sequence = 3;\n", "  uint64 event_sequence = 3;\n  string fixture_added_field = 99;\n", 1)')"
 expect "an addition to the software update notice fails" fail 4 "$notice_changed" "never changes"
 
 pin_changed="$(fixture pin_changed 's.replace("  bool lifecycle_manager_release_only = 17;", "  bool lifecycle_manager_release_only = 999;", 1)')"

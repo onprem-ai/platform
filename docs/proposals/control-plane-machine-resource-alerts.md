@@ -123,7 +123,7 @@ Open questions).
 - `contracts/metrics.md`: a section "Scraped from third-party exporters" that lists
   the `node_*` families the rules read, beside the `vm_*` ones.
 - `docs/architecture/metrics-and-observability.md`: the group in the rule set list.
-- `docs_content/concepts/alert-coverage.md`: the group's rules.
+- `docs/concepts/alert-coverage.md`: the group's rules.
 - `test_alert_rules.py`: the file, the prefix, and a test that every rule in the group
   joins nothing and names `hostname`.
 

@@ -8,7 +8,7 @@ description: >-
 ---
 
 The stages a replica goes through, and what each warning means, are in
-docs:guides/deploying-models.md. Read the section for the step you are on.
+docs:guides/models-and-deployments/deploying-models.md. Read the section for the step you are on.
 
 ## 1. Find the model and the GPUs
 

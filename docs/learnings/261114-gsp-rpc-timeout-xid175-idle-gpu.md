@@ -263,7 +263,7 @@ If it hangs again with the lock active, suspect the board (RMA), as in simon328'
   `pci=noaer` is set
 - [`260610-sglang-scheduler-degradation.md`](260610-sglang-scheduler-degradation.md):
   another engine that looked healthy while it was not
-- GPU alert reference: `planes/control/backend/docs_content/concepts/gpu-alert-reference.md`
+- GPU alert reference: `docs/concepts/gpu-alert-reference.md`
 - NVIDIA forum thread 376750 (bug 6819883):
   https://forums.developer.nvidia.com/t/deterministic-xid-120-gsp-kernel-panic-on-rtx-pro-6000-blackwell-under-sustained-cublas-workload-595-84/376750
 - NVIDIA/open-gpu-kernel-modules#1353 (idle GSP hang; FLR recovers), NVIDIA/open-gpu-kernel-modules#1242 (Xid 175)

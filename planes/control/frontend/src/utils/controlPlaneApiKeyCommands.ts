@@ -2,7 +2,7 @@
  * The only module that knows the control plane API key command URLs.
  *
  * Command-oriented HTTP (`/api/v1/control-plane/api-keys/<method>`). A control plane
- * API key lets a user's scripts and agents operate the platform through the control
+ * API key lets a user's automation and agents operate the platform through the control
  * plane's API and its MCP endpoint, acting as that user. Every command here needs the
  * privileged permission control-plane-api-keys:write, which a key reaches only when it
  * is named on it, so a leaked key without it cannot make another. An administrator

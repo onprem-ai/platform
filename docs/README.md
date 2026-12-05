@@ -1,12 +1,26 @@
 # Documentation
 
-This directory contains architecture decisions, operating procedures, and design notes.
+This directory holds two kinds of documentation, apart by folder.
 
-Keep component setup instructions next to the component. Use this directory for information that applies to more than one component.
+**For the people who use and run the platform** (user-facing). These three folders are the documentation the control plane shows on its Documentation page, the agents read, and the website publishes for each release. They are written in operator words and name no internal component.
+
+- [`guides/`](guides/): how to do a task, and what to do when something fails; listed under topics.
+- [`concepts/`](concepts/): how the platform behaves and what it guarantees, explained to the people who run it.
+- [`reference/`](reference/): every operation of the control plane.
+
+**For the engineers who develop the platform** (very technical). These folders ship nowhere: not in the app, not on the website.
+
+- [`architecture/`](architecture/): how the platform is built, and why. `concepts/` says what the platform does for its user; `architecture/` says how the code does it.
+- [`proposals/`](proposals/): designs before and while they are built, and the register of flagged gaps.
+- [`learnings/`](learnings/): recorded incidents and what they taught.
+
+What is published is decided by the folder's name, in one list: `PUBLISHED_GROUPS` in `planes/control/backend/control_plane/docs_content.py`, which the backend image's `Dockerfile` and its `Dockerfile.dockerignore` follow. A new folder here is unpublished until it is added there. A developer document becomes user-facing by moving into one of the three folders, rewritten in operator words ([the layout's decisions](proposals/documentation-layout.md)).
+
+This file is the only file at this folder's first level. Keep component setup instructions next to the component. Use this directory for information that applies to more than one component.
 
 ## Security
 
-- [`security-overview.md`](security-overview.md): the platform's security for a customer's security review: privileges at runtime (the unprivileged inference node service, the four root programs, the Container admission control that creates only containers of the node's own shape), containers and GPUs, network exposure, credentials, backups, logs and audit, vulnerability handling and the supply chain, each with what is in place and what is not yet.
+- [`concepts/security-overview.md`](concepts/security-overview.md) (user-facing): the platform's security for a customer's security review: privileges at runtime (the unprivileged inference node service, the four root programs, the Container admission control that creates only containers of the node's own shape), containers and GPUs, network exposure, credentials, backups, logs and audit, vulnerability handling and the supply chain, each with what is in place and what is not yet.
 
 ## Architecture
 
@@ -38,10 +52,12 @@ Keep component setup instructions next to the component. Use this directory for 
 - [`architecture/replica-benchmarks.md`](architecture/replica-benchmarks.md): how the control plane measures one deployed replica: the kinds of benchmark (throughput, coding, OCR, decisions), which part knows what, data sets published once and pinned by content, the checks before a run, and where the figures go.
 - [`architecture/inference-service-lifecycle.md`](architecture/inference-service-lifecycle.md): container and direct-process inference nodes, model weights, model images, inference service replicas, the safe Compose subset, replacement ordering, and VRAM draining.
 - [`architecture/timeouts-and-liveness.md`](architecture/timeouts-and-liveness.md): every limit on a request's path and on the long-lived gRPC connections, how the limits relate, how each side notices the other is gone, and which alert catches a broken limit.
+- [`architecture/writing-skills-and-guides.md`](architecture/writing-skills-and-guides.md): how a skill and a user-facing guide are written, what goes where, and the terminology table that is the authority for every text an operator reads.
 - [`architecture/devops-agent.md`](architecture/devops-agent.md): the DevOps agent: it acts as the signed-in operator through the control plane's commands, its tools, how a run works, and its knowledge in three levels (the skill list in the prompt, a skill read on demand, the documents a skill points to) with the skill format and its rules.
 
 ## Proposals
 
+- [`proposals/documentation-layout.md`](proposals/documentation-layout.md): the user-facing documentation (guides, concepts, reference) moved from the backend's source to the first level of `docs/`, beside the developer documentation; what is published selected by folder name; one folder per guide topic; the backend image built from the repository root to reach it; in two phases.
 - [`proposals/agentic-accuracy-benchmarks.md`](proposals/agentic-accuracy-benchmarks.md): two bundles that measure whether a deploy profile does the work, not how fast it serves: coding (Terminal-Bench, SWE-bench Verified Mini, Aider Polyglot) and office (SpreadsheetBench, OfficeBench, GDP.pdf, LegalBench-RAG), skills with the files and tools a task gives rather than knowledge in the weights, and the rules that keep the comparison fair.
 - [`proposals/gpu-partitioning-mig.md`](proposals/gpu-partitioning-mig.md): NVIDIA MIG slices in deploy profiles (an `nvidia` section of the GPU block), the hardware catalog's MIG profiles per product, the inference node reporting and changing a GPU's slices, and placement treating a slice as a GPU of its own; a whole-GPU profile on a slice is a warning when its booking fits.
 - [`proposals/one-machine-agent-with-roles.md`](proposals/one-machine-agent-with-roles.md): one agent per machine with roles (`inference-node`, `control-plane`), the control plane supervised as a workload beside the model replicas: one update mechanism for the program, two orchestrators over shared Docker and Compose libraries; roles never changed by an update; for discussion, not scheduled.
@@ -50,7 +66,7 @@ Keep component setup instructions next to the component. Use this directory for 
 - [`proposals/node-managed-volumes.md`](proposals/node-managed-volumes.md): one mechanism for the volumes an inference node creates for replicas: `weights` (exists), `cache` (kernel caches, #409) and `shared-memory` (a table several replicas of one model use once in RAM, host RAM phase 7, #378); one key function, fill once then use, a failed fill discarded, counted once where it lives.
 - [`proposals/software-update-audit-and-reporting.md`](proposals/software-update-audit-and-reporting.md): the software update inside the existing machinery: node ledger rows for the update lifecycle, the control plane's durable update history joined by revision, and explicit error-report coverage.
 - [`proposals/engine-accelerator-runtime-reporting.md`](proposals/engine-accelerator-runtime-reporting.md): what each inference engine's image carries beside the host's ceiling, provider-neutral and extendable across CUDA, Metal, ROCm, and whatever comes next; anchored, not scheduled.
-- [`design-principles.md`](design-principles.md): the small set that governs every surface, whatever proposal touches it; first entry: responsibility grouping beats component taxonomy
+- [`architecture/design-principles.md`](architecture/design-principles.md): the small set that governs every surface, whatever proposal touches it; first entry: responsibility grouping beats component taxonomy
 - [`proposals/detection-communication.md`](proposals/detection-communication.md): the detection surface audited against the design principles, with the improvements the audit finds: the form rides the wire, every provider reports whatever the machine, and no row ever vanishes
 - [`proposals/operator-responsibility-surface.md`](proposals/operator-responsibility-surface.md): the hardware box organized by who maintains what: host burdens versus containerized components, every row answering what breaks if the operator ignores it, the CUDA row split into the driver's ceiling and the optional host toolkit, and each component's form reported by the inference node rather than derived in the browser.
 - [`proposals/gpu-drain-semantics.md`](proposals/gpu-drain-semantics.md): the study of what a replace's GPU drain should wait for — the scenario catalogue (steady foreign tenants, stacked survivors, moving foreigners, measurement fallbacks) with stable names for the solution evaluation that follows

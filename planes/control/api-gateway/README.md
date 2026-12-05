@@ -241,7 +241,7 @@ LLM calls take minutes, so every limit on a request's path is written in code, i
   `stop_grace_period`.
 
 What a proxy in front of the gateway must allow is in the operator documentation
-(`docs_content/concepts/concurrency-and-overload.md`, "A proxy or load balancer in front
+(`docs/concepts/concurrency-and-overload.md`, "A proxy or load balancer in front
 of the gateway").
 
 ## Browsers

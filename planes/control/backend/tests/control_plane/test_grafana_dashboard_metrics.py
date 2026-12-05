@@ -1,6 +1,6 @@
 """The Grafana dashboard the documentation offers reads only metrics the platform writes.
 
-The dashboard (``docs_content/guides/grafana-inference-and-hardware-dashboard.json``)
+The dashboard (``docs/guides/integrations/grafana-inference-and-hardware-dashboard.json``)
 is imported into an operator's own Grafana, where a renamed or removed metric family
 shows as an empty panel and nothing reports it. This test reads every query of the
 dashboard and compares the families it names with ``contracts/metrics.md``, so a
@@ -12,11 +12,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from control_plane.docs_content import DOCS_CONTENT_DIR
+from control_plane.docs_content import DOCUMENTATION_DIRECTORY
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
 CONTRACT = REPOSITORY_ROOT / "contracts" / "metrics.md"
-DASHBOARD = DOCS_CONTENT_DIR / "guides" / "grafana-inference-and-hardware-dashboard.json"
+DASHBOARD = (
+    DOCUMENTATION_DIRECTORY
+    / "guides"
+    / "integrations"
+    / "grafana-inference-and-hardware-dashboard.json"
+)
 
 _CONTRACT_ROW = re.compile(r"^\| `(onprem_ai_[a-z_]+)` \| ([a-z]+) \|", re.MULTILINE)
 _FAMILY_IN_QUERY = re.compile(r"onprem_ai_[a-z_]+")

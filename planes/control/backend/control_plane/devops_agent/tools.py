@@ -422,7 +422,7 @@ class DevopsAgentTools:
                 name=READ_SKILL_TOOL,
                 description=(
                     "Read one skill: the steps for one kind of task, with pointers "
-                    "(docs:<group>/<file>) to the documents that hold the detail. Read the "
+                    "(docs:<group>/<topic>/<file>) to the documents that hold the detail. Read the "
                     "skill whose description matches the task before you start it."
                 ),
                 args_schema=_READ_SKILL_SCHEMA,

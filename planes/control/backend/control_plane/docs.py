@@ -1,6 +1,6 @@
 """The documentation API: the operator docs tree served to the Documentation page.
 
-The tree under ``docs_content/`` is the one source of truth for operator
+The published groups of the repository's ``docs/`` folder are the one source of truth for operator
 documentation, and ``docs_content.py`` is its pure reader (frontmatter,
 groups, documents) -- the secrets-documentation test reads the same module,
 so the page and the test can never disagree about what ships. This module
@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.docs_content import (
-    DOCS_CONTENT_DIR,
+    DOCUMENTATION_DIRECTORY,
     DocsGroup,
     DocumentContent,
     list_docs_groups,
@@ -34,15 +34,16 @@ router = APIRouter(prefix="/api/docs", tags=["documentation"])
 async def get_documentation_index(
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> list[DocsGroup]:
-    """Every documentation group with its document listings.
+    """Every documentation group with its topics and its document listings, without
+    the documents' text.
 
-    Group order and document order come from the tree's frontmatter, so the
+    Group, topic and document order come from the tree's frontmatter, so the
     page's navigation is authored where the content is. A group directory
     without complete README frontmatter is an authoring error and raises
     here rather than shipping a half-described group.
     """
     try:
-        return list_docs_groups(DOCS_CONTENT_DIR)
+        return list_docs_groups(DOCUMENTATION_DIRECTORY)
     except ValueError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
 
@@ -51,22 +52,30 @@ async def get_documentation_index(
 async def get_documentation_content(
     group: str = Query(description="The documentation group's directory name"),
     file: str = Query(description="The document's file name, including .md"),
+    topic: str | None = Query(
+        default=None,
+        description="The directory name of the document's topic, as the index answers it in the "
+        "document's `topic`; leave it out for a document whose `topic` is null",
+    ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> DocumentContent:
     """One document's frontmatter fields and its markdown body.
 
     README.md is group metadata, never a document. A name carrying path
     separators is refused as a bad request; a well-formed name that names
-    no document is a plain 404.
+    no document is a plain 404, and so is a document that stands in a topic
+    when it is asked for without its topic.
     """
     try:
-        document = read_document(DOCS_CONTENT_DIR, group, file)
+        document = read_document(DOCUMENTATION_DIRECTORY, group, file, topic)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if document is None:
         raise HTTPException(
             status_code=404,
-            detail=f"No documentation document {file!r} in group {group!r}",
+            detail=f"No documentation document {file!r} in group {group!r}"
+            + (f", topic {topic!r}" if topic is not None else "")
+            + "; the index (/api/docs/index) lists every document with its topic",
         )
     return document
 
@@ -78,6 +87,11 @@ async def download_documentation_file(
         description="The file's name as the document links to it, for example "
         "grafana-inference-and-hardware-dashboard.json"
     ),
+    topic: str | None = Query(
+        default=None,
+        description="The directory name of the file's document's topic, as the index answers it in the "
+        "document's `topic`; leave it out for a document whose `topic` is null",
+    ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> Response:
     """One file a document offers for download, unchanged, as an attachment.
@@ -87,13 +101,14 @@ async def download_documentation_file(
     refused as a bad request; a well-formed name that names no file is a plain 404.
     """
     try:
-        download = read_download(DOCS_CONTENT_DIR, group, file)
+        download = read_download(DOCUMENTATION_DIRECTORY, group, file, topic)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if download is None:
         raise HTTPException(
             status_code=404,
-            detail=f"No documentation download {file!r} in group {group!r}",
+            detail=f"No documentation download {file!r} in group {group!r}"
+            + (f", topic {topic!r}" if topic is not None else ""),
         )
     return Response(
         content=download.content,

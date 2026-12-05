@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.agent_skills import HOW_TO_FOLLOW_A_SKILL, list_skills
-from control_plane.docs_content import DOCS_CONTENT_DIR, list_docs_groups
+from control_plane.docs_content import DOCUMENTATION_DIRECTORY, list_docs_groups
 from control_plane.models import DesiredInferenceServiceReplicaRow, DesiredInferenceServiceRow
 
 _INSTRUCTIONS = """\
@@ -72,7 +72,7 @@ Skills:
 {skills}
 
 The docs_read tool reads the control plane's documentation (operation "index" lists a \
-group's documents, "content" reads one). Groups:
+group's documents with their topics, "content" reads one). Groups:
 {docs_groups}
 
 ## Working style
@@ -92,7 +92,7 @@ done, end your answer.
 
 def _docs_groups_section() -> str:
     return "\n".join(
-        f"- {group.name}: {group.description}" for group in list_docs_groups(DOCS_CONTENT_DIR)
+        f"- {group.name}: {group.description}" for group in list_docs_groups(DOCUMENTATION_DIRECTORY)
     )
 
 

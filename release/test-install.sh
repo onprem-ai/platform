@@ -575,11 +575,11 @@ check_file_lacks 'no shell installer of the control plane is fetched' "$INSTALL_
 printf '==> The root notice names every program that runs as root, per mode\n'
 # What the operator reads before the one sudo call. Rendered from install.sh's
 # own lines, so a renamed or added root program fails here, beside the security
-# overview (docs/security-overview.md), the one place that lists them.
+# overview (docs/concepts/security-overview.md), the one place that lists them.
 notices="$TEST_WORK/notices.sh"
 sed -n '/^SECURITY_URL=/,/^esac$/p' "$INSTALL_SH" >"$notices"
 render_notice() { MODE=$1 sh -c '. "$1"; printf "%s\n" "$NOTICE"' sh "$notices"; }
-OVERVIEW_URL='onprem-ai/platform/blob/main/docs/security-overview.md'
+OVERVIEW_URL='onprem-ai/platform/blob/main/docs/concepts/security-overview.md'
 for mode in node both; do
   notice=$(render_notice "$mode")
   for needle in 'least privilege' 'unprivileged account (onprem-ai)' container-admission-control collect-machine-identity update-root-programs 'SHA-256' "$OVERVIEW_URL"; do
@@ -605,7 +605,7 @@ case "$(render_notice uninstall)" in
 esac
 # Each root program the notice names is one the security overview lists.
 for program in container-admission-control collect-machine-identity update-root-programs directory-preparation; do
-  check_file_contains "docs/security-overview.md lists $program, as the notice does" "$REPO_ROOT/docs/security-overview.md" "\`$program\`"
+  check_file_contains "docs/concepts/security-overview.md lists $program, as the notice does" "$REPO_ROOT/docs/concepts/security-overview.md" "\`$program\`"
 done
 # Each control plane service that runs as root is one the notice names.
 for service in $(awk '/^  [a-z][a-z0-9-]*:$/ { service = $1; sub(/:$/, "", service) } /^    user: "?(0|root)(:|")/ { print service }' "$REPO_ROOT/planes/control/deploy/compose.template.yaml"); do

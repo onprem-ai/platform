@@ -7,7 +7,7 @@ description: >-
   is down, unavailable, degraded, failing, stuck deploying, slow, or giving errors.
 ---
 
-What each replica stage and availability means is in docs:guides/deploying-models.md
+What each replica stage and availability means is in docs:guides/models-and-deployments/deploying-models.md
 ("After you deploy"). Read it first when a stage is unclear.
 
 ## 1. Where it stands
@@ -28,7 +28,7 @@ What each replica stage and availability means is in docs:guides/deploying-model
 ## 3. The replica itself
 
 - Its log: the deployment log and the model's own output
-  (docs:guides/model-logs.md says which is which). Find the deployment log with
+  (docs:guides/models-and-deployments/model-logs.md says which is which). Find the deployment log with
   `logs_read`, operation `list`, and search it with operation `read`, like grep:
   `pattern` (for example `error|Traceback|out of memory`), `ignore_case`,
   `context_lines`, `tail_lines`. Never read a long log whole.

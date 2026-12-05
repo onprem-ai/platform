@@ -34,7 +34,7 @@ description: >-
   audit log (`audit_log_read`) for a change just before the alert (a deploy, a restart,
   a settings change).
 - For one model: the replica's console log and the processes on its GPUs (the
-  `inference_nodes_*` areas). docs:guides/model-logs.md says where each log is.
+  `inference_nodes_*` areas). docs:guides/models-and-deployments/model-logs.md says where each log is.
 
 ## 4. Answer
 

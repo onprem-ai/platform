@@ -238,7 +238,7 @@ while IFS='|' read -r service user; do
   fi
   uid="${user%%:*}"
   if [[ "$uid" == "0" || "$uid" == "root" ]] && ! $is_root_part; then
-    fail "the service '$service' runs as root (user: $user); only ${ROOT_SERVICES[*]} may, each named with its one job in docs/security-overview.md."
+    fail "the service '$service' runs as root (user: $user); only ${ROOT_SERVICES[*]} may, each named with its one job in docs/concepts/security-overview.md."
   fi
 done < <(awk '
   function emit() { if (current != "") print current "|" user }

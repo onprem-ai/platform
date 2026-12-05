@@ -5,7 +5,7 @@ detection communication, as it stands after this week's landed arcs (the
 four-state dependency verdicts, the probe evidence records, the
 responsibility surface with its host and containerized grouping, the
 glosses), against the three design principles in
-`docs/design-principles.md`, and proposes the improvements the audit
+`docs/architecture/design-principles.md`, and proposes the improvements the audit
 finds. The baseline is strong; the violations that remain are specific and
 each has a named fix.
 

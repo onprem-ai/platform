@@ -80,6 +80,12 @@ def test_a_folded_yaml_description_is_read_as_one_line(tmp_path: Path) -> None:
         ("extra-field", "name: extra-field\ndescription: d\nlicense: MIT", _BODY, "other than name"),
         ("long-body", "name: long-body\ndescription: d", "x" * (MAX_SKILL_BODY_CHARACTERS + 1), "move the detail"),
         ("bad-pointer", "name: bad-pointer\ndescription: d", "See docs:guides/no-such-guide.md.", "names no document"),
+        (
+            "bad-topic",
+            "name: bad-topic\ndescription: d",
+            "See docs:guides/no-such-topic/keycloak.md.",
+            "docs:guides/no-such-topic/keycloak.md names no document",
+        ),
         ("empty-body", "name: empty-body\ndescription: d", "", "the body is empty"),
     ],
 )
@@ -102,7 +108,7 @@ def test_a_skill_holds_only_its_skill_file(tmp_path: Path) -> None:
 
 def test_an_unknown_or_malformed_name_reads_no_skill(tmp_path: Path) -> None:
     assert read_skill("no-such-skill") is None
-    assert read_skill("../docs_content") is None
+    assert read_skill("../control_plane") is None
 
 
 async def test_read_skill_answers_the_body_or_names_the_skills_there_are() -> None:

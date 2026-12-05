@@ -14,7 +14,7 @@ versions you have seen it in.
 
 ## How the platform is built for security
 
-`docs/security-overview.md` is the one description of it: privileges at runtime and
+`docs/concepts/security-overview.md` is the one description of it: privileges at runtime and
 which parts keep root, containers, network exposure, credentials, backups, logs,
 vulnerability handling and the supply chain, with what is in place and what is not yet.
 

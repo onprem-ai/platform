@@ -103,11 +103,18 @@ repository, which is the second case.
 
 - **D9. The backend image is built from the repository root,** as the four images of
   the second case are. Its `Dockerfile` copies `planes/control/backend/...` and, by
-  name, `docs/guides`, `docs/concepts` and `docs/reference`. A
-  `Dockerfile.dockerignore` keeps the build's input small. The places that name the
+  name, `docs/guides`, `docs/concepts` and `docs/reference`. The places that name the
   build change with it: `release/control-plane-images.txt`, the machine end-to-end
   test's list of what decides the image's bytes, and four services in
   `planes/control/compose.yaml`.
+
+- **D10. The build sees only what it may copy.** The backend's
+  `Dockerfile.dockerignore` hides everything (`*`) and then names four paths:
+  `planes/control/backend/`, `docs/guides/`, `docs/concepts/` and `docs/reference/`,
+  as the four root-built images do today. The developer documents, the other
+  components' source and a development machine's secrets are then invisible to the
+  build, so no line of the `Dockerfile`, now or later, can copy them into the image.
+  This is a security rule, not a speed measure.
 
   Rejected: a named build context for `docs/`. It keeps the backend build small, but
   it uses the third case's tool for our own source, so the rule above would have an
@@ -130,16 +137,44 @@ repository, which is the second case.
 - **Files a document offers for download** (the Grafana dashboard) move with their
   document.
 
+## The loose pages in `docs/`
+
+`docs/` keeps one file at its first level, `README.md`. The others move in phase 1:
+
+| Page | Reader | New place |
+|---|---|---|
+| `security-overview.md` | A customer's security review | `docs/concepts/security-overview.md`, published. It uses none of the internal words the operator documentation forbids; it gets one reading against the terminology table before the move |
+| `design-principles.md` | Engineers | `docs/architecture/design-principles.md` |
+| `flagged-gaps.md` | Engineers: the register of what the tree is missing | `docs/proposals/flagged-gaps.md`, beside the proposals that close its entries |
+| `detection-mechanisms/` | Engineers | `docs/architecture/detection-mechanisms/` |
+
+Their paths are mentioned in 3 to 6 files each; those mentions change with the move.
+
+## Where the reader finds the folder
+
+Today the backend finds every folder it ships with beside its own package
+(`control_plane/` and `docs_content/` are neighbours), and that is true in a checkout
+and in the image. With the documentation in `docs/`, the two differ: in a checkout the
+folder is four levels above the package, at the repository root; in the image it is
+where the `Dockerfile` copies it. The backend runs from a checkout in the tests and
+from the image everywhere else. Three ways to give it one answer:
+
+| | How | Consequences |
+|---|---|---|
+| **F1** | The image keeps the repository's layout: the backend at `/workspace/planes/control/backend`, the documentation at `/workspace/docs`. One relative path is right in both | No setting and no second code path. The image's working directory changes, and with it every `COPY` target, the start commands and whatever names a path under `/workspace` (the migrations, the compose files, the error reports' path cropping). The largest change, in the part of the release that is hardest to test |
+| **F2** | The reader's default is the checkout's path. The image's `Dockerfile` sets one environment variable to the folder it copied the documentation to | A small change. One new setting, which is not an operator's: it is set in the image only and is not in the configuration help. The image's path is used only in the image, so a test of the built image must read the documentation (the image build gate starts the image already) |
+| **F3** | The reader tries the image's place, then the checkout's | No setting, a few lines. But a list of places to try hides a mistake: a missing folder in the image is found nowhere, or worse, somewhere else. Rejected: it is the kind of fallback the repository's rules forbid |
+
+In F1 and F2 the reader refuses to start when its folder, or one of the three
+published folders in it, is missing, and says which path it looked at.
+
+- **D11. F2.** It keeps phase 1 small and the image's layout as it is. F1 is the
+  cleaner end state, and nothing in F2 prevents it later: when the image's layout is
+  changed for another reason, the variable is removed.
+
 ## Open points
 
-- **O1. Where the reader finds the folder.** In a checkout it is `docs/` at the
-  repository root; in the image it is where the `Dockerfile` copies it. Two candidates:
-  the image keeps the repository's layout, so one relative path is right in both; or
-  the image sets one environment variable and the checkout uses the computed path. To
-  decide in the first pull request, with a cold read if a setting is added.
-- **O2. `docs/security-overview.md`** is written for a customer's security review. If
-  customers read it, it belongs under `concepts`.
-- **O3. Two things are named architecture:** the developer folder `docs/architecture/`
+- **O1. Two things are named architecture:** the developer folder `docs/architecture/`
   and the user page `concepts/architecture`. D7 explains the difference; a rename is
   left for later.
 
@@ -150,7 +185,7 @@ To run before each interface changes, with only the excerpt a newcomer meets:
 - the index and content routes with their new shapes (does `topic` read as a folder of
   the address, and is it clear which groups have none);
 - a skill pointer `docs:guides/authentication/keycloak.md`;
-- the setting of O1, if one is added.
+- the environment variable of D11: its name and one line of what it does.
 
 The readings and verdicts go into the pull request that makes the change.
 
@@ -158,7 +193,8 @@ The readings and verdicts go into the pull request that makes the change.
 
 1. **Move, addresses unchanged.** `docs_content/{guides,concepts,api-reference}` move
    to `docs/{guides,concepts,reference}`; the image build (D9), the reader's folder
-   and list (D2), the pointers and `docs/README.md` (D7) change with it. The guides
+   and list (D2, D11), the pointers and `docs/README.md` (D7) change with it, and the
+   loose pages move. The guides
    stay flat with their `topic` line. The only address that changes is
    `api-reference` to `reference`. All gates, with the image build gate.
 2. **One folder per topic.** D4, D5 and D6: the folders, the per-folder `README.md`,
@@ -172,5 +208,8 @@ second changes addresses. A failure in one is then not mixed with the other.
 
 - D9: build the backend image from the repository root, or accept a named build
   context as an exception.
-- D5: Getting Started outside the topic folders.
-- O1 and O2.
+- D11: F2 (one environment variable set in the image) or F1 (the image keeps the
+  repository's layout).
+- The new places of the loose pages.
+
+Decided: D5, Getting Started stays in `guides/` itself.

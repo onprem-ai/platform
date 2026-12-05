@@ -182,7 +182,7 @@ any signed-in user, `.../update` for an administrator), answering the whole orde
 (`settings_read` / `settings_change`, operations `error_trace_policy_get` and
 `error_trace_policy_update`). The Configuration page (Diagnostics tab, "Error trace
 policy") shows the list with each rule's warnings beside it and edits the stored rules
-in a dialog. The operator guide is `docs_content/guides/error-trace-policy.md`, served in
+in a dialog. The operator guide is `docs/guides/error-trace-policy.md`, served in
 the control plane's documentation.
 
 ## Coalescing

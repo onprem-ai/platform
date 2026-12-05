@@ -356,7 +356,7 @@ describe('McpAccessPage', () => {
     const link = wrapper.findComponent(RouterLinkStub)
     expect(link.props('to')).toEqual({
       name: RouteNames.Docs,
-      params: { group: 'api-reference', page: 'control-plane-operations' },
+      params: { group: 'reference', page: 'control-plane-operations' },
     })
     expect(byTestId('control-plane-operations-link')!.textContent?.trim()).toBe(
       'Read API / MCP Reference',

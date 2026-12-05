@@ -57,7 +57,7 @@ curl https://10.0.4.10:3443/api/v1/openapi.json
 
 It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be read without a key. Load it into an API client, or generate a client from it. It always matches the running control plane: it is built from the routes the control plane serves.
 
-[API Reference](../api-reference/control-plane-operations.md) lists the same operations with what each one does and where you can run it.
+[API Reference](../reference/control-plane-operations.md) lists the same operations with what each one does and where you can run it.
 
 ## The MCP endpoint
 

@@ -12,7 +12,7 @@ import (
 // guide is plain text, so nothing would tell it that the installer moved a folder;
 // this test does, from the installer's own layout.
 func TestTheProvisionedCertificatesGuideNamesTheInstallersPaths(t *testing.T) {
-	guidePath := filepath.Join("..", "..", "..", "backend", "docs_content", "guides", "provisioned-certificates.md")
+	guidePath := filepath.Join("..", "..", "..", "..", "..", "docs", "guides", "provisioned-certificates.md")
 	content, err := os.ReadFile(guidePath)
 	if err != nil {
 		t.Fatalf("read the guide %s: %v", guidePath, err)

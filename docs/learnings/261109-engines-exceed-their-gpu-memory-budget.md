@@ -90,7 +90,7 @@ A single booking used for both meanings fails one of them:
   the peak.
 - **A reproducible procedure:** load the model, benchmark it, measure the peak, compare it
   with the hardware booking. A peak above the booking is a change to propose to the
-  catalog. The operator guide `docs_content/guides/measuring-gpu-memory.md` and the
+  catalog. The operator guide `docs/guides/measuring-gpu-memory.md` and the
   DevOps agent's `measure-gpu-memory` skill run it.
 - **Operations read the hardware booking:** `ModelVramAboveAllocated` compares the
   measured use with it. With the engine's overshoot inside the hardware booking, the

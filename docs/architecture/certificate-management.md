@@ -5,7 +5,7 @@ where the private keys live, and how certificates are made, delivered, renewed a
 revoked, and which certificate authorities the control plane's own outbound connections
 trust. This document is the map; the code that holds each rule is named beside it. The
 operator's view is the guide
-`planes/control/backend/docs_content/guides/inference-node-installation.md`.
+`docs/guides/inference-node-installation.md`.
 
 ## Rules
 
@@ -616,7 +616,7 @@ every run, with the password from the `api_gateway_database_password` secret): i
 receives the database owner's credentials, so a compromised API gateway cannot make a
 join token, clear a revocation or switch a removed node back on.
 A database backup alone signs nothing: the root's key needs the configuration encryption
-key too (`docs_content/guides/secrets.md`).
+key too (`docs/guides/secrets.md`).
 
 ## Code
 

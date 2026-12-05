@@ -7,7 +7,7 @@
 # Images that change far less often than the release are not here: they are built
 # once per change of their source (release/built-once-images.txt), the load
 # generators among them.
-backend|planes/control/backend|planes/control/backend/Dockerfile
+backend|.|planes/control/backend/Dockerfile
 frontend|planes/control/frontend|planes/control/frontend/Dockerfile
 api-gateway|planes/control/api-gateway|planes/control/api-gateway/Dockerfile
 update-sidecar|planes/control/update-sidecar|planes/control/update-sidecar/Dockerfile

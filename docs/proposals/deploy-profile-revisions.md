@@ -348,7 +348,7 @@ a time, no spare GPU, clients keep getting answers"):
 
 ### Documentation
 
-`docs_content/guides/catalogs.md` (the paragraph on changed profiles), the
+`docs/guides/catalogs.md` (the paragraph on changed profiles), the
 `deploy-model` agent skill (redeploy at a revision), `docs/proposals/catalogs.md`
 where it says a deploy reads the current revision only.
 

@@ -1,7 +1,7 @@
 """The documentation API: the index and the one-document read, over the real
 shipped tree.
 
-The value of driving the real ``docs_content/`` tree (the same one the
+The value of driving the real documentation tree (the same one the
 secrets-documentation test reads) is that the assertions describe what the
 Documentation page actually receives: every group carries complete
 frontmatter, the concepts group serves the alert pages, the index never
@@ -10,6 +10,7 @@ rather than resolved.
 """
 
 import re
+from pathlib import Path
 
 import pytest
 import uuid
@@ -18,7 +19,15 @@ from httpx import ASGITransport, AsyncClient
 
 from control_plane.auth import require_user
 from control_plane.docs import router
-from control_plane.docs_content import DOCS_CONTENT_DIR, list_docs_groups
+from control_plane.docs_content import (
+    BUILT_IN_DOCUMENTATION_DIR_VARIABLE,
+    DOCUMENTATION_DIRECTORY,
+    PUBLISHED_GROUPS,
+    check_documentation_directory,
+    list_docs_groups,
+    read_document,
+    read_download,
+)
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
 
@@ -44,7 +53,7 @@ class TestIndex:
         assert response.status_code == 200
         groups = response.json()
         by_name = {group["name"]: group for group in groups}
-        assert set(by_name) >= {"guides", "concepts", "api-reference"}
+        assert set(by_name) >= {"guides", "concepts", "reference"}
         for group in groups:
             assert group["label"]
             assert group["description"]
@@ -66,7 +75,7 @@ class TestIndex:
         response = await harness.get("/api/docs/index")
         assert response.status_code == 200
         pure = [
-            group.model_dump(mode="json") for group in list_docs_groups(DOCS_CONTENT_DIR)
+            group.model_dump(mode="json") for group in list_docs_groups(DOCUMENTATION_DIRECTORY)
         ]
         assert response.json() == pure
 
@@ -128,7 +137,7 @@ class TestDownload:
             response.headers["content-disposition"]
             == f'attachment; filename="{GRAFANA_DASHBOARD_FILE}"'
         )
-        assert response.content == (DOCS_CONTENT_DIR / "guides" / GRAFANA_DASHBOARD_FILE).read_bytes()
+        assert response.content == (DOCUMENTATION_DIRECTORY / "guides" / GRAFANA_DASHBOARD_FILE).read_bytes()
 
     async def test_a_download_is_never_listed_as_a_document(self, harness) -> None:
         response = await harness.get("/api/docs/index")
@@ -167,14 +176,14 @@ class TestDownload:
         link_pattern = re.compile(r"\]\(/api/docs/download\?group=([^&)\s]+)&file=([^)\s]+)\)")
         links = [
             (document_path, group, file)
-            for document_path in sorted(DOCS_CONTENT_DIR.glob("*/*.md"))
+            for document_path in sorted(DOCUMENTATION_DIRECTORY.glob("*/*.md"))
             for group, file in link_pattern.findall(document_path.read_text(encoding="utf-8"))
         ]
         assert ("guides", GRAFANA_DASHBOARD_FILE) in [(group, file) for _, group, file in links]
         broken_links = [
-            f"{document_path.relative_to(DOCS_CONTENT_DIR)} -> {group}/{file}"
+            f"{document_path.relative_to(DOCUMENTATION_DIRECTORY)} -> {group}/{file}"
             for document_path, group, file in links
-            if not (DOCS_CONTENT_DIR / group / file).is_file()
+            if not (DOCUMENTATION_DIRECTORY / group / file).is_file()
         ]
         assert broken_links == []
 
@@ -187,12 +196,12 @@ class TestNoServerPathsInRefusals:
         absolute path to them."""
         import control_plane.docs as docs_module
 
-        broken_group = tmp_path / "broken-group"
+        broken_group = tmp_path / "concepts"
         broken_group.mkdir()
         (broken_group / "README.md").write_text(
             "---\norder: 1\n---\nno required fields here\n", encoding="utf-8"
         )
-        monkeypatch.setattr(docs_module, "DOCS_CONTENT_DIR", tmp_path)
+        monkeypatch.setattr(docs_module, "DOCUMENTATION_DIRECTORY", tmp_path)
 
         application = FastAPI()
         application.include_router(router)
@@ -205,7 +214,7 @@ class TestNoServerPathsInRefusals:
 
         assert response.status_code == 500, response.text
         detail = str(response.json().get("detail", ""))
-        assert "docs group 'broken-group' README.md frontmatter is missing 'label'" in detail
+        assert "docs group 'concepts' README.md frontmatter is missing 'label'" in detail
         assert str(tmp_path) not in detail
         assert "/workspace" not in detail
 
@@ -215,7 +224,7 @@ class TestLiveViews:
         response = await harness.get("/api/docs/index")
         by_group = {group["name"]: group for group in response.json()}
         api_reference = {
-            document["file"]: document for document in by_group["api-reference"]["documents"]
+            document["file"]: document for document in by_group["reference"]["documents"]
         }
         concepts = {document["file"]: document for document in by_group["concepts"]["documents"]}
         assert api_reference["control-plane-operations.md"]["live"] == "operator-surfaces"
@@ -223,7 +232,7 @@ class TestLiveViews:
 
         content = await harness.get(
             "/api/docs/content",
-            params={"group": "api-reference", "file": "control-plane-operations.md"},
+            params={"group": "reference", "file": "control-plane-operations.md"},
         )
         assert content.json()["live"] == "operator-surfaces"
         assert content.json()["title"] == "API Reference"
@@ -261,7 +270,7 @@ class TestTopics:
     def test_every_guide_is_listed_under_a_topic(self) -> None:
         """The guides are many, so the page lists them under topics; the other groups
         are short and list their documents without."""
-        (guides,) = list_docs_groups(DOCS_CONTENT_DIR, group="guides")
+        (guides,) = list_docs_groups(DOCUMENTATION_DIRECTORY, group="guides")
         topics = list(dict.fromkeys(document.topic for document in guides.documents))
         assert None not in topics
         assert topics[0] == "Getting started"
@@ -303,9 +312,106 @@ class TestLinksBetweenDocuments:
         that moves without its links leaves plain text where a link was."""
         link_pattern = re.compile(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)")
         broken_links = [
-            f"{document_path.relative_to(DOCS_CONTENT_DIR)} -> {target}"
-            for document_path in sorted(DOCS_CONTENT_DIR.glob("*/*.md"))
+            f"{document_path.relative_to(DOCUMENTATION_DIRECTORY)} -> {target}"
+            for document_path in sorted(DOCUMENTATION_DIRECTORY.glob("*/*.md"))
             for target in link_pattern.findall(document_path.read_text(encoding="utf-8"))
             if "://" not in target and not (document_path.parent / target).resolve().is_file()
         ]
         assert broken_links == []
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
+BACKEND_DOCKERFILE = REPOSITORY_ROOT / "planes/control/backend/Dockerfile"
+
+
+class TestOnlyThePublishedGroupsAreDocumentation:
+    """``docs/`` holds the developer documentation beside the user-facing groups
+    (docs/proposals/documentation-layout.md): only the folders ``PUBLISHED_GROUPS``
+    names are listed, served, copied into the image, or visible to its build."""
+
+    def test_the_real_tree_lists_exactly_the_published_groups(self) -> None:
+        assert (DOCUMENTATION_DIRECTORY / "architecture").is_dir()
+        listed = {group.name for group in list_docs_groups(DOCUMENTATION_DIRECTORY)}
+        assert listed == set(PUBLISHED_GROUPS)
+
+    def test_a_folder_that_is_not_published_is_not_listed_and_not_served(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, None)])
+        internal = tmp_path / "architecture"
+        internal.mkdir()
+        (internal / "README.md").write_text(
+            "---\nlabel: ___probe___\ndescription: ___probe___\n---\n", encoding="utf-8"
+        )
+        (internal / "internal.md").write_text("___probe___ internal", encoding="utf-8")
+        (internal / "internal.json").write_text("{}", encoding="utf-8")
+
+        assert [group.name for group in list_docs_groups(tmp_path)] == ["guides"]
+        assert list_docs_groups(tmp_path, group="architecture") == []
+        assert read_document(tmp_path, "architecture", "internal.md") is None
+        assert read_download(tmp_path, "architecture", "internal.json") is None
+        assert read_document(tmp_path, "guides", "a.md") is not None
+
+    async def test_the_api_answers_404_for_a_developer_document(self, harness) -> None:
+        assert (DOCUMENTATION_DIRECTORY / "architecture" / "installation.md").is_file()
+        response = await harness.get(
+            "/api/docs/content", params={"group": "architecture", "file": "installation.md"}
+        )
+        assert response.status_code == 404, response.text
+
+    def test_a_missing_published_group_stops_the_start_and_names_the_folder(
+        self, tmp_path
+    ) -> None:
+        _write_group(tmp_path, [("a.md", 1, None)])
+        with pytest.raises(RuntimeError) as refusal:
+            check_documentation_directory(tmp_path)
+        message = str(refusal.value)
+        assert str(tmp_path) in message
+        assert "concepts, reference" in message
+        assert BUILT_IN_DOCUMENTATION_DIR_VARIABLE in message
+        check_documentation_directory(DOCUMENTATION_DIRECTORY)
+
+    def test_the_image_names_the_folder_and_a_checkout_uses_the_repository(
+        self, monkeypatch
+    ) -> None:
+        from control_plane import docs_content
+
+        monkeypatch.delenv(BUILT_IN_DOCUMENTATION_DIR_VARIABLE, raising=False)
+        assert docs_content._documentation_directory() == REPOSITORY_ROOT / "docs"
+        monkeypatch.setenv(BUILT_IN_DOCUMENTATION_DIR_VARIABLE, "/___probe___/docs")
+        assert docs_content._documentation_directory() == Path("/___probe___/docs")
+
+    def test_the_image_copies_exactly_the_published_groups(self) -> None:
+        dockerfile = BACKEND_DOCKERFILE.read_text(encoding="utf-8")
+        copied = re.findall(r"^COPY docs/(\S+) \./docs/(\S+)$", dockerfile, flags=re.MULTILINE)
+        assert copied == [(group, group) for group in PUBLISHED_GROUPS]
+        assert re.findall(r"^COPY (?:\./)?docs/?\s", dockerfile, flags=re.MULTILINE) == []
+        assert "ENV BUILT_IN_DOCUMENTATION_DIR=/workspace/docs\n" in dockerfile
+
+    def test_the_image_build_sees_only_the_backend_and_the_published_groups(self) -> None:
+        """The ignore file hides everything first, so nothing a later Dockerfile line
+        names can reach the image unless it is let in here."""
+        lines = [
+            line
+            for line in (BACKEND_DOCKERFILE.parent / "Dockerfile.dockerignore")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line and not line.startswith("#")
+        ]
+        assert lines[0] == "*"
+        let_in = [line for line in lines if line.startswith("!")]
+        assert let_in == ["!planes/control/backend/"] + [
+            f"!docs/{group}/" for group in PUBLISHED_GROUPS
+        ]
+
+    def test_the_documentation_index_says_which_folders_are_published(self) -> None:
+        """docs/README.md tells a reader who each folder is for; it names every folder
+        of docs/, the published ones as user-facing."""
+        readme = (REPOSITORY_ROOT / "docs/README.md").read_text(encoding="utf-8")
+        user_facing, _, for_engineers = readme.partition("**For the engineers")
+        folders = sorted(path.name for path in (REPOSITORY_ROOT / "docs").iterdir() if path.is_dir())
+        for folder in folders:
+            section = user_facing if folder in PUBLISHED_GROUPS else for_engineers
+            assert f"- [`{folder}/`]({folder}/)" in section, folder
+        loose_pages = sorted(
+            path.name for path in (REPOSITORY_ROOT / "docs").iterdir() if path.is_file()
+        )
+        assert loose_pages == ["README.md"]

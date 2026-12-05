@@ -96,7 +96,7 @@ const INDEX = [
     ],
   },
   {
-    name: 'api-reference',
+    name: 'reference',
     label: 'API Reference',
     order: 2,
     description: 'The HTTP interfaces you call.',
@@ -251,8 +251,8 @@ describe('the Documentation page', () => {
   it('draws a live document at full width: its table below the text, and no index', async () => {
     const wrapper = await mountPage()
     await flushPromises()
-    await openTab(wrapper, 'api-reference')
-    expect(router.currentRoute.value.fullPath).toBe('/docs/api-reference/control-plane-operations')
+    await openTab(wrapper, 'reference')
+    expect(router.currentRoute.value.fullPath).toBe('/docs/reference/control-plane-operations')
     expect(wrapper.find('.doc-content').text()).toContain('control-plane-operations.md')
     const table = wrapper.get('[data-testid="documentation-live-operator-surfaces"]')
     // Outside the 80-character text column, so it takes the full width.

@@ -645,7 +645,7 @@ const CONTROL_PLANE_API_KEYS_INFO =
 const auth = useAuthStore()
 
 /** The Documentation page's slug of the operations reference. */
-const CONTROL_PLANE_OPERATIONS_DOCS_PAGE = 'api-reference/control-plane-operations'
+const CONTROL_PLANE_OPERATIONS_DOCS_PAGE = 'reference/control-plane-operations'
 
 const controlPlaneApiKeys = ref<ControlPlaneApiKeyView[] | null>(null)
 const mcpEndpointUrl = ref<string | null>(null)

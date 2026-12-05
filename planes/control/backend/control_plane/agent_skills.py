@@ -13,7 +13,7 @@ context holds what the task needs and no more:
    the documents that hold the detail.
 3. **The documents** a skill points to (``docs:<group>/<file>``), read with
    ``docs_read`` (operation ``content``) only for the step that needs them: the guides
-   and concepts under ``docs_content/``, the same pages operators read.
+   and concepts under ``docs/``, the same pages operators read.
 
 A skill is a directory ``agent-skills/<name>/`` holding exactly one file, ``SKILL.md``,
 in the Agent Skills format (https://agentskills.io/specification): YAML frontmatter with
@@ -21,7 +21,7 @@ in the Agent Skills format (https://agentskills.io/specification): YAML frontmat
 never in a ``references/`` or ``scripts/`` directory of its own: one fact has one home,
 and an agent runs nothing but the control plane's commands.
 
-The skills ship with the control plane, beside ``docs_content/``. Every rule below is
+The skills ship with the control plane, as the documentation does. Every rule below is
 checked when they are read, and the test suite reads them all, so a skill that breaks
 one never ships.
 """
@@ -35,12 +35,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from control_plane.auth import require_permission
-from control_plane.docs_content import DOCS_CONTENT_DIR, GROUP_README_NAME
+from control_plane.docs_content import (
+    DOCUMENTATION_DIRECTORY,
+    GROUP_README_NAME,
+    PUBLISHED_GROUPS,
+)
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 
-#: Where the skills live: one directory per skill. One level up from this module, beside
-#: ``docs_content/``: control_plane/agent_skills.py -> agent-skills/.
+#: Where the skills live: one directory per skill. One level up from this module:
+#: control_plane/agent_skills.py -> agent-skills/.
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "agent-skills"
 
 SKILL_FILE_NAME = "SKILL.md"
@@ -109,7 +113,7 @@ def _frontmatter_and_body(skill_dir: Path) -> tuple[dict[str, object], str]:
 def _document_pointer_problem(group: str, file: str) -> str | None:
     if file == GROUP_README_NAME:
         return f"docs:{group}/{file} is a group's README, not a document"
-    if not (DOCS_CONTENT_DIR / group / file).is_file():
+    if group not in PUBLISHED_GROUPS or not (DOCUMENTATION_DIRECTORY / group / file).is_file():
         return f"docs:{group}/{file} names no document"
     return None
 

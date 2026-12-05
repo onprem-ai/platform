@@ -20,7 +20,7 @@
 // what came back, always — so an operator comparing the verdict against
 // reality reads the exact report the node read. The spellings the parser
 // accepts are the research corpus's inventory
-// (docs/detection-mechanisms/apple-metal/research.md), which is where a new
+// (docs/architecture/detection-mechanisms/apple-metal/research.md), which is where a new
 // macOS spelling is recorded when an operator's evidence shows one.
 
 package hardware

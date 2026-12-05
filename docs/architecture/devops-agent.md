@@ -35,7 +35,7 @@ The agent's context is small, and much of what it could know is not needed for a
 |---|---|---|
 | 1. The skill list | each skill's `name` and `description`, a line each | always: it is in the system prompt |
 | 2. A skill | the steps for one kind of task, the decisions between them, and pointers to the documents that hold the detail | when a task matches the skill's description: `read_skill` |
-| 3. The documents | the guides and concepts under `docs_content/`, the full detail | only for the step that needs it: `docs_read` |
+| 3. The documents | the guides and concepts under `docs/`, the full detail | only for the step that needs it: `docs_read` |
 
 Beside the three levels stands the data: what exists and what state it is in now. The agent reads data only from the control plane's APIs, at the moment it needs it: the inference nodes, the models and their replicas, error reports, the audit log, alerts, the metric names (`list_time_series_names`) and the metrics themselves.
 
@@ -51,7 +51,7 @@ The system prompt also holds what every task needs, and nothing more: how to cal
 
 ## The skill format
 
-A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds one file, `SKILL.md`. The tree ships in the control plane's image beside `docs_content/`, because skills belong to the control plane, not to one agent. The file is in the open Agent Skills format (https://agentskills.io/specification): YAML frontmatter with `name` and `description`, then the markdown body.
+A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds one file, `SKILL.md`. The tree ships in the control plane's image, as the documentation does, because skills belong to the control plane, not to one agent. The file is in the open Agent Skills format (https://agentskills.io/specification): YAML frontmatter with `name` and `description`, then the markdown body.
 
 | Rule | Why |
 |---|---|
@@ -62,7 +62,7 @@ A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds 
 | every `docs:<group>/<file>.md` pointer names a document that exists | a broken pointer sends the agent to an error |
 | only `SKILL.md` in the directory | the detail lives in the documents, and the agent runs no scripts |
 
-`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is the operator document `docs_content/guides/debug-guides-overview.md`.
+`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is the operator document `docs/guides/debug-guides-overview.md`.
 
 ### We do not load skills through a framework's middleware
 

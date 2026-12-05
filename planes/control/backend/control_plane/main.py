@@ -137,6 +137,7 @@ from control_plane.database import engine, get_session, session_factory
 from control_plane.schema_verification import require_matching_database_schema
 from control_plane.desired_state import DesiredStateBuilder
 from control_plane.docs import router as docs_router
+from control_plane.docs_content import DOCUMENTATION_DIRECTORY, check_documentation_directory
 from control_plane.env_files import router as env_files_router
 from control_plane.error_trace_policy_api import router as error_trace_policy_router
 from control_plane.error_reports.commands import router as error_reports_router
@@ -456,6 +457,9 @@ async def _shutdown_step(name: str, step: Callable[[], Awaitable[None]]) -> None
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    # Before anything else: a control plane whose image holds no documentation is a
+    # broken build, and it says so at its start instead of on the first page read.
+    check_documentation_directory(DOCUMENTATION_DIRECTORY)
     control_plane_notification_bus = create_control_plane_notification_bus()
     inference_node_telemetry_cache = create_inference_node_telemetry_cache()
     inference_node_observed_progress_cache = create_inference_node_observed_progress_cache()

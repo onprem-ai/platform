@@ -13,7 +13,7 @@ One directory per detection mechanism, named by the mechanism's canonical name
 or "AppleGPU"):
 
 ```
-docs/detection-mechanisms/<mechanism-name>/research.md
+docs/architecture/detection-mechanisms/<mechanism-name>/research.md
 ```
 
 Every `research.md` carries:

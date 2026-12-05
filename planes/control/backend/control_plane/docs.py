@@ -1,6 +1,6 @@
 """The documentation API: the operator docs tree served to the Documentation page.
 
-The tree under ``docs_content/`` is the one source of truth for operator
+The published groups of the repository's ``docs/`` folder are the one source of truth for operator
 documentation, and ``docs_content.py`` is its pure reader (frontmatter,
 groups, documents) -- the secrets-documentation test reads the same module,
 so the page and the test can never disagree about what ships. This module
@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.docs_content import (
-    DOCS_CONTENT_DIR,
+    DOCUMENTATION_DIRECTORY,
     DocsGroup,
     DocumentContent,
     list_docs_groups,
@@ -42,7 +42,7 @@ async def get_documentation_index(
     here rather than shipping a half-described group.
     """
     try:
-        return list_docs_groups(DOCS_CONTENT_DIR)
+        return list_docs_groups(DOCUMENTATION_DIRECTORY)
     except ValueError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
 
@@ -60,7 +60,7 @@ async def get_documentation_content(
     no document is a plain 404.
     """
     try:
-        document = read_document(DOCS_CONTENT_DIR, group, file)
+        document = read_document(DOCUMENTATION_DIRECTORY, group, file)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if document is None:
@@ -87,7 +87,7 @@ async def download_documentation_file(
     refused as a bad request; a well-formed name that names no file is a plain 404.
     """
     try:
-        download = read_download(DOCS_CONTENT_DIR, group, file)
+        download = read_download(DOCUMENTATION_DIRECTORY, group, file)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if download is None:

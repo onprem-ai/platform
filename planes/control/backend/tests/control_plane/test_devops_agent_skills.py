@@ -102,7 +102,7 @@ def test_a_skill_holds_only_its_skill_file(tmp_path: Path) -> None:
 
 def test_an_unknown_or_malformed_name_reads_no_skill(tmp_path: Path) -> None:
     assert read_skill("no-such-skill") is None
-    assert read_skill("../docs_content") is None
+    assert read_skill("../control_plane") is None
 
 
 async def test_read_skill_answers_the_body_or_names_the_skills_there_are() -> None:

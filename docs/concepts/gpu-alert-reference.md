@@ -5,7 +5,7 @@ description: Every GPU failure mode, its Xid code, its early-warning thresholds,
 ---
 
 **Date:** 2026-05-26
-**Purpose:** Operational reference for all GPU failure modes, alert types, and early-warning metrics. This is the failure-mode reference behind the alert rules in `planes/control/alert-rules/` and the node's DCGM health scrape: what each signal means, what it predicts, and what to do. What the node reads, from which source and why, is in [GPU observability](../../../../../docs/architecture/gpu-observability.md); this page covers what the hardware can fail into.
+**Purpose:** Operational reference for all GPU failure modes, alert types, and early-warning metrics. This is the failure-mode reference behind the alert rules in `planes/control/alert-rules/` and the node's DCGM health scrape: what each signal means, what it predicts, and what to do. What the node reads, from which source and why, is in [GPU observability](../architecture/gpu-observability.md); this page covers what the hardware can fail into.
 
 ### Sources
 
@@ -265,9 +265,9 @@ From the hex string in the Xid 74 message, check the first DWORD:
 ## Related
 
 - [Alert Coverage by Hardware](./alert-coverage.md) — which rules apply to which hardware.
-- [GPU observability](../../../../../docs/architecture/gpu-observability.md) — what the node reads, from which source, and why; what DCGM adds.
-- [The observability principle](../../../../../docs/architecture/metrics-and-observability.md) — how the planes divide the work.
-- [Recorded incidents](../../../../../docs/learnings/README.md) — the evidence behind the thresholds.
+- [GPU observability](../architecture/gpu-observability.md) — what the node reads, from which source, and why; what DCGM adds.
+- [The observability principle](../architecture/metrics-and-observability.md) — how the planes divide the work.
+- [Recorded incidents](../learnings/README.md) — the evidence behind the thresholds.
 - NVIDIA XID Errors: https://docs.nvidia.com/deploy/xid-errors/index.html
 - NVIDIA GPU Debug Guidelines: https://docs.nvidia.com/deploy/gpu-debug-guidelines/index.html
 - NVIDIA GPU Memory Error Management: https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html

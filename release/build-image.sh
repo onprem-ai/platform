@@ -90,7 +90,7 @@ esac
 # and files. A build can succeed and still ship an image its user cannot read (a
 # file mode the builder applied differently).
 case "$component" in
-  backend) smoke=(--entrypoint python "$reference" -c "import control_plane.initialize, control_plane.software_updates.control_plane_updates, uvicorn, sqlalchemy; import importlib.metadata as m; print('backend', m.version('onprem-ai-control-plane'))") ;;
+  backend) smoke=(--entrypoint python "$reference" -c "import control_plane.initialize, control_plane.software_updates.control_plane_updates, uvicorn, sqlalchemy; import control_plane.docs_content as d; d.check_documentation_directory(d.DOCUMENTATION_DIRECTORY); assert len(d.list_docs_groups(d.DOCUMENTATION_DIRECTORY)) == len(d.PUBLISHED_GROUPS); import importlib.metadata as m; print('backend', m.version('onprem-ai-control-plane'))") ;;
   api-gateway) smoke=(--entrypoint python "$reference" -c "import api_gateway.__main__; print('api-gateway')") ;;
   update-sidecar) smoke=(--entrypoint python "$reference" -c "import ast; ast.parse(open('/app/update_sidecar.py').read()); print('update-sidecar')") ;;
   update-job) smoke=(--entrypoint /usr/local/bin/docker "$reference" compose version) ;;

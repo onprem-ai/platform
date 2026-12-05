@@ -304,7 +304,7 @@ Every catalog is a git repository on the control plane, served by the catalog gi
 catalog is pulled with `git clone` and changed with `git push`: the catalog's page shows
 the clone command, and the password is a control plane API key that may change catalogs
 (`model-catalog:write`). The operator steps are in the guide
-`planes/control/backend/docs_content/guides/catalogs.md`. `onprem-ai-ctl` has no catalog
+`docs/guides/catalogs.md`. `onprem-ai-ctl` has no catalog
 command: `onprem-ai-ctl catalog` names the git steps and changes nothing.
 
 ## Updates across control-plane backend instances

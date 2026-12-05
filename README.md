@@ -16,7 +16,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="planes/control/backend/docs_content/guides/getting-started.md">Docs</a> ·
+  <a href="docs/guides/getting-started.md">Docs</a> ·
   <a href="#development">Development</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -69,7 +69,7 @@ The *Add inference node* dialog on the Servers page hands you the last command w
 
 > **Requirements:** the control plane needs Docker (x86-64 or ARM64) and about 1 GB of disk; the first install downloads about 450 MB. An inference node needs the GPU's driver and outbound access to the control plane, nothing more.
 
-After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](planes/control/backend/docs_content/guides/control-plane-installation.md).
+After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](docs/guides/control-plane-installation.md).
 
 ## Features
 
@@ -186,7 +186,7 @@ In a sandbox where `~/.cache` is not writable, the caches are pointed into the w
 - **The control plane decides, the inference node acts.** The control plane declares the desired state and judges what it sees; the inference node applies it and reports progress, readiness, and failures. Observability follows the same split: see [metrics and observability](docs/architecture/metrics-and-observability.md).
 - **One release, one version.** The control plane and the inference nodes ship together, and the major version is their compatibility promise.
 
-The full set is in [`docs/design-principles.md`](docs/design-principles.md), and the limits on every connection are mapped in [timeouts and liveness](docs/architecture/timeouts-and-liveness.md).
+The full set is in [`docs/architecture/design-principles.md`](docs/architecture/design-principles.md), and the limits on every connection are mapped in [timeouts and liveness](docs/architecture/timeouts-and-liveness.md).
 
 ## Contributing
 

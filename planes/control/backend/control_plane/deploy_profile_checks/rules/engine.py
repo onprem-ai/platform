@@ -312,7 +312,7 @@ def gpu_memory_share_computed(profile: ProfileFiles, _context: DeployContext) ->
 
 
 #: The KV cache type the next step names first for each engine: FP8
-#: (docs_content/guides/tuning-model-performance.md, "Precision: FP8 by default"). An
+#: (docs/guides/tuning-model-performance.md, "Precision: FP8 by default"). An
 #: engine missing here has no --kv-cache-dtype option, so the rule does not judge it.
 _KV_CACHE_DTYPE_SUGGESTED = {
     "vllm": "fp8",

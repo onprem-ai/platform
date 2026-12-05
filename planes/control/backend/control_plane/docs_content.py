@@ -1,12 +1,21 @@
 """Filesystem-backed operator documentation: frontmatter parsing and tree reading.
 
-Pure module (stdlib + pydantic only, no FastAPI, no DI) over the ``docs_content/``
-tree. Tree layout: ``docs_content/<group>/<file>.md``, with a ``README.md`` per
-group directory holding the group's label/order/description frontmatter.
-``README.md`` files are group metadata, never listed as documents.
+Pure module (stdlib + pydantic only, no FastAPI, no DI) over the user-facing
+documentation in the repository's ``docs/`` folder. Tree layout:
+``docs/<group>/<file>.md``, with a ``README.md`` per group directory holding the
+group's label/order/description frontmatter. ``README.md`` files are group metadata,
+never listed as documents.
 
-The tree ships in the backend image and is the one source of truth for operator
-documentation. ``control_plane.docs`` serves it to the Documentation page, and the
+``docs/`` also holds the developer documentation (architecture, proposals,
+learnings). Only the groups named in ``PUBLISHED_GROUPS`` are documentation for
+operators: this module lists and reads those and nothing else, and the backend image
+holds no other folder of ``docs/`` (``docs/proposals/documentation-layout.md``).
+
+A group lists its documents under topics when each names one in its ``topic``
+frontmatter field: the heading the document stands under in the group's index.
+
+The published groups ship in the backend image and are the one source of truth for
+operator documentation. ``control_plane.docs`` serves it to the Documentation page, and the
 secrets-documentation test reads it through this same module (every secret the
 deployment must provide is documented there, and the test pins that).
 
@@ -21,13 +30,48 @@ document that links to them, are never listed as documents, and are served
 unchanged by ``read_download``.
 """
 
+import os
 import re
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-# One level up: control_plane/docs_content.py -> docs_content/
-DOCS_CONTENT_DIR = Path(__file__).resolve().parents[1] / "docs_content"
+#: The groups that are documentation for operators, by folder name: the complete
+#: list of what the Documentation page, the docs API and the agents read. A folder
+#: of ``docs/`` that is not named here is never listed and never served.
+PUBLISHED_GROUPS = ("guides", "concepts", "reference")
+
+#: The environment variable the backend image sets to the folder its Dockerfile
+#: copied the published groups to. Not an operator's setting: nothing but the image
+#: sets it, and the development stack's compose file for its mounted copy.
+BUILT_IN_DOCUMENTATION_DIR_VARIABLE = "BUILT_IN_DOCUMENTATION_DIR"
+
+
+def _documentation_directory() -> Path:
+    """The folder that holds the published groups: the one the image names, or, in a
+    checkout (the tests), the repository's ``docs/``."""
+    named_by_the_image = os.environ.get(BUILT_IN_DOCUMENTATION_DIR_VARIABLE)
+    if named_by_the_image is not None:
+        return Path(named_by_the_image)
+    # control_plane/docs_content.py -> planes/control/backend/control_plane -> docs/
+    return Path(__file__).resolve().parents[4] / "docs"
+
+
+DOCUMENTATION_DIRECTORY = _documentation_directory()
+
+
+def check_documentation_directory(docs_dir: Path) -> None:
+    """Fail loudly when a published group is not where the documentation is read
+    from, naming the folder looked at: a control plane without its documentation
+    starts with an empty Documentation page and agents that find no guide."""
+    missing = [group for group in PUBLISHED_GROUPS if not (docs_dir / group).is_dir()]
+    if missing:
+        raise RuntimeError(
+            f"the documentation folder {docs_dir} holds no {', '.join(missing)}: the control "
+            f"plane reads its documentation ({', '.join(PUBLISHED_GROUPS)}) from the folder "
+            f"{BUILT_IN_DOCUMENTATION_DIR_VARIABLE} names, or from the repository's docs/ "
+            "when it is not set"
+        )
 
 _FRONTMATTER_PATTERN = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$")
 
@@ -173,7 +217,7 @@ def _check_topics(group_name: str, documents: list[DocumentSummary]) -> None:
 
 
 def list_docs_groups(docs_dir: Path, group: str | None = None) -> list[DocsGroup]:
-    """List docs groups (optionally one) with their document summaries.
+    """List the published docs groups (optionally one) with their document summaries.
 
     Fails loudly (ValueError) when a group directory is missing its
     README.md or the README lacks label/description -- incomplete group
@@ -183,8 +227,8 @@ def list_docs_groups(docs_dir: Path, group: str | None = None) -> list[DocsGroup
     if group is not None:
         _validate_plain_name(group, "group")
     groups: list[DocsGroup] = []
-    for group_dir in sorted(path for path in docs_dir.iterdir() if path.is_dir()):
-        if group is not None and group_dir.name != group:
+    for group_dir in (docs_dir / published for published in PUBLISHED_GROUPS):
+        if not group_dir.is_dir() or (group is not None and group_dir.name != group):
             continue
         readme_path = group_dir / GROUP_README_NAME
         if not readme_path.is_file():
@@ -222,11 +266,12 @@ def read_document(docs_dir: Path, group: str, file: str) -> DocumentContent | No
     """Read one document; None when it does not exist.
 
     Raises ValueError on path-traversal attempts (separators, dot-prefix).
-    README.md is group metadata and not readable as a document.
+    README.md is group metadata and not readable as a document, and a folder that
+    is not a published group holds no document.
     """
     _validate_plain_name(group, "group")
     _validate_plain_name(file, "file")
-    if file == GROUP_README_NAME:
+    if file == GROUP_README_NAME or group not in PUBLISHED_GROUPS:
         return None
     document_path = docs_dir / group / file
     if not document_path.is_file():
@@ -257,7 +302,7 @@ def read_download(docs_dir: Path, group: str, file: str) -> DocumentationDownloa
             f"file must name a download ({', '.join(sorted(DOWNLOAD_MEDIA_TYPES))}), got: {file!r}"
         )
     download_path = docs_dir / group / file
-    if not download_path.is_file():
+    if group not in PUBLISHED_GROUPS or not download_path.is_file():
         return None
     return DocumentationDownload(
         group=group, file=file, media_type=media_type, content=download_path.read_bytes()

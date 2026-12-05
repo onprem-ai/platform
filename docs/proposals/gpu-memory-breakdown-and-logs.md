@@ -201,7 +201,7 @@ only when the customer adds it.
 ## The `measure-gpu-memory` skill
 
 The steps, in `agent-skills/measure-gpu-memory/SKILL.md`; the detail of each engine's
-lines in `docs_content/guides/measuring-gpu-memory.md`:
+lines in `docs/guides/measuring-gpu-memory.md`:
 
 1. Agree on the plan with the operator: the profile, a copy or draft with its own model
    name, a test service and GPUs.

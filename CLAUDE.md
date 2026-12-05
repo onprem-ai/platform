@@ -365,7 +365,7 @@ found now is a gap that agent would hit later.
   benchmarking, tuning or measuring GPU memory on a running deployment (dev stack
   included), load the matching agent skill (`agent_skills_read`; sources in
   `planes/control/backend/agent-skills/`) and its guide (`docs_read`; sources in
-  `planes/control/backend/docs_content/guides/`), and follow them, as an agent inside
+  `docs/guides/`), and follow them, as an agent inside
   the app would: file names, schemas, steps and measurements come from there, never
   from memory or an earlier session.
 - Reach for direct access (the database, `docker`, `nvidia-smi`, the session log,
@@ -697,9 +697,10 @@ later; it always does.
 
 Some of these are internal vocabulary and must never reach an operator. `lifecycle
 manager`, `management stream`, and `compute device` are engineering terms; in UI
-strings, error messages, and anything under `planes/control/backend/docs_content/`,
+strings, error messages, and the user-facing documentation (`docs/guides/`,
+`docs/concepts/`, `docs/reference/`),
 say `inference node`, `the node's connection to the control plane`, and `GPU`. The
-mapping table in `docs_content/guides/debug-guides-overview.md` is
+mapping table in `docs/guides/debug-guides-overview.md` is
 authoritative for operator-facing wording.
 
 ## Non-negotiable: no emojis

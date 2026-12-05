@@ -1,4 +1,8 @@
-# Security overview
+---
+title: Security Overview
+order: 8
+description: How the platform is built for security, for a customer's security review: privileges at runtime, containers and GPUs, network exposure, credentials, vulnerability handling, backups, logs and the supply chain; what is in place in this release and what is not yet.
+---
 
 How the platform's two parts are built for security, written to answer the questions a
 customer's security review asks: privileges, containers, vulnerability handling, backups,
@@ -184,7 +188,7 @@ promises nothing that is not delivered.
 - Everything works with plain IP addresses, without DNS
   (`docs/architecture/network-requirements.md`).
 - The control plane can present certificates from its own root, or certificates the
-  customer provides (`planes/control/backend/docs_content/guides/provisioned-certificates.md`).
+  customer provides (`docs/guides/provisioned-certificates.md`).
 
 ## Data and credentials
 
@@ -200,7 +204,7 @@ promises nothing that is not delivered.
 - What to back up (the database, the object storage and the secrets together; the metrics
   optional), how to make an application-consistent backup, and how to restore onto the
   same or a new machine: the operator guide
-  `planes/control/backend/docs_content/guides/backup-and-restore.md`. The procedure was
+  `docs/guides/backup-and-restore.md`. The procedure was
   run end to end: a backup, a wipe of the control plane, a restore; accounts, keys and
   error report packages came back, and the inference node reconnected without a new join
   token.
@@ -222,7 +226,7 @@ promises nothing that is not delivered.
   separate storage: audit records in the database, operational logs in the containers'
   and the service's logs (rotated by Docker and journald), error reports in the database
   and object storage, metrics in VictoriaMetrics. Which failures write an error report is
-  configurable (`planes/control/backend/docs_content/guides/error-trace-policy.md`). The
+  configurable (`docs/guides/error-trace-policy.md`). The
   audit log is complete by design and is not filtered.
 
 ## Vulnerability management

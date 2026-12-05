@@ -1,25 +1,28 @@
 # Documentation layout: user-facing documentation in `docs/`, one folder per topic
 
-Status: decided (2026-12-05), not built yet. Tracked in the issue that names
+Status: decided (2026-12-05). Phase 1 is built: the folders are in `docs/`, the
+backend image is built from the repository root, and the reader takes the published
+groups by name. Phase 2 (one folder per topic) is not built. Tracked in the issue that names
 this file.
 
 ## Why
 
-The repository holds two kinds of documentation in two distant places:
+The repository holds two kinds of documentation, for two kinds of reader:
 
 | Kind | Place | Reader |
 |---|---|---|
-| User-facing: guides, concepts, API reference | `planes/control/backend/docs_content/` | The people who use and run the platform. The app shows it on its Documentation page, the DevOps agent and agents on the MCP endpoint read it, and the website will publish it per release (`docs/v5.10.x/...`) |
-| Developer: architecture, proposals, learnings | `docs/` | The engineers who develop the platform |
+| User-facing: guides, concepts, reference | `docs/guides`, `docs/concepts`, `docs/reference` | The people who use and run the platform. The app shows it on its Documentation page, the DevOps agent and agents on the MCP endpoint read it, and the website will publish it per release (`docs/v5.10.x/...`) |
+| Developer: architecture, proposals, learnings | `docs/architecture`, `docs/proposals`, `docs/learnings` | The engineers who develop the platform |
 
-Three problems follow:
+Both are in `docs/`, at its first level, for three reasons:
 
-- **The user-facing documentation is hard to find.** It sits four levels deep in the
-  backend's source, because the backend image copies it from its own folder. A build
-  detail decides where people look for the manual.
-- **The guides are one flat folder of 40 files.** The Documentation page lists them
-  under topics (a `topic` line in each guide's frontmatter, pull request 30), but the
-  folder does not show the topics, and a topic's name is repeated in every guide of it.
+- **The user-facing documentation must be easy to find.** We do not keep it inside
+  the backend's source, although the backend image ships it: a build detail must not
+  decide where people look for the manual.
+- **A folder shows its structure.** The guides are 40 files under eleven topics. As
+  long as they are one flat folder with a `topic` line in each guide's frontmatter,
+  the folder does not show the topics, and a topic's name is repeated in every guide
+  of it (phase 2 below).
 - **A documentation website builds its menu from folders.** Docusaurus, MkDocs and Hugo
   read one folder per menu section, with one file per folder for its label and order.
   A flat folder with a `topic` line per page needs custom code on the website.
@@ -152,12 +155,10 @@ Their paths are mentioned in 3 to 6 files each; those mentions change with the m
 
 ## Where the reader finds the folder
 
-Today the backend finds every folder it ships with beside its own package
-(`control_plane/` and `docs_content/` are neighbours), and that is true in a checkout
-and in the image. With the documentation in `docs/`, the two differ: in a checkout the
-folder is four levels above the package, at the repository root; in the image it is
-where the `Dockerfile` copies it. The backend runs from a checkout in the tests and
-from the image everywhere else. Three ways to give it one answer:
+The backend runs from a checkout in the tests and from the image everywhere else, and
+the documentation is in a different place in each: in a checkout it is `docs/` at the
+repository root, four levels above the backend's package; in the image it is where the
+`Dockerfile` copies it. Three ways to give the reader one answer:
 
 | | How | Consequences |
 |---|---|---|
@@ -168,7 +169,8 @@ from the image everywhere else. Three ways to give it one answer:
 In F1 and F2 the reader refuses to start when its folder, or one of the three
 published folders in it, is missing, and says which path it looked at.
 
-- **D11. F2.** It keeps phase 1 small and the image's layout as it is. F1 is the
+- **D11. F2, the variable `BUILT_IN_DOCUMENTATION_DIR`,** named after the image's
+  other built-in folder (`BUILT_IN_HARDWARE_CATALOG_DIR`). It keeps phase 1 small and the image's layout as it is. F1 is the
   cleaner end state, and nothing in F2 prevents it later: when the image's layout is
   changed for another reason, the variable is removed.
 
@@ -180,19 +182,29 @@ published folders in it, is missing, and says which path it looked at.
 
 ## The cold reads
 
-To run before each interface changes, with only the excerpt a newcomer meets:
+**Done, phase 1: the variable of D11.** A fresh agent saw the three `COPY docs/...`
+lines and `ENV BUILT_IN_DOCUMENTATION_DIR=/workspace/docs` with its comment, and nothing
+else. Its reading: the variable tells a documentation reader where the documentation
+shipped with the image is; the image sets it and a person who runs the product never
+changes it; the program only reads the folder. All of that is what it does. Its gap:
+the excerpt did not say what happens when the variable is not set or names a folder
+that does not exist, and it guessed "no documentation, perhaps a warning". The real
+behavior is stricter (unset: the repository's `docs/`; a missing folder: the control
+plane refuses to start), so the comment beside the variable now says both. Verdict:
+the name stays; `BUNDLED_...` was offered as a small gain, and the name follows
+`BUILT_IN_HARDWARE_CATALOG_DIR`.
+
+**To run in phase 2,** before each interface changes, with only the excerpt a newcomer
+meets:
 
 - the index and content routes with their new shapes (does `topic` read as a folder of
   the address, and is it clear which groups have none);
-- a skill pointer `docs:guides/authentication/keycloak.md`;
-- the environment variable of D11: its name and one line of what it does.
-
-The readings and verdicts go into the pull request that makes the change.
+- a skill pointer `docs:guides/authentication/keycloak.md`.
 
 ## Phases
 
-1. **Move, addresses unchanged.** `docs_content/{guides,concepts,api-reference}` move
-   to `docs/{guides,concepts,reference}`; the image build (D9), the reader's folder
+1. **Move, addresses unchanged (built).** The three groups are in
+   `docs/{guides,concepts,reference}`; the image build (D9), the reader's folder
    and list (D2, D11), the pointers and `docs/README.md` (D7) change with it, and the
    loose pages move. The guides
    stay flat with their `topic` line. The only address that changes is

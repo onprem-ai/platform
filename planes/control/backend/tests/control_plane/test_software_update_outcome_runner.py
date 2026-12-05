@@ -15,7 +15,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from control_plane.audit import AuditTrigger, SystemActor, record_audit
 from control_plane.error_reports.rings import (
     ApiAccessRing,
     ConnectionMessageRing,
@@ -24,7 +23,6 @@ from control_plane.error_reports.rings import (
 )
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.models import (
-    ControlPlaneAuditLogRow,
     ControlPlaneBackendInstanceRow,
     ControlPlaneSoftwareUpdateRequestRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
@@ -37,6 +35,7 @@ from control_plane.package_store import MemoryPackageStore
 from control_plane.software_updates import outcome_runner
 from control_plane.software_updates.control_plane_updates import UpdateSidecarClient
 from control_plane.software_updates.outcome_runner import (
+    desired_state_announcer,
     record_software_update_outcomes_once,
     run_software_update_outcome_pass_guarded,
 )
@@ -362,27 +361,14 @@ async def test_a_pass_that_fails_outside_its_guarded_steps_is_reported_and_the_n
     assert request_row.outcome == "failed"
 
 
-async def _record_a_revision_built_at(
-    sessions: async_sessionmaker[AsyncSession], built_at: datetime
-) -> None:
-    """The audit record every built desired state revision leaves, at ``built_at``."""
+async def _pin(sessions: async_sessionmaker[AsyncSession]) -> DesiredInferenceNodeLifecycleManagerReleaseRow:
     async with sessions() as session:
-        await record_audit(
-            session,
-            action="desired-state.revision-built",
-            trigger=AuditTrigger(kind="internal", context={}),
-            actor=SystemActor(),
-            inference_node_id=NODE_ID,
-            outcome="succeeded",
-        )
-        await session.commit()
-    async with sessions() as session:
-        row = (await session.scalars(select(ControlPlaneAuditLogRow))).one()
-        row.occurred_at = built_at
-        await session.commit()
+        pin_row = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, NODE_ID)
+    assert pin_row is not None
+    return pin_row
 
 
-async def test_an_announcement_that_failed_is_made_again_until_a_newer_revision_exists(
+async def test_an_announcement_that_failed_is_made_again_until_it_succeeds(
     sessions, error_reports
 ):
     await _node_with_open_request(sessions, requested_at=BASE)
@@ -392,41 +378,64 @@ async def test_an_announcement_that_failed_is_made_again_until_a_newer_revision_
         raise RuntimeError(f"___probe___ cannot push to {inference_node_id}")
 
     await record_software_update_outcomes_once(sessions, None, broken_announce, now=now)
-    _request_row, pin_row = await _rows(
-        sessions, (await _only_request_id(sessions))
-    )
-    assert pin_row.withdrawn_at is not None
-    withdrawn_at = now
+    pin_row = await _pin(sessions)
+    assert pin_row.withdrawn_at is not None and pin_row.withdrawal_announced_at is None
+    codes = [report.error_code for report in await _error_reports(sessions)]
+    assert outcome_runner.INFERENCE_NODE_DESIRED_STATE_AFTER_UPDATE_FAILED_CODE in codes
 
-    # The next pass announces again: the request is closed, the withdrawal is the fact.
+    # The request is closed; the pin's own record says the node was not told, so the next
+    # pass announces again.
     announcements = Announcements()
-    await record_software_update_outcomes_once(
-        sessions, None, announcements, now=now + timedelta(seconds=5)
-    )
+    announced_at = now + timedelta(seconds=5)
+    await record_software_update_outcomes_once(sessions, None, announcements, now=announced_at)
+    assert announcements.inference_node_ids == [NODE_ID]
+    assert (await _pin(sessions)).withdrawal_announced_at is not None
+
+
+async def test_after_a_successful_announcement_there_is_no_further_one(sessions, error_reports):
+    """Also for a node in update_required, whose push builds no revision: the pin's own
+    mark ends the retries, not a revision."""
+    await _node_with_open_request(sessions, requested_at=BASE)
+    now = BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE
+    announcements = Announcements()  # builds no revision, as a pin-only push does
+    for seconds in (0, 5, 10):
+        await record_software_update_outcomes_once(
+            sessions, None, announcements, now=now + timedelta(seconds=seconds)
+        )
     assert announcements.inference_node_ids == [NODE_ID]
 
-    # A revision built before the withdrawal does not count as given since.
-    await _record_a_revision_built_at(sessions, withdrawn_at - timedelta(seconds=1))
+
+async def test_the_bus_announcement_follows_a_failed_push_and_the_node_stays_unmarked(
+    sessions, error_reports
+):
+    await _node_with_open_request(sessions, requested_at=BASE)
+    published: list[uuid.UUID] = []
+
+    class BrokenService:
+        async def push_desired_state(
+            self, inference_node_id: uuid.UUID, *, force_new_revision: bool
+        ) -> bool:
+            raise RuntimeError(f"___probe___ cannot push to {inference_node_id}")
+
+    class RecordingBus:
+        async def publish_inference_node_state_changed(
+            self, *, event_type: str, inference_node_id: uuid.UUID
+        ) -> None:
+            del event_type
+            published.append(inference_node_id)
+
     await record_software_update_outcomes_once(
-        sessions, None, announcements, now=now + timedelta(seconds=10)
+        sessions,
+        None,
+        desired_state_announcer(BrokenService(), RecordingBus()),
+        now=BASE + INFERENCE_NODE_SOFTWARE_UPDATE_DEADLINE,
     )
-    assert announcements.inference_node_ids == [NODE_ID, NODE_ID]
-
-    # Once a revision newer than the withdrawal exists, no further announcement.
-    async with sessions() as session:
-        row = (await session.scalars(select(ControlPlaneAuditLogRow))).one()
-        row.occurred_at = withdrawn_at + timedelta(seconds=1)
-        await session.commit()
-    await record_software_update_outcomes_once(
-        sessions, None, announcements, now=now + timedelta(seconds=15)
-    )
-    assert announcements.inference_node_ids == [NODE_ID, NODE_ID]
-
-
-async def _only_request_id(sessions: async_sessionmaker[AsyncSession]) -> uuid.UUID:
-    async with sessions() as session:
-        return (
-            await session.scalars(
-                select(InferenceNodeSoftwareUpdateRequestRow.inference_node_software_update_request_id)
-            )
-        ).one()
+    assert published == [NODE_ID]
+    pin_row = await _pin(sessions)
+    assert pin_row.withdrawn_at is not None and pin_row.withdrawal_announced_at is None
+    reports = [
+        report
+        for report in await _error_reports(sessions)
+        if report.error_code == outcome_runner.INFERENCE_NODE_DESIRED_STATE_AFTER_UPDATE_FAILED_CODE
+    ]
+    assert len(reports) == 1 and "___probe___ cannot push" in str(reports[0].error_context)

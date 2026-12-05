@@ -1359,6 +1359,11 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
         assert request_row is not None and request_row.outcome == "rolled-back"
     assert not (await builder.build(node_id)).HasField("lifecycle_manager_release")
     assert await builder.build_software_update_pin_only(node_id, running_version=CURRENT_VERSION) is None
+    async with session_factory() as session:
+        pin = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, node_id)
+        assert pin is not None
+        pin.withdrawal_announced_at = datetime.now(UTC)
+        await session.commit()
 
     response = await client.post(
         "/api/v1/inference-nodes/request-software-update",
@@ -1368,6 +1373,8 @@ async def test_a_rolled_back_update_is_sent_no_more_until_it_is_requested_again(
     async with session_factory() as session:
         pin = await session.get(DesiredInferenceNodeLifecycleManagerReleaseRow, node_id)
         assert pin is not None and pin.withdrawn_at is None
+        # A new request clears the withdrawal's announcement with the withdrawal.
+        assert pin.withdrawal_announced_at is None
     assert (await builder.build(node_id)).lifecycle_manager_release.version == RC_VERSION
 
 

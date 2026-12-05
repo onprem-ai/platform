@@ -825,6 +825,7 @@ async def request_software_update(
         desired_release.enter_maintenance_before_switch = enter_maintenance_before_switch
         # A new request is the operator asking again, after a rollback too.
         desired_release.withdrawn_at = None
+        desired_release.withdrawal_announced_at = None
         desired_release.requested_at = datetime.now(UTC)
         desired_release.requested_by_user_id = requested_by_user_id
         desired_release.inference_node_software_update_request_id = (

@@ -81,6 +81,8 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> N
             pin = connection.execute(sa.text(f"SELECT * FROM {migration.PINS}")).mappings().one()
             assert pin["withdrawn_at"] == ROLLED_BACK_AT
             assert pin[migration.REQUEST_ID] is None
+            # A pin withdrawn before the migration was not announced as withdrawn.
+            assert pin["withdrawal_announced_at"] is None
             assert "rolled_back_at" not in pin
             notice = connection.execute(sa.text(f"SELECT * FROM {migration.NOTICES}")).mappings().one()
             assert notice[migration.REQUEST_ID] is None
@@ -110,6 +112,7 @@ def test_existing_requests_have_no_outcome_and_a_pin_keeps_its_withdrawal() -> N
             pin_columns = _columns(connection, migration.PINS)
             assert "rolled_back_at" in pin_columns and "withdrawn_at" not in pin_columns
             assert migration.REQUEST_ID not in pin_columns
+            assert "withdrawal_announced_at" not in pin_columns
             assert migration.REQUEST_ID not in _columns(connection, migration.NOTICES)
             assert "outcome" not in _columns(connection, migration.REQUESTS)
             restored = connection.execute(sa.text(f"SELECT rolled_back_at FROM {migration.PINS}")).scalar_one()

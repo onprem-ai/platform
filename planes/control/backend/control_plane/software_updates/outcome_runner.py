@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI
-from sqlalchemy import exists, select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.atomicity import try_advisory_transaction_lock
@@ -33,7 +33,6 @@ from control_plane.database import session_factory
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports.seed import record_error_report
 from control_plane.models import (
-    ControlPlaneAuditLogRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     InferenceNodeSoftwareUpdateRequestRow,
 )
@@ -134,27 +133,46 @@ async def _inference_node_ids_with_an_open_request(
     )
 
 
-async def _inference_node_ids_not_given_a_desired_state_since_a_withdrawal(
+async def _withdrawn_pins_not_announced(
     database_session: AsyncSession,
-) -> list[uuid.UUID]:
-    """The nodes whose pin is withdrawn and for which no desired state revision was
-    built since: the stored facts that say a node was not yet given its new desired
-    state (a revision is built, and audited, for every push)."""
+) -> list[tuple[uuid.UUID, datetime]]:
+    """The nodes whose pin is withdrawn and whose node was not yet told so, each with
+    the withdrawal time that was read."""
     pin = DesiredInferenceNodeLifecycleManagerReleaseRow
-    built_since_the_withdrawal = exists().where(
-        ControlPlaneAuditLogRow.action == "desired-state.revision-built",
-        ControlPlaneAuditLogRow.inference_node_id == pin.inference_node_id,
-        ControlPlaneAuditLogRow.occurred_at >= pin.withdrawn_at,
-    )
     return list(
         (
-            await database_session.scalars(
-                select(pin.inference_node_id)
-                .where(pin.withdrawn_at.is_not(None), ~built_since_the_withdrawal)
+            await database_session.execute(
+                select(pin.inference_node_id, pin.withdrawn_at)
+                .where(pin.withdrawn_at.is_not(None), pin.withdrawal_announced_at.is_(None))
                 .order_by(pin.inference_node_id)
             )
-        ).all()
+        )
+        .tuples()
+        .all()
     )
+
+
+async def _mark_withdrawal_announced(
+    database_sessions: async_sessionmaker[AsyncSession],
+    inference_node_id: uuid.UUID,
+    withdrawn_at: datetime,
+    now: datetime,
+) -> None:
+    """The node was told: only for the withdrawal that was announced (a new request
+    since has cleared it and is not marked)."""
+    pin = DesiredInferenceNodeLifecycleManagerReleaseRow
+    async with database_sessions() as database_session:
+        await database_session.execute(
+            update(pin)
+            .where(
+                pin.inference_node_id == inference_node_id,
+                pin.withdrawn_at == withdrawn_at,
+                pin.withdrawal_announced_at.is_(None),
+            )
+            .values(withdrawal_announced_at=now)
+            .execution_options(synchronize_session=False)
+        )
+        await database_session.commit()
 
 
 async def _settle_inference_node_requests(
@@ -172,16 +190,17 @@ async def _settle_inference_node_requests(
                 database_session, inference_node_id, now=now
             )
     # A request that ended failed or rolled-back withdrew its pin: the node gets its
-    # desired state without it. Selected from stored facts, not from this pass's
-    # outcomes, so an announcement that failed (or a pass that stopped before it) is
-    # made again by the next pass until a revision newer than the withdrawal exists.
+    # desired state without it. Selected from the pin's own record (withdrawn, not yet
+    # announced), not from this pass's outcomes, so an announcement that failed (or a
+    # pass that stopped before it) is made again by the next pass until it succeeds.
     async with database_sessions() as database_session:
-        announce_ids = await _inference_node_ids_not_given_a_desired_state_since_a_withdrawal(
-            database_session
-        )
-    for inference_node_id in announce_ids:
+        to_announce = await _withdrawn_pins_not_announced(database_session)
+    for inference_node_id, withdrawn_at in to_announce:
         try:
             await announce_desired_state_change(inference_node_id)
+            await _mark_withdrawal_announced(
+                database_sessions, inference_node_id, withdrawn_at, now
+            )
         except Exception as exc:
             await _report_failure(
                 exc,
@@ -276,10 +295,10 @@ async def _run_forever(
         await asyncio.sleep(SOFTWARE_UPDATE_OUTCOME_INTERVAL.total_seconds())
 
 
-def start_software_update_outcome_runner(app: FastAPI) -> asyncio.Task[None]:
-    """Start the periodic pass as a lifespan task."""
-    inference_management_service = app.state.inference_management_service
-    control_plane_notification_bus = app.state.control_plane_notification_bus
+def desired_state_announcer(
+    inference_management_service: Any, control_plane_notification_bus: Any
+) -> AnnounceDesiredStateChange:
+    """The announcement of a node's new desired state after a withdrawn pin."""
 
     async def announce_desired_state_change(inference_node_id: uuid.UUID) -> None:
         # As the notice ingest does after a withdrawal: a new revision, pushed on this
@@ -296,6 +315,15 @@ def start_software_update_outcome_runner(app: FastAPI) -> asyncio.Task[None]:
                 event_type=INFERENCE_NODE_DESIRED_STATE_REVISION_CREATED,
                 inference_node_id=inference_node_id,
             )
+
+    return announce_desired_state_change
+
+
+def start_software_update_outcome_runner(app: FastAPI) -> asyncio.Task[None]:
+    """Start the periodic pass as a lifespan task."""
+    announce_desired_state_change = desired_state_announcer(
+        app.state.inference_management_service, app.state.control_plane_notification_bus
+    )
 
     return asyncio.create_task(
         _run_forever(

@@ -1457,6 +1457,12 @@ class DesiredInferenceNodeLifecycleManagerReleaseRow(Base):
     # pin no more, so the node does not update, stop its models and try again on every
     # connection; a new request clears it.
     withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the node was told that this pin was withdrawn (its new desired state pushed
+    # and announced); NULL while it was not, and for a pin that is not withdrawn. A new
+    # request clears it together with ``withdrawn_at``.
+    withdrawal_announced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     # The request that wrote this pin; NULL for a pin written before the request was linked.
     inference_node_software_update_request_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey(

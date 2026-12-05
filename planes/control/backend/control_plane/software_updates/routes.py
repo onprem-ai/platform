@@ -11,7 +11,7 @@ connection pool, per the transport rules.
 
 import hashlib
 import json
-from typing import Any, Literal
+from typing import Any
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -303,7 +303,7 @@ class SoftwareUpdateAttempt(BaseModel):
             "ended yet and outcome is null. False for every other request."
         )
     )
-    outcome: Literal["healthy", "failed", "rolled-back"] | None = Field(
+    outcome: str | None = Field(
         description=(
             "How the attempt ended: healthy, failed or rolled-back. Null while in_flight "
             "is true, and null for a request made before outcomes were stored (its "

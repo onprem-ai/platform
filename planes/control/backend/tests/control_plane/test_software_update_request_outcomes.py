@@ -829,13 +829,12 @@ async def test_seam_a_failed_notice_leaves_the_pin_and_pushes_nothing(sessions):
     )
     assert not withdrawn
     assert await _the_update_as_it_stands(sessions) == before
+    # Decided again eight minutes after the failure, long past the settle time, while
+    # the node's connection is live.
+    now = datetime.now(UTC)
+    assert now >= failed_at + FAILED_NOTICE_SETTLE_TIME
     async with sessions() as session:
-        assert (
-            await settle_open_software_update_request(
-                session, NODE_ID, now=failed_at + timedelta(minutes=10)
-            )
-            is None
-        )
+        assert await settle_open_software_update_request(session, NODE_ID, now=now) is None
     request_row, _pin_row = await _rows(sessions, request_id)
     assert request_row.outcome is None
     assert await _the_update_as_it_stands(sessions) == before

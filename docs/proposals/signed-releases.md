@@ -1,6 +1,7 @@
 # Signed releases
 
-Status: proposed. Model weights from onprem.ai's own model storage are signed and checked
+Status: proposed. The checks only warn; making them mandatory is a separate decision,
+[#48](https://github.com/onprem-ai/platform/issues/48). Model weights from onprem.ai's own model storage are signed and checked
 today ([model-weight-providers.md](../architecture/model-weight-providers.md)). Releases
 are not: "Trust is TLS to the release server plus the SHA-256 of every file against the
 manifest. Manifests are not signed."
@@ -42,9 +43,9 @@ weights:
 
 Rules the platform can rely on:
 
-- Every published release gets a signed record, older releases and candidates included,
-  before any program refuses an unsigned one.
-- The release server offers a release for updates only when its record is signed.
+- Every published release gets a signed record, older releases and candidates included.
+- The release server keeps offering every release, signed or not. Offering only signed
+  releases is part of making signatures mandatory ([#48](https://github.com/onprem-ai/platform/issues/48)).
 - No existing file changes. `manifest.json`, `manifest.json.sha256` and the answer of the
   update API keep their form.
 - Not signed: the frozen files (`latest.json`, `update-paths.json`, `update-steps.json`;
@@ -74,11 +75,14 @@ the release identity:
 The update sidecar and the update job need no new check: they take the record by the
 digest the control plane checked.
 
-**Downgrade.** A program refuses a target release lower than the release installed. A
-rollback to the previous release already on the machine downloads nothing and is not
-affected. To check during implementation: which programs refuse a lower target today.
+**Downgrade.** The control plane refuses an offered target lower than its installed
+release. This never applies to the release the control plane pins for an inference node,
+or to a rollback to a release already on the machine: a wrong refusal there would strand
+an installation. To check during implementation: which programs refuse a lower target
+today.
 
-**Refusals** use these codes, in the error report and in the command's message:
+**A failed check** uses these codes, in the error report and in the command's message:
+as a warning now, and as a refusal once signatures are mandatory ([#48](https://github.com/onprem-ai/platform/issues/48)).
 
 | Code | Meaning |
 |---|---|
@@ -86,7 +90,7 @@ affected. To check during implementation: which programs refuse a lower target t
 | `release-signature-invalid` | the bundle does not verify against the record's bytes, its log entry or its timestamp |
 | `release-signer-not-allowed` | the certificate does not chain to the onprem.ai root or has another identity |
 
-Every refusal message follows the message layout (`DEVELOPMENT.md`, "Error messages:
+Every message of a failed check follows the message layout (`DEVELOPMENT.md`, "Error messages:
 layout, length and cropping") and says three things the cold reads asked about: nothing
 on the machine changed; the check needs no network and does not use the machine's clock
 (it uses the signed timestamp); there is no setting to skip it.
@@ -149,12 +153,15 @@ reports green. The workflow never holds a signing key.
 
 1. The release server signs every published release (outside this repository).
 2. The workflow asks for the signatures (above). The verifier ships in the release.
-3. **Release N checks and warns.** Every program runs every check. A failed check is
-   written to the program's output and to an error report, and the update goes on.
-4. **Release N+1 refuses.** A missing or invalid signature stops the install or the
-   update with the codes above, and nothing changes on the machine.
+3. **The checks warn.** Every program runs every check. A failed check is written to the
+   program's output and to an error report, and the install or update goes on. A failure
+   of the check itself (no verifier for the target, a failed verifier download, a crash
+   of the verifier) also only warns.
+4. **Mandatory is a separate decision,** with its preconditions in [#48](https://github.com/onprem-ai/platform/issues/48). Nothing
+   in this proposal makes a check refuse.
 5. `machine-e2e` covers: a first install and an update check the signature; a changed
-   record is refused; a record without a signature is refused from release N+1.
+   record and a record without a signature produce the warning and the error report, and
+   the install or update still finishes.
 
 ## Compatibility
 
@@ -167,11 +174,15 @@ reports green. The workflow never holds a signing key.
 - **The first step is not checked.** An installation updates to release N with the
   program it has, which does not check. Every step after that is checked.
 - **Rollback is not affected.** It goes back to the release already on the machine.
-- **Mirrors** for installations without internet access must copy the `.sigstore.json`
-  files beside the files they sign. The check needs no network. The installation guides
-  say so before release N+1.
-- **An explicit `--release` of an older release** still installs after release N+1,
-  because every published release is signed before any program refuses.
+- **Mirrors** for installations without internet access should copy the `.sigstore.json`
+  files beside the files they sign; without them they get the warning. The check needs no
+  network.
+- **An old installation keeps updating.** Its update path runs through intermediate
+  releases, and every release stays offered. A check that cannot run only warns.
+- **The trusted root ages.** Sigstore rotates the keys of its public log and timestamp
+  authority, and a program that carries only the trusted root of its own release cannot
+  check a release signed later. While the checks only warn, this costs a warning. Before
+  they may refuse, programs need a way to take a newer trusted root ([#48](https://github.com/onprem-ai/platform/issues/48)).
 
 ## Documentation to change
 
@@ -197,4 +208,4 @@ Each by a fresh agent shown only the excerpt (two readers each, 2026-12-06).
 | D1 | The verifier's program name | `onprem-ai-verify` |
 | D2 | Does `onprem-ai-node` check again when the control plane gave the digest? | yes: it is cheap, and it stops a changed record even when the control plane is compromised |
 | D3 | A setting to turn the release check off, as for model weights (`MODEL_STORAGE_VERIFY_SIGNATURES`) | none: a mirror carries the bundles, so no installation needs it |
-| D4 | How many releases only warn | one |
+| D4 | When the checks become mandatory | not here: [#48](https://github.com/onprem-ai/platform/issues/48) |

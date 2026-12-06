@@ -284,7 +284,7 @@ def install_command(
 
     It names ``--release``, this control plane's own release: an inference node is
     installed at its control plane's release and is updated only from it
-    (docs/proposals/update-api.md, D10). A development build names none."""
+    (docs/architecture/updates.md, "Carrying out one step"). A development build names none."""
     from control_plane.build_version import installed_build_version
     from control_plane.software_updates.compatibility import release_of_build
 

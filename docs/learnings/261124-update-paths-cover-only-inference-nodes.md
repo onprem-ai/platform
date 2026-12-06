@@ -17,7 +17,7 @@
 > release server's update API (`POST https://get.onprem.ai/v1/updates/get-next-update`)
 > names the next release for the control plane and for each inference node, with the same
 > rules for both, and the records are frozen as published
-> (`docs/proposals/update-api.md`). Found while planning the FHS layout of the control
+> (`docs/architecture/updates.md`). Found while planning the FHS layout of the control
 > plane (`docs/proposals/control-plane-configuration.md`, step 2).
 
 **Date:** 2026-11-24
@@ -71,7 +71,7 @@ control plane rules would work once, and the next extension would need a fourth 
 ## What we do
 
 The decision moves out of the installed code, to the release server
-(`docs/proposals/update-api.md`, D1 to D16):
+(`docs/architecture/updates.md`, D1 to D16):
 
 1. **The release server names every update (5.7.1).** The control plane asks
    `POST https://get.onprem.ai/v1/updates/get-next-update` for itself and its inference

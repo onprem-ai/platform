@@ -1,6 +1,6 @@
 """The release server client and the inference nodes' software update routes.
 
-The release server decides every update (docs/proposals/update-api.md): the client asks
+The release server decides every update (docs/architecture/updates.md): the client asks
 its update API which release each machine of this installation takes next, and reads
 one release manifest (``platform/releases/v<version>/manifest.json``) to validate an
 offered pin -- the manifest's bytes must hash to the offered digest and name the
@@ -85,7 +85,7 @@ class DistributionServiceClient:
 
     async def get_next_update(self, request: GetNextUpdateRequest) -> GetNextUpdateAnswer:
         """The release server's answer for this installation: each machine's next
-        release (docs/proposals/update-api.md). Every failure raises HTTP 502 with
+        release (docs/architecture/updates.md). Every failure raises HTTP 502 with
         the complete reason."""
         return await ask_get_next_update(
             self._http_client, self._base_url, request, _unreachable_detail
@@ -586,7 +586,7 @@ async def read_available_software_update(
     database_session: AsyncSession = Depends(get_session),
 ) -> SoftwareUpdateOffer:
     """The release to install on one inference node now: its control plane's own
-    release, as the release server answers for it (docs/proposals/update-api.md), with
+    release, as the release server answers for it (docs/architecture/updates.md), with
     why the update puts the node into maintenance (maintenance_for_update_reason) or
     needs a reinstall. Without ``inference_node_id``, the control plane's release with
     no node's reason (a request for it names the node and is checked then)."""
@@ -693,7 +693,7 @@ async def request_software_update(
         update_request.manifest_sha256,
         "nothing was pinned",
     )
-    # The release server decides (docs/proposals/update-api.md): the pin is its answer
+    # The release server decides (docs/architecture/updates.md): the pin is its answer
     # for this node, the control plane's own release; a reinstall refuses with its
     # reason, the same verdict the Updates page shows before the click.
     offer = await inference_node_offer(

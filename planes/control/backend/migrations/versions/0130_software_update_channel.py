@@ -1,8 +1,9 @@
 """The software update channel, beside the offer suffix it replaces.
 
 ``control_plane_settings.software_update_channel`` is the channel the control plane asks
-the release server's update API on (docs/proposals/update-api.md, D15): ``stable``, or a
-release candidate suffix (``rc``). It is filled from ``lifecycle_manager_offer_suffix``:
+the release server's update API on (docs/architecture/updates.md, "The request and the
+answer"): ``stable``, or a release candidate suffix (``rc``). It is filled from
+``lifecycle_manager_offer_suffix``:
 the empty suffix, stable releases only, becomes ``stable``; a suffix stays.
 
 The old column stays. The update runs this migration while the previous release still

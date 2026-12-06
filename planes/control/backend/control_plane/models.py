@@ -424,7 +424,7 @@ class ControlPlaneSettingsRow(Base):
     singleton_key: Mapped[int] = mapped_column(primary_key=True)
     timezone: Mapped[str] = mapped_column(String(128), nullable=False, default="UTC")
     # The software update channel the control plane asks the release server's
-    # update API on (docs/proposals/update-api.md): "stable" (the default), or a
+    # update API on (docs/architecture/updates.md): "stable" (the default), or a
     # release candidate suffix such as "rc". An operator's runtime choice,
     # changed from the Configuration page; no environment variable overrides it.
     software_update_channel: Mapped[str] = mapped_column(
@@ -887,7 +887,7 @@ class ControlPlaneBackendInstanceRow(Base):
     control_plane_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # The processor architecture this process runs on, in the release targets'
     # spelling (amd64, arm64), written when it registers: the update API names each
-    # control-plane machine with it (docs/proposals/update-api.md). NULL for a
+    # control-plane machine with it (docs/architecture/updates.md). NULL for a
     # process registered before it was recorded.
     architecture: Mapped[str | None] = mapped_column(String(32), nullable=True)
 

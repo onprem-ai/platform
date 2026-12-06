@@ -336,7 +336,7 @@ wire compatibility between them; the full rule is in
   read as a security incident).
 - The control plane takes no update step that would leave an inference node more
   than 3 minor releases behind it; the release server's update API applies this
-  window (`docs/proposals/update-api.md`). It never refuses a node's connection.
+  window (`docs/architecture/updates.md`). It never refuses a node's connection.
 
 ## Non-negotiable: investigate through the app's own API first
 

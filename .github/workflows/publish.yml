@@ -12,7 +12,7 @@ name: publish
 #     before anything runs. Candidates publish immutable versioned files
 #     only; a bare stable release additionally publishes the replaceable
 #     pointers (install.sh, and for a 5.7.x release latest.json, frozen on the
-#     newest 5.7.x: docs/proposals/update-api.md) after the versioned
+#     newest 5.7.x: docs/architecture/updates.md) after the versioned
 #     files succeed. The update path records are frozen as published and no
 #     longer written --
 #     the gate is fail-closed, so no mistagged release can become what the
@@ -684,7 +684,7 @@ jobs:
           # version field itself is never touched by a candidate.
           pointer_paths=()
           # The release pointer latest.json is frozen on the newest 5.7.x
-          # (docs/proposals/update-api.md, D3): from 5.7.1 on the release server's
+          # (docs/architecture/updates.md, "The frozen files"): from 5.7.1 on the release server's
           # update API names every update, and only control planes up to 5.7.0
           # still read the pointer. So only a 5.7.x release writes it, stable
           # or candidate; every other release leaves it as it is.
@@ -752,7 +752,7 @@ jobs:
             pointer_paths+=(platform/latest.json)
           fi
           # The update path records (update-paths.json, update-steps.json) are
-          # frozen as published (docs/proposals/update-api.md, D3): no release
+          # frozen as published (docs/architecture/updates.md, "The frozen files"): no release
           # writes them any more.
 
           # This release's own install scripts, one per namespace, every
@@ -1848,7 +1848,7 @@ jobs:
           # candidates that published before this promotion stay
           # discoverable, and the version field alone says what is stable.
           # Only a 5.7.x promotion writes it: the pointer is frozen on the newest
-          # 5.7.x (docs/proposals/update-api.md, D3).
+          # 5.7.x (docs/architecture/updates.md, "The frozen files").
           writes_pointer=false
           [[ "$VERSION" == 5.7.* ]] && writes_pointer=true
           current_pointer="$(curl -sL "$(downloads_url platform/latest.json)" 2>/dev/null || true)"

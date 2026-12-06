@@ -1,7 +1,7 @@
 """The control plane's own software update: the offer, the request, and the status.
 
 The release is the one the release server names as the control plane's next step
-(``resolve_control_plane_offer``, docs/proposals/update-api.md). An administrator
+(``resolve_control_plane_offer``, docs/architecture/updates.md). An administrator
 requests it; the control plane records
 the request (``control_plane_software_update_requests``), checks the release manifest
 against the offered digest, and asks the update-sidecar to start the update-job, which

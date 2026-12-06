@@ -250,7 +250,7 @@ if [ "$MODE" = uninstall ] && [ -z "$RELEASE" ]; then
 fi
 # A control plane installed here, or its kept data, is installed again only as the
 # release that wrote it: any other release reaches it by an update, which the
-# release server names (docs/proposals/update-api.md, D16).
+# release server names (docs/architecture/updates.md, "The principle").
 if [ -z "$RELEASE" ] && [ "$MODE" != node ]; then
   # The record is in the data folder; a machine whose data is still in the
   # install directory has it there.

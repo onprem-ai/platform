@@ -32,7 +32,7 @@
 # control plane writes its own error report for that one. Remove the
 # condition, back to the age alone, once no node of such a release can be
 # connected: the control plane takes no update step that leaves a node more
-# than 3 minor releases behind (docs/proposals/update-api.md), so that is
+# than 3 minor releases behind (docs/architecture/updates.md), so that is
 # the fourth minor release after the one that added the heartbeat's cursors
 # (contracts/management.md, "Event streams").
 #

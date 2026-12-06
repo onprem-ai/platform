@@ -1,5 +1,6 @@
 """The update API's client: the request built from the installation's records, the
-tolerant reader of the answer, and the failures (docs/proposals/update-api.md, "The API").
+tolerant reader of the answer, and the failures (docs/architecture/updates.md, "The
+request and the answer").
 
 The database is SQLite with real rows; the release server is ``httpx.MockTransport``.
 """

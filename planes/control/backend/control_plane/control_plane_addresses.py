@@ -63,6 +63,21 @@ def control_plane_ui_url(host: str) -> str:
     return f"https://{host_with_port(host, settings.control_plane_port)}"
 
 
+def caller_origin_headers(host: str | None, scheme: str | None) -> dict[str, str]:
+    """The headers that carry a caller's own address into a route call the control
+    plane makes for that caller in process (an MCP tool call, the DevOps agent's tool
+    call): ``Host`` and ``X-Forwarded-Proto`` as the edge proxy sets them, so
+    ``browser_origin_url`` in the route answers the address the caller reached the
+    control plane at, never the in-process client's own. Without a host, none: the
+    route then answers no address, never a guessed one."""
+    if not host:
+        return {}
+    headers = {"Host": host}
+    if scheme:
+        headers["X-Forwarded-Proto"] = scheme.split(",")[0].strip().lower()
+    return headers
+
+
 def browser_origin_url(http_request: Request, path: str) -> str | None:
     """``path`` on the origin this request reached the control plane at -- the address
     the operator's own browser already uses -- exactly as it is served (no trailing

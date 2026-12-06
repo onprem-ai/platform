@@ -66,6 +66,23 @@ def _handler(
     project_root: Path, redirect_to: str | None, bearer_token: str | None = None
 ) -> type[http.server.BaseHTTPRequestHandler]:
     class GitHttpBackendHandler(http.server.BaseHTTPRequestHandler):
+        def _request_body(self) -> bytes:
+            """The request's body: by its length, or chunk by chunk, as a proxy that
+            streams a body it does not know the length of sends it (the control plane
+            forwards a git request that way)."""
+            if "chunked" not in self.headers.get("Transfer-Encoding", "").lower():
+                return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = b""
+            while True:
+                size = int(self.rfile.readline().split(b";", 1)[0].strip() or b"0", 16)
+                if size == 0:
+                    # The trailer section, which ends with an empty line.
+                    while self.rfile.readline().strip():
+                        pass
+                    return body
+                body += self.rfile.read(size)
+                self.rfile.readline()
+
         def _serve(self) -> None:
             if bearer_token is not None and self.headers.get("Authorization") != f"Bearer {bearer_token}":
                 self.send_response(401)
@@ -79,7 +96,7 @@ def _handler(
                 self.end_headers()
                 return
             path, _, query = self.path.partition("?")
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            body = self._request_body()
             environment = {
                 "GIT_PROJECT_ROOT": str(project_root),
                 "GIT_HTTP_EXPORT_ALL": "1",

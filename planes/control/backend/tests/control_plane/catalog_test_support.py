@@ -225,6 +225,7 @@ CATALOG_MODULES = (
     "control_plane.catalog_sources",
     "control_plane.catalog_import",
     "control_plane.catalog_update_checks",
+    "control_plane.catalog_git_server",
 )
 
 

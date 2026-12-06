@@ -11,7 +11,8 @@ A model's speed on a GPU depends on its checkpoint, its engine and the engine's 
 - **Work in a draft.** Change the profile in a draft of a catalog without an upstream (see [Catalogs](./catalogs.md), "Try changes in a draft"). To tune a profile of a catalog that follows an upstream, duplicate it into a catalog without one first. Everyone else keeps deploying the published profile while you work.
 - **Give the draft its own model name.** The API gateway sends a model's requests to every inference service with that model name. A test service that keeps the published name receives real clients' requests: your measurements are wrong, and a setting under test answers real clients. In the draft, change `api.routing_model_id` in `ai-deploy.yaml` (for example add `-tuning`), and the engine's served model name in `compose.yaml` to the same value. Set both back before you publish.
 - **Use a GPU like the one the model runs on.** A result on another GPU model, or another number of GPUs, does not carry over.
-- **Agree on the plan with the operator first**: the model, the GPUs, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test service.
+- **Find the free GPUs, and ask which you may use.** A session with two GPUs measures two settings in the time of one. List the GPUs of the same product that no replica uses (`inference_services_read`, operation `propose_replica_placement`, answers every GPU of every inference node with its bookings and free memory). Propose to the operator which of them the session uses, and for how long, and use only the GPUs the operator confirmed.
+- **Agree on the plan with the operator first**: the model, the GPUs the operator confirmed, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test services.
 
 ## Know the model and list the options
 
@@ -35,6 +36,16 @@ A round is decided with a short probe, not the full benchmark: the full benchmar
 - Levels: 1 (one user), a middle one and a high one; add a level only when a change targets it. In `mixed-load`, the lengths come from one seeded draw across the levels, so a probe that skips levels sends each level other lengths than the full benchmark does (the same distribution, not the same requests): compare probes with probes.
 - Calibrate it once against the full benchmark at two levels, and repeat one run: the spread between runs is the noise. Decide on the inter-token latency and per-user speed, which repeat within a few percent; a throughput difference inside the noise is not a result. Discard the first run after a deploy.
 - Keep the method identical across the rounds of one session: the same workload, levels and `requests_per_level`.
+
+## Several GPUs: measure settings in parallel
+
+With more than one confirmed GPU, a round measures one setting per GPU at the same time.
+
+1. **One test service per GPU.** Deploy the draft's profile once for each GPU (`inference_services_change`, operation `deploy`, each with one replica on its own GPU). The first service runs the draft as committed. Each other service runs a setting of its own without a commit: pass the changed `compose.yaml` whole in `deploy_profile_file_replacements`. `inference_services_read`, operation `get_running_deploy_profile`, answers what a service runs.
+2. **Check once that parallel figures are valid.** The services share the machine's CPU cores, host memory and disk, and each probe runs its own load generator on the machine. Run the same settings on every confirmed GPU, probe them at the same time, and compare each level with the figures of one service probed alone. Use parallel rounds at the levels that agree within the noise. A level that does not agree is measured with one service at a time.
+3. **Check the host first.** Every replica books host memory, and the profile's container memory limit applies to each. `propose_replica_placement` answers the free host memory and how many more replicas fit (`replicas_that_fit`).
+4. **Then run the rounds as below, one setting per GPU.** Start the probes of one round together. In the journal, name the GPU of every figure. A setting that wins is committed to the draft, so the next round starts from it on every GPU.
+5. **The full benchmark runs alone.** Undeploy the other test services before the full benchmark and the GPU memory measurement of "Finish".
 
 ## One round
 

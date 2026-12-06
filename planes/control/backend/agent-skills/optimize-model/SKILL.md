@@ -24,7 +24,10 @@ settings.
   runs on (`inference_services_read`). Read the profile's `compose.yaml`, `ai-deploy.yaml`
   and latest `journal/` entries (`model_catalog_read`, operation `catalogs_files_read`): what
   was tried before.
-- Propose the plan to the operator: the draft, the test service and its GPUs, the goal
+- Find the GPUs of the same product that no replica uses (`inference_services_read`,
+  operation `propose_replica_placement`). Ask the operator which of them the session may
+  use, and for how long. Use only those.
+- Propose the plan to the operator: the draft, the test services and their GPUs, the goal
   (single-user speed, throughput at many users, long context, or a balance), the time budget,
   and the levers in the order you will try them. Wait for the confirmation. With it, you
   change the draft and redeploy the test service in every round without asking again.
@@ -90,6 +93,11 @@ The probe holds a fixed number of requests in flight against the engine, with un
 prompts, a warm-up and a fixed window (the guide's "The probe"). Calibrate it once against
 the full benchmark; decide on the inter-token latency and per-user speed, which repeat
 closely, not on a throughput figure inside the noise.
+
+With more than one confirmed GPU, measure one setting per GPU at the same time: one test
+service per GPU, the changed `compose.yaml` passed in `deploy_profile_file_replacements`,
+and one check that parallel figures match the figures of one service alone (the guide's
+"Several GPUs: measure settings in parallel"). The full benchmark of step 5 runs alone.
 
 For each lever, one at a time:
 

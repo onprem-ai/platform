@@ -24,7 +24,8 @@ from control_plane.permissions import (
     permissions_of_roles,
 )
 
-#: The routes anyone may call: signing in and out, the version and health checks.
+#: The routes anyone may call: signing in and out, the version and health checks, and
+#: /llms.txt, which tells an agent how to get a key.
 _OPEN_ROUTES = {
     "/api/auth/status",
     "/api/auth/setup",
@@ -38,6 +39,7 @@ _OPEN_ROUTES = {
     "/api/auth/oidc/callback",
     "/api/version",
     "/health",
+    "/llms.txt",
 }
 
 

@@ -137,6 +137,7 @@ from control_plane.database import engine, get_session, session_factory
 from control_plane.schema_verification import require_matching_database_schema
 from control_plane.desired_state import DesiredStateBuilder
 from control_plane.docs import router as docs_router
+from control_plane.llms_txt import router as llms_txt_router
 from control_plane.docs_content import DOCUMENTATION_DIRECTORY, check_documentation_directory
 from control_plane.env_files import router as env_files_router
 from control_plane.error_trace_policy_api import router as error_trace_policy_router
@@ -1345,6 +1346,7 @@ fastapi_app.include_router(metrics_inference_node_samples_router)
 fastapi_app.include_router(alerts_router)
 fastapi_app.include_router(alert_notifications_router)
 fastapi_app.include_router(docs_router)
+fastapi_app.include_router(llms_txt_router)
 fastapi_app.include_router(certificates_router)
 fastapi_app.include_router(console_log_streams_router)
 fastapi_app.include_router(logs_router)

@@ -10,8 +10,10 @@ description: >-
   compose.yaml.
 ---
 
-The method, the probe and the answer checks are in docs:guides/models-and-deployments/tuning-model-performance.md.
-Read it before you start. A guided search, not a grid: find by reading the few levers this
+The method and the probe are in docs:guides/models-and-deployments/optimizing-model-deployments.md, the
+research and the answer checks in docs:guides/models-and-deployments/adding-a-new-model.md, the
+benchmark's workloads in docs:guides/models-and-deployments/measuring-model-performance.md. Read the
+first before you start. A guided search, not a grid: find by reading the few levers this
 model, checkpoint, engine and GPU have; check the answers before any speed number; change one
 lever per round and measure it with a short probe; run the full benchmark once, on the chosen
 settings.
@@ -33,8 +35,8 @@ settings.
 
 ## 1. Research before you touch a GPU
 
-Most of the result is decided here, by reading; up to half an hour. The guide's "Research"
-section lists what to read.
+Most of the result is decided here, by reading; up to half an hour. "Research" in
+docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 - **Precision: FP8 by default.** The model weights, the KV cache and any drafter are FP8, or
   a smaller format where the publisher or engine recommends one for this GPU (NVFP4 on

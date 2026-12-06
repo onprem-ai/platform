@@ -41,7 +41,18 @@
 
 </div>
 
-onprem.ai deploys and serves AI models on the machines you already have. You pick a model from a catalog, choose the GPUs it should run on, and get an OpenAI-compatible API for it. Everything runs on your premises: no cloud dependency, and no data leaves your network.
+## What onprem.ai is
+
+onprem.ai is the production layer around inference engines such as vLLM and SGLang, on your own GPU servers. Each model is deployed from a version-controlled container recipe qualified for that exact GPU, with images, weight revisions and engine settings pinned and benchmarks published, and you are told before a deployment starts whether it fits in GPU memory. Each GPU server then reconciles on its own to what you declared: model weights are cached and verified ahead of the deployment, GPU memory is freed before the next model takes it, and a server restarted halfway picks up where it left off. Replicas run across machines behind one OpenAI- and Anthropic-compatible API, routed by the embedded llm-d router by prompt cache and load, and every model gets a real completion request each minute for uptime monitoring. A Prometheus-compatible metrics stack is built in, with alert rules that catch GPU hardware faults (memory errors, overheating, failing links), next to API keys with token usage per key, roles with single sign-on and an audit log. Every release is scanned for known vulnerabilities, signed, and installed, updated and rolled back on a clean machine before it is published; on your machines the installer verifies signature and checksum, the platform's main services and every model run without root, and an update goes back on its own if it does not become healthy. GPU servers only dial out to your control plane, so they need no inbound port and no VPN; without internet access, it installs and updates from your own mirror. An AI agent can operate it through an MCP endpoint, an HTTP API and a command line, guided by built-in step-by-step skills (deploy a model, triage an alert, find out why a model fails), with exactly the permissions you give its key, and every change it makes is recorded in the audit log; people do the same in the admin UI, under the same roles.
+
+## Where to read next
+
+- **Install:** [installing the control plane](https://www.onprem.ai/en/platform/docs/guides/installation/control-plane-installation/) and [adding an inference node](https://www.onprem.ai/en/platform/docs/guides/installation/inference-node-installation/), for the newest release.
+- **Documentation:** [onprem.ai/en/platform/docs](https://www.onprem.ai/en/platform/docs/), the documentation of the newest release; for agents, every page as Markdown in its [llms.txt](https://www.onprem.ai/en/platform/docs/llms.txt).
+- **Releases:** [onprem.ai/en/platform/releases](https://www.onprem.ai/en/platform/releases/), every release with what changed, what to do after the update, and its software bills of materials.
+- **Models:** [onprem.ai/en/ai-llm-models](https://www.onprem.ai/en/ai-llm-models/), the models you can deploy. Each one is defined as a deploy profile in the official catalog, [onprem-ai/deployment-catalog](https://github.com/onprem-ai/deployment-catalog).
+- **Source code:** this repository. The design documents are in [docs/](docs/).
+
 
 | | Step | What happens |
 |---|---|---|

@@ -1,8 +1,17 @@
 """Canonical HTTP paths for the control-plane application."""
 
-from pathlib import Path
+import datetime
+import decimal
+import enum
+import ipaddress
+import types
+import typing
+import uuid
+from pathlib import Path, PurePath
 
 import pytest
+from fastapi.routing import APIRoute
+from pydantic import BaseModel
 
 from control_plane.config import settings
 
@@ -150,4 +159,91 @@ def test_no_route_path_holds_a_word_privacy_filters_block(
         f"These paths hold a word browser privacy filters block, so a browser with such a "
         f"filter never sends the request: {offending}. Name the route after its page or "
         f"domain instead (CLAUDE.md, API design)."
+    )
+
+
+#: Types JSON has no form of its own for: a client can only send a string (or a list,
+#: or a number) in their place. A strict model validated from a parsed JSON body takes
+#: none of those for such a field, so the field must say ``strict=False`` to be usable.
+TYPES_JSON_CANNOT_CARRY = (
+    datetime.datetime, datetime.date, datetime.time, datetime.timedelta,
+    uuid.UUID, decimal.Decimal, enum.Enum, PurePath, bytes,
+    ipaddress.IPv4Address, ipaddress.IPv6Address, set, frozenset, tuple,
+)  # fmt: skip
+
+
+def _strictness_named_in(metadata: typing.Iterable[object], inherited: bool | None) -> bool | None:
+    for each in metadata:
+        if (named := getattr(each, "strict", None)) is not None:
+            inherited = named
+    return inherited
+
+
+def _leaf_types(annotation: object, strict: bool | None) -> typing.Iterator[tuple[object, bool | None]]:
+    """Every type an annotation is built from, with the strictness named on the way to it."""
+    origin = typing.get_origin(annotation)
+    if origin is typing.Literal:
+        return
+    if origin is typing.Annotated:
+        inner, *metadata = typing.get_args(annotation)
+        yield from _leaf_types(inner, _strictness_named_in(metadata, strict))
+        return
+    if origin is None:
+        yield annotation, strict
+        return
+    if origin not in (typing.Union, types.UnionType):
+        yield origin, strict
+    for argument in typing.get_args(annotation):
+        if argument is not Ellipsis:
+            yield from _leaf_types(argument, strict)
+
+
+def _fields_json_cannot_fill(model: type[BaseModel], seen: frozenset[type[BaseModel]]) -> typing.Iterator[str]:
+    if model in seen:
+        return
+    model_is_strict = bool(model.model_config.get("strict"))
+    for name, field in model.model_fields.items():
+        named_on_field = _strictness_named_in(field.metadata, None)
+        for leaf, named in _leaf_types(field.annotation, named_on_field):
+            if not isinstance(leaf, type):
+                continue
+            if issubclass(leaf, BaseModel):
+                yield from _fields_json_cannot_fill(leaf, seen | {model})
+            elif issubclass(leaf, TYPES_JSON_CANNOT_CARRY):
+                if model_is_strict if named is None else named:
+                    yield f"{model.__module__}.{model.__name__}.{name} ({leaf.__name__})"
+
+
+def test_every_request_body_field_accepts_the_form_json_carries_it_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request body is validated after its JSON is parsed, and a strict model then
+    refuses the string a date-time or an id arrives as: every filter of the audit log's
+    list answered 422 for a valid value that way. A strict request field of a type JSON
+    has no form for says ``Field(strict=False)``."""
+    session_secret_path = tmp_path / "session-key"
+    session_secret_path.write_text("test-session-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "session_secret_file", str(session_secret_path))
+
+    from control_plane.main import fastapi_app
+
+    body_models: set[type[BaseModel]] = set()
+    for route in fastapi_app.routes:
+        included_router = getattr(route, "original_router", None)
+        for each in included_router.routes if included_router is not None else [route]:
+            if not isinstance(each, APIRoute):
+                continue
+            for parameter in each.dependant.body_params:
+                for leaf, _ in _leaf_types(parameter.field_info.annotation, None):
+                    if isinstance(leaf, type) and issubclass(leaf, BaseModel):
+                        body_models.add(leaf)
+    assert len(body_models) > 20, "the walk over the routes found too few request bodies"
+
+    unusable = sorted(
+        {field for model in body_models for field in _fields_json_cannot_fill(model, frozenset())}
+    )
+    assert unusable == [], (
+        "These request fields are strict and of a type JSON cannot carry, so every "
+        "request that sets one is refused with 422. Add strict=False to each field: "
+        + ", ".join(unusable)
     )

@@ -33,10 +33,15 @@ class AuditLogListRequest(BaseModel):
     ``occurred_from`` set.
     """
 
+    #: Strict, but a date-time or an id reaches this model as a JSON string (JSON has
+    #: no other form for either), so each such field accepts its string form with
+    #: ``strict=False``. tests/control_plane/test_route_contract.py holds every request
+    #: body to that.
     model_config = ConfigDict(extra="forbid", strict=True)
 
     actor_user_id: uuid.UUID | None = Field(
         default=None,
+        strict=False,
         description=(
             "Only records of actions by this user: a user id (UUID) as carried in the "
             "actor_user_id field of the records this operation returns. Omit for every "
@@ -67,6 +72,7 @@ class AuditLogListRequest(BaseModel):
     )
     inference_node_id: uuid.UUID | None = Field(
         default=None,
+        strict=False,
         description=(
             "Only records that touched this inference node: its id (UUID) from GET "
             "/api/v1/inference-nodes/list. Omit for every inference node."
@@ -74,6 +80,7 @@ class AuditLogListRequest(BaseModel):
     )
     occurred_from: datetime | None = Field(
         default=None,
+        strict=False,
         description=(
             "Only records that occurred at or after this moment (ISO 8601 date-time, "
             "include the time zone). Omit for no lower bound."
@@ -81,6 +88,7 @@ class AuditLogListRequest(BaseModel):
     )
     occurred_until: datetime | None = Field(
         default=None,
+        strict=False,
         description=(
             "Only records that occurred at or before this moment (ISO 8601 date-time, "
             "include the time zone). Omit for no upper bound."
@@ -98,6 +106,7 @@ class AuditLogListRequest(BaseModel):
     )
     audit_log_id: uuid.UUID | None = Field(
         default=None,
+        strict=False,
         description=(
             "Only this one record: its audit_log_id (UUID), as carried by a record this "
             "operation returns or by a Status page timeline event. Omit for every record."
@@ -114,6 +123,7 @@ class AuditLogListRequest(BaseModel):
     )
     cursor: uuid.UUID | None = Field(
         default=None,
+        strict=False,
         description=(
             "The next_cursor value from the previous page's response, to fetch the "
             "records older than that page. Omit for the newest page; a cursor naming no "

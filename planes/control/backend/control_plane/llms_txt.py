@@ -74,14 +74,14 @@ def llms_txt(origin: str, release: str, skills: list[SkillSummary]) -> str:
 
 ## Skills
 
-Step-by-step procedures for the most common tasks. Load the skill that matches your task before you start, and follow it: over MCP with `agent_skills_read`, or with `GET /api/v1/agent-skills/list` and `POST /api/v1/agent-skills/get` (body: `{{"name": "<skill>"}}`).
+Step-by-step procedures for the most common tasks. Load the skill that matches your task before you start, and follow it. Reading a skill needs the key: over MCP with `agent_skills_read`, or with `GET /api/v1/agent-skills/list` and `POST /api/v1/agent-skills/get` (body: `{{"name": "<skill>"}}`).
 
 {skill_lines}
 
 ## Documentation
 
-- Built into this control plane, for release {release} exactly: over MCP with `docs_read`, or with `GET /api/docs/index` and `GET /api/docs/content`.
-- [On the website, as Markdown]({website_documentation_url(release)}): the same documentation for this minor release, one link per page.
+- [On the website, as Markdown]({website_documentation_url(release)}): the documentation of this minor release, one link per page. It can be read without a key.
+- Built into this control plane, for release {release} exactly. Reading it needs the key: over MCP with `docs_read`, or with `GET /api/docs/index` and `GET /api/docs/content`.
 """
 
 

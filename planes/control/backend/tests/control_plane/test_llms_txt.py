@@ -45,6 +45,11 @@ async def test_llms_txt_is_open_and_names_the_address_and_release(control_plane_
     assert "https://10.0.4.10:3443/mcp-access" in text
     assert "onprem-ai-ctl login 10.0.4.10:3443" in text
     assert "https://www.onprem.ai/en/platform/docs/v5.10/llms.txt" in text
+    website = text.index("https://www.onprem.ai/en/platform/docs/v5.10/llms.txt")
+    built_in = text.index("Built into this control plane")
+    assert website < built_in, "without a key, the website documentation comes first"
+    assert "Reading it needs the key" in text
+    assert "Reading a skill needs the key" in text
 
 
 async def test_llms_txt_is_no_operation_of_the_api(control_plane_api: AsyncClient) -> None:

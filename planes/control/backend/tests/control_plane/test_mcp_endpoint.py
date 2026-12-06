@@ -325,9 +325,10 @@ async def test_an_agent_on_mcp_reads_the_skills_and_the_documents_they_point_to(
         )
         assert not got.is_error, _text_of(got)
         body = json.loads(_text_of(got))["skill"]["body"]
-        group, file = DOCUMENT_POINTER_PATTERN.findall(body)[0]
+        group, topic, file = DOCUMENT_POINTER_PATTERN.findall(body)[0]
+        arguments = {"group": group, "file": file} | ({"topic": topic} if topic else {})
         document = await client.call_tool(
-            "docs_read", {"operation": "content", "arguments": {"group": group, "file": file}}
+            "docs_read", {"operation": "content", "arguments": arguments}
         )
         unknown = await client.call_tool(
             "agent_skills_read", {"operation": "get", "arguments": {"name": "no-such-skill"}}

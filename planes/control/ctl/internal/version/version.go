@@ -13,7 +13,7 @@ package version
 // nothing, so the same program is a release candidate first and the stable
 // release later, and only the release server knows which candidate was
 // promoted (docs/architecture/updates.md).
-const StableReleaseVersion = "5.10.3"
+const StableReleaseVersion = "5.10.4"
 
 // ReleaseCandidateVersion is the release candidate this program was built
 // as, for example "5.9.0-rc.2": the exact build, which never changes. The

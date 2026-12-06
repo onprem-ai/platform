@@ -213,9 +213,11 @@ The layout extends the existing `model-catalogs/` prefix; the prefix is renamed
   artifact request, a deployment plan's provenance), plus the newest
   `retained_revisions`. A referenced revision is never pruned; pruning deletes the
   revision's prefix and then its row.
-- Every reader reads the revision it was given: a deploy reads the current revision and
-  records it; a redeploy or `set-replicas` of a running service reads the service's
-  recorded revision, so adding a replica runs exactly what the others run.
+- Every reader reads the revision it was given. A deploy and a redeploy read the
+  current revision, or the applied commit the request names as
+  `model_catalog_revision_id` (`docs/proposals/deploy-profile-revisions.md`), and record
+  it. `set-replicas` of a running service reads the service's own deployed profile
+  snapshot, so adding a replica runs exactly what the others run.
 
 ## Git
 
@@ -302,7 +304,7 @@ Every catalog is a git repository on the control plane, served by the catalog gi
 catalog is pulled with `git clone` and changed with `git push`: the catalog's page shows
 the clone command, and the password is a control plane API key that may change catalogs
 (`model-catalog:write`). The operator steps are in the guide
-`planes/control/backend/docs_content/guides/catalogs.md`. `onprem-ai-ctl` has no catalog
+`docs/guides/models-and-deployments/catalogs.md`. `onprem-ai-ctl` has no catalog
 command: `onprem-ai-ctl catalog` names the git steps and changes nothing.
 
 ## Updates across control-plane backend instances

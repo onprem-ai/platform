@@ -24,6 +24,7 @@ function replica(overrides: Partial<InferenceServiceReplicaView>): InferenceServ
     inference_node_id: 'node-1',
     model_catalog_id: 'onprem-ai',
     deploy_profile_path: 'rtx6k/model-a',
+    model_catalog_revision_id: 'a'.repeat(40),
     deploy_profile_changed_since_deploy: false,
     deploy_profile_edited: false,
     redeploy_unavailable_reason: null,

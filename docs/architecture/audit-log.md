@@ -256,6 +256,13 @@ and no query joins the two ledgers. The delivery lands without a change to the n
 table, and until then the node's log is read only on the node. Delivery failure, once
 built, never blocks the node: the node's log is authoritative for the node.
 
+The wire must state the control plane's cursor while the stream stays up, not only at
+the handshake: in `ControlHello` and in every `ManagementStreamHeartbeat`, the way the
+node's event streams do (`contracts/management.md`, "Event streams"). A cursor stated
+only at the handshake leaves every record sent afterwards unacknowledged for as long as
+the connection lasts, and a backlog measured from it reads as a delivery that stopped
+on a node where everything works.
+
 ## Not built
 
 - Delivery of the node's records and the joined query (above).

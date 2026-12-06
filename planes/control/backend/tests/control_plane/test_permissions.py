@@ -24,7 +24,8 @@ from control_plane.permissions import (
     permissions_of_roles,
 )
 
-#: The routes anyone may call: signing in and out, the version and health checks.
+#: The routes anyone may call: signing in and out, the version and health checks, and
+#: /llms.txt, which tells an agent how to get a key.
 _OPEN_ROUTES = {
     "/api/auth/status",
     "/api/auth/setup",
@@ -38,6 +39,7 @@ _OPEN_ROUTES = {
     "/api/auth/oidc/callback",
     "/api/version",
     "/health",
+    "/llms.txt",
 }
 
 
@@ -145,6 +147,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/model-catalog/deploy-profiles/decision-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/agentic-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/document/get",
+        "/api/v1/model-catalog/deploy-profiles/revisions/list",
         "/api/v1/model-catalog/deploy-profiles/find-by-path",
         "/api/v1/model-catalog/deploy-profiles/list-files",
         "/api/v1/model-catalog/deploy-profiles/read-file",
@@ -256,6 +259,8 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/devops-agent/threads/get",
         "/api/v1/devops-agent/threads/delete",
         "/api/v1/devops-agent/threads/download",
+        # Added with compaction: who chats with the agent compacts a conversation.
+        "/api/v1/devops-agent/threads/compact",
         "/api/v1/alerts/rules",
         "/api/v1/alerts/active",
         # Added with alert notifications: an Operator reads settings, so it reads the
@@ -268,6 +273,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/agent-skills/list",
         "/api/v1/agent-skills/get",
         "/api/docs/content",
+        # Added with the documentation's downloads: whoever reads a document reads the
+        # file it offers.
+        "/api/docs/download",
         "/api/certificates/ca-info",
         "/api/certificates/ca.crt",
         "/api/certificates/list",

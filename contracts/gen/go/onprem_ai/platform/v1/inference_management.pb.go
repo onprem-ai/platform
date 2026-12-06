@@ -3388,12 +3388,29 @@ func (*ControlPlaneMessage_HostLogReadRequest) isControlPlaneMessage_Payload() {
 // a message, not as HTTP/2 PING frames, because the edge proxy terminates TLS and
 // HTTP/2 between the inference node and the control plane, and PING frames end at
 // the edge. docs/architecture/timeouts-and-liveness.md.
+//
+// The control plane's heartbeat also confirms the node's event streams while the
+// stream stays up: the three fields below. The node sets none of them, and the
+// control plane reads none of them from a node.
 type ManagementStreamHeartbeat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Counts from 1 per stream and per side, so a log shows a gap.
-	Sequence      uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Counts from 1 per stream and per side, so a log shows a gap. Nothing acts on it.
+	Sequence uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// Set by the control plane only: the highest event_sequence it holds, committed in
+	// its database, in each of the node's event streams. These are the same values
+	// ControlHello carries at the handshake (ControlHello.last_received_*_event_sequence),
+	// read again from the database after the control plane handled an event on this
+	// stream; a value never moves back while the stream stays up. The node marks as
+	// delivered every event at or below a cursor that its current connection has sent,
+	// and never an event that connection has not sent, whatever the cursor says. So an
+	// event sent on a connection that stays up is confirmed within a heartbeat instead
+	// of at the next handshake. 0 confirms nothing and changes nothing on the node: the
+	// control plane holds none of that stream, or it is a release before these fields.
+	LastReceivedInferenceServiceReplicaEventSequence uint64 `protobuf:"varint,2,opt,name=last_received_inference_service_replica_event_sequence,json=lastReceivedInferenceServiceReplicaEventSequence,proto3" json:"last_received_inference_service_replica_event_sequence,omitempty"`
+	LastReceivedErrorReportEventSequence             uint64 `protobuf:"varint,3,opt,name=last_received_error_report_event_sequence,json=lastReceivedErrorReportEventSequence,proto3" json:"last_received_error_report_event_sequence,omitempty"`
+	LastReceivedSoftwareUpdateEventSequence          uint64 `protobuf:"varint,4,opt,name=last_received_software_update_event_sequence,json=lastReceivedSoftwareUpdateEventSequence,proto3" json:"last_received_software_update_event_sequence,omitempty"`
+	unknownFields                                    protoimpl.UnknownFields
+	sizeCache                                        protoimpl.SizeCache
 }
 
 func (x *ManagementStreamHeartbeat) Reset() {
@@ -3429,6 +3446,27 @@ func (*ManagementStreamHeartbeat) Descriptor() ([]byte, []int) {
 func (x *ManagementStreamHeartbeat) GetSequence() uint64 {
 	if x != nil {
 		return x.Sequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedInferenceServiceReplicaEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedInferenceServiceReplicaEventSequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedErrorReportEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedErrorReportEventSequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedSoftwareUpdateEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedSoftwareUpdateEventSequence
 	}
 	return 0
 }
@@ -15769,9 +15807,12 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"%inference_service_replica_job_request\x18\x1c \x01(\v28.onprem_ai.platform.v1.InferenceServiceReplicaJobRequestH\x00R!inferenceServiceReplicaJobRequest\x12\\\n" +
 	"\x13maintenance_request\x18\x1d \x01(\v2).onprem_ai.platform.v1.MaintenanceRequestH\x00R\x12maintenanceRequest\x12^\n" +
 	"\x15host_log_read_request\x18\x1f \x01(\v2).onprem_ai.platform.v1.HostLogReadRequestH\x00R\x12hostLogReadRequestB\t\n" +
-	"\apayloadJ\x04\b\r\x10\x0eJ\x04\b\x10\x10\x11J\x04\b\x15\x10\x16R\theartbeatR&change_model_weights_directory_request\"7\n" +
+	"\apayloadJ\x04\b\r\x10\x0eJ\x04\b\x10\x10\x11J\x04\b\x15\x10\x16R\theartbeatR&change_model_weights_directory_request\"\xe1\x02\n" +
 	"\x19ManagementStreamHeartbeat\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\x87\x01\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12p\n" +
+	"6last_received_inference_service_replica_event_sequence\x18\x02 \x01(\x04R0lastReceivedInferenceServiceReplicaEventSequence\x12W\n" +
+	")last_received_error_report_event_sequence\x18\x03 \x01(\x04R$lastReceivedErrorReportEventSequence\x12]\n" +
+	",last_received_software_update_event_sequence\x18\x04 \x01(\x04R'lastReceivedSoftwareUpdateEventSequence\"\x87\x01\n" +
 	"\x1fInferenceNodeCertificateRenewal\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12E\n" +

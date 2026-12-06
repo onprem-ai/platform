@@ -171,6 +171,15 @@ class _Scratch:
             remote=True,
         )
 
+    async def fetch_history(self, commit: str) -> None:
+        """Every commit ``commit`` descends from, with its trees and without file
+        contents: what ``git log`` on a path and an ancestry question need."""
+        await self.git(
+            ["fetch", "--quiet", "--filter=blob:none", "--no-tags", "--", self.own.repository_url, commit],
+            f"fetching the history of commit {commit}",
+            remote=True,
+        )
+
 
 async def list_repository_files(registry_row: ModelCatalogRow, commit: str) -> list[RepositoryFileEntry]:
     """Every regular file of the repository at ``commit``, with its size."""
@@ -213,6 +222,55 @@ async def read_repository_file(registry_row: ModelCatalogRow, commit: str, path:
         raise RepositoryFileChangeError(
             f"The file {path!r} is not UTF-8 text ({error}). Clone the repository with git to read it."
         ) from error
+
+
+async def read_repository_directory(
+    registry_row: ModelCatalogRow, commit: str, directory: str, *, max_total_bytes: int
+) -> dict[str, bytes]:
+    """Every regular file under ``directory`` (a path from the repository's root) at
+    ``commit``, by its path relative to the directory.
+
+    Raises ``RepositoryFileChangeError`` with the reason when the repository holds no
+    such commit or no such directory at it, and when the files hold more than
+    ``max_total_bytes`` together: the sizes are read from the tree before any content.
+    """
+    validate_repository_path(directory)
+    prefix = f"{directory}/"
+    async with _Scratch(registry_row) as scratch:
+        try:
+            await scratch.fetch(commit)
+        except GitCatalogError as error:
+            raise RepositoryFileChangeError(
+                f"Commit {commit} could not be read from the catalog's repository: {error}"
+            ) from error
+        listing = await scratch.git(
+            ["ls-tree", "-r", "-z", "--long", "--full-tree", commit, "--", prefix],
+            f"listing {directory!r} at commit {commit}",
+        )
+        objects: dict[str, tuple[bytes, int]] = {}
+        for entry in listing.split(b"\0"):
+            if not entry:
+                continue
+            meta, _, path = entry.partition(b"\t")
+            mode, _kind, object_id, size = meta.split()
+            if mode not in (b"100644", b"100755"):
+                continue
+            objects[path.decode("utf-8", errors="replace")[len(prefix) :]] = (object_id, int(size))
+        if not objects:
+            raise RepositoryFileChangeError(
+                f"The repository holds no directory {directory!r} at commit {commit}: the "
+                "directory was added by a later commit, or removed by an earlier one."
+            )
+        total = sum(size for _object_id, size in objects.values())
+        if total > max_total_bytes:
+            raise RepositoryFileChangeError(
+                f"The directory {directory!r} at commit {commit} holds {total} bytes, more "
+                f"than the {max_total_bytes} read of one directory; keep large files out of it."
+            )
+        return {
+            path: await scratch.git(["cat-file", "blob", object_id.decode()], f"reading {path!r}")
+            for path, (object_id, _size) in sorted(objects.items())
+        }
 
 
 async def commit_repository_change(

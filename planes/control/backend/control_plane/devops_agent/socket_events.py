@@ -4,7 +4,11 @@ The page sends three events:
 
 - ``devops_agent_chat`` ``{message, routing_model_id, devops_agent_thread_id?,
   control_plane_api_key_id?}``: run the message on the thread; without a thread id, a
-  new thread is started and its id is the first event the page receives.
+  new thread is started and its id is the first event the page receives. The message
+  ``/compact`` (alone, or followed by what the summary should keep) is not sent to the
+  agent: it compacts the thread (``compaction``), as ``threads/compact`` does, and the
+  page receives ``compaction_started``, then ``compaction_finished`` or
+  ``compaction_failed``, then ``done``.
 - ``devops_agent_follow`` ``{devops_agent_thread_id}``: receive the events of the
   thread's runs, whichever connection started them. A page sends it when it shows a
   thread and again after every reconnect (a reconnect is a new connection), so a run
@@ -43,6 +47,13 @@ from control_plane.control_plane_api_keys import (
     ControlPlaneApiKeyNotUsable,
     control_plane_api_key_for_agent,
 )
+from control_plane.devops_agent.compaction import (
+    COMPACT_COMMAND,
+    CompactionFailed,
+    CompactionTrigger,
+    parse_compact_command,
+    report_compaction_failure,
+)
 from control_plane.devops_agent.runner import (
     RECURSION_LIMIT,
     DevopsAgentRun,
@@ -50,7 +61,10 @@ from control_plane.devops_agent.runner import (
     ModelCallAttemptsFailed,
 )
 from control_plane.devops_agent.service import (
+    CompactionStopped,
     DevopsAgentNotConfigured,
+    DevopsAgentService,
+    ThreadRunInProgress,
     devops_agent_service,
 )
 from control_plane.devops_agent.threads import ThreadNotFound
@@ -60,6 +74,7 @@ from control_plane.error_reports.seed import record_error_report
 from control_plane import database
 from control_plane.feature_flags import DEVOPS_AGENT, feature_disabled_message, feature_enabled
 from control_plane.permissions import Permission
+from control_plane.smoke_test_failures import operator_message
 from control_plane.socketio_server import (
     _socket_holds,
     report_socketio_failures,
@@ -73,6 +88,10 @@ EVENT = "devops_agent_event"
 #: The expected failures of a run, by error code: an operator action resolves each.
 _RUN_REFUSED_CODE = "devops-agent-run-refused"
 _MODEL_UNAVAILABLE_CODE = "devops-agent-model-unavailable"
+
+
+#: The /compact commands in progress (``devops_agent_chat``).
+_compact_command_tasks: set[asyncio.Task[None]] = set()
 
 
 async def _devops_agent_enabled() -> bool:
@@ -91,7 +110,7 @@ async def _emit(socket_id: str, event: str, data: dict[str, Any]) -> None:
     await socketio_server.emit(EVENT, {"event": event, "data": data}, to=socket_id)
 
 
-async def _emit_to_thread(thread_id: uuid.UUID, event: str, data: dict[str, Any]) -> None:
+async def emit_to_thread(thread_id: uuid.UUID, event: str, data: dict[str, Any]) -> None:
     """A run's event, to every connection that follows its thread."""
     await socketio_server.emit(
         EVENT,
@@ -133,7 +152,7 @@ async def _fail(
     )
     payload = {"message": message, "error_report_id": error_report_id}
     if run_started and thread_id is not None:
-        await _emit_to_thread(thread_id, "error", payload)
+        await emit_to_thread(thread_id, "error", payload)
     else:
         await _emit(socket_id, "error", payload)
 
@@ -161,7 +180,7 @@ async def _run_to_end(
     try:
         await run.run()
     except asyncio.CancelledError:
-        await _emit_to_thread(thread_id, "cancelled", {})
+        await emit_to_thread(thread_id, "cancelled", {})
         raise
     except DevopsAgentRunFailure as error:
         await _fail(
@@ -222,7 +241,70 @@ async def _run_to_end(
             exception=error, thread_id=thread_id, run_started=True,
         )
         return
-    await _emit_to_thread(thread_id, "done", {})
+    await emit_to_thread(thread_id, "done", {})
+
+
+async def _compact_to_end(
+    socket_id: str,
+    service: DevopsAgentService,
+    owner_user_id: uuid.UUID,
+    thread_id: uuid.UUID,
+    routing_model_id: str,
+    what_to_keep: str | None,
+) -> None:
+    """Compact the thread for the operator's /compact message and emit the terminal
+    event. The compaction's own events say what it did or why it failed."""
+
+    async def emit(event: str, event_data: dict[str, Any]) -> None:
+        await emit_to_thread(thread_id, event, event_data)
+
+    trigger = {"trigger": CompactionTrigger.OPERATOR.value}
+    await emit_to_thread(thread_id, "compaction_started", trigger)
+    try:
+        await service.compact_thread(
+            owner_user_id=owner_user_id,
+            thread_id=thread_id,
+            routing_model_id=routing_model_id,
+            what_to_keep=what_to_keep,
+            emit=emit,
+            socket_id=socket_id,
+        )
+    except CompactionStopped:
+        await emit_to_thread(thread_id, "cancelled", {})
+        return
+    except ThreadNotFound as error:
+        failure: Exception = CompactionFailed(
+            f"you have no DevOps agent conversation {thread_id}: it was deleted, or it "
+            "belongs to another account"
+        )
+        failure.__cause__ = error
+    except ThreadRunInProgress as error:
+        failure = CompactionFailed("the agent is still working in this conversation")
+        failure.__cause__ = error
+    except Exception as error:  # noqa: BLE001 -- reported and shown below
+        failure = error
+    else:
+        await emit_to_thread(thread_id, "done", {})
+        return
+    message, error_report_id = await report_compaction_failure(
+        failure,
+        routing_model_id=routing_model_id,
+        owner_user_id=owner_user_id,
+        thread_id=thread_id,
+    )
+    logger.warning(
+        "The /compact of DevOps agent thread %s failed (%s): %s; error report %s",
+        thread_id,
+        type(failure).__name__,
+        failure,
+        error_report_id,
+    )
+    await emit_to_thread(
+        thread_id,
+        "compaction_failed",
+        {**trigger, "message": message, "error_report_id": error_report_id},
+    )
+    await emit_to_thread(thread_id, "done", {})
 
 
 async def _refuse(socket_id: str, message: str) -> None:
@@ -280,6 +362,30 @@ async def devops_agent_chat(socket_id: str, data: dict | None = None) -> None:
         return
     socket_session = await socketio_server.get_session(socket_id)
     owner_user_id = uuid.UUID(socket_session["user_id"])
+    is_compact_command, what_to_keep = parse_compact_command(message)
+    if is_compact_command:
+        if not raw_thread_id:
+            await _refuse(
+                socket_id,
+                operator_message(
+                    "Nothing was compacted.",
+                    ["this conversation has no messages yet"],
+                    [f"Send {COMPACT_COMMAND} in a conversation that has grown long."],
+                ),
+            )
+            return
+        # The connection follows the thread, so the compaction's events reach it.
+        await socketio_server.enter_room(socket_id, thread_room(thread_id))
+        task = asyncio.create_task(
+            _compact_to_end(
+                socket_id, service, owner_user_id, thread_id, routing_model_id, what_to_keep
+            ),
+            name=f"devops-agent-compact-command-{thread_id}",
+        )
+        # The event loop holds a task only weakly: keep it until it ends.
+        _compact_command_tasks.add(task)
+        task.add_done_callback(_compact_command_tasks.discard)
+        return
     environ = socketio_server.get_environ(socket_id) or {}
     credential_headers = {"Cookie": environ.get("HTTP_COOKIE", "")}
     raw_key_id = payload.get("control_plane_api_key_id")
@@ -302,7 +408,7 @@ async def devops_agent_chat(socket_id: str, data: dict | None = None) -> None:
         await _emit(socket_id, "thread_id", {"devops_agent_thread_id": str(thread_id)})
 
     async def emit(event: str, event_data: dict[str, Any]) -> None:
-        await _emit_to_thread(thread_id, event, event_data)
+        await emit_to_thread(thread_id, event, event_data)
 
     service.start_run(
         socket_id=socket_id,

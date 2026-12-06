@@ -216,9 +216,9 @@ pods, and on a host without Kubernetes it adds nothing. Reading NVML directly gi
 same data with fewer moving parts.
 
 What each health signal means and what to do about it is the
-[GPU alert reference](../../planes/control/backend/docs_content/concepts/gpu-alert-reference.md),
+[GPU alert reference](../concepts/gpu-alert-reference.md),
 which is part of the product documentation. The
-[alert coverage](../../planes/control/backend/docs_content/concepts/alert-coverage.md)
+[alert coverage](../concepts/alert-coverage.md)
 page shows which rules apply to which hardware.
 
 ## MIG

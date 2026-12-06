@@ -11,9 +11,10 @@ context holds what the task needs and no more:
 2. **A skill**, read when a task matches its description (``agent_skills_read``,
    operation ``get``): the steps, the decisions, the commands to use, and pointers to
    the documents that hold the detail.
-3. **The documents** a skill points to (``docs:<group>/<file>``), read with
+3. **The documents** a skill points to (``docs:<group>/<file>``, or
+   ``docs:<group>/<topic>/<file>`` for a document in a topic), read with
    ``docs_read`` (operation ``content``) only for the step that needs them: the guides
-   and concepts under ``docs_content/``, the same pages operators read.
+   and concepts under ``docs/``, the same pages operators read.
 
 A skill is a directory ``agent-skills/<name>/`` holding exactly one file, ``SKILL.md``,
 in the Agent Skills format (https://agentskills.io/specification): YAML frontmatter with
@@ -21,7 +22,7 @@ in the Agent Skills format (https://agentskills.io/specification): YAML frontmat
 never in a ``references/`` or ``scripts/`` directory of its own: one fact has one home,
 and an agent runs nothing but the control plane's commands.
 
-The skills ship with the control plane, beside ``docs_content/``. Every rule below is
+The skills ship with the control plane, as the documentation does. Every rule below is
 checked when they are read, and the test suite reads them all, so a skill that breaks
 one never ships.
 """
@@ -35,12 +36,16 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from control_plane.auth import require_permission
-from control_plane.docs_content import DOCS_CONTENT_DIR, GROUP_README_NAME
+from control_plane.docs_content import (
+    DOCUMENTATION_DIRECTORY,
+    GROUP_README_NAME,
+    PUBLISHED_GROUPS,
+)
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 
-#: Where the skills live: one directory per skill. One level up from this module, beside
-#: ``docs_content/``: control_plane/agent_skills.py -> agent-skills/.
+#: Where the skills live: one directory per skill. One level up from this module:
+#: control_plane/agent_skills.py -> agent-skills/.
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "agent-skills"
 
 SKILL_FILE_NAME = "SKILL.md"
@@ -58,8 +63,11 @@ MAX_SKILL_BODY_CHARACTERS = 12_000
 _SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _FRONTMATTER_PATTERN = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$")
 
-#: A pointer to a document: ``docs:<group>/<file>.md``.
-DOCUMENT_POINTER_PATTERN = re.compile(r"docs:([a-z0-9-]+)/([A-Za-z0-9._-]+\.md)")
+#: A pointer to a document: ``docs:<group>/<file>.md``, or
+#: ``docs:<group>/<topic>/<file>.md`` for a document that stands in a topic.
+DOCUMENT_POINTER_PATTERN = re.compile(
+    r"docs:([a-z0-9-]+)/(?:([a-z0-9-]+)/)?([A-Za-z0-9._-]+\.md)(?![A-Za-z0-9/])"
+)
 
 
 class SkillSummary(BaseModel):
@@ -106,11 +114,13 @@ def _frontmatter_and_body(skill_dir: Path) -> tuple[dict[str, object], str]:
     return fields, match.group(2).strip()
 
 
-def _document_pointer_problem(group: str, file: str) -> str | None:
+def _document_pointer_problem(group: str, topic: str, file: str) -> str | None:
+    pointer = f"docs:{group}/{topic}/{file}" if topic else f"docs:{group}/{file}"
     if file == GROUP_README_NAME:
-        return f"docs:{group}/{file} is a group's README, not a document"
-    if not (DOCS_CONTENT_DIR / group / file).is_file():
-        return f"docs:{group}/{file} names no document"
+        return f"{pointer} is a README, not a document"
+    directory = DOCUMENTATION_DIRECTORY / group / topic if topic else DOCUMENTATION_DIRECTORY / group
+    if group not in PUBLISHED_GROUPS or not (directory / file).is_file():
+        return f"{pointer} names no document"
     return None
 
 
@@ -147,8 +157,8 @@ def _read_skill(skill_dir: Path) -> Skill:
             f"holds {', '.join(other_entries)} besides {SKILL_FILE_NAME}: a skill's detail "
             "lives in the documents it points to"
         )
-    for group, file in DOCUMENT_POINTER_PATTERN.findall(body):
-        problem = _document_pointer_problem(group, file)
+    for group, topic, file in DOCUMENT_POINTER_PATTERN.findall(body):
+        problem = _document_pointer_problem(group, topic, file)
         if problem is not None:
             problems.append(problem)
     if problems:
@@ -187,9 +197,10 @@ def read_skill(name: str, skills_dir: Path = SKILLS_DIR) -> Skill | None:
 HOW_TO_FOLLOW_A_SKILL = (
     "A skill names the control plane commands to run as `<area>_read` or "
     "`<area>_change` with an operation, the tools the MCP endpoint offers. A pointer "
-    "docs:<group>/<file>.md is a document: read it with docs_read, operation content "
-    "(GET /api/docs/content?group=<group>&file=<file>), only when the step you are on "
-    "needs its detail."
+    "docs:<group>/<topic>/<file>.md is a document: read it with docs_read, operation "
+    "content (GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when "
+    "the step you are on needs its detail. A pointer without a topic, "
+    "docs:<group>/<file>.md, is read without the topic parameter."
 )
 
 

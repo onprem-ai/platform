@@ -2,7 +2,8 @@
  * The addresses of a deploy profile's page, written the way git hosting sites write a
  * repository's directories and files, with the model catalog in place of owner/repo:
  *
- * - `/models/<catalog>/tree/<deploy profile path>`: the profile's overview.
+ * - `/models/<catalog>/tree/<deploy profile path>`: the profile's overview; with
+ *   `?tab=revisions`, its revisions.
  * - `/models/<catalog>/blob/<deploy profile path>/<file path>`: one of its files. The
  *   address alone does not say where the profile's path ends; the control plane answers
  *   it (GET /api/v1/model-catalog/deploy-profiles/find-by-path).
@@ -30,6 +31,15 @@ export function deployProfileRoute(modelCatalogId: string, deployProfilePath: st
   return {
     name: RouteNames.DeployProfile,
     params: { modelCatalogId, deployProfilePath: pathSegments(deployProfilePath) },
+  }
+}
+
+/** The revisions of one deploy profile: the overview's address with `?tab=revisions`. */
+export function deployProfileRevisionsRoute(modelCatalogId: string, deployProfilePath: string): RouteLocationRaw {
+  return {
+    name: RouteNames.DeployProfile,
+    params: { modelCatalogId, deployProfilePath: pathSegments(deployProfilePath) },
+    query: { tab: 'revisions' },
   }
 }
 

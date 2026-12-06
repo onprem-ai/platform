@@ -35,6 +35,7 @@ from control_plane.build_version import ControlPlaneVersionResponse, installed_b
 from control_plane.catalog import router as catalog_router
 from control_plane.deploy_profile_checks.routes import router as deploy_profile_checks_router
 from control_plane.deploy_profile_reads import router as deploy_profile_reads_router
+from control_plane.deploy_profile_revision_reads import router as deploy_profile_revision_reads_router
 from control_plane.service_api_keys import ServiceApiKeyManager
 from control_plane.service_uptime import router as service_uptime_router
 from control_plane.service_uptime_timeline import router as service_uptime_timeline_router
@@ -136,6 +137,8 @@ from control_plane.database import engine, get_session, session_factory
 from control_plane.schema_verification import require_matching_database_schema
 from control_plane.desired_state import DesiredStateBuilder
 from control_plane.docs import router as docs_router
+from control_plane.llms_txt import router as llms_txt_router
+from control_plane.docs_content import DOCUMENTATION_DIRECTORY, check_documentation_directory
 from control_plane.env_files import router as env_files_router
 from control_plane.error_trace_policy_api import router as error_trace_policy_router
 from control_plane.error_reports.commands import router as error_reports_router
@@ -455,6 +458,9 @@ async def _shutdown_step(name: str, step: Callable[[], Awaitable[None]]) -> None
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    # Before anything else: a control plane whose image holds no documentation is a
+    # broken build, and it says so at its start instead of on the first page read.
+    check_documentation_directory(DOCUMENTATION_DIRECTORY)
     control_plane_notification_bus = create_control_plane_notification_bus()
     inference_node_telemetry_cache = create_inference_node_telemetry_cache()
     inference_node_observed_progress_cache = create_inference_node_observed_progress_cache()
@@ -1299,6 +1305,7 @@ fastapi_app.include_router(control_plane_software_updates_router)
 fastapi_app.include_router(software_components_router)
 fastapi_app.include_router(catalog_router)
 fastapi_app.include_router(deploy_profile_reads_router)
+fastapi_app.include_router(deploy_profile_revision_reads_router)
 fastapi_app.include_router(model_catalogs_router)
 fastapi_app.include_router(catalog_files_router)
 fastapi_app.include_router(catalog_drafts_router)
@@ -1339,6 +1346,7 @@ fastapi_app.include_router(metrics_inference_node_samples_router)
 fastapi_app.include_router(alerts_router)
 fastapi_app.include_router(alert_notifications_router)
 fastapi_app.include_router(docs_router)
+fastapi_app.include_router(llms_txt_router)
 fastapi_app.include_router(certificates_router)
 fastapi_app.include_router(console_log_streams_router)
 fastapi_app.include_router(logs_router)

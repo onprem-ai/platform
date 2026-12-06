@@ -4,6 +4,11 @@
 # control plane itself (the CMD below). One image, so the migrations the init
 # step applies are always the ones the control plane was built with.
 #
+# Built from the repository root (release/control-plane-images.txt), because its
+# sources are in two places: the backend's own folder and the user-facing
+# documentation in docs/. Dockerfile.dockerignore, beside this file, names the only
+# paths the build may see.
+#
 # Two stages: the build stage installs the dependencies from the lock with uv
 # and gathers the sources; the runtime stage receives only the finished
 # environment and the sources. No package cache, no uv, and no second copy of
@@ -54,24 +59,31 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_PYTHON_DOWNLOADS=never
 
 # Dependencies first, from the lock, so source changes do not reinstall them.
-COPY pyproject.toml uv.lock README.md ./
-COPY control_plane/__init__.py ./control_plane/__init__.py
-COPY onprem_ai/__init__.py ./onprem_ai/__init__.py
+COPY planes/control/backend/pyproject.toml planes/control/backend/uv.lock planes/control/backend/README.md ./
+COPY planes/control/backend/control_plane/__init__.py ./control_plane/__init__.py
+COPY planes/control/backend/onprem_ai/__init__.py ./onprem_ai/__init__.py
 RUN uv sync --frozen --no-dev \
     && find /opt/venv -type d -exec chmod 755 {} + \
     && find /opt/venv -type f -perm /111 -exec chmod 755 {} + \
     && find /opt/venv -type f ! -perm /111 -exec chmod 644 {} +
 
 # The control plane, the protobuf package it shares with the inference nodes,
-# the hardware catalog, the operator documentation and agent skill trees it reads, and the
-# migrations the init step applies before the control plane starts.
-COPY pyproject.toml README.md alembic.ini ./
-COPY control_plane ./control_plane
-COPY onprem_ai ./onprem_ai
-COPY hardware-catalog ./hardware-catalog
-COPY docs_content ./docs_content
-COPY agent-skills ./agent-skills
-COPY migrations ./migrations
+# the hardware catalog, the agent skill tree it reads, and the migrations the init step
+# applies before the control plane starts.
+COPY planes/control/backend/pyproject.toml planes/control/backend/README.md planes/control/backend/alembic.ini ./
+COPY planes/control/backend/control_plane ./control_plane
+COPY planes/control/backend/onprem_ai ./onprem_ai
+COPY planes/control/backend/hardware-catalog ./hardware-catalog
+COPY planes/control/backend/agent-skills ./agent-skills
+COPY planes/control/backend/migrations ./migrations
+# The user-facing documentation, by folder name: the three groups the Documentation
+# page, the docs API and the agents read (control_plane/docs_content.py,
+# PUBLISHED_GROUPS). No other folder of docs/ is copied: architecture, proposals and
+# learnings are for the platform's developers, and Dockerfile.dockerignore keeps them
+# out of the build altogether (docs/proposals/documentation-layout.md).
+COPY docs/guides ./docs/guides
+COPY docs/concepts ./docs/concepts
+COPY docs/reference ./docs/reference
 RUN rm uv.lock \
     && find /workspace -type d -exec chmod 755 {} + \
     && find /workspace -type f -exec chmod 644 {} +
@@ -174,6 +186,12 @@ COPY --from=build /opt/venv /opt/venv
 COPY --from=build /workspace /workspace
 COPY --from=alertmanager --chmod=755 /amtool /usr/local/bin/amtool
 WORKDIR /workspace
+
+# Where the documentation reader finds the three folders copied above; it only reads
+# them. Set by this image only: it is not an operator's setting. Unset (a checkout,
+# the tests), the reader takes the repository's docs/. The control plane refuses to
+# start when one of the three folders is not in the folder named here.
+ENV BUILT_IN_DOCUMENTATION_DIR=/workspace/docs
 
 # Every TLS client in the container trusts one file: the shared bundle the
 # one-shot trusted-certificate-authorities-bundle-writer service publishes

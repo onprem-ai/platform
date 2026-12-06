@@ -9,9 +9,9 @@ this evidence live in `planes/control/alert-rules/`.
 The failure-mode reference that ties these together — every Xid class, the
 early-warning thresholds, the recovery ladders — is served in the product
 documentation:
-[`GPU Alert Reference`](../../planes/control/backend/docs_content/concepts/gpu-alert-reference.md),
+[`GPU Alert Reference`](../concepts/gpu-alert-reference.md),
 with the per-hardware coverage matrix in
-[`Alert Coverage by Hardware`](../../planes/control/backend/docs_content/concepts/alert-coverage.md).
+[`Alert Coverage by Hardware`](../concepts/alert-coverage.md).
 
 ## GPU and host stability
 

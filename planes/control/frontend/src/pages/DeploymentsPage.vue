@@ -71,6 +71,25 @@
                     <FileText class="h-4 w-4" />
                   </Button>
                 </span>
+                <!-- The catalog revision the replicas were deployed at: each distinct
+                     one, opening the profile's Revisions tab. Always drawn. -->
+                <span
+                  class="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground"
+                  :data-testid="`deployment-revision-${deployment.inferenceServiceId}`"
+                >
+                  <span>Revision</span>
+                  <RouterLink
+                    v-for="revisionId in deployment.modelCatalogRevisionIds"
+                    :key="revisionId"
+                    :to="deployProfileRevisionsRoute(deployment.modelCatalogId, deployment.deployProfilePath)"
+                    class="font-mono underline underline-offset-2"
+                    :title="`Deployed at catalog revision ${revisionId}: open the deploy profile's revisions`"
+                  >{{ shortRevision(revisionId) }}</RouterLink>
+                  <span
+                    v-if="deployment.modelCatalogRevisionIds.length === 0"
+                    title="This model was deployed before revisions were recorded"
+                  >N/A</span>
+                </span>
               </td>
               <td class="p-3 align-top">
                 <span v-if="deployment.availability !== null" class="inline-flex items-center gap-1.5 whitespace-nowrap">
@@ -308,6 +327,8 @@ import ShortUuid from '@/components/ShortUuid.vue'
 import { RouteNames } from '@/router/route-names'
 import { serverPageLinkFor } from '@/utils/inferenceNodeStatus'
 import { useLiveStream } from '@/stores/liveStats'
+import { deployProfileRevisionsRoute } from '@/router/deploy-profile-routes'
+import { shortRevision } from '@/utils/deployProfileRevisions'
 import {
   deploymentsOf, replicasKeptWithout, type Deployment, type DeploymentReplica,
 } from '@/utils/deployments'

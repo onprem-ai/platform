@@ -86,6 +86,7 @@ async def _list_files(sessions, object_store, deploy_profile_path: str = PROFILE
             request=_request_with(object_store),
             model_catalog_id=FIXTURE_CATALOG_ID,
             deploy_profile_path=deploy_profile_path,
+            model_catalog_revision_id=None,
             _user=_A_USER,
             database_session=database_session,
         )
@@ -98,6 +99,7 @@ async def _read_file(sessions, object_store, path: str):
             model_catalog_id=FIXTURE_CATALOG_ID,
             deploy_profile_path=PROFILE_PATH,
             path=path,
+            model_catalog_revision_id=None,
             _user=_A_USER,
             database_session=database_session,
         )

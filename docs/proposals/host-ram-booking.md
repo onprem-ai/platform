@@ -232,7 +232,7 @@ free host RAM = total host RAM
 ## Measuring in the benchmark
 
 Today the GPU card is measured by a person or the agent reading `vram_used_bytes` from the API about every 30 seconds while a
-benchmark runs ([measuring-gpu-memory](../../planes/control/backend/docs_content/guides/measuring-gpu-memory.md)). A 30-second sample
+benchmark runs ([measuring-gpu-memory](../guides/models-and-deployments/measuring-gpu-memory.md)). A 30-second sample
 misses spikes (the weakness #357 found in the node's memory samples), and the number lives in a journal, not in the data.
 
 RAM and CPU should be measured the way [benchmark-energy](benchmark-energy.md) measures the GPUs' power: **the node reports metrics, the

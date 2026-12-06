@@ -1,0 +1,26 @@
+# The image builds from the repository root. The build sees only the paths named
+# here, so no line of the Dockerfile, now or later, can copy anything else into the
+# image: not the developer documentation (docs/architecture, docs/proposals,
+# docs/learnings), not another component's source, not a development machine's
+# secrets (BuildKit reads this file next to the Dockerfile). A security rule, not a
+# speed measure: docs/proposals/documentation-layout.md.
+*
+!planes/control/backend/
+!docs/guides/
+!docs/concepts/
+!docs/reference/
+# Inside the backend's folder, what the development build leaves out too
+# (planes/control/backend/.dockerignore).
+planes/control/backend/.venv
+planes/control/backend/dev
+planes/control/backend/tests
+planes/control/backend/.pytest_cache
+planes/control/backend/.ruff_cache
+planes/control/backend/.data
+planes/control/backend/.secrets
+planes/control/backend/example.env
+planes/control/backend/coverage.json
+planes/control/backend/Dockerfile
+planes/control/backend/Dockerfile.dev
+**/__pycache__
+**/*.py[cod]

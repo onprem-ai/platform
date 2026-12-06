@@ -391,9 +391,9 @@ install_control_plane ||
   fail "the control plane runs, but its join token for the inference node of this machine was not made (the lines above say why). Add the node from Servers, Add Inference Node instead."
 "$ROOT_DIR/onprem-ai-node" install "$@" --join-token-file "$ROOT_DIR/join-token" --control-plane-gateway-address "${GATEWAY_ADDRESS:-127.0.0.1}"'
 # What the one sudo call does, and what runs as root afterwards. The facts are
-# docs/security-overview.md's ("Privileged access at runtime"); a change there
+# docs/concepts/security-overview.md's ("Privileged access at runtime"); a change there
 # changes these lines in the same commit.
-SECURITY_URL=https://github.com/onprem-ai/platform/blob/main/docs/security-overview.md
+SECURITY_URL=https://github.com/onprem-ai/platform/blob/main/docs/concepts/security-overview.md
 NODE_RUNS="      - The inference node runs as its own unprivileged account (onprem-ai),
         with no sudo, no Docker socket and no privileged containers."
 CONTROL_PLANE_RUNS="      - The control plane's services run as unprivileged users, with no

@@ -26,7 +26,7 @@ const (
 	// builds nothing, so the same program is a release candidate first and
 	// the stable release later, and only the release server knows which
 	// candidate was promoted (docs/architecture/updates.md).
-	StableReleaseVersion = "5.10.3"
+	StableReleaseVersion = "5.10.4"
 )
 
 // ReleaseCandidateVersion is the release candidate this program was built

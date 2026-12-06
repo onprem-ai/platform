@@ -9,7 +9,7 @@
  * - every route the pages call declares `admin_ui()`, and
  * - every route that declares it is called by a page, and
  * - every control plane route the pages call is served at all, apart from the
- *   calls docs/flagged-gaps.md lists as not yet served -- a list that may
+ *   calls docs/proposals/flagged-gaps.md lists as not yet served -- a list that may
  *   only shrink.
  *
  * Both sides are read as source text: the backend's route decorators (each router's

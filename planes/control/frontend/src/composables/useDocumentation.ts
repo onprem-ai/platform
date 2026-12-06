@@ -208,6 +208,17 @@ function resolveRelativeDocumentationSlug(currentPageSlug: string, hrefPath: str
   return resolvedUrl.pathname.replace(/^\//, '').replace(/\.md$/, '')
 }
 
+/** An address that names its own site: one with a scheme ('https://...') or one
+ * that starts with '//'. It is never a path between documents. */
+const FULL_ADDRESS = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
+
+/**
+ * Turns a relative link to a published document into the Documentation page's own
+ * address of it. A relative link to a '.md' file that is no published document
+ * becomes plain text: the documentation ships without the rest of the repository,
+ * so the link would lead nowhere. A full address ('https://...') is left as it is,
+ * also when it ends in '.md': it names a file on another site.
+ */
 function rewriteDocumentationLinks(
   html: string,
   knownSlugs: Set<string>,
@@ -215,7 +226,10 @@ function rewriteDocumentationLinks(
 ): string {
   return html.replace(
     /<a href="([^"]+?\.md)(#[^"]*)?">([\s\S]*?)<\/a>/g,
-    (_match, hrefPath: string, hashFragment: string | undefined, linkText: string) => {
+    (match, hrefPath: string, hashFragment: string | undefined, linkText: string) => {
+      if (FULL_ADDRESS.test(hrefPath)) {
+        return match
+      }
       const slug = resolveRelativeDocumentationSlug(currentPageSlug, hrefPath)
       if (!knownSlugs.has(slug)) {
         return linkText

@@ -61,6 +61,7 @@ def test_every_skill_is_listed_with_its_description() -> None:
     assert skills
     for skill in skills:
         assert f"- `{skill.name}`: {skill.description}" in text
+    assert '`POST /api/v1/agent-skills/get` (body: `{"name": "<skill>"}`)' in text
 
 
 def test_without_a_host_the_text_names_paths_only() -> None:

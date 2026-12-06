@@ -74,7 +74,7 @@ def llms_txt(origin: str, release: str, skills: list[SkillSummary]) -> str:
 
 ## Skills
 
-Step-by-step procedures for the most common tasks. Load the skill that matches your task before you start, and follow it: over MCP with `agent_skills_read`, or with `GET /api/v1/agent-skills/list` and `POST /api/v1/agent-skills/get` (body: `{"name": "<skill>"}`).
+Step-by-step procedures for the most common tasks. Load the skill that matches your task before you start, and follow it: over MCP with `agent_skills_read`, or with `GET /api/v1/agent-skills/list` and `POST /api/v1/agent-skills/get` (body: `{{"name": "<skill>"}}`).
 
 {skill_lines}
 

@@ -1,6 +1,6 @@
 ---
-title: Measuring a Model's GPU Memory
-order: 19
+title: Measuring GPU memory
+order: 21
 description: Load a model, benchmark it, and measure the GPU memory it really holds at its peak (weights, drafters, CUDA graphs, overhead, KV cache); compare the peak with the profile's hardware booking, and write the measurement into the profile.
 ---
 
@@ -186,4 +186,4 @@ neighbours on the GPU were promised.
   booking without raising the booking: the profile check warns about it.
 - **The engine's own budget already above the hardware booking:** the engine is told
   more than the replica may hold. Report it: the engine booking, or the share in
-  `compose.yaml`, is wrong (see [Tuning a model's performance](./tuning-model-performance.md)).
+  `compose.yaml`, is wrong (see [Optimizing model deployments](./optimizing-model-deployments.md), "Engine options").

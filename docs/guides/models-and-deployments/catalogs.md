@@ -47,6 +47,8 @@ Then:
 5. Optionally enter a **Name**, for example `acme-models`: lowercase letters, digits and single hyphens, unique among the catalogs. The control plane gives every catalog an id of its own; the name is what the pages show instead of it.
 6. Choose **Add catalog**. The control plane fetches the repository right away. The catalog's **Status** shows when it finished, or why it could not.
 
+- **API and MCP**: `POST /api/v1/model-catalog/catalogs/add` (`model_catalog_change`, operation `catalogs_add`) adds a catalog: with `source_location` it follows that upstream, without it the catalog has no upstream. `dry_run` set to `true` is **Check source**. `GET /api/v1/model-catalog/catalogs/list` lists the catalogs with their ids.
+
 One repository can be added several times, each with its own branch, tag or commit and subdirectory: for example the `main` branch to try new profiles and a tag for the ones you deploy, or one catalog for each GPU directory.
 
 The repository must be readable without signing in; repositories that need a user name, password or token are not supported yet. Never put a user name or password in the address: the control plane refuses it, because the address is stored and shown.
@@ -67,7 +69,22 @@ A catalog without an upstream is changed on the control plane, three ways, all o
 
 A draft is a branch of a catalog without an upstream. Its profiles are imported, checked and deployable like the catalog's, while everyone else keeps using the catalog. Start one on the catalog's page under **Drafts**, change its profiles as above, deploy and test them, then **Publish** it into the catalog or **Discard** it. Publishing is refused when the catalog changed since the draft started; the message says how to carry your changes over. Models deployed from a draft keep running after it is published or discarded.
 
+A draft starts from what the catalog holds, so a catalog nothing was committed to yet has no drafts: commit its first files to the catalog itself.
+
+- **API and MCP**: `POST /api/v1/model-catalog/catalogs/drafts/create` (`model_catalog_change`, operation `catalogs_drafts_create`) starts a draft of a catalog under a `draft_name`. The draft is listed as a catalog of its own, with a `model_catalog_id` of its own: the file calls above change it under that id. `.../drafts/publish` and `.../drafts/discard` take that id as `draft_model_catalog_id`.
+
 To see what a profile would run before deploying it, deploy it with `dry_run` set to `true` (`POST /api/v1/inference-services/deploy`, or the `deploy` operation over MCP). The control plane runs every check a deploy runs and answers the compose file and the other files it would send to the inference node, rendered onto the GPUs you named, with the deploy's warnings. Nothing is deployed, booked or downloaded.
+
+## Propose a profile to an upstream repository
+
+A profile you added or changed in a catalog of your own reaches the people who follow an upstream catalog, such as the official one, only when the upstream repository holds it. A pull request there proposes it. Your catalog and the upstream are two repositories with two histories, so the profile's directory is copied over, not merged.
+
+1. Publish the draft, so your catalog holds the final files: the model name clients use, the benchmark file of the final settings, the measured memory and the journal.
+2. Clone your catalog. Its page shows the clone command; over the API or MCP, `GET /api/v1/model-catalog/catalogs/git-access` (`model_catalog_read`, operation `catalogs_git_access`) answers the address. git asks for a user name and a password: the password is a control plane API key that may read catalogs (`model-catalog:read`), the user name anything.
+3. Clone the upstream repository, or your fork of it, and make a branch.
+4. Copy the profile's whole directory to the same place in the upstream clone: below the directory of its GPU product. For a changed profile, replace the directory's files, and keep the upstream's earlier `journal/` entries and `benchmarks/` files beside the new ones.
+5. Commit, push the branch and open the pull request. Say in it what the GPUs were, what was measured, and which journal entry holds the detail.
+6. When the pull request is merged, check the upstream catalog for updates and update it ("Check for updates and apply them"). Deploy the model from the upstream catalog from then on. A service deployed from your copy keeps running it; to move it, deploy the model from the upstream catalog as a new service and undeploy the old one. Then delete the copy from your catalog, so the model is listed once.
 
 ## What the control plane checks in a profile
 

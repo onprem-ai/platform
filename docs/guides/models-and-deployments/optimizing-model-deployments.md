@@ -1,0 +1,78 @@
+---
+title: Optimizing model deployments
+order: 19
+description: Make a model faster on its GPUs with a guided search, one engine option per round, each measured with a short probe at a few chosen concurrency levels, the full benchmark once on the winner, and a pull request for the result.
+---
+
+A model's speed on a GPU depends on its checkpoint, its engine and the engine's options in the profile's `compose.yaml`. The defaults are rarely the best for one GPU. This guide finds better settings with a guided search, not a grid of every value: change one option per round and measure it with a short probe at a few concurrency levels; run the full benchmark once, on the settings you chose; then propose them. The `optimize-model` skill runs these steps. A model that no catalog holds yet starts with [Adding a new model](./adding-a-new-model.md).
+
+## Before you start
+
+- **Work in a draft.** Change the profile in a draft of a catalog without an upstream (see [Catalogs](./catalogs.md), "Try changes in a draft"). To tune a profile of a catalog that follows an upstream, duplicate it into a catalog without one first. Everyone else keeps deploying the published profile while you work.
+- **Give the draft its own model name.** The API gateway sends a model's requests to every inference service with that model name. A test service that keeps the published name receives real clients' requests: your measurements are wrong, and a setting under test answers real clients. In the draft, change `api.routing_model_id` in `ai-deploy.yaml` (for example add `-tuning`), and the engine's served model name in `compose.yaml` to the same value. Set both back before you publish.
+- **Use a GPU like the one the model runs on.** A result on another GPU model, or another number of GPUs, does not carry over.
+- **Agree on the plan with the operator first**: the model, the GPUs, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test service.
+
+## Know the model and list the options
+
+Most of the result is decided by reading, before any GPU time. Read what this model, checkpoint, engine and GPU offer: [Adding a new model](./adding-a-new-model.md), "Research", lists what to read, also for a profile someone else wrote. Read the profile's `journal/` too: what was tried before, and why a setting is what it is.
+
+- **The levers.** Write the candidate options in the order you expect them to matter: the speculative length, the KV cache and context, the scheduler limits, kernels and backends (the start-up log names a missing tuned kernel configuration), options that change with the load. Only what this model, engine and GPU support goes on the list.
+
+## Check the answers first
+
+A faster model that answers worse is a failed result. With the baseline settings, run the answer checks of [Adding a new model](./adding-a-new-model.md), "Check the answers", and repeat them in every round that can change answers (precision, quantization, speculative settings that are not lossless).
+
+## The probe
+
+A round is decided with a short probe, not the full benchmark: the full benchmark runs every level of every workload and takes up to an hour, the probe a few minutes.
+
+- Run it as a benchmark at chosen levels: `inference_services_change`, operation `replicas_benchmark_start`, with `workloads` naming one workload (usually `mixed-load/1.1.0`; `max-prefill/1.0.0` for a change to prefill; `coding-greedy/1.0.0` for a speculative decoding setting) and `concurrency_levels` naming the levels, for example `[1, 16, 64, 256]`. The load generator measures exactly those levels, in that order, the same way the benchmark measures each level, and no plateau ends the workload: its `stop_reason` is `requested-levels`.
+- `requests_per_level` (at least 4) sets how many requests each level measures, instead of the workload's at least 20 and at least twice the level. Fewer requests finish a level sooner and give rougher percentiles; at level 1 the 20 requests of the full benchmark take minutes on a large model.
+- The probe offers no benchmark file to commit (`benchmark_file` is null): read its figures from `results` of `replicas_benchmark_get`. A model card shows the newest committed benchmark file, and a probe of a few levels must never stand in for a full benchmark there.
+- Every request has a unique prompt (no prefix cache or speculative cache answers it from an earlier request) and, where the engine can ignore the end-of-sequence token, a fixed answer length. After a warm-up the level measures a window and counts only the tokens generated inside it: decode tokens per second, the inter-token latency, time to first token and prefill tokens per second.
+- Do not probe a speculative decoding setting with `mixed-load` or `max-decode`: their prompts are random words and their answers continue past the end, which a drafter guesses far too rarely or far too often, so the speed they show is not the speed clients get. Probe it with `coding-greedy/1.0.0` ([Measuring model performance](./measuring-model-performance.md), "The coding benchmark"), whose real prompts are answered to their natural end.
+- Levels: 1 (one user), a middle one and a high one; add a level only when a change targets it. In `mixed-load`, the lengths come from one seeded draw across the levels, so a probe that skips levels sends each level other lengths than the full benchmark does (the same distribution, not the same requests): compare probes with probes.
+- Calibrate it once against the full benchmark at two levels, and repeat one run: the spread between runs is the noise. Decide on the inter-token latency and per-user speed, which repeat within a few percent; a throughput difference inside the noise is not a result. Discard the first run after a deploy.
+- Keep the method identical across the rounds of one session: the same workload, levels and `requests_per_level`.
+
+## One round
+
+1. Change one option in the draft's `compose.yaml` and commit it, with a message that names the option and its new value.
+2. Redeploy the test service (`inference_services_change`, operation `redeploy`), and wait until its replica is ready.
+3. Repeat the answer checks the change could affect.
+4. Probe at the agreed levels.
+5. Read the engine's own figures: KV cache size and use, running and waiting requests, preemptions, the speculative acceptance rate.
+6. Keep the change only when it wins where the goal needs it. Stop a direction when it loses at every level; when a numeric value wins, try one value on each side. When a setting wins at one end and loses at the other (one user against many), look for an option that adapts to the load, and check that the engine supports the combination.
+7. Write the round in the journal at once: the option, the value, the numbers, the engine's figures, and what you saw.
+
+A round where the engine does not start (out of GPU memory, a refused option) is a result too. Read the replica's log ([Model logs](./model-logs.md)), write down why, set the option back, and continue.
+
+## Engine options
+
+The options most rounds change, in the two engines most profiles use. The research decides their order for one model.
+
+| Order | vLLM | SGLang | What it changes |
+|---|---|---|---|
+| 1 | the engine booking (`runtime.engine_memory_booking_bytes_per_device` in `ai-deploy.yaml`) | `--mem-fraction-static` | how much GPU memory the engine takes; more leaves more room for the KV cache, too much fails at start or under load. For vLLM the deploy writes `--gpu-memory-utilization` from the engine booking, so change the booking, not the flag; keep the hardware booking above it by the overshoot measured under load ([measuring GPU memory](measuring-gpu-memory.md)) |
+| 2 | `--max-model-len` | `--context-length` | the longest request; a shorter limit leaves room for more requests at once |
+| 3 | `--kv-cache-dtype fp8` | `--kv-cache-dtype fp8_e4m3` | the KV cache's precision; FP8 by default ([Adding a new model](./adding-a-new-model.md), "Research"), it holds about twice the tokens |
+| 4 | `--max-num-seqs` | `--max-running-requests` | how many requests run at once |
+| 5 | `--max-num-batched-tokens` | `--chunked-prefill-size` | how many prompt tokens one step takes; higher helps time to first token, lower helps a steady token rate |
+| 6 | speculative decoding (`--speculative-config`) | `--speculative-algorithm` | a draft model or the model's own extra heads guess tokens; on from the baseline when the model has it, and its length is tuned |
+
+The engines' own guides explain every option: vLLM's [Optimization and Tuning](https://docs.vllm.ai/en/latest/configuration/optimization/) and [Engine Arguments](https://docs.vllm.ai/en/stable/configuration/engine_args/), and SGLang's [Hyperparameter Tuning](https://docs.sglang.io/docs/advanced_features/hyperparameter_tuning) and [Server Arguments](https://docs.sglang.io/docs/advanced_features/server_arguments).
+
+The engine's log says what an option did. vLLM logs the KV cache size in tokens, and warns when it preempts requests for lack of KV cache. SGLang logs `max_total_num_tokens` and `available_gpu_mem` before it is ready: 5 to 8 GB left is a good value.
+
+## Finish
+
+1. Commit the chosen settings, redeploy them and run the full benchmark on exactly them ([Measuring model performance](./measuring-model-performance.md)), reading the replica's GPU memory every half minute ([Measuring GPU memory](./measuring-gpu-memory.md)). Commit the run's benchmark file, and add `journal` naming the session's entry. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
+2. Set the model name back to the published one, in `ai-deploy.yaml` and in `compose.yaml`.
+3. Undeploy the test service.
+4. Publish the draft. The operator then redeploys the production service to run the new options.
+5. When the profile came from a catalog that follows an upstream, propose the result there as a pull request ([Catalogs](./catalogs.md), "Propose a profile to an upstream repository"). Until it is merged, only your own catalog holds the faster settings.
+
+## The journal
+
+Each tuning session is one file in the profile's `journal/` directory, named with its date (`2026-11-08-kv-cache-sweep.md`). Write the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter with the reason for each that is not FP8, how the probe measured, every round (option, value, result, what you saw), and what to try next. Failed rounds belong in it: they explain why a setting is what it is.

@@ -40,11 +40,11 @@ Before you call an operation the first time, read its arguments with
   hardware booking. When it has none, propose one: the amount the engine ran with so far
   (the `Desired GPU memory utilization is (…, … GiB)` line of an earlier deployment log,
   or the journal's figure), and keep the hardware booking. Write it, with `$schema` at
-  the version that defines it, into the draft or copy you measure, so the measurement is
+  the version that defines it, into the draft you measure (step 5), so the measurement is
   of the profile as it will run. SGLang's `--mem-fraction-static` is used as written:
   there the engine booking is checked against it (`replica.engine-gpu-memory`).
 - The measurement needs a replica of exactly this profile that no client uses while it
-  is benchmarked. Propose a test service to the operator: the draft or copy, its own
+  is benchmarked. Propose a test service to the operator: the draft, its own
   model name (so the API gateway sends it no client's request), its GPUs (the product
   and count `hardware.gpu` names), and what must move to free them. Wait for the
   confirmation. Never change the production service without it, and never publish.
@@ -107,10 +107,10 @@ Before you call an operation the first time, read its arguments with
 
 ## 5. Write it
 
-- A catalog that follows an upstream takes no changes: duplicate the profile into a
-  catalog without an upstream first (`model_catalog_change`, operation
-  `catalogs_files_duplicate_deploy_profile`), or create a draft
-  (`model_catalog_change`, operation `catalogs_drafts_create`).
+- Write into a draft of a catalog without an upstream (`model_catalog_change`,
+  operation `catalogs_drafts_create`). A catalog that follows an upstream takes no
+  changes and has no drafts: duplicate the profile into the draft (operation
+  `catalogs_files_duplicate_deploy_profile`).
 - Write `runtime.engine_memory_booking_bytes_per_device` (when you set it in step 1),
   `runtime.measured_gpu_memory_bytes_per_device` and
   `runtime.measured_kv_cache_tokens_per_replica` into `ai-deploy.yaml`, with `$schema`

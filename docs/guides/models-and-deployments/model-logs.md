@@ -4,7 +4,7 @@ order: 17
 description: Read a model's deployment log, even days later, follow a running model's live output from the Servers page, and read an inference node's own, kernel and out-of-memory daemon logs through the API.
 ---
 
-**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/investigate-failing-model).
+**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/investigate-failing-model/SKILL.md).
 
 ## Where the logs are
 

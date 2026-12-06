@@ -6,7 +6,7 @@ description: Make a model faster on its GPUs with a guided search, one engine op
 
 A model's speed on a GPU depends on its checkpoint, its engine and the engine's options in the profile's `compose.yaml`. The defaults are rarely the best for one GPU. This guide finds better settings with a guided search, not a grid of every value: change one option per round and measure it with a short probe at a few concurrency levels; run the full benchmark once, on the settings you chose; then propose them. A model that no catalog holds yet starts with [Adding a new model](./adding-a-new-model.md).
 
-**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/optimize-model).
+**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/optimize-model/SKILL.md).
 
 ## Before you start
 
@@ -46,7 +46,7 @@ With more than one confirmed GPU, a round measures one setting per GPU at the sa
 
 1. **One test service per GPU.** Deploy the draft's profile once for each GPU (`inference_services_change`, operation `deploy`, each with one replica on its own GPU). The first service runs the draft as committed. Each other service runs a setting of its own without a commit: pass the changed `compose.yaml` whole in `deploy_profile_file_replacements`. `inference_services_read`, operation `get_running_deploy_profile`, answers what a service runs.
 2. **Check once that parallel figures are valid.** The services share the machine's CPU cores, host memory and disk, and each probe runs its own load generator on the machine. Run the same settings on every confirmed GPU, probe them at the same time, and compare each level with the figures of one service probed alone. Use parallel rounds at the levels that agree within the noise. A level that does not agree is measured with one service at a time.
-3. **Check the host first.** Every replica books host memory, and the profile's container memory limit applies to each. `propose_replica_placement` answers the free host memory and how many more replicas fit (`replicas_that_fit`).
+3. **Check the host first.** Every replica books host memory, and the profile's container memory limit applies to each. `propose_replica_placement` answers the free host memory and how many more replicas fit (`replicas_that_fit`). A deploy on a further GPU can carry the warning `host-ram-insufficient`: the host memory that all replicas book together is above the machine's memory. The deploy still goes ahead. Before you continue, the operator compares what the replicas really use with what they book: `propose_replica_placement` answers both for each replica of the node (`container_memory_used_bytes` and `host_ram_allocated_bytes` under `host_ram`).
 4. **Then run the rounds as below, one setting per GPU.** Start the probes of one round together. In the journal, name the GPU of every figure. A setting that wins is committed to the draft, so the next round starts from it on every GPU.
 5. **The full benchmark runs alone.** Undeploy the other test services before the full benchmark and the GPU memory measurement of "Finish".
 

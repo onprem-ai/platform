@@ -6,7 +6,7 @@ description: Bring a model that no catalog holds yet into a catalog, from the re
 
 A model is deployed from a deploy profile in a catalog ([Catalogs](./catalogs.md)). To add a model, you write its profile in a draft of a catalog of your own, start it on the GPUs it is meant for, check its answers, measure it, and publish it. The steps below are in that order. Every step names the page in the browser and the call over the API or MCP.
 
-**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/optimize-model).
+**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/optimize-model/SKILL.md).
 
 ## Before you start
 

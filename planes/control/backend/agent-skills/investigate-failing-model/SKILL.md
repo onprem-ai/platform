@@ -39,7 +39,8 @@ docs:guides/models-and-deployments/model-logs.md.
   code, out of memory, restarts.
 - What runs on its GPUs: `inference_nodes_compute_devices_read`, operation
   `inspect_processes`. A process that is not the replica's may hold the GPU memory.
-- Its load: query its metrics (look the names up with `list_time_series_names` first).
+- Its load: query its metrics (`time_series_read`, operation `list_names` for the names,
+  then `query`).
 
 ## 4. Slow, not down
 

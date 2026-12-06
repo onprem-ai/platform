@@ -29,15 +29,15 @@ The rules for the two together:
 A guide that has a skill names it in one line near the top: directly below the guide's introduction, or as the guide's first line when it starts with a heading. Write one line for each skill of the guide:
 
 ```markdown
-**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/optimize-model).
+**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/optimize-model/SKILL.md).
 ```
 
 The line holds both ways to the skill, because a reader is in one of two places:
 
 - **On an installed control plane**: `agent_skills_read`, operation `get`, answers the version that matches the installed release.
-- **In the repository**: the link opens the skill's folder, which holds its `SKILL.md`.
+- **In the repository**: the link opens the skill's `SKILL.md`.
 
-Link to the skill's folder with its full `https://github.com/` address, and not to the file `SKILL.md`. The Documentation page keeps a link only when its target is a published document, or when its address does not end in `.md`. It shows every other link whose address ends in `.md` as plain text, also a full `https://` address. A relative path out of `docs/` has the same result, and the documentation ships without the rest of the repository.
+Link to the file with its full `https://github.com/` address, never with a relative path out of `docs/`. The documentation ships without the rest of the repository, so the Documentation page shows a relative link to a file that is no published document as plain text. It keeps a full address as a link.
 
 The control plane's tests read every skill and every guide: a skill that no guide names in this line fails, a skill that does not name those guides at its top fails, and a line that names a skill that does not exist fails.
 

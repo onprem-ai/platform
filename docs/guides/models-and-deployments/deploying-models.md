@@ -4,9 +4,9 @@ order: 14
 description: Deploy a model as one inference service with any number of replicas on any inference nodes, and read the GPU memory each replica allocates.
 ---
 
-**Agent skill:** `deploy-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `deploy-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/deploy-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/deploy-model).
+**Agent skill:** `deploy-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `deploy-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/deploy-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/deploy-model/SKILL.md).
 
-**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/investigate-failing-model).
+**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/investigate-failing-model/SKILL.md).
 
 ## One service, a list of replicas
 

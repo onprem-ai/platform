@@ -56,14 +56,14 @@ def test_every_shipped_skill_points_to_documents() -> None:
 
 #: The standard line a guide names its skill with
 #: (docs/architecture/writing-skills-and-guides.md, "The standard line"): the skill's
-#: name, how to read the installed version, and the link to its folder in the repository.
+#: name, how to read the installed version, and the link to its file in the repository.
 _STANDARD_SKILL_LINE = re.compile(
     r"^\*\*Agent skill:\*\* `(?P<name>[a-z0-9-]+)` .*"
     r"`agent_skills_read`, operation `get`, `name` `(?P<read_name>[a-z0-9-]+)` "
     r"\(`POST /api/v1/agent-skills/get`\)\. Source: "
-    r"\[agent-skills/(?P<link_text>[a-z0-9-]+)\]"
-    r"\(https://github\.com/onprem-ai/platform/tree/main/planes/control/backend/"
-    r"agent-skills/(?P<link_name>[a-z0-9-]+)\)\.$",
+    r"\[agent-skills/(?P<link_text>[a-z0-9-]+)/SKILL\.md\]"
+    r"\(https://github\.com/onprem-ai/platform/blob/main/planes/control/backend/"
+    r"agent-skills/(?P<link_name>[a-z0-9-]+)/SKILL\.md\)\.$",
     re.MULTILINE,
 )
 _ANY_SKILL_LINE = re.compile(r"^\*\*Agent skill:\*\*.*$", re.MULTILINE)

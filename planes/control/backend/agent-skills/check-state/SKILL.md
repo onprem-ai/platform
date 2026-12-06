@@ -8,8 +8,8 @@ description: >-
   one part, before any change and when nothing is known to be broken yet.
 ---
 
-What the Status page shows for people is in docs:guides/getting-started.md ("Check Service
-Health"); what the agent may do is in docs:guides/devops-agent/using-the-devops-agent.md.
+The same check for people, with the page for each area, is in
+docs:guides/errors-and-debugging/checking-the-platform-state.md.
 
 Read only the areas the question needs, in this order: an area further down often
 explains a problem higher up. Every command below only reads. Start with the live

@@ -171,7 +171,7 @@ reports green. The workflow never holds a signing key.
   their form. Installed code cannot change, and the platform's readers must tolerate
   only new fields ([updates.md](../architecture/updates.md), "What more than one release
   reads is read tolerantly").
-- **The first step is not checked.** An installation updates to release N with the
+- **The first step is not checked.** An installation updates to the first release with the checks, with the
   program it has, which does not check. Every step after that is checked.
 - **Rollback is not affected.** It goes back to the release already on the machine.
 - **Mirrors** for installations without internet access should copy the `.sigstore.json`

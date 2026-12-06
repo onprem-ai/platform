@@ -6,6 +6,10 @@ description: What the DevOps Agent is and what it can do: a chat in the control 
 
 The DevOps Agent is a chat in the control plane. You ask in your own words, for example "why is this model slow?", and it reads the platform's state, finds the cause and proposes the next step. It works with the same commands as the pages of the control plane, so what it reports is what the pages show.
 
+**Agent skill:** `check-state` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `check-state` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/check-state](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/check-state).
+
+**Agent skill:** `triage-alert` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `triage-alert` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/triage-alert](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/triage-alert).
+
 The DevOps Agent is a beta feature. An administrator switches it on under **Configuration → Beta features**. The **DevOps Agent** page is then in the menu.
 
 ## What you need

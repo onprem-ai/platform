@@ -7,6 +7,10 @@ description: >-
   page, or asks why a GPU, inference node or model is alerting.
 ---
 
+What the agent may do, and how it asks before a change, is in
+docs:guides/devops-agent/using-the-devops-agent.md. What each rule means is in the
+concepts that step 2 names.
+
 ## 1. Read the alert
 
 - `alerts_read`, operation `rules` with `state` `firing` (`include_definitions` true for

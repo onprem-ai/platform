@@ -4,6 +4,8 @@ order: 21
 description: Load a model, benchmark it, and measure the GPU memory it really holds at its peak (weights, drafters, CUDA graphs, overhead, KV cache); compare the peak with the profile's hardware booking, and write the measurement into the profile.
 ---
 
+**Agent skill:** `measure-gpu-memory` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `measure-gpu-memory` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/measure-gpu-memory](https://github.com/onprem-ai/platform/tree/main/planes/control/backend/agent-skills/measure-gpu-memory).
+
 A deploy profile states two amounts of GPU memory for each GPU a replica runs on:
 
 - **The hardware booking** (`hardware.gpu.memory_bytes_per_device`): the memory the

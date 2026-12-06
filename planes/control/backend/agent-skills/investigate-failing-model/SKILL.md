@@ -8,7 +8,8 @@ description: >-
 ---
 
 What each replica stage and availability means is in docs:guides/models-and-deployments/deploying-models.md
-("After you deploy"). Read it first when a stage is unclear.
+("After you deploy"). Read it first when a stage is unclear. Which log holds what is in
+docs:guides/models-and-deployments/model-logs.md.
 
 ## 1. Where it stands
 
@@ -31,7 +32,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
   (docs:guides/models-and-deployments/model-logs.md says which is which). Find the deployment log with
   `logs_read`, operation `list`, and search it with operation `read`, like grep:
   `pattern` (for example `error|Traceback|out of memory`), `ignore_case`,
-  `context_lines`, `tail_lines`. Never read a long log whole.
+  `context_lines`, `tail_lines`. Never read a long log whole. The log of a start is
+  readable when the start has finished; until then `list` answers `readable` false
+  with the reason.
 - Its containers: `inference_nodes_containers_read`, operation `inspect`: state, exit
   code, out of memory, restarts.
 - What runs on its GPUs: `inference_nodes_compute_devices_read`, operation

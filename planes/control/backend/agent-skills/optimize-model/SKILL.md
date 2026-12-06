@@ -20,6 +20,10 @@ settings.
 
 ## 0. Agree on the plan and keep the clock
 
+- Access: a control plane API key whose scopes name `model-catalog:write`
+  (docs:guides/automation/apis-and-cli.md, "API access for an agent"). For the answer
+  checks, make an API gateway key (`api_gateway_change`, operation `keys_create`) and
+  revoke it at the end (operation `keys_revoke`).
 - Find the model: the inference service, its deploy profile and catalog, the GPUs its replica
   runs on (`inference_services_read`). Read the profile's `compose.yaml`, `ai-deploy.yaml`
   and latest `journal/` entries (`model_catalog_read`, operation `catalogs_files_read`): what
@@ -41,15 +45,19 @@ settings.
 Most of the result is decided here, by reading; up to half an hour. "Research" in
 docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
-- **Precision: FP8 by default.** The model weights, the KV cache and any drafter are FP8, or
-  a smaller format where the publisher or engine recommends one for this GPU (NVFP4 on
-  Blackwell). Set the KV cache precision explicitly: an engine's default is the model's
-  16-bit type. Without a trusted FP8 checkpoint, quantize the official weights at load time
-  rather than serve 16-bit. 16-bit is used only for a specific reason: an explicit
-  recommendation by the publisher or the engine against FP8 for this model, or a quality
-  loss your answer checks measured. A missing recommendation for FP8 is not a reason. The
-  journal names the precision of all three, and quotes each reason for 16-bit with a link to
-  its source.
+- **Precision: FP8 by default.** The target for the model weights, the KV cache and any
+  drafter is FP8, or a smaller format where the publisher or engine recommends one for this
+  GPU (NVFP4 on Blackwell). Without a trusted FP8 checkpoint, quantize the official weights
+  at load time rather than serve 16-bit. 16-bit is used only for a specific reason: an
+  explicit recommendation by the publisher or the engine against FP8 for this model, or a
+  quality loss your answer checks measured. A missing recommendation for FP8 is not a reason.
+- **The baseline is a verified recipe, unchanged.** Start from the publisher's or the
+  engine's verified recipe for this GPU, and add or change no KV cache option in it. The
+  engine chooses the KV cache type from the checkpoint and the GPU: read the type it chose
+  from the start-up log (step 3), never assume it. Change the KV cache type only as a round
+  of its own (step 4), with the answer checks: an engine can refuse a type that you name.
+  The journal names the precision of all three (the KV cache's as the log states it), and
+  quotes each reason for 16-bit with a link to its source.
 - **Speculative decoding: check for it, and use it when it exists.** Built-in prediction
   heads (MTP, `num_nextn_predict_layers` in `config.json`), a drafter from the publisher, a
   trusted drafter, then a model-free method of the engine. If one exists, the baseline runs
@@ -64,17 +72,19 @@ docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 ## 2. Set up
 
-- A catalog that follows an upstream takes no changes: duplicate only this profile into a
-  catalog without an upstream (`model_catalog_change`, operation
-  `catalogs_files_duplicate_deploy_profile`), or create a draft (`model_catalog_change`,
-  operation `catalogs_drafts_create`).
+- Work in a draft of a catalog without an upstream (`model_catalog_change`, operation
+  `catalogs_drafts_create`). A catalog that follows an upstream takes no changes and has no
+  drafts: duplicate only this profile into the draft (operation
+  `catalogs_files_duplicate_deploy_profile`).
 - Give the profile its own model name, in `ai-deploy.yaml` (`api.routing_model_id`) and in
   `compose.yaml` (the served model name), for example with `-tuning`, so the test service
   gets no client's request. Commit it (`model_catalog_change`, operation
   `catalogs_files_commit`).
 - Deploy it as the test service on the agreed GPUs (`inference_services_change`, operation
   `deploy`, with `dry_run` first), and wait until its replica is ready (`wait_seconds`
-  between checks). docs:guides/models-and-deployments/deploying-models.md explains the deploy.
+  between checks). While it downloads, the bytes and the speed are in the node's transfers
+  (`inference_nodes_model_artifacts_read`, operation `list`, `transfers_by_id`).
+  docs:guides/models-and-deployments/deploying-models.md explains the deploy.
 
 ## 3. Check the answers before any speed number
 
@@ -82,8 +92,10 @@ A faster model that answers worse is a failed result. With the baseline settings
 through the path clients use: every reasoning mode, tool calls (parallel ones if claimed), an
 answer built from a tool result, every input type and API the card claims, a fixed set of
 short questions with known answers repeated several times, and a hidden fact at increasing
-context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
-weights, KV cache tokens, kernels and backends chosen, every warning. Repeat the checks in
+context lengths up to the card's maximum. Read the start-up log, which is readable when the
+start has finished (`logs_read`, operation `list` with the replica's id, then operation `read`
+with `pattern` and `tail_lines`; docs:guides/models-and-deployments/model-logs.md): weights, the
+KV cache's type and tokens, kernels and backends chosen, every warning. Repeat the checks in
 every round that can change answers: precision, quantization, speculative settings that are
 not lossless.
 
@@ -123,15 +135,16 @@ For each lever, one at a time:
 - Commit the chosen settings, redeploy, and run the full benchmark on exactly them
   (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; read it
   with `inference_services_read`, operation `replicas_benchmark_get`, until it is no longer
-  `running`). Read the replica's GPU memory every half minute while it runs: the highest
-  value is the peak (the `measure-gpu-memory` skill). If the machine was lost, bring it back
-  and start again; if the run failed for another reason, find why before you run it again.
+  `running`). Read the replica's peak GPU memory after the run, in one query (the
+  `measure-gpu-memory` skill, step 2). If the machine was lost, tell the operator and start
+  again when it is back; if the run failed for another reason, find why before you run it
+  again.
 - When the full benchmark fails on one workload (a failed request, an engine crash, a
   collapse at some level), never rerun the whole benchmark to test the fix: the workloads that
   passed take most of its hour. Find the cause, change one setting, then run only the failing
-  workload against the replica (`replicas_benchmark_start` with `workloads` naming it, or the
-  load generator with `-workload <name>`) up to and past the level where it failed. Run the
-  full benchmark again only after that workload passes, once, on the final settings.
+  workload against the replica (`replicas_benchmark_start` with `workloads` naming it and
+  `concurrency_levels` naming the level where it failed and the one above). Run the full
+  benchmark again only after that workload passes, once, on the final settings.
 
 ## 6. Finish
 
@@ -144,9 +157,11 @@ For each lever, one at a time:
   cache and drafter with the reasons, every round with its numbers, failed rounds included,
   and the ideas not tried.
 - Set the model name back to the published one, in both files, and commit; check the profile
-  (`model_catalog_read`, operation `deploy_profiles_check`).
-- Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm
-  first: it is destructive).
+  (`model_catalog_read`, operation `deploy_profiles_check`). Correct each error and warning,
+  or review it and write in the journal why it stays.
+- Undeploy every test service (`inference_services_change`, operation `undeploy`; confirm
+  first: it is destructive). Revoke the API gateway key you made, and a control plane API key
+  you made for yourself.
 - Report in a few lines: the baseline, the winner and what made it, the full benchmark's
   headline figures, the memory peak against the booking, what is still open. Publishing the
   draft and redeploying the production service are the operator's decisions: offer them, and

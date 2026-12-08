@@ -7,7 +7,7 @@ profile's agentic benchmark files, checks them against their schema
 each of its benchmarks below the performance view (`shown_agentic_results_by_suite` of the
 catalog listing): a later run of one benchmark replaces only that benchmark's result, and a
 section whose results come from more than one run names each result's run. The office
-bundle is planned.
+bundle is planned, without a judge model (OfficeQA Pro in place of GDP.pdf, 2026-12-08).
 
 ## Why
 
@@ -77,13 +77,74 @@ task: the radar shows where a model is weak, the totals compare models.
 
 | Benchmark | Tasks | What it measures | Grading |
 |---|---|---|---|
-| SpreadsheetBench | 150 | editing real `.xlsx` files: formulas, restructuring, cleanup | the result cells against the solution |
-| OfficeBench | 100 | multi-step tasks across Word, Excel and PDF with tools | programmatic checks on the result files |
-| GDP.pdf | 50 | reasoning over long professional PDFs the task provides | rubric criteria, judged by a model running on the platform |
-| LegalBench-RAG | 100 | finding and citing the passages of a legal corpus that answer a question, with a search tool | precision and recall of the cited passages against the gold passages |
+| SpreadsheetBench | 150 of SpreadsheetBench Verified (400) | editing real `.xlsx` files: formulas, restructuring, cleanup | the result cells against the answer file, after LibreOffice recalculates the formulas |
+| OfficeBench | 100 of 300 | multi-step tasks across Word, Excel, PDF, email and calendar with the benchmark's app tools | the benchmark's own checks on the result files: contains, does not contain, file exists, cell value, exact match |
+| LegalBench-RAG | 100 of 6,889 | finding and citing the passages of a legal corpus (714 contracts, NDAs, merger agreements, privacy policies) that answer a question, with a search tool | precision and recall of the cited characters against the gold passages |
+| OfficeQA Pro | 133 | an agent finds and combines figures in 697 U.S. Treasury Bulletins (1939 to 2025, 89,000 pages, nested tables, footnotes, scans) with file and code tools | the benchmark's `reward.py`: exact match after normalization (0.0 % relative error); 0.1, 1 and 5 % recorded beside it |
 
-About 3.5 to 4 hours per deploy profile. Only GDP.pdf needs a judge; the judge is never the
-model being graded.
+No benchmark of the bundle needs a judge model: every grade is computed by code from the
+result files or the answer. A judge would have to be the same model for every profile ever
+compared, kept and recorded beside the results; the bundle avoids that.
+
+Every benchmark is pinned by dataset revision. A subset is chosen like SWE-bench polyglot's:
+ordered by `sha256(<benchmark id>:<instance id>)` within each group, taken in turn from the
+groups. Radar axes, where the benchmark defines groups:
+
+| Benchmark | Radar axes |
+|---|---|
+| SpreadsheetBench | none: two instruction types (cell level, sheet level), shown as numbers |
+| OfficeBench | 3: one, two and three apps per task |
+| LegalBench-RAG | 4: the source corpora (CUAD, MAUD, ContractNLI, PrivacyQA), 25 questions each |
+| OfficeQA Pro | none defined by the dataset (every question is labelled hard) |
+
+**Settings that keep the bundle about the documents.**
+
+- OfficeQA Pro reads the parsed text Databricks ships with the benchmark (460 MB), not the
+  4 GB of PDFs: the model works with the text and tables, and a text-only profile runs it.
+  The agent has no web access. About 22 % of the questions need an outside figure (for
+  example a historical exchange rate); they stay in the 133 and fail without it, the same
+  for every profile.
+- OfficeBench offers its agent an `llm` app that calls OpenAI by default. The harness points
+  it at the profile being measured, so no document leaves the platform and no other model
+  helps.
+- LegalBench-RAG's MAUD merger agreements reach 1M characters (about 250k tokens), more
+  than many profiles' context: the agent reads through the search tool, never the whole
+  corpus at once.
+- SpreadsheetBench Verified grades identically with LibreOffice and Excel (0 differences on
+  its 400 tasks); the full 912 have a few tasks with Excel 365 functions LibreOffice cannot
+  compute.
+
+**What it needs on the harness host** (estimates from the datasets; the first run measures
+them): about 0.6 GB of data, 5 to 8 GB of container images (OfficeBench's Ubuntu image
+with LibreOffice and Tesseract, SpreadsheetBench's code runner, the OfficeQA agent sandbox),
+8 to 16 GB of RAM for 8 agents at once, about 20 GB of disk with the logs. Time per profile
+is not measured yet; Databricks reports 3 to 5 minutes per OfficeQA question on parsed text
+for frontier agents.
+
+**Published reference.** DeepSeek V4.1 Flash 1017 is reported at 62.4 % on OfficeQA Pro
+(Moonshot's comparison column in the Kimi K3.1 Pro release: the corpus as page images,
+Claude Code as harness, maximum effort); frontier agents in Databricks' own runs reach
+about 61 %. These settings differ from the bundle's, so the numbers are a plausibility check
+for the harness, not a target. The same model is reported up to 8 points apart by
+different labs.
+
+**Tasks the bundle leaves unused.** The rest of each dataset (SpreadsheetBench's other 762
+of 912, OfficeBench's other 200, LegalBench-RAG's other 6,789, OfficeQA Full's 113 easy
+questions) is never graded by the bundle. Work that needs office traffic, for example the
+routing statistics an expert-pruned profile is ranked by, takes it from there, so a profile
+is never measured on the tasks it was built from.
+
+**Considered and not taken.**
+
+- GDP.pdf (Surge AI, 100 expert tasks over long professional PDFs): every task is graded by
+  a model against a rubric of yes/no criteria. A keyword match cannot replace the judge
+  (negations, paraphrases, exclusions, "the document does not say"), and the model being
+  measured cannot judge itself: its judging changes with the profile, and models prefer
+  their own answers. OfficeQA Pro takes its place.
+- MMLongBench-Doc (NeurIPS 2024, 1,082 questions over 135 PDFs of about 48 pages): graded by
+  rules, but one call with the document in the prompt (no tools), a third of the evidence in
+  images, and the best models at its human baseline (about 66 %). Worth adding with
+  vision-capable profiles.
 
 ## What every run records
 
@@ -224,6 +285,16 @@ not with published leaderboards (Aider runs here as pass@1, the leaderboard uses
 attempts).
 
 ## Not decided
+
+- Office: LegalBench-RAG grades by precision and recall, and OfficeQA Pro at four
+  tolerances, while a task line records one outcome. Either a task line gets a score field
+  beside `outcome`, or each benchmark fixes the bar for `passed` (for example recall of at
+  least 0.8; 0.0 % for OfficeQA) and the other values go into the line's details.
+- Office: one attempt per task or three. OfficeQA Pro's 133 tasks move a score by 0.75
+  points per task; three attempts for the baseline pair of a comparison (for example a
+  profile and its pruned variant) would show how large the run-to-run spread is.
+- Office: OfficeQA Pro as page images (as the published 62.4 % was measured) once a
+  profile's vision path is measured, beside the text run.
 
 - Whether the bundles become workloads of the platform's replica benchmark (a run from
   the control plane, a benchmark file in the profile) or stay in `dev/`.

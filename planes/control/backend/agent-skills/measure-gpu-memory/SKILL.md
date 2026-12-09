@@ -77,6 +77,12 @@ Before you call an operation the first time, read its arguments with
   answers no series, sample instead: `inference_services_read`, operation `get`, every
   half minute while the run lasts, its GPU allocations' `vram_used_bytes`, and keep the
   highest value.
+- From the same run, read every container's CPU and host memory with the queries of
+  docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md (`time_series_read`,
+  operation `query`): the median and highest cores, the throttled share, the peak host
+  memory, memory limit hits and out-of-memory kills, once for the start-up window and once
+  for the benchmark's window (`offset` for a window that ended earlier). Never leave a CPU
+  or memory limit as it was guessed.
 - A run that ends `failed` says why in `failure`; fix the cause and run it again. After
   a full run, keep its `benchmark_file` and `benchmark_file_path`: they are written down
   with the measurement. A memory-only run that you stopped writes no benchmark file;
@@ -118,6 +124,12 @@ Before you call an operation the first time, read its arguments with
   entry (`journal/<date>-gpu-memory.md`): the replica, the engine version, the loading
   time, the benchmark's answer, each log line used, the peak, the headroom and the
   overshoot. Set the model name back.
+- Set each container's `deploy.resources` reservations and limits (`cpus`, `memory`) in
+  `compose.yaml` and `hardware.memory.host_bytes` in `ai-deploy.yaml` from the CPU and host
+  memory you read, by the guide's rules ("From the measurement to the profile"), and write
+  the table, the windows and the values set into the journal entry ("The journal"). A CPU
+  limit above the CPU count of the smallest machine the GPU product runs on fails the
+  deploy there: say so when the measurement needs it.
 - After a full run, write its `benchmark_file` as it is, at its `benchmark_file_path` under the
   profile, with one line added at its end: `journal: journal/<date>-gpu-memory.md`. It is
   the benchmark the measurement was taken under; the model card reads its figures.

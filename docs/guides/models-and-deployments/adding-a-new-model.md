@@ -76,10 +76,11 @@ A profile states what was measured, on exactly the `compose.yaml` it is committe
 1. **Optimize it, when the plan asks for more than a working profile**: [Optimizing model deployments](./optimizing-model-deployments.md) changes one engine option per round and measures each with a short probe.
 2. **Run the full benchmark once**, on the final settings, and commit its benchmark file: [Measuring model performance](./measuring-model-performance.md).
 3. **Measure the GPU memory** while the benchmark runs, and write it into `ai-deploy.yaml`: [Measuring GPU memory](./measuring-gpu-memory.md).
+4. **Measure the CPU and host memory** of the start-up and the benchmark from the metrics store, set the containers' reservations and limits and `hardware.memory.host_bytes` from them, and write the measurement in the journal: [Measuring CPU and host memory](./measuring-cpu-and-host-memory.md). The values copied from the closest profile are a guess until then.
 
 ## Finish
 
-1. Write the journal entry of the bring-up in the profile's `journal/` directory, named with its date: the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter, every start that failed with its reason, and what to try next.
+1. Write the journal entry of the bring-up in the profile's `journal/` directory, named with its date: the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter, the measured CPU and host memory with the limits set from them, every start that failed with its reason, and what to try next.
 2. Read the profile check again: no error and no warning is left.
 3. Undeploy the test service.
 4. Publish the draft: **Publish** on the catalog's page, or `POST /api/v1/model-catalog/catalogs/drafts/publish` (`model_catalog_change`, operation `catalogs_drafts_publish`) with the draft's id as `draft_model_catalog_id`. The model is then in your catalog, for every deploy.

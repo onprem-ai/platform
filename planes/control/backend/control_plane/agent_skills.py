@@ -19,8 +19,10 @@ context holds what the task needs and no more:
 A skill is a directory ``agent-skills/<name>/`` holding exactly one file, ``SKILL.md``,
 in the Agent Skills format (https://agentskills.io/specification): YAML frontmatter with
 ``name`` and ``description``, then the markdown body. Its detail lives in the documents,
-never in a ``references/`` or ``scripts/`` directory of its own: one fact has one home,
-and an agent runs nothing but the control plane's commands.
+never in a ``references/`` or ``scripts/`` directory of its own, and an agent runs
+nothing but the control plane's commands. A skill names its guides at its top, and each
+of those guides names the skill; the two may overlap and never contradict each other
+(docs/architecture/writing-skills-and-guides.md).
 
 The skills ship with the control plane, as the documentation does. Every rule below is
 checked when they are read, and the test suite reads them all, so a skill that breaks

@@ -4,14 +4,18 @@ order: 19
 description: Make a model faster on its GPUs with a guided search, one engine option per round, each measured with a short probe at a few chosen concurrency levels, the full benchmark once on the winner, and a pull request for the result.
 ---
 
-A model's speed on a GPU depends on its checkpoint, its engine and the engine's options in the profile's `compose.yaml`. The defaults are rarely the best for one GPU. This guide finds better settings with a guided search, not a grid of every value: change one option per round and measure it with a short probe at a few concurrency levels; run the full benchmark once, on the settings you chose; then propose them. The `optimize-model` skill runs these steps. A model that no catalog holds yet starts with [Adding a new model](./adding-a-new-model.md).
+A model's speed on a GPU depends on its checkpoint, its engine and the engine's options in the profile's `compose.yaml`. The defaults are rarely the best for one GPU. This guide finds better settings with a guided search, not a grid of every value: change one option per round and measure it with a short probe at a few concurrency levels; run the full benchmark once, on the settings you chose; then propose them. A model that no catalog holds yet starts with [Adding a new model](./adding-a-new-model.md).
+
+**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/optimize-model/SKILL.md).
 
 ## Before you start
 
-- **Work in a draft.** Change the profile in a draft of a catalog without an upstream (see [Catalogs](./catalogs.md), "Try changes in a draft"). To tune a profile of a catalog that follows an upstream, duplicate it into a catalog without one first. Everyone else keeps deploying the published profile while you work.
+- **API access.** An agent or a program needs a control plane API key whose scopes name `model-catalog:write`, and an API gateway key to send the model test requests: [Automation via APIs and CLI](../automation/apis-and-cli.md), "API access for an agent".
+- **Work in a draft.** Change the profile in a draft of a catalog without an upstream (see [Catalogs](./catalogs.md), "Try changes in a draft"). To tune a profile of a catalog that follows an upstream, duplicate it into that draft. Everyone else keeps deploying the published profile while you work.
 - **Give the draft its own model name.** The API gateway sends a model's requests to every inference service with that model name. A test service that keeps the published name receives real clients' requests: your measurements are wrong, and a setting under test answers real clients. In the draft, change `api.routing_model_id` in `ai-deploy.yaml` (for example add `-tuning`), and the engine's served model name in `compose.yaml` to the same value. Set both back before you publish.
 - **Use a GPU like the one the model runs on.** A result on another GPU model, or another number of GPUs, does not carry over.
-- **Agree on the plan with the operator first**: the model, the GPUs, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test service.
+- **Find the free GPUs, and ask which you may use.** A session with two GPUs measures two settings in the time of one. List the GPUs of the same product that no replica uses (`inference_services_read`, operation `propose_replica_placement`, answers every GPU of every inference node with its bookings and free memory). Propose to the operator which of them the session uses, and for how long, and use only the GPUs the operator confirmed.
+- **Agree on the plan with the operator first**: the model, the GPUs the operator confirmed, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test services.
 
 ## Know the model and list the options
 
@@ -21,7 +25,7 @@ Most of the result is decided by reading, before any GPU time. Read what this mo
 
 ## Check the answers first
 
-A faster model that answers worse is a failed result. With the baseline settings, run the answer checks of [Adding a new model](./adding-a-new-model.md), "Check the answers", and repeat them in every round that can change answers (precision, quantization, speculative settings that are not lossless).
+A faster model that answers worse is a failed result. The baseline is the profile as it is, or for a new profile the publisher's or the engine's verified recipe for this GPU, unchanged. With the baseline settings, run the answer checks of [Adding a new model](./adding-a-new-model.md), "Check the answers", and repeat them in every round that can change answers (precision, quantization, speculative settings that are not lossless).
 
 ## The probe
 
@@ -36,10 +40,20 @@ A round is decided with a short probe, not the full benchmark: the full benchmar
 - Calibrate it once against the full benchmark at two levels, and repeat one run: the spread between runs is the noise. Decide on the inter-token latency and per-user speed, which repeat within a few percent; a throughput difference inside the noise is not a result. Discard the first run after a deploy.
 - Keep the method identical across the rounds of one session: the same workload, levels and `requests_per_level`.
 
+## Several GPUs: measure settings in parallel
+
+With more than one confirmed GPU, a round measures one setting per GPU at the same time.
+
+1. **One test service per GPU.** Deploy the draft's profile once for each GPU (`inference_services_change`, operation `deploy`, each with one replica on its own GPU). The first service runs the draft as committed. Each other service runs a setting of its own without a commit: pass the changed `compose.yaml` whole in `deploy_profile_file_replacements`. `inference_services_read`, operation `get_running_deploy_profile`, answers what a service runs.
+2. **Check once that parallel figures are valid.** The services share the machine's CPU cores, host memory and disk, and each probe runs its own load generator on the machine. Run the same settings on every confirmed GPU, probe them at the same time, and compare each level with the figures of one service probed alone. Use parallel rounds at the levels that agree within the noise. A level that does not agree is measured with one service at a time.
+3. **Check the host first.** Every replica books host memory, and the profile's container memory limit applies to each. `propose_replica_placement` answers the free host memory and how many more replicas fit (`replicas_that_fit`). A deploy on a further GPU can carry the warning `host-ram-insufficient`: the host memory that all replicas book together is above the machine's memory. The deploy still goes ahead. Before you continue, the operator compares what the replicas really use with what they book: `propose_replica_placement` answers both for each replica of the node (`container_memory_used_bytes` and `host_ram_allocated_bytes` under `host_ram`).
+4. **Then run the rounds as below, one setting per GPU.** Start the probes of one round together. In the journal, name the GPU of every figure. A setting that wins is committed to the draft, so the next round starts from it on every GPU.
+5. **The full benchmark runs alone.** Undeploy the other test services before the full benchmark and the GPU memory measurement of "Finish".
+
 ## One round
 
 1. Change one option in the draft's `compose.yaml` and commit it, with a message that names the option and its new value.
-2. Redeploy the test service (`inference_services_change`, operation `redeploy`), and wait until its replica is ready.
+2. Redeploy the test service (`inference_services_change`, operation `redeploy`), and wait until its replica is ready. When the change needs a download, the bytes and the speed are in the inference node's transfers ([Adding a new model](./adding-a-new-model.md), "The first start").
 3. Repeat the answer checks the change could affect.
 4. Probe at the agreed levels.
 5. Read the engine's own figures: KV cache size and use, running and waiting requests, preemptions, the speculative acceptance rate.
@@ -56,7 +70,7 @@ The options most rounds change, in the two engines most profiles use. The resear
 |---|---|---|---|
 | 1 | the engine booking (`runtime.engine_memory_booking_bytes_per_device` in `ai-deploy.yaml`) | `--mem-fraction-static` | how much GPU memory the engine takes; more leaves more room for the KV cache, too much fails at start or under load. For vLLM the deploy writes `--gpu-memory-utilization` from the engine booking, so change the booking, not the flag; keep the hardware booking above it by the overshoot measured under load ([measuring GPU memory](measuring-gpu-memory.md)) |
 | 2 | `--max-model-len` | `--context-length` | the longest request; a shorter limit leaves room for more requests at once |
-| 3 | `--kv-cache-dtype fp8` | `--kv-cache-dtype fp8_e4m3` | the KV cache's precision; FP8 by default ([Adding a new model](./adding-a-new-model.md), "Research"), it holds about twice the tokens |
+| 3 | `--kv-cache-dtype` | `--kv-cache-dtype` | the KV cache's type. Read the type the engine chose from the start-up log first. Change it only as a round of its own, with the answer checks: an engine can refuse a type that you name, and a smaller type holds more tokens in the same memory ([Adding a new model](./adding-a-new-model.md), "Research") |
 | 4 | `--max-num-seqs` | `--max-running-requests` | how many requests run at once |
 | 5 | `--max-num-batched-tokens` | `--chunked-prefill-size` | how many prompt tokens one step takes; higher helps time to first token, lower helps a steady token rate |
 | 6 | speculative decoding (`--speculative-config`) | `--speculative-algorithm` | a draft model or the model's own extra heads guess tokens; on from the baseline when the model has it, and its length is tuned |
@@ -67,10 +81,10 @@ The engine's log says what an option did. vLLM logs the KV cache size in tokens,
 
 ## Finish
 
-1. Commit the chosen settings, redeploy them and run the full benchmark on exactly them ([Measuring model performance](./measuring-model-performance.md)), reading the replica's GPU memory every half minute ([Measuring GPU memory](./measuring-gpu-memory.md)). Commit the run's benchmark file, and add `journal` naming the session's entry. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
-2. Set the model name back to the published one, in `ai-deploy.yaml` and in `compose.yaml`.
-3. Undeploy the test service.
-4. Publish the draft. The operator then redeploys the production service to run the new options.
+1. Commit the chosen settings, redeploy them and run the full benchmark on exactly them ([Measuring model performance](./measuring-model-performance.md)). Read the replica's peak GPU memory after the run ([Measuring GPU memory](./measuring-gpu-memory.md), "The procedure"), and write the measurement into `ai-deploy.yaml`. Commit the run's benchmark file, and add `journal` naming the session's entry. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
+2. Set the model name back to the published one, in `ai-deploy.yaml` and in `compose.yaml`, and read the profile check: correct each error and warning, or review it and write in the journal why it stays.
+3. Undeploy every test service. Revoke the API gateway key that you made for the tests, and a control plane API key that an agent made for itself.
+4. Publish the draft, and redeploy the production service to run the new options. Both are the operator's decisions: an agent offers them, and runs them only when the operator says so.
 5. When the profile came from a catalog that follows an upstream, propose the result there as a pull request ([Catalogs](./catalogs.md), "Propose a profile to an upstream repository"). Until it is merged, only your own catalog holds the faster settings.
 
 ## The journal

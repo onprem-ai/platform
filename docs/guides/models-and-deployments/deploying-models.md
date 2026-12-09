@@ -4,6 +4,10 @@ order: 14
 description: Deploy a model as one inference service with any number of replicas on any inference nodes, and read the GPU memory each replica allocates.
 ---
 
+**Agent skill:** `deploy-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `deploy-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/deploy-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/deploy-model/SKILL.md).
+
+**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/investigate-failing-model/SKILL.md).
+
 ## One service, a list of replicas
 
 Deploying a model creates one **inference service**: one model, one name that clients send. The service runs as **replicas**. A replica is one running copy of the model on one inference node, on its own GPUs. The API gateway spreads requests across every replica that is serving.
@@ -53,7 +57,7 @@ A new replica goes through stages before it serves. Most of them are expected wo
 
 | Stage | What happens | GPUs | How long | What to do |
 |---|---|---|---|---|
-| **Preparing** (grey, spinner) | The inference node downloads the model weights and container images. The line under the pill shows how much is downloaded. | not used yet | minutes to hours, depending on the model's size and the network | Nothing. A download that makes no progress for one hour stops with the error `model-weight-download-no-progress`, and the replica becomes Blocked. |
+| **Preparing** (grey, spinner) | The inference node downloads the model weights and container images. The line under the pill shows how much is downloaded. The **Downloads** page shows the progress of each download; over the API or MCP, `inference_nodes_model_artifacts_read`, operation `list`, answers each download's bytes and speed in `transfers_by_id`. | not used yet | minutes to hours, depending on the model's size and the network | Nothing. A download that makes no progress for one hour stops with the error `model-weight-download-no-progress`, and the replica becomes Blocked. |
 | **Blocked** (amber) | Every download the replica waits for failed, and nothing moves on its own. | not used | until you act | Read the reason, fix its cause, then retry the download from the inference node's **Downloads**. |
 | **Starting** (blue, spinner) | The replica waits for its GPUs, stops the replica it replaces, frees GPU memory, starts its engine and loads the model. Then the API gateway registers it, and the first test request must pass. | in use | seconds to minutes; loading a large model can take up to 30 minutes | Nothing. Each step has a time limit; a step past its limit makes the replica Failed or Unavailable with the reason. |
 | **Serving** (green) | Clients reach the model through the API gateway. One or two failed test requests in a row keep a replica Serving, with the failure in its reason. | in use | | |

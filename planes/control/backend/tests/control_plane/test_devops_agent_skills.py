@@ -9,6 +9,7 @@ import pytest
 
 from control_plane.config import settings
 from control_plane.devops_agent.prompt import build_system_prompt
+from control_plane.docs_content import DOCUMENTATION_DIRECTORY, GROUP_README_NAME
 from control_plane.agent_skills import (
     DOCUMENT_POINTER_PATTERN,
     MAX_SKILL_BODY_CHARACTERS,
@@ -50,6 +51,84 @@ def test_every_shipped_skill_points_to_documents() -> None:
         assert DOCUMENT_POINTER_PATTERN.search(skill.body), (
             f"skill {summary.name!r} points to no document: a skill holds the steps and "
             "points to the detail"
+        )
+
+
+#: The standard line a guide names its skill with
+#: (docs/architecture/writing-skills-and-guides.md, "The standard line"): the skill's
+#: name, how to read the installed version, and the link to its file in the repository.
+_STANDARD_SKILL_LINE = re.compile(
+    r"^\*\*Agent skill:\*\* `(?P<name>[a-z0-9-]+)` .*"
+    r"`agent_skills_read`, operation `get`, `name` `(?P<read_name>[a-z0-9-]+)` "
+    r"\(`POST /api/v1/agent-skills/get`\)\. Source: "
+    r"\[agent-skills/(?P<link_text>[a-z0-9-]+)/SKILL\.md\]"
+    r"\(https://github\.com/onprem-ai/platform/blob/main/planes/control/backend/"
+    r"agent-skills/(?P<link_name>[a-z0-9-]+)/SKILL\.md\)\.$",
+    re.MULTILINE,
+)
+_ANY_SKILL_LINE = re.compile(r"^\*\*Agent skill:\*\*.*$", re.MULTILINE)
+
+
+def _skills_each_guide_names() -> dict[str, set[str]]:
+    """For each guide that carries standard lines, as the pointer a skill names it by
+    (``docs:guides/<topic>/<file>.md``): the skills its lines name. A line that starts
+    as a standard line and does not keep its form fails here, so a guide never names a
+    skill in a form this test does not read."""
+    guides_directory = DOCUMENTATION_DIRECTORY / "guides"
+    named: dict[str, set[str]] = {}
+    for guide_path in sorted(guides_directory.rglob("*.md")):
+        if guide_path.name == GROUP_README_NAME:
+            continue
+        text = guide_path.read_text(encoding="utf-8")
+        pointer = "docs:guides/" + guide_path.relative_to(guides_directory).as_posix()
+        standard_lines = {found.group(0): found for found in _STANDARD_SKILL_LINE.finditer(text)}
+        for line in _ANY_SKILL_LINE.findall(text):
+            found = standard_lines.get(line)
+            assert found is not None, (
+                f"{pointer}: this line starts as the standard skill line and does not "
+                f"keep its form: {line!r}"
+            )
+            names = {found["name"], found["read_name"], found["link_text"], found["link_name"]}
+            assert len(names) == 1, f"{pointer}: one standard line names several skills: {line!r}"
+            named.setdefault(pointer, set()).add(found["name"])
+    return named
+
+
+def _guides_a_skill_names_at_its_top(body: str) -> set[str]:
+    """The guides a skill points to before its first step (its first ``##`` heading)."""
+    top = re.split(r"^## ", body, maxsplit=1, flags=re.MULTILINE)[0]
+    return {
+        f"docs:{group}/{topic}/{file}" if topic else f"docs:{group}/{file}"
+        for group, topic, file in DOCUMENT_POINTER_PATTERN.findall(top)
+        if group == "guides"
+    }
+
+
+def test_every_shipped_skill_is_named_by_a_guide_and_names_that_guide_at_its_top() -> None:
+    """A guide and its skill describe the same work, so each names the other: a skill no
+    guide names is one a reader of the guides never finds, and a skill that does not
+    name its guides at its top is one whose reader never finds the background."""
+    skills_by_guide = _skills_each_guide_names()
+    shipped = {summary.name for summary in list_skills()}
+
+    no_such_skill = {
+        guide: sorted(names - shipped) for guide, names in skills_by_guide.items() if names - shipped
+    }
+    assert no_such_skill == {}, "a guide's standard line names a skill that does not ship"
+
+    for name in sorted(shipped):
+        skill = read_skill(name)
+        assert skill is not None
+        naming_guides = {guide for guide, names in skills_by_guide.items() if name in names}
+        assert naming_guides, (
+            f"no guide under docs/guides/ names the skill {name!r}: add the standard line "
+            "(docs/architecture/writing-skills-and-guides.md) to the guide it belongs to"
+        )
+        at_its_top = _guides_a_skill_names_at_its_top(skill.body)
+        assert at_its_top, f"skill {name!r} names no guide before its first step"
+        assert naming_guides <= at_its_top, (
+            f"skill {name!r} does not name these guides before its first step, and they "
+            f"name it: {sorted(naming_guides - at_its_top)}"
         )
 
 

@@ -13,7 +13,7 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 ## 1. Find the model and the GPUs
 
 - The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (its
-  `model_catalog_id` and `deploy_profile_path`), and `deploy_profiles_detail` for what one
+  `model_catalog_id` and `deploy_profile_path`), and `deploy_profiles_get` for what one
   replica needs (GPU product and count, GPU memory).
 - Whether the model already runs: `inference_services_read`, operation `list`. To
   change a running model, work on its service; never deploy a second service of the
@@ -46,7 +46,9 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 
 - Check the replicas (`inference_services_read`, operation `get`) and call
   `wait_seconds` between checks. Downloads can take hours: say so, and stop following
-  when the operator does not need to wait.
+  when the operator does not need to wait. While a replica downloads, the bytes and the
+  speed of each download are in the node's transfers:
+  `inference_nodes_model_artifacts_read`, operation `list`, `transfers_by_id`.
 - A replica that is Blocked or Failed: read its reason and its error report
   (`error_reports_read`), then follow the skill `investigate-failing-model`.
 - Report the end state: each replica's inference node and stage, and the model name

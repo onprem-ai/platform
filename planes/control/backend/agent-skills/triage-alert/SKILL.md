@@ -7,6 +7,10 @@ description: >-
   page, or asks why a GPU, inference node or model is alerting.
 ---
 
+The same work for people is in
+docs:guides/errors-and-debugging/finding-out-why-an-alert-fires.md. What each rule means is
+in the concepts that step 2 names.
+
 ## 1. Read the alert
 
 - `alerts_read`, operation `rules` with `state` `firing` (`include_definitions` true for
@@ -29,12 +33,14 @@ description: >-
 ## 3. Collect the evidence
 
 - Query the rule's expression over a window that starts before the alert began
-  (`query_metrics`), and show the operator one chart of it (`render_chart`).
-- Look for related failures in the same window: `error_reports_read` (list), and the
-  audit log (`audit_log_read`) for a change just before the alert (a deploy, a restart,
+  (`time_series_read`, operation `query_range`; the DevOps agent's `query_metrics`), and
+  show the operator one chart of it (the DevOps agent's `render_chart`).
+- Look for related failures in the same window: `error_reports_read`, operation `list`,
+  and the audit log (`audit_log_read`, operation `list`) for a change just before the alert (a deploy, a restart,
   a settings change).
-- For one model: the replica's console log and the processes on its GPUs (the
-  `inference_nodes_*` areas). docs:guides/models-and-deployments/model-logs.md says where each log is.
+- For one model: the replica's log (`logs_read`, operations `list` and `read`) and the
+  processes on its GPUs (`inference_nodes_compute_devices_read`, operation
+  `inspect_processes`). docs:guides/models-and-deployments/model-logs.md says where each log is.
 
 ## 4. Answer
 

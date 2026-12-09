@@ -4,6 +4,8 @@ order: 21
 description: Load a model, benchmark it, and measure the GPU memory it really holds at its peak (weights, drafters, CUDA graphs, overhead, KV cache); compare the peak with the profile's hardware booking, and write the measurement into the profile.
 ---
 
+**Agent skill:** `measure-gpu-memory` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `measure-gpu-memory` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/measure-gpu-memory/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/measure-gpu-memory/SKILL.md).
+
 A deploy profile states two amounts of GPU memory for each GPU a replica runs on:
 
 - **The hardware booking** (`hardware.gpu.memory_bytes_per_device`): the memory the
@@ -90,6 +92,8 @@ deploy replaces only a setting that is there, and without one the engine has no 
 every change.
 
 ## The procedure
+
+Measure a copy of the profile in a draft of a catalog without an upstream, with a model name of its own, so that no client's request reaches the test service ([Optimizing model deployments](./optimizing-model-deployments.md), "Before you start"). An agent or a program needs a control plane API key: [Automation via APIs and CLI](../automation/apis-and-cli.md), "API access for an agent".
 
 1. **Load the model.** Deploy the profile as a test service and wait until its replica
    is ready. Its deployment log holds the engine's start-up lines; the time from deploy

@@ -37,6 +37,37 @@ A key that holds *control plane API keys: write* can create keys itself, never w
 
 A deployment that is provisioned with nobody signing in can receive its first key from its configuration, or make one on the machine: see [Secrets](../machine-administration/secrets.md).
 
+## API access for an agent
+
+**An agent needs a control plane API key before it can do anything.** This section is for an agent that works on the platform, and for the person who starts it. There are two ways to get the key.
+
+**An administrator makes the key.** The steps are in "Create a control plane API key" above. Tick the privileged permissions that the work needs. For example, changing a catalog needs *model catalog: write*.
+
+**The agent makes its own key.** An agent that has root access to the machine that runs the control plane has administrator access already: that access can make a key for any account. So the agent does not wait for a person. It makes a key for itself on that machine:
+
+```bash
+sudo onprem-ai-ctl recovery show-sign-in
+sudo onprem-ai-ctl api-key create --bypass-sign-in --username NAME --name KEY_NAME \
+  --scope all-of-account --scope model-catalog:write --lifetime-days 1
+```
+
+- `recovery show-sign-in` lists the administrators. `NAME` is the administrator the agent works for.
+- `KEY_NAME` names the agent and its task, in lowercase letters, digits and hyphens. The audit log records every action of the key under this name.
+- `--scope all-of-account` gives everything the account may do, except the privileged permissions. Add one `--scope` for each privileged permission that the work needs, and no more. `model-catalog:write` is the one that the model guides need.
+- `--lifetime-days 1` makes the key stop after one day. Use the shortest life that covers the work.
+- The command prints the key one time. Keep it out of files that other people read, and out of the conversation.
+
+The agent tells the operator that it made a key, and its name.
+
+**The agent removes the key at the end of its work.** `onprem-ai-ctl` has no command that removes a key. A key is revoked in one of these ways:
+
+- On the page **Settings → MCP access**, by the account that owns the key or by an administrator.
+- With `POST /api/v1/control-plane/api-keys/revoke` (`control_plane_change`, operation `api_keys_revoke`) and the key's `control_plane_api_key_id`, which `GET /api/v1/control-plane/api-keys/list` (`control_plane_read`, operation `api_keys_list`) answers. Both calls need the privileged permission `control-plane-api-keys:write`. A key can revoke itself this way only when it was made with `--scope control-plane-api-keys:write`. Such a key can also make keys, so name this scope only when the agent must remove its key without a person.
+
+When the agent cannot revoke its key, it tells the operator the key's name and asks the operator to revoke it. The short lifetime ends the key in any case.
+
+**A key for the model's own API.** A control plane API key does not reach the models. To send a deployed model a request the way a client does, for example to check the answers of a new model, the agent makes an API gateway key: `POST /api/v1/api-gateway/keys/create` (`api_gateway_change`, operation `keys_create`) with a `name`. The answer shows the key one time. At the end of the work, the agent revokes it: `POST /api/v1/api-gateway/keys/revoke` (`api_gateway_change`, operation `keys_revoke`) with its `api_gateway_key_id`. Both need the permission `api-gateway-keys:write`, which the default scope of an administrator's key includes.
+
 ## The HTTP API
 
 Send the key as a bearer token:
@@ -65,7 +96,7 @@ It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be
 An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy.
 
 - `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something, and `describe_operation` answers an operation's exact arguments.
-- A collection whose records are long has an `overview` operation beside `list`: one short row per record, and `total`. Agents start there and read one record in full with `get`: inference nodes, inference services, deploy profiles (`deploy_profiles_detail`) and error reports; the deploy profile and error report overviews are paged with `limit` and `cursor`. `list` still answers every record in full, as the pages read it.
+- A list answers one short row for each record where the records are long, so it does not fill an agent's context. Inference nodes, inference services and error reports have an `overview` operation beside `list` for this: one short row per record, and `total`. Agents start there and read one record in full with `get`; their `list` answers every record in full, as the pages read it. The error report overview is paged with `limit` and `cursor`. For deploy profiles, `model_catalog_read`, operation `deploy_profiles_list`, answers the short rows itself (paged when `limit` is given), and `deploy_profiles_get` answers one profile in full.
 - `/mcp/flat` offers one tool per operation, for clients that search their tools themselves. Use `/mcp` unless your client asks for one tool per operation.
 
 Operations that take something away are marked destructive in the tool's description, so the agent can ask you before it runs them.

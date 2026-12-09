@@ -6,6 +6,12 @@ description: Benchmark a replica, the three text generation workloads and their 
 
 A benchmark measures one replica under a known load and answers its throughput and latency at every concurrency level. A profile keeps each full run as a file, and the model's page shows the newest one. This guide says how a run works and what each workload measures. How to choose between settings with short runs is in [Optimizing model deployments](./optimizing-model-deployments.md).
 
+**Agent skill:** `optimize-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `optimize-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/optimize-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/optimize-model/SKILL.md).
+
+**Agent skill:** `measure-gpu-memory` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `measure-gpu-memory` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/measure-gpu-memory/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/measure-gpu-memory/SKILL.md).
+
+An agent or a program that starts a benchmark needs a control plane API key: [Automation via APIs and CLI](../automation/apis-and-cli.md), "API access for an agent".
+
 ## The benchmark
 
 The full benchmark runs once, on the chosen settings. It measures one replica, on its inference node. The node runs the load generator as a one-off job next to the replica, and the load generator sends requests straight to the engine, not through the API gateway. Start it with `inference_services_change`, operation `replicas_benchmark_start`. It runs in the background for minutes to an hour; read it with `inference_services_read`, operation `replicas_benchmark_get`, until its state is no longer `running`. Stop it early with operation `replicas_benchmark_cancel`.

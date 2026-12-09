@@ -8,6 +8,9 @@ description: >-
   one part, before any change and when nothing is known to be broken yet.
 ---
 
+The same check for people, with the page for each area, is in
+docs:guides/errors-and-debugging/checking-the-platform-state.md.
+
 Read only the areas the question needs, in this order: an area further down often
 explains a problem higher up. Every command below only reads. Start with the live
 snapshot of an area: it is what the operator's pages show now.

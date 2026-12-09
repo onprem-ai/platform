@@ -4,6 +4,8 @@ order: 17
 description: Read a model's deployment log, even days later, follow a running model's live output from the Servers page, and read an inference node's own, kernel and out-of-memory daemon logs through the API.
 ---
 
+**Agent skill:** `investigate-failing-model` (the steps for an agent, in order). Installed version: `agent_skills_read`, operation `get`, `name` `investigate-failing-model` (`POST /api/v1/agent-skills/get`). Source: [agent-skills/investigate-failing-model/SKILL.md](https://github.com/onprem-ai/platform/blob/main/planes/control/backend/agent-skills/investigate-failing-model/SKILL.md).
+
 ## Where the logs are
 
 Every deployed model on the **Servers** page has a **⋯** menu in the upper right corner of
@@ -60,13 +62,23 @@ The same kept logs can be searched through the API the way `grep`, `head` and `t
 search a file, which is how the DevOps agent reads them:
 
 - `POST /api/v1/logs/list` (MCP: `logs_read`, operation `list`) answers the logs there
-  are, the newest first, for an inference node or one replica. A log that was not kept
-  is listed with the reason.
+  are, the newest first, for an inference node (`inference_node_id`) or one replica
+  (`inference_service_replica_id`). Each entry carries `log`, which you pass to
+  `logs/read` unchanged, and `readable`. A log that cannot be read is listed with
+  `readable` false and the reason in `unreadable_reason`: it was not kept, or its
+  operation still runs.
 - `POST /api/v1/logs/read` (operation `read`) reads one, filtered: `pattern` (a regular
   expression, like `grep -E`), `ignore_case` (`-i`), `invert_match` (`-v`),
   `context_lines` (`-C`), `head_lines` and `tail_lines`. `"pattern": "error",
   "tail_lines": 20` is `grep error | tail -n 20`. An answer holds at most 2000 lines; a
   longer one says so and how to read on with `after_line_number`.
+
+The log of a start is readable when the start has finished: the replica is ready, or
+the start failed or was stopped. Until then, follow the start in the **Deployment log**
+window, or wait. To read a model's start-up lines, list the logs of its replica, then
+read the newest deployment log with a `pattern` for what you look for (for example
+`"pattern": "kv cache|warning", "ignore_case": true, "tail_lines": 40`). Do not read a
+long log whole.
 
 The same `logs/read` also reads three logs of the machine an inference node runs on, over
 a time window, from the machine itself: `"log": {"inference_node_id": "...", "host_log":

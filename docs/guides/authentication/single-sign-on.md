@@ -10,6 +10,8 @@ With single sign-on, people sign in to the control plane with the account they a
 
 Password sign-in stays. The first administrator is always a local account with a password, created when the control plane is set up, and local administrators keep the way back in when the identity provider cannot be reached.
 
+Programs and agents do not sign in. They use a control plane API key: [Automation via APIs and CLI](../automation/apis-and-cli.md), "API access for an agent".
+
 ## What you need first
 
 - **HTTPS.** Single sign-on works only when the control plane is reached over HTTPS and the identity provider's address starts with `https://`. Over plain HTTP anyone on the network could read the sign-in codes and the session cookie, and most identity providers refuse a plain HTTP redirect address anyway. Put HTTPS in front of the control plane and set `SECURE_COOKIES=true` for it.

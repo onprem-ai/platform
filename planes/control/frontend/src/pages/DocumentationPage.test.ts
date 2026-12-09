@@ -395,6 +395,36 @@ describe('the sections of a page', () => {
     wrapper.unmount()
   })
 
+  it('keeps a full address that ends in .md as a link, and only a relative link to an unpublished file becomes text', async () => {
+    vi.mocked(axios.get).mockImplementation((url: string, config?: unknown) => {
+      if (url === '/api/docs/index') return Promise.resolve({ data: INDEX })
+      if (url === '/api/version') {
+        return Promise.resolve({
+          data: { control_plane_version: '5.5.0', development_checkout: false, features: {} },
+        })
+      }
+      const file = (config as { params: { file: string } }).params.file
+      const page = answer(file)
+      page.data.content =
+        `# ${file}\n\nSee <a href="https://example.com/acme/blob/main/skills/probe/SKILL.md">the skill</a>,`
+        + ' <a href="https://example.com/acme/blob/main/spec/format.md#the-marker">the format</a>,'
+        + ' <a href="../concepts/architecture.md">the architecture</a>'
+        + ' and <a href="../../planes/control/SKILL.md">the unpublished file</a>.'
+      return Promise.resolve(page)
+    })
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+
+    const links = wrapper.findAll('.doc-content p a').map((link) => [link.text(), link.attributes('href')])
+    expect(links).toEqual([
+      ['the skill', 'https://example.com/acme/blob/main/skills/probe/SKILL.md'],
+      ['the format', 'https://example.com/acme/blob/main/spec/format.md#the-marker'],
+      ['the architecture', '/docs/concepts/architecture'],
+    ])
+    expect(wrapper.find('.doc-content').text()).toContain('the unpublished file')
+    wrapper.unmount()
+  })
+
   it('puts a section the index opens in the address', async () => {
     const wrapper = await mountPage('/docs/concepts/architecture')
     await flushPromises()

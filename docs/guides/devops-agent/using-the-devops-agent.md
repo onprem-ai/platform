@@ -18,9 +18,9 @@ A larger model with a long context gives better answers. The agent keeps at leas
 
 The agent has a skill for each kind of task: short steps that it follows. Examples:
 
-- **Check the state** of the platform or one part of it: inference nodes, GPUs, models, downloads, alerts, certificates, versions.
+- **Check the state** of the platform or one part of it: inference nodes, GPUs, models, downloads, alerts, certificates, versions ([Checking the platform's state](../errors-and-debugging/checking-the-platform-state.md)).
 - **Find out why a model fails or is slow**, from its replicas, error reports, logs and metrics.
-- **Find out why an alert fires** and what to do about it.
+- **Find out why an alert fires** and what to do about it ([Finding out why an alert fires](../errors-and-debugging/finding-out-why-an-alert-fires.md)).
 - **Deploy a model**, add or remove replicas, or redeploy it on a newer version of its profile.
 - **Measure the GPU memory** a model really uses, and **tune a model's performance**.
 

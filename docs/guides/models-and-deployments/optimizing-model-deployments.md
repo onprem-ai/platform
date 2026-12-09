@@ -67,7 +67,7 @@ The engine's log says what an option did. vLLM logs the KV cache size in tokens,
 
 ## Finish
 
-1. Commit the chosen settings, redeploy them and run the full benchmark on exactly them ([Measuring model performance](./measuring-model-performance.md)), reading the replica's GPU memory every half minute ([Measuring GPU memory](./measuring-gpu-memory.md)). Commit the run's benchmark file, and add `journal` naming the session's entry. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
+1. Commit the chosen settings, redeploy them and run the full benchmark on exactly them ([Measuring model performance](./measuring-model-performance.md)), reading the replica's GPU memory every half minute ([Measuring GPU memory](./measuring-gpu-memory.md)). Before it, set the containers' CPU and memory reservations and limits from the last probe's highest level, and after it read the CPU and host memory of the start-up and the benchmark from the metrics store and check them against the limits ([Measuring CPU and host memory](./measuring-cpu-and-host-memory.md)); a limit is never left as a guess. Commit the run's benchmark file, and add `journal` naming the session's entry. The numbers belong to the compose file they are committed with, so measure the final settings, never an earlier round.
 2. Set the model name back to the published one, in `ai-deploy.yaml` and in `compose.yaml`.
 3. Undeploy the test service.
 4. Publish the draft. The operator then redeploys the production service to run the new options.
@@ -75,4 +75,4 @@ The engine's log says what an option did. vLLM logs the KV cache size in tokens,
 
 ## The journal
 
-Each tuning session is one file in the profile's `journal/` directory, named with its date (`2026-11-08-kv-cache-sweep.md`). Write the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter with the reason for each that is not FP8, how the probe measured, every round (option, value, result, what you saw), and what to try next. Failed rounds belong in it: they explain why a setting is what it is.
+Each tuning session is one file in the profile's `journal/` directory, named with its date (`2026-11-08-kv-cache-sweep.md`). Write the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter with the reason for each that is not FP8, how the probe measured, every round (option, value, result, what you saw), the measured CPU and host memory of every container with the reservations, limits and `host_bytes` set from them ([Measuring CPU and host memory](./measuring-cpu-and-host-memory.md), "The journal"), and what to try next. Failed rounds belong in it: they explain why a setting is what it is.

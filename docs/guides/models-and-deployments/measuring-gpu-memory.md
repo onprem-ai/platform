@@ -128,6 +128,10 @@ every change.
    `inference_nodes_compute_devices_read`, operation `inspect_processes`, shows which
    processes hold the memory.
 4. **Compare the peak with the hardware booking**, and work out the parts (below).
+5. **Read the CPU and host memory of the same run** from the metrics store, and set the
+   containers' limits and `hardware.memory.host_bytes` from them:
+   [Measuring CPU and host memory](./measuring-cpu-and-host-memory.md). The same run
+   measures both; a second run is not needed.
 
 ## Where the numbers are
 

@@ -32,6 +32,11 @@ of the set once at the plateau concurrency, scored for accuracy in the same job.
 accuracy is always written inside the pass it came from (`full_pass.accuracy`), never
 without the concurrency and the failed requests behind it.
 
+So a run's level figures are performance figures, and a full pass adds an accuracy figure. The
+agentic benchmark files a deploy profile also keeps are accuracy figures that no replica benchmark
+makes: they come from runs outside the platform, and the control plane only reads, checks and shows
+them ([Performance and Accuracy Benchmarks](../concepts/performance-and-accuracy-benchmarks.md)).
+
 The coding workloads' own level figures (`completion_tokens_per_stream_event`,
 `draft_acceptance_rate`, `draft_acceptance_length`, `prompt_tokens_cached`,
 `prompts_reused`, `answers_truncated`) reach the run's job output only; the benchmark
@@ -54,6 +59,13 @@ sets read-only (job plan format 7, see
 content kind `benchmarks` only says in which list an operator sees the files; the node
 does not read it to decide what a job may mount, and the control plane decides which
 sets a job names.
+
+The job layer is generic on both planes: the inference node runs any job plan, and the control
+plane renders and sends job plans in `control_plane/replica_jobs/` without knowing what a job does.
+Its one user today is the replica benchmark: no API route starts a job of the caller's own, so each
+new kind of job needs a route of its own, as `replicas/benchmark` is. A generic route would start any
+container on a replica's network; it needs a privileged permission of its own and images pinned by
+digest.
 
 The job layer has these limits, which any later kind of job meets too:
 

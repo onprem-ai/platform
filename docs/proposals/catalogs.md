@@ -303,7 +303,11 @@ Every catalog is a git repository on the control plane, served by the catalog gi
 (`planes/control/catalog-git`; storage in `docs/architecture/data-architecture.md`). A
 catalog is pulled with `git clone` and changed with `git push`: the catalog's page shows
 the clone command, and the password is a control plane API key that may change catalogs
-(`model-catalog:write`). The operator steps are in the guide
+(`model-catalog:write`). A draft is the branch `drafts/<draft name>` of its catalog's
+repository, cloned and pushed there. The control plane reads the refs of a push before
+it forwards it: a push to the catalog's branch or to a draft's branch is imported
+before git's answer ends, with the outcome in git's output, and a push to any other ref
+is refused in git's own answer (`control_plane/catalog_git_server.py`). The operator steps are in the guide
 `docs/guides/models-and-deployments/catalogs.md`. `onprem-ai-ctl` has no catalog
 command: `onprem-ai-ctl catalog` names the git steps and changes nothing.
 

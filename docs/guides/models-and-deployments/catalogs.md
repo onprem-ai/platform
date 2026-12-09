@@ -63,15 +63,45 @@ A catalog without an upstream is changed on the control plane, three ways, all o
 
 - **In the browser**: open a model's page and edit its files. **Save** makes one commit and imports it at once; the check results follow. The menu adds a file, deletes the open file, duplicates the profile to a new directory, or deletes the whole profile.
 - **Over the API or MCP**: `catalogs/files/list`, `catalogs/files/read` and `catalogs/files/commit` read and change any file of the catalog's repository, and `catalogs/files/duplicate-deploy-profile` copies a profile. A commit names the revision it was made against and is refused when someone committed in between.
-- **With git**: the catalog's page shows the clone command; push with a control plane API key that may change catalogs (`model-catalog:write`) as the password.
+- **With git**: clone the catalog, commit, and push. The push is imported at once. The steps are in the next section. Use git for a profile of several files: you edit the files with your own tools, you see the difference before you commit, and one push carries every file.
+
+## Clone and push a catalog with git
+
+A catalog without an upstream is a git repository on the control plane. Its address is `https://<control plane address>:3443/git/catalogs/<model_catalog_id>.git`.
+
+1. **Get the commands.** The catalog's page shows the clone command under **Settings**. Over the API or MCP, `GET /api/v1/model-catalog/catalogs/git-access` (`model_catalog_read`, operation `catalogs_git_access`) with the catalog's `model_catalog_id` answers the address (`git_clone_url`), the branch (`git_branch`), and the two commands (`git_clone_command` and `git_push_command`). The address in the answer is the address at which you called the control plane.
+2. **Make git trust the control plane.** git checks the control plane's certificate. Install the control plane's root CA on your computer ([Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)), or name the downloaded file in each command: `git -c http.sslCAInfo=onprem-ai-root-ca.crt clone ...`.
+3. **Clone.** Run the clone command. git asks for a user name and a password. The password is a control plane API key ([Automation via APIs and CLI](../automation/apis-and-cli.md)). The user name can be anything. A key with the default scope can clone. A catalog that holds no commit yet is cloned empty, and git says so.
+4. **Change the files and commit**, as in any git repository.
+5. **Push.** Run the push command in the clone, for example `git push origin HEAD:main`. A push needs a key whose scopes name `model-catalog:write`.
+
+The control plane imports the commit and checks its profiles before git finishes. git prints the outcome in the lines that start with `remote:`:
+
+```text
+remote: OnPrem AI control plane: imported commit 9184291d74a2 into catalog acme-models: 3 deploy profiles checked.
+remote: Check results: the model's page, Check results (API: POST /api/v1/model-catalog/deploy-profiles/check with model_catalog_id ...).
+```
+
+- A profile that cannot be read is counted in that line. The other profiles of the catalog stay usable ("What the control plane checks in a profile").
+- If the import fails, the commit is stored, git prints the reason, and the catalog keeps the content it had. Correct the files and push again.
+- The control plane takes only the branches it imports: the catalog's branch and the branches of its drafts. A push to another branch, a push of a tag, and a push that deletes a branch are refused. Nothing is stored. git prints `[remote rejected]` with the reason, and the next step in the `remote:` lines.
+- A catalog that follows an upstream refuses every push. `catalogs_git_access` answers the upstream's address for it, and `git_push_accepted` is `false` with the reason.
 
 ## Try changes in a draft
 
-A draft is a branch of a catalog without an upstream. Its profiles are imported, checked and deployable like the catalog's, while everyone else keeps using the catalog. Start one on the catalog's page under **Drafts**, change its profiles as above, deploy and test them, then **Publish** it into the catalog or **Discard** it. Publishing is refused when the catalog changed since the draft started; the message says how to carry your changes over. Models deployed from a draft keep running after it is published or discarded.
+A draft is a branch of a catalog without an upstream. Its profiles are imported, checked and deployable like the catalog's, while everyone else keeps using the catalog. Start one on the catalog's page under **Drafts**, change its profiles in the browser, over the API or with git (below), deploy and test them, then **Publish** it into the catalog or **Discard** it. Publishing is refused when the catalog changed since the draft started; the message says how to carry your changes over. Models deployed from a draft keep running after it is published or discarded.
 
 A draft starts from what the catalog holds, so a catalog nothing was committed to yet has no drafts: commit its first files to the catalog itself.
 
 - **API and MCP**: `POST /api/v1/model-catalog/catalogs/drafts/create` (`model_catalog_change`, operation `catalogs_drafts_create`) starts a draft of a catalog under a `draft_name`. The draft is listed as a catalog of its own, with a `model_catalog_id` of its own: the file calls above change it under that id. `.../drafts/publish` and `.../drafts/discard` take that id as `draft_model_catalog_id`.
+- **With git**: a draft is the branch `drafts/<draft_name>` of its catalog's repository. It has no repository of its own: the draft's `model_catalog_id` is not part of a git address. The draft's page shows its clone command. Over the API or MCP, `catalogs_git_access` with the draft's `model_catalog_id` answers the catalog's repository as `git_clone_url`, the draft's branch as `git_branch`, and the two commands:
+
+  ```text
+  git clone --branch drafts/<draft_name> https://<control plane address>:3443/git/catalogs/<the catalog's model_catalog_id>.git
+  git push origin HEAD:drafts/<draft_name>
+  ```
+
+  Clone, commit and push as in "Clone and push a catalog with git". The push is imported into the draft, and git prints the outcome. Start the draft before you push: a push to a `drafts/` branch that no draft has is refused. Publish and discard a draft on the catalog's page or over the API, not with git: a push that deletes the draft's branch is refused.
 
 To see what a profile would run before deploying it, deploy it with `dry_run` set to `true` (`POST /api/v1/inference-services/deploy`, or the `deploy` operation over MCP). The control plane runs every check a deploy runs and answers the compose file and the other files it would send to the inference node, rendered onto the GPUs you named, with the deploy's warnings. Nothing is deployed, booked or downloaded.
 
@@ -80,7 +110,7 @@ To see what a profile would run before deploying it, deploy it with `dry_run` se
 A profile you added or changed in a catalog of your own reaches the people who follow an upstream catalog, such as the official one, only when the upstream repository holds it. A pull request there proposes it. Your catalog and the upstream are two repositories with two histories, so the profile's directory is copied over, not merged.
 
 1. Publish the draft, so your catalog holds the final files: the model name clients use, the benchmark file of the final settings, the measured memory and the journal.
-2. Clone your catalog. Its page shows the clone command; over the API or MCP, `GET /api/v1/model-catalog/catalogs/git-access` (`model_catalog_read`, operation `catalogs_git_access`) answers the address. git asks for a user name and a password: the password is a control plane API key that may read catalogs (`model-catalog:read`), the user name anything.
+2. Clone your catalog ("Clone and push a catalog with git"). Its page shows the clone command; over the API or MCP, `GET /api/v1/model-catalog/catalogs/git-access` (`model_catalog_read`, operation `catalogs_git_access`) answers it as `git_clone_command`. git asks for a user name and a password: the password is a control plane API key that may read catalogs (`model-catalog:read`), the user name anything.
 3. Clone the upstream repository, or your fork of it, and make a branch.
 4. Copy the profile's whole directory to the same place in the upstream clone: below the directory of its GPU product. For a changed profile, replace the directory's files, and keep the upstream's earlier `journal/` entries and `benchmarks/` files beside the new ones.
 5. Commit, push the branch and open the pull request. Say in it what the GPUs were, what was measured, and which journal entry holds the detail.

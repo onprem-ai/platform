@@ -1097,9 +1097,10 @@ def listed_decision_benchmark_figures(listed_benchmarks: list[dict[str, Any]], s
 
 # --- agentic benchmark files -------------------------------------------------------------
 #
-# A run of an agentic benchmark suite (docs/proposals/agentic-accuracy-benchmarks.md): how
-# many tasks of each benchmark the profile solved with the files and tools each task gives,
-# why the others failed, and what each result cost. Written against
+# A run of an agentic benchmark suite: how many tasks of each benchmark the profile solved
+# with the files and tools each task gives, why the others failed, and what each result
+# cost. The method and the harness that writes these files live in the
+# onprem-ai/model-benchmarks repository (agentic/). Written against
 # ``json_schemas/ai-deploy-profiles/v1.0.0/agentic-benchmark.schema.json``.
 
 AgenticSuite = Literal["coding", "office"]

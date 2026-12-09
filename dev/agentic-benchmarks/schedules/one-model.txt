@@ -1,4 +1,0 @@
-# One model, all three benchmarks at once, 8 agents on its replica in total (the limit for comparable times).
-# Terminal-Bench and SWE-bench polyglot on the default harness host (ACB_HOST); Aider on a second host,
-# named by its SSH alias (replace aider-host). Run: control/orchestrate.sh schedules/one-model.txt
-a run coder210 0,1 tb:3,swep:2,aider:3@aider-host

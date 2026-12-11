@@ -45,18 +45,18 @@ The dashboard has these sections, from "does anything need attention" at the top
 
 | Section | What it answers |
 |---|---|
-| Status | Which alerts fire, which machines and models are down, and one row per model with its requests, speed, failures and GPU memory |
-| Usage in the selected time range | Requests and tokens in total and per API key, GPU utilization, GPU hours working and idle, GPU energy and what it cost |
+| Status | Which alerts fire, which machines and models are down, and one row per model with its requests, speed, error rate and GPU memory |
+| Usage, selected time range | Requests and tokens in total and per API key, GPU utilization, GPU hours busy and idle, GPU energy and what it cost |
 | Throughput | Output and input tokens per second, requests per minute, tokens per request |
-| Parallel requests and speed | How many requests run at once, how long the first token takes, how fast one request is answered |
+| Concurrency and latency | How many requests run at once (concurrency), the time to first token (TTFT), how fast one request is answered |
 | KV cache | How full each model copy's working memory is, and when it was full |
-| Errors and availability | Refused and failed requests by reason, the built-in test requests, interrupted answers |
+| Errors and availability | Rejected requests by reason, the smoke tests (the control plane's own test requests), interrupted answers |
 | GPUs | Utilization, memory, temperature and power of every GPU |
 | GPU health | Hardware faults, throttled GPUs and NVLink errors. Everything here should be empty or zero |
-| Machines | CPU, main memory, disk space and log errors of the GPU servers, and reports that wait to reach the control plane |
-| Model containers | CPU, main memory, network and disk traffic of each model's containers |
+| Machines | CPU, RAM, disk space and log errors of the GPU servers, and events that wait to reach the control plane |
+| Model containers | CPU, RAM, network traffic and disk I/O of each model's containers |
 
-The fields at the top narrow the dashboard to chosen models, machines and API keys. **Built-in test requests** decides whether the control plane's own test requests to every model count as traffic; they do not by default. **Electricity price per kWh** is the price the cost panel multiplies the GPU energy with: enter your own. Every panel explains itself in the text behind its info icon.
+The fields at the top narrow the dashboard to chosen models, machines and API keys. **Smoke test requests** decides whether the control plane's own test requests to every model (smoke tests) count as traffic; they do not by default. **Electricity price per kWh** is the price the cost panel multiplies the GPU energy with: enter your own. The panel titles use the short terms of the trade (TTFT, p95, OOM, Xid); the box at the top of the dashboard and the text behind each panel's info icon say what they mean.
 
 The dashboard is tested with Grafana 13.
 
@@ -67,7 +67,7 @@ curl -H "Authorization: Bearer <control plane API key>" -o grafana-inference-and
   "https://<control-plane-address>/api/docs/download?group=guides&topic=integrations&file=grafana-inference-and-hardware-dashboard.json"
 ```
 
-The dashboard is yours after the import: change it as you like. An update of the platform can bring a newer file. Importing it again replaces the dashboard of the same name, your changes included, so save your own version under another name first (**Save as**).
+The dashboard is yours after the import: change it as you like. An update of the platform can bring a newer file. Importing it again replaces the dashboard you imported before, your changes included, so save your own version under another name first (**Save as**).
 
 ## What the data source reads
 

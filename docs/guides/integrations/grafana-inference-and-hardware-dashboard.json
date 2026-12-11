@@ -1,7 +1,7 @@
 {
   "uid": "onprem-ai-inference-hardware",
-  "title": "Inference, GPUs and hardware",
-  "description": "What needs attention, every model at a glance, usage and energy cost, tokens per second, parallel requests, latency, KV cache, errors, and the GPUs and servers behind them.",
+  "title": "Inference and hardware",
+  "description": "What needs attention, every model at a glance, usage and energy cost, tokens per second, concurrency, latency, KV cache, errors, and the GPUs and servers behind them.",
   "tags": [
     "onprem-ai"
   ],
@@ -115,7 +115,7 @@
       {
         "type": "custom",
         "name": "hide_tests",
-        "label": "Built-in test requests",
+        "label": "Smoke test requests",
         "query": "not counted : service-smoke-test,counted : __counted__",
         "options": [
           {
@@ -133,7 +133,7 @@
           "text": "not counted",
           "value": "service-smoke-test"
         },
-        "description": "The control plane's own test requests to every model. Not counted by default, so the traffic panels show real clients only."
+        "description": "The control plane's own test requests (smoke tests) to every model. Not counted by default, so the traffic panels show real clients only."
       },
       {
         "type": "textbox",
@@ -161,12 +161,12 @@
       "title": "",
       "options": {
         "mode": "markdown",
-        "content": "**How to read this page.** Top: what needs attention now. Then every model in one table, usage over the selected time range, and details further down. A **token** is a piece of text, about ¾ of a word: models read *input* tokens (the prompt) and write *output* tokens (the answer). A **replica** is one running copy of a model. The **KV cache** is a model's working memory for the conversations it is handling. **Machine** = a GPU server. Hover the info icon of a panel for what it means and what is normal."
+        "content": "**How to read this page.** Top: what needs attention now. Then every model in one table, usage over the selected time range, and details further down. A **token** is a piece of text, about ¾ of a word: models read *input* tokens (the prompt) and write *output* tokens (the answer). A **replica** is one running copy of a model. The **KV cache** is a model's working memory for the conversations it is handling. **Machine** = a GPU server. **Concurrency** is the number of requests in progress at the same time. **TTFT** (time to first token) is the wait until an answer starts. **p50** is the typical value (half of the requests are below it); **p95** is the slow end (5 of 100 are above it). A **smoke test** is a small test request the control plane sends to every model regularly. Hover the info icon of a panel for what it means and what is normal."
       },
       "transparent": true,
       "id": 1,
       "gridPos": {
-        "h": 3,
+        "h": 4,
         "w": 24,
         "x": 0,
         "y": 0
@@ -174,7 +174,7 @@
     },
     {
       "type": "row",
-      "title": "Status: does anything need attention right now?",
+      "title": "Status",
       "collapsed": false,
       "panels": [],
       "id": 2,
@@ -182,7 +182,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 3
+        "y": 4
       }
     },
     {
@@ -249,7 +249,7 @@
         "h": 4,
         "w": 3,
         "x": 0,
-        "y": 4
+        "y": 5
       }
     },
     {
@@ -316,7 +316,7 @@
         "h": 4,
         "w": 3,
         "x": 3,
-        "y": 4
+        "y": 5
       }
     },
     {
@@ -383,13 +383,13 @@
         "h": 4,
         "w": 3,
         "x": 6,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "stat",
       "title": "Tests failing",
-      "description": "The control plane sends each model a small test request regularly. This counts the models whose last test failed: a client would get no answer either.",
+      "description": "The control plane sends each model a small test request (smoke test) regularly. This counts the models whose last test failed: a client would get no answer either.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -450,12 +450,12 @@
         "h": 4,
         "w": 3,
         "x": 9,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "stat",
-      "title": "Failed now",
+      "title": "Error rate",
       "description": "Share of requests in the last minutes that got no usable answer (refused, or broken off). 0% with no traffic.",
       "datasource": {
         "type": "prometheus",
@@ -521,12 +521,12 @@
         "h": 4,
         "w": 3,
         "x": 12,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "stat",
-      "title": "Fullest disk",
+      "title": "Max disk use",
       "description": "The fullest disk of all machines. A full disk stops model downloads and deployments.",
       "datasource": {
         "type": "prometheus",
@@ -592,12 +592,12 @@
         "h": 4,
         "w": 3,
         "x": 15,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "stat",
-      "title": "KV fullest",
+      "title": "Max KV use",
       "description": "The fullest working memory of any model copy. Near 100% that copy has no room for more conversations: requests wait.",
       "datasource": {
         "type": "prometheus",
@@ -663,12 +663,12 @@
         "h": 4,
         "w": 3,
         "x": 18,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "stat",
-      "title": "Report delay",
+      "title": "Event lag",
       "description": "How long the oldest event of any machine has been waiting to reach the control plane. Minutes are fine; more than an hour means the reporting is stuck.",
       "datasource": {
         "type": "prometheus",
@@ -734,12 +734,12 @@
         "h": 4,
         "w": 3,
         "x": 21,
-        "y": 4
+        "y": 5
       }
     },
     {
       "type": "table",
-      "title": "Alerts firing now",
+      "title": "Alerts, by name",
       "description": "The platform's own alerts that are active at the end of the time range, with how many things each one concerns. 'Watchdog' is always on: it proves alerting works.",
       "datasource": {
         "type": "prometheus",
@@ -874,7 +874,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 8
+        "y": 9
       }
     },
     {
@@ -955,7 +955,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 8
+        "y": 9
       }
     },
     {
@@ -1036,13 +1036,13 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 8
+        "y": 9
       }
     },
     {
       "type": "table",
-      "title": "Every model at a glance (* = over the selected time range)",
-      "description": "One line per model. Columns without * are current values. Copies = running copies of the model; Test = the last built-in test request; Starts ≤ 2.5 s = share of requests whose answer began within 2.5 seconds; KV peak = fullest working memory; GPUs busy = GPUs' worth of compute in use. A model is under pressure when its KV cache peak is near 100%, its fast-answer share drops, or its GPU time is close to the number of GPUs it holds.",
+      "title": "Model overview",
+      "description": "One line per model. Columns without * are current values; columns with * are over the selected time range. Replicas = running copies of the model; Smoke test = the last small test request the control plane sent; TTFT ≤ 2.5 s = share of requests whose answer began within 2.5 seconds (TTFT = time to first token); Error rate = share of requests that got no usable answer; KV peak = fullest working memory; GPUs busy = GPUs' worth of compute in use. A model is under pressure when its KV cache peak is near 100%, its fast-answer share drops, or its GPU time is close to the number of GPUs it holds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1178,13 +1178,13 @@
           "id": "organize",
           "options": {
             "renameByName": {
-              "Value #A": "Copies",
-              "Value #B": "Test",
-              "Value #C": "Req / min",
-              "Value #D": "Out tok / s",
-              "Value #E": "Peak parallel *",
-              "Value #F": "Starts ≤ 2.5 s *",
-              "Value #G": "Failed *",
+              "Value #A": "Replicas",
+              "Value #B": "Smoke test",
+              "Value #C": "Requests/min",
+              "Value #D": "Output tok/s",
+              "Value #E": "Peak concurrency *",
+              "Value #F": "TTFT ≤ 2.5 s *",
+              "Value #G": "Error rate *",
               "Value #H": "KV peak *",
               "Value #I": "GPUs busy",
               "Value #J": "GPU memory",
@@ -1201,13 +1201,13 @@
             "include": {
               "names": [
                 "Model",
-                "Copies",
-                "Test",
-                "Req / min",
-                "Out tok / s",
-                "Peak parallel *",
-                "Starts ≤ 2.5 s *",
-                "Failed *",
+                "Replicas",
+                "Smoke test",
+                "Requests/min",
+                "Output tok/s",
+                "Peak concurrency *",
+                "TTFT ≤ 2.5 s *",
+                "Error rate *",
                 "KV peak *",
                 "GPUs busy",
                 "GPU memory"
@@ -1220,7 +1220,7 @@
           "options": {
             "sort": [
               {
-                "field": "Copies",
+                "field": "Replicas",
                 "desc": true
               }
             ]
@@ -1240,7 +1240,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Copies"
+              "options": "Replicas"
             },
             "properties": [
               {
@@ -1252,7 +1252,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Test"
+              "options": "Smoke test"
             },
             "properties": [
               {
@@ -1288,7 +1288,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Req / min"
+              "options": "Requests/min"
             },
             "properties": [
               {
@@ -1304,7 +1304,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Out tok / s"
+              "options": "Output tok/s"
             },
             "properties": [
               {
@@ -1320,7 +1320,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Peak parallel *"
+              "options": "Peak concurrency *"
             },
             "properties": [
               {
@@ -1336,7 +1336,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Starts ≤ 2.5 s *"
+              "options": "TTFT ≤ 2.5 s *"
             },
             "properties": [
               {
@@ -1384,7 +1384,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Failed *"
+              "options": "Error rate *"
             },
             "properties": [
               {
@@ -1510,12 +1510,12 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 16
+        "y": 17
       }
     },
     {
       "type": "row",
-      "title": "Usage in the selected time range: is the hardware used, by whom, and what does it cost?",
+      "title": "Usage, selected time range",
       "collapsed": false,
       "panels": [],
       "id": 15,
@@ -1523,12 +1523,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 37
       }
     },
     {
       "type": "stat",
-      "title": "Requests answered",
+      "title": "Requests served",
       "description": "Requests that got an answer in the selected time range.",
       "datasource": {
         "type": "prometheus",
@@ -1586,12 +1586,12 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 37
+        "y": 38
       }
     },
     {
       "type": "stat",
-      "title": "Output tokens written",
+      "title": "Output tokens",
       "description": "All text the models produced in the selected time range, in tokens (about ¾ of a word each).",
       "datasource": {
         "type": "prometheus",
@@ -1648,12 +1648,12 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 37
+        "y": 38
       }
     },
     {
       "type": "stat",
-      "title": "Input tokens read",
+      "title": "Input tokens",
       "description": "All prompt text the models read in the selected time range, in tokens.",
       "datasource": {
         "type": "prometheus",
@@ -1710,12 +1710,12 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 37
+        "y": 38
       }
     },
     {
       "type": "stat",
-      "title": "Peak output (1 min)",
+      "title": "Peak output tok/s",
       "description": "The highest output of all models together in any single minute of the time range.",
       "datasource": {
         "type": "prometheus",
@@ -1773,13 +1773,13 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 37
+        "y": 38
       }
     },
     {
       "type": "stat",
-      "title": "Peak parallel requests",
-      "description": "The highest number of requests in progress at once, as the gateway sampled it every 15 seconds.",
+      "title": "Peak concurrency",
+      "description": "The highest concurrency (requests in progress at once) in the time range, as the gateway sampled it every 15 seconds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1836,13 +1836,13 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 37
+        "y": 38
       }
     },
     {
       "type": "stat",
-      "title": "Answers start ≤ 2.5 s",
-      "description": "Of all requests in the time range, the share whose answer began within 2.5 seconds. Requests without streaming deliver everything at the end, so long ones count as slow.",
+      "title": "TTFT ≤ 2.5 s",
+      "description": "TTFT = time to first token: how long a client waits until the answer starts. Of all requests in the time range, the share whose answer began within 2.5 seconds. Requests without streaming deliver everything at the end, so long ones count as slow.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1907,7 +1907,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 37
+        "y": 38
       }
     },
     {
@@ -1929,7 +1929,7 @@
           "editorMode": "code",
           "range": false,
           "instant": true,
-          "legendFormat": "average"
+          "legendFormat": "avg"
         },
         {
           "refId": "B",
@@ -1941,7 +1941,7 @@
           "editorMode": "code",
           "range": false,
           "instant": true,
-          "legendFormat": "peak"
+          "legendFormat": "peak (fleet avg)"
         }
       ],
       "fieldConfig": {
@@ -1983,13 +1983,13 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 41
+        "y": 42
       }
     },
     {
       "type": "stat",
       "title": "GPU-hours",
-      "description": "Hours of GPU time in the range, counted per card: 'working' while a card was above 5% load, 'idle' while it was powered on and doing nothing. Idle hours are hardware you pay for and do not use.",
+      "description": "Hours of GPU time in the range, counted per card: 'busy' while a card was above 5% load, 'idle' while it was powered on and doing nothing. Idle hours are hardware you pay for and do not use.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2005,7 +2005,7 @@
           "editorMode": "code",
           "range": false,
           "instant": true,
-          "legendFormat": "working"
+          "legendFormat": "busy (>5%)"
         },
         {
           "refId": "B",
@@ -2017,7 +2017,7 @@
           "editorMode": "code",
           "range": false,
           "instant": true,
-          "legendFormat": "idle"
+          "legendFormat": "idle (≤5%)"
         }
       ],
       "fieldConfig": {
@@ -2059,7 +2059,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -2122,7 +2122,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -2185,7 +2185,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -2248,7 +2248,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 41
+        "y": 42
       }
     },
     {
@@ -2311,13 +2311,13 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 41
+        "y": 42
       }
     },
     {
       "type": "table",
-      "title": "Who uses it: usage per API key (one key per application or team)",
-      "description": "Requests and tokens of each API key in the selected time range, and its share of all output. Use it to see which applications drive the load and how that changes.",
+      "title": "Usage, by API key",
+      "description": "Requests and tokens of each API key in the selected time range, and its share of all output. Give each application or team a key of its own to tell them apart here. Use it to see which applications drive the load and how that changes.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2519,12 +2519,12 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 45
+        "y": 46
       }
     },
     {
       "type": "timeseries",
-      "title": "Output tokens per second, by API key",
+      "title": "Output tok/s, by API key",
       "description": "Generated tokens per second for each API key (stacked: the top edge is the total).",
       "datasource": {
         "type": "prometheus",
@@ -2588,12 +2588,12 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 45
+        "y": 46
       }
     },
     {
       "type": "row",
-      "title": "Throughput: how much the models produce",
+      "title": "Throughput",
       "collapsed": false,
       "panels": [],
       "id": 30,
@@ -2601,12 +2601,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 65
+        "y": 66
       }
     },
     {
       "type": "timeseries",
-      "title": "Output tokens per second, by model",
+      "title": "Output tok/s, by model",
       "description": "Generated tokens per second for each model (stacked: the top edge is the total). Peaks get lower when you zoom out, because each point then averages a longer time.",
       "datasource": {
         "type": "prometheus",
@@ -2670,12 +2670,12 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 66
+        "y": 67
       }
     },
     {
       "type": "timeseries",
-      "title": "Input tokens per second, by model",
+      "title": "Input tok/s, by model",
       "description": "Prompt tokens per second for each model (stacked). Long prompts and documents show here, not in the output.",
       "datasource": {
         "type": "prometheus",
@@ -2739,12 +2739,12 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 66
+        "y": 67
       }
     },
     {
       "type": "timeseries",
-      "title": "Requests per minute, by model",
+      "title": "Served requests/min, by model",
       "description": "Requests answered per minute for each model (stacked).",
       "datasource": {
         "type": "prometheus",
@@ -2808,12 +2808,12 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 75
+        "y": 76
       }
     },
     {
       "type": "timeseries",
-      "title": "Requests per minute, per replica",
+      "title": "Served requests/min, by replica",
       "description": "The same traffic split by the model copy that answered. Copies of one model should carry similar load; one that gets nothing is not being used.",
       "datasource": {
         "type": "prometheus",
@@ -2877,12 +2877,12 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 75
+        "y": 76
       }
     },
     {
       "type": "timeseries",
-      "title": "Tokens per request, by model",
+      "title": "Avg tokens/request, by model",
       "description": "Average prompt size (input) and answer length (output) of one request. Large inputs mean long documents or long conversations, and they fill the KV cache.",
       "datasource": {
         "type": "prometheus",
@@ -2958,12 +2958,12 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 75
+        "y": 76
       }
     },
     {
       "type": "row",
-      "title": "Parallel requests and speed: what one client experiences",
+      "title": "Concurrency and latency",
       "collapsed": false,
       "panels": [],
       "id": 36,
@@ -2971,13 +2971,13 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 95
+        "y": 96
       }
     },
     {
       "type": "timeseries",
-      "title": "Parallel requests, by model",
-      "description": "Requests in progress at the same time. Per model it is computed from how long finished requests took (a request counts when it ends). The thick line is what the gateway counted at each 15-second sample, all models together; short bursts between samples do not show there.",
+      "title": "Concurrency, by model",
+      "description": "Concurrency: requests in progress at the same time. Per model it is the average, computed from how long finished requests took (a request counts when it ends). The thick line is what the gateway counted at each 15-second sample, all models together; short bursts between samples do not show there.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2993,7 +2993,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "all models, sampled at the gateway"
+          "legendFormat": "all models (gateway gauge)"
         },
         {
           "refId": "B",
@@ -3005,7 +3005,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{routing_model_id}}"
+          "legendFormat": "{{routing_model_id}} avg"
         }
       ],
       "fieldConfig": {
@@ -3032,7 +3032,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "all models, sampled at the gateway"
+              "options": "all models (gateway gauge)"
             },
             "properties": [
               {
@@ -3076,12 +3076,12 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 96
+        "y": 97
       }
     },
     {
       "type": "timeseries",
-      "title": "Requests open, per machine",
+      "title": "Concurrency, by machine",
       "description": "Requests the gateway has open on its connection to each machine. Dashed, where the machine reports it: the most it accepts at once; at that line new requests wait or are refused.",
       "datasource": {
         "type": "prometheus",
@@ -3176,13 +3176,13 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 96
+        "y": 97
       }
     },
     {
       "type": "timeseries",
-      "title": "Share of answers starting within 2.5 s, by model",
-      "description": "Of the requests in each interval, the share whose answer began within 2.5 seconds. 100% = everyone gets a quick start. Requests without streaming deliver everything at the end, so long ones count as slow.",
+      "title": "TTFT ≤ 2.5 s, by model",
+      "description": "TTFT = time to first token: how long a client waits until the answer starts. Of the requests in each interval, the share whose answer began within 2.5 seconds. 100% = everyone gets a quick start. Requests without streaming deliver everything at the end, so long ones count as slow.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3245,13 +3245,13 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 105
+        "y": 106
       }
     },
     {
       "type": "timeseries",
-      "title": "Wait for the first token, by model",
-      "description": "Typical wait (half of the requests are faster) and the slow end (only 5 of 100 wait longer). Estimated from time bands, so values are approximate, and anything above 10 s shows as 10 s.",
+      "title": "TTFT p50 / p95, by model",
+      "description": "TTFT = time to first token: how long a client waits until the answer starts. p50 is the typical wait (half of the requests are faster); p95 is the slow end (only 5 of 100 wait longer). Estimated from time bands, so values are approximate, and anything above 10 s shows as 10 s.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3267,7 +3267,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{routing_model_id}} typical"
+          "legendFormat": "{{routing_model_id}} p50"
         },
         {
           "refId": "B",
@@ -3279,7 +3279,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{routing_model_id}} slowest 5%"
+          "legendFormat": "{{routing_model_id}} p95"
         }
       ],
       "fieldConfig": {
@@ -3307,7 +3307,7 @@
           {
             "matcher": {
               "id": "byRegexp",
-              "options": ".*slowest.*"
+              "options": ".* p95"
             },
             "properties": [
               {
@@ -3346,12 +3346,12 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 105
+        "y": 106
       }
     },
     {
       "type": "timeseries",
-      "title": "Request duration (average), by model",
+      "title": "Avg request duration, by model",
       "description": "Average time of a whole answered request, from received to last byte. Long answers take long: read it together with tokens per request.",
       "datasource": {
         "type": "prometheus",
@@ -3415,12 +3415,12 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 105
+        "y": 106
       }
     },
     {
       "type": "timeseries",
-      "title": "End-to-end output speed of one request, by model",
+      "title": "End-to-end tok/s per request, by model",
       "description": "Output tokens divided by the whole time of the answered requests, the wait before the first token included. It is what a client gets overall, not the pure generation speed. Drops when many requests share a model or when prompts are long.",
       "datasource": {
         "type": "prometheus",
@@ -3484,13 +3484,13 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 114
+        "y": 115
       }
     },
     {
       "type": "timeseries",
-      "title": "CPU time the model was held back, by model",
-      "description": "Seconds per minute a model's containers wanted processor time but were stopped by their CPU limit. Several threads can wait at once, so values above 60 are possible. Sustained values slow down answers even when the GPUs are free: raise the CPU limit.",
+      "title": "CPU throttling, by model",
+      "description": "CPU throttling: seconds per minute a model's containers wanted processor time but were stopped by their CPU limit. Several threads can wait at once, so values above 60 are possible. Sustained values slow down answers even when the GPUs are free: raise the CPU limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3553,12 +3553,12 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 114
+        "y": 115
       }
     },
     {
       "type": "row",
-      "title": "KV cache: the models' working memory for running conversations",
+      "title": "KV cache",
       "collapsed": false,
       "panels": [],
       "id": 44,
@@ -3566,12 +3566,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 134
+        "y": 135
       }
     },
     {
       "type": "timeseries",
-      "title": "KV cache in use, per replica",
+      "title": "KV cache usage, by replica",
       "description": "The KV cache holds the tokens of all requests a model copy is working on, plus reusable prompt beginnings. Near 100% the engine has no room: new requests queue and get slow. A missing line means the engine reported no value.",
       "datasource": {
         "type": "prometheus",
@@ -3656,12 +3656,12 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 135
+        "y": 136
       }
     },
     {
       "type": "timeseries",
-      "title": "Tokens held in the KV cache, by model",
+      "title": "KV cache tokens, by model",
       "description": "Utilization times the cache size: how many tokens of context each model keeps in GPU memory at the moment.",
       "datasource": {
         "type": "prometheus",
@@ -3725,12 +3725,12 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 135
+        "y": 136
       }
     },
     {
       "type": "table",
-      "title": "KV cache per replica in the time range",
+      "title": "KV cache summary, by replica",
       "description": "Every model copy that reported in the time range: its cache size, the fullest it got, and for how long it was nearly full. Hours above 95% mean the cache (or the number of copies) is too small for the load. 'In use now' is empty for copies that no longer run.",
       "datasource": {
         "type": "prometheus",
@@ -3975,12 +3975,12 @@
         "h": 9,
         "w": 16,
         "x": 0,
-        "y": 144
+        "y": 145
       }
     },
     {
       "type": "timeseries",
-      "title": "KV cache readings that failed",
+      "title": "KV poll failures, by model",
       "description": "The gateway asks each engine for its cache state. Failures (no usable value) or timeouts (no answer) explain gaps in the panels above; many timeouts mean the path to the engine stalls. Count per bar.",
       "datasource": {
         "type": "prometheus",
@@ -4056,7 +4056,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 144
+        "y": 145
       }
     },
     {
@@ -4069,12 +4069,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 164
+        "y": 165
       }
     },
     {
       "type": "timeseries",
-      "title": "Refused or failed requests, by reason",
+      "title": "Rejected requests, by reason",
       "description": "Requests that got no usable answer, counted per bar; the legend total is the count in the time range. missing_api_key = no or wrong key; no_such_route = unknown model name or address; model_not_available = the model is not running; upstream_failure = the platform failed behind the gateway.",
       "datasource": {
         "type": "prometheus",
@@ -4138,12 +4138,12 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 165
+        "y": 166
       }
     },
     {
       "type": "timeseries",
-      "title": "Requests per minute, by result",
+      "title": "Requests/min, by status",
       "description": "Requests that reached a model, by how they ended. 2xx served = answered; failed = the answer broke off; aborted = the client stopped reading; 4xx/5xx = the model's engine refused or failed.",
       "datasource": {
         "type": "prometheus",
@@ -4253,13 +4253,13 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 165
+        "y": 166
       }
     },
     {
       "type": "timeseries",
-      "title": "Interrupted and retried requests",
-      "description": "Count per bar. Interrupted: a request was cut because the connection to its machine dropped. Retried: the gateway sent a request to another copy after the first one refused it. Cut by limit: an answer exceeded the response size limit.",
+      "title": "Interrupts, retries, truncations",
+      "description": "Count per bar. Interrupted: a request was cut because the connection to its machine dropped. Retried: the gateway sent a request to another copy after the first one refused it. Truncated: an answer exceeded the response size limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4288,7 +4288,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "retried on another replica"
+          "legendFormat": "retried"
         },
         {
           "refId": "C",
@@ -4300,7 +4300,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "cut by response limit"
+          "legendFormat": "truncated (size limit)"
         }
       ],
       "fieldConfig": {
@@ -4346,13 +4346,13 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 165
+        "y": 166
       }
     },
     {
       "type": "state-timeline",
-      "title": "Built-in test requests, by model",
-      "description": "The control plane sends a small test request to every model regularly. Green = answered correctly, red = failed. Gaps = no test ran (model not deployed). An empty panel means no test ran at all in the time range.",
+      "title": "Smoke test result, by model",
+      "description": "The control plane sends a small test request (smoke test) to every model regularly. Green = answered correctly, red = failed. Gaps = no test ran (model not deployed). An empty panel means no test ran at all in the time range.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4427,13 +4427,13 @@
         "h": 9,
         "w": 10,
         "x": 0,
-        "y": 174
+        "y": 175
       }
     },
     {
       "type": "timeseries",
-      "title": "Test request response time, by model",
-      "description": "How long the built-in test request took. A steady baseline that shows slowdowns even when no client sends traffic.",
+      "title": "Smoke test latency, by model",
+      "description": "How long the smoke test took. A steady baseline that shows slowdowns even when no client sends traffic.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4496,12 +4496,12 @@
         "h": 9,
         "w": 7,
         "x": 10,
-        "y": 174
+        "y": 175
       }
     },
     {
       "type": "timeseries",
-      "title": "How the replica was chosen",
+      "title": "Requests/min, by routing",
       "description": "Requests per minute by how the gateway picked a model copy. llm_d_router = the normal choice, aware of load and cached prompts. random = normal for request types the router does not score. random_fallback = the router failed and a random copy answered: answers still arrive, but less evenly spread.",
       "datasource": {
         "type": "prometheus",
@@ -4596,12 +4596,12 @@
         "h": 9,
         "w": 7,
         "x": 17,
-        "y": 174
+        "y": 175
       }
     },
     {
       "type": "row",
-      "title": "GPUs: load, memory, heat and power",
+      "title": "GPUs",
       "collapsed": false,
       "panels": [],
       "id": 56,
@@ -4609,13 +4609,13 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 194
+        "y": 195
       }
     },
     {
       "type": "table",
-      "title": "Every GPU, now (scroll inside the table for more)",
-      "description": "One line per graphics card with its current values. Click a column header to sort; use the filter icon to narrow to one machine. Memory is reserved by a model when it starts, so a full card is normal.",
+      "title": "GPU overview",
+      "description": "One line per graphics card with its current values. Scroll inside the table for more cards. Click a column header to sort; use the filter icon to narrow to one machine. Memory is reserved by a model when it starts, so a full card is normal.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4907,12 +4907,12 @@
         "h": 11,
         "w": 24,
         "x": 0,
-        "y": 195
+        "y": 196
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU utilization, per GPU",
+      "title": "GPU utilization, by GPU",
       "description": "Compute load of each card. A model spread over several GPUs loads them together; one idle card among busy ones is unused capacity. A single request can already drive a card to 100%.",
       "datasource": {
         "type": "prometheus",
@@ -4977,12 +4977,12 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 206
+        "y": 207
       }
     },
     {
       "type": "timeseries",
-      "title": "Free GPU memory, per machine",
+      "title": "Free GPU memory, by machine",
       "description": "GPU memory not occupied on each machine, all its cards together: the room left for another model on that machine.",
       "datasource": {
         "type": "prometheus",
@@ -5046,12 +5046,12 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 206
+        "y": 207
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU compute by model",
+      "title": "GPUs busy, by model",
       "description": "How many GPUs' worth of compute each model uses: 1.0 = one card fully busy. Compare with the number of GPUs the model holds to see whether it has headroom.",
       "datasource": {
         "type": "prometheus",
@@ -5115,13 +5115,13 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 215
+        "y": 216
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU memory traffic by model",
-      "description": "How hard each model drives the GPUs' memory, again in GPUs' worth (1.0 = one card's memory bus fully busy). Generating text is limited by this more often than by compute: when it is near the model's GPU count, the model is at its limit.",
+      "title": "GPU mem bandwidth, by model",
+      "description": "How hard each model drives the GPUs' memory (memory bandwidth), again in GPUs' worth (1.0 = one card's memory bus fully busy). Generating text is limited by this more often than by compute: when it is near the model's GPU count, the model is at its limit.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -5184,12 +5184,12 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 215
+        "y": 216
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU memory by model",
+      "title": "GPU memory, by model",
       "description": "Which model occupies how much GPU memory, measured from the models' own processes (stacked). 'other processes' is memory held by software the platform did not start.",
       "datasource": {
         "type": "prometheus",
@@ -5265,12 +5265,12 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 215
+        "y": 216
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU temperature, per GPU",
+      "title": "GPU temperature, by GPU",
       "description": "Core temperature of each card. Cards slow themselves down when they get too hot; a card much hotter than its neighbours points to an airflow problem.",
       "datasource": {
         "type": "prometheus",
@@ -5353,12 +5353,12 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 224
+        "y": 225
       }
     },
     {
       "type": "timeseries",
-      "title": "GPU power draw, per machine",
+      "title": "GPU power draw, by machine",
       "description": "Power all GPUs of one machine draw together (stacked: the top edge is the whole fleet). GPUs only. The energy and cost for the time range are in the usage section above.",
       "datasource": {
         "type": "prometheus",
@@ -5422,12 +5422,12 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 224
+        "y": 225
       }
     },
     {
       "type": "timeseries",
-      "title": "Output tokens per watt-hour of GPU energy",
+      "title": "Output tokens per Wh",
       "description": "Efficiency of the whole fleet at each moment: generated tokens divided by the energy all GPUs used, idle cards included. Near zero when the GPUs run idle or work on something that does not pass the gateway.",
       "datasource": {
         "type": "prometheus",
@@ -5490,18 +5490,18 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 224
+        "y": 225
       }
     },
     {
       "type": "row",
-      "title": "GPU health: hardware faults (everything here should be empty or zero)",
+      "title": "GPU health (expect zero)",
       "collapsed": true,
       "panels": [
         {
           "type": "table",
-          "title": "GPU faults in the time range",
-          "description": "Fault counters per card. Red numbers need attention: an uncorrected memory error, memory rows awaiting or failing repair, or a fault code (Xid, NVIDIA's error number). 'Slowed down' = the card reduced its speed at some point in the range because of heat or a power limit. Corrected errors and occasional PCIe replays (resent data on the card's slot connection) are tolerable when rare.",
+          "title": "GPU faults, by GPU",
+          "description": "Fault counters per card. Red numbers need attention: an uncorrected ECC error (a memory error the card could not repair), a row remap that is pending or failed (memory rows awaiting or failing repair), or an Xid (NVIDIA's fault code). 'Throttled' = the card reduced its speed at some point in the range because of heat or a power limit. Corrected ECC errors and occasional PCIe replays (resent data on the card's slot connection) are tolerable when rare.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -5601,13 +5601,13 @@
               "id": "organize",
               "options": {
                 "renameByName": {
-                  "Value #A": "Uncorrected",
-                  "Value #B": "Corrected",
-                  "Value #C": "Rows to repair",
-                  "Value #D": "Repair failed",
-                  "Value #E": "Fault code",
+                  "Value #A": "ECC uncorrected",
+                  "Value #B": "ECC corrected",
+                  "Value #C": "Row remaps pending",
+                  "Value #D": "Row remap failed",
+                  "Value #E": "Xid",
                   "Value #F": "PCIe replays",
-                  "Value #G": "Slowed down",
+                  "Value #G": "Throttled",
                   "display_name": "Machine",
                   "gpu": "GPU"
                 },
@@ -5623,13 +5623,13 @@
                   "names": [
                     "Machine",
                     "GPU",
-                    "Uncorrected",
-                    "Corrected",
-                    "Rows to repair",
-                    "Repair failed",
-                    "Fault code",
+                    "ECC uncorrected",
+                    "ECC corrected",
+                    "Row remaps pending",
+                    "Row remap failed",
+                    "Xid",
                     "PCIe replays",
-                    "Slowed down"
+                    "Throttled"
                   ]
                 }
               }
@@ -5639,7 +5639,7 @@
               "options": {
                 "sort": [
                   {
-                    "field": "Uncorrected",
+                    "field": "ECC uncorrected",
                     "desc": true
                   }
                 ]
@@ -5659,7 +5659,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Uncorrected"
+                  "options": "ECC uncorrected"
                 },
                 "properties": [
                   {
@@ -5693,7 +5693,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Corrected"
+                  "options": "ECC corrected"
                 },
                 "properties": [
                   {
@@ -5705,41 +5705,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Rows to repair"
-                },
-                "properties": [
-                  {
-                    "id": "unit",
-                    "value": "short"
-                  },
-                  {
-                    "id": "thresholds",
-                    "value": {
-                      "mode": "absolute",
-                      "steps": [
-                        {
-                          "color": "text",
-                          "value": null
-                        },
-                        {
-                          "color": "red",
-                          "value": 1
-                        }
-                      ]
-                    }
-                  },
-                  {
-                    "id": "custom.cellOptions",
-                    "value": {
-                      "type": "color-text"
-                    }
-                  }
-                ]
-              },
-              {
-                "matcher": {
-                  "id": "byName",
-                  "options": "Repair failed"
+                  "options": "Row remaps pending"
                 },
                 "properties": [
                   {
@@ -5773,7 +5739,41 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Fault code"
+                  "options": "Row remap failed"
+                },
+                "properties": [
+                  {
+                    "id": "unit",
+                    "value": "short"
+                  },
+                  {
+                    "id": "thresholds",
+                    "value": {
+                      "mode": "absolute",
+                      "steps": [
+                        {
+                          "color": "text",
+                          "value": null
+                        },
+                        {
+                          "color": "red",
+                          "value": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {
+                      "type": "color-text"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byName",
+                  "options": "Xid"
                 },
                 "properties": [
                   {
@@ -5819,7 +5819,7 @@
               {
                 "matcher": {
                   "id": "byName",
-                  "options": "Slowed down"
+                  "options": "Throttled"
                 },
                 "properties": [
                   {
@@ -5862,12 +5862,12 @@
             "h": 10,
             "w": 24,
             "x": 0,
-            "y": 245
+            "y": 246
           }
         },
         {
           "type": "state-timeline",
-          "title": "GPU health monitoring running, per machine",
+          "title": "GPU health monitor up, by machine",
           "description": "Whether the machine's GPU health monitor delivers data. Red = the fault table above is blind for this machine.",
           "datasource": {
             "type": "prometheus",
@@ -5943,12 +5943,12 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 255
+            "y": 256
           }
         },
         {
           "type": "state-timeline",
-          "title": "GPUs slowed down (throttled), per machine",
+          "title": "GPU throttling, by machine",
           "description": "Green = all cards of the machine run at full speed. Red = at least one card reduced its speed, because of heat or a power limit. A power limit under full load is common on dense servers; heat is the one to act on (see temperatures).",
           "datasource": {
             "type": "prometheus",
@@ -6024,12 +6024,12 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 255
+            "y": 256
           }
         },
         {
           "type": "timeseries",
-          "title": "GPU memory chip temperature, per GPU",
+          "title": "GPU memory temperature, by GPU",
           "description": "Temperature of the memory chips, which run hotter than the core on some cards. Only cards that report it.",
           "datasource": {
             "type": "prometheus",
@@ -6112,7 +6112,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 255
+            "y": 256
           }
         },
         {
@@ -6181,12 +6181,12 @@
             "h": 7,
             "w": 12,
             "x": 0,
-            "y": 263
+            "y": 264
           }
         },
         {
           "type": "timeseries",
-          "title": "NVLink links active, per machine",
+          "title": "Active NVLinks, by machine",
           "description": "Number of working direct links between the GPUs of each machine. It should be a flat line; a step down is a link that failed.",
           "datasource": {
             "type": "prometheus",
@@ -6249,7 +6249,7 @@
             "h": 7,
             "w": 12,
             "x": 12,
-            "y": 263
+            "y": 264
           }
         }
       ],
@@ -6258,12 +6258,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 244
+        "y": 245
       }
     },
     {
       "type": "row",
-      "title": "Machines: the servers the GPUs sit in",
+      "title": "Machines",
       "collapsed": false,
       "panels": [],
       "id": 73,
@@ -6271,12 +6271,12 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 290
+        "y": 291
       }
     },
     {
       "type": "timeseries",
-      "title": "CPU utilization, per machine",
+      "title": "CPU utilization, by machine",
       "description": "Processor load of each server. Preparing prompts, networking and data loading run on the CPU; a busy CPU can hold back idle GPUs.",
       "datasource": {
         "type": "prometheus",
@@ -6341,12 +6341,12 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 291
+        "y": 292
       }
     },
     {
       "type": "timeseries",
-      "title": "Main memory used, per machine",
+      "title": "RAM used, by machine",
       "description": "Share of each server's RAM in use (not GPU memory).",
       "datasource": {
         "type": "prometheus",
@@ -6431,12 +6431,12 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 291
+        "y": 292
       }
     },
     {
       "type": "timeseries",
-      "title": "Disk space used, per machine and disk",
+      "title": "Disk used, by machine and disk",
       "description": "Model files are large: a full disk stops deployments and downloads. Above 80% plan a cleanup; above 90% act now.",
       "datasource": {
         "type": "prometheus",
@@ -6453,7 +6453,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{display_name}} {{device}}"
+          "legendFormat": "{{display_name}} · {{device}}"
         }
       ],
       "fieldConfig": {
@@ -6520,12 +6520,12 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 291
+        "y": 292
       }
     },
     {
       "type": "timeseries",
-      "title": "Error and warning log lines, per machine",
+      "title": "Error/warning logs, by machine",
       "description": "How many problems each machine's platform software logs, count per bar; the legend total is the count in the time range. A sudden rise points to the machine to look at first.",
       "datasource": {
         "type": "prometheus",
@@ -6543,7 +6543,7 @@
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{display_name}} {{level}}"
+          "legendFormat": "{{display_name}} · {{level}}"
         }
       ],
       "fieldConfig": {
@@ -6589,13 +6589,13 @@
         "h": 9,
         "w": 12,
         "x": 0,
-        "y": 300
+        "y": 301
       }
     },
     {
       "type": "timeseries",
-      "title": "Reports waiting to reach the control plane",
-      "description": "Events a machine has not delivered yet (model events, update notices, error reports). Should return to zero quickly; a number that only grows means the reporting is stuck (see 'Report delay' at the top).",
+      "title": "Undelivered events, by machine",
+      "description": "Events a machine has not delivered yet (model events, update notices, error reports). Should return to zero quickly; a number that only grows means the reporting is stuck (see 'Event lag' at the top).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -6658,12 +6658,12 @@
         "h": 9,
         "w": 12,
         "x": 12,
-        "y": 300
+        "y": 301
       }
     },
     {
       "type": "row",
-      "title": "Model containers: what each model copy uses on its server (CPU, RAM, network, disk)",
+      "title": "Model containers",
       "collapsed": true,
       "panels": [
         {
@@ -6732,12 +6732,12 @@
             "h": 9,
             "w": 8,
             "x": 0,
-            "y": 330
+            "y": 331
           }
         },
         {
           "type": "timeseries",
-          "title": "Main memory used, by model",
+          "title": "RAM used, by model",
           "description": "RAM (not GPU memory) each model's containers hold. Dashed: the configured limit, where one is set; a container that reaches it is stopped by the system.",
           "datasource": {
             "type": "prometheus",
@@ -6839,13 +6839,13 @@
             "h": 9,
             "w": 8,
             "x": 8,
-            "y": 330
+            "y": 331
           }
         },
         {
           "type": "timeseries",
-          "title": "Out-of-memory stops, by model",
-          "description": "Times the system stopped a model's container because it used more memory than allowed, count per bar. Each one interrupts the requests that copy was answering.",
+          "title": "OOM kills, by model",
+          "description": "OOM = out of memory. Times the system stopped a model's container because it used more memory than allowed, count per bar. Each one interrupts the requests that copy was answering.",
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"
@@ -6908,7 +6908,7 @@
             "h": 9,
             "w": 8,
             "x": 16,
-            "y": 330
+            "y": 331
           }
         },
         {
@@ -6989,12 +6989,12 @@
             "h": 9,
             "w": 8,
             "x": 0,
-            "y": 339
+            "y": 340
           }
         },
         {
           "type": "timeseries",
-          "title": "Disk traffic, by model",
+          "title": "Disk I/O, by model",
           "description": "Bytes per second each model's containers read and write. Heavy reading while a model starts is its files loading.",
           "datasource": {
             "type": "prometheus",
@@ -7070,12 +7070,12 @@
             "h": 9,
             "w": 8,
             "x": 8,
-            "y": 339
+            "y": 340
           }
         },
         {
           "type": "timeseries",
-          "title": "Health check response time, by model",
+          "title": "Health check latency, by model",
           "description": "How long each model copy takes to answer the machine's own 'are you alive' check. Rising values mean the engine is overloaded or stuck.",
           "datasource": {
             "type": "prometheus",
@@ -7139,7 +7139,7 @@
             "h": 9,
             "w": 8,
             "x": 16,
-            "y": 339
+            "y": 340
           }
         }
       ],
@@ -7148,7 +7148,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 329
+        "y": 330
       }
     }
   ]

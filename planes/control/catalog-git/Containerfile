@@ -24,6 +24,13 @@
 # (trixie-security, first seen 2026-11-23). apt does not upgrade a package the base
 # already holds, so the version is named; drop the pin when a trixie base carries it.
 #
+# glibc (libc6, libc-bin) is installed at 2.41-12+deb13u6 and OpenSSL (libssl3t64, openssl,
+# openssl-provider-legacy) at 3.5.10-1~deb13u1, of the same security update channel for
+# the same reason: the base ships 2.41-12+deb13u4 and 3.5.9-1~deb13u1, which the image
+# scan reports HIGH (privilege escalation in AT_SECURE programs through OUTPUT_CHARSET;
+# two QUIC denial-of-service findings). The versions are named for the reason above;
+# drop the pins when a trixie base carries them.
+#
 # git and git-man are installed at 1:2.53.0-1~bpo13+1 from trixie-backports (uploaded
 # 2026-12-03, older than 7 days when pinned), not at trixie's 2.47.3. walgit sets
 # pack.allowPackReuse=multi on a repository after it writes the multi-pack bitmap, and
@@ -67,6 +74,8 @@ RUN echo "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sou
         libzstd1=1.5.7+dfsg-1+deb13u1 \
         libgssapi-krb5-2=1.21.3-5+deb13u2 libk5crypto3=1.21.3-5+deb13u2 \
         libkrb5-3=1.21.3-5+deb13u2 libkrb5support0=1.21.3-5+deb13u2 \
+        libc6=2.41-12+deb13u6 libc-bin=2.41-12+deb13u6 \
+        libssl3t64=3.5.10-1~deb13u1 openssl=3.5.10-1~deb13u1 openssl-provider-legacy=3.5.10-1~deb13u1 \
     && rm -rf /var/lib/apt/lists/* \
     && git --version \
     && dpkg --compare-versions "$(dpkg-query -W -f '${Version}' git)" ge 1:2.48

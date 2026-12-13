@@ -112,11 +112,18 @@ For each lever, one at a time:
 
 - Choose against the goal from step 0; without one, the best single-user speed that keeps
   most of the throughput. Say what the choice gives up.
+- Set the containers' CPU and memory reservations and limits from the last probe's highest
+  level, read from the metrics store by the rules of
+  docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md; never keep a limit
+  copied from another profile or guessed.
 - Commit the chosen settings, redeploy, and run the full benchmark on exactly them
   (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; read it
   with `inference_services_read`, operation `replicas_benchmark_get`, until it is no longer
   `running`). Read the replica's GPU memory every half minute while it runs: the highest
-  value is the peak (the `measure-gpu-memory` skill). If the machine was lost, bring it back
+  value is the peak (the `measure-gpu-memory` skill). After it, read every container's CPU
+  and host memory of the start-up and of the run (`time_series_read`, operation `query`, the
+  guide's queries) and check them: no throttling above 1 %, no memory limit hit, the limits
+  near the rules. If the machine was lost, bring it back
   and start again; if the run failed for another reason, find why before you run it again.
 - When the full benchmark fails on one workload (a failed request, an engine crash, a
   collapse at some level), never rerun the whole benchmark to test the fix: the workloads that
@@ -134,7 +141,9 @@ For each lever, one at a time:
 - Write the measured GPU memory into `ai-deploy.yaml` and the session's journal entry
   (`journal/<date>-<topic>.md`): the GPU, the engine and image, the precision of weights, KV
   cache and drafter with the reasons, every round with its numbers, failed rounds included,
-  and the ideas not tried.
+  the measured CPU and host memory per container with the reservations, limits and
+  `hardware.memory.host_bytes` set from them (the guide's "The journal"), and the ideas not
+  tried.
 - Set the model name back to the published one, in both files, and commit; check the profile
   (`model_catalog_read`, operation `deploy_profiles_check`).
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm

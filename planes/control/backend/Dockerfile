@@ -22,11 +22,14 @@
 # the release the deployment runs Alertmanager from (v0.34.2, deploy/compose.template.yaml),
 # at the tag's commit, so the check and the service that loads the configuration are
 # one release, as its own release build does (netgo, the version in
-# prometheus/common/version, CGO off), with two differences: Go 1.27.4 instead of
-# 1.26.10 (CVE-2026-97054, net/http's MaxBytesReader, HIGH), and golang.org/x/net 0.62.0
-# instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html). The source is fetched by its
+# prometheus/common/version, CGO off), with three differences: Go 1.27.5 instead of
+# 1.26.10 (CVE-2026-97054, net/http's MaxBytesReader, HIGH), golang.org/x/net 0.62.0
+# instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html), and
+# github.com/klauspost/compress v1.20.2 instead of v1.19.1 (CVE-2026-116591, a denial of
+# service through a crafted zstd frame, HIGH, a finding of the image scan; v1.20.2 of
+# 2026-10-12, outside the 7-day window). The source is fetched by its
 # commit, and every module is verified against go.sum.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS alertmanager
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS alertmanager
 ARG TARGETOS
 ARG TARGETARCH
 ARG ALERTMANAGER_VERSION=0.34.2
@@ -37,7 +40,7 @@ RUN wget -q -O /tmp/alertmanager.tar.gz "https://github.com/prometheus/alertmana
     && echo "${ALERTMANAGER_SOURCE_SHA256}  /tmp/alertmanager.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/alertmanager.tar.gz --strip-components=1 \
     && rm /tmp/alertmanager.tar.gz \
-    && go get golang.org/x/net@v0.62.0 \
+    && go get golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags netgo \
         -ldflags "-s -w -X github.com/prometheus/common/version.Version=${ALERTMANAGER_VERSION} -X github.com/prometheus/common/version.Revision=${ALERTMANAGER_COMMIT}" \
@@ -163,13 +166,20 @@ ARG LIBEXPAT_VERSION=2.11.0-r0
 # advisories and the fix diff and says so in the merge.
 ARG BUSYBOX_VERSION=1.37.0-r32
 ARG OPENSSL_VERSION=3.5.10-r0
+# sqlite-libs 3.54.1-r0 (three HIGH findings of the image scan against the base image's
+# 3.53.4-r0: arbitrary code execution through a corrupted FTS5 index and through
+# crafted session changesets, and a denial of service through a heap-based buffer
+# overflow in FTS5). Alpine built the fix on 2026-12-08, inside the 7 days: taken under
+# the security exception (SECURITY.md), named by the scan, on the human's instruction of
+# 2026-12-13 to fix the scan's findings and release.
+ARG SQLITE_VERSION=3.54.1-r0
 RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \
         "git=${GIT_VERSION}" "git-init-template=${GIT_VERSION}" "libexpat=${LIBEXPAT_VERSION}" \
         brotli-libs=1.2.1-r0 c-ares=1.34.9-r0 libunistring=1.4.2-r0 libidn2=2.3.8-r0 \
         nghttp2-libs=1.70.0-r0 libpsl=0.21.5-r3 zstd-libs=1.6.0-r1 libcurl=8.23.0-r0 \
-        pcre2=10.49-r0 "krb5-libs=${KRB5_VERSION}" \
+        pcre2=10.49-r0 "krb5-libs=${KRB5_VERSION}" "sqlite-libs=${SQLITE_VERSION}" \
     && python -m pip uninstall --yes --quiet pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip
 

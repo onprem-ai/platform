@@ -31,10 +31,17 @@ ARG TZDATA_VERSION=2026f-r0
 # advisories and the fix diff and says so in the merge.
 ARG BUSYBOX_VERSION=1.37.0-r32
 ARG OPENSSL_VERSION=3.5.10-r0
+# sqlite-libs 3.54.1-r0 (three HIGH findings of the image scan against the base image's
+# 3.53.4-r0: arbitrary code execution through a corrupted FTS5 index and through
+# crafted session changesets, and a denial of service through a heap-based buffer
+# overflow in FTS5). Alpine built the fix on 2026-12-08, inside the 7 days: taken under
+# the security exception (SECURITY.md), named by the scan, on the human's instruction of
+# 2026-12-13 to fix the scan's findings and release.
+ARG SQLITE_VERSION=3.54.1-r0
 RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \
-        "krb5-libs=${KRB5_VERSION}" \
+        "krb5-libs=${KRB5_VERSION}" "sqlite-libs=${SQLITE_VERSION}" \
     && python -m pip uninstall --yes --quiet pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip
 COPY update_sidecar.py /app/update_sidecar.py

@@ -11,7 +11,7 @@
 # linked, so the image has no shell and no package
 # manager beside the one program that runs.
 # Every image is pinned by digest and published for linux/amd64 and linux/arm64.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS build
 ARG TARGETOS
 ARG TARGETARCH
 # The one module of the repository it imports is the container admission
@@ -28,16 +28,19 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags 
 # The compose plugin: Docker Compose v5.6.0, the latest release, built here from its
 # source at the tag's commit, as its own release build does (Makefile: -trimpath, the
 # e2e build tag, the version in internal.Version, CGO off), with these differences: Go
-# 1.27.4 instead of 1.26.8, and golang.org/x/net 0.62.0 instead of 0.58.0 (with the
+# 1.27.5 instead of 1.26.8, and golang.org/x/net 0.62.0 instead of 0.58.0 (with the
 # x/crypto 0.57.0 and x/text 0.42.0 it requires). The release binary carries Go
 # 1.26.8's and x/net 0.58.0's known vulnerabilities (CVE-2026-78667, CVE-2026-78669,
 # CVE-2026-97031, and 13 medium) and no compose release has the fix yet. It also takes
 # github.com/containerd/containerd/v2 v2.4.2 instead of v2.4.1 (a HIGH finding of the
 # release image scan: a daemon crash through a malformed digest in a subject-annotated
-# descriptor; v2.4.2 of 2026-10-13, outside the 7-day window). The source is
+# descriptor; v2.4.2 of 2026-10-13, outside the 7-day window), and
+# github.com/klauspost/compress v1.20.2 instead of v1.20.0 (CVE-2026-116591, a denial of
+# service through a crafted zstd frame, HIGH, a finding of the image scan; v1.20.2 of
+# 2026-10-12, outside the 7-day window). The source is
 # fetched by its commit, and every module is verified against go.sum. Return to the
 # release binary, and remove this stage, when a compose release carries the fix.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS compose
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS compose
 ARG TARGETOS
 ARG TARGETARCH
 ARG COMPOSE_VERSION=v5.6.0
@@ -49,6 +52,7 @@ RUN wget -q -O /tmp/compose.tar.gz "https://github.com/docker/compose/archive/${
     && tar -xzf /tmp/compose.tar.gz --strip-components=1 \
     && rm /tmp/compose.tar.gz \
     && go get golang.org/x/net@v0.62.0 github.com/containerd/containerd/v2@v2.4.2 \
+        github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags e2e \
         -ldflags "-w -X github.com/docker/compose/v5/internal.Version=${COMPOSE_VERSION}" \
@@ -57,13 +61,16 @@ RUN wget -q -O /tmp/compose.tar.gz "https://github.com/docker/compose/archive/${
 # The docker CLI: Docker CLI v29.9.2, built here from its source at the tag's commit,
 # as its own release build does (scripts/build/binary: the version and commit in
 # cli/version, the grpcnotrace tag, its vendor.mod as the module file), statically
-# with CGO off, with these differences: Go 1.27.4 instead of 1.26.10 (the release image
+# with CGO off, with these differences: Go 1.27.5 instead of 1.26.10 (the release image
 # scan found CVE-2026-97054, net/http's MaxBytesReader, HIGH, in the docker:29.9.2-cli
 # binary), github.com/go-jose/go-jose/v4 v4.1.6 instead of v4.1.5 (CVE-2026-116587, a
-# denial of service through crafted RSA parameters in JWKs, HIGH), and golang.org/x/net
-# 0.62.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html). The source is fetched
+# denial of service through crafted RSA parameters in JWKs, HIGH), golang.org/x/net
+# 0.62.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html), and
+# github.com/klauspost/compress v1.20.2 instead of v1.20.1 (CVE-2026-116591, a denial of
+# service through a crafted zstd frame, HIGH, a finding of the image scan; v1.20.2 of
+# 2026-10-12, outside the 7-day window). The source is fetched
 # by its commit, and every module is verified against go.sum.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS docker-cli
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS docker-cli
 ARG TARGETOS
 ARG TARGETARCH
 ARG DOCKER_CLI_VERSION=29.9.2
@@ -76,6 +83,7 @@ RUN wget -q -O /tmp/cli.tar.gz "https://github.com/docker/cli/archive/${DOCKER_C
     && rm /tmp/cli.tar.gz \
     && ln -s vendor.mod go.mod && ln -s vendor.sum go.sum \
     && go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.62.0 \
+        github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=mod -trimpath -tags grpcnotrace \
         -ldflags "-w -X github.com/docker/cli/cli/version.GitCommit=${DOCKER_CLI_COMMIT} -X github.com/docker/cli/cli/version.Version=${DOCKER_CLI_VERSION}" \

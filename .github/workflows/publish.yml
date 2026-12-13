@@ -376,7 +376,7 @@ jobs:
           uv run --frozen --no-sync bash pyright-gate.sh
           uv run --frozen --no-sync python dev/no_invented_values.py
           uv run --frozen --no-sync ruff check --select TID251 control_plane tests
-          uv run --frozen --no-sync pip-audit
+          uv run --frozen --no-sync bash pip-audit-gate.sh
       - name: Control plane API gateway suite
         working-directory: planes/control/api-gateway
         run: |

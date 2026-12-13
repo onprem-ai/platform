@@ -78,7 +78,7 @@ jobs:
       - name: No invented values
         run: uv run --frozen --no-sync python dev/no_invented_values.py
       - name: Vulnerability scan (pip-audit)
-        run: uv run --frozen --no-sync pip-audit
+        run: uv run --frozen --no-sync bash pip-audit-gate.sh
 
   # The backend's tests in eight shards (about 20 minutes in one job before):
   # dev/shard_tests.py puts every test file in exactly one shard, so the shards

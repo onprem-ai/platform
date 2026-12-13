@@ -33,7 +33,7 @@ REPO_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROTO_DIR="$REPO_ROOT/contracts/proto"
 TOOLCHAIN_DIR="$REPO_ROOT/.dev-runtime/toolchains"
 
-GO_VERSION="1.27.4"
+GO_VERSION="1.27.5"
 PROTOC_VERSION="36.1"
 PROTOC_GEN_GO_VERSION="v1.36.12"
 PROTOC_GEN_GO_GRPC_VERSION="v1.6.2"

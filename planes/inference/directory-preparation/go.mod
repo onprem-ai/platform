@@ -1,6 +1,6 @@
 module github.com/onprem-ai/platform/planes/inference/directory-preparation
 
-go 1.27.4
+go 1.27.5
 
 require github.com/onprem-ai/platform/planes/inference/container-admission-control v0.0.0
 

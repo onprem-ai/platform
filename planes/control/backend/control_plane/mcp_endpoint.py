@@ -84,6 +84,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from control_plane.auth import require_user
 from control_plane.build_version import installed_build_version
+from control_plane.control_plane_addresses import caller_origin_headers
 from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
 from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
@@ -1164,15 +1165,27 @@ class ControlPlaneMcpServer:
         """A tool call, with every route call it makes traced as the ``mcp`` caller's."""
         headers = getattr(context.request, "headers", None)
         authorization = headers.get("authorization") if headers is not None else None
-        if authorization is None:
+        if headers is None or authorization is None:
             return _text_result(
                 "This call carries no control plane API key; the MCP endpoint "
                 "only accepts calls with 'Authorization: Bearer <control plane API "
                 "key>'.",
                 is_error=True,
             )
+        # The caller's own address goes with the call: a route that answers an
+        # address of the control plane (the MCP endpoint's, a catalog's git address)
+        # answers the one this caller reached, not the in-process client's.
+        request_url = getattr(context.request, "url", None)
         return await self.call_tool_with_credential(
-            params.name, tool_arguments, {"Authorization": authorization}
+            params.name,
+            tool_arguments,
+            {
+                "Authorization": authorization,
+                **caller_origin_headers(
+                    headers.get("host"),
+                    headers.get("x-forwarded-proto") or getattr(request_url, "scheme", None),
+                ),
+            },
         )
 
     def tools(self) -> list[types.Tool]:
@@ -1747,6 +1760,8 @@ def build_mcp_application(
         # id), which the tool result carries; re-raised, it reached the agent as a bare
         # protocol-level "Internal server error".
         transport=httpx.ASGITransport(app=application, raise_app_exceptions=False),
+        # Only a name for the in-process connection. Each call carries its caller's own
+        # Host and scheme (caller_origin_headers), which the routes answer addresses from.
         base_url="http://control-plane",
     )
     hierarchical_server = ControlPlaneMcpServer(application, hierarchical=True, client=client)

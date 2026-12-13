@@ -306,6 +306,45 @@ async def test_an_area_tool_runs_the_named_operation(harness) -> None:
     assert json.loads(_text_of(without_arguments)) == direct.json()
 
 
+async def test_an_operation_answers_the_address_the_agent_reached_the_control_plane_at(harness) -> None:
+    """A tool call runs its route in process. The route still answers the address the
+    agent itself dialled (the Host of its MCP request and the scheme the edge proxy
+    states), never the in-process connection's name: a catalog's git address an agent
+    reads over MCP is one it can clone."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    import control_plane.database as database_module
+    from control_plane.models import ModelCatalogRow
+
+    model_catalog_id = "0199e1a2-0000-7000-8000-0000000000e1"
+    async with database_module.session_factory() as database_session:
+        database_session.add(
+            ModelCatalogRow(model_catalog_id=model_catalog_id, git_ref="main", created_at=datetime.now(UTC))
+        )
+        await database_session.commit()
+    http_client = httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=main.fastapi_app),
+        base_url="http://test",
+        headers={
+            "Authorization": f"Bearer {control_plane_api_key}",
+            "Host": "192.0.2.10:3443",
+            "X-Forwarded-Proto": "https",
+        },
+    )
+
+    async with main.run_mcp_session_manager():
+        async with Client(streamable_http_client("http://test/mcp", http_client=http_client)) as client:
+            result = await client.call_tool(
+                "model_catalog_read",
+                {"operation": "catalogs_git_access", "arguments": {"model_catalog_id": model_catalog_id}},
+            )
+
+    assert not result.is_error, _text_of(result)
+    access = json.loads(_text_of(result))
+    assert access["git_clone_url"] == f"https://192.0.2.10:3443/git/catalogs/{model_catalog_id}.git"
+    assert "control-plane" not in _text_of(result)
+
+
 async def test_an_agent_on_mcp_reads_the_skills_and_the_documents_they_point_to(harness) -> None:
     """An agent connected to the MCP endpoint is equipped as the DevOps agent is: it
     lists the skills, reads one, and reads the documents it points to, with its control

@@ -32,10 +32,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
-from control_plane.catalog_repositories import ensure_catalog_repository
+from control_plane.catalog_repositories import (
+    ensure_catalog_repository,
+    follows_a_branch,
+    imported_branch,
+)
 from control_plane.catalog_git import (
     GitCatalogError,
     fetch_git_commit_files,
+    repository_catalog_id,
     resolve_git_commit,
     validate_git_ref,
     validate_git_repository_url,
@@ -528,11 +533,24 @@ class ModelCatalogGitAccess(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model_catalog_id: str
-    #: Where to clone the catalog: its upstream repository when it follows one (pushes
-    #: to the control plane are refused, so changes go to the upstream or a fork of
-    #: it); otherwise ``https://<the control plane's address>/git/catalogs/<id>.git``,
-    #: null when the request named no address (no Host header), never a guessed one.
+    #: The repository to clone: the catalog's upstream when it follows one (pushes to
+    #: the control plane are refused, so changes go to the upstream or a fork of it);
+    #: otherwise ``https://<the control plane's address>/git/catalogs/<id>.git``, at the
+    #: address this request reached the control plane at. A draft has no repository of
+    #: its own: for a draft this is its catalog's repository, and ``git_branch`` is the
+    #: draft. Null when the request named no address (no Host header), never a guess.
     git_clone_url: str | None
+    #: The branch of ``git_clone_url`` that holds this catalog's content, to clone and
+    #: to push: the catalog's branch (``main``), or ``drafts/<draft name>`` for a
+    #: draft. Null when the catalog follows a tag or a commit of its upstream.
+    git_branch: str | None
+    #: The command that clones the catalog or draft, ready to run; null when
+    #: ``git_clone_url`` is. git asks for a user name and a password for a repository on
+    #: the control plane: the password is a control plane API key, the user name anything.
+    git_clone_command: str | None
+    #: The command that pushes the clone's commits, run inside the clone; null when a
+    #: push is refused. The push is imported, and git prints the import's outcome.
+    git_push_command: str | None
     #: Whether a git push to the catalog is accepted: false while it follows an upstream.
     git_push_accepted: bool
     #: Why a push is refused, and what to do instead; null when it is accepted.
@@ -559,20 +577,45 @@ async def get_model_catalog_git_access(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> ModelCatalogGitAccess:
-    """Where to clone one catalog (its upstream, or the control plane), and whether it
-    accepts a push."""
+    """How to clone and push one catalog or draft with git: the repository's address
+    (its upstream, or the control plane at the address you called), the branch, the
+    ready clone and push commands, and whether a push is accepted. A draft is a branch
+    of its catalog's repository: name the draft's id, and the answer names that
+    repository and the draft's branch. A push needs a control plane API key with
+    model-catalog:write as the password. The control plane imports the pushed commit
+    and checks its profiles before git ends, and git prints the outcome, also when the
+    import fails."""
     try:
         registry_row = await _require_registry_row(database_session, model_catalog_id)
     except ModelCatalogNotFoundError as error:
         raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(error)) from error
     follows_upstream = registry_row.source_location is not None
+    git_clone_url = (
+        registry_row.source_location
+        if follows_upstream
+        else browser_origin_url(request, f"/git/catalogs/{repository_catalog_id(registry_row)}.git")
+    )
+    git_branch = (
+        imported_branch(registry_row)
+        if not follows_upstream or follows_a_branch(registry_row)
+        else None
+    )
+    git_clone_command = None
+    if git_clone_url is not None:
+        # A repository on the control plane that nothing was pushed to has no branch
+        # yet, and git refuses to clone a branch that is not there: it is cloned empty.
+        holds_the_branch = follows_upstream or registry_row.current_model_catalog_revision_id is not None
+        git_clone_command = (
+            f"git clone --branch {git_branch} {git_clone_url}"
+            if git_branch is not None and holds_the_branch
+            else f"git clone {git_clone_url}"
+        )
     return ModelCatalogGitAccess(
         model_catalog_id=registry_row.model_catalog_id,
-        git_clone_url=(
-            registry_row.source_location
-            if follows_upstream
-            else browser_origin_url(request, f"/git/catalogs/{registry_row.model_catalog_id}.git")
-        ),
+        git_clone_url=git_clone_url,
+        git_branch=git_branch,
+        git_clone_command=git_clone_command,
+        git_push_command=None if follows_upstream else f"git push origin HEAD:{git_branch}",
         git_push_accepted=not follows_upstream,
         git_push_refused_reason=UPSTREAM_PUSH_REFUSED_REASON if follows_upstream else None,
     )

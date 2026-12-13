@@ -43,7 +43,11 @@ When no profile is close, write the files from the format's specification: [the 
 
 ## Make it the new model's profile
 
-Change the copy's files in the browser (open the model's page and edit them), or with `POST /api/v1/model-catalog/catalogs/files/commit` (`model_catalog_change`, operation `catalogs_files_commit`): one commit sets files with `write_files` and removes files or directories with `delete_paths`. The format's specification says what every field means.
+A profile is several files. Change the copy's files in one of three ways. The format's specification says what every field means.
+
+- **With git**: clone the draft, change the files, commit, and push. `GET /api/v1/model-catalog/catalogs/git-access` (`model_catalog_read`, operation `catalogs_git_access`) with the draft's `model_catalog_id` answers the clone command and the push command. The draft is the branch `drafts/<draft_name>` of its catalog's repository. The push is imported into the draft, and git prints the outcome ([Catalogs](./catalogs.md), "Try changes in a draft"). This is the way to use for a profile of several files and for an agent: you see the difference before you commit, and one push carries every file.
+- **In the browser**: open the model's page and edit the files.
+- **Over the API or MCP**: `POST /api/v1/model-catalog/catalogs/files/commit` (`model_catalog_change`, operation `catalogs_files_commit`). One commit sets files with `write_files` and removes files or directories with `delete_paths`. Each file is sent with its whole content.
 
 - **Remove what belongs to the template's model**: its `journal/` entries, its `benchmarks/` files and the measured memory values in `ai-deploy.yaml`. A model's page shows the newest benchmark file of its profile, so a copied file would show another model's speed. The profile check hints that the measurement is missing until you write your own.
 - **`ai-deploy.yaml`**: the name, subtitle and description people see; the model's facts (release date, parameters, license, capabilities, context length); the weights, pinned by revision with the list of their files; the hardware the profile is qualified on; `api.routing_model_id`, a model name no running service uses.

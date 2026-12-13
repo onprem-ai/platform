@@ -43,6 +43,7 @@ from typing import Any
 import openai
 from langgraph.errors import GraphRecursionError
 
+from control_plane.control_plane_addresses import caller_origin_headers
 from control_plane.control_plane_api_keys import (
     ControlPlaneApiKeyNotUsable,
     control_plane_api_key_for_agent,
@@ -402,6 +403,14 @@ async def devops_agent_chat(socket_id: str, data: dict | None = None) -> None:
     # A second message while a run of the thread is going: the page blocks it, so this
     # is a page that lost track of the run; the old run stops first.
     await service.stop_thread_run(thread_id)
+    # The browser's own address goes with every route call of the run, so a route that
+    # answers an address of the control plane answers the one this browser uses.
+    credential_headers.update(
+        caller_origin_headers(
+            environ.get("HTTP_HOST"),
+            environ.get("HTTP_X_FORWARDED_PROTO") or environ.get("wsgi.url_scheme"),
+        )
+    )
     # The connection that sends follows the thread, so the run's events reach it.
     await socketio_server.enter_room(socket_id, thread_room(thread_id))
     if not raw_thread_id:

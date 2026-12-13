@@ -25,6 +25,9 @@ vi.mock('@/utils/modelCatalogSources', async (importOriginal) => ({
   fetchModelCatalogGitAccess: async (modelCatalogId: string) => ({
     model_catalog_id: modelCatalogId,
     git_clone_url: `https://192.0.2.10:3443/git/catalogs/${modelCatalogId}.git`,
+    git_branch: 'main',
+    git_clone_command: `git clone --branch main https://192.0.2.10:3443/git/catalogs/${modelCatalogId}.git`,
+    git_push_command: 'git push origin HEAD:main',
     git_push_accepted: true,
     git_push_refused_reason: null,
   }),

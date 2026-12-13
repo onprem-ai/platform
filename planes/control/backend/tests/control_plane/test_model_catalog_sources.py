@@ -963,7 +963,12 @@ async def test_a_catalog_without_an_upstream_waits_for_its_first_push(api) -> No
     )
     assert access.json()["git_push_accepted"] is True
     assert access.json()["git_push_refused_reason"] is None
-    assert access.json()["git_clone_url"].endswith(f"/git/catalogs/{catalog['model_catalog_id']}.git")
+    clone_url = f"http://test/git/catalogs/{catalog['model_catalog_id']}.git"
+    assert access.json()["git_clone_url"] == clone_url
+    assert access.json()["git_branch"] == "main"
+    # Nothing was pushed yet, so there is no branch to name in the clone.
+    assert access.json()["git_clone_command"] == f"git clone {clone_url}"
+    assert access.json()["git_push_command"] == "git push origin HEAD:main"
     check = await api.client.post(f"{CATALOGS}/add", json={"dry_run": True})
     assert check.status_code == 422
     assert "set source_location" in check.json()["detail"]
@@ -976,6 +981,54 @@ async def test_a_catalog_with_an_upstream_refuses_pushes_naming_the_fork(api) ->
     assert "fork it" in access.json()["git_push_refused_reason"]
     # Changes go to the upstream, so that is where to clone it.
     assert access.json()["git_clone_url"] == GIT_REPOSITORY
+    assert access.json()["git_branch"] == "main"
+    assert access.json()["git_clone_command"] == f"git clone --branch main {GIT_REPOSITORY}"
+    assert access.json()["git_push_command"] is None
+
+
+async def test_git_access_answers_the_address_the_caller_reached_the_control_plane_at(api) -> None:
+    """The clone address is the caller's own way to the control plane: the Host the
+    request named, with the scheme the edge proxy states, never an internal name."""
+    catalog = (await api.client.post(f"{CATALOGS}/add", json={"name": "pushed"})).json()["model_catalog"]
+
+    access = await api.client.get(
+        f"{CATALOGS}/git-access",
+        params={"model_catalog_id": catalog["model_catalog_id"]},
+        headers={"Host": "192.0.2.10:3443", "X-Forwarded-Proto": "https"},
+    )
+
+    assert access.json()["git_clone_url"] == (
+        f"https://192.0.2.10:3443/git/catalogs/{catalog['model_catalog_id']}.git"
+    )
+
+
+async def test_git_access_for_a_draft_answers_its_catalogs_repository_and_the_drafts_branch(api) -> None:
+    """A draft has an id of its own and no repository of its own: its git access is
+    its catalog's repository and the branch drafts/<draft name>, with the commands that
+    clone that branch and push to it."""
+    catalog = (await api.client.post(f"{CATALOGS}/add", json={"name": "pushed"})).json()["model_catalog"]
+    draft_id = "0199e1a2-0000-7000-8000-000000000d7a"
+    async with api.sessions() as database_session:
+        database_session.add(
+            ModelCatalogRow(
+                model_catalog_id=draft_id,
+                draft_of_model_catalog_id=catalog["model_catalog_id"],
+                git_ref="drafts/tune-batch",
+                current_model_catalog_revision_id=REVISION,
+                created_at=datetime.now(UTC),
+            )
+        )
+        await database_session.commit()
+
+    access = (await api.client.get(f"{CATALOGS}/git-access", params={"model_catalog_id": draft_id})).json()
+
+    clone_url = f"http://test/git/catalogs/{catalog['model_catalog_id']}.git"
+    assert access["model_catalog_id"] == draft_id
+    assert access["git_clone_url"] == clone_url
+    assert access["git_branch"] == "drafts/tune-batch"
+    assert access["git_clone_command"] == f"git clone --branch drafts/tune-batch {clone_url}"
+    assert access["git_push_command"] == "git push origin HEAD:drafts/tune-batch"
+    assert access["git_push_accepted"] is True
 
 
 async def test_add_takes_no_id(api) -> None:

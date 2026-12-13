@@ -195,7 +195,14 @@ run's finding.
 The target is no known advisory of any severity in what reaches a customer
 (the web pages' libraries and the build that produces them) and none above low
 in the development tools; CI enforces the high and critical half. A finding
-that remains is listed here with its reason, and the list is empty today.
+that remains is listed here with its reason. Today there is one: four advisories
+for `orjson` 3.13.0 (PYSEC-2026-4403 to PYSEC-2026-4406: memory corruption in
+`orjson.dumps()` and `orjson.loads()`, and object keys exchanged through hash
+collisions), which no orjson release fixes yet. The control plane backend holds
+orjson because the DevOps agent's libraries require it, and no control plane code
+calls it unless an operator switches on LangSmith tracing. The backend's scan
+accepts the four until 2026-12-27 and fails on them again after that day
+(`planes/control/backend/pip-audit-gate.sh`, with the complete reason).
 
 A fix a dependency's own release does not carry yet is taken with an npm
 override in the frontend's `package.json` (`overrides`), naming the parent it

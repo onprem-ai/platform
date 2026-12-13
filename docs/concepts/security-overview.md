@@ -237,7 +237,8 @@ promises nothing that is not delivered.
   supply-chain policy). `pip-audit`, `govulncheck` and `npm audit` (the libraries the
   web pages run) run on every change, and a known high or critical advisory fails the
   build. The web pages' libraries and their build carry no known advisory of any
-  severity; a finding that remains would be listed with its reason in `SECURITY.md`.
+  severity; a finding that remains is listed with its reason in `SECURITY.md` (today:
+  four `orjson` advisories without a fixed version, in the control plane backend).
 - Supported releases, patch times by severity, components we do not build, and how
   customers are told: `SECURITY.md` (Vulnerability handling). In short: the latest
   minor release of the current major is supported, and the previous one for 30 days;

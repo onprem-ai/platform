@@ -1,4 +1,4 @@
-// The redaction engine itself: the secret-name rule and the five text passes,
+// The redaction engine itself: the secret-name rule and the text passes,
 // applied in one fixed order so the same text always redacts to the same
 // remaining detail.
 
@@ -82,6 +82,14 @@ var httpURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 
 var pemBlockPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----`)
 
+// huggingFaceTokenPattern is a Hugging Face access token wherever it stands,
+// with no name or header beside it to give it away: `hf_` and the token's
+// letters and digits. A token is 34 of them; 20 is the least taken for one,
+// so a token cut short is still replaced, while the library's own names
+// (`hf_hub_download`, `hf_transfer`, `hf_xet`) are kept: none has a run of
+// 20 letters and digits after the prefix.
+var huggingFaceTokenPattern = regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}`) //nolint:gosec // the redaction rule's pattern for a token's shape, not a credential
+
 // quotedValue is a quoted assignment value. A quoted value may be missing its
 // closing quote because a cap cut it — a message at 4 kB, a detail line at
 // 500 — so the closing quote is optional and an unterminated value runs to the
@@ -134,12 +142,20 @@ func RedactSensitiveText(text string, limit int) string {
 	redacted = authorizationHeaderPattern.ReplaceAllString(redacted, "${1}${2}${3} "+Redacted)
 	redacted = httpURLPattern.ReplaceAllStringFunc(redacted, redactURLMatch)
 	redacted = urlUserinfoPattern.ReplaceAllString(redacted, "${scheme}"+Redacted+"@")
+	redacted = RedactHuggingFaceTokens(redacted)
 	redacted = joinTokenFlagPattern.ReplaceAllString(redacted, "${1}${2}"+Redacted)
 	redacted = redactAssignments(redacted, 0)
 	if lengthInRunes(redacted) <= limit {
 		return redacted
 	}
 	return truncateRunes(redacted, limit-3) + "..."
+}
+
+// RedactHuggingFaceTokens replaces every Hugging Face access token in text.
+// RedactSensitiveText applies it with every other pass; it stands alone for
+// the model weight downloader's error detail, which keeps its own bounds.
+func RedactHuggingFaceTokens(text string) string {
+	return huggingFaceTokenPattern.ReplaceAllString(text, Redacted)
 }
 
 // RedactSensitiveDetailLine is RedactSensitiveText on exactly one line.

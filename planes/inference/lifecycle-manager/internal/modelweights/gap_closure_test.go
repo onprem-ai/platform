@@ -367,3 +367,14 @@ func TestRedactErrorDetailCutsOnARuneBoundary(t *testing.T) {
 		t.Fatalf("the redacted message = %d bytes, want at most the limit", len(redacted))
 	}
 }
+
+func TestRedactErrorDetailRemovesHuggingFaceAccessTokens(t *testing.T) {
+	const secret = "hf_probeNotARealToken0123456789abcdef"
+	output := RedactErrorDetail("the hub answered: invalid credentials for "+secret+" in org/repo", 1000)
+	if strings.Contains(output, secret) || strings.Contains(output, "probeNotARealToken") {
+		t.Fatalf("output = %q, want the Hugging Face access token redacted", output)
+	}
+	if !strings.Contains(output, "the hub answered: invalid credentials for") || !strings.Contains(output, "in org/repo") {
+		t.Fatalf("output = %q, want the text around the token kept", output)
+	}
+}

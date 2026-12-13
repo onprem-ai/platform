@@ -1,6 +1,7 @@
 // Package redaction is the one redactor this inference node has.
 //
-// Spec section 10: it replaces bearer tokens; values under keys or environment
+// Spec section 10: it replaces bearer tokens; Hugging Face access tokens
+// (`hf_` and the token's characters) wherever they stand; values under keys or environment
 // names matching `password`, `secret`, `token`, `api_key`/`apikey`,
 // `license_key`, `authorization`; signed URL query parameters
 // (`X-Amz-Signature`, `X-Amz-Credential`, `sig`, `token`); URL userinfo of any

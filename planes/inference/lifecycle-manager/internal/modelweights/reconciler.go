@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
@@ -255,6 +256,15 @@ type Reconciler struct {
 	// CLI; the composition root's one wiring point is SetAuditRecorder's
 	// comment.
 	auditRecorder *audit.Recorder
+
+	// huggingFaceAccessToken is the Hugging Face access token of the newest
+	// desired state this reconciler was given, nil or empty for none
+	// (HuggingFaceAccessToken). It is a secret: this reconciler keeps it in
+	// memory and never logs it, stores it in a download's row, or reports
+	// it. (The node's state database holds it inside the accepted desired
+	// state, as it holds a pinned env file's bytes.) Atomic, so a download's
+	// request reads it without waiting for a reconcile pass.
+	huggingFaceAccessToken atomic.Pointer[string]
 
 	mu               sync.Mutex
 	desiredRevision  uint64
@@ -548,6 +558,12 @@ func (r *Reconciler) SpecOutcomes() []SpecOutcome {
 // to protect, and holding it across them once stalled every observation
 // of this node for a removal's whole duration.
 func (r *Reconciler) Reconcile(ctx context.Context, desiredState *platformv1.DesiredState) error {
+	// The access token moves first, before any download of this revision
+	// can start: a token the administrator stored, changed or cleared counts
+	// from the next request to Hugging Face on.
+	accessToken := desiredState.GetHuggingfaceAccessToken()
+	r.huggingFaceAccessToken.Store(&accessToken)
+
 	r.mu.Lock()
 	pendingRemovals, defectReports, err := r.reconcileLocked(ctx, desiredState)
 	// The queue is snapshotted under the lock: the removals run without
@@ -591,6 +607,20 @@ func (r *Reconciler) Reconcile(ctx context.Context, desiredState *platformv1.Des
 		r.mu.Unlock()
 	}
 	return err
+}
+
+// HuggingFaceAccessToken is the Hugging Face access token of the desired
+// state in force: the one the newest Reconcile was given, which at start is
+// the persisted desired state and afterwards every accepted revision. Empty
+// when the control plane stores none. The Hugging Face source calls it at
+// every request to the hub, so the download stack keeps no copy of the
+// secret beyond the access grant of a file the hub itself serves, which
+// lives in memory for that file's download.
+func (r *Reconciler) HuggingFaceAccessToken() string {
+	if accessToken := r.huggingFaceAccessToken.Load(); accessToken != nil {
+		return *accessToken
+	}
+	return ""
 }
 
 // incomingRevisionOf is the desired state's own revision, the one the

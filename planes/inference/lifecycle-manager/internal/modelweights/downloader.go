@@ -60,6 +60,10 @@ type accessProvider struct {
 
 // AccessGrant is one short-lived signed URL grant: the URL, the source id,
 // the size, the expected checksum, and the headers the request must send.
+// The headers may hold a credential (the Hugging Face access token, for a
+// location on the hub itself): a grant lives in memory for one file's
+// download, its headers go to its URL and nowhere else (the HTTP client
+// follows no redirect), and nothing stores or reports them.
 type AccessGrant struct {
 	URL             string
 	SourceID        string

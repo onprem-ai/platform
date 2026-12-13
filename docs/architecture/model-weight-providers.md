@@ -16,7 +16,7 @@ wire contract is `CachedFileSetSource` in
 | Provider | Value of `provider` | Downloads from | Credential | Verification |
 |---|---|---|---|---|
 | OnPrem AI model storage | `onprem-ai` | a published repository (`repository`) | none for public repositories; the license key when one is configured | the repository's `SHA256SUMS`, signed with a Sigstore bundle (`SHA256SUMS.sigstore.json`) |
-| Hugging Face | `huggingface` | one repository at one pinned commit (`repository`, `revision`) | none: public repositories only | the SHA-256 the hub publishes for every file |
+| Hugging Face | `huggingface` | one repository at one pinned commit (`repository`, `revision`) | none for public repositories; the access token when one is stored, which gated and private repositories need | the SHA-256 the hub publishes for every file |
 | OCI | `oci` | a digest-pinned OCI artifact (`reference`) | none | defined by the format; this control plane cannot download it yet, and the deploy profile checker reports it (`model.weights-downloadable`) |
 
 Every provider selects files the same way, with exactly two options:
@@ -306,7 +306,7 @@ the hidden entries.
 ## Credentials
 
 A provider's credential (a license key, an access token, a cloud access key) follows
-one pattern:
+one pattern in how it is stored and set. How it is used depends on who can exchange it.
 
 - **Stored by the control plane, encrypted.** It is one more row in the
   `control_plane_secrets` table, encrypted with the configuration encryption key
@@ -315,17 +315,29 @@ one pattern:
   configured, and never shows the value again. The API route that sets it asks for a
   privileged permission of its own (`PRIVILEGED_PERMISSIONS` in
   `control_plane/permissions.py`), because it hands out a credential.
-- **Kept on the control plane.** The inference node does not store it. The node asks
-  the control plane over the management stream, and the control plane calls the
-  provider with the credential and returns the answer or a short-lived download URL.
-  This is how OnPrem AI model storage works today (`ModelStorageRequest`,
-  `control_plane/model_storage.py`); the Hugging Face token is planned to work the same way.
+- **The OnPrem AI license key stays on the control plane.** The inference node does not
+  hold it. The node asks the control plane over the management stream, and the control
+  plane calls the license server with the key and returns the answer or a short-lived
+  download URL (`ModelStorageRequest`, `control_plane/model_storage.py`).
+- **The Hugging Face access token is sent to the inference nodes.** An administrator
+  stores it under Configuration → Providers (`set-access-token` and `clear-access-token`
+  under `/api/v1/settings/model-weight-providers`, permission
+  `model-weight-provider-access-tokens:write`;
+  `control_plane/model_weight_provider_access_tokens.py`). Every node receives it in its
+  desired state (`DesiredState.huggingface_access_token`, marked SECRET like a pinned
+  env file's bytes, and kept with the accepted desired state in the node's state
+  database) and sends it as `Authorization: Bearer` on its requests to the
+  Hugging Face hub, and to no other host: a redirect to a storage host carries no
+  token. A set, replaced or cleared token is a new desired state revision, so a node
+  uses the current one at its next request. We send it, and do not resolve every file
+  on the control plane, because the node already talks to the hub for the whole
+  download: the plain path is the token in that request.
 - **Optional where the provider allows it.** A public source downloads without a
   credential. A configured credential that the provider refuses fails the download
   with a message that names where to fix it, and the inference node never retries
   without it.
 - **Never in text.** The credential never appears in logs, error reports, audit
-  context, or desired-state echoes; the redaction on both planes covers it, and tests
+  context, results or events; the redaction on both planes covers it, and tests
   assert it.
 
 ## Storage on the inference node

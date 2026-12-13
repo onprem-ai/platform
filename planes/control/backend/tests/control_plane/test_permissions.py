@@ -418,6 +418,7 @@ def test_the_privileged_permissions_are_the_sensitive_ones() -> None:
         "single-sign-on-settings:write",
         "certificates:rotate-root",
         "model-catalog:write",
+        "model-weight-provider-access-tokens:write",
     }
 
 
@@ -450,3 +451,22 @@ def test_every_privileged_permission_says_what_it_opens() -> None:
     from control_plane.permissions import PRIVILEGED_PERMISSION_DESCRIPTIONS
 
     assert set(PRIVILEGED_PERMISSION_DESCRIPTIONS) == PRIVILEGED_PERMISSIONS
+
+
+def test_a_provider_access_token_is_set_and_cleared_with_its_own_privileged_permission(
+    routes: list[APIRoute],
+) -> None:
+    """Storing a provider's access token hands the control plane a credential, so a key
+    with the default scope cannot do it: both routes ask for the one privileged
+    permission, never for settings:write."""
+    asked_by_path = {
+        route.path: _permissions_asked(route.dependant)
+        for route in routes
+        if route.path.startswith("/api/v1/settings/model-weight-providers/")
+    }
+    for path in (
+        "/api/v1/settings/model-weight-providers/set-access-token",
+        "/api/v1/settings/model-weight-providers/clear-access-token",
+    ):
+        assert asked_by_path[path] == {Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE}
+    assert Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE in PRIVILEGED_PERMISSIONS

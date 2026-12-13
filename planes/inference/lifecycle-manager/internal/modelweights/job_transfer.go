@@ -52,6 +52,12 @@ type JobTransferDependencies struct {
 // snapshot of one repository at a pinned commit, and the access grant for
 // one file of it. Hugging Face publishes a SHA-256 per file, so a Hugging
 // Face download is always checksum-verified; it carries no Sigstore bundle.
+//
+// The client owns the Hugging Face access token: it reads it at every
+// request and sends it to the hub alone. An access grant names the token
+// in its headers only when its URL is on the hub itself; the transfer
+// sends a grant's headers to that URL, follows no redirect from it, and
+// stores neither the grant nor its headers with the job.
 type HuggingFaceSourceClient interface {
 	FetchHuggingFaceSnapshot(ctx context.Context, source JobSource) (*SnapshotData, error)
 	FetchHuggingFaceAccess(ctx context.Context, source JobSource, objectPath string) (*AccessGrant, error)

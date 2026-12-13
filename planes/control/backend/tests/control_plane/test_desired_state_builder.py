@@ -174,6 +174,58 @@ async def test_model_storage_signing_policy_change_bumps_every_revision(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_the_hugging_face_access_token_reaches_every_node_and_a_change_is_a_new_revision(
+    tmp_path, monkeypatch
+) -> None:
+    """The token an administrator stored (Configuration → Providers) is sent to the node
+    as it is, so the node can download gated repositories; setting, replacing and
+    clearing it are desired-state changes like any other, and with none stored the field
+    is absent, never an empty token."""
+    from control_plane.model_weight_provider_access_tokens import (
+        clear_huggingface_access_token,
+        store_huggingface_access_token,
+    )
+
+    encryption_secret_path = tmp_path / "config-encryption-key"
+    encryption_secret_path.write_text("___probe___-encryption-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "config_encryption_key_file", str(encryption_secret_path))
+    engine, sessions = await create_sqlite_sessions(tmp_path / "access-token.sqlite")
+    inference_node_id = uuid.uuid4()
+    async with sessions() as session:
+        session.add(inference_node_row(inference_node_id, applied_desired_state_revision=0))
+        await session.commit()
+    builder = DesiredStateBuilder(sessions)
+    access_token = "hf_" + "probe0" * 6
+
+    without = await builder.build(inference_node_id)
+    assert not without.HasField("huggingface_access_token")
+    revision_before = without.desired_state_revision
+
+    async with sessions() as session:
+        await store_huggingface_access_token(session, access_token)
+        await session.commit()
+    configured = await builder.build(inference_node_id)
+    assert configured.huggingface_access_token == access_token
+    assert configured.desired_state_revision == revision_before + 1
+    assert (await builder.build(inference_node_id)).desired_state_revision == revision_before + 1
+
+    async with sessions() as session:
+        await store_huggingface_access_token(session, access_token + "replaced")
+        await session.commit()
+    replaced = await builder.build(inference_node_id)
+    assert replaced.huggingface_access_token == access_token + "replaced"
+    assert replaced.desired_state_revision == revision_before + 2
+
+    async with sessions() as session:
+        assert await clear_huggingface_access_token(session) is True
+        await session.commit()
+    cleared = await builder.build(inference_node_id)
+    assert not cleared.HasField("huggingface_access_token")
+    assert cleared.desired_state_revision == revision_before + 3
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
 async def test_weights_from_two_catalogs_share_the_one_signing_policy(tmp_path) -> None:
     """Weights from several catalogs on one node are no conflict: the policy belongs to
     the provider, not to the catalog."""

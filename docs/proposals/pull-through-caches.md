@@ -21,7 +21,7 @@ image pulls, but neither gives a node a cache to pull through.
 | Source | Content | Verified by | How the node reaches it |
 |---|---|---|---|
 | OnPrem AI model storage (`onprem-ai`) | file sets | the repository's `SHA256SUMS`, signed (Sigstore), then each file's SHA-256 | short-lived signed URLs the control plane hands out |
-| Hugging Face (`huggingface`) | file sets, public repositories only (no token yet) | the SHA-256 the hub publishes for each file (the git blob id for a small file) | `resolve` answers a redirect to a signed CDN URL, which the node reads as the access grant |
+| Hugging Face (`huggingface`) | file sets: public repositories, and gated and private ones with the access token an administrator stored | the SHA-256 the hub publishes for each file (the git blob id for a small file) | `resolve` answers a redirect to a signed CDN URL, which the node reads as the access grant |
 | OCI artifact (`oci`) | file sets | the artifact's digest | in the contract only; the checker reports `model.weights-downloadable` |
 | S3 | file sets | none yet | not a provider (see [Model weight providers](../architecture/model-weight-providers.md)) |
 | Container registries (Docker Hub, `ghcr.io`, `nvcr.io`, others) | model images | the image digest, checked with an image inspect before `READY` | Docker pulls through the container admission control, anonymously |
@@ -82,7 +82,7 @@ In the built-in catalog's compose files, model images come from Docker Hub (`vll
    is D4.
 7. **No credential reaches a cache from the node.** The node sends the cache only the
    grant's URL, which for OnPrem AI is a short-lived signed URL. A source that needs a
-   credential in a header (a Hugging Face token, once supported) is downloaded from the original
+   credential in a header (a Hugging Face access token) is downloaded from the original
    source until D3 is decided. A private registry's credential is configured on
    the mirror, which then serves the node anonymously.
 
@@ -158,7 +158,7 @@ GET /v1/blobs/sha256/{hex}
   certificate, which needs the control plane's trust bundle on the cache. (a) is the
   proposal for phase 2; (b) when a site asks for it.
 - **D3. Hugging Face tokens.** Send gated repositories past the cache, or let the
-  node pass the token to the cache. The proposal: past the cache, until tokens are built.
+  node pass the token to the cache. The proposal: past the cache, because the node sends the token to the hub alone.
 - **D4. A default for all nodes.** Every other setting an operator gives nodes today is
   fleet-wide, in `control_plane_settings` (the error report directory and cap, the
   benchmark images). (a) Per node only, with selection of several nodes. (b) Fleet-wide
@@ -182,5 +182,4 @@ Each by a fresh agent shown only the excerpt.
 
 - #54 Air-gapped updates: update an installation without access to the release server.
 - Not yet an issue in this repository: pulling container images from private registries,
-  deploying an unpinned container image, a Hugging Face token for gated repositories, and
-  updating a cached model to a changed snapshot.
+  deploying an unpinned container image, and updating a cached model to a changed snapshot.

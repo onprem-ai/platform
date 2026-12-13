@@ -217,3 +217,17 @@ def test_the_password_commands_fields_are_secrets() -> None:
         "current_password": REDACTED,
         "new_password": REDACTED,
     }
+
+
+def test_a_hugging_face_access_token_is_replaced_wherever_it_stands() -> None:
+    """The token an administrator stores under Configuration → Providers. It can stand
+    alone in a message, with no header or assignment in front of it to go by, so it is
+    recognised by its own shape; a name that merely starts the same way is kept."""
+    access_token = "hf_" + "probe0" * 6
+    redacted = redact_text(
+        f"Hugging Face refused the token {access_token} for repository org/model: HTTP 403; "
+        "hf_hub_download and hf_transfer are not tokens"
+    )
+    assert access_token not in redacted
+    assert "for repository org/model: HTTP 403" in redacted
+    assert "hf_hub_download and hf_transfer are not tokens" in redacted

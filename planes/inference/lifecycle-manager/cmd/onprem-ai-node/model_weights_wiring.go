@@ -65,8 +65,14 @@ type downloadStackOptions struct {
 // reconciler starts it — and owns everything it was built from: its Close
 // stops the workers, releases the provider client, and closes the
 // database.
+//
+// huggingFaceAccessToken answers the Hugging Face access token of the
+// desired state in force (the reconciler's HuggingFaceAccessToken): the
+// Hugging Face source calls it at every request to the hub, so the queue
+// holds no copy and a changed token needs no reopening.
 func openModelWeightsDownloadQueue(
 	location *modelweights.Location,
+	huggingFaceAccessToken func() string,
 	channel *modelstorage.Channel,
 	settings config.Settings,
 	policy modelweights.StoragePolicy,
@@ -117,14 +123,16 @@ func openModelWeightsDownloadQueue(
 	if options.tuneManager != nil {
 		managerConfig = options.tuneManager(managerConfig)
 	}
-	// The Hugging Face source reads the public hub directly, over the same
-	// HTTP client: it never follows redirects (a resolve answer's location
-	// is the download URL) and goes through the node's outbound proxy.
+	// The Hugging Face source reads the hub directly, over the same HTTP
+	// client: it never follows redirects (a resolve answer's location is
+	// the download URL) and goes through the node's outbound proxy. It
+	// sends the access token of the desired state in force to the hub, and
+	// to no other host, so a gated or private repository downloads too.
 	huggingFaceEndpoint := options.huggingFaceEndpoint
 	if huggingFaceEndpoint == "" {
 		huggingFaceEndpoint = huggingface.DefaultEndpoint
 	}
-	huggingFaceClient, err := huggingface.NewClient(huggingFaceEndpoint, httpClient, logger)
+	huggingFaceClient, err := huggingface.NewClient(huggingFaceEndpoint, httpClient, logger, huggingFaceAccessToken)
 	if err != nil {
 		client.Close()
 		return nil, fmt.Errorf("could not build the Hugging Face source: %w", err)
@@ -177,7 +185,7 @@ func installModelWeightsDownloadQueue(
 ) {
 	location := reconciler.Location()
 	reconciler.SetQueueFactory(func(policy modelweights.StoragePolicy) (modelweights.DownloadQueue, error) {
-		return openModelWeightsDownloadQueue(location, channel, settings, policy, logger, options, auditRecorder)
+		return openModelWeightsDownloadQueue(location, reconciler.HuggingFaceAccessToken, channel, settings, policy, logger, options, auditRecorder)
 	})
 }
 

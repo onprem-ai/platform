@@ -615,6 +615,17 @@ message DesiredState {
   // this revision names. When unset (a control plane of an earlier release), the node
   // acts on model_weights and keeps every cached file set of another content kind.
   CachedFileSets cached_file_sets = 19;
+  // SECRET. The Hugging Face access token an administrator stored on the control plane
+  // (Configuration, Providers tab), sent so the node can download gated and private
+  // Hugging Face repositories. The node sends it as `Authorization: Bearer <token>` on
+  // its requests to the Hugging Face hub and to no other host, keeps it with the
+  // accepted desired state in its state database on its own disk (as it keeps a pinned
+  // env file's bytes), and never logs it, writes it into an error report package, or
+  // echoes it in a result or event. Absent: no token is stored, and the node downloads
+  // without one, so only public repositories download. A changed or cleared token is a
+  // new desired state revision. A node of a release before this field ignores it and
+  // downloads without a token.
+  optional string huggingface_access_token = 20;
 }
 
 // An exact lifecycle-manager release pin: the version the inference node

@@ -4745,8 +4745,19 @@ type DesiredState struct {
 	// this revision names. When unset (a control plane of an earlier release), the node
 	// acts on model_weights and keeps every cached file set of another content kind.
 	CachedFileSets *CachedFileSets `protobuf:"bytes,19,opt,name=cached_file_sets,json=cachedFileSets,proto3" json:"cached_file_sets,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// SECRET. The Hugging Face access token an administrator stored on the control plane
+	// (Configuration, Providers tab), sent so the node can download gated and private
+	// Hugging Face repositories. The node sends it as `Authorization: Bearer <token>` on
+	// its requests to the Hugging Face hub and to no other host, keeps it with the
+	// accepted desired state in its state database on its own disk (as it keeps a pinned
+	// env file's bytes), and never logs it, writes it into an error report package, or
+	// echoes it in a result or event. Absent: no token is stored, and the node downloads
+	// without one, so only public repositories download. A changed or cleared token is a
+	// new desired state revision. A node of a release before this field ignores it and
+	// downloads without a token.
+	HuggingfaceAccessToken *string `protobuf:"bytes,20,opt,name=huggingface_access_token,json=huggingfaceAccessToken,proto3,oneof" json:"huggingface_access_token,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DesiredState) Reset() {
@@ -4868,6 +4879,13 @@ func (x *DesiredState) GetCachedFileSets() *CachedFileSets {
 		return x.CachedFileSets
 	}
 	return nil
+}
+
+func (x *DesiredState) GetHuggingfaceAccessToken() string {
+	if x != nil && x.HuggingfaceAccessToken != nil {
+		return *x.HuggingfaceAccessToken
+	}
+	return ""
 }
 
 // An exact lifecycle-manager release pin: the version the inference node
@@ -15902,7 +15920,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x15control_plane_node_id\x18\x01 \x01(\tR\x12controlPlaneNodeId\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12'\n" +
 	"\x0fmanagement_port\x18\x03 \x01(\rR\x0emanagementPort\x12\x18\n" +
-	"\aenabled\x18\x04 \x01(\bR\aenabled\"\x80\b\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\"\xdc\b\n" +
 	"\fDesiredState\x12*\n" +
 	"\x11inference_node_id\x18\x01 \x01(\tR\x0finferenceNodeId\x124\n" +
 	"\x16desired_state_revision\x18\x02 \x01(\x04R\x14desiredStateRevision\x129\n" +
@@ -15918,7 +15936,9 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x19lifecycle_manager_release\x18\x10 \x01(\v22.onprem_ai.platform.v1.LifecycleManagerReleaseSpecR\x17lifecycleManagerRelease\x12C\n" +
 	"\x1elifecycle_manager_release_only\x18\x11 \x01(\bR\x1blifecycleManagerReleaseOnly\x12\\\n" +
 	"\x1dreplica_removal_request_grace\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x1areplicaRemovalRequestGrace\x12O\n" +
-	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\"\xa7\x01\n" +
+	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\x12=\n" +
+	"\x18huggingface_access_token\x18\x14 \x01(\tH\x00R\x16huggingfaceAccessToken\x88\x01\x01B\x1b\n" +
+	"\x19_huggingface_access_token\"\xa7\x01\n" +
 	"\x1bLifecycleManagerReleaseSpec\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12'\n" +
 	"\x0fmanifest_sha256\x18\x02 \x01(\tR\x0emanifestSha256\x12E\n" +
@@ -17801,6 +17821,7 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 		(*ControlPlaneMessage_MaintenanceRequest)(nil),
 		(*ControlPlaneMessage_HostLogReadRequest)(nil),
 	}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[21].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[28].OneofWrappers = []any{
 		(*CachedFileSetSource_OnpremAi)(nil),
 		(*CachedFileSetSource_Huggingface)(nil),

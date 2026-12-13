@@ -26,6 +26,9 @@ function providerView(overrides: Partial<ModelWeightProviderView> = {}): ModelWe
     provider: 'onprem-ai',
     label: 'OnPrem AI model storage',
     access: 'license-key',
+    access_token_configured: null,
+    access_token_unavailable_reason:
+      'OnPrem AI model storage takes no access token: its downloads use the license key. Set it under Configuration → General → License Key.',
     signs_model_weights: true,
     signing_unavailable_reason: null,
     verify_signatures: true,

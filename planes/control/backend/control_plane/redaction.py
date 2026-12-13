@@ -60,6 +60,11 @@ def _redact_authorization_header(match: re.Match[str]) -> str:
 
 
 _LICENSE_KEY = re.compile(r"ONPRM(?:-[0-9A-Z]{5}){5}")
+# A Hugging Face access token (Configuration → Providers), by its own shape: "hf_" and
+# 30 or more letters and digits. It can stand alone in a message, with no header or
+# assignment in front of it. A library name such as "hf_hub_download" has an underscore
+# after the prefix and is kept.
+_HUGGINGFACE_ACCESS_TOKEN = re.compile(r"\bhf_[A-Za-z0-9]{30,}\b")
 _SECRET_KEY_WORDS = (
     r"password|passwd|secret|token|api[_-]?key|apikey|license[_-]?key|authorization|cookie"
     r"|credential"
@@ -106,6 +111,7 @@ def redact_text(text: str) -> str:
     redacted = _AUTHORIZATION_HEADER.sub(_redact_authorization_header, redacted)
     redacted = _BEARER.sub(f"Bearer {REDACTED}", redacted)
     redacted = _LICENSE_KEY.sub("[LICENSE REDACTED]", redacted)
+    redacted = _HUGGINGFACE_ACCESS_TOKEN.sub(REDACTED, redacted)
     redacted = _JOIN_TOKEN_FLAG.sub(rf"\1\2{REDACTED}", redacted)
     redacted = _JOIN_TOKEN_ASSIGNMENT.sub(rf"\1\2{REDACTED}", redacted)
     redacted = _SECRET_ASSIGNMENT.sub(rf"\1\2{REDACTED}", redacted)

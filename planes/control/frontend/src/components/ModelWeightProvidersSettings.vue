@@ -1,6 +1,7 @@
 <template>
-  <!-- Configuration → Providers: where model weights are downloaded from, and how they
-       are verified. A tab of the Configuration page. -->
+  <!-- Configuration → Providers: where model weights are downloaded from, what each
+       provider takes to download, and how the weights are verified. A tab of the
+       Configuration page. -->
   <div class="flex flex-col gap-4" data-testid="model-weight-providers-settings">
     <header>
       <h2 class="flex items-center gap-2 text-xl font-semibold">
@@ -71,6 +72,13 @@
                   text="Public models download without a license key. A key adds the models reserved for your organization and records your downloads under your name. Set it under Configuration → General → License Key."
                 />
               </template>
+              <template v-else-if="provider.access === 'access-token'">
+                <span>Access token: {{ provider.access_token_configured === true ? 'configured' : 'not set' }}</span>
+                <InfoHint
+                  title="Access token"
+                  :text="`Public repositories download without an access token. A token lets the inference nodes download gated and private repositories from ${provider.label}. The account the token belongs to must have accepted the repository's terms on huggingface.co. The token is stored encrypted on the control plane and is never shown again. Set it with the Access token action of this row.`"
+                />
+              </template>
               <span v-else class="text-muted-foreground">None needed</span>
             </TableCell>
             <TableCell class="text-sm" :data-testid="`provider-signing-${provider.provider}`">
@@ -92,18 +100,32 @@
             </TableCell>
             <TableCell class="text-right text-sm">{{ provider.model_weight_count }}</TableCell>
             <TableCell class="text-right">
-              <Button
-                variant="outline"
-                size="sm"
-                class="gap-1.5 text-xs"
-                :disabled="!provider.signs_model_weights"
-                :title="provider.signs_model_weights ? `Signing policy of ${provider.label}` : (provider.signing_unavailable_reason ?? undefined)"
-                :data-testid="`provider-signing-policy-${provider.provider}`"
-                @click="openSigningPolicy(provider)"
-              >
-                <ShieldCheck class="h-4 w-4" />
-                Signing policy…
-              </Button>
+              <div class="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="gap-1.5 text-xs"
+                  :disabled="provider.access !== 'access-token'"
+                  :title="accessTokenActionTitle(provider)"
+                  :data-testid="`provider-access-token-${provider.provider}`"
+                  @click="openAccessToken(provider)"
+                >
+                  <KeyRound class="h-4 w-4" />
+                  Access token…
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  class="gap-1.5 text-xs"
+                  :disabled="!provider.signs_model_weights"
+                  :title="provider.signs_model_weights ? `Signing policy of ${provider.label}` : (provider.signing_unavailable_reason ?? undefined)"
+                  :data-testid="`provider-signing-policy-${provider.provider}`"
+                  @click="openSigningPolicy(provider)"
+                >
+                  <ShieldCheck class="h-4 w-4" />
+                  Signing policy…
+                </Button>
+              </div>
             </TableCell>
           </TableRow>
         </TableBody>
@@ -115,23 +137,32 @@
       :provider="signingPolicyProvider"
       @saved="providers = $event"
     />
+    <ProviderAccessTokenDialog
+      v-model:open="accessTokenOpen"
+      :provider="accessTokenProvider"
+      @saved="providers = $event"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 /**
  * The model weight providers (`/api/v1/settings/model-weight-providers/list`) with what
- * each needs to download and the signing policy its weights are verified with. The
- * table and the license key each read their own answer and fill their own place.
+ * each takes to download (the license key, an access token stored here, or nothing)
+ * and the signing policy its weights are verified with. The table and the license key
+ * each read their own answer and fill their own place. Every row draws both actions:
+ * the access token of a provider that takes one (Hugging Face) is stored or cleared in
+ * ProviderAccessTokenDialog, and the action is disabled with its reason on the others.
  */
 import { onMounted, ref } from 'vue'
 import { useTheme } from '@/composables/useTheme'
 import axios from 'axios'
-import { Loader2, ShieldCheck } from 'lucide-vue-next'
+import { KeyRound, Loader2, ShieldCheck } from 'lucide-vue-next'
 
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import HuggingFaceLogo from '@/components/icons/HuggingFaceLogo.vue'
+import ProviderAccessTokenDialog from '@/components/ProviderAccessTokenDialog.vue'
 import ProviderSigningPolicyDialog from '@/components/ProviderSigningPolicyDialog.vue'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -161,6 +192,21 @@ const signingPolicyProvider = ref<ModelWeightProviderView | null>(null)
 function openSigningPolicy(provider: ModelWeightProviderView): void {
   signingPolicyProvider.value = provider
   signingPolicyOpen.value = true
+}
+
+const accessTokenOpen = ref(false)
+const accessTokenProvider = ref<ModelWeightProviderView | null>(null)
+
+function openAccessToken(provider: ModelWeightProviderView): void {
+  accessTokenProvider.value = provider
+  accessTokenOpen.value = true
+}
+
+/** The Access token action's hover title: what it opens, or the control plane's reason
+ * why this provider takes none. */
+function accessTokenActionTitle(provider: ModelWeightProviderView): string | undefined {
+  if (provider.access === 'access-token') return `Access token of ${provider.label}`
+  return provider.access_token_unavailable_reason ?? undefined
 }
 
 async function loadProviders(): Promise<void> {

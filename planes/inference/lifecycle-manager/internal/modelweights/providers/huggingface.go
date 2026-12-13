@@ -16,9 +16,11 @@ var (
 	huggingFaceRevisionPattern   = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// huggingFace is the Hugging Face hub: a public repository "<org>/<repo>" at
-// a pinned 40-character commit. A commit never changes, so a new commit is a
-// different model weight with a directory of its own.
+// huggingFace is the Hugging Face hub: a repository "<org>/<repo>" at a
+// pinned 40-character commit, public, gated or private (a gated or private
+// one is read with the Hugging Face access token the control plane sends). A
+// commit never changes, so a new commit is a different model weight with a
+// directory of its own.
 //
 // Key: <org>--<repo>--commit-<7 hex>[--sel-<7 hex>].
 type huggingFace struct{}

@@ -100,6 +100,7 @@ errors:
       sglang:
         - 'Not enough memory\. Please try to increase --mem-fraction-static'
         - 'no GPU memory left for the KV cache'
+        - 'Not enough GPU memory for hybrid .* state cache'
         - 'torch\.OutOfMemoryError'
         - 'CUDA out of memory'
         - 'CUDA error: out of memory'

@@ -459,3 +459,90 @@ func TestAnAccessTokenThatCannotBeSentIsRefusedWithoutARequest(t *testing.T) {
 		})
 	}
 }
+
+// A gated repository lists its files to a request without access too: HTTP
+// 200, with every LFS id masked by asterisks. That answer is a refusal of
+// access, and the operator reads it as one: not as a malformed id, and not
+// as a defect of the deploy profile.
+func TestAFileListWithMaskedIDsIsAnAccessRefusal(t *testing.T) {
+	cases := []struct {
+		name        string
+		accessToken func() string
+		contains    []string
+		excludes    string
+	}{
+		{
+			name: "without an access token",
+			contains: []string{
+				"This inference node has no Hugging Face access token from the control plane.",
+				"On huggingface.co, sign in and accept the repository's terms.",
+				"On huggingface.co, create an access token for that account.",
+				"On the control plane, enter the token under " + settingLocationText + ".",
+			},
+			excludes: "wrong or expired",
+		},
+		{
+			name:        "with an access token whose account has no access",
+			accessToken: constantAccessToken(probeAccessToken),
+			contains: []string{
+				"The access token from the control plane was sent.",
+				"On huggingface.co, sign in with the token's account and accept the repository's terms.",
+				"read access to public gated repositories",
+			},
+			excludes: "has no Hugging Face access token",
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			hub := newFakeHub(t, "org/repo", jevLikeFiles())
+			hub.maskedFileList = true
+			hub.accessToken = testCase.accessToken
+			client := newTestClient(t, hub)
+			_, err := client.FetchHuggingFaceSnapshot(context.Background(), testSource("org/repo"))
+			if err == nil {
+				t.Fatal("the snapshot succeeded, want it refused")
+			}
+			message := err.Error()
+			lines := strings.Split(message, "\n")
+			if lines[0] != "Hugging Face gives no access to the gated repository org/repo." {
+				t.Fatalf("first line = %q, want one sentence naming the gated repository", lines[0])
+			}
+			if len(lines) < 4 || !strings.HasPrefix(lines[1], "Cause:   ") || !strings.Contains(message, "\nFix:     1. ") {
+				t.Fatalf("message =\n%s\nwant the keyword lines: Cause:, then Fix: with numbered steps", message)
+			}
+			for _, want := range append(testCase.contains, "Retry the download under Downloads.") {
+				if !strings.Contains(message, want) {
+					t.Fatalf("message =\n%s\nwant it to name %q", message, want)
+				}
+			}
+			for _, unwanted := range []string{testCase.excludes, "not a SHA-256", "deploy profile", probeAccessToken, "probeNotARealToken"} {
+				if strings.Contains(message, unwanted) {
+					t.Fatalf("message =\n%s\nmust not carry %q", message, unwanted)
+				}
+			}
+			if length := len(message); length > 1000 {
+				t.Fatalf("the message is %d bytes, want at most 1000:\n%s", length, message)
+			}
+			var own interface{ OperatorMessage() string }
+			if !errors.As(err, &own) || own.OperatorMessage() != message {
+				t.Fatalf("error = %v, want a refusal that is its own operator message", err)
+			}
+			var classified interface{ Retryable() bool }
+			if !errors.As(err, &classified) || classified.Retryable() {
+				t.Fatalf("error = %v, want a refusal the operator acts on, not a retry", err)
+			}
+			var carrier *modelweights.FailureEvidenceError
+			if !errors.As(err, &carrier) {
+				t.Fatal("the refusal carries no evidence")
+			}
+			for key, value := range carrier.Evidence {
+				if strings.Contains(value, probeAccessToken) || strings.Contains(value, "probeNotARealToken") {
+					t.Fatalf("evidence %s carries the access token", key)
+				}
+			}
+			if answered := carrier.Evidence[knownerrors.DownloadHTTPResponse]; !strings.HasPrefix(answered, "HTTP 200") {
+				t.Fatalf("download_http_response = %q, want the hub's status", answered)
+			}
+		})
+	}
+}

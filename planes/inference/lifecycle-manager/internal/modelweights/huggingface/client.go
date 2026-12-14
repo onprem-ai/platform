@@ -426,6 +426,13 @@ func (c *Client) listTree(ctx context.Context, repository, revision string) ([]t
 		if err := json.Unmarshal(body, &pageEntries); err != nil {
 			return nil, "", &providerError{Message: fmt.Sprintf("Hugging Face answered the file list of %s with something that is not a file list: %s", repository, err)}
 		}
+		if hasMaskedFileID(pageEntries) {
+			sent := sentAccessToken(request) != ""
+			evidence := modelweights.RequestEvidence(c.httpClient, request)
+			evidence[knownerrors.DownloadHTTPResponse] = modelweights.HTTPResponseEvidence(response.Status, body)
+			return nil, "", modelweights.WithFailureEvidence(
+				&operatorRefusal{Message: maskedFileListRefusal(repository, sent)}, evidence)
+		}
 		entries = append(entries, pageEntries...)
 		next, err = nextPage(response, request.URL)
 		if err != nil {
@@ -787,6 +794,52 @@ func accessRefusal(described string, status int, detail string, asked requestAut
 			retryDownloadStep,
 			"If it is refused again, send the download's error report to support.",
 		}
+	}
+	return message.String()
+}
+
+// hasMaskedFileID is true for a file list in which an LFS id is masked: all
+// asterisks in place of the SHA-256. The hub lists a gated repository that
+// way to a request that has no access to it, with HTTP 200, so the answer is
+// a refusal of access and not a file list to download from.
+func hasMaskedFileID(entries []treeEntry) bool {
+	for _, entry := range entries {
+		if entry.LFS != nil && entry.LFS.OID != "" && strings.Trim(entry.LFS.OID, "*") == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// maskedFileListRefusal is the operator message of a file list with masked
+// ids (hasMaskedFileID), in the message layout. sent says whether the
+// request carried the access token: without one the step is to store one;
+// with one, its account's access to the repository is what to correct. It
+// never carries the token.
+func maskedFileListRefusal(repository string, sent bool) string {
+	message := operatormessage.Message{What: fmt.Sprintf("Hugging Face gives no access to the gated repository %s.", repository)}
+	if sent {
+		message.Cause = []string{
+			"Hugging Face listed the files without their checksums, as it does for a gated repository without access.",
+			"The access token from the control plane was sent. Its account has not accepted the terms of this repository, " +
+				"or the token may not read gated repositories.",
+		}
+		message.Fix = []string{
+			"On huggingface.co, sign in with the token's account and accept the repository's terms.",
+			"For a fine-grained token: in the token's settings on huggingface.co, allow read access to public gated repositories.",
+			retryDownloadStep,
+		}
+		return message.String()
+	}
+	message.Cause = []string{
+		"Hugging Face listed the files without their checksums, as it does for a gated repository without access.",
+		"This inference node has no Hugging Face access token from the control plane.",
+	}
+	message.Fix = []string{
+		"On huggingface.co, sign in and accept the repository's terms.",
+		"On huggingface.co, create an access token for that account.",
+		"On the control plane, enter the token under " + settingLocation + ".",
+		retryDownloadStep,
 	}
 	return message.String()
 }

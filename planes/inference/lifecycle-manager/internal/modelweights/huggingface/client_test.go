@@ -67,6 +67,10 @@ type fakeHub struct {
 	// the way an account that has not accepted a gated repository's terms
 	// is refused.
 	forbidden bool
+	// maskedFileList answers the file list with every LFS id masked by
+	// asterisks, as the hub lists a gated repository to a request that has
+	// no access to it: HTTP 200, and no checksum.
+	maskedFileList bool
 	// refusalDetail, when set, replaces the detail of a gated refusal.
 	refusalDetail string
 	// contentNetwork, when set, is another host the resolve answers of LFS
@@ -239,7 +243,11 @@ func (h *fakeHub) serveTree(w http.ResponseWriter, r *http.Request, treePrefix s
 		entry := map[string]any{"type": "file", "path": name, "size": len(file.content), "oid": gitBlobID(file.content)}
 		if file.lfs {
 			entry["oid"] = gitBlobID([]byte("pointer " + name))
-			entry["lfs"] = map[string]any{"oid": sha256Hex(file.content), "size": len(file.content), "pointerSize": 130}
+			id := sha256Hex(file.content)
+			if h.maskedFileList {
+				id = strings.Repeat("*", len(id))
+			}
+			entry["lfs"] = map[string]any{"oid": id, "size": len(file.content), "pointerSize": 130}
 		}
 		entries = append(entries, entry)
 	}

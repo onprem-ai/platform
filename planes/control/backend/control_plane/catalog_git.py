@@ -251,13 +251,35 @@ def repository_path(catalog_path: str, git_subdirectory: str | None) -> str:
     return posixpath.join(git_subdirectory, catalog_path) if catalog_path else git_subdirectory
 
 
-def _limit_child() -> None:
-    """Run in the child between fork and exec: cap its address space."""
-    import resource
+#: The launcher every git call starts through: the shell caps its own address space,
+#: then replaces itself with git (``exec``), so git runs under the cap and nothing else
+#: runs between the control plane's fork and git.
+#:
+#: We do not set the cap with ``preexec_fn``: that runs Python in the forked copy of
+#: the control plane between fork and exec, where the gRPC threads' state can abort
+#: the copy before git starts (exit status -6 and no output, issue #86). Python's
+#: documentation calls ``preexec_fn`` unsafe with threads, and its maintainers name
+#: this launcher as the replacement (https://github.com/python/cpython/issues/82616).
+#: Ruff's PLW1509 refuses ``preexec_fn``.
+_GIT_LAUNCHER = (
+    f"ulimit -v {GIT_ADDRESS_SPACE_LIMIT_BYTES // 1024} || exit; "
+    'command -v "$0" >/dev/null || { echo "$0: git program not installed" >&2; exit 127; }; '
+    'exec "$0" "$@"'
+)
 
-    resource.setrlimit(
-        resource.RLIMIT_AS, (GIT_ADDRESS_SPACE_LIMIT_BYTES, GIT_ADDRESS_SPACE_LIMIT_BYTES)
-    )
+#: What the launcher writes when the git program is missing, so that a "not found"
+#: git itself prints is never read as a missing git.
+_GIT_NOT_INSTALLED = b"git: git program not installed"
+
+_GIT_MISSING = (
+    "The control plane cannot run git, so it cannot fetch git catalogs: the git "
+    "program is missing from its image. This is a defect of the image, not of "
+    "your catalog; an error report has been generated, so contact support with "
+    "its id."
+)
+
+#: The launcher's exit status when the git program does not exist.
+_COMMAND_NOT_FOUND = 127
 
 
 async def _run_git(
@@ -288,6 +310,9 @@ async def _run_git(
         )
     try:
         child = await asyncio.create_subprocess_exec(
+            "/bin/sh",
+            "-c",
+            _GIT_LAUNCHER,
             "git",
             *hardening,
             *arguments,
@@ -296,15 +321,9 @@ async def _run_git(
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            preexec_fn=_limit_child,  # noqa: PLW1509 -- setrlimit only; no locks or threads touched
         )
     except FileNotFoundError as exc:
-        raise GitCatalogError(
-            "The control plane cannot run git, so it cannot fetch git catalogs: the git "
-            "program is missing from its image. This is a defect of the image, not of "
-            "your catalog; an error report has been generated, so contact support with "
-            "its id."
-        ) from exc
+        raise GitCatalogError(_GIT_MISSING) from exc
     try:
         stdout, stderr = await asyncio.wait_for(child.communicate(), timeout=timeout_seconds)
     except TimeoutError as exc:
@@ -316,6 +335,8 @@ async def _run_git(
             "network, or raise CATALOG_GIT_TIMEOUT_SECONDS for a very large repository, "
             "then check the catalog for updates again."
         ) from exc
+    if child.returncode == _COMMAND_NOT_FOUND and _GIT_NOT_INSTALLED in stderr:
+        raise GitCatalogError(_GIT_MISSING)
     if child.returncode != 0:
         raise GitCatalogError(_git_failure_reason(what, child.returncode, stderr))
     return stdout

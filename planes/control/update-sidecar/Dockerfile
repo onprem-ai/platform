@@ -41,7 +41,19 @@ ARG OPENSSL_VERSION=3.5.10-r0
 # instruction of 2026-12-17 to fix the scan's findings and release; the person who
 # merges reads the advisory and the fix diff and says so in the merge.
 ARG SQLITE_VERSION=3.54.1-r1
-RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
+# Alpine's arm64 index does not serve busybox 1.37.0-r34 and sqlite-libs 3.54.1-r1 yet
+# (checked 2026-12-17, a day after their x86_64 builds), so one pin cannot build both
+# architectures. The arm64 image takes busybox 1.37.0-r32 and sqlite-libs 3.54.1-r0, the
+# builds Alpine serves for it, until arm64 serves the fixes; their sqlite and busybox
+# findings are accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
+# dev/alpine-pins.sh on arm64 names the fixes, these two ARGs, the selection below and
+# those entries go.
+ARG TARGETARCH
+ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
+ARG SQLITE_VERSION_ARM64=3.54.1-r0
+RUN if [ "$TARGETARCH" = arm64 ]; then \
+        BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64" SQLITE_VERSION="$SQLITE_VERSION_ARM64"; fi \
+    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \
         "krb5-libs=${KRB5_VERSION}" "sqlite-libs=${SQLITE_VERSION}" \

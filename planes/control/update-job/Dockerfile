@@ -28,8 +28,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags 
 # The compose plugin: Docker Compose v5.6.0, the latest release, built here from its
 # source at the tag's commit, as its own release build does (Makefile: -trimpath, the
 # e2e build tag, the version in internal.Version, CGO off), with these differences: Go
-# 1.27.5 instead of 1.26.8, and golang.org/x/net 0.62.0 instead of 0.58.0 (with the
-# x/crypto 0.57.0 and x/text 0.42.0 it requires). The release binary carries Go
+# 1.27.5 instead of 1.26.8, and golang.org/x/net 0.64.0 instead of 0.58.0 (with the
+# x/crypto 0.60.0, x/sys 0.50.0, x/term 0.48.0 and x/text 0.44.0 it requires; the release
+# image scan found two HIGH findings against 0.62.0). The release binary carries Go
 # 1.26.8's and x/net 0.58.0's known vulnerabilities (CVE-2026-78667, CVE-2026-78669,
 # CVE-2026-97031, and 13 medium) and no compose release has the fix yet. It also takes
 # github.com/containerd/containerd/v2 v2.4.2 instead of v2.4.1 (a HIGH finding of the
@@ -51,7 +52,7 @@ RUN wget -q -O /tmp/compose.tar.gz "https://github.com/docker/compose/archive/${
     && echo "${COMPOSE_SOURCE_SHA256}  /tmp/compose.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/compose.tar.gz --strip-components=1 \
     && rm /tmp/compose.tar.gz \
-    && go get golang.org/x/net@v0.62.0 github.com/containerd/containerd/v2@v2.4.2 \
+    && go get golang.org/x/net@v0.64.0 github.com/containerd/containerd/v2@v2.4.2 \
         github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags e2e \
@@ -65,7 +66,8 @@ RUN wget -q -O /tmp/compose.tar.gz "https://github.com/docker/compose/archive/${
 # scan found CVE-2026-97054, net/http's MaxBytesReader, HIGH, in the docker:29.9.2-cli
 # binary), github.com/go-jose/go-jose/v4 v4.1.6 instead of v4.1.5 (CVE-2026-116587, a
 # denial of service through crafted RSA parameters in JWKs, HIGH), golang.org/x/net
-# 0.62.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html), and
+# 0.64.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html, and two HIGH findings
+# of the release image scan against 0.62.0), and
 # github.com/klauspost/compress v1.20.2 instead of v1.20.1 (CVE-2026-116591, a denial of
 # service through a crafted zstd frame, HIGH, a finding of the image scan; v1.20.2 of
 # 2026-10-12, outside the 7-day window). The source is fetched
@@ -82,7 +84,7 @@ RUN wget -q -O /tmp/cli.tar.gz "https://github.com/docker/cli/archive/${DOCKER_C
     && tar -xzf /tmp/cli.tar.gz --strip-components=1 \
     && rm /tmp/cli.tar.gz \
     && ln -s vendor.mod go.mod && ln -s vendor.sum go.sum \
-    && go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.62.0 \
+    && go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.64.0 \
         github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=mod -trimpath -tags grpcnotrace \

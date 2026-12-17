@@ -23,8 +23,10 @@
 # at the tag's commit, so the check and the service that loads the configuration are
 # one release, as its own release build does (netgo, the version in
 # prometheus/common/version, CGO off), with three differences: Go 1.27.5 instead of
-# 1.26.10 (CVE-2026-97054, net/http's MaxBytesReader, HIGH), golang.org/x/net 0.62.0
-# instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html), and
+# 1.26.10 (CVE-2026-97054, net/http's MaxBytesReader, HIGH), golang.org/x/net 0.64.0
+# instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html, and two HIGH findings of the
+# release image scan against 0.62.0: a malicious backend's flood of trailers, and
+# unbounded Unicode hostname conversion; v0.64.0 of 2026-12-08), and
 # github.com/klauspost/compress v1.20.2 instead of v1.19.1 (CVE-2026-116591, a denial of
 # service through a crafted zstd frame, HIGH, a finding of the image scan; v1.20.2 of
 # 2026-10-12, outside the 7-day window). The source is fetched by its
@@ -40,7 +42,7 @@ RUN wget -q -O /tmp/alertmanager.tar.gz "https://github.com/prometheus/alertmana
     && echo "${ALERTMANAGER_SOURCE_SHA256}  /tmp/alertmanager.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/alertmanager.tar.gz --strip-components=1 \
     && rm /tmp/alertmanager.tar.gz \
-    && go get golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.2 \
+    && go get golang.org/x/net@v0.64.0 github.com/klauspost/compress@v1.20.2 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags netgo \
         -ldflags "-s -w -X github.com/prometheus/common/version.Version=${ALERTMANAGER_VERSION} -X github.com/prometheus/common/version.Revision=${ALERTMANAGER_COMMIT}" \
@@ -144,15 +146,16 @@ ARG ZLIB_VERSION=1.4-r0
 # git and git-init-template 2.54.1-r0 (Alpine's build of 2026-11-10) were taken inside the
 # 72 hours under the security exception, approved on 2026-11-10: Alpine's index no
 # longer holds 2.54.0-r0, so the image did not build.
-# krb5-libs 1.22.3-r0 (16 HIGH findings of the release image scan against 1.22.2-r1,
-# among them an unauthenticated KDC denial of service through an ASN.1 decoder read
-# overrun; Alpine's build of 2026-11-10) was taken inside the 72 hours under the
-# security exception, approved on 2026-11-10.
+# krb5-libs 1.22.4-r0 (HIGH: a KDC denial of service through stack exhaustion, found by
+# the release image scan against 1.22.3-r0). Alpine built the fix on 2026-12-15, inside
+# the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
 # zstd-libs 1.6.0-r1 (Alpine's build of 2026-11-24; no advisory names it) was taken
 # inside the 7 days under the standing override the human approved on 2026-11-25
 # until issue #401 (Debian for the control plane images): Alpine's index no longer
 # holds 1.5.7-r2, so the image did not build.
-ARG KRB5_VERSION=1.22.3-r0
+ARG KRB5_VERSION=1.22.4-r0
 ARG TZDATA_VERSION=2026f-r0
 ARG GIT_VERSION=2.54.1-r0
 # libexpat 2.11.0-r0 was taken under the same standing override of 2026-11-25 (#401):
@@ -166,13 +169,13 @@ ARG LIBEXPAT_VERSION=2.11.0-r0
 # advisories and the fix diff and says so in the merge.
 ARG BUSYBOX_VERSION=1.37.0-r32
 ARG OPENSSL_VERSION=3.5.10-r0
-# sqlite-libs 3.54.1-r0 (three HIGH findings of the image scan against the base image's
-# 3.53.4-r0: arbitrary code execution through a corrupted FTS5 index and through
-# crafted session changesets, and a denial of service through a heap-based buffer
-# overflow in FTS5). Alpine built the fix on 2026-12-08, inside the 7 days: taken under
-# the security exception (SECURITY.md), named by the scan, on the human's instruction of
-# 2026-12-13 to fix the scan's findings and release.
-ARG SQLITE_VERSION=3.54.1-r0
+# sqlite-libs 3.54.1-r1 (HIGH: arbitrary command execution through the .recover
+# command, found by the release image scan against 3.54.1-r0, which itself fixed three
+# HIGH findings against the base image's 3.53.4-r0). Alpine built the fix on 2026-12-16,
+# inside the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
+ARG SQLITE_VERSION=3.54.1-r1
 RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \

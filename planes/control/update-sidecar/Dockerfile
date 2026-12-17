@@ -17,11 +17,12 @@ ARG ZLIB_VERSION=1.4-r0
 # musl 1.2.6-r3 (arbitrary code execution through an integer overflow in regcomp, HIGH):
 # the release image scan found the base image's 1.2.6-r2; built 2026-10-21, outside the
 # 72-hour window.
-# krb5-libs 1.22.3-r0 (16 HIGH findings of the release image scan against 1.22.2-r1,
-# among them an unauthenticated KDC denial of service through an ASN.1 decoder read
-# overrun; Alpine's build of 2026-11-10) was taken inside the 72 hours under the
-# security exception, approved on 2026-11-10.
-ARG KRB5_VERSION=1.22.3-r0
+# krb5-libs 1.22.4-r0 (HIGH: a KDC denial of service through stack exhaustion, found by
+# the release image scan against 1.22.3-r0). Alpine built the fix on 2026-12-15, inside
+# the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
+ARG KRB5_VERSION=1.22.4-r0
 ARG TZDATA_VERSION=2026f-r0
 # busybox, busybox-binsh and ssl_client 1.37.0-r32 (HIGH: information disclosure through
 # busybox's HTTP daemon) and libcrypto3 and libssl3 3.5.10-r0 (HIGH: two OpenSSL QUIC
@@ -31,13 +32,13 @@ ARG TZDATA_VERSION=2026f-r0
 # advisories and the fix diff and says so in the merge.
 ARG BUSYBOX_VERSION=1.37.0-r32
 ARG OPENSSL_VERSION=3.5.10-r0
-# sqlite-libs 3.54.1-r0 (three HIGH findings of the image scan against the base image's
-# 3.53.4-r0: arbitrary code execution through a corrupted FTS5 index and through
-# crafted session changesets, and a denial of service through a heap-based buffer
-# overflow in FTS5). Alpine built the fix on 2026-12-08, inside the 7 days: taken under
-# the security exception (SECURITY.md), named by the scan, on the human's instruction of
-# 2026-12-13 to fix the scan's findings and release.
-ARG SQLITE_VERSION=3.54.1-r0
+# sqlite-libs 3.54.1-r1 (HIGH: arbitrary command execution through the .recover
+# command, found by the release image scan against 3.54.1-r0, which itself fixed three
+# HIGH findings against the base image's 3.53.4-r0). Alpine built the fix on 2026-12-16,
+# inside the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
+ARG SQLITE_VERSION=3.54.1-r1
 RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \

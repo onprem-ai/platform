@@ -88,7 +88,15 @@ ARG LIBXML2_VERSION=2.13.9-r5
 # advisories and the fix diff and says so in the merge.
 ARG BUSYBOX_VERSION=1.37.0-r34
 ARG OPENSSL_VERSION=3.5.10-r0
-RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
+# Alpine's arm64 index does not serve busybox 1.37.0-r34 yet (checked 2026-12-17, a day
+# after its x86_64 build), so one pin cannot build both architectures. The arm64 image
+# takes 1.37.0-r32, the build Alpine serves for it, until arm64 serves the fix; its
+# finding is accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
+# dev/alpine-pins.sh on arm64 names it, this ARG, the selection below and that entry go.
+ARG TARGETARCH
+ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
+RUN if [ "$TARGETARCH" = arm64 ]; then BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64"; fi \
+    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "libexpat=${LIBEXPAT_VERSION}" \
         "libx11=${LIBX11_VERSION}" brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 \

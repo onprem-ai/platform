@@ -21,7 +21,9 @@ GET requests to other paths under `/v1/` return 404. POST requests to other `/v1
 
 A model deployed with several replicas answers through all of them. For chat requests (`/v1/chat/completions`, `/v1/completions`, `/v1/messages`) the API gateway prefers the replica that recently served the same beginning of a prompt -- a shared system prompt, the earlier turns of a conversation, the steps of an agent -- because that replica can reuse the work it already did, and it avoids replicas with a long queue. Other requests go to any replica of the model.
 
-You do not choose the replica and do not need to: send the same system prompt and conversation history the same way each time, and repeated prompts get faster. This only helps models whose deploy profile has prefix caching on. If the API gateway cannot make this choice for a while, it spreads requests across the replicas instead: models keep answering, repeated prompts are slower, and the `ApiGatewayReplicaSelectionFallback` alert names an error report with the cause. How the choice works, and how to write prompts that benefit: [How the Gateway Chooses a Replica](../../concepts/replica-routing.md).
+On these paths you do not choose the replica, and usually you do not need to: send the same system prompt and conversation history the same way each time, and repeated prompts get faster. This only helps models whose deploy profile has prefix caching on. If the API gateway cannot make this choice for a while, it spreads requests across the replicas instead: models keep answering, repeated prompts are slower, and the `ApiGatewayReplicaSelectionFallback` alert names an error report with the cause. How the choice works, and how to write prompts that benefit: [How the Gateway Chooses a Replica](../../concepts/replica-routing.md).
+
+To send a request to one inference service or one replica yourself, for example to compare two services that serve the same model name, use the debug paths: [Requests to One Service or Replica](one-service-or-replica.md).
 
 ## One path, one schema
 
@@ -57,7 +59,7 @@ Anthropic-schema paths (`/v1/messages`) use the Anthropic error shape instead. T
 
 | `code` | When |
 |---|---|
-| `no_such_route` | The API gateway has no route for the request: no deployed model has that name, the path is not one of the gateway's paths, or a debug path names a port the model does not answer on (HTTP 404). The answer comes from the API gateway, not from a model. |
+| `no_such_route` | The API gateway has no route for the request: no deployed model has that name, the path is not one of the gateway's paths, or a [debug path](one-service-or-replica.md) names a port the model does not answer on (HTTP 404). The answer comes from the API gateway, not from a model. |
 | `model_not_available` | The model is deployed, but no running replica of it can take the request now (HTTP 503; retry) |
 | `invalid_request_error` | The body is not valid for the route |
 | `request_too_large` | The request body is above the limit (HTTP 413) |

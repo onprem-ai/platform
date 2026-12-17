@@ -16,7 +16,7 @@ vulnerabilities:
   # Removed with the arm64 pin when Alpine serves the fix for arm64.
   - id: CVE-2026-119586
     purls:
-      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=aarch64&distro=3.24.2"
+      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=aarch64"
     expired_at: 2026-12-31
     statement: "arm64 only: Alpine's arm64 index does not serve sqlite-libs 3.54.1-r1 yet; the images run no sqlite shell"
   # busybox, busybox-binsh and ssl_client 1.37.0-r32 in the arm64 images of frontend,
@@ -27,8 +27,8 @@ vulnerabilities:
   # fix for arm64.
   - id: CVE-2026-38754
     purls:
-      - "pkg:apk/alpine/busybox@1.37.0-r32?arch=aarch64&distro=3.24.2"
-      - "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=aarch64&distro=3.24.2"
-      - "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=aarch64&distro=3.24.2"
+      - "pkg:apk/alpine/busybox@1.37.0-r32?arch=aarch64"
+      - "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=aarch64"
+      - "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=aarch64"
     expired_at: 2026-12-31
     statement: "arm64 only: Alpine's arm64 index does not serve busybox 1.37.0-r33 or later yet"

@@ -950,6 +950,26 @@ def _multipart_part_summary(
     }
 
 
+def passthrough_endpoints(document: AiDeployProfileDocument) -> list[dict[str, str]]:
+    """Every endpoint the profile's passthrough APIs declare, in order: its method and
+    its full API gateway path (the rendered ``path_prefix``, then the endpoint). The
+    playground sends its requests to these paths."""
+    endpoints: list[dict[str, str]] = []
+    for passthrough in document.api.passthrough_apis():
+        for endpoint in passthrough.endpoints or []:
+            # The schema holds each endpoint to "<METHOD> <path>".
+            method, endpoint_path = endpoint.split(None, 1)
+            endpoints.append(
+                {
+                    "method": method,
+                    "path": passthrough_gateway_path(
+                        passthrough.path_prefix, document.api.routing_model_id, endpoint_path.strip()
+                    ),
+                }
+            )
+    return endpoints
+
+
 def passthrough_smoke_test(
     document: AiDeployProfileDocument, profile_file_sizes: dict[str, int] | None = None
 ) -> dict[str, Any] | None:
@@ -1204,6 +1224,8 @@ def deployment_profile_summary(
     ``gateway_path``  the first passthrough API's ``path_prefix`` with
                       ``{routing_model_id}`` filled in (the path the API gateway
                       routes), or ``None``
+    ``passthrough_endpoints`` every endpoint the passthrough APIs declare, each
+                      with its ``method`` and full API gateway ``path``
     ``passthrough_smoke_test`` the request the platform's smoke test sends to the
                       first passthrough API (the playground pre-fills it):
                       ``method`` of its one declared endpoint, ``path`` the full
@@ -1220,6 +1242,8 @@ def deployment_profile_summary(
     ``multimodal``    any input or output modality other than text
     ``image_input``   ``model.capabilities.input`` names ``image``: the model reads
                       page images, so an OCR benchmark can measure it
+    ``image_output``  ``model.capabilities.output`` names ``image``: the model makes
+                      images
     ``reasoning``     ``model.capabilities.reasoning``
     ``tool_use``      ``model.capabilities.tool_use``
     ``moe``           ``model.mixture_of_experts``
@@ -1382,6 +1406,7 @@ def deployment_profile_summary(
             ),
             None,
         ),
+        "passthrough_endpoints": passthrough_endpoints(document),
         "passthrough_smoke_test": passthrough_smoke_test(document, profile_file_sizes),
         "params_b": _in_billions(document.model.parameter_count),
         "active_params_b": _in_billions(document.model.active_parameter_count),
@@ -1389,6 +1414,9 @@ def deployment_profile_summary(
         "multimodal": bool(modalities - {"text"}),
         # Whether the model takes page images: the models an OCR benchmark measures.
         "image_input": "image" in document.model.capabilities.input,
+        # Whether the model makes images: the playground's image panel and the Image Gen
+        # filter.
+        "image_output": "image" in document.model.capabilities.output,
         "reasoning": document.model.capabilities.reasoning,
         "tool_use": document.model.capabilities.tool_use,
         "moe": document.model.mixture_of_experts,

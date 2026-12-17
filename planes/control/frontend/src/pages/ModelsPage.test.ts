@@ -90,6 +90,8 @@ function listedProfile(checkWarnings: number, throughput: Record<string, unknown
     embedding: false,
     multimodal: false,
     image_input: false,
+    image_output: false,
+    passthrough_endpoints: [],
     reasoning: false,
     tool_use: false,
     mtp: false,
@@ -595,6 +597,24 @@ describe('the modality filter', () => {
     expect(text).toContain('rtx6k/___probe___-tools')
     expect(text).not.toContain('rtx6k/___probe___-no-tools')
     expect(router.currentRoute.value.query.modality).toBe('tools')
+  })
+
+  it('lists an image model on a general engine under Image Gen, from its declared output', async () => {
+    await mountPage(0, {}, {
+      profiles: [
+        {
+          ...profileOn('rtx6k/___probe___-image', 1, 'nvidia-rtx-pro-6000-blackwell'),
+          runtime: 'sglang-diffusion',
+          image_output: true,
+        },
+        profileOn('rtx6k/___probe___-text', 1, 'nvidia-rtx-pro-6000-blackwell'),
+      ],
+      query: { modality: 'image-gen' },
+    })
+
+    const text = document.body.textContent!
+    expect(text).toContain('rtx6k/___probe___-image')
+    expect(text).not.toContain('rtx6k/___probe___-text')
   })
 
   it('lists Tools first in the menu', async () => {

@@ -1,7 +1,7 @@
 <template>
-  <!-- Diffusers model without a smoke test request: an explicit state, never an empty editor -->
+  <!-- An image model without an endpoint to call: an explicit state, never an empty editor -->
   <div
-    v-if="!passthroughSmokeTest"
+    v-if="paths.generationsPath === null"
     class="rounded-md border border-dashed p-6 text-sm text-muted-foreground"
   >
     <p class="font-medium text-foreground">No request example available for this model</p>
@@ -14,10 +14,41 @@
   </div>
 
   <div v-else class="grid gap-4 xl:grid-cols-2">
-    <!-- Controls: prompt + size -->
+    <!-- Controls: mode, prompt, references, size, seed, extra fields -->
     <div class="space-y-3">
-      <div class="flex items-center justify-between">
-        <p class="font-mono text-xs text-muted-foreground">{{ passthroughSmokeTest.method }} {{ passthroughSmokeTest.path }}</p>
+      <div class="flex items-center justify-between gap-2">
+        <div class="inline-flex rounded-md border p-0.5" role="group" aria-label="Request kind">
+          <Button
+            type="button"
+            size="sm"
+            :variant="mode === 'generate' ? 'secondary' : 'ghost'"
+            class="h-7 text-xs"
+            :aria-pressed="mode === 'generate'"
+            @click="mode = 'generate'"
+          >
+            Generate
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            :variant="mode === 'edit' ? 'secondary' : 'ghost'"
+            class="h-7 text-xs"
+            :aria-pressed="mode === 'edit'"
+            :disabled="paths.editsPath === null"
+            :title="paths.editsPath === null ? EDIT_UNAVAILABLE_REASON : 'Edit reference images'"
+            @click="mode = 'edit'"
+          >
+            Edit
+          </Button>
+          <span
+            class="ml-1 inline-flex items-center text-muted-foreground"
+            :title="editInfo"
+            role="img"
+            :aria-label="editInfo"
+          >
+            <Info class="h-3.5 w-3.5" />
+          </span>
+        </div>
         <Button
           type="button"
           variant="ghost"
@@ -30,27 +61,68 @@
         </Button>
       </div>
 
+      <p class="font-mono text-xs text-muted-foreground">POST {{ requestPath }}</p>
+
       <textarea
         v-model="prompt"
         rows="4"
-        placeholder="Describe the image to generate..."
+        aria-label="Prompt"
+        :placeholder="mode === 'edit' ? 'Describe the change to make...' : 'Describe the image to generate...'"
         class="w-full resize-none rounded-md border border-input bg-background p-3 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
       />
 
-      <!-- A smoke test that sends a multipart form: this panel sends JSON, so the form
-           is shown as it is, read-only. -->
-      <PlaygroundSmokeTestParts :parts="passthroughSmokeTest.multipart" />
+      <!-- Reference images: drawn in both modes, used by Edit only -->
+      <div class="space-y-1.5">
+        <label class="flex items-center gap-2 text-xs text-muted-foreground">
+          Reference images
+          <input
+            type="file"
+            accept="image/*"
+            multiple
+            :disabled="mode !== 'edit'"
+            class="text-xs file:mr-2 file:rounded file:border file:border-input file:bg-background file:px-2 file:py-0.5 file:text-xs"
+            @change="onReferencesChosen"
+          />
+        </label>
+        <p class="text-xs text-muted-foreground">
+          {{ referenceSummary }}
+        </p>
+      </div>
 
-      <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
-        size
-        <select
-          v-model="size"
-          class="h-7 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-        >
-          <option v-for="option in SUPPORTED_SIZES" :key="option" :value="option">
-            {{ option }}
-          </option>
-        </select>
+      <div class="flex flex-wrap items-center gap-3">
+        <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+          size
+          <input
+            v-model="size"
+            list="playground-image-sizes"
+            aria-label="Image size"
+            class="h-7 w-28 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <datalist id="playground-image-sizes">
+            <option v-for="option in SUGGESTED_IMAGE_SIZES" :key="option" :value="option" />
+          </datalist>
+        </label>
+        <label class="flex items-center gap-1.5 text-xs text-muted-foreground">
+          seed
+          <input
+            v-model="seed"
+            inputmode="numeric"
+            placeholder="random"
+            aria-label="Seed"
+            class="h-7 w-24 rounded-md border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+        </label>
+      </div>
+
+      <label class="block space-y-1 text-xs text-muted-foreground">
+        <span>Extra fields, sent with every request (from the model's example request)</span>
+        <textarea
+          v-model="extraFieldsText"
+          rows="3"
+          spellcheck="false"
+          aria-label="Extra fields as JSON"
+          class="w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        />
       </label>
 
       <div class="flex items-center">
@@ -69,21 +141,22 @@
           v-else
           type="button"
           class="ml-auto"
-          title="Generate"
-          @click="runGeneration"
+          data-testid="playground-image-run"
+          :title="mode === 'edit' ? 'Edit' : 'Generate'"
+          @click="runRequest"
         >
           <Play class="mr-1.5 h-4 w-4" />
-          Generate
+          {{ mode === 'edit' ? 'Edit' : 'Generate' }}
         </Button>
       </div>
     </div>
 
-    <!-- Output: image preview + raw JSON/error (shared pane) + elapsed metrics -->
+    <!-- Output: image preview + the prompt the model received + raw JSON/error + elapsed -->
     <div class="space-y-3">
       <div class="overflow-hidden rounded-md border">
         <img
-          v-if="imageDataUrl"
-          :src="imageDataUrl"
+          v-if="imageUrl"
+          :src="imageUrl"
           alt="Generated image"
           class="w-full object-contain"
         />
@@ -94,6 +167,10 @@
           {{ isRunning ? 'Generating...' : 'Generated image appears here...' }}
         </div>
       </div>
+      <p class="text-xs text-muted-foreground">
+        <span class="font-medium text-foreground">Prompt the model received:</span>
+        {{ revisedPrompt ?? '-' }}
+      </p>
       <PlaygroundOutputPane
         :text-content="responseText"
         :is-busy="isRunning"
@@ -113,20 +190,20 @@
 
 <script setup lang="ts">
 /**
- * Image-generation playground panel (diffusers text-to-image models): the
- * deploy profile's passthrough smoke test request body pre-fills the default size; the browser
- * POSTs directly to the model's AI Gateway passthrough API and renders
- * the OpenAI-compatible {data: [{b64_json | url}]} response as an <img>. No file/sample-picker
- * machinery -- this is pure text-to-image, no input file involved.
- * response_format is hardcoded to b64_json: both known servers
- * (flux2-server, z-image-turbo-server) 400 on 'url'.
+ * Image playground panel for models that speak the OpenAI Images API: it generates
+ * (`POST .../v1/images/generations`, JSON) and, when the deploy profile declares the
+ * endpoint, edits reference images (`POST .../v1/images/edits`, multipart, one `image`
+ * part per reference). The paths, the default size and the extra fields come from the
+ * deploy profile (playground-image-requests.ts). The browser posts directly to the
+ * model's API gateway passthrough API and shows the answer's first image.
+ * response_format is always b64_json: servers without a persistent output directory
+ * refuse 'url'.
  */
 import { computed, ref, watch } from 'vue'
-import { BookOpen, Play, Square } from 'lucide-vue-next'
+import { BookOpen, Info, Play, Square } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
 import { Button } from '@/components/ui/button'
 import PlaygroundOutputPane from '@/components/playground/PlaygroundOutputPane.vue'
-import PlaygroundSmokeTestParts from '@/components/playground/PlaygroundSmokeTestParts.vue'
 import PlaygroundMetricsBar from '@/components/playground/PlaygroundMetricsBar.vue'
 import PlaygroundExamplePromptsPicker from '@/components/playground/PlaygroundExamplePromptsPicker.vue'
 import { buildElapsedStat } from '@/components/playground/playground-metric-stats'
@@ -137,80 +214,115 @@ import {
   buildPassthroughRequestUrl,
   type PlaygroundGatewayContext,
 } from '@/components/playground/playground-gateway-context'
+import {
+  MAX_REFERENCE_IMAGES,
+  SUGGESTED_IMAGE_SIZES,
+  buildEditFields,
+  buildGenerationBody,
+  extraFieldsOfExample,
+  imageApiPaths,
+  imageUrlOfAnswer,
+  initialImageSize,
+  isImageSize,
+  parseExtraFields,
+  revisedPromptOfAnswer,
+} from '@/components/playground/playground-image-requests'
 
 const props = defineProps<{
   model: PlaygroundModel
   gatewayContext: PlaygroundGatewayContext | null
 }>()
 
-// Fixed by the known diffusers servers' own SUPPORTED_SIZES constant (the server.py of the
-// onpremai/flux2-server and onpremai/z-image-turbo-server images) -- not something the
-// deploy profile declares.
-const SUPPORTED_SIZES = [
-  '256x256',
-  '512x512',
-  '768x768',
-  '1024x1024',
-  '1024x1536',
-  '1536x1024',
-] as const
+const EDIT_UNAVAILABLE_REASON =
+  "This model's deploy profile declares no POST /v1/images/edits endpoint, so it cannot edit images."
 
-const { responseText, responseJson, runState, isRunning, errorMessage, postPassthroughJson, cancelRequest } =
+const { responseText, responseJson, runState, isRunning, errorMessage, postPassthroughJson, postMultipartForm, cancelRequest } =
   usePlaygroundPassthroughRequest()
 
-const passthroughSmokeTest = computed(() => props.model.passthroughSmokeTest)
+const paths = computed(() => imageApiPaths(props.model))
 
-function initialSize(): string {
-  const exampleSize = passthroughSmokeTest.value?.body?.size
-  if (typeof exampleSize === 'string' && (SUPPORTED_SIZES as readonly string[]).includes(exampleSize)) {
-    return exampleSize
-  }
-  return '1024x1024'
-}
-
+const mode = ref<'generate' | 'edit'>('generate')
 const prompt = ref(DEFAULT_IMAGE_PROMPT)
-const size = ref<string>(initialSize())
+const size = ref<string>(initialImageSize(props.model))
+const seed = ref('')
+const extraFieldsText = ref(extraFieldsOfExample(props.model))
+const references = ref<File[]>([])
 const examplePickerOpen = ref(false)
 
-const imageDataUrl = computed<string | null>(() => extractImageDataUrl(responseJson.value))
+const editInfo = computed(() =>
+  paths.value.editsPath === null
+    ? EDIT_UNAVAILABLE_REASON
+    : `Edit sends 1 to ${MAX_REFERENCE_IMAGES} reference images to POST ${paths.value.editsPath}.`,
+)
 
-function extractImageDataUrl(json: unknown): string | null {
-  if (json === null || typeof json !== 'object') return null
-  const data = (json as { data?: unknown }).data
-  if (!Array.isArray(data) || data.length === 0) return null
-  const first = data[0] as { b64_json?: unknown; url?: unknown }
-  if (typeof first.b64_json === 'string') return `data:image/png;base64,${first.b64_json}`
-  if (typeof first.url === 'string') return first.url
-  return null
-}
+const requestPath = computed(() =>
+  mode.value === 'edit' ? paths.value.editsPath : paths.value.generationsPath,
+)
+
+const referenceSummary = computed(() => {
+  if (mode.value !== 'edit') return 'Used in Edit mode: 1 to 10 images the edit starts from.'
+  if (references.value.length === 0) return 'No reference image chosen yet.'
+  return references.value.map((file) => file.name).join(', ')
+})
+
+const imageUrl = computed(() => imageUrlOfAnswer(responseJson.value))
+const revisedPrompt = computed(() => revisedPromptOfAnswer(responseJson.value))
 
 const elapsedStats = computed(() => [
   buildElapsedStat(runState.value.elapsedMs, runState.value.isRunning || runState.value.elapsedMs > 0),
 ])
 
-function runGeneration(): void {
+function onReferencesChosen(event: Event): void {
+  const files = Array.from((event.target as HTMLInputElement).files ?? [])
+  if (files.length > MAX_REFERENCE_IMAGES) {
+    toast.error(`Choose at most ${MAX_REFERENCE_IMAGES} reference images`, {
+      description: `${files.length} were chosen; the first ${MAX_REFERENCE_IMAGES} are used.`,
+    })
+  }
+  references.value = files.slice(0, MAX_REFERENCE_IMAGES)
+}
+
+function runRequest(): void {
   if (isRunning.value) return
   const trimmedPrompt = prompt.value.trim()
   if (trimmedPrompt === '') {
-    toast.error('Enter a prompt before generating')
+    toast.error('Enter a prompt before sending the request')
     return
   }
-  const smokeTestPath = props.model.passthroughSmokeTest?.path
-  if (props.gatewayContext === null || !smokeTestPath) {
+  if (!isImageSize(size.value.trim())) {
+    toast.error('Enter the size as <width>x<height>, such as 1024x1024')
+    return
+  }
+  if (seed.value.trim() !== '' && !/^\d+$/.test(seed.value.trim())) {
+    toast.error('Enter the seed as a whole number, or leave it empty for a random one')
+    return
+  }
+  const extra = parseExtraFields(extraFieldsText.value)
+  if ('error' in extra) {
+    toast.error('The request was not sent', { description: extra.error })
+    return
+  }
+  const path = requestPath.value
+  if (props.gatewayContext === null || path === null) {
     toast.error('Select a gateway endpoint and key, and ensure the model has a passthrough API')
     return
   }
-  const requestUrl = buildPassthroughRequestUrl(props.gatewayContext, smokeTestPath)
-  void postPassthroughJson(
-    requestUrl,
-    props.gatewayContext.apiKey.key,
-    {
-      prompt: trimmedPrompt,
-      n: 1,
-      size: size.value,
-      response_format: 'b64_json',
-    },
-  )
+  const input = {
+    prompt: trimmedPrompt,
+    size: size.value.trim(),
+    seed: seed.value,
+    extraFields: extra.fields,
+  }
+  const requestUrl = buildPassthroughRequestUrl(props.gatewayContext, path)
+  if (mode.value === 'edit') {
+    if (references.value.length === 0) {
+      toast.error('Choose at least one reference image to edit')
+      return
+    }
+    void postMultipartForm(requestUrl, props.gatewayContext.apiKey.key, buildEditFields(input, references.value))
+    return
+  }
+  void postPassthroughJson(requestUrl, props.gatewayContext.apiKey.key, buildGenerationBody(input))
 }
 
 // Errors surface twice by design: inline banner (verbatim detail, in the

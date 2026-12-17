@@ -15,6 +15,8 @@ export interface ModalitySourceModel {
   embedding?: boolean
   reranking?: boolean
   multimodal?: boolean
+  /** The profile's model.capabilities.output names image: the model makes images. */
+  image_output?: boolean
   /** The profile's model.capabilities.tool_use: the model calls tools. */
   tool_use?: boolean
 }
@@ -62,8 +64,8 @@ export function deriveModelModalities(model: ModalitySourceModel): Set<string> {
     modalities.add('audio-gen')
   }
 
-  // Image Gen (diffusers or ltx with image/vision)
-  if (runtime === 'diffusers' || runtime === 'ltx-pipelines') {
+  // Image Gen: the profile declares image output, or runs on an image-only engine
+  if (model.image_output || runtime === 'diffusers' || runtime === 'ltx-pipelines') {
     modalities.add('image-gen')
   }
 

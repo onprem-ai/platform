@@ -140,8 +140,10 @@ describe('the passthrough smoke test', () => {
       multimodal: true,
       reasoning: false,
       tool_use: false,
+      image_output: false,
       context_length: null,
       gateway_path: '/apertus-8b-instruct',
+      passthrough_endpoints: [{ method: 'POST', path: '/apertus-8b-instruct/ocr' }],
       passthrough_smoke_test: OCR_SMOKE_TEST,
       ...overrides,
     }
@@ -179,9 +181,42 @@ describe('the passthrough smoke test', () => {
     expect(model.playgroundType).toBe('image-gen')
   })
 
+  it('gives an image model on a general engine the image-gen panel, also with two endpoints and no smoke test', async () => {
+    // FLUX on SGLang Diffusion: the profile declares image output and two endpoints, so
+    // the control plane renders no smoke test request.
+    const endpoints = [
+      { method: 'POST', path: '/flux-probe/v1/images/generations' },
+      { method: 'POST', path: '/flux-probe/v1/images/edits' },
+    ]
+    const model = await playgroundModelFor(
+      catalogEntry({
+        runtime: 'sglang-diffusion',
+        image_output: true,
+        passthrough_endpoints: endpoints,
+        passthrough_smoke_test: null,
+      }),
+    )
+
+    expect(model.playgroundType).toBe('image-gen')
+    expect(model.passthroughEndpoints).toEqual(endpoints)
+  })
+
+  it('gives an image model without a passthrough API the chat panel', async () => {
+    const model = await playgroundModelFor(
+      catalogEntry({
+        image_output: true,
+        gateway_path: null,
+        passthrough_endpoints: [],
+        passthrough_smoke_test: null,
+      }),
+    )
+
+    expect(model.playgroundType).toBe('chat')
+  })
+
   it('gives a model without a passthrough smoke test the chat panel', async () => {
     const model = await playgroundModelFor(
-      catalogEntry({ gateway_path: null, passthrough_smoke_test: null }),
+      catalogEntry({ gateway_path: null, passthrough_endpoints: [], passthrough_smoke_test: null }),
     )
 
     expect(model.playgroundType).toBe('chat')
@@ -190,7 +225,7 @@ describe('the passthrough smoke test', () => {
 
   it('gives an embedding model the embeddings panel, not the chat panel', async () => {
     const model = await playgroundModelFor(
-      catalogEntry({ gateway_path: null, passthrough_smoke_test: null, embedding: true }),
+      catalogEntry({ gateway_path: null, passthrough_endpoints: [], passthrough_smoke_test: null, embedding: true }),
     )
 
     expect(model.playgroundType).toBe('embeddings')

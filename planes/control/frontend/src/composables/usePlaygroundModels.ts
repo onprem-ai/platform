@@ -51,6 +51,13 @@ export interface PlaygroundSmokeTestMultipartPart {
   size_bytes: number | null
 }
 
+/** One endpoint the model's passthrough API declares: its method and its full API
+ * gateway path, sent after the gateway's base URL. */
+export interface PlaygroundPassthroughEndpoint {
+  method: string
+  path: string
+}
+
 /**
  * The request the platform's smoke test sends to the model's passthrough API, as the
  * control plane renders it from the deploy profile: the model's own declaration of how
@@ -83,6 +90,8 @@ export interface PlaygroundModel {
   /** The smoke test request of the passthrough API, which the playground pre-fills;
    * null when the deploy profile declares none. */
   passthroughSmokeTest: PlaygroundPassthroughSmokeTest | null
+  /** Every endpoint the passthrough API declares; empty without one. */
+  passthroughEndpoints: PlaygroundPassthroughEndpoint[]
   /** The control plane's availability for this name. */
   availability: RoutingModelAvailability
   /** The availability's reason, as the control plane worded it; null when SERVING. */
@@ -103,7 +112,9 @@ interface PlaygroundCatalogEntry {
   multimodal: boolean
   reasoning: boolean
   tool_use: boolean
+  image_output: boolean
   context_length: number | null
+  passthrough_endpoints: PlaygroundPassthroughEndpoint[]
   passthrough_smoke_test: PlaygroundPassthroughSmokeTest | null
 }
 
@@ -111,6 +122,16 @@ function derivePlaygroundType(
   catalogEntry: PlaygroundCatalogEntry | null,
 ): PlaygroundModelType {
   const passthroughSmokeTest = catalogEntry?.passthrough_smoke_test ?? null
+  // An image model with a passthrough API gets the image panel, also when its API
+  // declares several endpoints and so has no smoke test request: the panel sends to the
+  // declared endpoints.
+  if (
+    catalogEntry !== null &&
+    catalogEntry.passthrough_endpoints.length > 0 &&
+    deriveModelModalities(catalogEntry).has('image-gen')
+  ) {
+    return 'image-gen'
+  }
   // A model with a declared custom API gets that model's panel: the passthrough smoke
   // test request is the model's own statement of how it is called.
   if (passthroughSmokeTest !== null) {
@@ -147,6 +168,7 @@ function buildPlaygroundModel(
     reasoning: catalogEntry?.reasoning ?? false,
     contextLength: catalogEntry?.context_length ?? null,
     passthroughSmokeTest: catalogEntry?.passthrough_smoke_test ?? null,
+    passthroughEndpoints: catalogEntry?.passthrough_endpoints ?? [],
     availability,
     availabilityReason,
     catalogMatched: catalogEntry !== null,

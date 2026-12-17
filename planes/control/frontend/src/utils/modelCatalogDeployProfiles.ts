@@ -125,6 +125,13 @@ export interface DeployProfileSmokeTestPart {
   size_bytes: number | null
 }
 
+/** One endpoint a passthrough API declares: its method and its full API gateway path,
+ * sent after the gateway's base URL. */
+export interface DeployProfilePassthroughEndpoint {
+  method: string
+  path: string
+}
+
 /** The request the platform's smoke test sends to the model's passthrough API, as the
  * control plane renders it from the deploy profile: the model's own declaration of how to
  * call it. `path` is the full API gateway path, sent after the gateway's base URL. Exactly
@@ -168,6 +175,8 @@ export interface DeployProfileListRow {
   multimodal: boolean
   /** The model takes image input: an OCR benchmark can measure it. */
   image_input: boolean
+  /** The model makes images (`model.capabilities.output` names `image`). */
+  image_output: boolean
   reasoning: boolean
   tool_use: boolean
   moe: boolean
@@ -197,6 +206,8 @@ export interface DeployProfileListRow {
   shown_ocr_benchmark_file: DeployProfileBenchmarkFileEntry | null
   shown_decision_benchmark_file: DeployProfileBenchmarkFileEntry | null
   gateway_path: string | null
+  /** Every endpoint the passthrough APIs declare, with its full API gateway path. */
+  passthrough_endpoints: DeployProfilePassthroughEndpoint[]
   passthrough_smoke_test: DeployProfilePassthroughSmokeTest | null
   /** How many errors and warnings the deploy profile checker reported when the control
    * plane built the catalog. Information only. */

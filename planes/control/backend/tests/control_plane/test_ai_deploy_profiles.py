@@ -618,6 +618,34 @@ def test_the_summary_has_no_passthrough_smoke_test_when_two_endpoints_are_declar
     assert summary_of(document)["passthrough_smoke_test"] is None
 
 
+def test_the_summary_gives_every_declared_passthrough_endpoint_with_its_gateway_path() -> None:
+    """The playground sends its requests to these paths, also when two endpoints leave
+    the smoke test without a request."""
+    document = passthrough_marker(
+        endpoints=["POST /v1/images/generations", "POST /v1/images/edits"]
+    )
+    summary = summary_of(document)
+    assert summary["passthrough_endpoints"] == [
+        {"method": "POST", "path": "/ocr-probe/v1/images/generations"},
+        {"method": "POST", "path": "/ocr-probe/v1/images/edits"},
+    ]
+    assert summary["passthrough_smoke_test"] is None
+
+
+def test_the_summary_has_no_passthrough_endpoints_without_a_passthrough_api() -> None:
+    assert summary_of(marker_document())["passthrough_endpoints"] == []
+
+
+def test_the_summary_says_whether_the_model_makes_images() -> None:
+    """A model on a general engine (SGLang here) that declares image output is an image
+    model: the engine's name alone does not say it."""
+    document = marker_document()
+    document["runtime"]["engine"] = "sglang-diffusion"
+    document["model"]["capabilities"]["output"] = ["image"]
+    assert summary_of(document)["image_output"] is True
+    assert summary_of(marker_document())["image_output"] is False
+
+
 def test_the_summary_has_no_passthrough_smoke_test_without_a_smoke_test() -> None:
     document = passthrough_marker()
     del document["api"]["passthrough"][0]["smoke_test"]

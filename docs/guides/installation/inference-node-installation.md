@@ -28,7 +28,9 @@ The machine reaches the control plane on its inference port, 443, for everything
 - A classic installation of a supported distribution with systemd (Ubuntu, Debian, Fedora, Rocky, RHEL, openSUSE), or an Apple silicon Mac. Image-based systems (Fedora CoreOS, Silverblue, RHEL image mode) are not supported yet: the install writes under `/opt` and `/etc`, and changes there do not survive those systems' own image updates.
 - Docker, from your distribution's packages or from docker.com. Docker installed as a snap is not supported: the snap's sandbox cannot see `/var/lib/onprem-ai`, where the model weights live, so no model could start. On Rocky Linux and RHEL 10, and on the EL10 cloud images, Docker 29 needs `kernel-modules-extra` for the running kernel: run `dnf install kernel-modules-extra-$(uname -r)`, then `modprobe xt_addrtype`. Without it the Docker daemon does not start, and its log says "failed to add jump rules to ipv4 NAT table".
 
-The install checks both before it changes anything on the machine: a machine it cannot support is refused with what to use instead, and nothing else on it has been touched.
+- RAM: 4 GB for the inference node software, plus the host RAM of every model the inference node runs. The deploy page shows how much host RAM one replica of a model takes, before you deploy it. When the control plane runs on the same machine, add its 8 GB.
+
+The install checks the distribution and Docker before it changes anything on the machine: a machine it cannot support is refused with what to use instead, and nothing else on it has been touched.
 
 ### In a virtual machine
 

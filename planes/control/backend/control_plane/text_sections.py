@@ -12,7 +12,8 @@ text, not sections.
 """
 
 import re
-from dataclasses import dataclass
+
+from pydantic import BaseModel, ConfigDict
 
 #: An answer longer than this starts with a table of contents.
 LONG_ANSWER_CHARACTERS = 1500
@@ -28,9 +29,10 @@ _HEADING = re.compile(r"^## +(.+?)\s*#*\s*$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 
 
-@dataclass(frozen=True)
-class Section:
+class Section(BaseModel):
     """One section: its number, its title, and where it stands in the text."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     number: int
     title: str
@@ -53,10 +55,10 @@ def sections_of(markdown: str) -> list[Section]:
     sections: list[Section] = []
     first = starts[0][0] if starts else len(markdown)
     if markdown[:first].strip():
-        sections.append(Section(0, "intro", 0, first))
+        sections.append(Section(number=0, title="intro", start=0, end=first))
     for index, (start, title) in enumerate(starts):
         end = starts[index + 1][0] if index + 1 < len(starts) else len(markdown)
-        sections.append(Section(index + 1, title, start, end))
+        sections.append(Section(number=index + 1, title=title, start=start, end=end))
     return sections
 
 

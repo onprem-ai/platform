@@ -67,7 +67,13 @@ Anthropic-schema paths (`/v1/messages`) use the Anthropic error shape instead. T
 | `missing_api_key`, `invalid_api_key`, `revoked_api_key` | The key is missing, unknown, or revoked (HTTP 401) |
 | `auth_unavailable` | The key database could not be reached (HTTP 503) |
 
-### How many requests it refused, and why
+Overload refusals are **503**, not 429. They carry a `Retry-After` header -- back off instead of hot-retrying.
+
+Passthrough API responses are the exception: the backend service's status code and body are returned verbatim (see Passthrough APIs).
+
+For the full refusal behavior and client guidance, see [How the Gateway Refuses Work](../../concepts/concurrency-and-overload.md).
+
+## How many requests it refused, and why
 
 The API gateway counts every request it refuses in the series
 `onprem_ai_api_gateway_rejections_total`. Its `reason` label is the `code` above, spelled
@@ -85,9 +91,3 @@ Run it in Grafana or through the control plane's time series query (MCP: `time_s
 operation `query`). An empty answer means the gateway refused nothing in that hour. A request
 that never reached the API gateway (a wrong address, a client that does not trust the
 platform's certificate) is counted nowhere on the platform: ask the client for its own error.
-
-Overload refusals are **503**, not 429. They carry a `Retry-After` header -- back off instead of hot-retrying.
-
-Passthrough API responses are the exception: the backend service's status code and body are returned verbatim (see Passthrough APIs).
-
-For the full refusal behavior and client guidance, see [How the Gateway Refuses Work](../../concepts/concurrency-and-overload.md).

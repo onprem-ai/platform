@@ -881,7 +881,10 @@ def _schema_shape(operation: McpOperation) -> str | None:
     answer the route declares no schema for."""
     if operation.kind != "read":
         return None
-    properties = _non_null(operation.output_schema).get("properties")
+    answer = _non_null(operation.output_schema)
+    # An answer that is a list at the top (the documentation index) is shaped by its items.
+    is_list = answer.get("type") == "array"
+    properties = (_non_null(answer.get("items")) if is_list else answer).get("properties")
     if not properties:
         return None
     shape = ""
@@ -891,7 +894,7 @@ def _schema_shape(operation: McpOperation) -> str | None:
         ) + "}"
         if len(shape) <= _MAXIMUM_SHAPE_CHARACTERS:
             break
-    return shape
+    return f"[{shape}]" if is_list else shape
 
 
 def _arguments_of(operation: McpOperation) -> str:

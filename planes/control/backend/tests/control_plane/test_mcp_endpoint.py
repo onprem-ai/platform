@@ -951,6 +951,20 @@ async def test_describe_operation_answers_a_long_output_schema_as_its_own_sectio
     assert "inference_nodes" in _json_of(whole)["output_schema"]["properties"]
 
 
+async def test_an_answer_that_is_a_list_is_shaped_by_its_items(harness) -> None:
+    """The documentation index answers a list of groups: a fresh agent guessed its fields
+    (`group`, `files`) from the description and missed; the shape names them."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        described = _json_of(
+            await client.call_tool("describe_operation", {"area": "docs", "operation": "index"})
+        )
+
+    assert described["answer_shape"].startswith("[{name, ")
+
+
 async def test_a_long_read_says_how_to_read_less_next_time(harness) -> None:
     """Thirty plain nodes answer more than the long-answer threshold in full: the
     answer stays the route's JSON, and a second block names the overview and an

@@ -1328,6 +1328,7 @@ def _json_with_contents(payload: dict[str, Any]) -> str:
     if len(text) <= LONG_ANSWER_CHARACTERS:
         return text
     contents = ""
+    pieces: list[str] = []
     for _ in range(5):
         # The positions depend on the contents' own length: repeat until they settle.
         pieces = [f'"table_of_contents":{_compact(contents)}']
@@ -1597,7 +1598,7 @@ class ControlPlaneMcpServer:
                     is_error=True,
                 )
             return _text_result(part)
-        blocks: list[types.TextContent] = []
+        blocks: list[types.ContentBlock] = []
         procedure = _procedure(operation, self.catalog(), hierarchical=self._hierarchical)
         if procedure is not None:
             blocks.append(types.TextContent(type="text", text=procedure))

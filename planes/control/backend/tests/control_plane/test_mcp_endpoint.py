@@ -470,7 +470,7 @@ async def test_the_openapi_document_is_served_under_api_and_named_to_agents(harn
 
     for hierarchical in (True, False):
         assert "OpenAPI" in _instructions(hierarchical=hierarchical)
-        assert "automation/apis-and-cli.md" in _instructions(hierarchical=hierarchical)
+        assert "topic automation, file apis-and-cli.md" in _instructions(hierarchical=hierarchical)
     guide = read_document(DOCUMENTATION_DIRECTORY, "guides", "apis-and-cli.md", "automation")
     assert guide is not None and "GET /api/v1/openapi.json" in guide.content
 

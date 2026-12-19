@@ -925,7 +925,7 @@ def _skill_note(skills: list[SkillPlacement], room: int) -> str:
     label = "Skill" if len(names) == 1 else "Skills"
     for note in (
         f" {label}: {', '.join(names)}.",
-        f" Skills: {names[0]}, more in {HOW_TO_OPERATION}.",
+        f" Skills: {names[0]}, more: {HOW_TO_OPERATION}.",
         f" Skills: {HOW_TO_OPERATION}.",
     ):
         if len(note) <= room:
@@ -994,7 +994,7 @@ def _area_description(area: str, kind: _OperationKind, catalog: McpCatalog) -> s
         for each in _overview_operations(catalog.by_area[area])
         if each.kind == kind
     ]
-    base = f"{verb} {area.replace('_', ' ')}. List its operations: {DESCRIBE_OPERATION_TOOL}."
+    base = f"{verb} {area.replace('_', ' ')}; list operations: {DESCRIBE_OPERATION_TOOL}."
     return _within_budget(
         base,
         _skill_note(skills, MAXIMUM_TOOL_DESCRIPTION_CHARACTERS - len(base)),

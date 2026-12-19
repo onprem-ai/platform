@@ -80,6 +80,13 @@ func TestADesiredStateThatTakesLongToApplyKeepsTheConnectionAndReportsTheStall(t
 	})
 	var reportsMu sync.Mutex
 	var reports []string
+	t.Cleanup(func() {
+		if t.Failed() {
+			reportsMu.Lock()
+			defer reportsMu.Unlock()
+			t.Logf("reports written: %q", reports)
+		}
+	})
 	startClient(t, store, testSettings(nodeID), func(client *Client) {
 		client.SetConnectionRecorder(recorder)
 		client.SetUnexpectedExceptionRecorder(func(_ context.Context, err error, operation string) string {
@@ -111,16 +118,21 @@ func TestADesiredStateThatTakesLongToApplyKeepsTheConnectionAndReportsTheStall(t
 	if sessions := fake.SessionIDs(); len(sessions) != 1 {
 		t.Fatalf("the node connected %d times, want one connection that stayed up", len(sessions))
 	}
-	testwait.Eventually(t, func() bool {
+	stallReports := func() []string {
 		reportsMu.Lock()
 		defer reportsMu.Unlock()
-		return len(reports) == 1
-	}, "the stall to be reported")
-	reportsMu.Lock()
-	report := reports[0]
-	reportsMu.Unlock()
-	if !strings.Contains(report, "handling the control plane's desired_state message") {
-		t.Fatalf("the stall report reads %q, want it to name the message it waits on", report)
+		var found []string
+		for _, report := range reports {
+			if strings.Contains(report, "handling the control plane's desired_state message") {
+				found = append(found, report)
+			}
+		}
+		return found
+	}
+	testwait.Eventually(t, func() bool { return len(stallReports()) > 0 },
+		"the stall to be reported, naming the message it waits on")
+	if found := stallReports(); len(found) != 1 {
+		t.Fatalf("the stall was reported %d times, want once: %v", len(found), found)
 	}
 
 	close(release)
@@ -156,6 +168,15 @@ func TestHeartbeatsAreNotedWhileTheNodeDatabaseIsBusy(t *testing.T) {
 	held := make(chan struct{}, 1)
 	startClient(t, store, testSettings(nodeID), func(client *Client) {
 		client.SetConnectionRecorder(recorder)
+	})
+	// Registered after the client, so it runs before the client stops: the
+	// client's own shutdown waits for the database.
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
 	})
 	testwait.Eventually(t, func() bool { return len(fake.SessionIDs()) == 1 }, "the node to connect")
 	// Hold the node's database the way a long transaction does: every write

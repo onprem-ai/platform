@@ -67,7 +67,7 @@ func TestAConnectionWithoutAControlStreamEndsAtTheHandshakeDeadline(t *testing.T
 
 // openTestControlStream opens the control stream as the API gateway does,
 // through the control plane's HTTP/2 client.
-func openTestControlStream(t *testing.T, controlPlaneSide net.Conn) (*io.PipeWriter, *http.Response) {
+func openTestControlStream(t *testing.T, controlPlaneSide net.Conn) (*io.PipeWriter, io.Reader) {
 	t.Helper()
 	tunnel := transport.NewTunnelTransport(controlPlaneSide)
 	t.Cleanup(tunnel.CloseIdleConnections)
@@ -76,7 +76,7 @@ func openTestControlStream(t *testing.T, controlPlaneSide net.Conn) (*io.PipeWri
 
 // openControlStreamOn opens the control stream on a transport the test
 // also sends requests through.
-func openControlStreamOn(t *testing.T, tunnel *transport.TunnelTransport) (*io.PipeWriter, *http.Response) {
+func openControlStreamOn(t *testing.T, tunnel *transport.TunnelTransport) (*io.PipeWriter, io.Reader) {
 	t.Helper()
 	body, toNode := io.Pipe()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -92,12 +92,12 @@ func openControlStreamOn(t *testing.T, tunnel *transport.TunnelTransport) (*io.P
 		_ = toNode.Close()
 		_ = response.Body.Close()
 	})
-	return toNode, response
+	return toNode, response.Body
 }
 
-func readNodeMessage(t *testing.T, response *http.Response) *tunnelv1.NodeTunnelMessage {
+func readNodeMessage(t *testing.T, fromNode io.Reader) *tunnelv1.NodeTunnelMessage {
 	t.Helper()
-	frame, err := transport.ReadTunnelFrame(response.Body)
+	frame, err := transport.ReadTunnelFrame(fromNode)
 	if err != nil {
 		t.Fatalf("the tunnel's control stream ended: %v", err)
 	}
@@ -114,8 +114,8 @@ func readNodeMessage(t *testing.T, response *http.Response) *tunnelv1.NodeTunnel
 func TestAControlStreamWithoutAWelcomeEndsAtTheHandshakeDeadline(t *testing.T) {
 	shortHandshake(t, 200*time.Millisecond)
 	controlPlaneSide, served := serveOverPipe(t, NewTunnelClient("node-1", "v1", nil, nil, nil))
-	_, response := openTestControlStream(t, controlPlaneSide)
-	if hello := readNodeMessage(t, response).GetHello(); hello == nil {
+	_, fromNode := openTestControlStream(t, controlPlaneSide)
+	if hello := readNodeMessage(t, fromNode).GetHello(); hello == nil {
 		t.Fatal("the node's first message was not its hello")
 	}
 	err := awaitServeEnd(t, served)
@@ -134,8 +134,8 @@ func TestAWelcomedConnectionOutlivesTheHandshakeDeadline(t *testing.T) {
 	t.Cleanup(func() { heartbeatInterval = previousInterval })
 	client := NewTunnelClient("node-1", "v1", nil, nil, nil)
 	controlPlaneSide, served := serveOverPipe(t, client)
-	toNode, response := openTestControlStream(t, controlPlaneSide)
-	readNodeMessage(t, response) // the hello
+	toNode, fromNode := openTestControlStream(t, controlPlaneSide)
+	readNodeMessage(t, fromNode) // the hello
 	welcome, err := proto.Marshal(&tunnelv1.GatewayTunnelMessage{
 		Payload: &tunnelv1.GatewayTunnelMessage_Welcome{
 			Welcome: &tunnelv1.TunnelWelcome{InferenceGatewaySessionId: "session-1"},
@@ -150,7 +150,7 @@ func TestAWelcomedConnectionOutlivesTheHandshakeDeadline(t *testing.T) {
 	// Past the deadline the stream still carries the node's messages: its
 	// heartbeats arrive every interval, from a connection still serving.
 	for range 2 {
-		for readNodeMessage(t, response).GetHeartbeat() == nil {
+		for readNodeMessage(t, fromNode).GetHeartbeat() == nil {
 		}
 	}
 	select {

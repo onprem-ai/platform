@@ -559,6 +559,7 @@ async def cancel_replica_benchmark(
             cancel=pb.CancelInferenceServiceReplicaJob(inference_service_replica_id=target.inference_service_replica_id)
         ),
         "cancel the benchmark of",
+        when_unreachable=_CANCEL_WHILE_UNREACHABLE,
     )
     job = await _read_whole_job(request, target)
     view = benchmark_run_from_job(job, target)
@@ -776,11 +777,28 @@ async def _read_whole_job(request: Request, target: BenchmarkTarget) -> ReplicaJ
         first_line = part.first_output_line + len(part.output_lines)
 
 
+#: What a cancel that cannot reach the node tells the operator: a job lives only on its
+#: node, so nothing cancels it from here, but nothing it waits for can hold the node either
+#: (issue 95). The benchmark's files leave the node's desired state by the cached file set
+#: removal, which needs no connection; the node applies it when it connects.
+_CANCEL_WHILE_UNREACHABLE = (
+    "\nIn the meantime: a benchmark job lives only on its inference node, so the control plane "
+    "cannot stop it from here. A job that waits for its plan or its files ends on its own when "
+    "they do not arrive, and a node that restarts ends its jobs. To stop the node downloading the "
+    "benchmark's files, remove the set from the node (POST "
+    "/api/v1/inference-nodes/cached-file-sets/remove, with the provider and cache key from "
+    "GET /api/v1/inference-nodes/model-artifacts/list); the node applies the removal when it "
+    "connects, and the next benchmark that needs the files requests them again."
+)
+
+
 async def _job_command(
     request: Request,
     target: BenchmarkTarget,
     command: pb.InferenceServiceReplicaJobRequest,
     what: str,
+    *,
+    when_unreachable: str = "",
 ) -> ReplicaJobView:
     sender, broker = _require_command_path(request)
     try:
@@ -795,7 +813,7 @@ async def _job_command(
             type(error).__name__,
             error,
         )
-        raise _answer_refusal_of(error, target, what) from error
+        raise _answer_refusal_of(error, target, what, when_unreachable) from error
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -809,15 +827,18 @@ async def _job_command(
     return job
 
 
-def _answer_refusal_of(error: Exception, target: BenchmarkTarget, what: str) -> HTTPException:
-    """The one mapping from a failed command to what the operator is told."""
+def _answer_refusal_of(
+    error: Exception, target: BenchmarkTarget, what: str, when_unreachable: str = ""
+) -> HTTPException:
+    """The one mapping from a failed command to what the operator is told;
+    ``when_unreachable`` is added when the node could not be reached."""
     node = target.inference_node_display_name
     replica = target.inference_service_replica_id
     if isinstance(error, InferenceNodeDidNotAccept):
         return ExpectedWaitRefusal(
             f"Inference node {node} is not connected to the control plane right now, so the "
             f"control plane could not {what} replica {replica}. Check under Servers that the node "
-            "shows as connected, then try again."
+            "shows as connected, then try again." + when_unreachable
         )
     if isinstance(error, InferenceNodeDidNotAnswer):
         return HTTPException(
@@ -826,7 +847,7 @@ def _answer_refusal_of(error: Exception, target: BenchmarkTarget, what: str) -> 
                 f"Inference node {node} did not answer in time when asked to {what} replica "
                 f"{replica}. Its connection to the control plane may have dropped, or it runs a "
                 "release too old to run replica jobs. Check under Servers that it is connected "
-                "and up to date, then try again."
+                "and up to date, then try again." + when_unreachable
             ),
         )
     if isinstance(error, ReplicaJobRefused):

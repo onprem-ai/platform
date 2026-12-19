@@ -56,8 +56,8 @@ func TestTheControlStreamKeepsFlowingWhileRequestBodiesWaitUnread(t *testing.T) 
 	controlPlaneSide, served := serveOverPipe(t, client)
 	tunnel := transport.NewTunnelTransport(controlPlaneSide)
 	t.Cleanup(tunnel.CloseIdleConnections)
-	toNode, response := openControlStreamOn(t, tunnel)
-	readNodeMessage(t, response) // the hello
+	toNode, fromNode := openControlStreamOn(t, tunnel)
+	readNodeMessage(t, fromNode) // the hello
 
 	sendGateway := func(message *tunnelv1.GatewayTunnelMessage) error {
 		encoded, err := proto.Marshal(message)
@@ -118,7 +118,7 @@ func TestTheControlStreamKeepsFlowingWhileRequestBodiesWaitUnread(t *testing.T) 
 	// The node's own heartbeats are the clock: ten of its intervals, more than
 	// three times the silence after which it ends the tunnel.
 	for heartbeats := 0; heartbeats < 10; {
-		if readNodeMessage(t, response).GetHeartbeat() != nil {
+		if readNodeMessage(t, fromNode).GetHeartbeat() != nil {
 			heartbeats++
 		}
 	}

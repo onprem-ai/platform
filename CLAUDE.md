@@ -351,9 +351,10 @@ found now is a gap that agent would hit later.
 
 - **Agents use the MCP endpoint, never a route from memory.** MCP is the agent's
   interface: it is hierarchical (each area is a `<area>_read` and a
-  `<area>_change` tool whose description lists its operations), its descriptions
-  are written for the caller, and `describe_operation` answers an operation's
-  complete JSON schema before the call, so a parameter is looked up, not guessed.
+  `<area>_change` tool; `describe_operation` with only `area` lists the area's
+  operations), its descriptions are written for the caller, and `describe_operation`
+  answers an operation's complete JSON schema and its skill before the call, so a
+  parameter is looked up, not guessed.
   `.mcp.json` registers the development stack's endpoint; how to connect and work
   with it is the `investigate-deployment` skill
   (`.claude/skills/investigate-deployment/SKILL.md`). The HTTP API is the fallback

@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -1326,29 +1327,135 @@ def test_every_long_skill_and_published_document_starts_with_its_table_of_conten
     assert missing == []
 
 
-async def test_every_operation_a_skill_names_exists_on_its_tool(harness) -> None:
-    """A skill that names an operation its tool does not have sends an agent into a
-    refusal and a second look (a fresh agent met `deploy_profiles_detail` in
-    deploy-model): every "`<area>_<read|change>`, operation `<name>`" a skill writes is
-    an operation of that area and that kind."""
+#: The names in the skills whose source is outside this repository's API, checks and
+#: deploy profile format, so no test can read them from it. Each says where it comes
+#: from. An entry no skill uses any more fails the test, so the list cannot go stale.
+_SKILL_NAMES_FROM_ELSEWHERE = {
+    "ai-deploy.yaml": "the deploy profile's own file (the format's file layout)",
+    "compose.yaml": "the deploy profile's Compose file (the format's file layout)",
+    "config.json": "a Hugging Face checkpoint's configuration file",
+    "num_nextn_predict_layers": "a field of a Hugging Face checkpoint's config.json",
+    "--gpu-memory-utilization": "a vLLM option",
+    "--max-num-seqs": "a vLLM option",
+    "per_process_memory_fraction": "a PyTorch setting",
+    "--mem-fraction-static": "an SGLang option",
+    "--max-running-requests": "an SGLang option",
+    "Desired GPU memory utilization is (…, … GiB)": "a line vLLM prints at start-up",
+}
+
+
+def _schema_has_field(schema: dict, dotted: str) -> bool:
+    """Whether ``dotted`` (``runtime.engine``) is a field of the JSON schema, following
+    ``$ref`` and the subschemas of ``allOf``, ``anyOf`` and ``oneOf``."""
+
+    def resolved(node: dict) -> dict:
+        while "$ref" in node and node["$ref"].startswith("#/"):
+            target: Any = schema
+            for part in node["$ref"][2:].split("/"):
+                target = target[part]
+            node = target
+        return node
+
+    def children(node: dict) -> list[dict]:
+        node = resolved(node)
+        found = [node]
+        for key in ("allOf", "anyOf", "oneOf"):
+            for each in node.get(key, []):
+                found.extend(children(each))
+        return found
+
+    nodes = [schema]
+    for part in dotted.split("."):
+        nodes = [
+            each["properties"][part]
+            for node in nodes
+            for each in children(node)
+            if part in each.get("properties", {})
+        ]
+        if not nodes:
+            return False
+    return True
+
+
+async def test_every_name_a_skill_writes_comes_from_its_source(harness) -> None:
+    """A skill is a procedure: it names what to call and in which order, and leaves every
+    other fact to its one source, so the API changing never leaves a skill behind. Each
+    name a skill writes in backticks is read from that source here:
+
+    - a tool and its operation, written together ("`<area>_<read|change>`, operation
+      `<name>`"): the operation catalog (a fresh agent met `deploy_profiles_detail`);
+    - another skill: the skills;
+    - a deploy profile check's rule id: the checker's registry;
+    - a field of `ai-deploy.yaml` (`runtime.engine`): the format's schema;
+    - a name from outside (an engine option): ``_SKILL_NAMES_FROM_ELSEWHERE``.
+
+    An argument or an answer field is never named: the operation's schema is its one
+    source (`describe_operation`), and a skill says what to do in words ("as a dry run").
+    """
     main, _browser = harness
     from control_plane.agent_skills import list_skill_placements, read_skill
-    from control_plane.mcp_endpoint import generate_mcp_catalog
+    from control_plane.ai_deploy_schema import AI_DEPLOY_SCHEMA_ID, bundled_schema
+    from control_plane.deploy_profile_checks.registry import registered_rules
+    from control_plane.mcp_endpoint import DESCRIBE_OPERATION_TOOL, generate_mcp_catalog
 
     catalog = generate_mcp_catalog(main.fastapi_app)
-    reference = re.compile(r"`([a-z_]+)_(read|change)`,? operations? `([a-z_]+)`")
+    tools = {f"{each.area}_{each.kind}" for each in catalog.operations} | {
+        DESCRIBE_OPERATION_TOOL
+    }
+    operation_names = {each.operation for each in catalog.operations}
+    placements = list_skill_placements()
+    skill_names = {placement.name for placement in placements}
+    rule_ids = {each.rule_id for each in registered_rules()}
+    format_schema = bundled_schema(AI_DEPLOY_SCHEMA_ID)
+    assert format_schema is not None
+    pair = re.compile(r"`([a-z_]+)_(read|change)`,?\s+operations?\s+`([a-z_]+)`")
+    name = re.compile(r"`([^`]+)`")
+
     wrong: list[str] = []
-    checked = 0
-    for placement in list_skill_placements():
+    used_from_elsewhere: set[str] = set()
+    pairs_checked = 0
+    for placement in placements:
         skill = read_skill(placement.name)
         assert skill is not None
-        for area, kind, name in reference.findall(skill.body):
-            checked += 1
-            operation = catalog.by_area.get(area, {}).get(name)
+        in_pairs: set[int] = set()
+        for match in pair.finditer(skill.body):
+            pairs_checked += 1
+            in_pairs.add(match.start(3) - 1)
+            area, kind, operation_name = match.groups()
+            operation = catalog.by_area.get(area, {}).get(operation_name)
             if operation is None or operation.kind != kind:
-                wrong.append(f"{placement.name}: `{area}_{kind}`, operation `{name}`")
-    assert checked > 20, "the pattern no longer matches how the skills name operations"
-    assert not wrong, "These skills name an operation their tool does not have: " + "; ".join(wrong)
+                wrong.append(
+                    f"{placement.name}: `{area}_{kind}`, operation `{operation_name}` "
+                    "is no operation of that tool"
+                )
+        for match in name.finditer(skill.body):
+            text = match.group(1)
+            if match.start() in in_pairs or text in tools or text in skill_names:
+                continue
+            if text in rule_ids:
+                continue
+            if text in _SKILL_NAMES_FROM_ELSEWHERE:
+                used_from_elsewhere.add(text)
+                continue
+            if _schema_has_field(format_schema, text):
+                continue
+            if text in operation_names:
+                wrong.append(
+                    f"{placement.name}: `{text}` is an operation named without its tool; "
+                    "write `<area>_<read|change>`, operation `name`"
+                )
+                continue
+            wrong.append(
+                f"{placement.name}: `{text}` is no tool, operation, skill, check rule or "
+                "ai-deploy.yaml field; an argument or answer field is the schema's to "
+                "name (describe it in words), and a name from elsewhere goes into "
+                "_SKILL_NAMES_FROM_ELSEWHERE with its source"
+            )
+
+    assert pairs_checked > 20, "the pattern no longer matches how the skills name operations"
+    assert not wrong, "\n".join(wrong)
+    unused = sorted(set(_SKILL_NAMES_FROM_ELSEWHERE) - used_from_elsewhere)
+    assert not unused, f"No skill uses these names any more; remove them: {unused}"
 
 
 async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None:

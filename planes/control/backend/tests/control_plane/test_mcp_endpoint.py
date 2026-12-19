@@ -920,9 +920,35 @@ async def test_a_flat_read_tool_carries_a_jmespath_example_over_its_own_answer(h
     assert overview["answer_shape"].startswith("{inference_nodes: [{inference_node_id,")
     answer = _json_of(described)
     assert answer["tool"] == "inference_nodes_list"
-    assert "inference_nodes" in answer["output_schema"]["properties"]
+    # The full records' schema is long: its fields are in the shape, the schema a section.
+    assert answer["answer_shape"].startswith("{inference_nodes[]{inference_node_id, ")
+    assert "`section` " in answer["output_schema"]
     assert answer["jmespath_example"].startswith("inference_nodes[].{inference_node_id")
     assert unknown.is_error and "no_such_tool" in _text_of(unknown)
+
+
+async def test_describe_operation_answers_a_long_output_schema_as_its_own_section(
+    harness,
+) -> None:
+    """An output schema whose definitions repeat once inlined runs to tens of thousands
+    of characters (a fresh agent read 19,000 for one list): the default answer names
+    the answer's fields in one line and points at the schema, which one more call reads."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        short = await client.call_tool(
+            "describe_operation", {"area": "inference_nodes", "operation": "list"}
+        )
+        pointer = _json_of(short)["output_schema"]
+        number = int(re.search(r"`section` (\d+)", pointer).group(1))
+        whole = await client.call_tool(
+            "describe_operation",
+            {"area": "inference_nodes", "operation": "list", "section": number},
+        )
+
+    assert len(_text_of(short)) < 12_000, len(_text_of(short))
+    assert "inference_nodes" in _json_of(whole)["output_schema"]["properties"]
 
 
 async def test_a_long_read_says_how_to_read_less_next_time(harness) -> None:

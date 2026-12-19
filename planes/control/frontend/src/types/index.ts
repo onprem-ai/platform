@@ -605,8 +605,10 @@ export interface InferenceNodeErrorReport {
 export interface InferenceNodeConnectionReport {
   kind: string
   phase: string
-  endpoint: string
-  changed_at: string
+  /** Null when the inference node reported none (a file transfers connection before
+   * its first transfer). */
+  endpoint: string | null
+  changed_at: string | null
   error?: InferenceNodeErrorReport
 }
 

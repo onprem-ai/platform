@@ -20,6 +20,10 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - The model's test requests over time: `service_uptime_read`, operation `timeline`.
 - Open alerts on its inference nodes and GPUs: `alerts_read`, operation `active`. For a
   firing alert, follow the skill `triage-alert`.
+- When clients say it does not answer: whether their requests reach the API gateway, and
+  why it refuses them (a missing key, a model name nobody deployed): `time_series_read`,
+  operation `query`, with the refusals query of
+  docs:guides/inference-api/api-overview.md ("How many requests it refused, and why").
 
 ## 2. What the control plane recorded
 

@@ -1324,3 +1324,28 @@ def test_every_long_skill_and_published_document_starts_with_its_table_of_conten
         )
     ]
     assert missing == []
+
+
+async def test_every_operation_a_skill_names_exists_on_its_tool(harness) -> None:
+    """A skill that names an operation its tool does not have sends an agent into a
+    refusal and a second look (a fresh agent met `deploy_profiles_detail` in
+    deploy-model): every "`<area>_<read|change>`, operation `<name>`" a skill writes is
+    an operation of that area and that kind."""
+    main, _browser = harness
+    from control_plane.agent_skills import list_skill_placements, read_skill
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    catalog = generate_mcp_catalog(main.fastapi_app)
+    reference = re.compile(r"`([a-z_]+)_(read|change)`,? operations? `([a-z_]+)`")
+    wrong: list[str] = []
+    checked = 0
+    for placement in list_skill_placements():
+        skill = read_skill(placement.name)
+        assert skill is not None
+        for area, kind, name in reference.findall(skill.body):
+            checked += 1
+            operation = catalog.by_area.get(area, {}).get(name)
+            if operation is None or operation.kind != kind:
+                wrong.append(f"{placement.name}: `{area}_{kind}`, operation `{name}`")
+    assert checked > 20, "the pattern no longer matches how the skills name operations"
+    assert not wrong, "These skills name an operation their tool does not have: " + "; ".join(wrong)

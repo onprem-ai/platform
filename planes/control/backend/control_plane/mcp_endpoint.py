@@ -994,7 +994,7 @@ def _area_description(area: str, kind: _OperationKind, catalog: McpCatalog) -> s
         for each in _overview_operations(catalog.by_area[area])
         if each.kind == kind
     ]
-    base = f"{verb} {area.replace('_', ' ')}. Operations: {DESCRIBE_OPERATION_TOOL}."
+    base = f"{verb} {area.replace('_', ' ')}. List its operations: {DESCRIBE_OPERATION_TOOL}."
     return _within_budget(
         base,
         _skill_note(skills, MAXIMUM_TOOL_DESCRIPTION_CHARACTERS - len(base)),

@@ -28,9 +28,9 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 ## 1. Find the model and the GPUs
 
 - The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (its
-  `model_catalog_id` and `deploy_profile_path`), and `deploy_profiles_detail` for what one
-  replica needs (GPU product and count, GPU memory).
-- Whether the model already runs: `inference_services_read`, operation `list`. To
+  `model_catalog_id` and `deploy_profile_path`), and operation `deploy_profiles_get` for what
+  one replica needs (GPU product and count, GPU memory).
+- Whether the model already runs: `inference_services_read`, operation `overview`. To
   change a running model, work on its service; never deploy a second service of the
   same model by mistake.
 - The GPUs: `inference_services_read`, operation `propose_replica_placement`, answers
@@ -46,7 +46,8 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 ## 3. Deploy
 
 - A new service: `inference_services_change`, operation `deploy`, with a new
-  `deploy_request_id`. A retry of the same deploy sends the same id.
+  `deploy_request_id` from `inference_services_read`, operation `begin_deploy`. A retry of
+  the same deploy sends the same id.
 - More or fewer replicas of a running service: operation `set_replicas`. A replica the
   list leaves out is undeployed: say which ones before you run it.
 - The profile's newest version for a running service: operation `redeploy`.

@@ -1174,7 +1174,8 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                         "type": "string",
                         "enum": sorted(catalog.by_area),
                         "description": (
-                            "The area, the prefix of its tool names (a tool's name works too)."
+                            "The area, the prefix of its tool names. A tool's name "
+                            "(model_catalog_read) names its whole area."
                         ),
                     },
                     "operation": {

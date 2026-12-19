@@ -10,6 +10,9 @@ description: >-
   model's GPU memory goes, whether its booking is right, what its KV cache holds, or
   when the profile check hints that the measurement or the engine booking is missing,
   or warns about the engine's memory.
+metadata:
+  task: a model's GPU memory and bookings
+  operations: inference_services.propose_gpu_memory_edit inference_services.replicas_benchmark_start
 ---
 
 What each part means, the two bookings, where the engines print the numbers and how to

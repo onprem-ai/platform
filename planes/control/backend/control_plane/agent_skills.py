@@ -18,7 +18,21 @@ context holds what the task needs and no more:
 
 A skill is a directory ``agent-skills/<name>/`` holding exactly one file, ``SKILL.md``,
 in the Agent Skills format (https://agentskills.io/specification): YAML frontmatter with
-``name`` and ``description``, then the markdown body. Its detail lives in the documents,
+``name``, ``description`` and ``metadata``, then the markdown body.
+
+The ``metadata`` map (the format's own field, string keys and string values) places the
+skill where an agent already is (issue #60), because an agent reads a skill only when
+the place it stands tells it to:
+
+- ``task`` (required): the task in a few words, for the task map at the start of the
+  MCP endpoint's instructions ("deploy, scale or redeploy a model").
+- ``operations`` (optional): the operations the skill is the procedure for, as
+  ``<area>.<operation>`` separated by spaces (``inference_services.deploy``). The MCP
+  endpoint names the skill in their tools' descriptions, starts their
+  ``describe_operation`` answer with it, and answers it from the area's ``how_to``.
+- ``next.<area>.<operation>`` (optional, for an operation of ``operations``): the
+  skill's next step, which the MCP endpoint adds to the operation's successful answer;
+  ``next.<area>.<operation>.dry_run`` for an answer to a call with ``dry_run`` true. Its detail lives in the documents,
 never in a ``references/`` or ``scripts/`` directory of its own: one fact has one home,
 and an agent runs nothing but the control plane's commands.
 
@@ -43,6 +57,7 @@ from control_plane.docs_content import (
 )
 from control_plane.permissions import Permission
 from control_plane.schemas import User
+from control_plane.text_sections import section_numbers, section_text, table_of_contents
 
 #: Where the skills live: one directory per skill. One level up from this module:
 #: control_plane/agent_skills.py -> agent-skills/.
@@ -89,6 +104,20 @@ class Skill(BaseModel):
     body: str
 
 
+class SkillPlacement(BaseModel):
+    """Where a skill stands in the MCP endpoint, from its ``metadata``: the task it is
+    for, the operations it is the procedure for, and the next step after each."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    name: str
+    task: str
+    #: ``<area>.<operation>``, as the hierarchical view names an operation.
+    operations: tuple[str, ...]
+    #: ``<area>.<operation>`` (``.dry_run`` appended for a dry run's answer) -> the step.
+    next_steps: dict[str, str]
+
+
 class SkillAuthoringError(ValueError):
     """A skill breaks a rule of the format: an authoring error, refused where it is read."""
 
@@ -124,14 +153,69 @@ def _document_pointer_problem(group: str, topic: str, file: str) -> str | None:
     return None
 
 
+#: The most characters of a skill's ``task``: one entry of a task map an agent reads
+#: within the first lines of the MCP endpoint's instructions.
+MAX_SKILL_TASK_LENGTH = 60
+
+#: The metadata keys a skill may carry; ``next.`` keys are checked on their own.
+_METADATA_KEYS = frozenset({"task", "operations"})
+_NEXT_STEP_PREFIX = "next."
+_DRY_RUN_SUFFIX = ".dry_run"
+_OPERATION_REFERENCE_PATTERN = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+\Z")
+
+#: The longest next step: one or two sentences added to an operation's answer.
+MAX_SKILL_NEXT_STEP_LENGTH = 300
+
+
+def _metadata_problems(metadata: object) -> tuple[list[str], str, tuple[str, ...], dict[str, str]]:
+    """The problems of a skill's ``metadata``, and its task, operations and next steps."""
+    if not isinstance(metadata, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in metadata.items()
+    ):
+        return ["metadata is missing or not a map of strings to strings"], "", (), {}
+    problems: list[str] = []
+    task = " ".join(str(metadata.get("task", "")).split())
+    if not task:
+        problems.append("metadata.task is missing or empty")
+    elif len(task) > MAX_SKILL_TASK_LENGTH:
+        problems.append(f"metadata.task is longer than {MAX_SKILL_TASK_LENGTH} characters")
+    operations = tuple(str(metadata.get("operations", "")).split())
+    for reference in operations:
+        if not _OPERATION_REFERENCE_PATTERN.match(reference):
+            problems.append(f"metadata.operations entry {reference!r} is not <area>.<operation>")
+    next_steps: dict[str, str] = {}
+    for key, value in metadata.items():
+        if key in _METADATA_KEYS:
+            continue
+        if not key.startswith(_NEXT_STEP_PREFIX):
+            problems.append(f"metadata key {key!r} is not task, operations or next.<area>.<operation>")
+            continue
+        reference = key.removeprefix(_NEXT_STEP_PREFIX).removesuffix(_DRY_RUN_SUFFIX)
+        if reference not in operations:
+            problems.append(f"metadata key {key!r} names an operation that metadata.operations does not list")
+        step = " ".join(value.split())
+        if not step or len(step) > MAX_SKILL_NEXT_STEP_LENGTH:
+            problems.append(f"metadata key {key!r} is empty or longer than {MAX_SKILL_NEXT_STEP_LENGTH} characters")
+        next_steps[key.removeprefix(_NEXT_STEP_PREFIX)] = step
+    return problems, task, operations, next_steps
+
+
 def _read_skill(skill_dir: Path) -> Skill:
+    return _read_skill_and_placement(skill_dir)[0]
+
+
+def _read_skill_and_placement(skill_dir: Path) -> tuple[Skill, SkillPlacement]:
     fields, body = _frontmatter_and_body(skill_dir)
     name = fields.get("name")
     description = fields.get("description")
-    extra = sorted(set(fields) - {"name", "description"})
+    extra = sorted(set(fields) - {"name", "description", "metadata"})
     problems: list[str] = []
     if extra:
-        problems.append(f"frontmatter fields other than name and description: {', '.join(extra)}")
+        problems.append(
+            f"frontmatter fields other than name, description and metadata: {', '.join(extra)}"
+        )
+    metadata_problems, task, operations, next_steps = _metadata_problems(fields.get("metadata"))
+    problems.extend(metadata_problems)
     if not isinstance(name, str) or not _SKILL_NAME_PATTERN.match(name):
         problems.append(
             f"name {name!r} is not lowercase letters and digits with single hyphens"
@@ -164,7 +248,10 @@ def _read_skill(skill_dir: Path) -> Skill:
     if problems:
         raise SkillAuthoringError(f"skill '{skill_dir.name}': " + "; ".join(problems))
     assert isinstance(name, str) and isinstance(description, str)  # checked above
-    return Skill(name=name, description=" ".join(description.split()), body=body)
+    return (
+        Skill(name=name, description=" ".join(description.split()), body=body),
+        SkillPlacement(name=name, task=task, operations=operations, next_steps=next_steps),
+    )
 
 
 def _skill_dirs(skills_dir: Path) -> list[Path]:
@@ -180,6 +267,12 @@ def list_skills(skills_dir: Path = SKILLS_DIR) -> list[SkillSummary]:
         SkillSummary(name=skill.name, description=skill.description)
         for skill in (_read_skill(path) for path in _skill_dirs(skills_dir))
     ]
+
+
+def list_skill_placements(skills_dir: Path = SKILLS_DIR) -> list[SkillPlacement]:
+    """Every skill's place in the MCP endpoint (its ``metadata``), by name. Raises
+    ``SkillAuthoringError`` for a skill that breaks a rule of the format."""
+    return [_read_skill_and_placement(path)[1] for path in _skill_dirs(skills_dir)]
 
 
 def read_skill(name: str, skills_dir: Path = SKILLS_DIR) -> Skill | None:
@@ -224,11 +317,26 @@ class AgentSkillGetRequest(BaseModel):
         max_length=MAX_SKILL_NAME_LENGTH,
         description="The skill's name, as GET /api/v1/agent-skills/list answers it.",
     )
+    section: int | None = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Optional. One section of the skill, by its number in the answer's "
+            "table_of_contents; omitted, the whole skill."
+        ),
+    )
 
 
 class AgentSkillGetResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    #: First, so an agent that reads only the start of a long answer sees what it holds.
+    table_of_contents: str | None = Field(
+        description=(
+            "For a skill longer than 1500 characters: its length and its sections, each "
+            "with its number and the character it starts at; null for a short skill."
+        )
+    )
     skill: Skill = Field(description="The skill whole: its steps, and the documents it points to.")
     how_to_follow: str = Field(description="How to run a skill's commands and read the documents it points to.")
 
@@ -254,8 +362,9 @@ async def get_agent_skill(
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> AgentSkillGetResponse:
     """One skill whole, by its name from GET /api/v1/agent-skills/list: its steps, the
-    commands to run, and the documents it points to. Reads only; changes nothing. An
-    unknown name answers 404 with the names of the skills there are."""
+    commands to run, and the documents it points to; with `section`, one section of it.
+    A skill longer than 1500 characters starts with its table of contents. Reads only;
+    changes nothing. An unknown name answers 404 with the names of the skills there are."""
     skill = await asyncio.to_thread(read_skill, get_request.name)
     if skill is None:
         known = ", ".join(summary.name for summary in await asyncio.to_thread(list_skills))
@@ -263,4 +372,18 @@ async def get_agent_skill(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"There is no skill {get_request.name!r}. The skills are: {known}.",
         )
-    return AgentSkillGetResponse(skill=skill, how_to_follow=HOW_TO_FOLLOW_A_SKILL)
+    contents = table_of_contents(skill.body)
+    if get_request.section is not None:
+        text = section_text(skill.body, get_request.section)
+        if text is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"The skill {skill.name!r} has no section {get_request.section}. Its "
+                    f"sections are {', '.join(map(str, section_numbers(skill.body)))}."
+                ),
+            )
+        skill = skill.model_copy(update={"body": text})
+    return AgentSkillGetResponse(
+        table_of_contents=contents, skill=skill, how_to_follow=HOW_TO_FOLLOW_A_SKILL
+    )

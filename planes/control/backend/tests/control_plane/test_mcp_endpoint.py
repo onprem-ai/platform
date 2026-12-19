@@ -119,6 +119,20 @@ def _text_of(result) -> str:
     return "".join(item.text for item in result.content if getattr(item, "type", "") == "text")
 
 
+def _json_of(result):
+    """The JSON block of a describe_operation answer: its last text block, after the
+    procedure an operation with a skill starts with."""
+    texts = [item.text for item in result.content if getattr(item, "type", "") == "text"]
+    return json.loads(texts[-1])
+
+
+def _instructions(*, hierarchical: bool) -> str:
+    from control_plane.agent_skills import list_skill_placements
+    from control_plane.mcp_endpoint import server_instructions
+
+    return server_instructions(list_skill_placements(), hierarchical=hierarchical)
+
+
 async def test_a_call_without_a_control_plane_api_key_is_refused_with_a_challenge(harness) -> None:
     main, _browser = harness
     async with main.run_mcp_session_manager(), AsyncClient(
@@ -234,6 +248,9 @@ async def test_each_area_is_a_read_tool_and_a_change_tool(harness) -> None:
 
     async with _mcp_client(main, control_plane_api_key) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        listing = _text_of(
+            await client.call_tool("describe_operation", {"area": "inference_services"})
+        )
 
     # A few dozen tools, not one per operation.
     assert len(tools) < 60
@@ -243,7 +260,7 @@ async def test_each_area_is_a_read_tool_and_a_change_tool(harness) -> None:
     assert change.annotations.read_only_hint is False
     # undeploy is in the change tool, which is therefore destructive.
     assert change.annotations.destructive_hint is True
-    assert "undeploy (destructive)" in (change.description or "")
+    assert "- undeploy (destructive):" in listing
     assert "list" in read.input_schema["properties"]["operation"]["enum"]
     assert "deploy" in change.input_schema["properties"]["operation"]["enum"]
     # The split area and the live channel snapshots.
@@ -313,7 +330,6 @@ async def test_an_agent_on_mcp_reads_the_skills_and_the_documents_they_point_to(
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
     from control_plane.agent_skills import DOCUMENT_POINTER_PATTERN
-    from control_plane.mcp_endpoint import _INSTRUCTIONS_FLAT, _INSTRUCTIONS_HIERARCHICAL
 
     async with _mcp_client(main, control_plane_api_key) as client:
         listed = await client.call_tool("agent_skills_read", {"operation": "list"})
@@ -337,8 +353,9 @@ async def test_an_agent_on_mcp_reads_the_skills_and_the_documents_they_point_to(
     assert not document.is_error, _text_of(document)
     assert json.loads(_text_of(document))["content"]
     assert unknown.is_error and "triage-alert" in _text_of(unknown)
-    assert "agent_skills_read" in _INSTRUCTIONS_HIERARCHICAL and "docs_read" in _INSTRUCTIONS_HIERARCHICAL
-    assert "agent_skills_list" in _INSTRUCTIONS_FLAT and "docs_content" in _INSTRUCTIONS_FLAT
+    hierarchical, flat = _instructions(hierarchical=True), _instructions(hierarchical=False)
+    assert "agent_skills_read" in hierarchical and "docs_read" in hierarchical
+    assert "agent_skills_get" in flat and "docs_content" in flat
 
 
 async def test_describe_operation_answers_the_exact_arguments(harness) -> None:
@@ -353,7 +370,7 @@ async def test_describe_operation_answers_the_exact_arguments(harness) -> None:
             "describe_operation", {"area": "inference_services", "operation": "launch"}
         )
 
-    described = json.loads(_text_of(result))
+    described = _json_of(result)
     assert described["tool"] == "inference_services_change"
     assert described["route"] == "POST /api/v1/inference-services/deploy"
     assert described["only_reads"] is False
@@ -373,13 +390,14 @@ async def test_an_agent_finds_the_machine_logs_of_an_inference_node_in_logs_read
         result = await client.call_tool(
             "describe_operation", {"area": "logs", "operation": "read"}
         )
+        listing = _text_of(await client.call_tool("describe_operation", {"area": "logs"}))
 
-    # The area's description names the machine logs on the read operation's line.
-    listing = tools["logs_read"].description or ""
+    # The area's listing names the machine logs on the read operation's line.
+    assert "logs_read" in tools
     read_line = next(line for line in listing.splitlines() if line.startswith("- read:"))
     assert "kernel" in read_line
     assert "out-of-memory daemon" in read_line
-    described = json.loads(_text_of(result))
+    described = _json_of(result)
     assert described["only_reads"] is True
     schema = json.dumps(described["input_schema"])
     for word in ("host_log", "inference-node-service", "oom-daemon", "since", "until"):
@@ -439,8 +457,8 @@ async def test_an_agent_makes_the_api_gateway_key_it_tests_a_model_with(harness)
 
 async def test_the_openapi_document_is_served_under_api_and_named_to_agents(harness) -> None:
     """One documented path under /api/, the prefix the edge forwards (issue #154, item
-    14): the document a client reads, named in the MCP server's instructions. The
-    pages outside /api/ the edge never reached are not served."""
+    14): the document a client reads, named in the guide the MCP server's instructions
+    point to. The pages outside /api/ the edge never reached are not served."""
     main, browser = harness
 
     document = await browser.get("/api/v1/openapi.json")
@@ -448,10 +466,13 @@ async def test_the_openapi_document_is_served_under_api_and_named_to_agents(harn
     assert "/api/v1/inference-services/deploy" in document.json()["paths"]
     for unreachable in ("/openapi.json", "/docs", "/redoc"):
         assert (await browser.get(unreachable)).status_code == status.HTTP_404_NOT_FOUND
-    from control_plane.mcp_endpoint import _INSTRUCTIONS_FLAT, _INSTRUCTIONS_HIERARCHICAL
+    from control_plane.docs_content import DOCUMENTATION_DIRECTORY, read_document
 
-    for instructions in (_INSTRUCTIONS_HIERARCHICAL, _INSTRUCTIONS_FLAT):
-        assert "GET /api/v1/openapi.json" in instructions
+    for hierarchical in (True, False):
+        assert "OpenAPI" in _instructions(hierarchical=hierarchical)
+        assert "automation/apis-and-cli.md" in _instructions(hierarchical=hierarchical)
+    guide = read_document(DOCUMENTATION_DIRECTORY, "guides", "apis-and-cli.md", "automation")
+    assert guide is not None and "GET /api/v1/openapi.json" in guide.content
 
 
 async def test_describe_operation_names_a_misnamed_argument(harness) -> None:
@@ -620,7 +641,7 @@ async def test_the_flat_view_is_one_tool_per_operation_of_the_same_catalog(harne
         "describe_operation"
     }
     deploy = tools["inference_services_deploy"]
-    assert "POST /api/v1/inference-services/deploy" in (deploy.description or "")
+    assert "Skill: deploy-model." in (deploy.description or "")
     assert "deploy_profile_path" in json.dumps(deploy.input_schema)
     for channel in SNAPSHOT_CHANNELS:
         assert f"live_channels_snapshot_{channel}" in tools
@@ -806,15 +827,23 @@ async def test_describe_operation_answers_the_output_schema_to_select_from(harne
 # ---------------------------------------------------------------------------
 
 
-async def test_the_area_tool_lists_the_overview_first_and_marks_where_to_start(harness) -> None:
+async def test_the_area_listing_names_the_overview_first_and_marks_where_to_start(harness) -> None:
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
 
     async with _mcp_client(main, control_plane_api_key) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-        initialized = client.initialize_result if hasattr(client, "initialize_result") else None
 
-    listing = (tools["inference_nodes_read"].description or "").split("Operations:\n", 1)[1]
+        async def listing_of(area: str) -> str:
+            # The read tool's section: section 1, after the area's skills when it has any.
+            whole = _text_of(await client.call_tool("describe_operation", {"area": area}))
+            return whole.split(f"## {area}_read\n\n", 1)[1].split("\n\n## ", 1)[0]
+
+        listing = await listing_of("inference_nodes")
+        services = await listing_of("inference_services")
+        errors = await listing_of("error_reports")
+        catalog_listing = await listing_of("model_catalog")
+
     first_line = listing.splitlines()[0]
     assert first_line.startswith("- overview: START HERE")
     # The answer's shape is named -- its list key, its row fields with their vocabularies,
@@ -836,30 +865,27 @@ async def test_the_area_tool_lists_the_overview_first_and_marks_where_to_start(h
     get_line = next(line for line in listing.splitlines() if line.startswith("- get:"))
     assert get_line.endswith("Arguments: inference_node_id.")
     assert "Arguments: include_removed?, administrative_state?." in list_line
-    services = (tools["inference_services_read"].description or "").split("Operations:\n")[1]
     assert "replicas[]{inference_service_replica_id," in services.splitlines()[0]
     assert "deploy_stage (" in services.splitlines()[0]
-    errors = (tools["error_reports_read"].description or "").split("Operations:\n")[1]
     assert "Answers {error_reports: [{error_report_id," in errors.splitlines()[0]
     assert "next_cursor" in errors.splitlines()[0]
-    description = tools["inference_nodes_read"].description or ""
-    assert "Start with `overview`" in description and "jmespath" in description
-    assert "the schema of its answer" in description
+    # The tool's own short description names where to start.
+    assert "Start: overview." in (tools["inference_nodes_read"].description or "")
     # A list that declares short rows is where an agent starts, marked by its own name,
     # and points at no overview.
-    catalog_listing = (tools["model_catalog_read"].description or "").split("Operations:\n")[1]
     assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_list: START HERE")
     assert "deploy_profiles_overview" not in catalog_listing
     # An area without an overview names none.
-    assert "Start with" not in (tools["agent_skills_read"].description or "")
-    from control_plane.mcp_endpoint import _INSTRUCTIONS_FLAT, _INSTRUCTIONS_HIERARCHICAL
-
-    for instructions in (_INSTRUCTIONS_HIERARCHICAL, _INSTRUCTIONS_FLAT):
-        # Reading little comes before everything but the one sentence saying what the
-        # tools are, so a client that shows only the start still shows it.
-        assert instructions.index("Read little") < 600
+    assert "Start" not in (tools["agent_skills_read"].description or "")
+    for hierarchical in (True, False):
+        instructions = _instructions(hierarchical=hierarchical)
+        assert "Read little" in instructions
         assert "jmespath" in instructions and "overview" in instructions
-    del initialized
+
+
+async def _described_flat(main, control_plane_api_key: str, tool: str) -> dict:
+    async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
+        return _json_of(await client.call_tool("describe_operation", {"tool": tool}))
 
 
 async def test_a_flat_read_tool_carries_a_jmespath_example_over_its_own_answer(harness) -> None:
@@ -883,17 +909,15 @@ async def test_a_flat_read_tool_carries_a_jmespath_example_over_its_own_answer(h
         "display_name" in jmespath_description
     )
     assert len(jmespath_description) < 400
-    assert (tools["inference_nodes_overview"].description or "").startswith(
-        "START HERE: one short row per record. Answers {inference_nodes: [{inference_node_id,"
-    )
-    # What a tool does comes before its route.
-    assert not (tools["inference_services_deploy"].description or "").startswith("POST ")
+    assert (tools["inference_nodes_overview"].description or "").startswith("START HERE. ")
     assert (tools["inference_nodes_list"].description or "").startswith(
-        "Full records, long: start with `inference_nodes_overview`."
+        "Long: start with inference_nodes_overview."
     )
-    assert (tools["inference_nodes_overview"].description or "").startswith("START HERE")
     assert not described.is_error, _text_of(described)
-    answer = json.loads(_text_of(described))
+    overview = await _described_flat(main, control_plane_api_key, "inference_nodes_overview")
+    # The overview's row fields, which its short description has no room for.
+    assert overview["answer_shape"].startswith("{inference_nodes: [{inference_node_id,")
+    answer = _json_of(described)
     assert answer["tool"] == "inference_nodes_list"
     assert "inference_nodes" in answer["output_schema"]["properties"]
     assert answer["jmespath_example"].startswith("inference_nodes[].{inference_node_id")
@@ -1018,3 +1042,285 @@ async def test_the_common_slips_are_named_with_the_fix(harness) -> None:
     refused = json.loads(_text_of(by_name))
     assert "nothing was run" in refused["error"]
     assert any("'gpu-7' is not an id (a UUID)" in problem for problem in refused["problems"])
+
+
+# ---------------------------------------------------------------------------
+# Short where an agent looks first, the skills where it acts (issue #60)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_rule_first(
+    harness,
+) -> None:
+    """Agents read an answer of unknown length through `head -c 1500`: the whole
+    initialize answer, as served, fits, and the skills rule stands in its first 500."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.mcp_endpoint import IMPROVEMENT_ISSUES_URL, MAXIMUM_INITIALIZE_CHARACTERS
+
+    async with main.run_mcp_session_manager(), AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as agent:
+        for path, read_skill in (("/mcp", "agent_skills_read"), ("/mcp/flat", "agent_skills_get")):
+            answer = await agent.post(
+                path,
+                headers={
+                    "Authorization": f"Bearer {control_plane_api_key}",
+                    "Accept": "application/json, text/event-stream",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "curl", "version": "8"},
+                    },
+                },
+            )
+            assert answer.status_code == status.HTTP_200_OK, answer.text
+            text = answer.text
+            assert len(text) <= MAXIMUM_INITIALIZE_CHARACTERS, (path, len(text))
+            assert text.index(read_skill) < 500, path
+            assert "deploy, scale or redeploy a model: deploy-model" in text
+            assert IMPROVEMENT_ISSUES_URL in text
+            assert "no names, addresses or data of this installation" in text
+
+
+async def test_every_tool_description_is_at_most_100_characters_and_names_its_skill(
+    harness,
+) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.mcp_endpoint import MAXIMUM_TOOL_DESCRIPTION_CHARACTERS
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        hierarchical = {tool.name: tool.description or "" for tool in (await client.list_tools()).tools}
+    async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
+        flat = {tool.name: tool.description or "" for tool in (await client.list_tools()).tools}
+
+    too_long = {
+        name: len(description)
+        for name, description in (hierarchical | flat).items()
+        if len(description) > MAXIMUM_TOOL_DESCRIPTION_CHARACTERS
+    }
+    assert too_long == {}
+    assert all(description for description in (hierarchical | flat).values())
+    assert "describe_operation" in hierarchical["inference_services_read"]
+    assert "deploy-model" in hierarchical["inference_services_change"]
+    assert "Skill: triage-alert." in hierarchical["alerts_read"]
+    assert "Skill: deploy-model." in flat["inference_services_deploy"]
+    assert flat["inference_services_replicas_benchmark_start"].endswith(
+        "Skills: measure-gpu-memory, optimize-model."
+    )
+
+
+async def test_describe_operation_starts_with_the_skill_of_the_operation(harness) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.agent_skills import read_skill
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        deploy = await client.call_tool(
+            "describe_operation", {"area": "inference_services", "operation": "deploy"}
+        )
+        benchmark = await client.call_tool(
+            "describe_operation",
+            {"area": "inference_services", "operation": "replicas_benchmark_start"},
+        )
+        first_part = await client.call_tool(
+            "describe_operation",
+            {"area": "inference_services", "operation": "deploy", "section": 1},
+        )
+        no_part = await client.call_tool(
+            "describe_operation",
+            {"area": "inference_services", "operation": "deploy", "section": 99},
+        )
+
+    procedure = deploy.content[0].text
+    assert procedure.startswith("Procedure: skill `deploy-model` (deploy, scale or redeploy")
+    skill = read_skill("deploy-model")
+    assert skill is not None and skill.body in procedure
+    assert "Deploy only after the operator confirms" in procedure
+    # The skill's table of contents stands within the first 500 characters.
+    assert procedure.index("The skill: ") < 500
+    # The description after it is long, so it starts with its own table of contents.
+    described = _json_of(deploy)
+    assert list(described)[0] == "table_of_contents"
+    assert "input_schema @" in described["table_of_contents"]
+    assert json.loads(_text_of(first_part)) == {"area": "inference_services"}
+    assert no_part.is_error
+    several = benchmark.content[0].text
+    assert "`measure-gpu-memory`" in several and "`optimize-model`" in several
+    assert "operation `how_to` of inference_services_read" in several
+
+
+async def test_describe_operation_with_only_an_area_lists_its_operations_by_tool(harness) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        whole = _text_of(
+            await client.call_tool("describe_operation", {"area": "inference_services"})
+        )
+        change = _text_of(
+            await client.call_tool(
+                "describe_operation", {"area": "inference_services", "section": 2}
+            )
+        )
+
+    # Long: its length and table of contents first, then the skills, then each tool.
+    assert re.match(r"^\d+ characters, 3 sections \(## headings, ", whole)
+    assert whole.index("2 inference_services_change @") < 500
+    assert "deploy-model (deploy, scale or redeploy a model)" in whole
+    assert change.startswith("## inference_services_change")
+    assert "- deploy:" in change and "Skill: deploy-model." in change
+
+
+async def test_how_to_answers_the_skill_from_its_source_in_the_tool_the_agent_uses(
+    harness,
+) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.agent_skills import read_skill
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        deploy = await client.call_tool(
+            "inference_services_read",
+            {"operation": "how_to", "arguments": {"name": "deploy-model"}},
+        )
+        alerts = await client.call_tool("alerts_read", {"operation": "how_to"})
+        unnamed = await client.call_tool("inference_services_read", {"operation": "how_to"})
+    async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
+        flat = await client.call_tool("alerts_how_to", {})
+
+    assert not deploy.is_error, _text_of(deploy)
+    skill = read_skill("deploy-model")
+    assert skill is not None
+    assert json.loads(_text_of(deploy))["skill"]["body"] == skill.body
+    # An area with one skill answers it without a name.
+    assert json.loads(_text_of(alerts))["skill"]["name"] == "triage-alert"
+    assert json.loads(_text_of(flat))["skill"]["name"] == "triage-alert"
+    # An area with several asks which one, naming them.
+    assert unnamed.is_error and "'name' is required" in _text_of(unnamed)
+
+
+async def test_a_successful_change_ends_with_the_skills_next_step(harness) -> None:
+    main, _browser = harness
+    import httpx
+
+    from control_plane.mcp_endpoint import ControlPlaneMcpServer, _text_result
+
+    async with httpx.AsyncClient() as unused_client:  # noqa: TID251 -- never sends a request
+        server = ControlPlaneMcpServer(main.fastapi_app, hierarchical=True, client=unused_client)
+    deploy = server.catalog().by_area["inference_services"]["deploy"]
+    undeploy = server.catalog().by_area["inference_services"]["undeploy"]
+    answer = _text_result({"inference_service_id": "s"})
+
+    def last(result) -> str:
+        return result.content[-1].text
+
+    dry_run = server._with_next_step(answer, httpx.Response(200), deploy, {"dry_run": True})
+    deployed = server._with_next_step(answer, httpx.Response(200), deploy, {})
+    refused = server._with_next_step(
+        _text_result({"status": 409}, is_error=True), httpx.Response(409), deploy, {}
+    )
+
+    assert last(dry_run).startswith("Next (skill deploy-model): Show the operator")
+    assert "Deploy only after the operator confirms." in last(dry_run)
+    assert last(deployed).startswith("Next (skill deploy-model): Follow the replicas")
+    assert len(refused.content) == 1
+    assert server._with_next_step(answer, httpx.Response(200), undeploy, {}) is answer
+
+
+async def test_a_skill_naming_an_operation_the_catalog_lacks_stops_the_catalog(harness) -> None:
+    main, _browser = harness
+    from control_plane.agent_skills import SkillPlacement
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    wrong = SkillPlacement(
+        name="wrong", task="t", operations=("inference_services.launch",), next_steps={}
+    )
+    with pytest.raises(RuntimeError, match="wrong: inference_services.launch"):
+        generate_mcp_catalog(main.fastapi_app, skills=[wrong])
+
+
+async def test_a_long_skill_or_document_is_read_one_section_at_a_time(harness) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        whole = await client.call_tool(
+            "agent_skills_read", {"operation": "get", "arguments": {"name": "deploy-model"}}
+        )
+        step = await client.call_tool(
+            "agent_skills_read",
+            {"operation": "get", "arguments": {"name": "deploy-model", "section": 2}},
+        )
+        document = await client.call_tool(
+            "docs_read",
+            {
+                "operation": "content",
+                "arguments": {
+                    "group": "guides", "topic": "authentication", "file": "keycloak.md", "section": 1
+                },
+            },
+        )
+        missing = await client.call_tool(
+            "docs_read",
+            {
+                "operation": "content",
+                "arguments": {
+                    "group": "guides", "topic": "authentication", "file": "keycloak.md", "section": 99
+                },
+            },
+        )
+
+    text = _text_of(whole)
+    assert text.startswith('{"table_of_contents":"')
+    assert text.index('","skill":') < 500
+    assert json.loads(_text_of(step))["skill"]["body"].startswith("## 2. Check, then ask")
+    assert json.loads(_text_of(document))["content"].startswith("## What this guide sets up")
+    assert missing.is_error and "has no section 99" in _text_of(missing)
+
+
+def test_every_long_skill_and_published_document_starts_with_its_table_of_contents() -> None:
+    from control_plane.agent_skills import (
+        HOW_TO_FOLLOW_A_SKILL,
+        AgentSkillGetResponse,
+        list_skills,
+        read_skill,
+    )
+    from control_plane.docs_content import DOCUMENTATION_DIRECTORY, PUBLISHED_GROUPS, read_document
+    from control_plane.text_sections import LONG_ANSWER_CHARACTERS, table_of_contents
+
+    answers: dict[str, tuple[str, str]] = {}
+    for summary in list_skills():
+        skill = read_skill(summary.name)
+        assert skill is not None
+        answer = AgentSkillGetResponse(
+            table_of_contents=table_of_contents(skill.body),
+            skill=skill,
+            how_to_follow=HOW_TO_FOLLOW_A_SKILL,
+        )
+        answers[f"skill {skill.name}"] = (skill.body, answer.model_dump_json())
+    for group in PUBLISHED_GROUPS:
+        for path in sorted((DOCUMENTATION_DIRECTORY / group).rglob("*.md")):
+            if path.name == "README.md":
+                continue
+            topic = path.parent.name if path.parent.name != group else None
+            document = read_document(DOCUMENTATION_DIRECTORY, group, path.name, topic)
+            assert document is not None, path
+            answers[f"{group}/{path.name}"] = (document.content, document.model_dump_json())
+
+    missing = [
+        name
+        for name, (body, served) in answers.items()
+        if len(body) > LONG_ANSWER_CHARACTERS
+        and not (
+            served.startswith('{"table_of_contents":"')
+            and served.index('",', len('{"table_of_contents":"')) < 500
+        )
+    ]
+    assert missing == []

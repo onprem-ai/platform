@@ -5,6 +5,21 @@ description: >-
   its profile's newest version: choose the profile and the GPUs, check before
   deploying, deploy after the operator confirms, and follow the replicas until they
   serve. Use when the operator asks to deploy, run, scale, move or redeploy a model.
+metadata:
+  task: deploy, scale or redeploy a model
+  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy
+  next.inference_services.deploy.dry_run: >-
+    Show the operator the model, the inference nodes and GPUs, the replicas and every
+    warning. Deploy only after the operator confirms.
+  next.inference_services.deploy: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
+  next.inference_services.set_replicas: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
+  next.inference_services.redeploy: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
 ---
 
 The stages a replica goes through, and what each warning means, are in

@@ -273,7 +273,9 @@ def operator_surface_rows(application: FastAPI, catalog: "McpCatalog") -> list[O
     route_operations = {
         (operation.method, operation.path): operation
         for operation in catalog.operations
-        if operation.method is not None
+        # An alias (an area's how_to) calls another operation's route: the route's row
+        # is that operation's.
+        if operation.method is not None and operation.alias_of is None
     }
     channel_operations = {
         operation.channel: operation

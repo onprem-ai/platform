@@ -5,6 +5,9 @@ description: >-
   metrics and evidence behind it, the likely cause, and the next step for the operator.
   Use when the operator names a firing or pending alert, opens the agent from the Alerts
   page, or asks why a GPU, inference node or model is alerting.
+metadata:
+  task: a firing alert
+  operations: alerts.active alerts.rules
 ---
 
 ## 1. Read the alert

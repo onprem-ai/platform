@@ -85,7 +85,7 @@ There is no orchestrator on a laptop, so a script plays that role: `dev/run-dev.
 planes/control/dev/create-dev-secrets.sh
 ```
 
-It creates the five files under `planes/control/.secrets/` (git-ignored, mode 600) and never replaces a value that is already there, so running it again after a secret was added is safe: it creates the new one and changes nothing else.
+It creates the seven files under `planes/control/.secrets/` (git-ignored). Each file is readable by every user, because each container reads it as its own user, which is not yours; the folder, open only to you, keeps them private on the machine. It never replaces a value that is already there, so running it again after a secret was added is safe: it creates the new one and changes nothing else.
 
 ## Providing them with Kubernetes
 

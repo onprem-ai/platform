@@ -6,6 +6,8 @@ description: >-
   downloads, the API gateway and its traffic, alerts, errors, certificates and software
   versions. Use when the operator asks for an overview, a health check, or the state of
   one part, before any change and when nothing is known to be broken yet.
+metadata:
+  task: the state or health of the platform
 ---
 
 Read only the areas the question needs, in this order: an area further down often
@@ -16,7 +18,7 @@ snapshot of an area: it is what the operator's pages show now.
 
 - Open alerts: `alerts_read`, operation `active`. The Watchdog alert always fires
   (`is_expected` true): it is not a problem.
-- Errors the control plane recorded: `error_reports_read`, operation `list`.
+- Errors the control plane recorded: `error_reports_read`, operation `overview`.
 - What each live snapshot holds: `live_channels_read`, operation `list`.
 
 ## 2. Inference nodes

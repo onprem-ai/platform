@@ -20,11 +20,20 @@ and the error text are the route's, identical to what the browser gets.
 agent some twenty thousand tokens before it has read a word of its task, and tool
 choice degrades well before that. So each area is two tools -- ``<area>_read``
 for the operations that only read, ``<area>_change`` for the ones that change
-state, marked destructive when any of them takes something away -- whose
-description lists the area's operations in a line each. One more tool,
-``describe_operation``, answers an operation's complete input schema. A call names
-its operation and passes its arguments:
+state, marked destructive when any of them takes something away. One more tool,
+``describe_operation``, answers an area's operations (a line each) and an operation's
+complete input schema. A call names its operation and passes its arguments:
 ``inference_services_change {"operation": "undeploy", "arguments": {...}}``.
+
+**Short where an agent looks first** (issue #60). Agents read the start of an answer of
+unknown length (``head -c 1500``) and the start of each tool's description, so the
+``initialize`` answer stays within 1500 characters, the skills rule and its task map
+first; every tool's description within 100 characters (what it is, its skill, where
+its operations are listed); and a long ``describe_operation`` answer starts with a table
+of contents and is read one section at a time. The skills
+(``control_plane.agent_skills``) stand where the agent acts: an operation's
+``describe_operation`` answer starts with its skill, its area's read tool answers the
+skill as operation ``how_to``, and a successful answer ends with the skill's next step.
 
 **The flat view, at /mcp/flat.** One tool per operation, for clients that search
 their tools themselves. The same catalog, the same validation, the same calls.
@@ -77,11 +86,12 @@ from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.requests import Request
 from starlette.routing import BaseRoute, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from control_plane.agent_skills import SkillPlacement, list_skill_placements, read_skill
 from control_plane.auth import require_user
 from control_plane.build_version import installed_build_version
 from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
@@ -97,6 +107,12 @@ from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.request_identity import mark_rejected, mark_unauthenticated, mcp_tool_call
 from control_plane.short_rows import SHORT_ROWS_KEY
+from control_plane.text_sections import (
+    LONG_ANSWER_CHARACTERS,
+    section_numbers,
+    section_text,
+    table_of_contents,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -197,6 +213,13 @@ class McpOperation(BaseModel):
     #: where an agent starts, as with an overview.
     short_rows: bool = False
     has_body: bool
+    #: Arguments the call sends when the agent leaves them out: the one skill an area's
+    #: ``how_to`` answers when the area has only one.
+    default_arguments: dict[str, Any] = Field(default_factory=dict)
+    #: The flat name of the operation whose route this one calls under another name
+    #: (an area's ``how_to`` calls ``agent_skills_get``); None for an operation of its
+    #: own. A table of routes counts the route once, as the operation it is.
+    alias_of: str | None = None
 
 
 def _dependency_calls(dependant: Dependant) -> set[Callable[..., Any]]:
@@ -465,12 +488,22 @@ def _snapshot_operations() -> list[McpOperation]:
 
 class McpCatalog:
     """Every MCP operation of one application, by area -- the one source both views
-    and the operator surface table read."""
+    and the operator surface table read -- and the skills that are the procedure for
+    them (``control_plane.agent_skills``, each skill's ``metadata``)."""
 
-    def __init__(self, operations: list[McpOperation]) -> None:
+    def __init__(
+        self, operations: list[McpOperation], skills: list[SkillPlacement] | None = None
+    ) -> None:
         self.operations = operations
+        self.skills: list[SkillPlacement] = list(skills or [])
         self.by_flat_name: dict[str, McpOperation] = {}
         self.by_area: dict[str, dict[str, McpOperation]] = {}
+        #: ``(area, operation)`` -> the skills that are its procedure.
+        self.skills_by_operation: dict[tuple[str, str], list[SkillPlacement]] = {}
+        for skill in self.skills:
+            for reference in skill.operations:
+                area, _, name = reference.partition(".")
+                self.skills_by_operation.setdefault((area, name), []).append(skill)
         for operation in operations:
             if operation.flat_name in self.by_flat_name:
                 raise RuntimeError(
@@ -480,12 +513,124 @@ class McpCatalog:
                 )
             self.by_flat_name[operation.flat_name] = operation
             self.by_area.setdefault(operation.area, {})[operation.operation] = operation
+        unknown = sorted(
+            f"{skill.name}: {area}.{name}"
+            for (area, name), skills in self.skills_by_operation.items()
+            for skill in skills
+            if name not in self.by_area.get(area, {})
+        )
+        if unknown:
+            raise RuntimeError(
+                "These skills name, in metadata.operations, an operation the MCP catalog "
+                f"does not have: {', '.join(unknown)}; correct the skill's metadata"
+            )
+
+    def skills_of(self, operation: McpOperation) -> list[SkillPlacement]:
+        """The skills that are the procedure for one operation."""
+        return self.skills_by_operation.get((operation.area, operation.operation), [])
+
+    def skills_of_area(
+        self, area: str, kind: _OperationKind | None = None
+    ) -> list[SkillPlacement]:
+        """The skills of an area's operations (of one kind when ``kind`` is given), by
+        name, each once."""
+        found: dict[str, SkillPlacement] = {}
+        for operation in self.by_area.get(area, {}).values():
+            if kind is None or operation.kind == kind:
+                for skill in self.skills_of(operation):
+                    found.setdefault(skill.name, skill)
+        return [found[name] for name in sorted(found)]
 
 
-def generate_mcp_catalog(application: FastAPI) -> McpCatalog:
-    """The catalog of one application: its route operations and its live channel
-    snapshots."""
-    return McpCatalog(_route_operations(application) + _snapshot_operations())
+#: The operation of an area's read tool that answers the skill for the area's tasks.
+HOW_TO_OPERATION = "how_to"
+
+#: The route the ``how_to`` operations call: the skill, read from its source.
+_SKILL_ROUTE = "/api/v1/agent-skills/get"
+
+
+def _how_to_operations(
+    operations: list[McpOperation], skills: list[SkillPlacement]
+) -> list[McpOperation]:
+    """One ``how_to`` operation per area that has a skill: it answers the skill itself,
+    through the same route as ``agent_skills_read`` ``get``, so a procedure has one home
+    (its SKILL.md) and the agent finds it in the tool it already uses (issue #60, A4)."""
+    areas = {operation.area for operation in operations}
+    names_by_area: dict[str, list[str]] = {}
+    tasks = {skill.name: skill.task for skill in skills}
+    for skill in skills:
+        for reference in skill.operations:
+            area = reference.partition(".")[0]
+            if area in areas and skill.name not in names_by_area.setdefault(area, []):
+                names_by_area[area].append(skill.name)
+    how_tos: list[McpOperation] = []
+    for area, names in sorted(names_by_area.items()):
+        names.sort()
+        properties: dict[str, Any] = {
+            "name": {
+                "type": "string",
+                "enum": names,
+                "description": (
+                    "The skill to read: "
+                    + "; ".join(f"{name} ({tasks[name]})" for name in names)
+                    + (f". Omitted, {names[0]}." if len(names) == 1 else ".")
+                ),
+            },
+            "section": {
+                "type": "integer",
+                "minimum": 0,
+                "description": (
+                    "Optional. One section, by its number in the answer's table_of_contents."
+                ),
+            },
+        }
+        schema: dict[str, Any] = {
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": False,
+        }
+        if len(names) > 1:
+            schema["required"] = ["name"]
+        summary = (
+            "The procedure for this area's tasks: the skill "
+            + " or ".join(f"{name} ({tasks[name]})" for name in names)
+            + ", its "
+            "steps and the documents it points to, read from the skill itself. Read it "
+            "before a task it is for, and follow it."
+        )
+        how_tos.append(
+            McpOperation(
+                area=area,
+                operation=HOW_TO_OPERATION,
+                flat_name=f"{area}_{HOW_TO_OPERATION}",
+                title=f"How to: {area.replace('_', ' ')}",
+                summary=summary,
+                description=f"{summary}\n\nPOST {_SKILL_ROUTE}",
+                input_schema=schema,
+                output_schema=None,
+                kind="read",
+                destructive=False,
+                method="POST",
+                path=_SKILL_ROUTE,
+                channel=None,
+                query_parameter_names=[],
+                has_body=True,
+                default_arguments={"name": names[0]} if len(names) == 1 else {},
+                alias_of="agent_skills_get",
+            )
+        )
+    return how_tos
+
+
+def generate_mcp_catalog(
+    application: FastAPI, skills: list[SkillPlacement] | None = None
+) -> McpCatalog:
+    """The catalog of one application: its route operations, its live channel
+    snapshots, and a ``how_to`` per area that has a skill. ``skills`` defaults to the
+    skills the control plane ships."""
+    placements = list_skill_placements() if skills is None else skills
+    operations = _route_operations(application) + _snapshot_operations()
+    return McpCatalog(operations + _how_to_operations(operations, placements), placements)
 
 
 # ---------------------------------------------------------------------------
@@ -764,13 +909,105 @@ def _starts_here(operation: McpOperation, catalog: McpCatalog, *, hierarchical: 
     return ""
 
 
+#: The most characters of a tool's description in tools/list (issue #60): what the tool
+#: is, its skill, and where its detail is. An agent that reads only the start of each
+#: description sees all of it; the detail is one ``describe_operation`` call away.
+MAXIMUM_TOOL_DESCRIPTION_CHARACTERS = 100
+
+
+def _skill_note(skills: list[SkillPlacement], room: int) -> str:
+    """The skills a tool's description names, in at most ``room`` characters: every
+    name when they fit, else the first with ``how_to`` for the rest, else ``how_to``
+    alone. The first skill is the one with the most of the tool's operations."""
+    if not skills:
+        return ""
+    names = [skill.name for skill in skills]
+    label = "Skill" if len(names) == 1 else "Skills"
+    for note in (
+        f" {label}: {', '.join(names)}.",
+        f" Skills: {names[0]}, more: {HOW_TO_OPERATION}.",
+        f" Skills: {HOW_TO_OPERATION}.",
+    ):
+        if len(note) <= room:
+            return note
+    return ""
+
+
+def _within_budget(*parts: str) -> str:
+    """The parts that fit into the description budget, in their order of importance:
+    the first always, each next one only when it still fits."""
+    text = parts[0]
+    for part in parts[1:]:
+        if part and len(text) + len(part) <= MAXIMUM_TOOL_DESCRIPTION_CHARACTERS:
+            text += part
+    return text[:MAXIMUM_TOOL_DESCRIPTION_CHARACTERS]
+
+
+def _first_sentence(text: str, limit: int) -> str:
+    """The first sentence of a route's description, cropped at a word to ``limit``
+    characters with an ellipsis; the whole text is ``describe_operation``'s answer."""
+    line = _one_line(text)
+    end = re.search(r"(?<=[a-z0-9)`'])[.:;](\s|$)", line)
+    sentence = line[: end.start() + 1] if end else line
+    if len(sentence) <= limit:
+        return sentence
+    cropped = sentence[: max(limit - 1, 1)].rsplit(" ", 1)[0].rstrip(",;:")
+    return f"{cropped}…"
+
+
+#: The shortest room a flat tool's own sentence keeps beside its skills.
+_MINIMUM_SENTENCE_CHARACTERS = 40
+
+
+def _flat_description(operation: McpOperation, catalog: McpCatalog) -> str:
+    """A flat tool's description in at most 100 characters: where to start (START HERE
+    for an overview, the overview beside a long list), the first sentence of what it
+    does, and its skills."""
+    overview = _overview_of_list(operation, catalog)
+    if _is_overview(operation):
+        start = "START HERE. "
+    elif overview is not None:
+        start = f"Long: start with {overview.flat_name}. "
+    else:
+        start = ""
+    destructive = " Destructive." if operation.destructive else ""
+    room = MAXIMUM_TOOL_DESCRIPTION_CHARACTERS - len(start) - len(destructive)
+    skill = _skill_note(catalog.skills_of(operation), room - _MINIMUM_SENTENCE_CHARACTERS)
+    sentence = _first_sentence(operation.summary or operation.title, room - len(skill))
+    return _within_budget(start + sentence + skill, destructive)
+
+
+def _area_description(area: str, kind: _OperationKind, catalog: McpCatalog) -> str:
+    """An area tool's description in at most 100 characters: what the area is, that
+    ``describe_operation`` lists its operations, its skills, and where to start."""
+    verb = "Read" if kind == "read" else "Change"
+    # The read tool answers every skill of the area (its how_to); the change tool names
+    # the skills of its own operations.
+    skills = (
+        catalog.skills_of_area(area, kind) if kind == "change" else []
+    ) or catalog.skills_of_area(area)
+    # The skill that is the procedure for most of the area's operations comes first.
+    operations = list(catalog.by_area[area].values())
+    skills.sort(key=lambda skill: -sum(skill in catalog.skills_of(each) for each in operations))
+    overviews = [
+        each.operation
+        for each in _overview_operations(catalog.by_area[area])
+        if each.kind == kind
+    ]
+    base = f"{verb} {area.replace('_', ' ')}; list operations: {DESCRIBE_OPERATION_TOOL}."
+    return _within_budget(
+        base,
+        _skill_note(skills, MAXIMUM_TOOL_DESCRIPTION_CHARACTERS - len(base)),
+        f" Start: {overviews[0]}." if overviews else "",
+    )
+
+
 def _flat_tools(catalog: McpCatalog) -> list[types.Tool]:
     tools = [
         types.Tool(
             name=operation.flat_name,
             title=operation.title,
-            description=_starts_here(operation, catalog, hierarchical=False)
-            + operation.description,
+            description=_flat_description(operation, catalog),
             # No outputSchema: a client validates structured content against it, and a
             # jmespath selection is by design not the declared shape. The output schema
             # is describe_operation's answer instead.
@@ -788,9 +1025,8 @@ def _flat_tools(catalog: McpCatalog) -> list[types.Tool]:
             name=DESCRIBE_OPERATION_TOOL,
             title="Describe a tool",
             description=(
-                "One tool in full: what it does, whether it only reads or takes something "
-                "away, the exact arguments it takes, the schema of its answer, and for a "
-                f"read a `{JMESPATH_ARGUMENT}` example over that answer."
+                "One tool in full: its skill, what it does, its arguments, its answer's "
+                "schema, a jmespath example."
             ),
             input_schema={
                 "type": "object",
@@ -798,6 +1034,14 @@ def _flat_tools(catalog: McpCatalog) -> list[types.Tool]:
                     "tool": {
                         "type": "string",
                         "description": "The tool's name, as tools/list names it.",
+                    },
+                    "section": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "Optional, for a long answer: one section, by its number in the "
+                            "answer's table of contents."
+                        ),
                     },
                 },
                 "required": ["tool"],
@@ -807,6 +1051,47 @@ def _flat_tools(catalog: McpCatalog) -> list[types.Tool]:
         )
     )
     return tools
+
+
+def _listing_line(operation: McpOperation, catalog: McpCatalog) -> str:
+    """One operation as an area's listing names it: destructive or not, where to start,
+    what it does, its skill, and its argument names, so a call needs no lookup first."""
+    skills = catalog.skills_of(operation)
+    return (
+        f"- {operation.operation}"
+        + (" (destructive)" if operation.destructive else "")
+        + f": {_starts_here(operation, catalog, hierarchical=True)}"
+        + f"{_one_line(operation.summary) or operation.title}"
+        + (f" Skill: {', '.join(skill.name for skill in skills)}." if skills else "")
+        + (f" {_arguments_of(operation)}".rstrip() if _arguments_of(operation) else "")
+    )
+
+
+def _area_listing(area: str, catalog: McpCatalog) -> str:
+    """An area's operations, one section per tool (the read tool first), the overview
+    first in each: what ``describe_operation`` answers for an area alone. Markdown, so a
+    long listing starts with its table of contents and is read one section at a time."""
+    parts: list[str] = []
+    skills = catalog.skills_of_area(area)
+    if skills:
+        parts.append(
+            "Skills, the procedure for this area's tasks (read with operation "
+            f"`{HOW_TO_OPERATION}` of {_area_tool_name(area, 'read')}): "
+            + "; ".join(f"{skill.name} ({skill.task})" for skill in skills)
+            + "."
+        )
+    for kind in ("read", "change"):
+        operations = [each for each in catalog.by_area[area].values() if each.kind == kind]
+        if not operations:
+            continue
+        lines = "\n".join(
+            _listing_line(operation, catalog)
+            for operation in sorted(
+                operations, key=lambda each: (not _is_overview(each), each.operation)
+            )
+        )
+        parts.append(f"## {_area_tool_name(area, kind)}\n\n{lines}")
+    return "\n\n".join(parts)
 
 
 def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
@@ -820,24 +1105,14 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             ]
             if not operations:
                 continue
-            listing = "\n".join(
-                f"- {operation.operation}"
-                + (" (destructive)" if operation.destructive else "")
-                + f": {_starts_here(operation, catalog, hierarchical=True)}"
-                + f"{_one_line(operation.summary) or operation.title}"
-                # The argument names, so a call needs no lookup first.
-                + (f" {_arguments_of(operation)}".rstrip() if _arguments_of(operation) else "")
-                # The overview first: the line an agent reads before any other.
-                for operation in sorted(
-                    operations, key=lambda each: (not _is_overview(each), each.operation)
-                )
-            )
-            verb = "Read" if kind == "read" else "Change"
             properties: dict[str, Any] = {
                 "operation": {
                     "type": "string",
                     "enum": sorted(each.operation for each in operations),
-                    "description": "The operation to run, from the list above.",
+                    "description": (
+                        f"The operation to run. {DESCRIBE_OPERATION_TOOL} with only `area` "
+                        "lists them, with what each does and its arguments."
+                    ),
                 },
                 "arguments": {
                     "type": "object",
@@ -863,36 +1138,12 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                     if examples
                     else _jmespath_property()
                 )
-                overviews = _overview_operations(catalog.by_area[area])
-                start = (
-                    "Start with "
-                    + " or ".join(f"`{each.operation}`" for each in overviews)
-                    + ": one short row per record, the shape of its answer on its line "
-                    "below. "
-                    if overviews
-                    else ""
-                )
-                guidance = (
-                    f" {start}Pass `{JMESPATH_ARGUMENT}` beside `arguments` to keep only the "
-                    f"fields you need. `{DESCRIBE_OPERATION_TOOL}` answers an operation's "
-                    f"arguments, the schema of its answer and a `{JMESPATH_ARGUMENT}` example; "
-                    "a call with wrong arguments answers its arguments too."
-                )
-            else:
-                guidance = (
-                    f" `{DESCRIBE_OPERATION_TOOL}` answers an operation's complete input "
-                    "schema, and a call with wrong arguments answers it too."
-                )
+            verb = "Read" if kind == "read" else "Change"
             tools.append(
                 types.Tool(
                     name=_area_tool_name(area, kind),
                     title=f"{verb} {area.replace('_', ' ')}",
-                    description=(
-                        f"{verb} operations of the {area.replace('_', ' ')} area. Name one in "
-                        "`operation` and pass its arguments in `arguments`."
-                        f"{guidance}\n\n"
-                        f"Operations:\n{listing}"
-                    ),
+                    description=_area_description(area, kind, catalog),
                     input_schema={
                         "type": "object",
                         "properties": properties,
@@ -913,10 +1164,8 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             name=DESCRIBE_OPERATION_TOOL,
             title="Describe an operation",
             description=(
-                "The complete description and input schema of one operation: what it does, "
-                "whether it only reads or takes something away, which tool runs it, the "
-                "exact arguments it takes, and the schema of its answer (to write a "
-                f"`{JMESPATH_ARGUMENT}` expression against)."
+                "An area's operations (only `area`), or one operation in full: the skill to "
+                "follow, arguments, answer."
             ),
             input_schema={
                 "type": "object",
@@ -924,14 +1173,25 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                     "area": {
                         "type": "string",
                         "enum": sorted(catalog.by_area),
-                        "description": "The operation's area, the prefix of its tool name.",
+                        "description": "The area, the prefix of its tool names.",
                     },
                     "operation": {
                         "type": "string",
-                        "description": "The operation's name, as its area tool lists it.",
+                        "description": (
+                            "The operation's name; omitted, the answer lists the area's "
+                            "operations."
+                        ),
+                    },
+                    "section": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": (
+                            "Optional, for a long answer: one section, by its number in the "
+                            "answer's table of contents."
+                        ),
                     },
                 },
-                "required": ["area", "operation"],
+                "required": ["area"],
                 "additionalProperties": False,
             },
             annotations=types.ToolAnnotations(read_only_hint=True, open_world_hint=False),
@@ -960,6 +1220,10 @@ def _description_of(
         "input_schema": operation.input_schema,
     }
     if with_output_schema:
+        shape = _answer_shape(operation) if _is_overview(operation) else None
+        if shape is not None:
+            # Where an agent starts: the fields of one row, to write a filter against.
+            description["answer_shape"] = shape
         description["output_schema"] = operation.output_schema
         description["selects_with_jmespath"] = operation.kind == "read"
         description["jmespath_example"] = (
@@ -1045,62 +1309,135 @@ def _text_result(payload: Any, *, is_error: bool = False) -> types.CallToolResul
     )
 
 
-_INSTRUCTIONS_HIERARCHICAL = (
-    "Tools for the onprem.ai control plane: every command the operator's pages use, "
-    "with the permissions of the user this control plane API key acts as. Each area "
-    "has a <area>_read tool for operations that only read and a <area>_change tool "
-    "for operations that change state; each tool's description lists its operations. "
-    "Call a tool with {\"operation\": ..., \"arguments\": {...}}. "
-    "Read little, because full records are long (an inference node is tens of thousands "
-    "of characters): 1. where an area has an \"overview\" operation (marked START HERE), "
-    "call it first, one short row per record; 2. read one record in full with \"get\"; "
-    "3. on any read, pass \"jmespath\" beside \"arguments\", a JMESPath expression that "
-    "keeps only the fields you need, e.g. inference_nodes_read {\"operation\": \"overview\", \"jmespath\": "
-    "\"inference_nodes[?connection_status=='lost'].display_name\"}; an overview's line in "
-    "its tool's operation list names its row fields. describe_operation "
-    "answers an operation's exact arguments, its answer's schema and a jmespath example; "
-    "a call with wrong arguments answers its arguments too. Operations marked destructive "
-    "take something away: confirm with the "
-    "user before running them. The live_channels_read operations answer everything one "
-    "page shows right now, in full and long: for a question about records, prefer an "
-    "overview. Before a task that changes something, or that an overview does not "
-    "answer, read the skills (agent_skills_read, "
-    "operation list): short steps for one kind of task, such as triaging an alert or "
-    "tuning a model; read the one that matches (operation get) and follow it. The "
-    "documentation the skills point to, and every guide and concept an operator reads, "
-    "is docs_read (operation index lists it, content reads one document). The same "
-    "commands are HTTP routes, called with "
-    "'Authorization: Bearer <control plane API key>'; the control plane's OpenAPI "
-    "document is GET /api/v1/openapi.json at the address of its pages, readable "
-    "without a key."
-)
+def _compact(value: Any) -> str:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str)
 
-_INSTRUCTIONS_FLAT = (
-    "Tools for the onprem.ai control plane: every command the operator's pages use, "
-    "with the permissions of the user this control plane API key acts as, one tool "
-    "per operation. "
-    "Read little, because full records are long (an inference node is tens of thousands "
-    "of characters): 1. where a collection has an <area>_overview tool (marked START "
-    "HERE), call it first, one short row per record; 2. read one record in full with "
-    "<area>_get; 3. every read-only tool takes \"jmespath\", a JMESPath expression that "
-    "keeps only the fields you need, e.g. inference_nodes_overview {\"jmespath\": "
-    "\"inference_nodes[?connection_status=='lost'].display_name\"}; an overview tool's "
-    "description lists its row fields, and each read tool's jmespath description an "
-    "example over its own answer. tools/list carries no output schemas: describe_operation "
-    "{\"tool\": ...} answers a tool's arguments, its answer's schema and a jmespath "
-    "example. The live_channels_snapshot_* tools read everything one page shows right "
-    "now, in full and long: for a question about records, prefer the overview tools. "
-    "Tools marked destructive change or remove running state. A call with wrong "
-    "arguments answers the tool's exact input schema. Before a task that changes "
-    "something, or that an overview does not answer, read the skills "
-    "(agent_skills_list, then agent_skills_get for the one that matches) and the "
-    "documentation they point to (docs_index, docs_content). A skill names a command as "
-    "the hierarchical view does, <area>_read or <area>_change with an operation: here "
-    "that is the tool <area>_<operation> (alerts_read with operation rules is "
-    "alerts_rules). The same commands are HTTP "
-    "routes: the control plane's OpenAPI document is GET /api/v1/openapi.json at the "
-    "address of its pages, readable without a key."
-)
+
+def _contents_line(length: int, entries: list[str]) -> str:
+    return (
+        f"{length} characters, {len(entries)} sections; `section` (a number) reads one. "
+        + "; ".join(entries)
+    )
+
+
+def _json_with_contents(payload: dict[str, Any]) -> str:
+    """A JSON object as compact text; longer than ``LONG_ANSWER_CHARACTERS``, it starts
+    with a ``table_of_contents``: its length and each top-level key with its number and
+    the character it starts at (issue #60, B1)."""
+    text = _compact(payload)
+    if len(text) <= LONG_ANSWER_CHARACTERS:
+        return text
+    contents = ""
+    pieces: list[str] = []
+    for _ in range(5):
+        # The positions depend on the contents' own length: repeat until they settle.
+        pieces = [f'"table_of_contents":{_compact(contents)}']
+        position = 1 + len(pieces[0])
+        entries: list[str] = []
+        for number, (key, value) in enumerate(payload.items(), start=1):
+            piece = f"{_compact(key)}:{_compact(value)}"
+            position += 1  # the comma before it
+            entries.append(f"{number} {key} @{position}")
+            pieces.append(piece)
+            position += len(piece)
+        settled = _contents_line(position + 1, entries)
+        if settled == contents:
+            break
+        contents = settled
+    return "{" + ",".join(pieces) + "}"
+
+
+def _json_section(payload: dict[str, Any], section: int) -> dict[str, Any] | None:
+    """One top-level key of a long JSON answer, by its number in its table of contents."""
+    keys = list(payload)
+    if not 1 <= section <= len(keys):
+        return None
+    return {keys[section - 1]: payload[keys[section - 1]]}
+
+
+def _how_to_named(area: str, *, hierarchical: bool) -> str:
+    return (
+        f"operation `{HOW_TO_OPERATION}` of {_area_tool_name(area, 'read')}"
+        if hierarchical
+        else f"`{area}_{HOW_TO_OPERATION}`"
+    )
+
+
+def _procedure(
+    operation: McpOperation, catalog: McpCatalog, *, hierarchical: bool
+) -> str | None:
+    """The skill an operation is part of, to follow before running it: the skill whole
+    when there is one, the choice when there are several; None for an operation without
+    a skill (issue #60, A1)."""
+    skills = catalog.skills_of(operation)
+    if not skills:
+        return None
+    how_to = _how_to_named(operation.area, hierarchical=hierarchical)
+    if len(skills) > 1:
+        choices = " or ".join(f"`{skill.name}` ({skill.task})" for skill in skills)
+        return (
+            f"Procedure: skill {choices}. Read the one for your task with {how_to} and "
+            "follow it before you run this operation."
+        )
+    skill = read_skill(skills[0].name)
+    if skill is None:
+        raise RuntimeError(
+            f"The skill {skills[0].name!r} is in the MCP catalog but cannot be read"
+        )
+    contents = table_of_contents(skill.body)
+    head = (
+        f"Procedure: skill `{skill.name}` ({skills[0].task}). Follow it before you run "
+        "this operation; the operation's own description follows the skill."
+    )
+    if contents:
+        head += f"\nThe skill: {contents} ({how_to} with `section`.)"
+    return f"{head}\n\n{skill.body}"
+
+
+#: Where an agent reports what would make these tools cheaper to use: the platform's
+#: public issue tracker.
+IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
+
+#: The most characters of the whole ``initialize`` answer, JSON-RPC envelope included
+#: (issue #60): an agent that reads only its first 1500 characters reads all of it.
+MAXIMUM_INITIALIZE_CHARACTERS = 1500
+
+
+def _task_map(skills: list[SkillPlacement]) -> str:
+    return "; ".join(f"{skill.task}: {skill.name}" for skill in skills)
+
+
+def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> str:
+    """The MCP server's instructions, in the order an agent needs them: the skills rule
+    and the task map first, then how to call and read, then where the rest is. The whole
+    ``initialize`` answer stays within ``MAXIMUM_INITIALIZE_CHARACTERS``; everything else
+    is one call away (issue #60)."""
+    if hierarchical:
+        read_skill_call = "agent_skills_read, operation get, argument name"
+        docs = "docs_read operation content (group guides, topic automation, file apis-and-cli.md)"
+        tools = (
+            "Tools: <area>_read and <area>_change, called with operation and arguments. "
+            "describe_operation with only area lists an area's operations; with operation "
+            "it answers one (arguments, answer schema). Read little: overview first, then "
+            "get; jmespath beside arguments keeps only the fields you need."
+        )
+    else:
+        read_skill_call = "agent_skills_get, argument name"
+        docs = "docs_content (group guides, topic automation, file apis-and-cli.md)"
+        tools = (
+            "One tool per operation. describe_operation with tool answers one (arguments, "
+            "answer schema). Read little: a collection's <area>_overview first, then "
+            "<area>_get; every read takes jmespath to keep only the fields you need."
+        )
+    return (
+        "onprem.ai control plane. Before a task below or any change, read its skill "
+        f"and follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
+        f"{tools} Confirm a destructive operation with the user first. More (live "
+        f"snapshots, HTTP API, OpenAPI): {docs}. If these tools cost you needless calls (a missing "
+        "filter, a misleading answer, a workaround), tell the user and offer an issue at "
+        f"{IMPROVEMENT_ISSUES_URL}: what you tried, what came back, the fix; no names, "
+        "addresses or data of this installation."
+    )
 
 
 class ControlPlaneMcpServer:
@@ -1121,7 +1458,7 @@ class ControlPlaneMcpServer:
             "onprem-ai-control-plane",
             version=installed_build_version(),
             title="onprem.ai control plane",
-            instructions=_INSTRUCTIONS_HIERARCHICAL if hierarchical else _INSTRUCTIONS_FLAT,
+            instructions=server_instructions(list_skill_placements(), hierarchical=hierarchical),
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
         )
@@ -1212,14 +1549,14 @@ class ControlPlaneMcpServer:
     def _describe_flat(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
         """The flat view's describe_operation: one tool, named as tools/list names it, or
         by area and operation as the hierarchical view names it."""
+        section = tool_arguments.get("section")
+        tool_arguments = {key: value for key, value in tool_arguments.items() if key != "section"}
         if set(tool_arguments) == {"area", "operation"}:
             named = self.catalog().by_area.get(str(tool_arguments["area"]), {}).get(
                 str(tool_arguments["operation"])
             )
             if named is not None:
-                return _text_result(
-                    _description_of(named, hierarchical=False, with_output_schema=True)
-                )
+                return self._described(named, section)
         unknown = sorted(set(tool_arguments) - {"tool"})
         name = tool_arguments.get("tool")
         operation = self.catalog().by_flat_name.get(str(name)) if name is not None else None
@@ -1234,25 +1571,69 @@ class ControlPlaneMcpServer:
             return _text_result(
                 {
                     "error": (
-                        f"{DESCRIBE_OPERATION_TOOL} takes exactly `tool`; nothing was described."
+                        f"{DESCRIBE_OPERATION_TOOL} takes `tool` (and `section` for one part "
+                        "of a long answer); nothing was described."
                     ),
                     "problems": problems,
                 },
                 is_error=True,
             )
-        return _text_result(
-            _description_of(operation, hierarchical=False, with_output_schema=True)
+        return self._described(operation, section)
+
+    def _described(self, operation: McpOperation, section: Any) -> types.CallToolResult:
+        """describe_operation's answer for one operation: the procedure first when the
+        operation has a skill, then the description as JSON, which starts with its table
+        of contents when it is long; with ``section``, one key of that JSON."""
+        payload = _description_of(
+            operation, hierarchical=self._hierarchical, with_output_schema=True
         )
+        if section is not None:
+            part = _json_section(payload, section) if isinstance(section, int) else None
+            if part is None:
+                return _text_result(
+                    {
+                        "error": f"The description has no section {section!r}.",
+                        "sections": list(range(1, len(payload) + 1)),
+                    },
+                    is_error=True,
+                )
+            return _text_result(part)
+        blocks: list[types.ContentBlock] = []
+        procedure = _procedure(operation, self.catalog(), hierarchical=self._hierarchical)
+        if procedure is not None:
+            blocks.append(types.TextContent(type="text", text=procedure))
+        blocks.append(types.TextContent(type="text", text=_json_with_contents(payload)))
+        return types.CallToolResult(content=blocks, is_error=False)
+
+    def _described_area(self, area: str, section: Any) -> types.CallToolResult:
+        """describe_operation's answer for an area alone: its skills and its operations,
+        one section per tool, with a table of contents when it is long."""
+        listing = _area_listing(area, self.catalog())
+        if section is not None:
+            text = section_text(listing, section) if isinstance(section, int) else None
+            if text is None:
+                return _text_result(
+                    {
+                        "error": f"The {area} area's listing has no section {section!r}.",
+                        "sections": section_numbers(listing),
+                    },
+                    is_error=True,
+                )
+            return _text_result(text)
+        contents = table_of_contents(listing)
+        return _text_result(f"{contents}\n\n{listing}" if contents else listing)
 
     def _describe(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
+        section = tool_arguments.get("section")
+        tool_arguments = {key: value for key, value in tool_arguments.items() if key != "section"}
         # The flat view's form ({"tool": "inference_nodes_list"}) names one operation as
         # surely as area and operation do: answered, not refused (agents switch views).
         if set(tool_arguments) == {"tool"}:
             named = self.catalog().by_flat_name.get(str(tool_arguments["tool"]))
             if named is not None:
-                return _text_result(
-                    _description_of(named, hierarchical=True, with_output_schema=True)
-                )
+                return self._described(named, section)
+        if set(tool_arguments) == {"area"} and str(tool_arguments["area"]) in self.catalog().by_area:
+            return self._described_area(str(tool_arguments["area"]), section)
         expected = ("area", "operation")
         unknown = sorted(set(tool_arguments) - set(expected))
         missing = [each for each in expected if tool_arguments.get(each) is None]
@@ -1265,8 +1646,9 @@ class ControlPlaneMcpServer:
             return _text_result(
                 {
                     "error": (
-                        f"{DESCRIBE_OPERATION_TOOL} takes exactly `area` and `operation`; "
-                        "nothing was described."
+                        f"{DESCRIBE_OPERATION_TOOL} takes `area`, and `operation` for one "
+                        "operation (`section` for one part of a long answer); nothing was "
+                        "described."
                     ),
                     "problems": problems,
                     "areas": sorted(self.catalog().by_area),
@@ -1293,9 +1675,7 @@ class ControlPlaneMcpServer:
                 },
                 is_error=True,
             )
-        return _text_result(
-            _description_of(operation, hierarchical=True, with_output_schema=True)
-        )
+        return self._described(operation, section)
 
     async def _call_area_tool(
         self, tool_name: str, tool_arguments: dict[str, Any], credential_headers: dict[str, str]
@@ -1386,6 +1766,8 @@ class ControlPlaneMcpServer:
     ) -> types.CallToolResult:
         """Run one operation; with ``expression`` (a read's ``jmespath``), answer only
         the part of its answer the expression selects."""
+        if operation.default_arguments and isinstance(arguments, dict):
+            arguments = {**operation.default_arguments, **arguments}
         problems = _argument_problems(operation, arguments)
         if expression is not None:
             # Checked before the route runs, so a wrong expression costs nothing.
@@ -1430,7 +1812,36 @@ class ControlPlaneMcpServer:
             response = await self._client.request(
                 operation.method, operation.path, params=query, headers=request_headers
             )
-        return await self._selected_result_of(response, expression, operation)
+        result = await self._selected_result_of(response, expression, operation)
+        return self._with_next_step(result, response, operation, arguments)
+
+    def _with_next_step(
+        self,
+        result: types.CallToolResult,
+        response: httpx.Response,
+        operation: McpOperation,
+        arguments: dict[str, Any],
+    ) -> types.CallToolResult:
+        """A successful answer of an operation a skill names a next step for, with that
+        step as a last text block: the skill's own words, where the agent already is
+        (issue #60, A2). A dry run gets the dry run's step when the skill has one."""
+        if not response.is_success or result.is_error:
+            return result
+        reference = f"{operation.area}.{operation.operation}"
+        for skill in self.catalog().skills_of(operation):
+            # A dry run changed nothing: the step after a real run does not follow it.
+            step = skill.next_steps.get(
+                f"{reference}.dry_run" if arguments.get("dry_run") is True else reference
+            )
+            if step:
+                return types.CallToolResult(
+                    content=[
+                        *result.content,
+                        types.TextContent(type="text", text=f"Next (skill {skill.name}): {step}"),
+                    ],
+                    is_error=result.is_error,
+                )
+        return result
 
     def _with_reading_hint(
         self, result: types.CallToolResult, response: httpx.Response, operation: McpOperation

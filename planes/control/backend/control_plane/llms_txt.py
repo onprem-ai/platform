@@ -60,7 +60,7 @@ def llms_txt(origin: str, release: str, skills: list[SkillSummary]) -> str:
 
 ## Ways in
 
-- MCP endpoint, for agents: {origin}/mcp. Each area has one tool for reads (`<area>_read`) and one for changes (`<area>_change`). Its description lists the operations. Operations that remove something are marked destructive. {origin}/mcp/flat has one tool per operation, for clients that search their tools themselves.
+- MCP endpoint, for agents: {origin}/mcp. Each area has one tool for reads (`<area>_read`) and one for changes (`<area>_change`). `describe_operation` with only `area` lists an area's operations. Operations that remove something are marked destructive. {origin}/mcp/flat has one tool per operation, for clients that search their tools themselves.
 - HTTP API: {origin}/api/v1/. Each path ends with what it does (`/api/v1/inference-services/deploy`). Requests and answers are JSON. The OpenAPI document, {origin}/api/v1/openapi.json, describes every route and can be read without a key.
 - Command line: `onprem-ai-ctl`, installed on the control plane's machine at `/usr/local/bin/onprem-ai-ctl`. Run `onprem-ai-ctl login {origin.removeprefix("https://") or "<address>"}` once, then `onprem-ai-ctl api GET /api/v1/inference-nodes/list`.
 

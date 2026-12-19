@@ -28,11 +28,13 @@ The development stack's control plane answers MCP at
 
 The endpoint is hierarchical: each area has an `<area>_read` tool for the
 operations that only read and an `<area>_change` tool for the ones that change
-state. A tool's description lists its operations, one line each.
+state. A tool's description is one short line (what the area is, its skill);
+`describe_operation` with only `area` lists the area's operations, one line each.
 
 1. Pick the area from the tool list (`inference_services_read`,
    `error_reports_read`, `inference_nodes_read`, ...).
-2. Call `describe_operation` for the operation's complete input schema.
+2. Call `describe_operation` for the operation's complete input schema. An
+   operation with a skill answers the skill first: follow it.
 3. Call the area tool with `{"operation": "<name>", "arguments": {...}}`.
    Wrong or missing arguments come back as a tool error naming each problem,
    with the operation's schema: correct the call, do not guess.

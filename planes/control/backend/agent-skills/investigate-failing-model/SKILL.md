@@ -5,6 +5,8 @@ description: >-
   replicas' stages and reasons, error reports, logs, containers, GPU processes and
   metrics, then the likely cause and the next step. Use when the operator says a model
   is down, unavailable, degraded, failing, stuck deploying, slow, or giving errors.
+metadata:
+  task: a model that fails or is slow
 ---
 
 What each replica stage and availability means is in docs:guides/models-and-deployments/deploying-models.md

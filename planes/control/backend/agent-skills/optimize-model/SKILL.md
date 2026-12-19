@@ -8,6 +8,9 @@ description: >-
   benchmark once on the result. Use when the operator asks to optimize, tune, speed up or
   benchmark a model, to add a model to a catalog, or to find better settings for its
   compose.yaml.
+metadata:
+  task: tune or benchmark a model
+  operations: inference_services.replicas_benchmark_start
 ---
 
 The method and the probe are in docs:guides/models-and-deployments/optimizing-model-deployments.md, the

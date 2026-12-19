@@ -54,6 +54,12 @@ const messageByteLimit = 4 * 1024 * 1024
 // tests can shorten it.
 var heartbeatInterval = heartbeat.Interval
 
+// registrationTimeout bounds the wait for the control plane's confirmation
+// of the node's registration, from the stream's opening; the connection
+// itself is bounded by transport.HandshakeTimeout. A variable so this
+// package's tests can shorten it.
+var registrationTimeout = 30 * time.Second
+
 // Settings is what the client needs from the configuration.
 type Settings struct {
 	InferenceNodeID             string
@@ -271,6 +277,25 @@ type connectionState struct {
 	// connectionState by hand.
 	context  context.Context
 	commands *sync.WaitGroup
+	// deliver is the connection's gated sender: it refuses once the
+	// connection stopped accepting sends, and gives up when the connection
+	// ends, so a handler that outlives its connection never meets a closed
+	// channel or waits on a full one. Nil in tests that build a
+	// connectionState by hand: send then puts on outbound directly.
+	deliver func(context.Context, *platformv1.InferenceNodeMessage) error
+}
+
+// send puts one answer on this connection, or drops it once the connection
+// ended (a dropped status message is sent again by its own loop).
+func (s *connectionState) send(ctx context.Context, message *platformv1.InferenceNodeMessage) {
+	if s.deliver != nil {
+		_ = s.deliver(ctx, message)
+		return
+	}
+	select {
+	case s.outbound <- message:
+	case <-ctx.Done():
+	}
 }
 
 // Client maintains the node's connection to the control plane.
@@ -1887,6 +1912,26 @@ func (c *Client) handshake(ctx context.Context, controlPlaneAddress string) (*ha
 		}
 	}()
 
+	// The registration deadline: the control plane confirms the registration
+	// within registrationTimeout, or the attempt ends with that reason and the
+	// connection loop goes on. Without it an attempt whose confirmation never
+	// arrives holds the loop with nothing logged; the heartbeat starts only
+	// once the registration is confirmed.
+	var registrationTimedOut atomic.Bool
+	registrationDeadline := time.AfterFunc(registrationTimeout, func() {
+		registrationTimedOut.Store(true)
+		cancelConnection()
+	})
+	defer registrationDeadline.Stop()
+	timedOut := func(err error) error {
+		if registrationTimedOut.Load() {
+			return fmt.Errorf(
+				"the control plane at %s did not confirm the node's registration within %s, so this inference "+
+					"node ended the attempt and connects again: %w", controlPlaneAddress, registrationTimeout, err)
+		}
+		return err
+	}
+
 	stream, err := platformv1.NewInferenceManagementServiceClient(connection).Connect(connectionContext)
 	if err != nil {
 		return nil, duringSetup(fmt.Errorf(
@@ -1919,10 +1964,15 @@ func (c *Client) handshake(ctx context.Context, controlPlaneAddress string) (*ha
 		)
 	}
 	if err != nil {
-		return nil, duringSetup(fmt.Errorf(
+		return nil, duringSetup(timedOut(fmt.Errorf(
 			"could not receive the registration confirmation from the control plane at %s: %w",
 			controlPlaneAddress, err,
-		))
+		)))
+	}
+	if !registrationDeadline.Stop() {
+		// The deadline fired as the confirmation arrived: the connection is
+		// cancelled already, so this attempt ends like a missed deadline.
+		return nil, duringSetup(timedOut(context.Canceled))
 	}
 	// The first message is recorded like every other: the rings summarize
 	// what arrived, never its payload.
@@ -2166,6 +2216,20 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 
 	var producers sync.WaitGroup
 	perConnection := &connectionState{outbound: outbound, context: connectionContext, commands: &producers}
+	perConnection.deliver = func(ctx context.Context, message *platformv1.InferenceNodeMessage) error {
+		if err := gate.enter(); err != nil {
+			return err
+		}
+		defer gate.leave()
+		select {
+		case outbound <- message:
+			return nil
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", errEventStreamEnded, ctx.Err())
+		case <-connectionContext.Done():
+			return fmt.Errorf("%w: %w", errEventStreamEnded, connectionContext.Err())
+		}
+	}
 	// Hardware identity does not change during a connection: probe it once
 	// here, persist it, and let every snapshot on this connection reuse it.
 	if c.nodeData != nil {
@@ -2265,6 +2329,16 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 		}()
 	}
 
+	// The receive loop only reads and hands off (dispatch.go): the ordered
+	// handler and the heartbeat's acknowledgements run on their own
+	// goroutines, so nothing a message asks for delays the next read, and the
+	// control plane's heartbeats are noted the moment they arrive.
+	ordered := newOrderedQueue()
+	var handlingFailure atomic.Pointer[error]
+	go c.orderedHandler(ctx, connectionContext, ordered, perConnection, &handlingFailure, cancelConnection)
+	acknowledged := newAcknowledgements()
+	go acknowledged.run(ctx, connectionContext, c)
+
 	defer markStreamEnded()
 	for {
 		message, err := stream.Recv()
@@ -2274,6 +2348,19 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 		}
 		if err != nil {
 			markStreamEnded()
+			if failure := handlingFailure.Load(); failure != nil {
+				// The ordered handler could not accept a message and ended the
+				// connection: its reason is the connection's end.
+				c.closeConnection(&producers, outbound, senderDone, cancelConnection, gate)
+				if errors.Is(*failure, ErrIdentityAdopted) {
+					c.setStatusDisconnected()
+					return *failure
+				}
+				return fmt.Errorf(
+					"the control plane at %s sent a message this node could not accept: %w",
+					controlPlaneAddress, *failure,
+				)
+			}
 			if silent := peerSilence.Load(); silent != nil {
 				err = fmt.Errorf(
 					"the control plane at %s stopped answering for %s, so this inference node ended its "+
@@ -2293,6 +2380,16 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 		// Every received message is summarized into the rings before it is
 		// handled.
 		c.recordConnectionMessage(directionReceived, payloadName(message), proto.Size(message))
+		if heartbeat := message.GetManagementStreamHeartbeat(); heartbeat != nil {
+			// The control plane's liveness signal, noted above, and its word
+			// on the events it holds, written off this loop.
+			acknowledged.offer(heartbeat)
+			continue
+		}
+		if handledInOrder(message) {
+			ordered.push(message)
+			continue
+		}
 		// One wrapper around the handling of every message: the error still
 		// propagates and still ends the connection; only a report is added.
 		if err := c.captureMessageHandling(ctx, message, perConnection); err != nil {
@@ -2315,6 +2412,15 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 
 	c.closeConnection(&producers, outbound, senderDone, cancelConnection, gate)
 	c.setStatusDisconnected()
+	if failure := handlingFailure.Load(); failure != nil {
+		// The control plane ended its side in the moment the ordered handler
+		// failed: the failure is still the connection's end.
+		if errors.Is(*failure, ErrIdentityAdopted) {
+			return *failure
+		}
+		return fmt.Errorf("the control plane at %s sent a message this node could not accept: %w",
+			controlPlaneAddress, *failure)
+	}
 	c.log.InfoContext(ctx, "the node's connection to the control plane ended", "address", controlPlaneAddress)
 	return nil
 }
@@ -2450,7 +2556,7 @@ func (c *Client) handleControlPlaneMessage(
 					"could not observe this inference node's workloads for the requested snapshot",
 					"error", observeErr.Error())
 			}
-			c.sendOrDrop(ctx, perConnection.outbound, c.buildSnapshotMessage(perConnection.inventory, observation))
+			perConnection.send(ctx, c.buildSnapshotMessage(perConnection.inventory, observation))
 		} else {
 			c.log.WarnContext(ctx,
 				"could not answer the snapshot request: this connection has no hardware inventory")
@@ -2608,7 +2714,7 @@ func (c *Client) handleDesiredState(
 			revision)
 		c.log.WarnContext(ctx, "rejected a stale desired-state revision",
 			"desired_state_revision", revision)
-		c.sendOrDrop(ctx, perConnection.outbound, desiredStateResultMessage(
+		perConnection.send(ctx, desiredStateResultMessage(
 			revision, platformv1.ApplyState_APPLY_STATE_REJECTED,
 			withError(&platformv1.ErrorDetail{
 				Code:      "stale-desired-state-revision",
@@ -2621,7 +2727,7 @@ func (c *Client) handleDesiredState(
 	}
 	c.log.InfoContext(ctx, "persisted desired state", "desired_state_revision", revision)
 	c.applyTrustBundle(ctx, desiredState.GetConnections().GetTrustBundlePem())
-	c.sendOrDrop(ctx, perConnection.outbound, desiredStateResultMessage(
+	perConnection.send(ctx, desiredStateResultMessage(
 		revision, platformv1.ApplyState_APPLY_STATE_ACCEPTED))
 
 	// The workload reconcilers follow the accepted state; a reconciler's
@@ -2649,7 +2755,7 @@ func (c *Client) handleDesiredState(
 			"could not observe this inference node's workloads for the desired-state result",
 			"desired_state_revision", revision, "error", observeErr.Error())
 	}
-	c.sendOrDrop(ctx, perConnection.outbound, desiredStateResultMessage(
+	perConnection.send(ctx, desiredStateResultMessage(
 		revision, platformv1.ApplyState_APPLY_STATE_RECONCILING,
 		withResources(resourceResultsOf(observation)...),
 		withError(errorDetailOf(applyErr)),

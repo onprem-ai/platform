@@ -49,6 +49,7 @@ const (
 
 type configuration struct {
 	closeBeforeConfirmation    bool
+	withholdConfirmation       bool
 	firstMessage               func(sessionID string) *platformv1.ControlPlaneMessage
 	messagesAfterConfirmation  []*platformv1.ControlPlaneMessage
 	closeAfterConfirmation     bool
@@ -72,6 +73,13 @@ type Option func(*configuration)
 // failure.
 func WithCloseBeforeConfirmation() Option {
 	return func(c *configuration) { c.closeBeforeConfirmation = true }
+}
+
+// WithConfirmationWithheld takes the node's registration and never
+// confirms it, holding the stream open until the node ends it: a control
+// plane that accepted the connection and then went silent.
+func WithConfirmationWithheld() Option {
+	return func(c *configuration) { c.withholdConfirmation = true }
 }
 
 // WithConfirmationAfter enables a scripted confirmation message other than
@@ -572,6 +580,10 @@ func (s *service) Connect(stream platformv1.InferenceManagementService_ConnectSe
 	refuse := s.refuseRegistrations
 	s.mu.Unlock()
 	if s.configuration.closeBeforeConfirmation || refuse {
+		return nil
+	}
+	if s.configuration.withholdConfirmation {
+		<-stream.Context().Done()
 		return nil
 	}
 

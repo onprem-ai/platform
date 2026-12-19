@@ -26,6 +26,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import suppress
 
+from api_gateway import error_reports
 from api_gateway.request_timing import (
     STREAM_CHUNK_IDLE_TIMEOUT_SECONDS,
     STREAM_KEEPALIVE_INTERVAL_SECONDS,
@@ -204,12 +205,35 @@ async def keepalives_until[T](task: asyncio.Future[T]) -> AsyncIterator[bytes]:
 
 async def cancel_and_wait[T](task: asyncio.Future[T]) -> None:
     """Cancel ``task`` and let its cleanup run: for a forward, that cleanup is what
-    tells the inference node to stop the engine request."""
+    tells the inference node to stop the engine request.
+
+    Only the forward's own cancellation is its normal end. ``asyncio.wait`` never raises
+    the task's outcome, so a cancellation aimed at the caller still reaches the caller
+    (it is never absorbed with the forward's), and the outcome is read below. A cleanup
+    that failed may have left the engine generating for a request nobody waits for,
+    occupying GPU capacity: it is logged and reported (coalesced by cause), never
+    discarded.
+    """
     if task.done():
         return
     task.cancel()
-    with suppress(asyncio.CancelledError, Exception):
-        await task
+    await asyncio.wait({task})
+    if task.cancelled():
+        return
+    failure = task.exception()
+    if failure is None:
+        return
+    error_reports.report_failure(
+        domain="inference-request",
+        operation="cancel an abandoned request",
+        message=(
+            "The API gateway stopped waiting for a request (its client left, or its "
+            "first-token deadline passed), and telling the inference node to stop the "
+            "engine request failed, so the engine may still be generating the answer "
+            f"({type(failure).__name__}): {failure}"
+        ),
+        exception=failure,
+    )
 
 
 def stream_error_frame(path: str, message: str, code: str) -> bytes:

@@ -240,12 +240,13 @@ async def test_a_node_with_every_slot_busy_is_a_clear_retryable_refusal(
     assert "concurrent requests" in response.json()["error"]["message"]
 
 
-async def test_the_tunnel_does_not_throttle_by_default(gateway) -> None:
-    """Many more requests than the old per-node bound of 32 are carried at once: the
-    engine, not the tunnel, decides how much runs concurrently."""
+async def test_the_tunnel_does_not_throttle_below_its_stream_limit(gateway) -> None:
+    """Many more requests than any engine runs at once are carried at once: the engine,
+    not the tunnel, decides how much runs concurrently. The tunnel's own bound is its
+    connection's stream limit (2048 streams on the node's side), kept below it so the
+    control stream always finds one."""
     url, engine, connection, _metrics = gateway
-    assert tunnel.MAX_CONCURRENT_REQUESTS == 0
-    assert connection.request_slots is None
+    assert 1024 <= tunnel.MAX_CONCURRENT_REQUESTS < 2048
     release = asyncio.Event()
 
     async def held(engine: TunnelNode, request: TunnelReply) -> None:
@@ -287,3 +288,59 @@ def test_every_request_path_timing_is_code_not_configuration() -> None:
         '"STREAM_CHUNK_IDLE_TIMEOUT_SECONDS"',
     ):
         assert retired not in source, retired
+
+
+async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) -> None:
+    """A forward whose cleanup raises (the cancel did not reach the inference node) may
+    leave the engine generating for nobody: the failure is reported, never discarded
+    (issue 11)."""
+    reports: list[dict[str, object]] = []
+
+    def capture(**kwargs: object) -> str:
+        reports.append(kwargs)
+        return "report-1"
+
+    monkeypatch.setattr(long_requests.error_reports, "report_failure", capture)
+    started = asyncio.Event()
+
+    async def forward() -> None:
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            raise ConnectionError("the inference node's tunnel is down")
+
+    task = asyncio.ensure_future(forward())
+    await started.wait()
+    await long_requests.cancel_and_wait(task)
+
+    assert len(reports) == 1
+    assert reports[0]["operation"] == "cancel an abandoned request"
+    assert "the inference node's tunnel is down" in str(reports[0]["message"])
+    assert isinstance(reports[0]["exception"], ConnectionError)
+
+
+async def test_a_cancelled_caller_stays_cancelled_while_it_waits_for_a_cancel() -> None:
+    """The caller's own cancellation is never absorbed with the forward's (issue 11)."""
+    forward_started = asyncio.Event()
+    forward_entered_cleanup = asyncio.Event()
+    finish_cleanup = asyncio.Event()
+
+    async def forward() -> None:
+        try:
+            forward_started.set()
+            await asyncio.Event().wait()
+        finally:
+            forward_entered_cleanup.set()
+            await finish_cleanup.wait()
+
+    task = asyncio.ensure_future(forward())
+    await forward_started.wait()
+    caller = asyncio.ensure_future(long_requests.cancel_and_wait(task))
+    await forward_entered_cleanup.wait()
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    finish_cleanup.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task

@@ -53,6 +53,10 @@ func (c *TunnelClient) Run(ctx context.Context) error {
 			continue
 		}
 
+		// Every attempt is logged, and every outcome below: a run loop that
+		// says "retrying" and then nothing is indistinguishable from one
+		// that stopped.
+		c.logger.Info("connecting to the API gateway", "endpoint", endpoint.URL)
 		connectError := c.connectOnce(ctx, endpoint)
 		if errors.Is(connectError, context.Canceled) || errors.Is(connectError, context.DeadlineExceeded) {
 			// The active connection was cancelled — by Stop, by a

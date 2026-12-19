@@ -14,6 +14,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 	"log/slog"
 	"net"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -202,6 +203,9 @@ type observeReplicas func() []ReplicaForRoutes
 
 // TunnelClient is one reconnecting outbound tunnel.
 type TunnelClient struct {
+	// engineTransport carries the requests to the replicas' engines; nil is
+	// net/http's default transport. A test sets an engine that never reads.
+	engineTransport         http.RoundTripper
 	inferenceNodeID         string
 	lifecycleManagerVersion string
 	observeReplicas         observeReplicas

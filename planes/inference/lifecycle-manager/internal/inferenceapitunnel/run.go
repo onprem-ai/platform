@@ -57,6 +57,7 @@ func (c *TunnelClient) Run(ctx context.Context) error {
 		// says "retrying" and then nothing is indistinguishable from one
 		// that stopped.
 		c.logger.Info("connecting to the API gateway", "endpoint", endpoint.URL)
+		attemptStarted := time.Now()
 		connectError := c.connectOnce(ctx, endpoint)
 		if errors.Is(connectError, context.Canceled) || errors.Is(connectError, context.DeadlineExceeded) {
 			// The active connection was cancelled — by Stop, by a
@@ -119,6 +120,7 @@ func (c *TunnelClient) Run(ctx context.Context) error {
 			c.mu.Unlock()
 			c.logger.Warn("the API gateway connection failed; retrying",
 				"endpoint", endpoint.URL, "error", detail)
+			c.reportFailureStreak(ctx, connectError, attemptStarted)
 			// A connection that completed its handshake and served its
 			// stream resets the backoff: a gateway restart weeks after one
 			// outage reconnects at the floor, not at the outage's
@@ -147,6 +149,35 @@ func (c *TunnelClient) Run(ctx context.Context) error {
 		}
 		previous = nil
 	}
+}
+
+// connectionStreakResetAfter is how long a connection serves before its end
+// starts a new streak of connection failures. Longer than the cycle of a
+// connection that is dropped again and again, so such a loop is one streak
+// with one report.
+const connectionStreakResetAfter = time.Minute
+
+// SetFailureRecorder attaches the writer of the connection's error reports:
+// one per streak of failed or dropped connections, naming the first
+// failure's cause, so support sees what kept the API gateway from this
+// node while it retried (issue 95). Call it before Run.
+func (c *TunnelClient) SetFailureRecorder(recorder func(ctx context.Context, err error, operation string) string) {
+	c.failureRecorder = recorder
+}
+
+// reportFailureStreak writes the report of a streak's first failure. A
+// connection that served for connectionStreakResetAfter ended the streak
+// before it, so its end starts a new one.
+func (c *TunnelClient) reportFailureStreak(ctx context.Context, err error, attemptStarted time.Time) {
+	var served *servedConnectionError
+	if errors.As(err, &served) && time.Since(attemptStarted) >= connectionStreakResetAfter {
+		c.failureStreakReported = false
+	}
+	if c.failureStreakReported || c.failureRecorder == nil {
+		return
+	}
+	c.failureStreakReported = true
+	c.failureRecorder(ctx, err, "inference API tunnel connection to the API gateway")
 }
 
 // takeEndpoint consumes only notifications represented by this snapshot.

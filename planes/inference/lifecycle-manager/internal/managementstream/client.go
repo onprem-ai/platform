@@ -343,6 +343,13 @@ type Client struct {
 	// marked as delivered in this node's database, empty while they can
 	// (see acknowledgeStoredEvents). Guarded by mu.
 	storedEventsFailure string
+	// connectedAt is when the current or last connection passed its
+	// registration. Guarded by mu.
+	connectedAt time.Time
+	// connectionStreakReported says the current streak of failed or dropped
+	// connections already wrote its error report. Only the run loop reads
+	// and writes it.
+	connectionStreakReported bool
 	// stopRun ends the connection loop's own context; Stop sets it once the
 	// ordered shutdown has run. Guarded by mu.
 	stopRun context.CancelFunc
@@ -892,6 +899,21 @@ func (c *Client) recordDeliveryFailure(ctx context.Context, err error) {
 	c.recordUnexpectedException(ctx, err, "deliver this inference node's events to the control plane")
 }
 
+// connectionStreakResetAfter is how long a connection stays up before its
+// end starts a new streak of connection failures. Longer than the cycle of
+// a connection that is dropped again and again (issue 95: up 9 s, every
+// 18 s), so such a loop is one streak with one report.
+const connectionStreakResetAfter = time.Minute
+
+// connectionStayedUp says whether the attempt started at attemptStarted
+// passed its registration and stayed up connectionStreakResetAfter.
+func (c *Client) connectionStayedUp(attemptStarted time.Time) bool {
+	c.mu.Lock()
+	connectedAt := c.connectedAt
+	c.mu.Unlock()
+	return !connectedAt.Before(attemptStarted) && time.Since(connectedAt) >= connectionStreakResetAfter
+}
+
 // acknowledgeStoredEvents marks as delivered the events a heartbeat says
 // the control plane holds, so an event sent while the connection stays up
 // does not wait for the next handshake to be confirmed. A failure is this
@@ -1410,6 +1432,11 @@ func (c *Client) run(ctx context.Context) error {
 			if connectionError != nil && roundFirstFailureAt.IsZero() {
 				roundFirstFailureAt = attemptStarted
 			}
+			if c.connectionStayedUp(attemptStarted) {
+				// A connection that stayed up ends the streak of failures:
+				// the next failure is a new incident with a report of its own.
+				c.connectionStreakReported = false
+			}
 			if connectionError == nil {
 				// A completed connection had passed the handshake and later
 				// lost its stream. Start a new cycle so this same endpoint is
@@ -1453,6 +1480,13 @@ func (c *Client) run(ctx context.Context) error {
 			c.recordConnectionEvent(connectionEventFailed, address, redactedConnectionError)
 			c.log.WarnContext(ctx, "the node's connection to the control plane failed",
 				"address", address, "error", redactedConnectionError)
+			if !c.connectionStreakReported {
+				// One error report per streak of failed or dropped
+				// connections, written when it starts and naming its cause,
+				// so support sees what kept the node away while it retries.
+				c.connectionStreakReported = true
+				c.recordUnexpectedException(ctx, connectionError, "node connection to the control plane")
+			}
 			if recordError := c.store.RecordConnectionError(ctx, address, redactedConnectionError); recordError != nil {
 				c.log.ErrorContext(ctx, "could not record the connection error for a control-plane endpoint",
 					"address", address, "error", recordError.Error())
@@ -2119,6 +2153,9 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 		c.settings.ControlPlaneMachine.Set(controlPlaneAddress, c.controlPlaneNodeIDOf(ctx, controlPlaneAddress))
 	}
 	c.clearRefusal()
+	c.mu.Lock()
+	c.connectedAt = time.Now()
+	c.mu.Unlock()
 	c.recordConnectionEvent(connectionEventConnected, controlPlaneAddress, "")
 	// From here the connection is established: whatever ends it — a clean
 	// stream end, a broken stream, a message this node could not accept —

@@ -3,6 +3,8 @@ package inferenceapitunnel
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"sync"
 	"testing"
@@ -72,22 +74,41 @@ func TestTheControlStreamKeepsFlowingWhileRequestBodiesWaitUnread(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// The load: every request's body waits unread at the node.
+	// The load: every request's body waits unread at the node. A request
+	// answered before the test ends is a failure of the load itself, and
+	// its answer is the reason.
+	answeredEarly := make(chan string, requests)
 	for range requests {
 		go func() {
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
 				"http://inference-node"+transport.TunnelRequestPath("replica-1", DirectProcessContainer, testEnginePort,
 					"/v1/chat/completions"), bytes.NewReader(make([]byte, bodyBytes)))
 			if err != nil {
+				answeredEarly <- err.Error()
 				return
 			}
-			if answered, err := tunnel.RoundTrip(request); err == nil {
-				_ = answered.Body.Close()
+			answered, err := tunnel.RoundTrip(request)
+			if err != nil {
+				answeredEarly <- err.Error()
+				return
 			}
+			detail, _ := io.ReadAll(answered.Body)
+			_ = answered.Body.Close()
+			answeredEarly <- fmt.Sprintf("HTTP %d %s: %s", answered.StatusCode,
+				answered.Header.Get(transport.TunnelRefusalHeader), detail)
 		}()
 	}
-	for range requests {
-		<-engine.entered
+	loadBound := time.After(30 * time.Second)
+	for entered := 0; entered < requests; {
+		select {
+		case <-engine.entered:
+			entered++
+		case answer := <-answeredEarly:
+			t.Fatalf("a request of the load was answered before it reached the engine (%d reached it): %s",
+				entered, answer)
+		case <-loadBound:
+			t.Fatalf("only %d of %d requests reached the engine within 30 s", entered, requests)
+		}
 	}
 
 	// The API gateway's heartbeats, every interval, as its session sends them.

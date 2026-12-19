@@ -245,7 +245,7 @@ async def test_the_tunnel_does_not_throttle_below_its_stream_limit(gateway) -> N
     not the tunnel, decides how much runs concurrently. The tunnel's own bound is its
     connection's stream limit (2048 streams on the node's side), kept below it so the
     control stream always finds one."""
-    url, engine, connection, _metrics = gateway
+    url, engine, _connection, _metrics = gateway
     assert 1024 <= tunnel.MAX_CONCURRENT_REQUESTS < 2048
     release = asyncio.Event()
 

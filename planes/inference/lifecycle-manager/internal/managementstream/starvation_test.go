@@ -35,19 +35,41 @@ func TestARegistrationNeverConfirmedEndsAtTheDeadlineAndIsTriedAgain(t *testing.
 	fake := startFake(t, fakecontrolplane.WithConfirmationWithheld())
 	store, nodeID, _ := openStoreWithEndpoints(t, fake.Address())
 	recorder := &failureRecorder{}
+	var reportsMu sync.Mutex
+	var reports []string
 	startClient(t, store, testSettings(nodeID), func(client *Client) {
 		client.SetConnectionRecorder(recorder)
+		client.SetUnexpectedExceptionRecorder(func(_ context.Context, err error, operation string) string {
+			reportsMu.Lock()
+			defer reportsMu.Unlock()
+			reports = append(reports, operation+": "+err.Error())
+			return "report-1"
+		})
 	})
 
-	testwait.Eventually(t, func() bool { return len(fake.Registrations()) >= 2 },
-		"the node to register a second time after the first attempt's deadline")
+	// A third registration follows the second attempt's failure: two
+	// failures of one streak have been handled.
+	testwait.Eventually(t, func() bool { return len(fake.Registrations()) >= 3 },
+		"the node to register a third time after two attempts' deadlines")
 	failures, _ := recorder.snapshot()
-	if len(failures) == 0 {
-		t.Fatal("no failed attempt was recorded before the second registration")
+	if len(failures) < 2 {
+		t.Fatalf("%d failed attempts were recorded before the third registration, want 2", len(failures))
 	}
 	want := "did not confirm the node's registration within 100ms"
 	if !strings.Contains(failures[0], want) {
 		t.Fatalf("the failure reads %q, want it to contain %q", failures[0], want)
+	}
+	// One error report for the streak, naming its cause.
+	reportsMu.Lock()
+	defer reportsMu.Unlock()
+	var connectionReports []string
+	for _, report := range reports {
+		if strings.HasPrefix(report, "node connection to the control plane: ") {
+			connectionReports = append(connectionReports, report)
+		}
+	}
+	if len(connectionReports) != 1 || !strings.Contains(connectionReports[0], want) {
+		t.Fatalf("the streak wrote the connection reports %q, want one naming %q", connectionReports, want)
 	}
 }
 

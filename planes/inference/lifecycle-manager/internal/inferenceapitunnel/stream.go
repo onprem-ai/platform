@@ -48,20 +48,6 @@ type servedConnectionError struct{ err error }
 func (e *servedConnectionError) Error() string { return e.err.Error() }
 func (e *servedConnectionError) Unwrap() error { return e.err }
 
-// HandleStream runs one connection: the handshake, the route publisher,
-// and the request dispatch loop. stream is the gRPC bidi stream; endpoint
-// is the endpoint this connection was opened for: its URL is stamped into
-// the connection status when the welcome completes, and its machine is the
-// one the hello says it meant to reach.
-func (c *TunnelClient) HandleStream(
-	ctx context.Context,
-	stream tunnelControlStream,
-	observe observeReplicas,
-	endpoint GatewayEndpoint,
-) error {
-	return c.handleStream(ctx, stream, observe, endpoint, nil)
-}
-
 // tunnelControlStream is the control stream's two directions: the gRPC bidi
 // stream, or the reversed connection's control stream (reversed.go).
 type tunnelControlStream interface {
@@ -69,10 +55,14 @@ type tunnelControlStream interface {
 	Recv() (*tunnelv1.GatewayTunnelMessage, error)
 }
 
-// handleStream is HandleStream, and calls welcomed (when not nil) the moment
-// the API gateway's welcome completed the handshake: ServeConnection's
-// handshake deadline stops there.
-func (c *TunnelClient) handleStream(
+// HandleStream runs one connection: the handshake, the route publisher,
+// and the request dispatch loop. stream is the gRPC bidi stream; endpoint
+// is the endpoint this connection was opened for: its URL is stamped into
+// the connection status when the welcome completes, and its machine is the
+// one the hello says it meant to reach. welcomed, when not nil, is called
+// the moment the API gateway's welcome completed the handshake:
+// ServeConnection's handshake deadline stops there.
+func (c *TunnelClient) HandleStream(
 	ctx context.Context,
 	stream tunnelControlStream,
 	observe observeReplicas,

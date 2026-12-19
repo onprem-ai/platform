@@ -168,7 +168,7 @@ func (s *reversedServer) serveControl(writer http.ResponseWriter, request *http.
 	// by its trailers (the gateway's status) or a read error, both of which
 	// HandleStream reports with their reason; a stream context cancelled by
 	// a reset would read as this side stopping.
-	s.control <- s.client.handleStream(s.ctx, stream, s.observe, s.endpoint, func() {
+	s.control <- s.client.HandleStream(s.ctx, stream, s.observe, s.endpoint, func() {
 		s.welcomedOnce.Do(func() { close(s.welcomed) })
 	})
 }

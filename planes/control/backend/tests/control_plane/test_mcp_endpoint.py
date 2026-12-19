@@ -1349,3 +1349,27 @@ async def test_every_operation_a_skill_names_exists_on_its_tool(harness) -> None
                 wrong.append(f"{placement.name}: `{area}_{kind}`, operation `{name}`")
     assert checked > 20, "the pattern no longer matches how the skills name operations"
     assert not wrong, "These skills name an operation their tool does not have: " + "; ".join(wrong)
+
+
+async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None:
+    """The skills and the tool list write `model_catalog_read`, so an agent passes that
+    as the area; it is answered as the area `model_catalog`, not refused."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        one = await client.call_tool(
+            "describe_operation",
+            {"area": "model_catalog_read", "operation": "deploy_profiles_list"},
+        )
+        listing = await client.call_tool(
+            "describe_operation", {"area": "inference_services_change"}
+        )
+        unknown = await client.call_tool("describe_operation", {"area": "no_such_read"})
+
+    assert not one.is_error, _text_of(one)
+    assert "deploy_profiles_list" in _text_of(one)
+    assert not listing.is_error, _text_of(listing)
+    assert "deploy" in _text_of(listing)
+    assert unknown.is_error
+    assert "model_catalog" in json.loads(_text_of(unknown))["areas"]

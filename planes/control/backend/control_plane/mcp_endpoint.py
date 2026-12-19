@@ -1173,7 +1173,9 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                     "area": {
                         "type": "string",
                         "enum": sorted(catalog.by_area),
-                        "description": "The area, the prefix of its tool names.",
+                        "description": (
+                            "The area, the prefix of its tool names (a tool's name works too)."
+                        ),
                     },
                     "operation": {
                         "type": "string",
@@ -1552,7 +1554,8 @@ class ControlPlaneMcpServer:
         section = tool_arguments.get("section")
         tool_arguments = {key: value for key, value in tool_arguments.items() if key != "section"}
         if set(tool_arguments) == {"area", "operation"}:
-            named = self.catalog().by_area.get(str(tool_arguments["area"]), {}).get(
+            area = str(self._area_named(tool_arguments["area"]))
+            named = self.catalog().by_area.get(area, {}).get(
                 str(tool_arguments["operation"])
             )
             if named is not None:
@@ -1623,9 +1626,25 @@ class ControlPlaneMcpServer:
         contents = table_of_contents(listing)
         return _text_result(f"{contents}\n\n{listing}" if contents else listing)
 
+    def _area_named(self, name: Any) -> Any:
+        """The area a caller named: the area itself, or one of its two tools. The skills
+        and the tool list write `model_catalog_read`, so an agent passes that as the area
+        of `model_catalog`; it is answered, not refused. Any other value is returned as it
+        came, for the refusal that names the areas."""
+        by_area = self.catalog().by_area
+        text = str(name)
+        if text in by_area:
+            return text
+        for suffix in ("_read", "_change"):
+            if text.endswith(suffix) and text.removesuffix(suffix) in by_area:
+                return text.removesuffix(suffix)
+        return name
+
     def _describe(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
         section = tool_arguments.get("section")
         tool_arguments = {key: value for key, value in tool_arguments.items() if key != "section"}
+        if "area" in tool_arguments:
+            tool_arguments["area"] = self._area_named(tool_arguments["area"])
         # The flat view's form ({"tool": "inference_nodes_list"}) names one operation as
         # surely as area and operation do: answered, not refused (agents switch views).
         if set(tool_arguments) == {"tool"}:

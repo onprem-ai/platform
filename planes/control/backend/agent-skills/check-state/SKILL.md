@@ -26,7 +26,8 @@ snapshot of an area: it is what the operator's pages show now.
 - Every inference node, its connection and its live host and GPU use:
   `live_channels_read`, operation `snapshot_inference_node_inventory`.
 - Whether a node's metrics arrive: `time_series_read`, operation
-  `inference_nodes_list_latest_sample_times`.
+  `inference_nodes_list_latest_sample_times`, once per node with its `inference_node_id`
+  (from the inventory above).
 - Its software version and an update it can take: `software_updates_read`, operation
   `inference_nodes`.
 - Where the inference nodes connect to (the control plane's address for them):

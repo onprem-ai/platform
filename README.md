@@ -78,7 +78,7 @@ That installs the control plane and makes the same machine an inference node con
 
 The *Add inference node* dialog on the Servers page hands you the last command with the address filled in. `--release 5.7.1` installs one exact release on a new machine.
 
-> **Requirements:** the control plane needs Docker (x86-64 or ARM64) and about 1 GB of disk; the first install downloads about 450 MB. An inference node needs the GPU's driver and outbound access to the control plane, nothing more.
+> **Requirements:** the control plane needs Docker (x86-64 or ARM64), 4 CPU cores, 8 GB of RAM and about 1 GB of disk; the first install downloads about 450 MB. An inference node needs the GPU's driver, 4 GB of RAM for its software plus the host RAM of the models it runs, and outbound access to the control plane, nothing more.
 
 After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](docs/guides/installation/control-plane-installation.md).
 

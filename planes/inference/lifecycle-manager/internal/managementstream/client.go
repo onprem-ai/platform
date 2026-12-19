@@ -875,8 +875,20 @@ func (c *Client) captureMessageHandling(
 	if adopted {
 		return ErrIdentityAdopted
 	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		// The capture wrote this failure's report: the connection it ends
+		// writes no second one for the same cause.
+		return &reportedFailure{err: err}
+	}
 	return err
 }
+
+// reportedFailure is a failure whose error report was already written; the
+// connection it ends adds none of its own.
+type reportedFailure struct{ err error }
+
+func (e *reportedFailure) Error() string { return e.err.Error() }
+func (e *reportedFailure) Unwrap() error { return e.err }
 
 // recordUnexpectedException records one failure of this client's own loops
 // when the recorder is attached: the delivery loop's first failure of a
@@ -1480,7 +1492,8 @@ func (c *Client) run(ctx context.Context) error {
 			c.recordConnectionEvent(connectionEventFailed, address, redactedConnectionError)
 			c.log.WarnContext(ctx, "the node's connection to the control plane failed",
 				"address", address, "error", redactedConnectionError)
-			if !c.connectionStreakReported {
+			var reported *reportedFailure
+			if !c.connectionStreakReported && !errors.As(connectionError, &reported) {
 				// One error report per streak of failed or dropped
 				// connections, written when it starts and naming its cause,
 				// so support sees what kept the node away while it retries.

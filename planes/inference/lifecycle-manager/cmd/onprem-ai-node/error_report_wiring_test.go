@@ -1301,6 +1301,7 @@ func TestAMessageThisNodeCannotAcceptBecomesOneReportThroughTheBoundCapture(t *t
 	if err != nil {
 		t.Fatalf("listing the error reports: %v", err)
 	}
+	rows = withoutConnectionReports(rows)
 	if len(rows) != 1 {
 		t.Fatalf("the rows after the repeats = %d, want the one report the repeats coalesced onto", len(rows))
 	}
@@ -1317,6 +1318,19 @@ func TestAMessageThisNodeCannotAcceptBecomesOneReportThroughTheBoundCapture(t *t
 	if !strings.Contains(report.Error.Message, "an-entirely-different-node") {
 		t.Fatalf("the report's message = %q, want the handler's own reason carried whole", report.Error.Message)
 	}
+}
+
+// withoutConnectionReports leaves out the reports of the node's connection
+// to the control plane failing (one per streak of failures): a test's own
+// setup may fail a first attempt, and that report is a fact of its own.
+func withoutConnectionReports(rows []errorreports.LocalRecord) []errorreports.LocalRecord {
+	var kept []errorreports.LocalRecord
+	for _, row := range rows {
+		if row.Report.Operation != "node connection to the control plane" {
+			kept = append(kept, row)
+		}
+	}
+	return kept
 }
 
 // wiringDesiredState builds one control-plane desired-state message for
@@ -1398,6 +1412,7 @@ func TestARejectedDesiredStateBecomesOneDurableReportThroughTheBoundRecorder(t *
 	if err != nil {
 		t.Fatalf("listing the error reports: %v", err)
 	}
+	rows = withoutConnectionReports(rows)
 	if len(rows) != 1 {
 		t.Fatalf("the rows = %d, want the one rejection report", len(rows))
 	}

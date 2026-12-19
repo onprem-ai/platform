@@ -29,11 +29,23 @@ func serveOverPipe(t *testing.T, client *TunnelClient) (net.Conn, <-chan error) 
 	t.Helper()
 	nodeSide, controlPlaneSide := net.Pipe()
 	served := make(chan error, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		served <- client.ServeConnection(context.Background(), nodeSide,
 			func() []ReplicaForRoutes { return nil }, GatewayEndpoint{URL: "grpcs://gateway.example.com:443"})
 	}()
-	t.Cleanup(func() { _ = controlPlaneSide.Close() })
+	// Registered after the test's overrides of the package's timings, so it
+	// runs before they are restored: the serve has returned by then and
+	// reads none of them again.
+	t.Cleanup(func() {
+		_ = controlPlaneSide.Close()
+		select {
+		case <-finished:
+		case <-time.After(10 * time.Second):
+			t.Error("ServeConnection did not return after its connection was closed")
+		}
+	})
 	return controlPlaneSide, served
 }
 

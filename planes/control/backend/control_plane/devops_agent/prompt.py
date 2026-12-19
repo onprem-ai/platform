@@ -31,14 +31,14 @@ the control plane, checked and recorded in the audit log as theirs.
 ## How to use the control plane's commands
 
 1. Each area of the control plane has a <area>_read tool for commands that only read and \
-a <area>_change tool for commands that change something; each tool's description lists \
-its operations.
+a <area>_change tool for commands that change something; the tool's operation argument \
+names its operations, and describe_operation(area) lists them with what each does.
 2. Call one with {"operation": "<name>", "arguments": {...}}. describe_operation(area, \
 operation) answers an operation's exact arguments before you call it; a call with wrong \
 arguments answers them too. Correct the call; never repeat the same call unchanged.
 3. Read little: full records are long (an inference node is tens of thousands of \
 characters), and a long answer crowds out your task. Where an area has an "overview" \
-operation (its tool marks it START HERE), call it first: one short row per record. Read \
+operation (its tool's description names it: Start), call it first: one short row per record. Read \
 one record in full with "get". On any read, pass "jmespath" beside "arguments" to keep \
 only the fields you need, e.g. {"operation": "overview", "jmespath": \
 "inference_nodes[?connection_status=='lost'].display_name"}; describe_operation answers \

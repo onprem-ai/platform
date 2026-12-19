@@ -39,6 +39,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from control_plane.text_sections import table_of_contents
+
 #: The groups that are documentation for operators, by folder name: the complete
 #: list of what the Documentation page, the docs API and the agents read. A folder
 #: of ``docs/`` that is not named here is never listed and never served.
@@ -148,6 +150,9 @@ class DocsGroup(BaseModel):
 class DocumentContent(BaseModel):
     """A full document: frontmatter fields plus the stripped markdown body."""
 
+    #: First, so an agent that reads only the start of a long document sees what it
+    #: holds (``control_plane.text_sections``); None for a short one.
+    table_of_contents: str | None = None
     group: str
     #: The topic directory the document stands in; None for a document of the group itself.
     topic: str | None = None
@@ -323,6 +328,7 @@ def read_document(
         return None
     fields, body = parse_frontmatter(document_path.read_text(encoding="utf-8"))
     return DocumentContent(
+        table_of_contents=table_of_contents(body),
         group=group,
         topic=topic,
         file=file,

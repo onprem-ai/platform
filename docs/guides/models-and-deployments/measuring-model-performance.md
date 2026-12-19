@@ -63,6 +63,15 @@ A decision run measures two things:
 
 A full run takes about 15 to 25 minutes on one GPU. The cases reach the inference node once, like the OCR page images: the first decision run on a node adds them to its downloads under "Cached benchmark files" (about 76 MB), and waits until they are downloaded.
 
+**Known problem in 5.10.6 ([issue 95](https://github.com/onprem-ai/platform/issues/95)): the first decision run on a node can lock the node out of the control plane.** The node fetches the run's plan and the cases over its connection to the control plane, and that connection can stall while it does. The node then drops its connection about every 18 seconds and never finishes the download. Signs:
+
+- The node's log says "the control plane … stopped answering for 9 seconds (3 missed heartbeats)" again and again.
+- The replica reads "The inference node's connection to the control plane is down".
+- `replicas_benchmark_start`, `replicas_benchmark_get` and `replicas_benchmark_cancel` answer 504 ("did not answer in time").
+- The cases' download fails with "the node's connection to the control plane ended".
+
+The replicas keep serving clients meanwhile, and no benchmark runs. Restarting the inference node does not help: the control plane hands it the same job again. To leave the loop, undeploy the inference service whose replica runs the benchmark (`inference_services_change`, operation `undeploy`). The node then gets a state without the job and stays connected. Do not start the decision benchmark on that node again until the issue is fixed: it locks the node out the same way.
+
 ## The coding workloads
 
 Speculative decoding guesses the next tokens with a small drafter and keeps the guesses the model agrees with. How much it gains depends on what the model writes, so it is measured with real requests. The workloads `coding-greedy/1.0.0` and `coding-sampled/1.0.0` send 10,000 real coding requests (edit a file, write code, explain or fix pasted code), taken from public datasets, and let every answer end where the model ends it, at most 4,096 tokens. `coding-greedy` answers at temperature 0: every speculative decoding setting of one model then writes the same answers, so their speeds compare exactly. `coding-sampled` answers at temperature 0.7, as clients usually ask, and accepts fewer guesses. They are text generation workloads: name them in `workloads`, alone or with the other text generation workloads. They run only when named, and only on a model with a context of at least 12,288 tokens; for a smaller one the run lists them in `not_run` with that reason.

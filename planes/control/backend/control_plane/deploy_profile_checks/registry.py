@@ -111,6 +111,7 @@ def _load_rules() -> None:
         engine,
         hardware,
         marker,
+        readme,
     )
 
 

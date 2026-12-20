@@ -152,8 +152,9 @@ For each lever, one at a time:
   ([Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme)), from the journal and the benchmark
   file: every section it lists, in its order ("This profile", "Does it fit", "Speed",
   "Settings that differ from the recipe", "How we deployed it" and the rest), the checkpoint
-  linked at its revision. Read the rule itself, not a neighbouring profile's README: the
-  profile check does not look at the README.
+  linked at its revision. Read the rule itself, not a neighbouring profile's README; the
+  profile check's hints `readme.sections` and `readme.checkpoint-revision` name what is
+  still missing.
 - Set the model name back to the published one, in both files, and commit; check the profile
   (`model_catalog_read`, operation `deploy_profiles_check`).
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm

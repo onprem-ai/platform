@@ -168,6 +168,9 @@ class AiDeployCapabilities(BaseModel):
     # The deployment answers typed decisions (a decision endpoint such as
     # ``POST /v1/decisions`` declared by one of its APIs).
     decisions: bool
+    # The deployment is made to read documents: page images to their text (format 1.2.0;
+    # a profile of an earlier version leaves it out).
+    ocr: bool = False
     max_context_length: int | None = None
 
 
@@ -753,6 +756,77 @@ def declared_decision_endpoints(document: AiDeployProfileDocument) -> list[str]:
     ]
 
 
+#: What a deployment offers: the kinds of input and output it handles (vision, audio,
+#: image generation, ...) and the tasks it serves (tools, OCR, embeddings, decisions,
+#: ...). The Models page filters by it and the playground picks its panel by it. Every value comes from what the profile declares
+#: (``profile_capabilities``), never from its name or its description.
+Capability = Literal[
+    "tools",
+    "vision",
+    "audio",
+    "transcription",
+    "audio-gen",
+    "image-gen",
+    "video-gen",
+    "ocr",
+    "embeddings",
+    "reranking",
+    "decisions",
+]
+
+#: The standard endpoints that name a capability when an API declares one of them.
+TRANSCRIPTION_ENDPOINTS = ("POST /v1/audio/transcriptions",)
+IMAGE_GENERATION_ENDPOINTS = ("POST /v1/images/generations",)
+RERANK_ENDPOINTS = ("POST /v1/rerank",)
+
+
+def _declares_endpoint(document: AiDeployProfileDocument, endpoints: tuple[str, ...]) -> bool:
+    """Whether one of the profile's APIs declares one of ``endpoints``."""
+    return any(
+        " ".join(endpoint.split()) in endpoints
+        for entry in document.api.entries()
+        for endpoint in entry.api.endpoints or []
+    )
+
+
+def profile_capabilities(document: AiDeployProfileDocument) -> list[Capability]:
+    """The profile's capabilities, in the order of ``Capability``, from what it declares.
+
+    ``tools``          ``model.capabilities.tool_use``
+    ``vision``         ``model.capabilities.input`` names ``image`` or ``video``
+    ``audio``          ``model.capabilities.input`` names ``audio``, or an API declares
+                       a transcription endpoint (it takes audio)
+    ``transcription``  an API declares ``POST /v1/audio/transcriptions``
+    ``audio-gen``      ``model.capabilities.output`` names ``audio``
+    ``image-gen``      ``model.capabilities.output`` names ``image``, or an API declares
+                       ``POST /v1/images/generations``
+    ``video-gen``      ``model.capabilities.output`` names ``video``
+    ``ocr``            ``model.capabilities.ocr``
+    ``embeddings``     ``model.capabilities.embedding``, and no rerank endpoint
+    ``reranking``      an API declares ``POST /v1/rerank``
+    ``decisions``      ``model.capabilities.decisions``
+    """
+    capabilities = document.model.capabilities
+    inputs = set(capabilities.input)
+    outputs = set(capabilities.output)
+    transcription = _declares_endpoint(document, TRANSCRIPTION_ENDPOINTS)
+    reranking = _declares_endpoint(document, RERANK_ENDPOINTS)
+    held: dict[Capability, bool] = {
+        "tools": capabilities.tool_use,
+        "vision": bool(inputs & {"image", "video"}),
+        "audio": "audio" in inputs or transcription,
+        "transcription": transcription,
+        "audio-gen": "audio" in outputs,
+        "image-gen": "image" in outputs or _declares_endpoint(document, IMAGE_GENERATION_ENDPOINTS),
+        "video-gen": "video" in outputs,
+        "ocr": capabilities.ocr,
+        "embeddings": capabilities.embedding and not reranking,
+        "reranking": reranking,
+        "decisions": bool(capabilities.decisions),
+    }
+    return [capability for capability, has in held.items() if has]
+
+
 def decision_capability_mismatch(document: AiDeployProfileDocument) -> str | None:
     """Why the decisions capability and the declared endpoints disagree, or None."""
     capable = bool(document.model.capabilities.decisions)
@@ -1249,6 +1323,8 @@ def deployment_profile_summary(
     ``moe``           ``model.mixture_of_experts``
     ``embedding``     ``model.capabilities.embedding``
     ``decisions``     ``model.capabilities.decisions``
+    ``capabilities``  what the deployment offers, from what the profile
+                      declares (``profile_capabilities``): the Models page's filter
     ``mtp``           ``model.speculative_decoding`` is ``mtp``
     ``speculative_decoding`` ``model.speculative_decoding``, the technique the
                          profile runs with (``mtp``, ``dflash``, ...), or ``None``
@@ -1422,6 +1498,7 @@ def deployment_profile_summary(
         "moe": document.model.mixture_of_experts,
         "embedding": document.model.capabilities.embedding,
         "decisions": bool(document.model.capabilities.decisions),
+        "capabilities": profile_capabilities(document),
         "mtp": document.model.speculative_decoding == "mtp",
         "benchmarks": [
             benchmark_summary(path, benchmark)

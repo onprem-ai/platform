@@ -40,7 +40,7 @@ REVISION = "e9b17a517caa151279eeaf05fc973b3a11d9e0f9"
 BACKEND_DIRECTORY = Path(__file__).resolve().parents[2]
 SCHEMA_FILE = (
     BACKEND_DIRECTORY
-    / "control_plane/json_schemas/ai-deploy-profiles/v1.1.0/ai-deploy.schema.json"
+    / "control_plane/json_schemas/ai-deploy-profiles/v1.2.0/ai-deploy.schema.json"
 )
 
 
@@ -124,7 +124,7 @@ def test_a_profile_naming_no_ai_deploy_schema_is_refused_naming_one(
 
 
 def test_the_versions_are_semantic_and_v1_is_1_0_0() -> None:
-    assert AI_DEPLOY_SCHEMA_ID.endswith("/v1.1.0/ai-deploy.schema.json")
+    assert AI_DEPLOY_SCHEMA_ID.endswith("/v1.2.0/ai-deploy.schema.json")
     assert AI_DEPLOY_SCHEMA_IDS_BY_VERSION[(1, 0, 0)].endswith("/v1/ai-deploy.schema.json")
     for version, schema_id in AI_DEPLOY_SCHEMA_IDS_BY_VERSION.items():
         schema = bundled_schema(schema_id)

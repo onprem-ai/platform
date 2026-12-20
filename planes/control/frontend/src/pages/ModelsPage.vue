@@ -35,34 +35,34 @@
              of its menu. The user asked for the dot: it appears only while a filter
              differs from its default. -->
         <div class="control-group" role="group" aria-label="Filters" data-testid="models-filters">
-          <!-- Modality multiselect dropdown -->
+          <!-- Capability multiselect dropdown -->
           <DropdownMenu>
             <DropdownMenuTrigger as-child>
               <button
                 :class="FILTER_TRIGGER_CLASS"
-                :title="`Modality: ${selectedModalityLabel}`"
-                :aria-label="`Modality: ${selectedModalityLabel}`"
-                data-testid="models-filter-modality"
+                :title="`Capability: ${selectedCapabilityLabel}`"
+                :aria-label="`Capability: ${selectedCapabilityLabel}`"
+                data-testid="models-filter-capability"
               >
                 <Shapes class="h-4 w-4" />
-                <span v-if="modalityFilterChanged" :class="FILTER_CHANGED_DOT_CLASS" data-testid="models-filter-modality-changed" />
+                <span v-if="capabilityFilterChanged" :class="FILTER_CHANGED_DOT_CLASS" data-testid="models-filter-capability-changed" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" class="min-w-[150px]">
-              <DropdownMenuLabel class="text-xs">Modality</DropdownMenuLabel>
+              <DropdownMenuLabel class="text-xs">Capability</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                v-for="(modalityLabel, modality) in MODALITY_LABELS"
-                :key="modality"
+                v-for="(capabilityLabel, capability) in CAPABILITY_LABELS"
+                :key="capability"
                 class="text-xs cursor-pointer"
-                :data-testid="`models-filter-modality-${modality}`"
-                @select.prevent="toggleModality(modality)"
+                :data-testid="`models-filter-capability-${capability}`"
+                @select.prevent="toggleCapability(capability)"
               >
-                <Check v-if="selectedModalities.has(modality)" class="h-3.5 w-3.5 mr-2" />
+                <Check v-if="selectedCapabilities.has(capability)" class="h-3.5 w-3.5 mr-2" />
                 <span v-else class="h-3.5 w-3.5 mr-2 inline-block" />
-                {{ modalityLabel }}
+                {{ capabilityLabel }}
               </DropdownMenuItem>
-              <FilterResetMenuItem :at-default="!modalityFilterChanged" test-id="models-filter-modality-reset" @reset="resetModalityFilter" />
+              <FilterResetMenuItem :at-default="!capabilityFilterChanged" test-id="models-filter-capability-reset" @reset="resetCapabilityFilter" />
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -1087,7 +1087,6 @@ import { useModelCatalogUpdates } from '@/composables/useModelCatalogUpdates'
 import { catalogOrDraftLabel } from '@/utils/modelCatalogSources'
 import { smartRound } from '@/utils/formatTokenCount'
 import { formatMeasuredOn, formatShare } from '@/utils/deployProfileOverview'
-import { deriveModelModalities } from '@/utils/modelModalities'
 import {
   catalogBuildStatusText,
   deployProfileKey,
@@ -1095,6 +1094,7 @@ import {
   type DeployProfileFilterOptions,
   type DeployProfileLicense,
   type DeployProfileListRow,
+  type Capability,
   type ModelCatalogBuildStatus,
   type ModelCatalogLoadError,
 } from '@/utils/modelCatalogDeployProfiles'
@@ -1234,11 +1234,11 @@ const catalogFilterChanged = computed(
 const maturityFilterChanged = computed(() => selectedMaturity.value !== DEFAULT_MATURITY)
 const licenseFilterChanged = computed(() => selectedLicense.value !== '')
 const anyFilterChanged = computed(() =>
-  catalogFilterChanged.value || modalityFilterChanged.value || maturityFilterChanged.value || gpuFilterChanged.value
+  catalogFilterChanged.value || capabilityFilterChanged.value || maturityFilterChanged.value || gpuFilterChanged.value
   || hardwareFilterChanged.value || licenseFilterChanged.value,
 )
 
-// Each filter back to its default: no modality and no license chosen, stable
+// Each filter back to its default: no capability and no license chosen, stable
 // profiles, the official deployment catalog, and the GPU counts and hardware products
 // the registered inference nodes have (the control plane's filter options; left as they
 // are until it answered).
@@ -1246,8 +1246,8 @@ function resetCatalogFilter(): void {
   const options = filterOptions.value
   if (options !== null) selectedCatalogIds.value = new Set(options.official_deployment_catalog_ids)
 }
-function resetModalityFilter(): void {
-  selectedModalities.value = new Set()
+function resetCapabilityFilter(): void {
+  selectedCapabilities.value = new Set()
 }
 function resetMaturityFilter(): void {
   selectedMaturity.value = DEFAULT_MATURITY
@@ -1265,7 +1265,7 @@ function resetHardwareFilter(): void {
 }
 function resetAllFilters(): void {
   resetCatalogFilter()
-  resetModalityFilter()
+  resetCapabilityFilter()
   resetMaturityFilter()
   resetGpuFilter()
   resetHardwareFilter()
@@ -1351,38 +1351,39 @@ function toggleHardwareProduct(hardwareProductId: string) {
 }
 const viewMode = ref<'grid' | 'list'>('grid')
 const searchQuery = ref('')
-const selectedModalities = ref<Set<string>>(new Set())
+const selectedCapabilities = ref<Set<Capability>>(new Set())
 
-// The menu lists them in this order; Tools first, the filter asked for most.
-const MODALITY_LABELS: Record<string, string> = {
+// The menu lists them in this order; Tools first, the filter asked for most. The values
+// are the control plane's: it derives each profile's capabilities from what it declares.
+const CAPABILITY_LABELS: Record<Capability, string> = {
   tools: 'Tools',
   vision: 'Vision',
   audio: 'Audio',
   transcription: 'Transcription',
   'audio-gen': 'Audio Gen',
   'image-gen': 'Image Gen',
+  'video-gen': 'Video Gen',
   ocr: 'OCR',
   embeddings: 'Embeddings',
   reranking: 'Reranking',
+  decisions: 'Decisions',
 }
 
-const selectedModalityLabel = computed(() => {
-  if (selectedModalities.value.size === 0) return 'any'
-  return [...selectedModalities.value].map(m => MODALITY_LABELS[m] ?? m).join(', ')
+const selectedCapabilityLabel = computed(() => {
+  if (selectedCapabilities.value.size === 0) return 'any'
+  return [...selectedCapabilities.value].map(m => CAPABILITY_LABELS[m]).join(', ')
 })
-const modalityFilterChanged = computed(() => selectedModalities.value.size > 0)
+const capabilityFilterChanged = computed(() => selectedCapabilities.value.size > 0)
 
-function toggleModality(modality: string) {
-  const next = new Set(selectedModalities.value)
-  if (next.has(modality)) {
-    next.delete(modality)
+function toggleCapability(capability: Capability) {
+  const next = new Set(selectedCapabilities.value)
+  if (next.has(capability)) {
+    next.delete(capability)
   } else {
-    next.add(modality)
+    next.add(capability)
   }
-  selectedModalities.value = next
+  selectedCapabilities.value = next
 }
-
-// Modality rules live in utils/modelModalities.ts (shared with the playground).
 
 // Table sort state
 type SortColumn = 'params_b' | 'active_params_b' | 'tps_prefill' | 'tps_decode' | 'context_length' | 'release_date'
@@ -1494,11 +1495,10 @@ const filteredConfigs = computed(() => {
     )
   }
 
-  // Filter by modalities
-  if (selectedModalities.value.size > 0) {
+  // Filter by capabilities
+  if (selectedCapabilities.value.size > 0) {
     result = result.filter(c => {
-      const mods = deriveModelModalities(c)
-      return [...selectedModalities.value].some(m => mods.has(m))
+      return c.capabilities.some(m => selectedCapabilities.value.has(m))
     })
   }
 
@@ -1773,19 +1773,19 @@ const {
   checkNow: checkCatalogUpdates,
 } = useModelCatalogUpdates(() => deployProfiles.refresh())
 
-// --- The filters live in the address (?search=, ?modality=, ?maturity=, ?gpus=,
+// --- The filters live in the address (?search=, ?capability=, ?maturity=, ?gpus=,
 // ?hardware=, ?license=, ?view=, ?catalog= with model catalog ids), so a filtered list can be linked and the
 // browser's back button restores it. The last filters are also kept for this browser
 // tab: opening the page again without any of them in the address restores them.
 // `?search=` is what other pages link with (a deploy profile path, an inference node).
 const FILTERS_STORAGE_KEY = 'models-page-filters'
-const FILTER_QUERY_KEYS = ['search', 'modality', 'maturity', 'gpus', 'hardware', 'license', 'view', 'catalog'] as const
+const FILTER_QUERY_KEYS = ['search', 'capability', 'maturity', 'gpus', 'hardware', 'license', 'view', 'catalog'] as const
 const MATURITY_VALUES = new Set(['stable', 'experimental', 'unsupported', 'deprecated'])
 
 const filtersQuery = computed<Record<string, string>>(() => {
   const query: Record<string, string> = {}
   if (searchQuery.value !== '') query.search = searchQuery.value
-  if (selectedModalities.value.size > 0) query.modality = [...selectedModalities.value].sort((left, right) => left.localeCompare(right)).join(',')
+  if (selectedCapabilities.value.size > 0) query.capability = [...selectedCapabilities.value].sort((left, right) => left.localeCompare(right)).join(',')
   query.maturity = selectedMaturity.value === '' ? 'all' : selectedMaturity.value
   if (selectedGpuCounts.value !== null) {
     query.gpus = [...selectedGpuCounts.value].sort((first, second) => first - second).join(',')
@@ -1823,8 +1823,8 @@ function sameFilters(query: LocationQuery): boolean {
 function applyFiltersQuery(query: LocationQuery | Record<string, string>): void {
   const routeQuery = query as LocationQuery
   searchQuery.value = queryText(routeQuery.search) ?? ''
-  selectedModalities.value = new Set(
-    (queryList(routeQuery.modality) ?? []).filter((modality) => modality in MODALITY_LABELS),
+  selectedCapabilities.value = new Set(
+    (queryList(routeQuery.capability) ?? []).filter((capability): capability is Capability => capability in CAPABILITY_LABELS),
   )
   const maturity = queryText(routeQuery.maturity)
   selectedMaturity.value = maturity === 'all' ? '' : maturity !== undefined && MATURITY_VALUES.has(maturity) ? maturity : DEFAULT_MATURITY

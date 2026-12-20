@@ -698,9 +698,27 @@ tag_image() {
   local repository="http://$REGISTRY_HOST/v2/platform/control-plane/$1/manifests"
   local accept="application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json"
   local manifest="$WORK/manifest-$1-$3.json" headers="$WORK/manifest-$1-$3.headers"
-  curl -fsS -H "Accept: $accept" -D "$headers" -o "$manifest" "$repository/$2"
-  curl -fsS -X PUT -H "Content-Type: $(awk 'tolower($1) == "content-type:" { print $2 }' "$headers" | tr -d '\r')" \
-    --data-binary "@$manifest" -o /dev/null "$repository/$3"
+  registry_request "the read of the manifest $1:$2" "$manifest" -H "Accept: $accept" -D "$headers" "$repository/$2"
+  # The last Content-Type line: a repeated request writes its headers again.
+  registry_request "the write of the manifest $1:$3" "$WORK/manifest-$1-$3.answer" -X PUT \
+    -H "Content-Type: $(awk 'tolower($1) == "content-type:" { type = $2 } END { print type }' "$headers" | tr -d '\r')" \
+    --data-binary "@$manifest" "$repository/$3"
+}
+
+# registry_request <what> <answer file> <curl arguments...>: one request to the
+# scratch registry. The variant releases read and write it at the same time, and
+# it then answers a single request with HTTP 500 now and then; curl's own retry
+# repeats a request that got such a transient answer (500, 502, 503, 504, 408,
+# 429), which is all that is needed, so nothing here waits or loops by hand. A
+# refusal that stays ends the build with the registry's answer and its last log
+# lines: the status alone does not say why.
+registry_request() {
+  local what="$1" answer="$2" error
+  shift 2
+  error="$(curl -sS --fail-with-body --retry 4 --retry-delay 1 -o "$answer" "$@" 2>&1)" && return 0
+  printf '    the scratch registry refused %s: %s\n    its answer: %s\n    its last log lines:\n%s\n' \
+    "$what" "$error" "$(head -c 2000 "$answer" 2>/dev/null)" "$(docker logs --tail 20 machine-e2e-registry 2>&1)"
+  return 1
 }
 
 # source_fingerprint <tree> <context> <dockerfile> <path>...: one checksum over

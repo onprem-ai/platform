@@ -430,10 +430,21 @@ async def get_rejections_timeline(
     days: Annotated[
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
+    include_segments: Annotated[
+        bool,
+        Query(
+            description=(
+                "true: every series also answers its segments, the grid the Usage page "
+                "draws (long). false: each series answers its totals only, with days "
+                "empty."
+            )
+        ),
+    ] = False,
 ) -> RejectionsTimelineResponse:
-    """Rejections broken down by routing model, API gateway key, and traffic family:
-    the Usage page's grid, long, of three reasons only. Every refusal by reason (a
-    missing key, an unknown model name) is one time series query: guide
+    """Rejections of three reasons (concurrency budget, KV guard, first-token deadline)
+    by routing model, API gateway key, and traffic family: totals, and with
+    include_segments the Usage page's grid (long). Every refusal by reason (a missing
+    key, an unknown model name) is one time series query: guide
     inference-api/api-overview.md, "How many requests it refused, and why".
 
     Per model: concurrency-budget (gate) rejections, KV-cache-utilization (KV guard)
@@ -562,7 +573,7 @@ async def get_rejections_timeline(
         segment_minutes,
     )
 
-    return RejectionsTimelineResponse(
+    response = RejectionsTimelineResponse(
         by_model=by_model,
         by_api_gateway_key_name=by_api_gateway_key_name,
         by_routing_model_id=by_routing_model_id,
@@ -571,6 +582,31 @@ async def get_rejections_timeline(
         passthrough_total=passthrough_total,
         segment_minutes=segment_minutes,
         timezone=local_tz.key,
+    )
+    return response if include_segments else _totals_only(response)
+
+
+def _totals_only(response: RejectionsTimelineResponse) -> RejectionsTimelineResponse:
+    """The read without its segments: every series keeps its totals, its days empty. A
+    fresh agent read 29,000 characters of zero segments to learn that nothing was
+    refused; the totals answer that in a few hundred."""
+
+    def without_days[Series: BaseModel](series: Series) -> Series:
+        return series.model_copy(update={"days": []})
+
+    return response.model_copy(
+        update={
+            "by_model": [without_days(each) for each in response.by_model],
+            "by_api_gateway_key_name": [
+                without_days(each) for each in response.by_api_gateway_key_name
+            ],
+            "by_routing_model_id": [without_days(each) for each in response.by_routing_model_id],
+            "passthrough_by_api_gateway_key_name": [
+                without_days(each) for each in response.passthrough_by_api_gateway_key_name
+            ],
+            "llm_total": without_days(response.llm_total),
+            "passthrough_total": without_days(response.passthrough_total),
+        }
     )
 
 

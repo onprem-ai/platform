@@ -249,7 +249,7 @@ export function useMonitoring() {
     try {
       const response = await axios.get<RejectionsTimelineResponse>(
         `${API_BASE}/gateway/rejections-timeline`,
-        { params: { days } },
+        { params: { days, include_segments: true } },
       )
       rejectionsTimeline.value = response.data
     } catch (err: unknown) {

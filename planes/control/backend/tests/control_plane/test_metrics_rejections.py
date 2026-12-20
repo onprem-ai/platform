@@ -89,7 +89,7 @@ async def test_an_empty_window_still_carries_both_aggregate_lanes(rejections_api
     client, application, _sessions = rejections_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics()
 
-    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert response.status_code == 200
     body = response.json()
@@ -116,12 +116,32 @@ async def test_an_empty_window_still_carries_both_aggregate_lanes(rejections_api
     assert body["segment_minutes"] == 30
 
 
+async def test_without_segments_every_series_answers_its_totals_only(rejections_api) -> None:
+    """A fresh agent read 29,000 characters of zero segments to learn that nothing was
+    refused: the default answers the totals, and the page asks for its grid."""
+    client, application, _sessions = rejections_api
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics()
+
+    totals = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    grid = await client.get(
+        "/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True}
+    )
+
+    assert totals.status_code == 200, totals.text
+    body = totals.json()
+    for lane in (body["llm_total"], body["passthrough_total"]):
+        assert lane["days"] == []
+        assert (lane["gate_total"], lane["deadline_total"], lane["kv_guard_total"]) == (0, 0, 0)
+    assert len(totals.text) < 1000, len(totals.text)
+    assert len(grid.text) > 10 * len(totals.text)
+
+
 async def test_the_window_reads_seven_queries_grouped_by_operation(rejections_api) -> None:
     client, application, _sessions = rejections_api
     queries = FakeVictoriaMetrics()
     application.state.victoria_metrics_queries = queries
 
-    await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert queries.queries_seen == [
         GATE_BY_MODEL,
@@ -198,7 +218,7 @@ async def test_rejections_are_attributed_and_split_by_traffic_family(rejections_
         }
     )
 
-    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert response.status_code == 200
     body = response.json()
@@ -270,7 +290,7 @@ async def test_a_debug_path_series_counts_with_the_passthrough_family(rejections
         }
     )
 
-    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert response.status_code == 200
     body = response.json()
@@ -308,7 +328,7 @@ async def test_unattributed_refusals_count_in_the_aggregate_lanes(rejections_api
         }
     )
 
-    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert response.status_code == 200
     body = response.json()
@@ -323,7 +343,7 @@ async def test_a_victoria_metrics_failure_is_a_502_with_the_reason(rejections_ap
         error=RuntimeError("Cannot reach VictoriaMetrics: ConnectError: connection refused")
     )
 
-    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3})
+    response = await client.get("/api/v1/usage/gateway/rejections-timeline", params={"days": 3, "include_segments": True})
 
     assert response.status_code == 502
     assert "Cannot reach VictoriaMetrics" in response.json()["detail"]

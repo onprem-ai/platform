@@ -1373,6 +1373,7 @@ def test_every_long_skill_and_published_document_starts_with_its_table_of_conten
 _SKILL_NAMES_FROM_ELSEWHERE = {
     "ai-deploy.yaml": "the deploy profile's own file (the format's file layout)",
     "compose.yaml": "the deploy profile's Compose file (the format's file layout)",
+    "README.md": "the deploy profile's README (the catalog's Writing profile texts)",
     "config.json": "a Hugging Face checkpoint's configuration file",
     "num_nextn_predict_layers": "a field of a Hugging Face checkpoint's config.json",
     "--gpu-memory-utilization": "a vLLM option",

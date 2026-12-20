@@ -62,6 +62,17 @@ more than one endpoint, `passthrough_smoke_test` is `null` and the model has no
 example there; the profile's publisher adds one under
 `api.passthrough[].smoke_test`.
 
+The list also gives every declared endpoint as `passthrough_endpoints`, each with
+its `method` and its full API gateway `path`, also when there are several. A model
+whose profile declares image output (`model.capabilities.output` names `image`,
+given as `image_output`) gets the image panel on the **Playground** page. The panel
+generates at the declared `POST .../v1/images/generations` endpoint (or at the
+smoke test's path, when the profile declares one endpoint only) and, when the
+profile declares `POST .../v1/images/edits`, edits 1 to 10 reference images you
+upload. The smoke test body's fields beyond `prompt`, `size`, `n` and
+`response_format` (such as `enhance_prompt`) are shown as editable JSON and sent
+with every request.
+
 A `multipart` request is a list of form parts in the order they are sent. Each
 part has a `name` and either a `value` (a text field) or a `file`: a sample file
 of the deploy profile, given with its `filename`, its `content_type` and its

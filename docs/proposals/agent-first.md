@@ -1,16 +1,22 @@
-# Agent driven development
+# Agent-first
 
 Status: proposed, 2026-12-20
 
 ## The philosophy
 
-Test driven development writes the test before the code: the test says what
-"done" means, and code is finished when the test passes. Agent driven
-development takes the same idea one level up. The specification is a pool of
-real operator tasks, said the way an operator says them. A fresh AI agent
-does each task through the platform. The platform is finished for a task when
-the agent does it correctly, without detours, and without going around the
-platform.
+Agent-first leans on mobile-first. Mobile-first did not drop the desktop: it
+designed for the harder constraint first (a small screen, a slow network, a
+thumb), and the desktop got a better product for it. Agent-first designs for
+the harder user first: an agent pays for every character it reads, cannot
+guess what a field means, and does not improvise around a missing operation
+the way a person clicks around a missing button. People get a better product
+for it too.
+
+It is measured the way test driven development measures code: the test says
+what "done" means before the work starts. The specification is a pool of real
+operator tasks, said the way an operator says them. A fresh AI agent does each
+task through the platform. The platform is finished for a task when the agent
+does it correctly, without detours, and without going around the platform.
 
 The reason is adoption. A framework or a library adds value only if it makes
 agents more efficient and agents embrace it. An agent that goes around a piece
@@ -24,8 +30,8 @@ production inference on a cluster needs more than a vLLM or SGLang container:
 the same end state every time, evidence when something fails, updates with a
 way back, keys per team, an audit trail, more than one machine behind one
 address. That value reaches an operator only if their agent understands the
-platform and prefers it to the container it could start by hand. Agent driven
-development makes that measurable, release by release.
+platform and prefers it to the container it could start by hand. Agent-first
+makes that measurable, release by release.
 
 It also closes the gap between human requirements and agentic work. A human
 states a requirement as a task in their own words; the agent turns it into
@@ -78,7 +84,10 @@ proposal takes from it, and what it adds:
   [Agent-first Driven Development](https://zenodo.org/records/18649417)
   (Masaomi Hatakeyama, 2026) design the agent interface first and add
   human UIs as one client among many; Agents First asks for "visible outputs"
-  and tracks tool success rate and tool selection accuracy.
+  and tracks tool success rate and tool selection accuracy. This proposal
+  shares their name and their first step. It differs in what it measures
+  (whether agents go around the platform) and in keeping the UI as the place
+  where people watch what agents do.
 - **Checked results, a reset state, a private split.** MCP benchmarks show how
   to measure without a judge's opinion:
   [MCPMark](https://proceedings.iclr.cc/paper_files/paper/2026/file/8138d211ce8790fdfbeeeb9781838a37-Paper-Conference.pdf)
@@ -93,13 +102,14 @@ proposal takes from it, and what it adds:
   harness before we build our own.
 
 Not found elsewhere: going around a tool the agent already has, used as the
-adoption signal for an infrastructure platform; and the rule that every agent
-operation must be observable by people in the UI.
+adoption signal; the rule that every agent operation must be observable by
+people in the UI; humans reading while agents write as the expected way of
+working; and all of it applied to operating infrastructure rather than to
+writing code.
 
-The name "agent driven development" is used elsewhere for agents that write
-software ([getadd.dev](https://getadd.dev/),
-[Remo H. Jansen, 2025](https://dev.to/remojansen/agent-driven-development-add-the-next-paradigm-shift-in-software-engineering-1jfg)),
-which is not what this proposal means.
+We do not call it "agent driven development", because that name is used for
+agents that write software ([getadd.dev](https://getadd.dev/),
+[Remo H. Jansen, 2025](https://dev.to/remojansen/agent-driven-development-add-the-next-paradigm-shift-in-software-engineering-1jfg)).
 
 ## What exists today
 
@@ -342,4 +352,3 @@ What the pool shows:
   after the first measured release.
 - Q6. Whether to run the pool with an existing harness such as AXIS, or to
   extend our own from #112.
-- Q7. The name of the practice (see "Related work").

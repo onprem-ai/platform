@@ -83,10 +83,9 @@ Before you call an operation the first time, read its arguments with
   docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md (`time_series_read`,
   operation `query`): the median and highest cores, the throttled share, the peak host
   memory, memory limit hits and out-of-memory kills, once for the start-up window and once
-  for the benchmark's window (an offset for a window that ended earlier). Then open the
-  guide's table "From the measurement to the profile" and set each reservation, limit and
-  `hardware.memory.host_bytes` from its row; never leave a value as it was guessed, copied
-  or set from memory. Write each value in the journal with the row it came from.
+  for the benchmark's window (an offset for a window that ended earlier). Set each value from
+  the guide's table "From the measurement to the profile", never from memory; journal each
+  with its row.
 - A run that failed answers why; fix the cause and run it again. After a full run, keep
   the benchmark file and the path the run answers for it: they are written down with the
   measurement. A memory-only run that you stopped writes no benchmark file;

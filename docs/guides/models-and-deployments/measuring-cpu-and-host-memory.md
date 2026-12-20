@@ -167,14 +167,8 @@ Measured from the metrics store, replica `<id>`, start-up 10:02–10:13 UTC, ful
 | inference | start-up | 1.1 | 3.8 | 0 % | 6.9 GiB |
 | inference | benchmark | 1.4 | 2.6 | 0 % | 5.2 GiB |
 
-| Value | Set | Rule (from the table above) |
-|---|---|---|
-| `reservations.cpus` | 2 | median 1.4 cores, rounded up |
-| `limits.cpus` | 4 | highest 2.6 cores × 1.5 = 3.9, rounded up |
-| `reservations.memory` | 7G | peak 6.9 GiB, rounded up |
-| `limits.memory` | 9G | peak 6.9 GiB × 1.25 = 8.6, rounded up; 2.1 GiB above the peak |
-| `hardware.memory.host_bytes` | 9 GiB | the sum of the memory limits |
-```
+Set (rule): reservations 2 CPUs (median 1.4, up) and 7G (peak 6.9, up); limits 4 CPUs
+(2.6 × 1.5, up) and 9G (6.9 × 1.25, up); `host_bytes` 9 GiB (sum of limits).
 
 Name the queries' windows, every container, the values set and the rule each came from. A
 profile whose limits were set before this guide says in its next journal entry that the

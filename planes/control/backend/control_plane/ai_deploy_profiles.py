@@ -168,9 +168,9 @@ class AiDeployCapabilities(BaseModel):
     # The deployment answers typed decisions (a decision endpoint such as
     # ``POST /v1/decisions`` declared by one of its APIs).
     decisions: bool
-    # The deployment is made to read documents: page images to their text (format 1.2.0;
-    # a profile of an earlier version leaves it out).
-    ocr: bool = False
+    # The deployment is made to read documents: page images to their text. None in a
+    # profile of a version before 1.2.0, which does not define it.
+    ocr: bool | None = None
     max_context_length: int | None = None
 
 
@@ -819,7 +819,7 @@ def profile_capabilities(document: AiDeployProfileDocument) -> list[Capability]:
         "audio-gen": "audio" in outputs,
         "image-gen": "image" in outputs or _declares_endpoint(document, IMAGE_GENERATION_ENDPOINTS),
         "video-gen": "video" in outputs,
-        "ocr": capabilities.ocr,
+        "ocr": bool(capabilities.ocr),
         "embeddings": capabilities.embedding and not reranking,
         "reranking": reranking,
         "decisions": bool(capabilities.decisions),

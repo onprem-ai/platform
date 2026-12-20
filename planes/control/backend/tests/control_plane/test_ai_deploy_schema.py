@@ -163,7 +163,7 @@ def test_a_newer_major_version_is_refused_naming_the_update() -> None:
     document = _marker()
     document["$schema"] = "https://schemas.onprem.ai/ai-deploy-profiles/v2.0.0/ai-deploy.schema.json"
     reason = _refusal(document)
-    assert "a newer major version than this control plane reads (up to 1.1.0)" in reason
+    assert "a newer major version than this control plane reads (up to 1.2.0)" in reason
     assert "Update the control plane" in reason
 
 
@@ -183,7 +183,7 @@ def test_a_newer_minor_version_is_read_with_the_newest_shipped_one() -> None:
     document["runtime"]["warmup_requests"] = 8
     readable, version = readable_profile_document(document)
     assert version.declared_version == (1, 4, 0)
-    assert version.validated_version == (1, 1, 0)
+    assert version.validated_version == (1, 2, 0)
     assert "warmup_requests" not in readable["runtime"]
     assert document["runtime"]["warmup_requests"] == 8
     parsed = parse_ai_deploy_profile(document)

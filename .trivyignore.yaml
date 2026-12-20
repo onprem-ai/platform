@@ -7,28 +7,4 @@
 # suppression (CLAUDE.md, static-analysis suppressions; SECURITY.md, supply-chain
 # policy). An entry is removed in the change that takes the fixed version.
 
-vulnerabilities:
-  # sqlite-libs 3.54.1-r0 in the arm64 images of backend, api-gateway and update-sidecar
-  # (HIGH: arbitrary command execution through the sqlite shell's .recover command). The
-  # fix, 3.54.1-r1, is in the amd64 images; Alpine's arm64 index did not serve it on
-  # 2026-12-17, a day after its x86_64 build. The images run no sqlite shell. Approved
-  # by the human on 2026-12-17 (A1: pin per architecture, accept this for arm64 only).
-  # Removed with the arm64 pin when Alpine serves the fix for arm64.
-  - id: CVE-2026-119586
-    purls:
-      - "pkg:apk/alpine/sqlite-libs@3.54.1-r0?arch=aarch64"
-    expired_at: 2026-12-31
-    statement: "arm64 only: Alpine's arm64 index does not serve sqlite-libs 3.54.1-r1 yet; the images run no sqlite shell"
-  # busybox, busybox-binsh and ssl_client 1.37.0-r32 in the arm64 images of frontend,
-  # backend, api-gateway and update-sidecar (HIGH: a denial of service through a heap
-  # overflow in busybox's ash shell, with crafted shell input). The fix, 1.37.0-r33, is in
-  # the amd64 images as 1.37.0-r34; Alpine's arm64 index did not serve it on 2026-12-17.
-  # Approved by the human on 2026-12-17. Removed with the arm64 pin when Alpine serves the
-  # fix for arm64.
-  - id: CVE-2026-38754
-    purls:
-      - "pkg:apk/alpine/busybox@1.37.0-r32?arch=aarch64"
-      - "pkg:apk/alpine/busybox-binsh@1.37.0-r32?arch=aarch64"
-      - "pkg:apk/alpine/ssl_client@1.37.0-r32?arch=aarch64"
-    expired_at: 2026-12-31
-    statement: "arm64 only: Alpine's arm64 index does not serve busybox 1.37.0-r33 or later yet"
+vulnerabilities: []

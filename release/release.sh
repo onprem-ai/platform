@@ -245,19 +245,16 @@ if [[ "$(git -C "$REPO_ROOT" rev-parse main)" != "$(git -C "$REPO_ROOT" rev-pars
     fail "main is out of sync with origin/main (behind or diverged); reconcile with origin and re-run."
   fi
 fi
-# Every control plane release image builds from this tree before the tag: a
-# pinned Alpine or Python package its index no longer serves stops the cut here,
-# with the package manager's reason, instead of failing the publish after the tag
-# (v4.6.0-rc.1 and rc.2). RELEASE_SKIP_IMAGE_CHECK=1 skips it on a machine
+# Every control plane release image builds from this tree before the tag: an
+# image that does not build (a Python package its index no longer serves, a
+# Dockerfile error) stops the cut here, with the build's own reason, instead of
+# failing the publish after the tag. RELEASE_SKIP_IMAGE_CHECK=1 skips it on a machine
 # without Docker; the publish workflow builds the images either way.
 if [[ "${RELEASE_SKIP_IMAGE_CHECK:-}" != 1 ]]; then
   # The check builds images, so it needs a Docker daemon that answers. Without
   # one, every later step would fail for that reason alone and name another.
   docker info >/dev/null 2>&1 ||
     fail "the image check before the cut builds every control plane image, and Docker does not answer on this machine (docker info failed). Start Docker and re-run, or re-run with RELEASE_SKIP_IMAGE_CHECK=1: the publish workflow builds and scans the images either way, so a broken image then fails the publish run instead of this cut. Nothing was cut."
-  log "Comparing every pinned Alpine package with Alpine's index (dev/alpine-pins.sh)"
-  "$REPO_ROOT/dev/alpine-pins.sh" ||
-    fail "Alpine no longer serves the pinned packages above, so the images would not build. Read each advisory, run dev/alpine-pins.sh --update, record the approval, commit, and re-run. Nothing was cut."
   log "Building every control plane release image from this tree (dev/build-control-plane-images.sh)"
   "$REPO_ROOT/dev/build-control-plane-images.sh" ||
     fail "a control plane release image does not build from this tree (the lines above say why); fix it on main and re-run. Nothing was cut."

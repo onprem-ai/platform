@@ -1,13 +1,13 @@
-"""The control plane's three Python images (the backend, the API gateway, the
-update-sidecar) are built on one Alpine base image, pinned by digest, and every
-package the control plane's Alpine images upgrade or add (the three, the edge proxy,
-the object storage setup) is pinned to an exact version.
+"""The control plane's Alpine images (the backend, the API gateway, the update-sidecar
+and the edge proxy) pin their base image by digest and name no package with an exact
+version.
 
-Alpine keeps only the current build of each package, so a pinned version that is
-replaced fails the build instead of installing a different one: the pin is what makes a
-rebuild install the same bytes (SECURITY.md, supply-chain policy). One digest and one
-version of each shared package for the three, so an image is never left behind when
-the others move.
+Alpine's index keeps only the newest build of each package, so an exact version stops
+installing on the day Alpine replaces it, and every image that names it stops building
+(SECURITY.md, supply-chain policy). Each image upgrades its base image's packages in
+its build instead, and the release's image scan is the gate on the result. One base
+digest for the three Python images, so an image is never left behind when the others
+move.
 """
 
 import re
@@ -19,9 +19,7 @@ PYTHON_IMAGES = {
     "api-gateway": REPOSITORY_ROOT / "planes" / "control" / "api-gateway" / "Dockerfile",
     "update-sidecar": REPOSITORY_ROOT / "planes" / "control" / "update-sidecar" / "Dockerfile",
 }
-
-
-#: The other Alpine images, which share the package pins with the three.
+#: The other Alpine images.
 OTHER_ALPINE_IMAGES = {
     "frontend": REPOSITORY_ROOT / "planes" / "control" / "frontend" / "Dockerfile",
 }
@@ -33,8 +31,10 @@ def _runtime_stage(dockerfile: Path) -> str:
     return text[text.rindex("\nFROM ") :]
 
 
-def _arguments(stage: str) -> dict[str, str]:
-    return dict(re.findall(r"^ARG ([A-Z0-9_]+_VERSION)=(\S+)$", stage, re.MULTILINE))
+def _commands(stage: str) -> list[str]:
+    """The stage's RUN instructions without comments, each split into its commands."""
+    instructions = re.findall(r"^RUN ((?:[^\n]*\\\n)*[^\n]*)", stage, re.MULTILINE)
+    return [command.strip() for instruction in instructions for command in instruction.replace("\\\n", " ").split("&&")]
 
 
 def test_the_three_python_images_use_one_alpine_base_digest() -> None:
@@ -46,38 +46,33 @@ def test_the_three_python_images_use_one_alpine_base_digest() -> None:
     assert len({next(iter(found)) for found in digests.values()}) == 1, digests
 
 
-def test_every_package_an_image_adds_is_pinned_to_an_exact_version() -> None:
-    for name, dockerfile in ALPINE_IMAGES.items():
-        stage = _runtime_stage(dockerfile)
-        installs = re.findall(r"apk add --no-cache((?:[^\n]*\\\n)*[^\n]*)", stage)
-        assert installs, f"{name} adds no packages; its upgrades are pinned there"
-        arguments = _arguments(stage)
-        for install in installs:
-            # The packages run up to the next command of the same RUN.
-            packages = install.replace("\\\n", " ").split("&&", 1)[0]
-            for package in re.findall(r'"?([a-z0-9][a-z0-9.+_-]*(?:=[^"\s\\]+)?)"?', packages):
-                if package.startswith("-"):
-                    continue
-                assert "=" in package, f"{name} adds {package} without an exact version"
-                version = package.split("=", 1)[1]
-                resolved = re.sub(r"\$\{([A-Z0-9_]+)\}", lambda match: arguments[match.group(1)], version)
-                assert re.fullmatch(r"[0-9][0-9a-z._+]*-r[0-9]+", resolved), (
-                    f"{name} pins {package} to {resolved!r}, not an Alpine package version"
-                )
-
-
-def test_the_shared_packages_have_one_version() -> None:
-    versions: dict[str, set[str]] = {}
-    for dockerfile in ALPINE_IMAGES.values():
-        for argument, value in _arguments(_runtime_stage(dockerfile)).items():
-            versions.setdefault(argument, set()).add(value)
-    assert {argument: found for argument, found in versions.items() if len(found) > 1} == {}
-
-
 def test_every_alpine_base_image_is_pinned_by_digest() -> None:
     for name, dockerfile in ALPINE_IMAGES.items():
         for line in re.findall(r"^FROM (?:--platform=\S+ )?(\S+)", dockerfile.read_text(), re.MULTILINE):
             assert re.search(r"@sha256:[0-9a-f]{64}$", line), f"{name}: FROM {line} is not pinned by digest"
+
+
+def test_every_image_upgrades_its_base_images_packages() -> None:
+    for name, dockerfile in ALPINE_IMAGES.items():
+        assert "apk upgrade --no-cache" in _commands(_runtime_stage(dockerfile)), (
+            f"{name} does not upgrade its base image's packages, so it ships the base image's known findings"
+        )
+
+
+def test_no_package_is_named_with_an_exact_version() -> None:
+    for name, dockerfile in ALPINE_IMAGES.items():
+        stage = _runtime_stage(dockerfile)
+        for command in _commands(stage):
+            if not command.startswith("apk "):
+                continue
+            for word in command.split()[2:]:
+                assert not re.search(r"[=<>~]", word), (
+                    f"{name} runs `{command}`: {word} names a version, and Alpine stops serving a version "
+                    "on the day it replaces it"
+                )
+        assert not re.search(r"^ARG [A-Z0-9_]+_VERSION=\S+-r[0-9]+$", stage, re.MULTILINE), (
+            f"{name} still declares an Alpine package version"
+        )
 
 
 def test_no_image_keeps_the_base_images_pip() -> None:

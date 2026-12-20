@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build every control plane release image from this tree, the way the release
 # builds them, and push nothing. It catches before a release what only the
-# release's own build would otherwise find: an apk or pip pin the upstream
-# index no longer serves, a moved base image, a Dockerfile that no longer
-# builds. The list is release/control-plane-images.txt; the release workflow,
+# release's own build would otherwise find: a pip pin the upstream index no
+# longer serves, an Alpine package that is gone, a base image that is gone, a
+# Dockerfile that no longer builds. The list is release/control-plane-images.txt; the release workflow,
 # the machine e2e and the compose renderer must name the same set, and this
 # script fails naming each one that differs.
 #

@@ -162,6 +162,8 @@ export interface AggregateRejectionSeries {
 }
 
 export interface RejectionsTimelineResponse {
+  /** Every refusal in the window by its reason, the most refused first. */
+  rejections_by_reason: { reason: string; total: number }[]
   by_model: RoutingModelRejectionSeries[]
   by_api_gateway_key_name: ApiGatewayKeyRejectionSeries[]
   by_routing_model_id: RoutingModelPassthroughRejectionSeries[]

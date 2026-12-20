@@ -1,2 +1,0 @@
-{"mcpServers": {"platform": {"type": "http", "url": "https://127.0.0.1:3443/mcp",
-  "headers": {"Authorization": "Bearer ${PLATFORM_MCP_API_KEY}"}}}}

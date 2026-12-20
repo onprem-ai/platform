@@ -431,7 +431,10 @@ async def get_rejections_timeline(
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
 ) -> RejectionsTimelineResponse:
-    """Rejections broken down by routing model, API gateway key, and traffic family.
+    """Rejections broken down by routing model, API gateway key, and traffic family:
+    the Usage page's grid, long, of three reasons only. Every refusal by reason (a
+    missing key, an unknown model name) is one time series query: guide
+    inference-api/api-overview.md, "How many requests it refused, and why".
 
     Per model: concurrency-budget (gate) rejections, KV-cache-utilization (KV guard)
     rejections, and first-token deadline timeouts as separate series, split by

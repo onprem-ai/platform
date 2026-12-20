@@ -59,7 +59,7 @@ def test_it_creates_all_four_secrets_in_the_shapes_their_consumers_require(
     for name in SECRET_NAMES:
         path = secrets_directory / name
         assert path.read_text(encoding="utf-8").strip() != ""
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert path.stat().st_mode & 0o777 == 0o444
         assert f"created {path}" in result.stdout
     access_key = (secrets_directory / "object_storage_access_key").read_text().strip()
     secret_key = (secrets_directory / "object_storage_secret_key").read_text().strip()
@@ -118,7 +118,7 @@ def test_a_stray_tmp_file_from_an_earlier_interrupted_run_is_replaced_not_truste
     assert f"created {secrets_directory / 'session_key'}" in result.stdout
     assert not (secrets_directory / "session_key.tmp").exists()
     assert (secrets_directory / "session_key").read_text().strip() != "half-written"
-    assert (secrets_directory / "session_key").stat().st_mode & 0o777 == 0o600
+    assert (secrets_directory / "session_key").stat().st_mode & 0o777 == 0o444
 
 
 def test_an_interrupted_run_that_left_an_empty_file_is_repaired(tmp_path: Path) -> None:
@@ -147,3 +147,34 @@ def test_an_argument_it_does_not_understand_is_refused_by_name(tmp_path: Path) -
     assert result.returncode != 0
     assert "--into" in result.stderr
     assert not secrets_directory.exists()
+
+
+def test_a_container_user_other_than_the_developer_can_read_every_secret(
+    tmp_path: Path,
+) -> None:
+    """The API gateway reads its database password as uid 1000, which is not the
+    developer on every machine (#107): each file is readable by every user, and the
+    directory, open to the developer only, keeps the files private on the machine."""
+    secrets_directory = tmp_path / ".secrets"
+    run_script(secrets_directory)
+
+    assert secrets_directory.stat().st_mode & 0o777 == 0o700
+    for name in SECRET_NAMES:
+        assert (secrets_directory / name).stat().st_mode & 0o004, name
+
+
+def test_a_second_run_makes_secrets_of_an_earlier_mode_readable(tmp_path: Path) -> None:
+    """A machine set up before #107 has its secrets at 0600; the next start repairs
+    them and keeps their values."""
+    secrets_directory = tmp_path / ".secrets"
+    run_script(secrets_directory)
+    for name in SECRET_NAMES:
+        (secrets_directory / name).chmod(0o600)
+    before = {name: (secrets_directory / name).read_text() for name in SECRET_NAMES}
+
+    result = run_script(secrets_directory)
+
+    assert result.returncode == 0, result.stderr
+    for name in SECRET_NAMES:
+        assert (secrets_directory / name).stat().st_mode & 0o777 == 0o444, name
+    assert {name: (secrets_directory / name).read_text() for name in SECRET_NAMES} == before

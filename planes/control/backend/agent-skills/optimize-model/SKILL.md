@@ -8,10 +8,15 @@ description: >-
   benchmark once on the result. Use when the operator asks to optimize, tune, speed up or
   benchmark a model, to add a model to a catalog, or to find better settings for its
   compose.yaml.
+metadata:
+  task: tune or benchmark a model
+  operations: inference_services.replicas_benchmark_start
 ---
 
-The method, the probe and the answer checks are in docs:guides/tuning-model-performance.md.
-Read it before you start. A guided search, not a grid: find by reading the few levers this
+The method and the probe are in docs:guides/models-and-deployments/optimizing-model-deployments.md, the
+research and the answer checks in docs:guides/models-and-deployments/adding-a-new-model.md, the
+benchmark's workloads in docs:guides/models-and-deployments/measuring-model-performance.md. Read the
+first before you start. A guided search, not a grid: find by reading the few levers this
 model, checkpoint, engine and GPU have; check the answers before any speed number; change one
 lever per round and measure it with a short probe; run the full benchmark once, on the chosen
 settings.
@@ -19,9 +24,9 @@ settings.
 ## 0. Agree on the plan and keep the clock
 
 - Find the model: the inference service, its deploy profile and catalog, the GPUs its replica
-  runs on (`inference_services_read`). Read the profile's `compose.yaml`, `ai-deploy.yaml`
-  and latest `journal/` entries (`model_catalog_read`, operation `catalogs_files_read`): what
-  was tried before.
+  runs on (`inference_services_read`, operation `get`). Read the profile's `compose.yaml`,
+  `ai-deploy.yaml` and latest journal entries (`model_catalog_read`, operation
+  `catalogs_files_read`): what was tried before.
 - Propose the plan to the operator: the draft, the test service and its GPUs, the goal
   (single-user speed, throughput at many users, long context, or a balance), the time budget,
   and the levers in the order you will try them. Wait for the confirmation. With it, you
@@ -33,8 +38,8 @@ settings.
 
 ## 1. Research before you touch a GPU
 
-Most of the result is decided here, by reading; up to half an hour. The guide's "Research"
-section lists what to read.
+Most of the result is decided here, by reading; up to half an hour. "Research" in
+docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 - **Precision: FP8 by default.** The model weights, the KV cache and any drafter are FP8, or
   a smaller format where the publisher or engine recommends one for this GPU (NVFP4 on
@@ -64,12 +69,12 @@ section lists what to read.
   `catalogs_files_duplicate_deploy_profile`), or create a draft (`model_catalog_change`,
   operation `catalogs_drafts_create`).
 - Give the profile its own model name, in `ai-deploy.yaml` (`api.routing_model_id`) and in
-  `compose.yaml` (the served model name), for example with `-tuning`, so the test service
-  gets no client's request. Commit it (`model_catalog_change`, operation
+  `compose.yaml` (the served model name), for example ending in -tuning, so the test
+  service gets no client's request. Commit it (`model_catalog_change`, operation
   `catalogs_files_commit`).
 - Deploy it as the test service on the agreed GPUs (`inference_services_change`, operation
-  `deploy`, with `dry_run` first), and wait until its replica is ready (`wait_seconds`
-  between checks). docs:guides/deploying-models.md explains the deploy.
+  `deploy`, as a dry run first), and wait until its replica is ready, with a pause between
+  checks. docs:guides/models-and-deployments/deploying-models.md explains the deploy.
 
 ## 3. Check the answers before any speed number
 
@@ -77,7 +82,7 @@ A faster model that answers worse is a failed result. With the baseline settings
 through the path clients use: every reasoning mode, tool calls (parallel ones if claimed), an
 answer built from a tool result, every input type and API the card claims, a fixed set of
 short questions with known answers repeated several times, and a hidden fact at increasing
-context lengths up to the card's maximum. Read the start-up log (docs:guides/model-logs.md):
+context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
 weights, KV cache tokens, kernels and backends chosen, every warning. Repeat the checks in
 every round that can change answers: precision, quantization, speculative settings that are
 not lossless.
@@ -110,29 +115,39 @@ For each lever, one at a time:
 
 - Choose against the goal from step 0; without one, the best single-user speed that keeps
   most of the throughput. Say what the choice gives up.
+- Set the containers' CPU and memory reservations and limits from the last probe's highest
+  level, read from the metrics store by the rules of
+  docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md; never keep a limit
+  copied from another profile or guessed.
 - Commit the chosen settings, redeploy, and run the full benchmark on exactly them
   (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; read it
-  with `inference_services_read`, operation `replicas_benchmark_get`, until it is no longer
-  `running`). Read the replica's GPU memory every half minute while it runs: the highest
-  value is the peak (the `measure-gpu-memory` skill). If the machine was lost, bring it back
+  with `inference_services_read`, operation `replicas_benchmark_get`, until it has
+  finished). Read the replica's GPU memory every half minute while it runs: the highest
+  value is the peak (the skill `measure-gpu-memory`). After it, read every container's CPU
+  and host memory of the start-up and of the run (`time_series_read`, operation `query`, the
+  guide's queries) and check them: no throttling above 1 %, no memory limit hit, the limits
+  near the rules. If the machine was lost, bring it back
   and start again; if the run failed for another reason, find why before you run it again.
 - When the full benchmark fails on one workload (a failed request, an engine crash, a
   collapse at some level), never rerun the whole benchmark to test the fix: the workloads that
   passed take most of its hour. Find the cause, change one setting, then run only the failing
-  workload against the replica (`replicas_benchmark_start` with `workloads` naming it, or the
-  load generator with `-workload <name>`) up to and past the level where it failed. Run the
-  full benchmark again only after that workload passes, once, on the final settings.
+  workload against the replica (`inference_services_change`, operation
+  `replicas_benchmark_start` with only that workload) up to and past the level where it
+  failed. Run the full benchmark again only after that workload passes, once, on the final
+  settings.
 
 ## 6. Finish
 
-- Commit the run's `benchmark_file` as it is, at its `benchmark_file_path` under the profile
-  (`benchmarks/<YYYY-MM-DD>-<HHMM>Z-llmperfbench.yaml`), with only a `journal:` line added
-  naming the session's entry. Never edit its figures and never replace another run's file.
-  Its numbers belong to the compose file it measured, so measure the committed settings.
-- Write the measured GPU memory into `ai-deploy.yaml` and the session's journal entry
-  (`journal/<date>-<topic>.md`): the GPU, the engine and image, the precision of weights, KV
+- Commit the benchmark file the run answers, as it is, at the path the run answers for it
+  under the profile, with only the line added that names the session's journal entry
+  (docs:guides/models-and-deployments/measuring-model-performance.md says how). Never edit its figures and never replace another run's file. Its
+  numbers belong to the compose file it measured, so measure the committed settings.
+- Write the measured GPU memory into `ai-deploy.yaml` and the session's journal entry (named
+  as the guide's "The journal" says): the GPU, the engine and image, the precision of weights, KV
   cache and drafter with the reasons, every round with its numbers, failed rounds included,
-  and the ideas not tried.
+  the measured CPU and host memory per container with the reservations, limits and
+  `hardware.memory.host_bytes` set from them (the guide's "The journal"), and the ideas not
+  tried.
 - Set the model name back to the published one, in both files, and commit; check the profile
   (`model_catalog_read`, operation `deploy_profiles_check`).
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm

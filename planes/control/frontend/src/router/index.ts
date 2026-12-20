@@ -144,7 +144,8 @@ const router = createRouter({
     },
     {
       // One deploy profile's overview: its GPU memory, benchmarks and check results,
-      // drawn from its files. Addressed like a directory on a git hosting site, with the
+      // drawn from its files; with `?tab=revisions`, the commits that changed it.
+      // Addressed like a directory on a git hosting site, with the
       // model catalog in place of owner/repo: /models/<catalog>/tree/<deploy profile
       // path> (deploy-profile-routes.ts).
       path: '/models/:modelCatalogId/tree/:deployProfilePath+',
@@ -153,7 +154,7 @@ const router = createRouter({
       props: (route) => ({
         modelCatalogId: route.params.modelCatalogId,
         deployProfilePath: joinedPath(route.params.deployProfilePath),
-        view: 'overview',
+        view: route.query.tab === 'revisions' ? 'revisions' : 'overview',
       }),
       meta: { title: 'Models', pageKey: 'deploy-profile-page' }
     },
@@ -174,7 +175,8 @@ const router = createRouter({
     {
       // Deploy one deploy profile; the pair arrives as `?catalog=` and `?profile=` (a
       // deploy profile path is unique only within its model catalog), passed as props.
-      // `?service=` preselects one of the profile's running inference services.
+      // `?service=` preselects one of the profile's running inference services;
+      // `?revision=` deploys the profile as that commit of its catalog holds it.
       path: '/deploy',
       name: RouteNames.Deploy,
       component: DeployPage,
@@ -182,6 +184,7 @@ const router = createRouter({
         modelCatalogId: queryValue(route.query.catalog),
         deployProfilePath: queryValue(route.query.profile),
         inferenceServiceId: queryValue(route.query.service),
+        modelCatalogRevisionId: queryValue(route.query.revision),
       }),
       meta: { title: 'Deploy' }
     },
@@ -263,9 +266,10 @@ const router = createRouter({
       meta: { title: 'Updates' }
     },
     {
-      // One address per page: /docs/<group>/<page>. /docs and /docs/<group> open
+      // One address per page: /docs/<group>/<topic>/<page>, or /docs/<group>/<page>
+      // for a page without a topic. /docs and /docs/<group> open
       // the first page (of the first group, of that group).
-      path: '/docs/:group?/:page?',
+      path: '/docs/:group?/:page*',
       name: RouteNames.Docs,
       component: DocumentationPage,
       meta: { title: 'Documentation' }

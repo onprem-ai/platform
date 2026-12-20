@@ -3,9 +3,9 @@
 `planes/control/backend/pyproject.toml` carries the release version, and an annotated
 `v<version>` tag on that commit is what makes a release. The running process reads the version
 back out of its installed distribution metadata, so a literal version anywhere else in
-`control_plane/` would silently keep advertising a version the build never carried. The one place
-the version leaves the process is `/api/version`, which the browser reads to label the control
-plane; the inference node's own version is a separate per-node number on the Servers page.
+`control_plane/` would silently keep advertising a version the build never carried. The places
+the version leaves the process are `/api/version`, which the browser reads to label the control
+plane, and `/llms.txt`, which tells an agent the release it operates; the inference node's own version is a separate per-node number on the Servers page.
 """
 
 from collections.abc import AsyncIterator

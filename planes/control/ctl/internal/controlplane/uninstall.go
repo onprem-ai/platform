@@ -141,7 +141,7 @@ func (u Uninstaller) Uninstall(ctx context.Context, plan UninstallPlan) error {
 	// The installed release's record stays with the data: it names the release that
 	// wrote the data, the only one an install takes the data up again with. Any other
 	// release reaches it only by an update, which the release server names
-	// (docs/proposals/update-api.md, D16).
+	// (docs/architecture/updates.md, "The principle").
 	for _, path := range []string{u.Layout.ComposeFile(), u.Layout.PreviousComposeFile(), u.Layout.NextComposeFile(),
 		u.Layout.UpdateStatusFile()} {
 		if err := os.RemoveAll(u.Machine.path(path)); err != nil && !errors.Is(err, fs.ErrNotExist) {

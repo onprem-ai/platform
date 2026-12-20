@@ -1,5 +1,0 @@
-# instance_id	reason (Harbor oracle agent: the reference solution failed its own tests in this harness)
-psf__requests-1724	tests call httpbin.org, which the task container cannot rely on; the oracle run failed
-psf__requests-1766	tests call httpbin.org, which the task container cannot rely on; the oracle run failed
-psf__requests-1921	tests call httpbin.org, which the task container cannot rely on; the oracle run failed
-psf__requests-2317	tests call httpbin.org, which the task container cannot rely on; the oracle run failed

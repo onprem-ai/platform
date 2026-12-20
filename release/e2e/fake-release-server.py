@@ -3,7 +3,7 @@
 
 Serves the files under ROOT as the release server's downloads (GET /v1/downloads/...,
 the same layout get.onprem.ai has) and answers the update API,
-POST /v1/updates/get-next-update (docs/proposals/update-api.md), the way the real one
+POST /v1/updates/get-next-update (docs/architecture/updates.md), the way the real one
 does for the steps the test takes: the control plane's next release is the release the
 test names in ROOT/next-release (written by publish_pointer), or none when the control
 plane runs it already; an inference node's next release is always its control plane's

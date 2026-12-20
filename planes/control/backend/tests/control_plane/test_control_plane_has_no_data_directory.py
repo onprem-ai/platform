@@ -2,7 +2,7 @@
 
 Two checked-in files are all an operator ever sees of this: the compose file, which no
 longer carries a volume for packages that are in object storage, and
-`docs_content/guides/data-directories.md`, which has to say plainly that a control-plane
+`docs/guides/machine-administration/data-directories.md`, which has to say plainly that a control-plane
 backend instance keeps no files of its own. An operator who reads otherwise goes looking
 for a folder to back up, and finds one belonging to an inference node.
 
@@ -21,9 +21,7 @@ CONTROL_PLANE_DIRECTORY = Path(__file__).resolve().parents[3]
 COMPOSE_FILE = CONTROL_PLANE_DIRECTORY / "compose.yaml"
 DEVELOPMENT_DOCKERFILE = CONTROL_PLANE_DIRECTORY / "backend/Dockerfile.dev"
 ENVIRONMENT_EXAMPLE_FILE = CONTROL_PLANE_DIRECTORY / ".env.example"
-DATA_DIRECTORIES_GUIDE = (
-    CONTROL_PLANE_DIRECTORY / "backend/docs_content/guides/data-directories.md"
-)
+DATA_DIRECTORIES_GUIDE = CONTROL_PLANE_DIRECTORY.parents[1] / "docs/guides/machine-administration/data-directories.md"
 
 #: The path the removed volume was mounted at, in both services and in both image stages.
 REMOVED_DATA_DIRECTORY = "/var/lib/onprem-ai/platform/control-plane"
@@ -140,7 +138,8 @@ def test_the_guide_keeps_its_frontmatter(guide: str) -> None:
     assert guide.startswith("---\n")
     frontmatter = guide.split("---\n")[1]
     assert "title: Data directories" in frontmatter
-    assert "order: 4" in frontmatter
+    assert "order: 35" in frontmatter
+    assert "topic:" not in frontmatter
     assert re.search(r"^description: \S", frontmatter, re.M)
 
 
@@ -187,7 +186,7 @@ def test_the_guide_keeps_the_inference_node_half(guide: str) -> None:
 
 
 def test_the_guide_speaks_to_an_operator(guide: str) -> None:
-    """`docs_content/guides/debug-guides-overview.md` is the authority: an operator
+    """`docs/architecture/writing-skills-and-guides.md` is the authority: an operator
     is told "object storage", never the name of a product we ship or an engineering word
     for one of our own components. "S3-compatible" is said once, because it is what an
     operator has to buy or install, and "bucket" only where the setting is named.

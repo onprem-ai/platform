@@ -1408,7 +1408,7 @@ Checked against `docs/architecture/network-requirements.md`:
 ## The two proxy guides
 
 Two guides, named by the two words of this proposal. Both are under
-`planes/control/backend/docs_content/guides/`.
+`docs/guides/`.
 
 ### Outbound proxy (`outbound-proxy.md`, today `behind-a-proxy-server.md`)
 

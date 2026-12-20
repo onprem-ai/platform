@@ -6,11 +6,15 @@ A model weight provider (``control_plane.model_weight_providers``: ``onprem-ai``
 row in ``model_weight_providers`` with the signing policy for its weights. OnPrem AI
 model storage signs its weights, so the inference nodes verify them with that
 provider's policy (``DesiredState.model_storage``); Hugging Face publishes no signatures,
-so its policy is shown but never applied. The access a provider needs lives where it
-already lives: the OnPrem AI license key under ``/api/config/license-key``.
+so its policy is shown but never applied. The access a provider needs: OnPrem AI model
+storage takes the license key (``/api/config/license-key``); Hugging Face takes an
+optional access token, stored here, which the inference nodes download gated and
+private repositories with (``control_plane.model_weight_provider_access_tokens``).
 
     GET  /api/v1/settings/model-weight-providers/list
     POST /api/v1/settings/model-weight-providers/update-signing-policy
+    POST /api/v1/settings/model-weight-providers/set-access-token
+    POST /api/v1/settings/model-weight-providers/clear-access-token
 """
 
 from datetime import UTC, datetime
@@ -29,6 +33,14 @@ from control_plane.auth import require_permission
 from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.model_signing_trust import ModelSigningTrust, model_signing_trust
+from control_plane.model_weight_provider_access_tokens import (
+    ACCESS_TOKEN_PROVIDERS,
+    MalformedAccessTokenError,
+    checked_access_token,
+    clear_huggingface_access_token,
+    huggingface_access_token_is_configured,
+    store_huggingface_access_token,
+)
 from control_plane.model_weight_providers import provider_names
 from control_plane.models import (
     DesiredInferenceNodeCachedFileSetRow,
@@ -61,10 +73,24 @@ class ModelWeightProviderView(BaseModel):
 
     provider: str = Field(description="The provider's name, as deploy profiles' weight sources name it.")
     label: str = Field(description="How the provider is named to people.")
-    access: Literal["license-key", "none"] = Field(
+    access: Literal["license-key", "access-token", "none"] = Field(
         description=(
-            "What the provider needs to download: 'license-key', the OnPrem AI license key "
-            "(GET /api/config/license-key); 'none', nothing."
+            "What the provider downloads with: 'license-key', the OnPrem AI license key "
+            "(GET /api/config/license-key); 'access-token', an optional access token stored "
+            "with set-access-token, needed only for gated and private repositories; 'none', "
+            "nothing."
+        )
+    )
+    access_token_configured: bool | None = Field(
+        description=(
+            "Whether an access token is stored for the provider: true or false when its "
+            "access is 'access-token', null for every other provider. The token itself is "
+            "never returned."
+        )
+    )
+    access_token_unavailable_reason: str | None = Field(
+        description=(
+            "Why the provider takes no access token; null for a provider that takes one."
         )
     )
     signs_model_weights: bool = Field(
@@ -86,6 +112,39 @@ class ModelWeightProviderList(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model_weight_providers: list[ModelWeightProviderView]
+
+
+class SetAccessTokenRequest(BaseModel):
+    """The access token the inference nodes download a provider's gated and private
+    repositories with."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: str = Field(
+        min_length=1,
+        max_length=64,
+        description="The provider, as listed. Only a provider whose access is 'access-token' takes one.",
+    )
+    # No length or pattern here on purpose: a validation refusal repeats the value it
+    # refuses, and this value is a secret. The route checks it and answers with the
+    # reason alone.
+    access_token: str = Field(
+        description=(
+            "The access token as the provider shows it (for Hugging Face: a token with read "
+            "access, from an account that accepted the terms of the gated repositories to "
+            "download), at most 512 characters on one line; surrounding whitespace is "
+            "stripped. It is stored encrypted, replaces any stored token, is sent to every "
+            "inference node, and is never returned by any operation."
+        ),
+    )
+
+
+class ClearAccessTokenRequest(BaseModel):
+    """The provider whose stored access token is removed."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: str = Field(min_length=1, max_length=64, description="The provider, as listed.")
 
 
 class UpdateSigningPolicyRequest(BaseModel):
@@ -155,6 +214,41 @@ async def ensure_model_weight_provider_rows(database_session: AsyncSession) -> N
         await database_session.commit()
 
 
+def _access_of(provider: str) -> Literal["license-key", "access-token", "none"]:
+    if provider == "onprem-ai":
+        return "license-key"
+    if provider in ACCESS_TOKEN_PROVIDERS:
+        return "access-token"
+    return "none"
+
+
+def _no_access_token_reason(provider: str) -> str:
+    """Why a provider takes no access token, in the words the page and a refusal show."""
+    label = _PROVIDER_LABELS.get(provider, provider)
+    if _access_of(provider) == "license-key":
+        return (
+            f"{label} takes no access token: its downloads use the license key. Set it "
+            "under Configuration → General → License Key."
+        )
+    return f"{label} takes no access token: its model weights download without one."
+
+
+def _refuse_a_provider_without_an_access_token(provider: str) -> None:
+    """404 for a provider that does not exist, 409 for one that takes no access token."""
+    if provider not in provider_names():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"No model weight provider is named {provider!r}. The providers "
+                f"are: {', '.join(provider_names())}."
+            ),
+        )
+    if provider not in ACCESS_TOKEN_PROVIDERS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_no_access_token_reason(provider)
+        )
+
+
 async def _views(database_session: AsyncSession) -> list[ModelWeightProviderView]:
     await ensure_model_weight_provider_rows(database_session)
     rows = {row.provider: row for row in (await database_session.scalars(select(CachedFileSetProviderSigningPolicyRow))).all()}
@@ -168,6 +262,7 @@ async def _views(database_session: AsyncSession) -> list[ModelWeightProviderView
             )
         ).tuples()
     }
+    access_token_configured = await huggingface_access_token_is_configured(database_session)
     views = []
     for name in provider_names():
         row = rows[name]
@@ -176,7 +271,13 @@ async def _views(database_session: AsyncSession) -> list[ModelWeightProviderView
             ModelWeightProviderView(
                 provider=name,
                 label=_PROVIDER_LABELS.get(name, name),
-                access="license-key" if name == "onprem-ai" else "none",
+                access=_access_of(name),
+                access_token_configured=(
+                    access_token_configured if name in ACCESS_TOKEN_PROVIDERS else None
+                ),
+                access_token_unavailable_reason=(
+                    None if name in ACCESS_TOKEN_PROVIDERS else _no_access_token_reason(name)
+                ),
                 signs_model_weights=signs,
                 signing_unavailable_reason=None if signs else _UNSIGNED_REASON,
                 verify_signatures=row.verify_signatures,
@@ -222,8 +323,6 @@ async def update_signing_policy(
     """Set a model weight provider's signing policy. The inference nodes receive the
     OnPrem AI provider's policy in their next desired state, so each registered node is
     told at once; a Hugging Face policy is refused, as its weights carry no signatures."""
-    from control_plane.model_weights import announce_desired_state_change
-
     await ensure_model_weight_provider_rows(database_session)
     row = await database_session.get(CachedFileSetProviderSigningPolicyRow, update_request.provider, with_for_update=True)
     if row is None:
@@ -258,6 +357,95 @@ async def update_signing_policy(
         outcome="succeeded",
     )
     await database_session.commit()
+    await _tell_every_inference_node(request, database_session)
+    return ModelWeightProviderList(model_weight_providers=await _views(database_session))
+
+
+async def _tell_every_inference_node(request: Request, database_session: AsyncSession) -> None:
+    """Each registered node is sent a new desired state, which carries the change."""
+    from control_plane.model_weights import announce_desired_state_change
+
     for inference_node_id in (await database_session.scalars(select(InferenceNodeRow.inference_node_id))).all():
         await announce_desired_state_change(request, inference_node_id)
+
+
+@router.post("/set-access-token", **admin_ui(audited("model-weight-provider.set-access-token")))
+async def set_access_token(
+    set_request: SetAccessTokenRequest,
+    request: Request,
+    user: User = Depends(require_permission(Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelWeightProviderList:
+    """Store the access token the inference nodes download a provider's gated and private
+    repositories with, replacing any stored token; the answer is the provider list, which
+    reports only that a token is configured.
+
+    Hugging Face is the provider that takes one: public repositories download without
+    it, and a gated repository downloads only with the token of an account that accepted
+    its terms on huggingface.co. The token is stored encrypted and sent to every
+    registered inference node at once, in its next desired state; the node sends it to
+    Hugging Face and to no other host. It is not checked against Hugging Face here: a
+    token Hugging Face refuses shows as the reason of the download that needed it.
+    Refused with 409 for a provider that takes no access token, 404 for an unknown
+    provider, and 422 with the reason for a token that is empty, longer than 512
+    characters, or not on one line of plain characters; nothing is stored then. Remove
+    the token with clear-access-token.
+    """
+    _refuse_a_provider_without_an_access_token(set_request.provider)
+    try:
+        secret_access_token = checked_access_token(set_request.access_token)
+    except MalformedAccessTokenError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)
+        ) from error
+    await store_huggingface_access_token(database_session, secret_access_token)
+    await record_audit(
+        database_session,
+        action="model-weight-provider.set-access-token",
+        trigger=AuditTrigger(
+            kind="api",
+            context={"method": "POST", "route": "/api/v1/settings/model-weight-providers/set-access-token"},
+        ),
+        actor=UserActor(actor_user_id=user.user_id, actor_username=user.username),
+        targets=[AuditTarget(kind="model-weight-provider", id=set_request.provider)],
+        parameters={"provider": set_request.provider},
+        outcome="succeeded",
+    )
+    await database_session.commit()
+    await _tell_every_inference_node(request, database_session)
+    return ModelWeightProviderList(model_weight_providers=await _views(database_session))
+
+
+@router.post("/clear-access-token", **admin_ui(audited("model-weight-provider.clear-access-token")))
+async def clear_access_token(
+    clear_request: ClearAccessTokenRequest,
+    request: Request,
+    user: User = Depends(require_permission(Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ModelWeightProviderList:
+    """Remove a provider's stored access token; the answer is the provider list.
+
+    Every registered inference node is told at once and downloads without a token from
+    then on, so only public repositories download; model weights already on a node stay.
+    Clearing when no token is stored changes nothing and succeeds. Refused with 409 for
+    a provider that takes no access token and 404 for an unknown provider. Store a token
+    with set-access-token.
+    """
+    _refuse_a_provider_without_an_access_token(clear_request.provider)
+    removed = await clear_huggingface_access_token(database_session)
+    await record_audit(
+        database_session,
+        action="model-weight-provider.clear-access-token",
+        trigger=AuditTrigger(
+            kind="api",
+            context={"method": "POST", "route": "/api/v1/settings/model-weight-providers/clear-access-token"},
+        ),
+        actor=UserActor(actor_user_id=user.user_id, actor_username=user.username),
+        targets=[AuditTarget(kind="model-weight-provider", id=clear_request.provider)],
+        parameters={"provider": clear_request.provider},
+        outcome="succeeded",
+    )
+    await database_session.commit()
+    if removed:
+        await _tell_every_inference_node(request, database_session)
     return ModelWeightProviderList(model_weight_providers=await _views(database_session))

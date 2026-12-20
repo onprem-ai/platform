@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
 var (
@@ -18,7 +20,9 @@ var (
 
 // RedactErrorDetail mirrors sanitize_error_detail: URLs → [URL REDACTED],
 // Bearer tokens → Bearer [REDACTED], license keys → [LICENSE REDACTED],
-// then truncation to the maximum.
+// then truncation to the maximum. A Hugging Face access token is replaced
+// as well, by the node's redactor, so a download's error text never holds
+// one whatever stands beside it.
 func RedactErrorDetail(value string, maximum int) string {
 	if value == "" {
 		value = "unspecified failure"
@@ -26,6 +30,7 @@ func RedactErrorDetail(value string, maximum int) string {
 	message := urlPattern.ReplaceAllString(value, "[URL REDACTED]")
 	message = bearerPattern.ReplaceAllString(message, "Bearer [REDACTED]")
 	message = licensePattern.ReplaceAllString(message, "[LICENSE REDACTED]")
+	message = redaction.RedactHuggingFaceTokens(message)
 	if len(message) > maximum {
 		// The cut lands on a rune boundary: a byte-slice cut once split a
 		// multi-byte character in half, persisting invalid UTF-8 into

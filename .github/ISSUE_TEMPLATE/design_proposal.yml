@@ -6,7 +6,7 @@ body:
     id: the-finding
     attributes:
       label: The finding or the need
-      description: What is wrong, missing, or expensive today. If this came out of a review, a live incident, or the workdown register (docs/flagged-gaps.md), say so and link it.
+      description: What is wrong, missing, or expensive today. If this came out of a review, a live incident, or the workdown register (docs/proposals/flagged-gaps.md), say so and link it.
     validations:
       required: true
   - type: textarea

@@ -49,7 +49,7 @@ func handOverUpdate(ctx context.Context, installer controlplane.Installer, relea
 	}
 	// The handed-over program is given no release: it asks the release server
 	// itself, as every update does, and gets the same answer. So no command line
-	// names a release, also not this one (docs/proposals/update-api.md, D16).
+	// names a release, also not this one (docs/architecture/updates.md, "The principle").
 	arguments := []string{controlplane.ProgramName, "update", "--software-release-url", softwareReleaseURL}
 	environment := append(os.Environ(), updateHandedOverVariable+"=1")
 	if err := execProgram(path, arguments, environment); err != nil {

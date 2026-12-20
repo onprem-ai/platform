@@ -520,6 +520,20 @@ class TestInferenceNodeEventRules:
             # Per stream: one stuck kind is its own alert.
             assert "payload_kind" in expression, name
 
+    def test_the_delivery_rules_fire_only_while_the_node_reports_a_failing_delivery(self) -> None:
+        """The age alone is not a fault: a node of a release before the heartbeat
+        carried the control plane's cursors learns that an event arrived only at its
+        next handshake, so on a connection that stays up its sent events age while
+        everything works. The age alone alerted on a healthy node."""
+        rules = self._rules()
+        for name in ("InferenceNodeEventsDelayed", "InferenceNodeEventsStuck"):
+            expression = " ".join(rules[name]["expr"].split())
+            assert (
+                "and on (inference_node_id, payload_kind) "
+                "max by (inference_node_id, payload_kind) "
+                "( onprem_ai_inference_node_event_stream_delivery_failing ) == 1"
+            ) in expression, name
+
     def test_the_delivery_rules_skip_a_node_the_control_plane_does_not_hear_from(self) -> None:
         """A lost node's events cannot move; InferenceNodeLost already answers for it."""
         rules = self._rules()

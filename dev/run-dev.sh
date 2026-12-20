@@ -33,6 +33,14 @@ DEV_RUNTIME_DIRECTORY="$PROJECT_ROOT/.dev-runtime"
 # state. Losing it costs a re-download and a re-registration, never a record
 # anywhere else.
 INFERENCE_NODE_DATA_DIRECTORY="$DEV_RUNTIME_DIRECTORY/planes/inference"
+# The node listens on Unix sockets inside its data directory, and a socket
+# path holds at most 107 characters on Linux (103 on macOS). A checkout in a
+# deep folder (a git worktree with a long name) would exceed that, and the node
+# would refuse to start. Such a checkout keeps the node data in a short
+# directory under the home folder instead, named after the checkout path.
+if ((${#INFERENCE_NODE_DATA_DIRECTORY} > 80)); then
+  INFERENCE_NODE_DATA_DIRECTORY="$HOME/.onprem-ai-dev/$(printf '%s' "$PROJECT_ROOT" | cksum | awk '{print $1}')/inference"
+fi
 INFERENCE_NODE_DATABASE_PATH="$INFERENCE_NODE_DATA_DIRECTORY/inference-node.sqlite"
 # The inference node's cache directory: what it may lose at any time and
 # download again. A development node takes no software updates, so it stays

@@ -3,8 +3,8 @@
 How the control plane and its inference nodes are updated, and who decides to which
 release. The release server decides every update through its update API. The platform's
 installed code asks, carries out the one step the answer names, and checks only that the
-request matches the answer. The full contract of the API, its decisions (D1 to D16) and
-its cold reads are in `docs/proposals/update-api.md`.
+request matches the answer. The update API's code is the release server's and is not
+part of this repository; its contract is documented here ("The request and the answer").
 
 The design is the established update-service pattern (the OpenShift update service,
 Kubernetes' version skew policy): the installation says what it runs, a service that
@@ -192,7 +192,10 @@ runs it, it installs the release the frozen `platform/latest.json` names (below)
 ## The request and the answer
 
 `POST https://get.onprem.ai/v1/updates/get-next-update`, on the software release URL
-(`--software-release-url`, by default `https://get.onprem.ai`). The request carries:
+(`--software-release-url`, by default `https://get.onprem.ai`): the same host as the
+downloads, which every firewall and proxy of an installation already allows. It is a
+`POST` with a JSON body although it changes nothing, because the body is structured and
+grows; the answer is never cached. The request carries:
 
 - `channel`: `stable`, or a release candidate suffix such as `rc`, the choice on the
   Configuration page;
@@ -204,11 +207,74 @@ runs it, it installs the release the frozen `platform/latest.json` names (below)
   (`control_plane_backend_instances.architecture`); an inference node's comes from its
   hardware inventory report;
 - optionally `compute_devices_range`, the number of GPUs of all inference nodes as a
-  range.
+  range: 1, 2, 3-4, 5-8, 9-16, 17-32, 33-64, 65-128, 129-256, 257-512, 513-1024,
+  1025-2048, more than 2048.
+
+A fresh machine (`install.sh` and `onprem-ai-ctl install` with no `--release`) sends one
+`control_planes` entry with only `operating_system` and `architecture`, and gets the
+newest release of its channel. `inference_nodes` absent means not known, as for
+`onprem-ai-ctl update` on the machine, which cannot see the inference nodes: the answer
+then names the normal step, and its reason says the inference nodes were not checked. An
+empty list means the installation has no inference node. A node removed under Servers is
+not listed.
+
+An example request, sent as JSON (YAML here for reading):
+
+```yaml
+channel: stable
+control_planes:
+  - machine_id: 3f6c2a9e-0d4b-4c1e-9a77-1b2c3d4e5f60
+    installed_release: 5.7.1
+    operating_system: linux
+    architecture: amd64
+inference_nodes:
+  - machine_id: 8b1d07c4-5e2f-4a6b-8c9d-0e1f2a3b4c5d
+    installed_release: 5.4.2
+    operating_system: linux
+    architecture: amd64
+  - machine_id: 51aa3e7d-1b2c-4d5e-8f90-a1b2c3d4e5f6
+    installed_release: 5.3.0
+    operating_system: linux
+    architecture: arm64
+compute_devices_range: 9-16
+```
+
+and its answer:
+
+```yaml
+newest_release: 5.8.3                  # the newest on the channel; information only
+control_planes:
+  - machine_id: 3f6c2a9e-0d4b-4c1e-9a77-1b2c3d4e5f60
+    next_release: null                 # no step now
+    reason:
+      code: inference-nodes-behind
+      message: "Update the inference nodes on 5.3.0 and 5.4.2 to 5.7.1 first."
+      details_url: null
+inference_nodes:
+  - machine_id: 8b1d07c4-5e2f-4a6b-8c9d-0e1f2a3b4c5d
+    next_release: 5.7.1                # always the control plane's installed release
+    update_method: in-place
+    reason: null
+  - machine_id: 51aa3e7d-1b2c-4d5e-8f90-a1b2c3d4e5f6
+    next_release: 5.7.1
+    update_method: reinstall
+    reason:
+      code: reinstall-required
+      message: "Releases before 5.4.0 cannot update in place. Uninstall the inference node and install it again; its cached model weights stay."
+      details_url: https://get.onprem.ai/docs/inference-node-installation
+```
 
 The answer names, for each machine, its `next_release` (or null for no step now) and a
-`reason` (a stable `code`, an operator `message`, a `details_url`), and for each
-inference node its `update_method`:
+`reason`, and for each inference node its `update_method`:
+
+- `newest_release` is for the Updates page to show. It is never a target.
+- Every control-plane machine of one installation gets the same `next_release`.
+- An inference node's `next_release` is its control plane's installed release, or null
+  when the node already runs it. `update_method` is null when `next_release` is.
+- `reason` is null, or why the answer is not the obvious one: a stable kebab-case
+  `code` (`minor-release-first`, `inference-nodes-behind`, `inference-nodes-not-checked`,
+  `inference-node-newer`, `reinstall-required`, `maintenance-required`), an operator
+  `message`, and a `details_url` to the release notes or a guide.
 
 | `update_method` | What the control plane does |
 |---|---|
@@ -217,15 +283,28 @@ inference node its `update_method`:
 | `reinstall` | Refuses the update with the release server's reason: uninstall the inference node and install it again with the command from Servers, Add Inference Node; its cached model weights stay. The Updates page shows the reason as the row's `reinstall_reason`, and the Servers card of a node in the `update_required` state names the reinstall instead of the update. |
 
 Readers on both sides are tolerant: a field either side does not know is ignored, so
-the contract grows without a new version. A breaking change gets `/v2/` beside `/v1/`.
+the contract grows without a new version. A breaking change gets `/v2/` beside `/v1/`,
+and `/v1/` keeps answering the installations that use it. A malformed request gets HTTP
+422 with the reason.
+
+**What the release server sees.** The ids in the request are the ones the platform
+already has (`control_plane_node_id`, `inference_node_id`), never the operating system's
+`/etc/machine-id`, and there is no installation id of its own. The release server logs
+each request with the client's IP address, the payload, the time and its answer, and
+keeps the log for one year. It sees the same ids on every request, so an installation is
+pseudonymous to it, not anonymous; it never receives the audit records or certificates
+the ids appear in. The request never carries the license key, host names, addresses, the
+models or deploy profiles in use, or anything about requests and users.
 
 ## The rules
 
 The rules are the release server's code, the same for both parts:
 
 - **The control plane never skips a minor release.** It goes to the newest patch of
-  its minor first, then to the newest patch of the next minor, one step per update.
-  After each step it asks again; it never chains steps by itself.
+  its minor first, then to the newest patch of the next minor, one step per update
+  (5.7.0, then 5.7.1, then 5.8.3), and the same across a major release. After each step
+  it asks again; it never chains steps by itself. These are the Kubernetes version skew
+  rules (`kubernetes.io/releases/version-skew-policy`), taken over one for one.
 - **An inference node goes straight to its control plane's release,** skipping minor
   releases as it needs, and is never newer than its control plane.
 - **An inference node is at most 3 minor releases behind its control plane.** The

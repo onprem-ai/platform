@@ -253,6 +253,12 @@ class InferenceServiceReplicaView(BaseModel):
     # the same.
     model_catalog_id: str
     deploy_profile_path: str
+    # The catalog commit this replica's profile was read at (a row of GET
+    # /api/v1/model-catalog/deploy-profiles/revisions/list, or a commit between two of
+    # its rows). Answered per replica, so a reader never assumes every replica of a
+    # service runs the same one. None for a replica deployed before revisions were
+    # recorded.
+    model_catalog_revision_id: str | None
     # Whether the service's profile in its catalog now differs from the catalog profile
     # the service was deployed from: True after a change to the profile's files in the
     # catalog, which redeploy applies; None when the catalog no longer lists the profile.
@@ -739,6 +745,7 @@ def _replica_view(
         inference_node_id=str(desired.inference_node_id),
         model_catalog_id=service.model_catalog_id,
         deploy_profile_path=service.deploy_profile_path,
+        model_catalog_revision_id=service.model_catalog_revision_id,
         deploy_profile_changed_since_deploy=deploy_profile_changed_since_deploy(service, current_digests),
         deploy_profile_edited=deploy_profile_edited(service),
         redeploy_unavailable_reason=redeploy_unavailable_reason(service, current_digests),

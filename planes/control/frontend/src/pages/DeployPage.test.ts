@@ -242,6 +242,13 @@ const GPU_COUNT_WARNING: ReplicaWarning = {
   message: 'The model is qualified on 2 GPU(s), but 1 were selected.',
 }
 
+// The revision notice has its own tests; the page's contract with it is the profile
+// and the revision the link names.
+const DeployRevisionNoticeStub = {
+  props: ['modelCatalogId', 'deployProfilePath', 'modelCatalogRevisionId'],
+  template: '<div data-testid="deploy-revision-stub" :data-revision="modelCatalogRevisionId" />',
+}
+
 async function mountPage(
   query: Record<string, string> = { catalog: config.model_catalog_id, profile: config.id },
 ) {
@@ -259,6 +266,7 @@ async function mountPage(
           modelCatalogId: typeof route.query.catalog === 'string' ? route.query.catalog : null,
           deployProfilePath: typeof route.query.profile === 'string' ? route.query.profile : null,
           inferenceServiceId: typeof route.query.service === 'string' ? route.query.service : null,
+          modelCatalogRevisionId: typeof route.query.revision === 'string' ? route.query.revision : null,
         }),
       },
     ],
@@ -266,7 +274,7 @@ async function mountPage(
   await router.push({ name: RouteNames.Deploy, query })
   return mount({ template: '<RouterView />' }, {
     attachTo: document.body,
-    global: { plugins: [router] },
+    global: { plugins: [router], stubs: { DeployRevisionNotice: DeployRevisionNoticeStub } },
   })
 }
 
@@ -1232,6 +1240,69 @@ describe('the deploy page', () => {
     await addByCount(1)
     expect(byTestId<HTMLSelectElement>('deploy-target-service')!.value).toBe('new')
     expect(byTestId<HTMLButtonElement>('deploy-submit')!.textContent).toContain('Deploy 1 replica')
+    wrapper.unmount()
+  })
+
+  it('deploys a named revision as a new service: every request names it and nothing is preselected', async () => {
+    const REVISION = '5418bca'.padEnd(40, '0')
+    existingServices = [{
+      inference_service_id: 'aaaaaaaa-0000-4000-8000-000000000001',
+      routing_model_id: 'qwen3-32b',
+      requested_at: '2026-09-01T09:00:00Z',
+      replica_count: 1,
+      inference_node_display_names: ['gpu-host-01'],
+      replicas: [runningReplica('replica-a1', 'node-1', 'gpu-host-01', ['GPU-2', 'GPU-3'])],
+    }]
+    const wrapper = await mountPage({ catalog: config.model_catalog_id, profile: config.id, revision: REVISION })
+    await settle()
+
+    expect(byTestId('deploy-revision-stub')!.getAttribute('data-revision')).toBe(REVISION)
+    // A running service exists, and the form still stays on a new one.
+    expect(byTestId<HTMLSelectElement>('deploy-target-service')!.value).toBe('new')
+    expect(vi.mocked(proposeReplicaPlacement).mock.calls.at(-1)![0]).toMatchObject({ model_catalog_revision_id: REVISION })
+
+    await addByCount(1)
+    byTestId<HTMLButtonElement>('deploy-submit')!.click()
+    await settle()
+
+    expect(deployInferenceService).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(deployInferenceService).mock.calls[0][0]).toMatchObject({
+      deploy_profile_path: config.id,
+      model_catalog_revision_id: REVISION,
+    })
+    wrapper.unmount()
+  })
+
+  it('names no revision and shows no revision notice when the link names none', async () => {
+    const wrapper = await mountPage()
+    await settle()
+    await addByCount(1)
+    byTestId<HTMLButtonElement>('deploy-submit')!.click()
+    await settle()
+
+    expect(byTestId('deploy-revision-stub')).toBeNull()
+    expect(vi.mocked(proposeReplicaPlacement).mock.calls.at(-1)![0]).not.toHaveProperty('model_catalog_revision_id')
+    expect(vi.mocked(deployInferenceService).mock.calls[0][0]).not.toHaveProperty('model_catalog_revision_id')
+    wrapper.unmount()
+  })
+
+  it('does not name the revision for a running service the operator chose: it runs its own copy', async () => {
+    const REVISION = '5418bca'.padEnd(40, '0')
+    existingServices = [{
+      inference_service_id: 'aaaaaaaa-0000-4000-8000-000000000001',
+      routing_model_id: 'qwen3-32b',
+      requested_at: '2026-09-01T09:00:00Z',
+      replica_count: 1,
+      inference_node_display_names: ['gpu-host-01'],
+      replicas: [runningReplica('replica-a1', 'node-1', 'gpu-host-01', ['GPU-2', 'GPU-3'])],
+    }]
+    const wrapper = await mountPage({ catalog: config.model_catalog_id, profile: config.id, revision: REVISION })
+    await settle()
+    await choose('deploy-target-service', 'aaaaaaaa-0000-4000-8000-000000000001')
+
+    const last = vi.mocked(proposeReplicaPlacement).mock.calls.at(-1)![0]
+    expect(last.inference_service_id).toBe('aaaaaaaa-0000-4000-8000-000000000001')
+    expect(last).not.toHaveProperty('model_catalog_revision_id')
     wrapper.unmount()
   })
 })

@@ -90,6 +90,8 @@ AUDIT_ACTIONS = frozenset({
     "user.set-password",
     "user.change-own-password",
     "model-weight-provider.update-signing-policy",
+    "model-weight-provider.set-access-token",
+    "model-weight-provider.clear-access-token",
     "env-file.create",
     "env-file.create-version",
     "env-file.rename",

@@ -201,8 +201,11 @@ const CONTROL_PLANE_SOFTWARE_INFO =
 const RUNNING_POLL_MILLISECONDS = 2000
 const IDLE_POLL_MILLISECONDS = 30000
 /** How long a running update may leave the control plane silent before the silence is
- * shown as a failure: the switch takes about a minute, a rollback about as long again. */
-const RESTART_GRACE_MILLISECONDS = 5 * 60 * 1000
+ * shown as a failure. The switch usually takes about a minute, but the new release may
+ * take up to 5 minutes to become healthy, and going back (stop, database put back, 5
+ * minutes again) writes no status: the same 30 minutes the backend and the updater give
+ * the restart (UPDATER_RESTART_DEADLINE, RESTART_DEADLINE). */
+const RESTART_GRACE_MILLISECONDS = 30 * 60 * 1000
 
 /** The control-plane machines' table, its own read: null until it answered. */
 const machines = ref<ControlPlaneMachineView[] | null>(null)

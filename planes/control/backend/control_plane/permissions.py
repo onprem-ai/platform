@@ -90,6 +90,10 @@ class Permission(StrEnum):
     MODEL_ARTIFACTS_WRITE = "model-artifacts:write"
     MODEL_CATALOG_READ = "model-catalog:read"
     MODEL_CATALOG_WRITE = "model-catalog:write"
+    #: Storing and clearing the access token a model weight provider is downloaded with
+    #: (Hugging Face): it hands the control plane a credential that every inference
+    #: node then downloads with.
+    MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE = "model-weight-provider-access-tokens:write"
     #: Reading the metrics through the Prometheus HTTP API (``/api/v1/prometheus``),
     #: and nothing else: the scope of the key a Grafana data source holds. It reads the
     #: same data ``metrics:read`` reads, but no Usage page read and no
@@ -220,6 +224,7 @@ PRIVILEGED_PERMISSIONS: frozenset[Permission] = frozenset(
         Permission.SINGLE_SIGN_ON_SETTINGS_WRITE,
         Permission.CERTIFICATES_ROTATE_ROOT,
         Permission.MODEL_CATALOG_WRITE,
+        Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE,
     }
 )
 
@@ -251,6 +256,10 @@ PRIVILEGED_PERMISSION_DESCRIPTIONS: dict[Permission, str] = {
     Permission.MODEL_CATALOG_WRITE: (
         "Add, push, update and remove model catalogs, which decide what the inference "
         "nodes may run"
+    ),
+    Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE: (
+        "Store and clear the access token the inference nodes download a model weight "
+        "provider's gated and private repositories with"
     ),
 }
 

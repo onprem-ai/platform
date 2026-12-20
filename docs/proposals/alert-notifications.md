@@ -405,7 +405,7 @@ Each by a fresh agent shown only the excerpt.
 
 - `docs/architecture/metrics-and-observability.md`: Alertmanager's configuration source.
 - `docs/architecture/data-architecture.md`: the two rows and the derived file.
-- An operator guide under `planes/control/backend/docs_content/`: send alerts to a Teams
+- An operator guide under `docs/guides/`: send alerts to a Teams
   channel, with a complete example (a Teams Workflows webhook, `msteamsv2_configs`, a
   `${TEAMS_WEBHOOK_URL}` reference), and email.
 - `planes/control/backend/control_plane/alertmanager_default.yaml`: its comment states it is the shipped default.

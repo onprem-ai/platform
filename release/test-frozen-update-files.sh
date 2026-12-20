@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The gate for the frozen update files (docs/proposals/update-api.md, D3):
+# The gate for the frozen update files (docs/architecture/updates.md, "The frozen files"):
 # release/update-paths.json and release/update-steps.json are the record of
 # what is published on the release server for control planes up to 5.7.0, and
 # they never change. From 5.7.1 on the release server's update API decides

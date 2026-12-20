@@ -17,7 +17,7 @@ of them after a limit cut real requests off:
 These are code, not configuration: nobody tunes them per deployment, and a value an
 operator could set wrong is a way to reintroduce the outage it prevents. What a proxy in
 front of the gateway must allow is in the operator documentation
-(``docs_content/concepts/concurrency-and-overload.md``).
+(``docs/concepts/concurrency-and-overload.md``).
 """
 
 from __future__ import annotations

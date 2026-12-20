@@ -494,3 +494,59 @@ func TestRedactSensitiveTextRedactsTheJoinTokenInEverySpelling(t *testing.T) {
 		t.Fatalf("the join token file path is not a secret: %q", redacted)
 	}
 }
+
+// A Hugging Face access token is replaced wherever it stands: after a
+// bearer scheme, under a secret name, and with nothing beside it that gives
+// it away (a JSON body, a sentence, a query parameter with an ordinary
+// name, a command line).
+func TestRedactSensitiveTextRedactsAHuggingFaceAccessTokenInEverySpelling(t *testing.T) {
+	const secret = "hf_probeNotARealToken0123456789abcdef"
+	for _, text := range []string{
+		"Authorization: Bearer " + secret,
+		"sent header bearer " + secret + " to the hub",
+		"HF_TOKEN=" + secret,
+		"the hub answered: invalid credentials for " + secret + ".",
+		`{"error":"Invalid user token","sent":"` + secret + `"}`,
+		"GET https://hub.example.test/api/models/org/repo?revision=main&user=" + secret + " returned HTTP 401",
+		"huggingface-cli login --token " + secret,
+		"token: " + secret + "\nnext line",
+		// Cut short by a cap before it reached the redactor.
+		"the hub answered: invalid credentials for " + secret[:26],
+	} {
+		redacted := RedactSensitiveText(text, DefaultTextLimit)
+		if strings.Contains(redacted, secret[:26]) || !strings.Contains(redacted, "REDACTED") {
+			t.Fatalf("RedactSensitiveText(%q) = %q, want the Hugging Face access token redacted", text, redacted)
+		}
+	}
+}
+
+// The text around a Hugging Face access token is kept, and the names the
+// Hugging Face libraries use that begin like a token are not tokens.
+func TestRedactSensitiveTextKeepsTheDetailAroundAHuggingFaceAccessToken(t *testing.T) {
+	const secret = "hf_probeNotARealToken0123456789abcdef"
+	got := RedactSensitiveText("Hugging Face refused config.json in org/repo: HTTP 401 for "+secret+", try again", DefaultTextLimit)
+	want := "Hugging Face refused config.json in org/repo: HTTP 401 for " + Redacted + ", try again"
+	if got != want {
+		t.Fatalf("RedactSensitiveText() =\n  %q\nwant\n  %q", got, want)
+	}
+	for _, kept := range []string{
+		"hf_hub_download(repo_id='org/repo') failed",
+		"HF_HUB_ENABLE_HF_TRANSFER=1 needs the hf_transfer package",
+		"hf_xet is not installed",
+		"the file chf_abcdefghijklmnopqrstuvwxyz0123456789.bin is missing",
+	} {
+		if redacted := RedactSensitiveText(kept, DefaultTextLimit); redacted != kept {
+			t.Fatalf("RedactSensitiveText(%q) = %q, want it kept: it holds no access token", kept, redacted)
+		}
+	}
+}
+
+func TestRedactHuggingFaceTokensReplacesOnlyTheToken(t *testing.T) {
+	const secret = "hf_probeNotARealToken0123456789abcdef"
+	if got, want := RedactHuggingFaceTokens("a "+secret+" b "+secret), "a "+Redacted+" b "+Redacted; got != want {
+		t.Fatalf("RedactHuggingFaceTokens() = %q, want %q", got, want)
+	}
+	if got := RedactHuggingFaceTokens("no token here"); got != "no token here" {
+		t.Fatalf("RedactHuggingFaceTokens() = %q, want the text unchanged", got)
+	}
+}

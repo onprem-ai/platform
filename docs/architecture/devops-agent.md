@@ -35,7 +35,7 @@ The agent's context is small, and much of what it could know is not needed for a
 |---|---|---|
 | 1. The skill list | each skill's `name` and `description`, a line each | always: it is in the system prompt |
 | 2. A skill | the steps for one kind of task, the decisions between them, and pointers to the documents that hold the detail | when a task matches the skill's description: `read_skill` |
-| 3. The documents | the guides and concepts under `docs_content/`, the full detail | only for the step that needs it: `docs_read` |
+| 3. The documents | the guides and concepts under `docs/`, the full detail | only for the step that needs it: `docs_read` |
 
 Beside the three levels stands the data: what exists and what state it is in now. The agent reads data only from the control plane's APIs, at the moment it needs it: the inference nodes, the models and their replicas, error reports, the audit log, alerts, the metric names (`list_time_series_names`) and the metrics themselves.
 
@@ -51,7 +51,7 @@ The system prompt also holds what every task needs, and nothing more: how to cal
 
 ## The skill format
 
-A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds one file, `SKILL.md`. The tree ships in the control plane's image beside `docs_content/`, because skills belong to the control plane, not to one agent. The file is in the open Agent Skills format (https://agentskills.io/specification): YAML frontmatter with `name` and `description`, then the markdown body.
+A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds one file, `SKILL.md`. The tree ships in the control plane's image, as the documentation does, because skills belong to the control plane, not to one agent. The file is in the open Agent Skills format (https://agentskills.io/specification): YAML frontmatter with `name` and `description`, then the markdown body.
 
 | Rule | Why |
 |---|---|
@@ -62,7 +62,7 @@ A skill is a directory `planes/control/backend/agent-skills/<name>/` that holds 
 | every `docs:<group>/<file>.md` pointer names a document that exists | a broken pointer sends the agent to an error |
 | only `SKILL.md` in the directory | the detail lives in the documents, and the agent runs no scripts |
 
-`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is the operator document `docs_content/guides/debug-guides-overview.md`.
+`control_plane/agent_skills.py` reads the skills and refuses one that breaks a rule, with the reason. The test suite reads every skill that ships (`tests/control_plane/test_devops_agent_skills.py`), so a broken skill never reaches an operator. How to write a skill and a guide, and the words both use, is [writing skills and guides](writing-skills-and-guides.md).
 
 ### We do not load skills through a framework's middleware
 
@@ -102,3 +102,38 @@ We do not keep user skills in a `skills/` directory of a catalog, because a cata
 A run is LangGraph's tool-calling loop: the model answers or asks for tool calls, the tool node runs them, and the loop goes back to the model until it answers without a tool call. Its events reach the page over the page's one Socket.IO connection (`devops_agent_chat`, `devops_agent_stop`, and the `devops_agent_event` answers). The system prompt is built once per run, so a changed skill or document takes effect at the next message. The current time is appended to every model call, so a long run never reasons from a stale clock.
 
 A model call that fails with a retryable error is made again: HTTP 502, 503 or 504, a connection failure, or a 5xx whose error body says `retryable: true`; never a 4xx. At most 2 retries per call, after 1 and then 2 seconds (`MODEL_CALL_MAXIMUM_RETRIES`, `MODEL_CALL_RETRY_BACKOFF_SECONDS` in `runner.py`). Only a call that showed the operator nothing is made again: a stream that already showed text ends the run with its error, because running it again would show the text twice. Each retry is one line in the conversation (the `model_call_retried` event: the attempt, the maximum and the reason). When every attempt failed, the run ends with `devops-agent-model-unavailable`, and its message and error report name every attempt. We do not use the OpenAI client's own retries (`max_retries`), because they would run a stream again after it showed text, and the operator would not see that a call was retried.
+
+## Compaction
+
+A conversation is sent to the model on every model call, and a model refuses a request that is longer than its context. A compaction makes the conversation shorter for the model: the model writes a summary of the older answers and tool results, and reads that summary in their place from then on. The code is `control_plane/devops_agent/compaction.py`.
+
+**Nothing is deleted.** The summary is one more row of `devops_agent_messages` with the role `compaction_summary`. Its `first_kept_position` is the position of the oldest earlier message the model still reads in full (the summary's own position when it reads none). The page, `threads/get` and the Markdown export keep every message, and show the summary at the place where the conversation was compacted. Only the newest summary counts: a later compaction continues the summary before it.
+
+**What the model reads after a compaction** (`conversation_for_model` in `threads.py`), as one user message followed by the kept messages:
+
+| Part | Content |
+|---|---|
+| The summary | Under fixed headings: goal, done and found, changes made, waiting for the operator, failed approaches, next step |
+| The operator's earlier messages | Word for word, never summarized. Each is cropped at 2 000 characters; above 20 000 characters in total, the first message and the newest ones are sent |
+| Skills read earlier | Their names, with the instruction to call `read_skill` again before using one |
+| The kept messages | The newest messages, word for word: 20 percent of the model's context, 20 000 tokens when the context is not known. The kept part never starts at a tool result |
+
+The operator's messages are sent word for word because a summary loses limits ("do not restart anything until I say so") more easily than facts. The summary instructions tell the model to record what is done as done, and to record a proposal as a proposal, so a compacted run does not repeat finished work or start work that nobody asked for.
+
+**When a conversation is compacted:**
+
+| Trigger | Condition |
+|---|---|
+| A run, before a model call | The context is above 80 percent of the model's context (`COMPACTION_TRIGGER_FRACTION`). The model's context is `context_length` of the model's deploy profile. The size is the token count the model reported for its last call, plus an estimate (3 characters per token) of what was added since |
+| A run, after a refused model call | The model answered HTTP 400 and said the request is longer than its context. The run compacts one time and makes the call again. This also covers a model whose context is not declared |
+| The operator | The message `/compact`, optionally followed by what the summary must keep (`/compact keep the replica ids`), or `POST /api/v1/devops-agent/threads/compact`. Both summarize everything, and both are refused while the agent works in the conversation |
+
+A run compacts at most one time per model call. A compaction by threshold that failed or found nothing to summarize is not tried again in the same run. A call that is still too long after its compaction ends the run with a message that says so and names the two ways out: a new conversation, or a model with a larger context.
+
+A failed compaction does not end a run: the conversation stays as it was, the failure is shown in the conversation with its error report (`devops-agent-compaction-failed`), and the run goes on. A summary is written only when no message was added to the conversation while the model wrote it.
+
+The events on `devops_agent_event` are `compaction_started` (`trigger`: `automatic` or `operator`), then `compaction_finished` (`outcome`: `compacted` or `nothing-to-compact`, with the summary and its positions) or `compaction_failed` (the message and the error report id). A compaction started over `threads/compact` sends only `compaction_finished` to the pages that show the conversation, and a page at rest reads the conversation again.
+
+### We do not clear old tool results separately
+
+Some agents first replace old tool results with a placeholder and summarize only later. Here the summary replaces old tool results in one step: one mechanism, and one place where the operator sees that the model reads less. We do not count tokens with a tokenizer of our own either, because the served model's tokenizer differs per model; the model's reported count is the measurement.

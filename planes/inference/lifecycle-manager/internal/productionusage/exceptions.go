@@ -10,7 +10,7 @@ package productionusage
 // zero production (non-test) callers anywhere, whose absence of wiring is
 // deliberate or already tracked: test fixtures and dev tooling, deliberate
 // test-only seams on production types, the Phase-B delivery seam, registered
-// gaps (each cross-references docs/flagged-gaps.md — delete the exception
+// gaps (each cross-references docs/proposals/flagged-gaps.md — delete the exception
 // when its entry closes), and contract vocabulary constants that complete
 // the contract's enum surface. Anything not listed here fails the gate.
 var productionUsageExceptions = map[string]string{
@@ -62,6 +62,7 @@ var productionUsageExceptions = map[string]string{
 	"internal/managementstream/fakecontrolplane.WithAuthority":                       "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.AddJoinToken":                 "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.ReceivedHeartbeats":           "fake control-plane fixture: the heartbeats the node sent, for the management-stream heartbeat test",
+	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatEventSequences":   "fake control-plane fixture: the event stream cursors the fake's heartbeat states, for the heartbeat confirmation test",
 	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatInterval":         "fake control-plane fixture: keeps the fake's heartbeat inside a test's shortened interval",
 	"internal/managementstream/fakecontrolplane.Server.StopAnswering":                "fake control-plane fixture: a control plane whose path died silently, for the dead-peer test",
 	"internal/nodeidentity/testpki.Authority.ServerTLSConfig":                        "test PKI fixture: a TLS server a test dials directly",
@@ -100,8 +101,8 @@ var productionUsageExceptions = map[string]string{
 	"internal/reconciliation.ReplicaReconciler.WaitForTransitions":             "test-only injection/observation/synchronization seam on the replica reconciler",
 	// The audit ledger's delivery seam: the delivery surface exists, the
 	// wire to the control plane is not built yet.
-	"internal/audit.NewDeliveryStream": "audit ledger delivery seam (docs/architecture/audit-log.md, \"Delivery to the control plane\"; scoped out in docs/flagged-gaps.md): the delivery surface lands before the control-plane wire",
-	// Registered gaps: each is an open entry in docs/flagged-gaps.md —
+	"internal/audit.NewDeliveryStream": "audit ledger delivery seam (docs/architecture/audit-log.md, \"Delivery to the control plane\"; scoped out in docs/proposals/flagged-gaps.md): the delivery surface lands before the control-plane wire",
+	// Registered gaps: each is an open entry in docs/proposals/flagged-gaps.md —
 	// delete the exception when its entry closes.
 	// Contract vocabulary constants: enum values, defaults, and pins kept for
 	// the contract's full surface; the Go paths exercise only the used subset.

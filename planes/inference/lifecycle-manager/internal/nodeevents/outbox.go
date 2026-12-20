@@ -2,6 +2,7 @@ package nodeevents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -325,13 +326,23 @@ type eventStream struct {
 	lastReminderAt   time.Time
 	reportedFailure  string
 	setAsideReported int
+	// queuedUpTo is the highest sequence the current connection's delivery
+	// has handed to its send function, 0 before it handed any; a new
+	// connection's delivery starts it again.
+	queuedUpTo int64
+	// acknowledgedUpTo is the highest sequence a heartbeat's cursor has
+	// already marked delivered on the current connection, so a heartbeat
+	// that repeats a cursor costs no database write.
+	acknowledgedUpTo int64
 }
 
 // Outbox appends events durably and replays them above the control plane's
 // cursors, one stream per payload kind. One cursor per stream is persisted
 // (acknowledged) and one is not: what a given connection has already sent is
 // an in-memory high-water mark in the delivery loop, because a message on a
-// wire is not a message the control plane stored.
+// wire is not a message the control plane stored. The persisted cursor moves
+// only on the control plane's word: its ControlHello at the handshake, and
+// its heartbeats while the connection stays up (AcknowledgeStored).
 type Outbox struct {
 	streams           map[string]*eventStream
 	store             nodeEventStore
@@ -511,6 +522,17 @@ type Cursors struct {
 	SoftwareUpdates uint64
 }
 
+// CursorsFromHeartbeat reads the per-stream cursors the control plane's
+// heartbeat carries: what it holds of each stream now, 0 from a control
+// plane of a release before the heartbeat carried them.
+func CursorsFromHeartbeat(heartbeat *platformv1.ManagementStreamHeartbeat) Cursors {
+	return Cursors{
+		ReplicaEvents:   heartbeat.GetLastReceivedInferenceServiceReplicaEventSequence(),
+		ErrorReports:    heartbeat.GetLastReceivedErrorReportEventSequence(),
+		SoftwareUpdates: heartbeat.GetLastReceivedSoftwareUpdateEventSequence(),
+	}
+}
+
 // CursorsFromControlHello reads the per-stream cursors the control plane
 // sent.
 func CursorsFromControlHello(hello *platformv1.ControlHello) Cursors {
@@ -568,7 +590,8 @@ type DeliveryHooks struct {
 // delivering incrementally. It returns when every loop has ended — the
 // context ending or the send reporting the stream closed. It never
 // acknowledges: what a connection has sent is not what the control plane
-// stored; the durable cursors move only in the handshake.
+// stored; the durable cursors move only when the control plane states them,
+// in the handshake and in its heartbeats (AcknowledgeStored).
 //
 // The loops run under a sync.WaitGroup rather than errgroup: errgroup's
 // first-error cancellation would let one stream's failure stop the others,
@@ -598,12 +621,22 @@ func (o *Outbox) deliverStream(
 	hooks DeliveryHooks,
 ) {
 	kindName := stream.kind.name
+	stream.mu.Lock()
+	stream.queuedUpTo = 0
+	stream.acknowledgedUpTo = 0
+	stream.mu.Unlock()
 	sequenceddelivery.Deliver(ctx, stream.stream, cursor, sequenceddelivery.Loop[outboxRecord]{
 		Send: func(ctx context.Context, record outboxRecord) error {
 			if record.undeliverable != nil {
 				return sequenceddelivery.Undeliverable(record.sequence, record.undeliverable)
 			}
-			return send(ctx, record.event)
+			if err := send(ctx, record.event); err != nil {
+				return err
+			}
+			stream.mu.Lock()
+			stream.queuedUpTo = max(stream.queuedUpTo, record.sequence)
+			stream.mu.Unlock()
+			return nil
 		},
 		WaitForAppend: func(ctx context.Context) error { return waitForAppend(ctx, stream) },
 		OnRoundFailure: func(ctx context.Context, err error, _ int) {
@@ -623,6 +656,49 @@ func (o *Outbox) deliverStream(
 		RetryDelay:    hooks.RetryDelay,
 		MaxRetryDelay: hooks.MaxRetryDelay,
 	})
+}
+
+// AcknowledgeStored marks as delivered what the control plane says it holds
+// while a connection stays up: the cursors of one of its heartbeats. Without
+// it an event sent after the handshake stays undelivered on the node's books
+// until the next handshake, however long the connection lasts, and its age
+// reads as a stream that stopped.
+//
+// Each stream is acknowledged up to its cursor, and never past the highest
+// event the current connection handed to its send function: the control
+// plane's cursor is the highest sequence it holds, and a node whose database
+// was rebuilt numbers its events again from 1, below a cursor that speaks of
+// events it no longer has. The clamp keeps "the control plane stated it"
+// from ever covering an event this connection has not sent. A cursor a
+// heartbeat repeats costs nothing; a stream that could not be acknowledged
+// is tried again on the next heartbeat, and the failures are returned
+// together, each naming its stream.
+func (o *Outbox) AcknowledgeStored(ctx context.Context, cursors Cursors) error {
+	var failures []error
+	for _, kind := range payloadKinds {
+		stream := o.streams[kind.name]
+		cursor := cursors.of(kind.name)
+		stream.mu.Lock()
+		upTo := stream.queuedUpTo
+		if cursor < uint64(upTo) { //nolint:gosec // queuedUpTo is a stored event sequence or 0, never negative, so the conversion is lossless
+			upTo = int64(cursor) //nolint:gosec // reached only when the cursor is below a non-negative int64, so the conversion cannot wrap
+		}
+		due := upTo > stream.acknowledgedUpTo
+		stream.mu.Unlock()
+		if !due {
+			continue
+		}
+		if err := stream.stream.AcknowledgeCursor(ctx, uint64(upTo)); err != nil { //nolint:gosec // upTo is above acknowledgedUpTo, which is never negative, so the conversion is lossless
+			failures = append(failures, fmt.Errorf(
+				"could not record that the control plane holds this inference node's %s events up to %d: %w",
+				kind.name, upTo, err))
+			continue
+		}
+		stream.mu.Lock()
+		stream.acknowledgedUpTo = max(stream.acknowledgedUpTo, upTo)
+		stream.mu.Unlock()
+	}
+	return errors.Join(failures...)
 }
 
 // recordRoundFailure turns one failed round into what the operator hears:

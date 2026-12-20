@@ -33,7 +33,7 @@
 # NVLink, on GB200/GB300 the Grace C2C link). A code a card cannot produce
 # never fires; a code it can, does. Decoding and actions per code: the GPU
 # alert reference served in the product documentation
-# (docs_content/concepts/gpu-alert-reference.md). Non-fatal Xid codes still
+# (docs/concepts/gpu-alert-reference.md). Non-fatal Xid codes still
 # reach the operator through the node's own channel: every Xid change is
 # recorded as a health event and, for the device-failure classes, an error
 # report. The rules page only on the codes that mean hardware.

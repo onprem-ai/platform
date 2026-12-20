@@ -1,7 +1,9 @@
 /**
- * Configuration → Providers: the parties model weights are downloaded from, and the
- * signing policy of each (`/api/v1/settings/model-weight-providers/*`). Reading needs
- * settings:read, changing settings:write.
+ * Configuration → Providers: the parties model weights are downloaded from, the
+ * signing policy of each, and the access token of a provider that takes one
+ * (`/api/v1/settings/model-weight-providers/*`). Reading needs settings:read, changing
+ * a signing policy settings:write, storing or clearing an access token
+ * model-weight-provider-access-tokens:write.
  */
 
 import axios from 'axios'
@@ -10,13 +12,23 @@ export const MODEL_WEIGHT_PROVIDERS_LIST_PATH = '/api/v1/settings/model-weight-p
 export const MODEL_WEIGHT_PROVIDER_UPDATE_SIGNING_POLICY_PATH =
   '/api/v1/settings/model-weight-providers/update-signing-policy'
 export const MODEL_SIGNING_TRUST_PATH = '/api/v1/settings/model-weight-providers/model-signing-trust'
+export const MODEL_WEIGHT_PROVIDER_SET_ACCESS_TOKEN_PATH =
+  '/api/v1/settings/model-weight-providers/set-access-token'
+export const MODEL_WEIGHT_PROVIDER_CLEAR_ACCESS_TOKEN_PATH =
+  '/api/v1/settings/model-weight-providers/clear-access-token'
 
 /** Mirrors the control plane's `ModelWeightProviderView`. */
 export interface ModelWeightProviderView {
   provider: string
   label: string
-  /** What the provider needs to download: the OnPrem AI license key, or nothing. */
-  access: 'license-key' | 'none'
+  /** What the provider takes to download: the OnPrem AI license key, an access token
+   * stored for the provider (Hugging Face), or nothing. */
+  access: 'license-key' | 'access-token' | 'none'
+  /** Whether an access token is stored for the provider; null for a provider whose
+   * access is not an access token. The token itself is never answered. */
+  access_token_configured: boolean | null
+  /** Why the provider takes no access token; null for a provider that takes one. */
+  access_token_unavailable_reason: string | null
   signs_model_weights: boolean
   /** Why the signing policy does not apply; null when it does. */
   signing_unavailable_reason: string | null
@@ -33,6 +45,17 @@ export interface ModelWeightProviderSigningPolicyRequest {
   verify_signatures: boolean
   sigstore_identity: string | null
   sigstore_issuer: string | null
+}
+
+/** The body of `set-access-token`: the token replaces any stored one. */
+export interface ModelWeightProviderSetAccessTokenRequest {
+  provider: string
+  access_token: string
+}
+
+/** The body of `clear-access-token`. */
+export interface ModelWeightProviderClearAccessTokenRequest {
+  provider: string
 }
 
 /** Mirrors the control plane's `ModelSigningCertificateAuthority`. */
@@ -66,6 +89,23 @@ export async function updateModelWeightProviderSigningPolicy(
 ): Promise<ModelWeightProviderView[]> {
   const response = await axios.post(MODEL_WEIGHT_PROVIDER_UPDATE_SIGNING_POLICY_PATH, request)
   return providersOf(response.data, MODEL_WEIGHT_PROVIDER_UPDATE_SIGNING_POLICY_PATH)
+}
+
+/** Store one provider's access token, replacing any stored one; answers every provider
+ * as it is now. */
+export async function setModelWeightProviderAccessToken(
+  request: ModelWeightProviderSetAccessTokenRequest,
+): Promise<ModelWeightProviderView[]> {
+  const response = await axios.post(MODEL_WEIGHT_PROVIDER_SET_ACCESS_TOKEN_PATH, request)
+  return providersOf(response.data, MODEL_WEIGHT_PROVIDER_SET_ACCESS_TOKEN_PATH)
+}
+
+/** Remove one provider's stored access token; answers every provider as it is now. */
+export async function clearModelWeightProviderAccessToken(
+  request: ModelWeightProviderClearAccessTokenRequest,
+): Promise<ModelWeightProviderView[]> {
+  const response = await axios.post(MODEL_WEIGHT_PROVIDER_CLEAR_ACCESS_TOKEN_PATH, request)
+  return providersOf(response.data, MODEL_WEIGHT_PROVIDER_CLEAR_ACCESS_TOKEN_PATH)
 }
 
 /** The certificate authorities every inference node checks signatures against. */

@@ -336,7 +336,7 @@ wire compatibility between them; the full rule is in
   read as a security incident).
 - The control plane takes no update step that would leave an inference node more
   than 3 minor releases behind it; the release server's update API applies this
-  window (`docs/proposals/update-api.md`). It never refuses a node's connection.
+  window (`docs/architecture/updates.md`). It never refuses a node's connection.
 
 ## Non-negotiable: investigate through the app's own API first
 
@@ -351,9 +351,10 @@ found now is a gap that agent would hit later.
 
 - **Agents use the MCP endpoint, never a route from memory.** MCP is the agent's
   interface: it is hierarchical (each area is a `<area>_read` and a
-  `<area>_change` tool whose description lists its operations), its descriptions
-  are written for the caller, and `describe_operation` answers an operation's
-  complete JSON schema before the call, so a parameter is looked up, not guessed.
+  `<area>_change` tool; `describe_operation` with only `area` lists the area's
+  operations), its descriptions are written for the caller, and `describe_operation`
+  answers an operation's complete JSON schema and its skill before the call, so a
+  parameter is looked up, not guessed.
   `.mcp.json` registers the development stack's endpoint; how to connect and work
   with it is the `investigate-deployment` skill
   (`.claude/skills/investigate-deployment/SKILL.md`). The HTTP API is the fallback
@@ -365,7 +366,7 @@ found now is a gap that agent would hit later.
   benchmarking, tuning or measuring GPU memory on a running deployment (dev stack
   included), load the matching agent skill (`agent_skills_read`; sources in
   `planes/control/backend/agent-skills/`) and its guide (`docs_read`; sources in
-  `planes/control/backend/docs_content/guides/`), and follow them, as an agent inside
+  `docs/guides/`), and follow them, as an agent inside
   the app would: file names, schemas, steps and measurements come from there, never
   from memory or an earlier session.
 - Reach for direct access (the database, `docker`, `nvidia-smi`, the session log,
@@ -694,12 +695,18 @@ later; it always does.
 | The name computed from a model weight's source, the same on every inference node, and the directory name of its cached files | model weights cache key (`model_weights_cache_key`) | model weight id, directory name |
 | A pinned set of files from one source an inference node downloads once into its cache and keeps, of any content kind | cached file set | artifact, download, dataset |
 | What a cached file set's files are used for: `model-weights` or `benchmarks` | content kind (`content_kind`) | kind, type, purpose |
+| Benchmark figures of how fast a model serves: throughput, latency, capacity | performance benchmark | speed test, load test |
+| Benchmark figures of how correctly a model does the work: olmOCR-Bench score, correct decisions, agentic pass rate | accuracy benchmark | quality benchmark, eval |
+| The control plane measuring one deployed replica with the load generator; performance figures, plus an accuracy figure from a full pass | replica benchmark | benchmark job, perf run |
+| An accuracy benchmark of a model working as an agent (suites `coding`, `office`), run outside the platform; its file ends in `agentbench-<suite>.yaml` | agentic benchmark | agentbench, quality benchmark |
+| A container that runs once next to one replica, on its inference node | replica job | task, one-off container |
 
 Some of these are internal vocabulary and must never reach an operator. `lifecycle
 manager`, `management stream`, and `compute device` are engineering terms; in UI
-strings, error messages, and anything under `planes/control/backend/docs_content/`,
+strings, error messages, and the user-facing documentation (`docs/guides/`,
+`docs/concepts/`, `docs/reference/`),
 say `inference node`, `the node's connection to the control plane`, and `GPU`. The
-mapping table in `docs_content/guides/debug-guides-overview.md` is
+mapping table in `docs/architecture/writing-skills-and-guides.md` is
 authoritative for operator-facing wording.
 
 ## Non-negotiable: no emojis

@@ -3,7 +3,7 @@ their figures computed from the task lines (passed attempts and outcomes, the co
 solved task, pass rates per benchmark and per task group, the suite's radar axes, the
 agents that ran at once), the check of the task lines against tasks_total and
 attempts_per_task, and their place in the catalog listing next to the performance
-benchmarks (docs/proposals/agentic-accuracy-benchmarks.md)."""
+benchmarks (the method: the onprem-ai/model-benchmarks repository, agentic/)."""
 
 from pathlib import Path
 

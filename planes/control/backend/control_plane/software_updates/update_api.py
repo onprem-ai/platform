@@ -1,9 +1,9 @@
 """The update API: the release server names the next update for this installation.
 
-``POST <software release URL>/v1/updates/get-next-update`` (docs/proposals/update-api.md,
-"The API"). The control plane sends one entry for each control-plane machine and each
-inference node; the release server answers each machine's next release, and for each
-inference node how it gets there. No code here computes an update path: the rules are
+``POST <software release URL>/v1/updates/get-next-update`` (docs/architecture/updates.md,
+"The request and the answer"). The control plane sends one entry for each control-plane
+machine and each inference node; the release server answers each machine's next release,
+and for each inference node how it gets there. No code here computes an update path: the rules are
 the release server's, and they change without a release of this platform.
 
 The answer is read with a tolerant reader (``extra="ignore"``): the release server may add
@@ -36,7 +36,7 @@ GET_NEXT_UPDATE_PATH = "/v1/updates/get-next-update"
 #: The channel the operator chose on the Configuration page; empty is stable.
 STABLE_CHANNEL = "stable"
 
-#: The ranges ``compute_devices_range`` takes (docs/proposals/update-api.md).
+#: The ranges ``compute_devices_range`` takes (docs/architecture/updates.md).
 _COMPUTE_DEVICE_RANGES: tuple[tuple[int, int, str], ...] = (
     (1, 1, "1"),
     (2, 2, "2"),

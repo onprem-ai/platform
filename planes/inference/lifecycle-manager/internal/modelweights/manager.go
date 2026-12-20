@@ -602,18 +602,47 @@ func downloadRetryingMessage(job Job, err error) string {
 }
 
 // downloadFailedMessage is the operator's message for a download that
-// failed in a way retrying cannot change: what failed, and why.
+// failed in a way retrying cannot change: what failed, and why. A failure
+// that is its own operator message (ownOperatorMessage) is the message.
 func downloadFailedMessage(job Job, err error) string {
+	if message, own := ownOperatorMessage(err); own {
+		return message
+	}
 	return fmt.Sprintf(
 		"Download of %s from %s failed.\nCause: %s",
 		job.Source.Repository, sourceWords(job), causeText(err, downloadFailureDetailMaximum))
 }
 
+// operatorMessageMaximum is the length of an operator message.
+const operatorMessageMaximum = 1000
+
+// ownOperatorMessage is the message of a failure that carries a complete
+// operator message of its own, in the message layout (what failed, Cause:,
+// the numbered Fix: steps): a source's refusal the operator resolves, such
+// as a Hugging Face repository that needs an access token. Set under this
+// package's "Download of ... failed" sentence it would be a second message
+// inside the first one's Cause, with its steps cropped first. The failure
+// says so with an OperatorMessage method, anywhere in its chain. The text
+// is redacted and bounded like every other.
+func ownOperatorMessage(err error) (string, bool) {
+	var carrier interface{ OperatorMessage() string }
+	if !errors.As(err, &carrier) {
+		return "", false
+	}
+	return boundedText(carrier.OperatorMessage(), operatorMessageMaximum), true
+}
+
 // causeText is a failure's text for a message or the evidence: redacted
-// (URLs, bearer tokens, license keys removed) and, past maximum, cropped
-// and marked with "...".
+// (URLs, bearer tokens, license keys, Hugging Face access tokens removed)
+// and, past maximum, cropped and marked with "...".
 func causeText(err error, maximum int) string {
-	full := RedactErrorDetail(err.Error(), math.MaxInt32)
+	return boundedText(err.Error(), maximum)
+}
+
+// boundedText is a text redacted and, past maximum, cropped and marked
+// with "...".
+func boundedText(text string, maximum int) string {
+	full := RedactErrorDetail(text, math.MaxInt32)
 	if len(full) <= maximum {
 		return full
 	}

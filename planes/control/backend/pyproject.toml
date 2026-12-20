@@ -1,6 +1,6 @@
 [project]
 name = "onprem-ai-control-plane"
-version = "5.10.3"
+version = "5.10.6"
 description = "onprem.ai control-plane backend"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -71,11 +71,11 @@ dev = [
 
 # The 7-day supply-chain rule (SECURITY.md, supply-chain policy): these
 # pip-audit transitive dependencies release faster than the window, so the
-# resolution is held to the newest version past it (filelock 4.2.4,
+# resolution is held to the newest version past it (filelock 4.3.3,
 # platformdirs 4.11.12). Raise each bound deliberately, in its own update,
 # once the excluded release is 7 days old.
 [tool.uv]
-constraint-dependencies = ["filelock<4.2.5", "platformdirs<4.11.13"]
+constraint-dependencies = ["filelock<4.3.4", "platformdirs<4.11.13"]
 
 [build-system]
 requires = ["hatchling"]
@@ -95,7 +95,12 @@ line-length = 100
 extend-exclude = ["tests/fixtures"]
 
 [tool.ruff.lint]
-extend-select = ["TID251"]
+# PLW1509: ``preexec_fn`` runs Python in the forked copy of the control plane, where
+# its gRPC threads can abort the copy before the program starts (issue #86). Set a
+# child's limits in the child: a shell launcher (catalog_git.py) or the child's
+# own first act (jmespath_selection.py, error_reports/address_space.py). The
+# backend-banned-api gate (dev/gates.sh) checks it.
+extend-select = ["TID251", "PLW1509"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "dataclasses" = { msg = "Use a strict Pydantic BaseModel for structured application data." }

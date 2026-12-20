@@ -16,7 +16,7 @@
 <p align="center">
   <a href="#quickstart">Quickstart</a> ·
   <a href="#how-it-works">How it works</a> ·
-  <a href="planes/control/backend/docs_content/guides/getting-started.md">Docs</a> ·
+  <a href="docs/guides/getting-started.md">Docs</a> ·
   <a href="#development">Development</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -41,7 +41,18 @@
 
 </div>
 
-onprem.ai deploys and serves AI models on the machines you already have. You pick a model from a catalog, choose the GPUs it should run on, and get an OpenAI-compatible API for it. Everything runs on your premises: no cloud dependency, and no data leaves your network.
+## What onprem.ai is
+
+onprem.ai is the production layer around inference engines such as vLLM and SGLang, on your own GPU servers. Each model is deployed from a version-controlled container recipe qualified for that exact GPU, with images, weight revisions and engine settings pinned and benchmarks published, and you are told before a deployment starts whether it fits in GPU memory. Each GPU server then reconciles on its own to what you declared: model weights are cached and verified ahead of the deployment, GPU memory is freed before the next model takes it, and a server restarted halfway picks up where it left off. Replicas run across machines behind one OpenAI- and Anthropic-compatible API, routed by the embedded llm-d router by prompt cache and load, and every model gets a real completion request each minute for uptime monitoring. A Prometheus-compatible metrics stack is built in, with alert rules that catch GPU hardware faults (memory errors, overheating, failing links), next to API keys with token usage per key, roles with single sign-on and an audit log. Every release is scanned for known vulnerabilities, signed, and installed, updated and rolled back on a clean machine before it is published; on your machines the installer verifies signature and checksum, the platform's main services and every model run without root, and an update goes back on its own if it does not become healthy. GPU servers only dial out to your control plane, so they need no inbound port and no VPN; without internet access, it installs and updates from your own mirror. An AI agent can operate it through an MCP endpoint, an HTTP API and a command line, guided by built-in step-by-step skills (deploy a model, triage an alert, find out why a model fails), with exactly the permissions you give its key, and every change it makes is recorded in the audit log; people do the same in the admin UI, under the same roles.
+
+## Where to read next
+
+- **Install:** [installing the control plane](https://www.onprem.ai/en/platform/docs/guides/installation/control-plane-installation/) and [adding an inference node](https://www.onprem.ai/en/platform/docs/guides/installation/inference-node-installation/), for the newest release.
+- **Documentation:** [onprem.ai/en/platform/docs](https://www.onprem.ai/en/platform/docs/), the documentation of the newest release; for agents, every page as Markdown in its [llms.txt](https://www.onprem.ai/en/platform/docs/llms.txt).
+- **Releases:** [onprem.ai/en/platform/releases](https://www.onprem.ai/en/platform/releases/), every release with what changed, what to do after the update, and its software bills of materials.
+- **Models:** [onprem.ai/en/ai-llm-models](https://www.onprem.ai/en/ai-llm-models/), the models you can deploy. Each one is defined as a deploy profile in the official catalog, [onprem-ai/deployment-catalog](https://github.com/onprem-ai/deployment-catalog).
+- **Source code:** this repository. The design documents are in [docs/](docs/).
+
 
 | | Step | What happens |
 |---|---|---|
@@ -69,7 +80,7 @@ The *Add inference node* dialog on the Servers page hands you the last command w
 
 > **Requirements:** the control plane needs Docker (x86-64 or ARM64) and about 1 GB of disk; the first install downloads about 450 MB. An inference node needs the GPU's driver and outbound access to the control plane, nothing more.
 
-After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](planes/control/backend/docs_content/guides/control-plane-installation.md).
+After the install, everything happens in the control plane: deploying, updating, restarting, diagnosing. You never have to log in to an inference node again. The control plane updates itself from its Updates page, one step at a time as the release server names it, and goes back to the previous version on its own if a new one does not become healthy; its inference nodes are updated from there too. More in [Installing and updating the control plane](docs/guides/installation/control-plane-installation.md).
 
 ## Features
 
@@ -186,7 +197,7 @@ In a sandbox where `~/.cache` is not writable, the caches are pointed into the w
 - **The control plane decides, the inference node acts.** The control plane declares the desired state and judges what it sees; the inference node applies it and reports progress, readiness, and failures. Observability follows the same split: see [metrics and observability](docs/architecture/metrics-and-observability.md).
 - **One release, one version.** The control plane and the inference nodes ship together, and the major version is their compatibility promise.
 
-The full set is in [`docs/design-principles.md`](docs/design-principles.md), and the limits on every connection are mapped in [timeouts and liveness](docs/architecture/timeouts-and-liveness.md).
+The full set is in [`docs/architecture/design-principles.md`](docs/architecture/design-principles.md), and the limits on every connection are mapped in [timeouts and liveness](docs/architecture/timeouts-and-liveness.md).
 
 ## Contributing
 

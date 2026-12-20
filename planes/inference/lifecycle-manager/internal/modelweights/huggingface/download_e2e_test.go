@@ -2,6 +2,8 @@ package huggingface
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path"
@@ -80,7 +82,10 @@ func newDownloadStack(t *testing.T, root string, hub *fakeHub, httpClient *http.
 	if httpClient == nil {
 		httpClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
-	client, err := NewClient(hub.server.URL, httpClient, nil)
+	// As on a node: the Hugging Face source reads the access token of the
+	// desired state in force from the reconciler, at every request.
+	reconciler := modelweights.NewReconciler(modelweights.NewLocation(root), stateStore, nil)
+	client, err := NewClient(hub.server.URL, httpClient, nil, reconciler.HuggingFaceAccessToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +120,6 @@ func newDownloadStack(t *testing.T, root string, hub *fakeHub, httpClient *http.
 		t.Fatal(err)
 	}
 	queue := modelweights.NewQueue(root, queueStore, manager, nil)
-	reconciler := modelweights.NewReconciler(modelweights.NewLocation(root), stateStore, nil)
 	if err := reconciler.Initialize(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -424,3 +428,137 @@ func TestARenamedRepositoryDownloadsUnderTheCacheKeyItsProfileNames(t *testing.T
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
+
+// gatedDesiredState is huggingFaceDesiredState with the Hugging Face access
+// token the control plane sends, empty for none.
+func gatedDesiredState(t *testing.T, revision uint64, accessToken string) *platformv1.DesiredState {
+	t.Helper()
+	desiredState := huggingFaceDesiredState(t, revision)
+	if accessToken != "" {
+		desiredState.HuggingfaceAccessToken = &accessToken
+	}
+	return desiredState
+}
+
+// TestAGatedRepositoryDownloadsWithTheAccessTokenOfTheDesiredState: the
+// token the desired state carries reaches every request to the hub (the
+// file list, the resolve answers, the bytes of a file the hub itself
+// serves), never the content network on another host, and no file this
+// node writes.
+func TestAGatedRepositoryDownloadsWithTheAccessTokenOfTheDesiredState(t *testing.T) {
+	hub := gatedHub(t)
+	network := newContentNetwork(t, hub)
+	directory := t.TempDir()
+	stack := newDownloadStack(t, filepath.Join(directory, "model-weights"), hub, nil)
+	if err := stack.reconciler.Reconcile(context.Background(), gatedDesiredState(t, 1, probeAccessToken)); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	stack.queue.Start()
+	defer stack.queue.Close()
+
+	job := stack.waitForTerminalJob(t)
+	if job.State != "completed" {
+		t.Fatalf("job = %s (%v), want the gated repository downloaded with the token", job.State, pointerText(job.ErrorMessage))
+	}
+	assertDownloaded(t, stack.destination())
+
+	// The hub refuses every request without the token, the ranged reads of
+	// config.json (a file it serves itself) included: the completed download
+	// is the proof that the grant of such a file carries it.
+	assertEveryRequestCarries(t, "the hub", hub.requests(), "Bearer "+probeAccessToken)
+	assertEveryRequestCarries(t, "the content network on another host", network.requests(), "")
+
+	// Nothing this node wrote holds the token: not the download's durable
+	// rows, not a downloaded file, not a staging file.
+	// A file the running queue removes between the listing and the read (a
+	// database's journal) is not a file to check.
+	err := filepath.WalkDir(directory, func(name string, entry os.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil || !entry.Type().IsRegular() {
+			return err
+		}
+		content, err := os.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if strings.Contains(string(content), probeAccessToken) {
+			t.Errorf("%s holds the access token", name)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("could not read the files this node wrote: %v", err)
+	}
+}
+
+// TestAGatedRepositoryWithoutAnAccessTokenFailsWithWhereToStoreOne: the
+// download's stored failure is the operator message with its next steps.
+func TestAGatedRepositoryWithoutAnAccessTokenFailsWithWhereToStoreOne(t *testing.T) {
+	hub := gatedHub(t)
+	stack := newDownloadStack(t, filepath.Join(t.TempDir(), "model-weights"), hub, nil)
+	if err := stack.reconciler.Reconcile(context.Background(), gatedDesiredState(t, 1, "")); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	stack.queue.Start()
+	defer stack.queue.Close()
+
+	job := stack.waitForTerminalJob(t)
+	message := pointerText(job.ErrorMessage)
+	if job.State != "failed" {
+		t.Fatalf("job = %s (%s), want the gated repository refused without a token", job.State, message)
+	}
+	if !strings.HasPrefix(message, "Hugging Face refused repository org/repo at commit "+testRevision+".\n") {
+		t.Fatalf("the download's failure =\n%s\nwant the refusal's own message, not one set inside another", message)
+	}
+	for _, want := range []string{
+		"\nCause:   HTTP 401 (",
+		"This inference node has no Hugging Face access token from the control plane.",
+		"On the control plane, enter the token under " + settingLocationText + ".",
+		"Retry the download under Downloads.",
+	} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("the download's failure =\n%s\nwant it to name %q", message, want)
+		}
+	}
+	assertEveryRequestCarries(t, "the hub", hub.requests(), "")
+}
+
+// TestTheReconcilerAnswersTheAccessTokenOfTheNewestDesiredState: the token
+// the Hugging Face source reads follows every desired state, a cleared one
+// included.
+func TestTheReconcilerAnswersTheAccessTokenOfTheNewestDesiredState(t *testing.T) {
+	hub := newFakeHub(t, "org/repo", jevLikeFiles())
+	stack := newDownloadStack(t, filepath.Join(t.TempDir(), "model-weights"), hub, nil)
+	stack.queue.Start()
+	defer stack.queue.Close()
+	if got := stack.reconciler.HuggingFaceAccessToken(); got != "" {
+		t.Fatalf("before any desired state the reconciler answers a token of %d characters, want none", len(got))
+	}
+	const replacement = "hf_probeAnotherNotRealToken9876543210"
+	for _, step := range []struct {
+		revision    uint64
+		accessToken string
+	}{
+		{1, probeAccessToken}, {2, replacement}, {3, ""}, {4, probeAccessToken},
+	} {
+		if err := stack.reconciler.Reconcile(context.Background(), gatedDesiredState(t, step.revision, step.accessToken)); err != nil {
+			t.Fatalf("Reconcile() error = %v", err)
+		}
+		if got := stack.reconciler.HuggingFaceAccessToken(); got != step.accessToken {
+			t.Fatalf("after revision %d the reconciler answers a token of %d characters, want the desired state's (%d characters)",
+				step.revision, len(got), len(step.accessToken))
+		}
+	}
+}
+
+func pointerText(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}

@@ -1,7 +1,7 @@
 """A fake release server for the software update tests, on ``httpx.MockTransport``.
 
 It answers the two routes the control plane calls: ``POST /v1/updates/get-next-update``
-(docs/proposals/update-api.md, "The API") and ``GET
+(docs/architecture/updates.md, "The request and the answer") and ``GET
 /v1/downloads/platform/releases/v<x>/manifest.json``. The answer for each inference node
 is built from the request the control plane sent, so a test names what the release
 server decides for a node (``inference_node_answers``, else ``default_inference_node``)

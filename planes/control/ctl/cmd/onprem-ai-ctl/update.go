@@ -229,7 +229,7 @@ func runUpdateJob(ctx context.Context, environment controlPlaneEnvironmentValues
 	// update-job is the program of the update job container, which the
 	// container-admission-control starts for the update the control plane requested.
 	// It is no command: run on the machine, it would update to any release it is
-	// handed, around the release server (docs/proposals/update-api.md, D16).
+	// handed, around the release server (docs/architecture/updates.md, "The principle").
 	if !insideUpdateJobContainer() {
 		_, _ = fmt.Fprintln(stderr, "onprem-ai-ctl update-job is the program of the update job container and runs only there; nothing was changed. "+
 			"Update the control plane from the Updates page, or with sudo onprem-ai-ctl update on this machine.")

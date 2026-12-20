@@ -127,4 +127,28 @@ describe('the deploy profile edit dialog', () => {
     expect(wrapper.emitted('apply')).toEqual([[[]]])
     wrapper.unmount()
   })
+
+  it('reads the files and plans the memory edit at the revision the deploy names', async () => {
+    const REVISION = '5418bca'.padEnd(40, '0')
+    vi.mocked(proposeGpuMemoryEdit).mockResolvedValue(answer())
+    const wrapper = mount(DeployProfileEditDialog, {
+      attachTo: document.body,
+      props: {
+        open: true,
+        modelCatalogId: 'onprem-ai',
+        deployProfilePath: 'rtx6k/___probe___',
+        modelCatalogRevisionId: REVISION,
+        replacements: [],
+        memoryBytesPerDevice: 48 * GIB,
+      },
+    })
+    await flushPromises()
+    await openFilesTab()
+
+    const { listDeployProfileFiles, readDeployProfileFile } = await import('@/utils/deployProfileFileCommands')
+    expect(vi.mocked(proposeGpuMemoryEdit).mock.calls.at(-1)![0]).toMatchObject({ model_catalog_revision_id: REVISION })
+    expect(vi.mocked(listDeployProfileFiles).mock.calls.at(-1)![0]).toMatchObject({ modelCatalogRevisionId: REVISION })
+    expect(vi.mocked(readDeployProfileFile).mock.calls.at(-1)![0]).toMatchObject({ modelCatalogRevisionId: REVISION })
+    wrapper.unmount()
+  })
 })

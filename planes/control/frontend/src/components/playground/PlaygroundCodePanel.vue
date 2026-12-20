@@ -70,7 +70,7 @@ type SnippetLanguage = (typeof SNIPPET_LANGUAGES)[number]
 
 // The documentation page of the request this panel shows ('<group>/<file>', see
 // documentationPageLocation).
-const API_DOC_SLUG = 'guides/chat-completions'
+const API_DOC_SLUG = 'guides/inference-api/chat-completions'
 
 const gatewayBaseUrlMissing = computed(() => props.gatewayBaseUrl === null)
 const gatewayBaseUrl = computed(() =>

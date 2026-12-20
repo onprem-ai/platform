@@ -117,7 +117,7 @@ hello) carries:
   what the node saw.
 
 Parsers whose reading depends on spelling details (macOS field names, driver output
-shapes) follow the corpus under `docs/detection-mechanisms/`: the verified fields, the
+shapes) follow the corpus under `docs/architecture/detection-mechanisms/`: the verified fields, the
 parser rules and the fixtures that pin them. An unknown spelling an operator's evidence
 shows is recorded there, and the parser learns it.
 

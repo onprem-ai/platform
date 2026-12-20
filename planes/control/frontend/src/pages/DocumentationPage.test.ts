@@ -38,7 +38,7 @@ let router: Router
 async function mountPage(address = '/docs') {
   router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/docs/:group?/:page?', name: RouteNames.Docs, component: DocumentationPage }],
+    routes: [{ path: '/docs/:group?/:page*', name: RouteNames.Docs, component: DocumentationPage }],
   })
   await router.push(address)
   return mount({ template: '<RouterView />' }, {
@@ -65,23 +65,42 @@ const INDEX = [
     label: 'Guides',
     order: 0,
     description: 'Task-oriented how-to.',
+    topics: [{ name: 'models-and-deployments', label: 'Models', order: 1 }],
     documents: [
-      { file: 'getting-started.md', title: 'Getting Started', order: 1, description: '', live: null },
+      {
+        file: 'getting-started.md',
+        title: 'Getting Started',
+        order: 1,
+        description: '',
+        live: null,
+        topic: null,
+      },
+      {
+        file: 'deploying-models.md',
+        title: 'Deploying models',
+        order: 2,
+        description: '',
+        live: null,
+        topic: 'models-and-deployments',
+      },
+      { file: 'catalogs.md', title: 'Catalogs', order: 3, description: '', live: null, topic: 'models-and-deployments' },
     ],
   },
   {
     name: 'concepts',
     label: 'Concepts',
+    topics: [],
     order: 1,
     description: 'How the system works.',
     documents: [
-      { file: 'architecture.md', title: 'Architecture', order: 1, description: '', live: null },
-      { file: 'replica-routing.md', title: 'Replica Routing', order: 3, description: '', live: null },
+      { file: 'architecture.md', title: 'Architecture', order: 1, description: '', live: null, topic: null },
+      { file: 'replica-routing.md', title: 'Replica Routing', order: 3, description: '', live: null, topic: null },
     ],
   },
   {
-    name: 'api-reference',
+    name: 'reference',
     label: 'API Reference',
+    topics: [],
     order: 2,
     description: 'The HTTP interfaces you call.',
     documents: [
@@ -91,6 +110,7 @@ const INDEX = [
         order: 6,
         description: '',
         live: 'operator-surfaces',
+        topic: null,
       },
     ],
   },
@@ -234,13 +254,75 @@ describe('the Documentation page', () => {
   it('draws a live document at full width: its table below the text, and no index', async () => {
     const wrapper = await mountPage()
     await flushPromises()
-    await openTab(wrapper, 'api-reference')
-    expect(router.currentRoute.value.fullPath).toBe('/docs/api-reference/control-plane-operations')
+    await openTab(wrapper, 'reference')
+    expect(router.currentRoute.value.fullPath).toBe('/docs/reference/control-plane-operations')
     expect(wrapper.find('.doc-content').text()).toContain('control-plane-operations.md')
     const table = wrapper.get('[data-testid="documentation-live-operator-surfaces"]')
     // Outside the 80-character text column, so it takes the full width.
     expect(table.element.closest('.max-w-\\[80ch\\]')).toBeNull()
     expect(wrapper.find('[data-testid="documentation-index-column"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+describe('the topics of the index', () => {
+  function topicButton(wrapper: Awaited<ReturnType<typeof mountPage>>, topic: string) {
+    return wrapper.find(`[data-testid="documentation-index-topic-${topic}"]`)
+  }
+
+  it('lists a page without a topic first, then every topic, closed', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    expect(wrapper.findAll('button.doc-toc-topic').map((button) => button.text())).toEqual([
+      'Models',
+    ])
+    expect(topicButton(wrapper, 'models-and-deployments').attributes('aria-expanded')).toBe('false')
+    expect(indexEntries(wrapper)).toEqual(['Getting Started'])
+    wrapper.unmount()
+  })
+
+  it('opens and closes a topic on a click, without leaving the page on screen', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    await topicButton(wrapper, 'models-and-deployments').trigger('click')
+    await flushPromises()
+    expect(topicButton(wrapper, 'models-and-deployments').attributes('aria-expanded')).toBe('true')
+    expect(indexEntries(wrapper)).toEqual(['Getting Started', 'Deploying models', 'Catalogs'])
+    expect(wrapper.find('[data-testid="documentation-title"]').text()).toBe('Getting Started')
+
+    await topicButton(wrapper, 'models-and-deployments').trigger('click')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Getting Started'])
+    wrapper.unmount()
+  })
+
+  it('keeps the topic of the page on screen open', async () => {
+    const wrapper = await mountPage('/docs/guides/models-and-deployments/catalogs')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Getting Started', 'Deploying models', 'Catalogs'])
+    await topicButton(wrapper, 'models-and-deployments').trigger('click')
+    await flushPromises()
+    expect(indexEntries(wrapper)).toEqual(['Getting Started', 'Deploying models', 'Catalogs'])
+    wrapper.unmount()
+  })
+
+  it('lists the pages of a group without topics directly, under no heading', async () => {
+    const wrapper = await mountPage('/docs/concepts/architecture')
+    await flushPromises()
+    expect(wrapper.findAll('button.doc-toc-topic')).toHaveLength(0)
+    expect(indexEntries(wrapper)).toEqual(['Architecture', 'Replica Routing'])
+    wrapper.unmount()
+  })
+
+  it('groups the page selector of a narrow screen by topic', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    const groups = wrapper.findAll('select optgroup')
+    expect(groups.map((group) => group.attributes('label'))).toEqual(['Models'])
+    expect(groups[0].findAll('option').map((option) => option.text())).toEqual([
+      'Deploying models',
+      'Catalogs',
+    ])
     wrapper.unmount()
   })
 })
@@ -428,6 +510,31 @@ describe('saving the page on screen as a PDF', () => {
     expect(wrapper.get('[data-testid="documentation-print-header"]').text()).toContain(
       'onprem.ai control plane 5.5.0 (development checkout)',
     )
+    wrapper.unmount()
+  })
+})
+
+describe('a page in a topic', () => {
+  it('has the address /docs/<group>/<topic>/<page> and is read with its topic', async () => {
+    const wrapper = await mountPage('/docs/guides/getting-started')
+    await flushPromises()
+    await wrapper
+      .find('[data-testid="documentation-index-topic-models-and-deployments"]')
+      .trigger('click')
+    await flushPromises()
+    const entry = wrapper
+      .findAll('a.doc-toc-page')
+      .find((candidate) => candidate.text() === 'Catalogs')
+    expect(entry).toBeDefined()
+    await entry!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/docs/guides/models-and-deployments/catalogs')
+    expect(vi.mocked(axios.get)).toHaveBeenCalledWith('/api/docs/content', {
+      params: { group: 'guides', file: 'catalogs.md', topic: 'models-and-deployments' },
+    })
+    expect(vi.mocked(axios.get)).toHaveBeenCalledWith('/api/docs/content', {
+      params: { group: 'guides', file: 'getting-started.md' },
+    })
     wrapper.unmount()
   })
 })

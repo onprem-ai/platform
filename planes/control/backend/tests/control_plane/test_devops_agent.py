@@ -557,7 +557,7 @@ def socket_emits(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict]]:
         emitted.append((event, data))
 
     monkeypatch.setattr(socket_events, "_emit", emit)
-    monkeypatch.setattr(socket_events, "_emit_to_thread", emit_to_thread)
+    monkeypatch.setattr(socket_events, "emit_to_thread", emit_to_thread)
     monkeypatch.setattr(
         socket_events, "record_error_report", AsyncMock(return_value="___probe___-report")
     )
@@ -875,7 +875,7 @@ async def test_the_report_after_the_last_attempt_lists_them(
         to_thread.append(event)
         socket_emits.append((event, data))
 
-    monkeypatch.setattr(socket_events, "_emit_to_thread", emit_to_thread)
+    monkeypatch.setattr(socket_events, "emit_to_thread", emit_to_thread)
 
     class FailingRun:
         routing_model_id = "___probe___-model"
@@ -967,8 +967,8 @@ async def test_a_page_that_reconnects_follows_the_running_run_on(thread_rooms) -
 
     async def run_to_end() -> None:
         await release.wait()
-        await socket_events._emit_to_thread(thread_id, "message_chunk", {"content": "Done."})
-        await socket_events._emit_to_thread(thread_id, "done", {})
+        await socket_events.emit_to_thread(thread_id, "message_chunk", {"content": "Done."})
+        await socket_events.emit_to_thread(thread_id, "done", {})
 
     await server.enter_room("tab-before-reconnect", socket_events.thread_room(thread_id))
     task = asyncio.create_task(run_to_end())

@@ -1,5 +1,6 @@
 """The audit recorder's disciplines, tested per the spec's §11 inventory."""
 
+import json
 import uuid
 from datetime import UTC, datetime
 
@@ -241,6 +242,50 @@ class TestTheRoutingModel:
             assert record.audit_log_id == wanted.audit_log_id
             assert record.routing_model_id == "qwen3.8-27b"
             assert wanted.routing_model_id == "qwen3.8-27b"
+        finally:
+            await engine.dispose()
+
+    async def test_the_list_takes_its_filters_in_the_form_json_carries_them(
+        self, tmp_path
+    ) -> None:
+        """A date-time and an id reach the route as JSON strings, validated after the
+        body is parsed; the list answered 422 for every one of them."""
+        from pydantic import TypeAdapter
+
+        from control_plane.audit_routes import AuditLogListRequest, list_audit_log
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-json.sqlite")
+        try:
+            wanted = await _one_record(sessions)
+            await _one_record(sessions)
+            # What FastAPI does with a request body: parse the JSON, then validate.
+            list_request = TypeAdapter(AuditLogListRequest).validate_python(
+                json.loads(
+                    json.dumps(
+                        {
+                            "audit_log_id": str(wanted.audit_log_id),
+                            "actor_user_id": str(wanted.actor_user_id),
+                            "inference_node_id": str(wanted.inference_node_id),
+                            "occurred_from": "2000-01-01T00:00:00Z",
+                            "occurred_until": "2999-01-01T00:00:00+01:00",
+                        }
+                    )
+                )
+            )
+            administrator = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())
+            async with sessions() as session:
+                listed = await list_audit_log(
+                    list_request,
+                    request=None,  # type: ignore[arg-type]
+                    _administrator=administrator,
+                    database_session=session,
+                )
+            assert [record.audit_log_id for record in listed.records] == [wanted.audit_log_id]
+
+            paged = TypeAdapter(AuditLogListRequest).validate_python(
+                {"cursor": str(wanted.audit_log_id)}
+            )
+            assert paged.cursor == wanted.audit_log_id
         finally:
             await engine.dispose()
 

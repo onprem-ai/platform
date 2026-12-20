@@ -1632,11 +1632,18 @@ class InferenceNodeRegistry:
 
     @classmethod
     def connection_status_to_storage(cls, connection_status: pb.ConnectionStatus) -> dict:
+        # An unset endpoint or time is no value, stored as null: protobuf answers an
+        # unset string as "" and an unset timestamp as 1970-01-01, and a file transfers
+        # connection before the first transfer reports neither.
         value = {
             "kind": _enum_name(pb.ConnectionKind, connection_status.kind),
             "phase": _enum_name(pb.ConnectionPhase, connection_status.phase),
-            "endpoint": connection_status.endpoint,
-            "changed_at": connection_status.changed_at.ToJsonString(),
+            "endpoint": connection_status.endpoint or None,
+            "changed_at": (
+                connection_status.changed_at.ToJsonString()
+                if connection_status.HasField("changed_at")
+                else None
+            ),
         }
         if connection_status.HasField("error"):
             value["error"] = error_detail_to_storage(connection_status.error)

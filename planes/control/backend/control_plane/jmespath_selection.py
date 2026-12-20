@@ -57,7 +57,17 @@ _CONCURRENT_SEARCHES = asyncio.Semaphore(4)
 #: The child: reads {"expression", "answer", "limit"} as JSON on standard input and
 #: writes one JSON object: {"selected": ...}, {"too_large": n} or {"problem": "..."}.
 #: It imports nothing but the standard library and jmespath.
-_CHILD_PROGRAM = """
+#:
+#: The child caps its own CPU time and address space as its first act. We do not set
+#: the limits with ``preexec_fn``: that runs Python in the forked copy of the control
+#: plane between fork and exec, where the gRPC threads' state can abort the copy
+#: (exit status -6, issue #86). Ruff's PLW1509 refuses ``preexec_fn``.
+_CHILD_PROGRAM = f"""
+import resource
+resource.setrlimit(resource.RLIMIT_CPU, ({_CHILD_CPU_SECONDS}, {_CHILD_CPU_SECONDS}))
+resource.setrlimit(
+    resource.RLIMIT_AS, ({_CHILD_ADDRESS_SPACE_BYTES}, {_CHILD_ADDRESS_SPACE_BYTES})
+)
 import json, sys
 import jmespath
 from jmespath.exceptions import JMESPathError
@@ -66,16 +76,16 @@ try:
     selected = jmespath.search(request["expression"], request["answer"])
     text = json.dumps(selected, separators=(",", ":"))
 except JMESPathError as error:
-    sys.stdout.write(json.dumps({"problem": str(error)}))
+    sys.stdout.write(json.dumps({{"problem": str(error)}}))
 except RecursionError:
-    sys.stdout.write(json.dumps({"problem": "the expression nests too deeply"}))
+    sys.stdout.write(json.dumps({{"problem": "the expression nests too deeply"}}))
 except MemoryError:
-    sys.stdout.write(json.dumps({"problem": "the selection needs more memory than one selection may use"}))
+    sys.stdout.write(json.dumps({{"problem": "the selection needs more memory than one selection may use"}}))
 else:
     if len(text) > request["limit"]:
-        sys.stdout.write(json.dumps({"too_large": len(text)}))
+        sys.stdout.write(json.dumps({{"too_large": len(text)}}))
     else:
-        sys.stdout.write('{"selected":' + text + "}")
+        sys.stdout.write('{{"selected":' + text + "}}")
 """
 
 
@@ -109,21 +119,6 @@ def expression_problem(expression: Any) -> str | None:
     return None
 
 
-def _limit_child() -> None:
-    """Run in the child between fork and exec: cap its CPU time and address space."""
-    import resource
-
-    resource.setrlimit(resource.RLIMIT_CPU, (_CHILD_CPU_SECONDS, _CHILD_CPU_SECONDS))
-    try:
-        resource.setrlimit(
-            resource.RLIMIT_AS, (_CHILD_ADDRESS_SPACE_BYTES, _CHILD_ADDRESS_SPACE_BYTES)
-        )
-    except (ValueError, OSError):
-        # macOS (a development machine) does not enforce RLIMIT_AS; the CPU limit
-        # and the timeout still hold. The control plane runs on Linux, where it does.
-        pass
-
-
 async def select(answer: Any, expression: str, *, maximum_characters: int) -> Any:
     """The part of ``answer`` that ``expression`` selects.
 
@@ -145,7 +140,6 @@ async def select(answer: Any, expression: str, *, maximum_characters: int) -> An
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
-            preexec_fn=_limit_child,  # noqa: PLW1509 -- setrlimit only; no locks or threads touched
         )
         try:
             stdout, _ = await asyncio.wait_for(

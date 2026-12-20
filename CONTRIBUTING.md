@@ -111,7 +111,7 @@ argued in an issue before they are built.
 
 ## The register
 
-[`docs/flagged-gaps.md`](docs/flagged-gaps.md) is the workdown
+[`docs/proposals/flagged-gaps.md`](docs/proposals/flagged-gaps.md) is the workdown
 register: every gap anyone flags lands there in the conversation that flags
 it, with its acceptance named. If you find a gap, that is where it goes — an
 issue alone is for work that will be scheduled; the register is for the state

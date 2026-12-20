@@ -7,7 +7,7 @@ as the inference node's does ([inference-node-file-layout.md](inference-node-fil
 platform writes. Every change to a path, an owner or a mode is checked against this
 page. The paths are in `planes/control/ctl/internal/controlplane/layout.go`; the
 operators' page of the same folders is the guide
-[Files and folders on the machine](../../planes/control/backend/docs_content/guides/files-and-folders.md).
+[Files and folders on the machine](../guides/machine-administration/files-and-folders.md).
 
 ## Three folders, three owners, three promises
 
@@ -195,4 +195,4 @@ volumes in `planes/control/deploy/compose.template.yaml`, `postgres-data` and
 - Not `/opt/onprem-ai/control-plane/`: the install of the same release puts it back.
 
 The commands and the restore are in the guide
-[Backing up and restoring](../../planes/control/backend/docs_content/guides/backup-and-restore.md).
+[Backing up and restoring](../guides/machine-administration/backup-and-restore.md).

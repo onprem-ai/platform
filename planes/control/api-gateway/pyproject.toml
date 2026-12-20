@@ -29,11 +29,11 @@ dev = [
 
 # The 7-day supply-chain rule (SECURITY.md, supply-chain policy): these
 # pip-audit transitive dependencies release faster than the window, so the
-# resolution is held to the newest version past it (filelock 4.2.4,
+# resolution is held to the newest version past it (filelock 4.3.3,
 # platformdirs 4.11.12). Raise each bound deliberately, in its own update,
 # once the excluded release is 7 days old.
 [tool.uv]
-constraint-dependencies = ["filelock<4.2.5", "platformdirs<4.11.13"]
+constraint-dependencies = ["filelock<4.3.4", "platformdirs<4.11.13"]
 
 [build-system]
 requires = ["hatchling"]

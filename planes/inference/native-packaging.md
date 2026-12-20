@@ -196,7 +196,7 @@ The macOS artifact includes the Apple Metal observation binding. Linux artifacts
 
 ## Windows support
 
-Windows is a planned fourth artifact, not a current deliverable. Two independent prerequisites are unmet. Every piece the deferral holds -- toolchain, packaging, the inventory collector's Windows reads, the exclusivity scan, boot identity, the execution-class decision -- is kept as one checklist in the workdown register (`docs/flagged-gaps.md`, the Windows artifact entry), so the day a build path is pinned the list already exists.
+Windows is a planned fourth artifact, not a current deliverable. Two independent prerequisites are unmet. Every piece the deferral holds -- toolchain, packaging, the inventory collector's Windows reads, the exclusivity scan, boot identity, the execution-class decision -- is kept as one checklist in the workdown register (`docs/proposals/flagged-gaps.md`, the Windows artifact entry), so the day a build path is pinned the list already exists.
 
 **Toolchain.** Go cross-compiles to Windows, but the Linux NVML binding is cgo and has no Windows cross-build story in the pinned toolchain, and the signing/installer toolchain for Windows is not yet provisioned. The artifact stays deferred until a Windows build path is pinned and gated.
 

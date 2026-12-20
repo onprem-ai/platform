@@ -113,6 +113,98 @@ describe('the DevOps agent chat', () => {
     expect(wrapper.text()).toContain('Hello')
   })
 
+  it('shows a compaction while it runs, then its summary, and goes on', async () => {
+    const wrapper = mountChat()
+    await wrapper.find('textarea').setValue('Go on')
+    await wrapper.find('form').trigger('submit')
+    agentEvent('compaction_started', { trigger: 'automatic' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-compaction"]').text()).toContain('Summarizing the earlier messages')
+    expect(wrapper.find('[data-testid="agent-run-status"]').text()).toBe('Summarizing the earlier messages')
+
+    agentEvent('compaction_finished', {
+      trigger: 'automatic', outcome: 'compacted', summary: '## Goal\nCheck the accounts.',
+      summary_position: 3, first_kept_position: 2, summarized_message_count: 2,
+    })
+    agentEvent('message_chunk', { content: 'Done.' })
+    agentEvent('done')
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="agent-compaction"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="agent-compaction"]').text()).toContain('this page keeps every message')
+    expect(wrapper.find('[data-testid="agent-compaction-summary"]').text()).toContain('Check the accounts.')
+    expect(wrapper.text()).toContain('Done.')
+  })
+
+  it('says that a compaction found nothing to summarize', async () => {
+    const wrapper = mountChat({ threadId: null })
+    await wrapper.find('textarea').setValue('/compact')
+    await wrapper.find('form').trigger('submit')
+    agentEvent('compaction_started', { trigger: 'operator' })
+    agentEvent('compaction_finished', {
+      trigger: 'operator', outcome: 'nothing-to-compact', summary: null,
+      summary_position: null, first_kept_position: null, summarized_message_count: 0,
+    })
+    agentEvent('done')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="agent-compaction"]').text()).toContain('Nothing to summarize')
+    expect(wrapper.find('[data-testid="agent-run-status"]').text()).toBe('Idle')
+  })
+
+  it('shows a failed compaction with its error report, and the run goes on', async () => {
+    const wrapper = mountChat()
+    await wrapper.find('textarea').setValue('Go on')
+    await wrapper.find('form').trigger('submit')
+    agentEvent('compaction_started', { trigger: 'automatic' })
+    agentEvent('compaction_failed', {
+      trigger: 'automatic', message: 'The conversation was not compacted.', error_report_id: 'er-77',
+    })
+    agentEvent('message_chunk', { content: 'Still here.' })
+    await flushPromises()
+
+    const failed = wrapper.find('[data-testid="agent-compaction-failed"]')
+    expect(failed.text()).toContain('The conversation was not compacted.')
+    expect(failed.find('[data-testid="api-failure-error-report"]').text()).toContain('er-77')
+    expect(wrapper.text()).toContain('Still here.')
+  })
+
+  it('removes the running line of a compaction that the operator stopped', async () => {
+    const wrapper = mountChat()
+    await wrapper.find('textarea').setValue('/compact')
+    await wrapper.find('form').trigger('submit')
+    agentEvent('compaction_started', { trigger: 'operator' })
+    agentEvent('cancelled')
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="agent-compaction"]')).toHaveLength(0)
+  })
+
+  it('draws a stored summary where the conversation was compacted, and reads the thread again when it is compacted from another place', async () => {
+    const stored = (role: string, position: number, content: string, first_kept_position: number | null = null) => ({
+      position, role, content, created_at: '2026-10-30T10:00:00Z', stopped_by_operator: false,
+      tool_calls: [], tool_call_id: null, tool_name: null, first_kept_position,
+    })
+    const before = [stored('user', 0, 'Who?'), stored('assistant', 1, 'One account.')]
+    vi.mocked(axios.post).mockResolvedValueOnce({ data: { thread: {}, messages: before } })
+    const wrapper = mountChat({ threadId: 'thread-1' })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="agent-compaction"]')).toHaveLength(0)
+
+    vi.mocked(axios.post).mockResolvedValueOnce({
+      data: { thread: {}, messages: [...before, stored('compaction_summary', 2, 'The summary.', 2)] },
+    })
+    agentEvent('compaction_finished', { devops_agent_thread_id: 'thread-1', trigger: 'operator', outcome: 'compacted', summary: 'The summary.' })
+    await flushPromises()
+
+    expect(axios.post).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-testid="agent-compaction-summary"]').text()).toBe('The summary.')
+    // Every message is still on the page.
+    expect(wrapper.text()).toContain('Who?')
+    expect(wrapper.text()).toContain('One account.')
+  })
+
   it('shows a failure with its error report', async () => {
     const wrapper = mountChat()
     await wrapper.find('textarea').setValue('Hi')

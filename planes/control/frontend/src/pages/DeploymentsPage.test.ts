@@ -89,7 +89,9 @@ const SNAPSHOT = {
           inference_service_replica_id: 'replica-1',
           inference_service_id: 'service-1',
           routing_model_id: 'qwen3.8-27b',
+          model_catalog_id: 'catalog-a',
           deploy_profile_path: 'qwen3.8-27b--nvfp4',
+          model_catalog_revision_id: '5418bca'.padEnd(40, '0'),
           deploy_profile_edited: false,
           redeploy_unavailable_reason: null,
           requested_at: '2026-10-20T10:00:00Z',
@@ -114,6 +116,39 @@ describe('DeploymentsPage', () => {
     const page = mountPage()
     expect(page.find('[aria-label="Loading"]').exists()).toBe(true)
     expect(page.find('[data-testid="deployments-empty"]').exists()).toBe(false)
+  })
+
+  it("shows the catalog revision a deployment runs, linking to the profile's Revisions tab", async () => {
+    const page = mountPage()
+    liveStats.inferenceServiceInventory = SNAPSHOT
+    await flushPromises()
+
+    const revision = page.get('[data-testid="deployment-revision-service-1"]')
+    expect(revision.text().replace(/\s+/g, ' ')).toBe('Revision5418bca')
+    expect(revision.getComponent(RouterLinkStub).props('to')).toEqual({
+      name: 'deploy-profile',
+      params: { modelCatalogId: 'catalog-a', deployProfilePath: ['qwen3.8-27b--nvfp4'] },
+      query: { tab: 'revisions' },
+    })
+  })
+
+  it('marks a deployment made before revisions were recorded as N/A, with the reason', async () => {
+    const page = mountPage()
+    const replica = SNAPSHOT.inference_nodes_by_id['node-a'].inference_service_replicas_by_id['replica-1']
+    liveStats.inferenceServiceInventory = {
+      ...SNAPSHOT,
+      inference_nodes_by_id: {
+        'node-a': {
+          ...SNAPSHOT.inference_nodes_by_id['node-a'],
+          inference_service_replicas_by_id: { 'replica-1': { ...replica, model_catalog_revision_id: null } },
+        },
+      },
+    }
+    await flushPromises()
+
+    const revision = page.get('[data-testid="deployment-revision-service-1"]')
+    expect(revision.text().replace(/\s+/g, ' ')).toBe('RevisionN/A')
+    expect(revision.get('[title]').attributes('title')).toContain('before revisions were recorded')
   })
 
   it('lists each deployment with its replicas, server, GPUs and stage', async () => {

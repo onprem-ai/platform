@@ -101,7 +101,7 @@ const modulePath = "github.com/onprem-ai/platform/planes/inference/lifecycle-man
 // Every unwired finding belongs in exactly one bucket, per the register:
 // wired (fix this tool's approximation, not the code), deliberate
 // exception (exceptions.go, with a one-line reason), or a gap (a register
-// entry in docs/flagged-gaps.md, cross-referenced from the exception
+// entry in docs/proposals/flagged-gaps.md, cross-referenced from the exception
 // that keeps the gate green until it lands).
 //
 // Setting PRODUCTION_USAGE_DUMP=<path> writes the full findings table
@@ -220,7 +220,7 @@ func TestProductionUsageAudit(t *testing.T) {
     zero production (non-test) callers anywhere, not even its own package's code
     %s
     deliberate → add %q: "<one-line reason>" to productionUsageExceptions in internal/productionusage/exceptions.go
-    a gap → register it in docs/flagged-gaps.md and except it here with the register cross-reference
+    a gap → register it in docs/proposals/flagged-gaps.md and except it here with the register cross-reference
     actually wired → the audit may have missed the reference; the approximation limits are documented on TestProductionUsageAudit`,
 			f.symbol.key, f.symbol.kind, f.symbol.defFile, f.symbol.defLine, users, f.symbol.key)
 	}

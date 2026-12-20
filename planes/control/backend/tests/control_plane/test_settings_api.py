@@ -614,11 +614,40 @@ async def test_inference_node_endpoints_answer_this_machines_detected_lan_addres
                 # host:port as inference nodes report it: the port always named.
                 "control_plane_endpoint": "192.0.2.45:443",
                 "address_change": None,
+                "control_plane_address_warning": None,
             }
         ]
     }
     # The browser's address plays no part.
     assert BROWSER_HOST not in response.text
+
+
+@pytest.mark.parametrize(
+    ("address", "warned"),
+    [
+        ("127.0.0.1", True),
+        ("127.0.1.1", True),
+        ("::1", True),
+        ("localhost", True),
+        ("192.0.2.45", False),
+        ("10.0.0.19", False),
+        ("node-a.example.com", False),
+        (None, False),
+    ],
+)
+def test_a_loopback_address_in_effect_is_answered_with_a_warning(
+    address: str | None, warned: bool
+) -> None:
+    """A fresh agent called a platform healthy whose inference node address was
+    127.0.0.1, and found the problem only when asked how to add a second GPU server:
+    the answer says it, with where to set another address."""
+    from control_plane.settings_api import only_this_machine_reaches
+
+    warning = only_this_machine_reaches(address)
+    assert (warning is not None) is warned
+    if warning is not None:
+        assert "only an inference node on this machine" in warning
+        assert "Configuration → Network → Inference node endpoints" in warning
 
 
 @pytest.mark.asyncio

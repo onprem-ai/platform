@@ -216,6 +216,8 @@ services:
       # Configuration page's Certificates card and its restart notice; outbound
       # connections trust the shared bundle instead.
       TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY: /var/lib/onprem-ai/trusted-certificate-authorities
+      # The documentation mounted below.
+      BUILT_IN_DOCUMENTATION_DIR: /documentation
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-onprem_ai}:${POSTGRES_PASSWORD:-onprem_ai_development}@postgres:5432/${POSTGRES_DB:-onprem_ai}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       # Where the operator surfaces read the metrics the planes push: key usage
@@ -348,6 +350,12 @@ services:
       - "dex.localhost:host-gateway"
     volumes:
       - ./backend:/workspace
+      # The user-facing documentation of this checkout, the three published groups
+      # only, where BUILT_IN_DOCUMENTATION_DIR above names them (the release image
+      # holds its own copy; control_plane/docs_content.py).
+      - ../../docs/guides:/documentation/guides:ro
+      - ../../docs/concepts:/documentation/concepts:ro
+      - ../../docs/reference:/documentation/reference:ro
       - machine-addresses:/var/lib/onprem-ai/machine-addresses:ro
       - *machine-trusted-certificate-authorities-mount
       - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro

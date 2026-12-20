@@ -1,6 +1,6 @@
 // The Apple Metal provider's parser fixtures, one regression test per row
 // of the research corpus's field inventory
-// (docs/detection-mechanisms/apple-metal/research.md). Every spelling the
+// (docs/architecture/detection-mechanisms/apple-metal/research.md). Every spelling the
 // corpus verified — across the macOS versions that spelled the Metal
 // support key and value differently — is pinned here, so a parser change
 // that loses a spelling fails a test that names it. When an operator's

@@ -9,6 +9,7 @@ function replica(overrides: Record<string, unknown>) {
     inference_service_id: 'service-1',
     routing_model_id: 'model-a',
     deploy_profile_path: 'profile-a',
+    model_catalog_revision_id: 'a'.repeat(40),
     requested_at: '2026-10-20T10:00:00Z',
     desired_gpu_allocations: [{ gpu_uuid: 'GPU-aaaa', vram_allocated_bytes: 1024 }],
     deploy_stage: 'SERVING',
@@ -70,6 +71,24 @@ describe('deploymentsOf', () => {
 
     expect(deployments.map((d) => d.routingModelId)).toEqual(['model-a', 'model-z', null])
     expect(deployments[2].availability).toBeNull()
+  })
+
+  it('names each distinct catalog revision the replicas of a deployment run', () => {
+    const [same] = deploymentsOf(snapshot([
+      node('node-a', 'host-a', [replica({ inference_service_replica_id: 'replica-1' })]),
+      node('node-b', 'host-b', [replica({ inference_service_replica_id: 'replica-2' })]),
+    ]))
+    const [differing] = deploymentsOf(snapshot([
+      node('node-a', 'host-a', [replica({ inference_service_replica_id: 'replica-1', model_catalog_revision_id: 'c'.repeat(40) })]),
+      node('node-b', 'host-b', [replica({ inference_service_replica_id: 'replica-2' })]),
+    ]))
+    const [unrecorded] = deploymentsOf(snapshot([
+      node('node-a', 'host-a', [replica({ model_catalog_revision_id: null })]),
+    ]))
+
+    expect(same.modelCatalogRevisionIds).toEqual(['a'.repeat(40)])
+    expect(differing.modelCatalogRevisionIds).toEqual(['a'.repeat(40), 'c'.repeat(40)])
+    expect(unrecorded.modelCatalogRevisionIds).toEqual([])
   })
 
   it('answers an empty list for a snapshot with nothing deployed', () => {

@@ -364,6 +364,10 @@ expect "plain http on the control plane port is redirected to https on the same 
 expect "the control plane port serves the UI" "nginx" "$(client -k https://edge:3443/)"
 expect "the control plane port passes /api/ to the control plane" "stub control plane GET /api/auth/status" \
   "$(client -k https://edge:3443/api/auth/status)"
+expect "the control plane port passes /llms.txt to the control plane" "stub control plane GET /llms.txt" \
+  "$(client -k https://edge:3443/llms.txt)"
+refute "the control plane port passes only exactly /llms.txt to the control plane" "stub control plane" \
+  "$(client -k https://edge:3443/llms.txt.bak)"
 # The MCP paths: exactly /mcp and /mcp/flat, passed on as they are and answered by
 # the control plane (the stub's 200), with no redirect added by the edge. Their
 # trailing-slash spellings reach the control plane too, which answers them with a

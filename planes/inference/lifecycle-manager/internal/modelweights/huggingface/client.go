@@ -32,11 +32,23 @@
 // second rename) is refused with the repository the location names and the
 // next step.
 //
+// A gated or private repository is read with the Hugging Face access token
+// an administrator stores on the control plane, which the desired state
+// carries to this node. The client reads the token at every request, so a
+// token that was changed or cleared counts from the next request on, and
+// sends it as "Authorization: Bearer <token>" to the hub and to no other
+// host (see accessTokenFor): never to the content delivery network or the
+// storage a hub redirect points to, whose signed locations need none.
+// Without a token every request is sent as it is to a public repository.
+// The token never enters a message, a log line, evidence or the download's
+// stored state.
+//
 // Errors cross this boundary classified: transientError for failures the
 // downloader retries with backoff (a network failure, a 5xx, 429), and
 // providerError for permanent refusals an operator must act on (an unknown
-// repository or commit, a gated repository, a file the commit does not
-// have). Both carry the complete reason and never a signed URL.
+// repository or commit, a gated or private repository the token does not
+// open, a file the commit does not have). Both carry the complete reason
+// and never a signed URL or the access token.
 package huggingface
 
 import (
@@ -59,6 +71,8 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/knownerrors"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelweights"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelweights/providers"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
 // DefaultEndpoint is Hugging Face's public hub.
@@ -73,12 +87,31 @@ const smallFileMaximum = 16 * 1024 * 1024
 // treeErrorDetailMaximum bounds the response detail kept from a refusal.
 const treeErrorDetailMaximum = 1000
 
+// accessRefusalDetailMaximum bounds the response detail inside the message
+// of a 401 or 403, so the message with its steps stays within an operator
+// message's 1000 characters. The refusal's evidence keeps the longer body.
+const accessRefusalDetailMaximum = 160
+
+// settingLocation is where an administrator stores the Hugging Face access
+// token on the control plane.
+const settingLocation = "Configuration → Providers → Hugging Face → Access token"
+
+// retryDownloadStep is the last step of every access refusal.
+const retryDownloadStep = "Retry the download under Downloads."
+
 // Client answers the downloader's two Hugging Face questions over one HTTP
 // client, which never follows redirects (the location IS the answer).
 type Client struct {
-	endpoint   string
+	endpoint string
+	// hub is the endpoint, parsed: the one scheme and host the access token
+	// is sent to.
+	hub        *url.URL
 	httpClient *http.Client
 	logger     *slog.Logger
+	// accessToken answers the Hugging Face access token of the desired
+	// state in force at the moment it is called, empty for none. Nil sends
+	// no token.
+	accessToken func() string
 	// renamesLogged holds the renames an access grant followed and logged
 	// (old name to new name), so a download of many files logs each rename
 	// once per process rather than once per file.
@@ -88,8 +121,11 @@ type Client struct {
 // NewClient builds the client against the hub at endpoint (DefaultEndpoint
 // in production; a test server in tests). httpClient must not follow
 // redirects. logger receives the repository renames the client follows; nil
-// discards them.
-func NewClient(endpoint string, httpClient *http.Client, logger *slog.Logger) (*Client, error) {
+// discards them. accessToken answers the Hugging Face access token to send
+// to the hub, empty for none; the client calls it at every request and
+// keeps no copy, so it must answer from the desired state in force. Nil
+// sends no token.
+func NewClient(endpoint string, httpClient *http.Client, logger *slog.Logger, accessToken func() string) (*Client, error) {
 	parsed, err := url.Parse(endpoint)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && !isLoopback(parsed)) {
 		return nil, fmt.Errorf("the Hugging Face endpoint %q must be an https URL", endpoint)
@@ -100,7 +136,90 @@ func NewClient(endpoint string, httpClient *http.Client, logger *slog.Logger) (*
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Client{endpoint: strings.TrimSuffix(endpoint, "/"), httpClient: httpClient, logger: logger}, nil
+	return &Client{
+		endpoint: strings.TrimSuffix(endpoint, "/"), hub: parsed,
+		httpClient: httpClient, logger: logger, accessToken: accessToken,
+	}, nil
+}
+
+// newRequest builds one request of this client, with the access token when
+// the request goes to the hub (accessTokenFor). Every request the client
+// sends is built here, so no request can carry the token past that rule.
+func (c *Client) newRequest(ctx context.Context, method, target, described string) (*http.Request, error) {
+	request, err := http.NewRequestWithContext(ctx, method, target, nil)
+	if err != nil {
+		return nil, &providerError{Message: fmt.Sprintf("could not build the request for %s: %s",
+			described, modelweights.RedactErrorDetail(err.Error(), treeErrorDetailMaximum))}
+	}
+	token, err := c.accessTokenFor(request.URL, described)
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		request.Header.Set(authorizationHeader, authorizationScheme+token)
+	}
+	return request, nil
+}
+
+// isHub reports whether a location is on the hub itself: the endpoint's
+// scheme and host, port included.
+func (c *Client) isHub(location *url.URL) bool {
+	return location != nil && location.Scheme == c.hub.Scheme && strings.EqualFold(location.Host, c.hub.Host)
+}
+
+// accessTokenFor is the host rule of the access token, in one place: the
+// token a request to target carries, empty for none. Only a request to the
+// hub itself (isHub) carries the token in force. A location on any other
+// host (the content delivery network, Xet or LFS storage, anything a
+// redirect names) gets none: its signed URL is its own authorization, and
+// the token is the administrator's credential for Hugging Face alone.
+func (c *Client) accessTokenFor(target *url.URL, described string) (string, error) {
+	if !c.isHub(target) {
+		return "", nil
+	}
+	return c.currentAccessToken(described)
+}
+
+const (
+	authorizationHeader = "Authorization"
+	authorizationScheme = "Bearer "
+)
+
+// currentAccessToken reads the access token now. A token that cannot be a
+// header value (a space, a line break, a character outside printable
+// ASCII) is refused here with the next step: sent as it is, the request
+// would fail before it left this node and read as an unreachable hub.
+func (c *Client) currentAccessToken(described string) (string, error) {
+	if c.accessToken == nil {
+		return "", nil
+	}
+	token := strings.TrimSpace(c.accessToken())
+	for _, character := range token {
+		if character < '!' || character > '~' {
+			return "", &operatorRefusal{Message: operatormessage.Message{
+				What: fmt.Sprintf("Hugging Face was not asked for %s.", described),
+				Cause: []string{"The Hugging Face access token from the control plane holds a space, a line break " +
+					"or another character that no access token has, so it cannot be sent."},
+				Fix: []string{
+					"On the control plane, enter the token again under " + settingLocation + ".",
+					retryDownloadStep,
+				},
+			}.String()}
+		}
+	}
+	return token, nil
+}
+
+// sentAccessToken is the access token a request carried, empty for none.
+func sentAccessToken(request *http.Request) string {
+	if request == nil {
+		return ""
+	}
+	token, found := strings.CutPrefix(request.Header.Get(authorizationHeader), authorizationScheme)
+	if !found {
+		return ""
+	}
+	return token
 }
 
 // treeEntry is one entry of the repository tree listing.
@@ -208,7 +327,23 @@ func (c *Client) FetchHuggingFaceAccess(ctx context.Context, source modelweights
 	if err != nil {
 		return nil, err
 	}
+	// A location on the hub itself (a file stored in git, or its cached
+	// copy) is read with the access token, as the resolve request was; a
+	// location anywhere else carries none (accessTokenFor). The grant lives in
+	// this process's memory for one file's download and is never stored. A
+	// refusal of it asks for a new grant, which reads the token again.
+	grantLocation, err := url.Parse(location)
+	if err != nil {
+		return nil, &providerError{Message: fmt.Sprintf("Hugging Face redirected %s in %s to an invalid location", objectPath, repository)}
+	}
+	token, err := c.accessTokenFor(grantLocation, fmt.Sprintf("%s in %s", objectPath, repository))
+	if err != nil {
+		return nil, err
+	}
 	grant := &modelweights.AccessGrant{URL: location, Size: size}
+	if token != "" {
+		grant.RequiredHeaders = map[string]string{authorizationHeader: authorizationScheme + token}
+	}
 	if etag := strings.Trim(response.Header.Get("X-Linked-Etag"), `"`); sha256Pattern.MatchString(etag) {
 		grant.SHA256 = &etag
 	}
@@ -219,9 +354,10 @@ func (c *Client) FetchHuggingFaceAccess(ctx context.Context, source modelweights
 // URL), without following the answer's redirect. The answer's body is
 // closed: a HEAD answer's status and headers are all it carries.
 func (c *Client) headResolve(ctx context.Context, repository, revision, objectPath string) (*http.Response, error) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, c.resolveURL(repository, revision, objectPath), nil)
+	request, err := c.newRequest(ctx, http.MethodHead, c.resolveURL(repository, revision, objectPath),
+		fmt.Sprintf("%s in %s", objectPath, repository))
 	if err != nil {
-		return nil, &providerError{Message: fmt.Sprintf("could not build the request for %s in %s: %s", objectPath, repository, err)}
+		return nil, err
 	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
@@ -249,9 +385,9 @@ func (c *Client) listTree(ctx context.Context, repository, revision string) ([]t
 		if page > 1000 {
 			return nil, "", &providerError{Message: fmt.Sprintf("the file list of Hugging Face repository %s has more than 1000 pages", repository)}
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, next, nil)
+		request, err := c.newRequest(ctx, http.MethodGet, next, "the file list of "+repository)
 		if err != nil {
-			return nil, "", &providerError{Message: fmt.Sprintf("could not build the file list request for %s: %s", repository, err)}
+			return nil, "", err
 		}
 		response, err := c.httpClient.Do(request)
 		if err != nil {
@@ -466,9 +602,11 @@ func (c *Client) readFile(ctx context.Context, repository, revision, filePath st
 	target := c.resolveURL(repository, revision, filePath)
 	described := fmt.Sprintf("%s in %s at commit %s", filePath, repository, revision)
 	for hop := 0; hop < 5; hop++ {
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		// Each hop is built anew, so the access token goes with the hops on
+		// the hub and with no hop a redirect sends elsewhere (accessTokenFor).
+		request, err := c.newRequest(ctx, http.MethodGet, target, described)
 		if err != nil {
-			return nil, &providerError{Message: fmt.Sprintf("could not build the request for %s: %s", described, err)}
+			return nil, err
 		}
 		response, err := c.httpClient.Do(request)
 		if err != nil {
@@ -516,9 +654,21 @@ func (c *Client) resolveURL(repository, revision, filePath string) string {
 
 // refusal is classifyStatus with the refusal's evidence for the download's
 // error report: where the request went, the status and body the hub
-// answered, and the proxy the request took.
+// answered, and the proxy the request took. The access token the request
+// carried is removed from the answer before anything is built from it.
 func (c *Client) refusal(response *http.Response, described string, body []byte) error {
-	failure := classifyStatus(response, described, body)
+	sent := sentAccessToken(response.Request)
+	if sent != "" {
+		body = []byte(withoutAccessToken(string(body), sent))
+	}
+	asked := askedOtherHost
+	switch {
+	case sent != "":
+		asked = askedHubWithAccessToken
+	case response.Request != nil && c.isHub(response.Request.URL):
+		asked = askedHubWithoutAccessToken
+	}
+	failure := classifyStatus(response, described, body, asked)
 	if failure == nil {
 		return nil
 	}
@@ -527,18 +677,43 @@ func (c *Client) refusal(response *http.Response, described string, body []byte)
 	return modelweights.WithFailureEvidence(failure, evidence)
 }
 
+// withoutAccessToken removes the access token a request carried from a
+// text of its answer: a server that repeats the credential back must not
+// put it into a message or evidence, whatever the token looks like.
+func withoutAccessToken(text, token string) string {
+	if token == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, token, redaction.Redacted)
+}
+
+// requestAuthority is who a refused request asked, and with what: it
+// decides the next step a 401 or 403 names.
+type requestAuthority int
+
+const (
+	// askedHubWithoutAccessToken: the hub, with no access token in force.
+	askedHubWithoutAccessToken requestAuthority = iota
+	// askedHubWithAccessToken: the hub, with the access token.
+	askedHubWithAccessToken
+	// askedOtherHost: the location a hub redirect named on another host,
+	// which never gets the access token.
+	askedOtherHost
+)
+
 // classifyStatus turns a refusal into the error the downloader acts on, or
-// nil for a response that is not a refusal. 401 and 403 from the hub mean
-// the repository is gated or private (this node sends no token), 404 an
-// unknown repository, commit or file; 408, 429 and 5xx are temporary.
-func classifyStatus(response *http.Response, described string, body []byte) error {
+// nil for a response that is not a refusal. 401 and 403 mean the repository
+// is gated or private and the request's credential did not open it
+// (accessRefusal names the next step for each case), 404 an unknown
+// repository, commit or file; 408, 429 and 5xx are temporary.
+func classifyStatus(response *http.Response, described string, body []byte, asked requestAuthority) error {
 	status := response.StatusCode
 	if status < 400 {
 		return nil
 	}
 	detail := modelweights.ExtractHTTPErrorDetail(body, treeErrorDetailMaximum)
 	if detail == "" {
-		detail = response.Header.Get("X-Error-Message")
+		detail = withoutAccessToken(response.Header.Get("X-Error-Message"), sentAccessToken(response.Request))
 	}
 	suffix := ""
 	if detail != "" {
@@ -549,10 +724,11 @@ func classifyStatus(response *http.Response, described string, body []byte) erro
 		return &transientError{Message: fmt.Sprintf(
 			"Hugging Face is temporarily refusing %s: HTTP %d%s; the download retries on its own", described, status, suffix)}
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return &providerError{Message: fmt.Sprintf(
-			"Hugging Face refused %s: HTTP %d%s. The repository is gated or private, or does not exist; "+
-				"this node downloads public repositories only. Choose a public repository, or publish the model "+
-				"to OnPrem AI model storage", described, status, suffix)}
+		host := ""
+		if response.Request != nil && response.Request.URL != nil {
+			host = response.Request.URL.Host
+		}
+		return &operatorRefusal{Message: accessRefusal(described, status, detail, asked, host)}
 	case status == http.StatusNotFound:
 		return &providerError{Message: fmt.Sprintf(
 			"Hugging Face has no %s: HTTP 404%s. Check the repository, the pinned commit and the file names in the deploy profile",
@@ -560,6 +736,59 @@ func classifyStatus(response *http.Response, described string, body []byte) erro
 	default:
 		return &providerError{Message: fmt.Sprintf("Hugging Face refused %s: HTTP %d%s", described, status, suffix)}
 	}
+}
+
+// accessRefusal is the operator message of a 401 or 403, in the message
+// layout: what was refused, the status with the answer's bounded detail,
+// and the steps for the case at hand. Without an access token the step is
+// to store one; with one, the token or its account's access is what to
+// correct. It never carries the token.
+func accessRefusal(described string, status int, detail string, asked requestAuthority, host string) string {
+	answer := fmt.Sprintf("HTTP %d", status)
+	if detail != "" {
+		answer += " (" + redaction.RedactSensitiveText(
+			modelweights.RedactErrorDetail(detail, treeErrorDetailMaximum), accessRefusalDetailMaximum) + ")"
+	}
+	message := operatormessage.Message{What: fmt.Sprintf("Hugging Face refused %s.", described)}
+	switch asked {
+	case askedHubWithAccessToken:
+		message.Cause = []string{
+			answer,
+			"The access token from the control plane was sent. The token is wrong or expired, " +
+				"or its account has not accepted the terms of this gated repository, or has no access to this private repository.",
+		}
+		message.Fix = []string{
+			"On huggingface.co, sign in with the token's account and accept the repository's terms. " +
+				"For a private repository, ask its owner for access.",
+			"If the token is wrong or expired: create a new one on huggingface.co and enter it on the control plane under " +
+				settingLocation + ".",
+			retryDownloadStep,
+		}
+	case askedHubWithoutAccessToken:
+		message.Cause = []string{
+			answer,
+			"The repository is gated or private, or its name is wrong. This inference node has no Hugging Face access token " +
+				"from the control plane.",
+		}
+		message.Fix = []string{
+			"On huggingface.co, sign in and accept the repository's terms. " +
+				"For a private repository, use an account that has access.",
+			"On huggingface.co, create an access token for that account.",
+			"On the control plane, enter the token under " + settingLocation + ".",
+			retryDownloadStep,
+		}
+	default:
+		message.Cause = []string{
+			answer,
+			fmt.Sprintf("The file's storage location on %s refused the request. Hugging Face named that location; "+
+				"the Hugging Face access token is never sent to it.", host),
+		}
+		message.Fix = []string{
+			retryDownloadStep,
+			"If it is refused again, send the download's error report to support.",
+		}
+	}
+	return message.String()
 }
 
 // fileSize is the file's size as the hub states it: X-Linked-Size on the
@@ -573,9 +802,9 @@ func (c *Client) fileSize(ctx context.Context, resolveAnswer *http.Response, loc
 	if resolveAnswer.StatusCode == http.StatusOK {
 		return parseByteCount(resolveAnswer.Header.Get("Content-Length"), described)
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodHead, location, nil)
+	request, err := c.newRequest(ctx, http.MethodHead, location, described)
 	if err != nil {
-		return 0, &providerError{Message: fmt.Sprintf("could not build the request for %s: %s", described, err)}
+		return 0, err
 	}
 	response, err := c.httpClient.Do(request)
 	if err != nil {
@@ -709,3 +938,19 @@ func (e *providerError) Error() string { return e.Message }
 
 // Retryable classifies the failure for the downloader's retry policy.
 func (e *providerError) Retryable() bool { return false }
+
+// operatorRefusal is a permanent refusal whose text is a complete operator
+// message in the message layout: what was refused, Cause: and the numbered
+// Fix: steps. The download shows it to the operator as it is
+// (OperatorMessage) and does not set it under a sentence of its own.
+type operatorRefusal struct {
+	Message string
+}
+
+func (e *operatorRefusal) Error() string { return e.Message }
+
+// Retryable classifies the failure for the downloader's retry policy.
+func (e *operatorRefusal) Retryable() bool { return false }
+
+// OperatorMessage is the refusal's own message for the operator.
+func (e *operatorRefusal) OperatorMessage() string { return e.Message }

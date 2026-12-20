@@ -165,7 +165,10 @@ type service struct {
 	// by mu.
 	heartbeatInterval time.Duration
 	silent            bool
-	heartbeats        []uint64
+	// heartbeatEventSequences is what every heartbeat from now on says the
+	// control plane holds of the node's event streams; zero says nothing.
+	heartbeatEventSequences EventSequences
+	heartbeats              []uint64
 }
 
 // RecordedEvent is one node event the fake received on a stream.
@@ -682,6 +685,7 @@ func (s *service) sendHeartbeats(ctx context.Context, stream platformv1.Inferenc
 		}
 		s.mu.Lock()
 		silent := s.silent
+		held := s.heartbeatEventSequences
 		s.mu.Unlock()
 		if silent {
 			continue
@@ -691,7 +695,12 @@ func (s *service) sendHeartbeats(ctx context.Context, stream platformv1.Inferenc
 			MessageId: uuid.NewString(),
 			SentAt:    timestamppb.Now(),
 			Payload: &platformv1.ControlPlaneMessage_ManagementStreamHeartbeat{
-				ManagementStreamHeartbeat: &platformv1.ManagementStreamHeartbeat{Sequence: sequence},
+				ManagementStreamHeartbeat: &platformv1.ManagementStreamHeartbeat{
+					Sequence: sequence,
+					LastReceivedInferenceServiceReplicaEventSequence: held.ReplicaEvents,
+					LastReceivedErrorReportEventSequence:             held.ErrorReports,
+					LastReceivedSoftwareUpdateEventSequence:          held.SoftwareUpdates,
+				},
 			},
 		}); err != nil {
 			return
@@ -715,6 +724,15 @@ func (s *Server) SetHeartbeatInterval(interval time.Duration) {
 	s.service.mu.Lock()
 	defer s.service.mu.Unlock()
 	s.service.heartbeatInterval = interval
+}
+
+// SetHeartbeatEventSequences sets what every heartbeat from now on says the
+// control plane holds of the node's event streams: the cursors a control
+// plane states while a stream stays up, after it stored the node's events.
+func (s *Server) SetHeartbeatEventSequences(sequences EventSequences) {
+	s.service.mu.Lock()
+	defer s.service.mu.Unlock()
+	s.service.heartbeatEventSequences = sequences
 }
 
 // ReceivedHeartbeats returns the sequences of every heartbeat the node sent,

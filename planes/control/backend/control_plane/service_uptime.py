@@ -794,7 +794,7 @@ async def _kv_cache_capacity_by_model(request: Request) -> tuple[dict[str, int],
     return capacities, None
 
 
-async def _deployed_models(
+async def deployed_model_context_lengths(
     database_session: AsyncSession,
 ) -> dict[str, int | None]:
     """Every routing model deployed now, with its largest declared context length (from
@@ -1015,7 +1015,7 @@ async def service_uptime_daily(
             raise HTTPException(
                 status_code=503 if queries is None else 502, detail=str(error)
             ) from error
-        deployed_models = await _deployed_models(database_session)
+        deployed_models = await deployed_model_context_lengths(database_session)
         operator_actions = await actions_task
         start_moments = await read_start_moments(database_session, operator_actions)
         client_answers = await answers_task

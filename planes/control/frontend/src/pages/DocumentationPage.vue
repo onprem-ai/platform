@@ -111,9 +111,21 @@
                 class="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
                 @change="openPage(($event.target as HTMLSelectElement).value)"
               >
-                <option v-for="page in activeCategoryGroup?.pages ?? []" :key="page.slug" :value="page.slug">
-                  {{ page.title }}
-                </option>
+                <template
+                  v-for="topic in activeCategoryGroup?.topics ?? []"
+                  :key="topic.topic ?? ''"
+                >
+                  <optgroup v-if="topic.label !== null" :label="topic.label">
+                    <option v-for="page in topic.pages" :key="page.slug" :value="page.slug">
+                      {{ page.title }}
+                    </option>
+                  </optgroup>
+                  <template v-else>
+                    <option v-for="page in topic.pages" :key="page.slug" :value="page.slug">
+                      {{ page.title }}
+                    </option>
+                  </template>
+                </template>
               </select>
             </div>
 
@@ -157,33 +169,57 @@
       >
         <div class="sticky top-8">
           <template v-if="activeCategoryGroup">
+            <!-- A group with topics (the guides) lists each topic as a heading that
+                 opens and closes its pages. The topic of the page on screen is
+                 always open; the others open on a click and stay open. A group
+                 without topics lists its pages directly. -->
             <ul class="space-y-0.5 mb-2" data-testid="documentation-index">
-              <template v-for="page in activeCategoryGroup.pages" :key="page.slug">
-                <li>
-                  <a
-                    href="#"
-                    class="doc-toc-link doc-toc-page"
-                    :class="{ 'doc-toc-active': page.slug === activePageSlug && !activeHeadingId }"
-                    @click.prevent="openPage(page.slug)"
+              <template v-for="topic in activeCategoryGroup.topics" :key="topic.topic ?? ''">
+                <li v-if="topic.topic !== null">
+                  <button
+                    type="button"
+                    class="doc-toc-topic"
+                    :aria-expanded="isTopicOpen(topic)"
+                    :data-testid="`documentation-index-topic-${topic.topic}`"
+                    @click="toggleTopic(topic)"
                   >
-                    {{ page.title }}
-                  </a>
+                    <ChevronRight
+                      class="h-3.5 w-3.5 shrink-0 transition-transform"
+                      :class="{ 'rotate-90': isTopicOpen(topic) }"
+                      aria-hidden="true"
+                    />
+                    {{ topic.label }}
+                  </button>
                 </li>
-                <!-- Headings — only shown for active page -->
-                <template v-if="page.slug === activePageSlug">
-                  <li v-for="heading in page.headings" :key="heading.id">
-                    <a
-                      :href="`/docs/${page.slug}#${heading.id}`"
-                      class="doc-toc-link doc-toc-heading"
-                      :class="[
-                        { 'doc-toc-active': activeHeadingId === heading.id },
-                        heading.level === 3 ? 'doc-toc-heading-sub' : '',
-                      ]"
-                      @click.prevent="openPage(page.slug, heading.id)"
-                    >
-                      {{ heading.text }}
-                    </a>
-                  </li>
+                <template v-if="isTopicOpen(topic)">
+                  <template v-for="page in topic.pages" :key="page.slug">
+                    <li>
+                      <a
+                        href="#"
+                        class="doc-toc-link doc-toc-page"
+                        :class="{ 'doc-toc-active': page.slug === activePageSlug && !activeHeadingId }"
+                        @click.prevent="openPage(page.slug)"
+                      >
+                        {{ page.title }}
+                      </a>
+                    </li>
+                    <!-- Headings — only shown for active page -->
+                    <template v-if="page.slug === activePageSlug">
+                      <li v-for="heading in page.headings" :key="heading.id">
+                        <a
+                          :href="`/docs/${page.slug}#${heading.id}`"
+                          class="doc-toc-link doc-toc-heading"
+                          :class="[
+                            { 'doc-toc-active': activeHeadingId === heading.id },
+                            heading.level === 3 ? 'doc-toc-heading-sub' : '',
+                          ]"
+                          @click.prevent="openPage(page.slug, heading.id)"
+                        >
+                          {{ heading.text }}
+                        </a>
+                      </li>
+                    </template>
+                  </template>
                 </template>
               </template>
             </ul>
@@ -195,16 +231,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
-import { BookOpen, Info, Loader2, Printer } from 'lucide-vue-next'
+import { BookOpen, ChevronRight, Info, Loader2, Printer } from 'lucide-vue-next'
 import OperatorSurfacesTable from '@/components/OperatorSurfacesTable.vue'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
-import { documentationPageLocation, useDocumentation } from '@/composables/useDocumentation'
+import {
+  documentationPageLocation,
+  useDocumentation,
+  type DocumentationTopic,
+} from '@/composables/useDocumentation'
 import { copyToClipboard } from '@/utils/clipboard'
 import { controlPlaneVersionLabel } from '@/utils/controlPlaneVersion'
 
@@ -228,6 +268,29 @@ const {
 const router = useRouter()
 const currentRoute = useRoute()
 
+// --- The index's topics ---
+// A topic is open when it holds the page on screen, or when the reader opened it.
+// A group without topics has one entry with no heading, which is always open.
+
+const topicsOpenedByReader = ref(new Set<string>())
+
+function isTopicOpen(topic: DocumentationTopic): boolean {
+  if (topic.topic === null) return true
+  if (topic.pages.some((page) => page.slug === activePageSlug.value)) return true
+  return topicsOpenedByReader.value.has(topic.topic)
+}
+
+/** A click on a topic opens or closes its pages. The topic of the page on screen
+ * stays open, also on a click: closing it would hide where the reader is. */
+function toggleTopic(topic: DocumentationTopic) {
+  if (topic.topic === null) return
+  if (topic.pages.some((page) => page.slug === activePageSlug.value)) return
+  const opened = new Set(topicsOpenedByReader.value)
+  if (opened.has(topic.topic)) opened.delete(topic.topic)
+  else opened.add(topic.topic)
+  topicsOpenedByReader.value = opened
+}
+
 // --- The address: /docs/<group>/<page>#<heading> ---
 // The address is the one source of the page on screen: a tab, an index entry, a
 // link in a page's text all change the address, and the page follows it. /docs
@@ -240,10 +303,15 @@ function routeParam(value: string | string[] | undefined): string {
   return (Array.isArray(value) ? value[0] : value) ?? ''
 }
 
+/** The address's part after the group: '<topic>/<page>' or '<page>'. */
+function routePath(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value.join('/') : value) ?? ''
+}
+
 function showPageOfAddress(): void {
   if (loading.value || pages.value.length === 0) return
   const group = routeParam(currentRoute.params.group)
-  const page = routeParam(currentRoute.params.page)
+  const page = routePath(currentRoute.params.page)
   const slug = page ? `${group}/${page}` : group ? firstPageSlugOfGroup(group) : null
   if (slug && pages.value.some((candidate) => candidate.slug === slug)) {
     if (!page) {
@@ -258,7 +326,12 @@ function showPageOfAddress(): void {
 }
 
 watch(
-  [() => currentRoute.params.group, () => currentRoute.params.page, () => currentRoute.hash, loading],
+  [
+    () => currentRoute.params.group,
+    () => routePath(currentRoute.params.page),
+    () => currentRoute.hash,
+    loading,
+  ],
   () => showPageOfAddress(),
   { immediate: true },
 )
@@ -405,6 +478,27 @@ const printedOn = new Date().toLocaleDateString(undefined, {
   text-decoration: none;
   transition: all 0.15s ease;
   cursor: pointer;
+}
+
+.doc-toc-topic {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.375rem 0.25rem 0.25rem 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: left;
+  color: var(--muted-foreground);
+  border-radius: 0.25rem;
+}
+
+.doc-toc-topic:hover {
+  color: var(--primary);
+}
+
+.doc-toc-topic[aria-expanded='true'] {
+  color: var(--foreground);
 }
 
 .doc-toc-page {

@@ -55,8 +55,78 @@ type fakeHub struct {
 	// servedCommit, when set, is the X-Repo-Commit the resolve answers
 	// carry instead of testRevision.
 	servedCommit string
-	mu           sync.Mutex
-	treeRequests int
+	// accessToken, when set, is the access token source the test clients
+	// built over this hub read (newTestClient). The download stack reads the
+	// reconciler's instead, as a node does.
+	accessToken func() string
+	// requiredAccessToken, when set, makes the repository a gated one: the
+	// file list, the resolve answers and the hub's own copies of files are
+	// refused unless the request carries this token as a bearer.
+	requiredAccessToken string
+	// forbidden answers a request that carries the required token with 403,
+	// the way an account that has not accepted a gated repository's terms
+	// is refused.
+	forbidden bool
+	// refusalDetail, when set, replaces the detail of a gated refusal.
+	refusalDetail string
+	// contentNetwork, when set, is another host the resolve answers of LFS
+	// files point to instead of this server's own /cdn/.
+	contentNetwork string
+	// gitFilesOnContentNetwork points the resolve answers of git files to
+	// contentNetwork too, so the client itself asks the other host.
+	gitFilesOnContentNetwork bool
+	mu                       sync.Mutex
+	treeRequests             int
+	// seen is every request this server answered, in order.
+	seen []seenRequest
+}
+
+// seenRequest is one request a fake server answered: its method, its path
+// and the Authorization header it carried, empty for none.
+type seenRequest struct {
+	method, path, authorization string
+}
+
+// requests is every request the hub answered so far.
+func (h *fakeHub) requests() []seenRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]seenRequest(nil), h.seen...)
+}
+
+// refuseUnlessAuthorized answers a request to a gated repository that does
+// not carry the required token, as the hub does: 401 without a usable
+// token, 403 for an account without access. The reason is in the body and
+// in X-Error-Message, which is all a HEAD answer carries. It reports
+// whether it answered.
+func (h *fakeHub) refuseUnlessAuthorized(w http.ResponseWriter, r *http.Request) bool {
+	if h.requiredAccessToken == "" {
+		return false
+	}
+	authorization := r.Header.Get("Authorization")
+	status, detail := 0, ""
+	switch {
+	case authorization == "":
+		status = http.StatusUnauthorized
+		detail = "Access to model " + h.repository + " is restricted. You must have access to it and be authenticated to access it. Please log in."
+	case authorization != "Bearer "+h.requiredAccessToken:
+		// The real hub does not repeat the credential; this one does, so the
+		// tests see that the client removes it from everything it reports.
+		status = http.StatusUnauthorized
+		detail = "Invalid credentials in Authorization header: " + authorization
+	case h.forbidden:
+		status = http.StatusForbidden
+		detail = "Access to model " + h.repository + " is restricted and you are not in the authorized list."
+	default:
+		return false
+	}
+	if h.refusalDetail != "" {
+		detail = h.refusalDetail
+	}
+	w.Header().Set("X-Error-Message", detail)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": detail})
+	return true
 }
 
 func newFakeHub(t *testing.T, repository string, files map[string]fakeFile) *fakeHub {
@@ -80,6 +150,14 @@ func gitBlobID(content []byte) string {
 }
 
 func (h *fakeHub) serve(w http.ResponseWriter, r *http.Request) {
+	h.mu.Lock()
+	h.seen = append(h.seen, seenRequest{method: r.Method, path: r.URL.Path, authorization: r.Header.Get("Authorization")})
+	h.mu.Unlock()
+	// A signed content network location is its own authorization; every
+	// other path of a gated repository needs the token.
+	if !strings.HasPrefix(r.URL.Path, "/cdn/") && h.refuseUnlessAuthorized(w, r) {
+		return
+	}
 	treePrefix := "/api/models/" + h.repository + "/tree/" + testRevision
 	resolvePrefix := "/" + h.repository + "/resolve/" + testRevision + "/"
 	if h.oldRepository != "" {
@@ -183,11 +261,20 @@ func (h *fakeHub) serveResolve(w http.ResponseWriter, r *http.Request, name stri
 	if file.lfs {
 		w.Header().Set("X-Linked-Size", fmt.Sprintf("%d", len(file.content)))
 		w.Header().Set("X-Linked-Etag", `"`+sha256Hex(file.content)+`"`)
-		w.Header().Set("Location", h.server.URL+"/cdn/"+name+"?Signature=secret-signature")
+		contentNetwork := h.server.URL
+		if h.contentNetwork != "" {
+			contentNetwork = h.contentNetwork
+		}
+		w.Header().Set("Location", contentNetwork+"/cdn/"+name+"?Signature=secret-signature")
 		w.WriteHeader(http.StatusFound)
 		return
 	}
 	w.Header().Set("X-Linked-Etag", `"`+gitBlobID(file.content)+`"`)
+	if h.gitFilesOnContentNetwork {
+		w.Header().Set("Location", h.contentNetwork+"/cache/"+name)
+		w.WriteHeader(http.StatusTemporaryRedirect)
+		return
+	}
 	w.Header().Set("Location", "/cache/"+name)
 	w.WriteHeader(http.StatusTemporaryRedirect)
 }
@@ -208,7 +295,7 @@ func (h *fakeHub) serveContent(w http.ResponseWriter, r *http.Request, name stri
 func newTestClient(t *testing.T, hub *fakeHub) *Client {
 	t.Helper()
 	httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	client, err := NewClient(hub.server.URL, httpClient, nil)
+	client, err := NewClient(hub.server.URL, httpClient, nil, hub.accessToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +484,7 @@ func TestAccessRefusalsNeverCarryTheSignedLocation(t *testing.T) {
 }
 
 func TestNewClientRefusesAnEndpointThatIsNotHTTPS(t *testing.T) {
-	if _, err := NewClient("http://huggingface.co", http.DefaultClient, nil); err == nil {
+	if _, err := NewClient("http://huggingface.co", http.DefaultClient, nil, nil); err == nil {
 		t.Fatal("NewClient() accepted a plain http endpoint")
 	}
 }
@@ -421,7 +508,7 @@ func TestARenamedRepositoryHasTheSameSnapshotAsItsNewName(t *testing.T) {
 	hub.pageSize = 2 // the listing under the new name spans several pages
 	var logged bytes.Buffer
 	httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	client, err := NewClient(hub.server.URL, httpClient, slog.New(slog.NewTextHandler(&logged, nil)))
+	client, err := NewClient(hub.server.URL, httpClient, slog.New(slog.NewTextHandler(&logged, nil)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -456,7 +543,7 @@ func TestAccessThroughARenameIsTheNewNamesAccess(t *testing.T) {
 	hub := renamedHub(t)
 	var logged bytes.Buffer
 	httpClient := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	client, err := NewClient(hub.server.URL, httpClient, slog.New(slog.NewTextHandler(&logged, nil)))
+	client, err := NewClient(hub.server.URL, httpClient, slog.New(slog.NewTextHandler(&logged, nil)), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

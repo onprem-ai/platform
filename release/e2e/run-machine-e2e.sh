@@ -871,7 +871,7 @@ MIGRATION
   # compiles (go list -deps; the machine address detector compiles neither the
   # version nor the help text the releases change).
   for spec in \
-    "backend|planes/control/backend|planes/control/backend/Dockerfile|." \
+    "backend|.|planes/control/backend/Dockerfile|planes/control/backend docs/guides docs/concepts docs/reference" \
     "frontend|planes/control/frontend|planes/control/frontend/Dockerfile|." \
     "api-gateway|planes/control/api-gateway|planes/control/api-gateway/Dockerfile|." \
     "update-sidecar|planes/control/update-sidecar|planes/control/update-sidecar/Dockerfile|." \

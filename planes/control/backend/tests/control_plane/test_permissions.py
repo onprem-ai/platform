@@ -24,7 +24,8 @@ from control_plane.permissions import (
     permissions_of_roles,
 )
 
-#: The routes anyone may call: signing in and out, the version and health checks.
+#: The routes anyone may call: signing in and out, the version and health checks, and
+#: /llms.txt, which tells an agent how to get a key.
 _OPEN_ROUTES = {
     "/api/auth/status",
     "/api/auth/setup",
@@ -38,6 +39,7 @@ _OPEN_ROUTES = {
     "/api/auth/oidc/callback",
     "/api/version",
     "/health",
+    "/llms.txt",
 }
 
 
@@ -145,6 +147,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/model-catalog/deploy-profiles/decision-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/agentic-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/document/get",
+        "/api/v1/model-catalog/deploy-profiles/revisions/list",
         "/api/v1/model-catalog/deploy-profiles/find-by-path",
         "/api/v1/model-catalog/deploy-profiles/list-files",
         "/api/v1/model-catalog/deploy-profiles/read-file",
@@ -256,6 +259,8 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/devops-agent/threads/get",
         "/api/v1/devops-agent/threads/delete",
         "/api/v1/devops-agent/threads/download",
+        # Added with compaction: who chats with the agent compacts a conversation.
+        "/api/v1/devops-agent/threads/compact",
         "/api/v1/alerts/rules",
         "/api/v1/alerts/active",
         # Added with alert notifications: an Operator reads settings, so it reads the
@@ -268,6 +273,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/agent-skills/list",
         "/api/v1/agent-skills/get",
         "/api/docs/content",
+        # Added with the documentation's downloads: whoever reads a document reads the
+        # file it offers.
+        "/api/docs/download",
         "/api/certificates/ca-info",
         "/api/certificates/ca.crt",
         "/api/certificates/list",
@@ -410,6 +418,7 @@ def test_the_privileged_permissions_are_the_sensitive_ones() -> None:
         "single-sign-on-settings:write",
         "certificates:rotate-root",
         "model-catalog:write",
+        "model-weight-provider-access-tokens:write",
     }
 
 
@@ -442,3 +451,22 @@ def test_every_privileged_permission_says_what_it_opens() -> None:
     from control_plane.permissions import PRIVILEGED_PERMISSION_DESCRIPTIONS
 
     assert set(PRIVILEGED_PERMISSION_DESCRIPTIONS) == PRIVILEGED_PERMISSIONS
+
+
+def test_a_provider_access_token_is_set_and_cleared_with_its_own_privileged_permission(
+    routes: list[APIRoute],
+) -> None:
+    """Storing a provider's access token hands the control plane a credential, so a key
+    with the default scope cannot do it: both routes ask for the one privileged
+    permission, never for settings:write."""
+    asked_by_path = {
+        route.path: _permissions_asked(route.dependant)
+        for route in routes
+        if route.path.startswith("/api/v1/settings/model-weight-providers/")
+    }
+    for path in (
+        "/api/v1/settings/model-weight-providers/set-access-token",
+        "/api/v1/settings/model-weight-providers/clear-access-token",
+    ):
+        assert asked_by_path[path] == {Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE}
+    assert Permission.MODEL_WEIGHT_PROVIDER_ACCESS_TOKENS_WRITE in PRIVILEGED_PERMISSIONS

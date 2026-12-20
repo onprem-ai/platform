@@ -22,7 +22,7 @@ const (
 )
 
 // updateRemovedFlags are the flags update no longer takes: the release server names
-// the release of every update (docs/proposals/update-api.md, D16).
+// the release of every update (docs/architecture/updates.md, "The principle").
 var updateRemovedFlags = removedFlags{
 	"base-url":                replacedBySoftwareRelease,
 	"version":                 replacedByReleaseServer,

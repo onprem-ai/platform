@@ -192,6 +192,79 @@ async def test_a_missing_git_program_is_said_to_be_a_defect_of_the_image(
     assert "defect of the image" in str(refusal.value)
 
 
+async def test_git_runs_under_the_address_space_cap(monkeypatch, tmp_path) -> None:
+    reported = tmp_path / "address-space-limit"
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "git").write_text(f'#!/bin/sh\nulimit -v > "{reported}"\n')
+    (fake / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake))
+    with pytest.raises(GitCatalogError):
+        await resolve_git_commit("https://192.0.2.1/x.git", "main", timeout_seconds=5)
+    expected = catalog_git.GIT_ADDRESS_SPACE_LIMIT_BYTES // 1024
+    assert reported.read_text().strip() == str(expected)
+
+
+async def test_git_starts_never_abort_while_grpc_streams_in_the_same_process(
+    tmp_path,
+) -> None:
+    """Issue #86: with ``preexec_fn``, about 1 start in 100 aborted with exit status -6
+    while a gRPC stream ran in the process. 300 starts make a regression near certain
+    to show."""
+    import asyncio
+
+    import grpc
+
+    async def echo(requests, context):
+        async for request in requests:
+            yield request
+
+    server = grpc.aio.server()
+    server.add_generic_rpc_handlers(
+        (
+            grpc.method_handlers_generic_handler(
+                "issue86.Echo", {"Stream": grpc.stream_stream_rpc_method_handler(echo)}
+            ),
+        )
+    )
+    port = server.add_insecure_port("127.0.0.1:0")
+    await server.start()
+    channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+    streaming = asyncio.Event()
+
+    async def requests():
+        while True:
+            yield b"x"
+            await asyncio.sleep(0.005)
+
+    async def pump() -> None:
+        async for _ in channel.stream_stream("/issue86.Echo/Stream")(requests()):
+            streaming.set()
+
+    pumping = asyncio.create_task(pump())
+    try:
+        await asyncio.wait_for(streaming.wait(), timeout=10)
+        failures = []
+        for _ in range(300):
+            try:
+                await catalog_git._run_git(
+                    ["version"],
+                    cwd=tmp_path,
+                    home=tmp_path,
+                    timeout_seconds=30,
+                    what="printing its version",
+                    trusted_certificate_authorities=None,
+                )
+            except GitCatalogError as error:
+                failures.append(str(error))
+        assert failures == []
+    finally:
+        pumping.cancel()
+        await asyncio.gather(pumping, return_exceptions=True)
+        await channel.close()
+        await server.stop(None)
+
+
 @pytest.mark.parametrize(
     ("url", "expected"),
     [

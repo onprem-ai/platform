@@ -12,8 +12,8 @@ import (
 )
 
 // The update API: the release server names the next update of this installation
-// (docs/proposals/update-api.md, "The API"). This program never computes an update
-// path: it sends what it knows and takes the step the answer names.
+// (docs/architecture/updates.md, "The request and the answer"). This program never
+// computes an update path: it sends what it knows and takes the step the answer names.
 
 const getNextUpdatePath = "/v1/updates/get-next-update"
 

@@ -5,7 +5,7 @@ has, how the control plane remembers it, and how an operator gets back in when n
 sign in. This document is
 the map; the code that holds each rule is named beside it. The operator's view, with the
 setup of common identity providers, is the guide
-`planes/control/backend/docs_content/guides/single-sign-on.md`.
+`docs/guides/authentication/single-sign-on.md`.
 
 ## Rules
 
@@ -474,9 +474,12 @@ roles allow **and** its scopes name (`narrowed_by_key_scopes` in
   revealing env file values (`env-files:reveal`), managing accounts (`users:read`,
   `users:write`), changing the account's own password (`users:change-own-password`),
   the single sign-on settings (`single-sign-on-settings:read`, `:write`),
-  rotating the root certificate (`certificates:rotate-root`) and changing model catalogs
+  rotating the root certificate (`certificates:rotate-root`), changing model catalogs
   (`model-catalog:write`: adding, pushing, updating and removing them, because a
-  catalog's compose files decide what runs on the inference nodes). A key that leaks
+  catalog's compose files decide what runs on the inference nodes) and storing or
+  clearing a model weight provider's access token
+  (`model-weight-provider-access-tokens:write`, because it hands the control plane a
+  credential every inference node then downloads with). A key that leaks
   without them cannot make more keys, read stored secrets, change who may sign in, or
   change what the inference nodes may be told to run. An
   administrator grants one by naming it, beside `all-of-account` or alone, in the browser

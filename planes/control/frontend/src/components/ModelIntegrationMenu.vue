@@ -192,12 +192,12 @@ async function confirmUndeploy(): Promise<void> {
 // documentationPageLocation).
 const apiDocsSlug = computed<string | null>(() => {
   const schemas = props.context.schemas ?? []
-  if (schemas.includes('openai')) return 'guides/chat-completions'
-  if (schemas.includes('anthropic')) return 'guides/messages-anthropic'
+  if (schemas.includes('openai')) return 'guides/inference-api/chat-completions'
+  if (schemas.includes('anthropic')) return 'guides/inference-api/messages-anthropic'
   if (schemas.length > 0) return null
   // No schema claim: a routable model name still answers the OpenAI-compatible path,
   // which is the most common thing an operator wants the docs for.
-  return 'guides/chat-completions'
+  return 'guides/inference-api/chat-completions'
 })
 
 // The endpoints view every page shares. The menu prefetches it on open so item

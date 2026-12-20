@@ -4,7 +4,7 @@
       ref="inputRef"
       v-model="message"
       :disabled="streaming"
-      placeholder="Ask the agent..."
+      placeholder="Ask the agent, or type /compact to summarize the earlier messages"
       rows="1"
       class="flex-1 min-h-[40px] max-h-[120px] resize-none rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
       @keydown.enter.exact.prevent="handleSubmit"

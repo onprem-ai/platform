@@ -30,13 +30,18 @@ export interface AgentToolCallInfo {
 
 export interface AgentThreadMessage {
   position: number
-  role: 'user' | 'assistant' | 'tool'
+  /** 'compaction_summary': the summary the agent reads instead of earlier answers and
+   * tool results; its content is the summary. */
+  role: 'user' | 'assistant' | 'tool' | 'compaction_summary'
   content: string
   created_at: string
   stopped_by_operator: boolean
   tool_calls: AgentToolCallInfo[]
   tool_call_id: string | null
   tool_name: string | null
+  /** On a 'compaction_summary' only: the position of the oldest earlier message the
+   * agent still reads in full (its own position when it reads none). */
+  first_kept_position: number | null
 }
 
 export interface AgentThreadDetail {

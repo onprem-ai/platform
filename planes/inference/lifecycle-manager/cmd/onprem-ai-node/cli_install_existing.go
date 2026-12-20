@@ -3,7 +3,7 @@
 // installer offers, then asks the operator what to do -- restart, reinstall, or
 // reset -- instead of reinstalling over a working node. It never updates the
 // node: an inference node is updated only from its control plane, to the
-// control plane's release (docs/proposals/update-api.md, D10). A run
+// control plane's release (docs/architecture/updates.md, "Carrying out one step"). A run
 // without a terminal to ask on changes nothing and names the flag that
 // answers the question (--if-installed), so automation never wipes or
 // replaces a node by accident.

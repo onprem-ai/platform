@@ -2,8 +2,8 @@
 
 Status: proposed 2026-12-04. The recorded outcome of a step (the section "First: a
 step has a definite outcome") exists; the rest is not implemented. It builds on
-`docs/architecture/updates.md` and `docs/proposals/update-api.md` and changes one of
-their decisions (D6), in the way the section "What changes in the update rules" says.
+`docs/architecture/updates.md` and changes one of
+its rules (a step is never chained), in the way the section "What changes in the update rules" says.
 Everything else about the update path stays as it is.
 
 ## Why
@@ -61,8 +61,8 @@ now.
 ## What changes in the update rules
 
 `docs/architecture/updates.md` says: "A step is never skipped and never chained. After
-each step the installation asks again." D6 says: "The control plane never chains
-updates by itself; the operator starts each step."
+each step the installation asks again." Its section "The rules" says that the control
+plane "never chains steps by itself".
 
 The purpose of both is that every update path is one that was tested: each step is the
 one defined next step from the release that is installed, decided by the release
@@ -76,7 +76,7 @@ the button for the next step:
 | What starts the step | the operator's click | the operator's click, or the run the operator started |
 | What a failed step does | goes back, stops | goes back, stops the run |
 
-D6 becomes: **One update at a time. Every step is the one the release server names
+The rule becomes: **One update at a time. Every step is the one the release server names
 when it is asked after the step before it. The operator starts each step, or starts
 one update run that starts each step for them.**
 
@@ -574,7 +574,7 @@ newest_version: 6.0.2              # the release server's information; not a tar
 
 One addition to the answer of `get-next-update`, on each `control_planes` entry.
 Readers on both sides are tolerant, so the contract grows without a new version
-(`docs/proposals/update-api.md`):
+(`docs/architecture/updates.md`, "The request and the answer"):
 
 ```yaml
 control_planes:
@@ -773,7 +773,7 @@ The code that carries out a step is not always the newest:
 Each step is useful on its own and needs the ones before it.
 
 0. **The release server** answers `expected_later_releases`. Its code is not in this
-   repository; the contract in `docs/proposals/update-api.md` gets the field. No
+   repository; the contract in `docs/architecture/updates.md` gets the field. No
    other step waits for it: a run without the field has no roadmap, nothing else.
 1. **Definite outcomes for a step** ("First: a step has a definite outcome"). What
    exists: the node request's outcome columns and deadline, the request id on the pin
@@ -788,8 +788,7 @@ Each step is useful on its own and needs the ones before it.
 2. **The run.** The table, the loop, the four routes, the refusals, the audit
    entries, the recovery before a run, the button, the dialog and the run panel. The
    log window shows what exists: the update job's last lines and the node's notices.
-   This step removes the repeated clicks. `docs/architecture/updates.md` and D6 of
-   `docs/proposals/update-api.md` get their new wording in the same change, and the
+   This step removes the repeated clicks. `docs/architecture/updates.md` gets its new wording in the same change, and the
    operator guide for updates describes the run.
 3. **The log.** The update-sidecar's log read with an offset and its route; the
    node's update log as a console log stream.

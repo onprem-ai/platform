@@ -314,6 +314,10 @@ type Client struct {
 	mu                            sync.Mutex
 	state                         clientState
 	desiredStateRevision          atomic.Uint64
+	// storedEventsFailure is why the last heartbeat's cursors could not be
+	// marked as delivered in this node's database, empty while they can
+	// (see acknowledgeStoredEvents). Guarded by mu.
+	storedEventsFailure string
 	// stopRun ends the connection loop's own context; Stop sets it once the
 	// ordered shutdown has run. Guarded by mu.
 	stopRun context.CancelFunc
@@ -861,6 +865,41 @@ func (c *Client) recordUnexpectedException(ctx context.Context, err error, opera
 // the node reconnected while it lasted.
 func (c *Client) recordDeliveryFailure(ctx context.Context, err error) {
 	c.recordUnexpectedException(ctx, err, "deliver this inference node's events to the control plane")
+}
+
+// acknowledgeStoredEvents marks as delivered the events a heartbeat says
+// the control plane holds, so an event sent while the connection stays up
+// does not wait for the next handshake to be confirmed. A failure is this
+// node's database refusing the write: it is logged and reported when it
+// starts and when its reason changes, tried again on every heartbeat, and
+// its end is logged once.
+func (c *Client) acknowledgeStoredEvents(ctx context.Context, heartbeat *platformv1.ManagementStreamHeartbeat) {
+	err := c.outbox.AcknowledgeStored(ctx, nodeevents.CursorsFromHeartbeat(heartbeat))
+	if err != nil && ctx.Err() != nil {
+		// The connection ended under the write; the next handshake states
+		// the same cursors.
+		return
+	}
+	c.mu.Lock()
+	previous := c.storedEventsFailure
+	c.storedEventsFailure = ""
+	if err != nil {
+		c.storedEventsFailure = err.Error()
+	}
+	c.mu.Unlock()
+	switch {
+	case err != nil && err.Error() != previous:
+		c.log.ErrorContext(ctx,
+			"the control plane holds events of this inference node that the node could not mark as "+
+				"delivered in its own database; it tries again on every heartbeat, and logs again only "+
+				"if the reason changes and when it clears",
+			"error", err.Error())
+		c.recordDeliveryFailure(ctx, err)
+	case err == nil && previous != "":
+		c.log.InfoContext(ctx,
+			"marking this inference node's events as delivered again",
+			"previous_error", previous)
+	}
 }
 
 // recordSetAsideEvent records one event this node can never deliver: a
@@ -2522,8 +2561,9 @@ func (c *Client) handleControlPlaneMessage(
 		c.handleCertificateIssued(ctx, which.InferenceNodeCertificateIssued)
 		return nil
 	case *platformv1.ControlPlaneMessage_ManagementStreamHeartbeat:
-		// The control plane's liveness signal: its arrival is all it says,
-		// and the receive loop noted that already.
+		// The control plane's liveness signal, which the receive loop noted
+		// already, and its word on the events it holds.
+		c.acknowledgeStoredEvents(ctx, which.ManagementStreamHeartbeat)
 		return nil
 	default:
 		c.countMessage(func(status *Status) { status.ReceivedOtherMessages++ })
@@ -2673,7 +2713,8 @@ func (c *Client) recordRejectedDesiredState(
 // incremental shape, the send high-water mark clamped to the highest
 // appended sequence, and the never-acknowledge rule — what this connection
 // has sent is not what the control plane stored, so the durable cursors
-// move only in the handshake.
+// move only when the control plane states them: in the handshake, and in
+// its heartbeats (acknowledgeStoredEvents).
 func (c *Client) deliverNodeEvents(
 	ctx context.Context,
 	outbound chan *platformv1.InferenceNodeMessage,

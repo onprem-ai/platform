@@ -5,16 +5,20 @@ description: >-
   metrics and evidence behind it, the likely cause, and the next step for the operator.
   Use when the operator names a firing or pending alert, opens the agent from the Alerts
   page, or asks why a GPU, inference node or model is alerting.
+metadata:
+  task: a firing alert
+  operations: alerts.active alerts.rules
 ---
 
 ## 1. Read the alert
 
-- `alerts_read`, operation `rules` with `state` `firing` (`include_definitions` true for
-  the rule's expression), or `active` for only the open instances.
+- `alerts_read`, operation `rules`, limited to the firing rules and with their
+  definitions (each rule's expression), or `alerts_read`, operation `active` for only
+  the open instances.
 - Note for each instance: the rule's group, its labels (inference node, GPU, inference
   service, replica) and since when it fires. The group name says what to check.
-- The Watchdog alert always fires (`is_expected` true): it is the alerting heartbeat,
-  never a problem.
+- The Watchdog alert always fires (the answer marks it as expected): it is the alerting
+  heartbeat, never a problem.
 
 ## 2. Look up what the rule means
 
@@ -29,12 +33,15 @@ description: >-
 ## 3. Collect the evidence
 
 - Query the rule's expression over a window that starts before the alert began
-  (`query_metrics`), and show the operator one chart of it (`render_chart`).
-- Look for related failures in the same window: `error_reports_read` (list), and the
-  audit log (`audit_log_read`) for a change just before the alert (a deploy, a restart,
-  a settings change).
-- For one model: the replica's console log and the processes on its GPUs (the
-  `inference_nodes_*` areas). docs:guides/model-logs.md says where each log is.
+  (`time_series_read`, operation `query_range`), and show the operator one chart of it
+  when your client can draw one.
+- Look for related failures in the same window: `error_reports_read`, operation
+  `overview`, and the audit log (`audit_log_read`, operation `list`) for a change just
+  before the alert (a deploy, a restart, a settings change).
+- For one model: the replica's log (`logs_read`, operation `list`), its containers
+  (`inference_nodes_containers_read`, operation `inspect`) and the processes on its GPUs
+  (`inference_nodes_compute_devices_read`, operation `inspect_processes`).
+  docs:guides/models-and-deployments/model-logs.md says where each log is.
 
 ## 4. Answer
 

@@ -80,10 +80,12 @@ class FakeUpdateSidecar:
         self.started: list[tuple[str, str, uuid.UUID]] = []
         self.start_error: str | None = None
         self.read_error: str | None = None
+        # False: nothing answered at all (refused, timed out), as while it restarts.
+        self.read_error_answered = True
 
     async def read_status(self) -> dict[str, Any]:
         if self.read_error is not None:
-            raise UpdateSidecarUnavailable(self.read_error)
+            raise UpdateSidecarUnavailable(self.read_error, answered=self.read_error_answered)
         return self.status
 
     async def start_update_job(self, target_release: str, manifest_sha256: str, update_request_id: uuid.UUID) -> dict[str, Any]:
@@ -91,6 +93,12 @@ class FakeUpdateSidecar:
             raise UpdateSidecarUnavailable(self.start_error)
         self.started.append((target_release, manifest_sha256, update_request_id))
         return {"update_job_container_id": "aaaaaaaaaaaa1111"}
+
+
+@pytest.fixture(autouse=True)
+def updater_answering(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts with an updater that has not been silent."""
+    monkeypatch.setattr(control_plane_updates, "_updater_silent_since", None)
 
 
 @pytest.fixture
@@ -428,6 +436,66 @@ async def test_an_unreadable_sidecar_says_so_and_the_control_plane_keeps_serving
     detail = response.json()["detail"]
     assert "did not answer (ConnectError): refused" in detail
     assert "sidecar" not in detail and "proxy" not in detail
+
+
+async def test_an_updater_restarting_with_a_running_update_shows_the_update_not_a_failure(api) -> None:
+    """The update-job recreates every service, the updater among them: while it does not
+    answer, the update shows as running, with no 502 and so no error report."""
+    client, session_factory, sidecar, _ = api
+    request_id = await _request_row(session_factory, minutes_ago=4)
+    sidecar.read_error = "the control plane's updater did not answer (ConnectError): refused"
+    sidecar.read_error_answered = False
+    response = await client.get("/api/v1/control-plane/software-updates/status")
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer["in_progress"]["control_plane_software_update_request_id"] == str(request_id)
+    assert answer["in_progress"]["phase"] == "switching"
+    assert answer["in_progress"]["message"] == control_plane_updates.UPDATER_RESTARTING_MESSAGE
+    assert answer["update_unavailable_reason"] is not None
+    assert answer["offered"] is None
+    assert [attempt["outcome"] for attempt in answer["attempts"]] == [None]
+
+
+async def test_an_updater_silent_past_the_restart_deadline_is_a_failure_that_says_so(
+    api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restart that does not end is never shown as running for ever: past the deadline
+    the silence is a failure, which names the update and how long it has been."""
+    client, session_factory, sidecar, _ = api
+    await _request_row(session_factory, minutes_ago=40)
+    sidecar.read_error = "the control plane's updater did not answer (ConnectError): refused"
+    sidecar.read_error_answered = False
+    assert (await client.get("/api/v1/control-plane/software-updates/status")).status_code == 200
+    monkeypatch.setattr(
+        control_plane_updates, "_updater_silent_since", datetime.now(UTC) - timedelta(minutes=31)
+    )
+    response = await client.get("/api/v1/control-plane/software-updates/status")
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert f"The update to {TARGET}" in detail
+    assert "has not come back for 31 minutes, longer than the 30 minutes" in detail
+    # The updater answering again starts the clock over.
+    sidecar.read_error = None
+    assert (await client.get("/api/v1/control-plane/software-updates/status")).status_code == 200
+    assert control_plane_updates._updater_silent_since is None
+
+
+async def test_a_silent_updater_without_an_update_is_a_failure(api) -> None:
+    client, _, sidecar, _ = api
+    sidecar.read_error = "the control plane's updater did not answer (ConnectError): refused"
+    sidecar.read_error_answered = False
+    response = await client.get("/api/v1/control-plane/software-updates/status")
+    assert response.status_code == 502
+    assert "reload this page in a moment" in response.json()["detail"]
+
+
+async def test_an_updater_that_answers_with_a_failure_during_an_update_is_still_a_failure(api) -> None:
+    client, session_factory, sidecar, _ = api
+    await _request_row(session_factory, minutes_ago=4)
+    sidecar.read_error = "the control plane's updater answered HTTP 500: ___probe___ unreadable"
+    response = await client.get("/api/v1/control-plane/software-updates/status")
+    assert response.status_code == 502
+    assert "___probe___ unreadable" in response.json()["detail"]
 
 
 @pytest.fixture

@@ -91,6 +91,9 @@ export interface DeployInferenceServiceCommand {
    * it -- an id alone is unique only within its catalog. */
   model_catalog_id?: string
   deploy_profile_path: string
+  /** The catalog commit to read the profile at (a row of the profile's revisions with
+   * `applied`); omitted reads the catalog's current revision. */
+  model_catalog_revision_id?: string
   /** One entry per replica, on any inference nodes, in the operator's order. */
   replicas: DeployInferenceServiceReplicaCommand[]
   /** The env files attached to the service, which every replica reads first. */
@@ -128,6 +131,9 @@ export async function deployInferenceService(
 export interface ProposeReplicaPlacementCommand {
   model_catalog_id?: string
   deploy_profile_path: string
+  /** The catalog commit to read the profile at (a row of the profile's revisions with
+   * `applied`); omitted reads the catalog's current revision. */
+  model_catalog_revision_id?: string
   draft_replicas: Array<{ inference_node_id: string; gpu_uuids: string[] }>
   replica_count_to_add: number
   /** The running inference service whose replicas the list sets; omitted for a new
@@ -273,6 +279,9 @@ export async function proposeReplicaPlacement(
 export interface ProposeGpuMemoryEditCommand {
   model_catalog_id?: string
   deploy_profile_path: string
+  /** The catalog commit to read the profile at (a row of the profile's revisions with
+   * `applied`); omitted reads the catalog's current revision. */
+  model_catalog_revision_id?: string
   /** The GPU memory one replica books on each of its GPUs, in bytes. */
   memory_bytes_per_device: number
   /** Replacements already made; the edit is made on top of them. */
@@ -370,12 +379,19 @@ export async function setInferenceServiceReplicas(
   return response.data
 }
 
-/** Runs the service on its deploy profile's current content: every replica is
- * replaced on the same server, GPUs and env files. */
-export async function redeployInferenceService(inferenceServiceId: string): Promise<SetInferenceServiceReplicasResult> {
+/** Runs the service on its deploy profile's current content, or, with a revision, on
+ * the profile as that commit of its catalog holds it: every replica is replaced on the
+ * same server, GPUs and env files. */
+export async function redeployInferenceService(
+  inferenceServiceId: string,
+  modelCatalogRevisionId: string | null = null,
+): Promise<SetInferenceServiceReplicasResult> {
   const response = await axios.post<SetInferenceServiceReplicasResult>(
     `${INFERENCE_SERVICES_COMMAND_PATH}/redeploy`,
-    { inference_service_id: inferenceServiceId },
+    {
+      inference_service_id: inferenceServiceId,
+      ...(modelCatalogRevisionId === null ? {} : { model_catalog_revision_id: modelCatalogRevisionId }),
+    },
   )
   return response.data
 }

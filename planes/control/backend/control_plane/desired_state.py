@@ -31,6 +31,7 @@ logger = logging.getLogger("uvicorn.error")
 
 from control_plane.control_plane_addresses import control_plane_ui_url
 from control_plane.env_files import decrypt_env_file_bytes
+from control_plane.model_weight_provider_access_tokens import read_huggingface_access_token
 from control_plane.model_weight_providers import (
     model_weight_source_from_columns,
     model_weight_source_to_protobuf,
@@ -813,6 +814,11 @@ class DesiredStateBuilder:
             )
             control_plane_settings = await database_session.get(ControlPlaneSettingsRow, 1)
             model_storage = await model_storage_spec(database_session)
+            # SECRET, sent as it is (like a pinned env file's bytes): the node downloads
+            # gated and private Hugging Face repositories with it. None leaves the field
+            # absent. The fingerprint covers it, so a set, replaced or cleared token is
+            # a new revision.
+            secret_huggingface_access_token = await read_huggingface_access_token(database_session)
             # The software update pin, when an operator has requested one: an
             # exact release in every built revision, so the fingerprint (and
             # with it the revision) advances when the pin changes exactly as
@@ -860,6 +866,7 @@ class DesiredStateBuilder:
                     [root.certificate_pem for root in await trusted_roots(database_session)],
                 ),
                 model_storage=model_storage,
+                huggingface_access_token=secret_huggingface_access_token,
                 error_reports=_error_report_settings_spec(control_plane_settings),
                 replica_removal_request_grace=_replica_removal_request_grace(
                     control_plane_settings

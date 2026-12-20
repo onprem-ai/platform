@@ -17,7 +17,7 @@ Every fact is read from where it already lives: the machines and their addresses
 ``control_plane_nodes`` and ``control_plane_endpoints``, the version from the backend
 processes' ``control_plane_backend_instances.control_plane_version``, the nodes from
 the inference node list, the offers from the release server's update API (one question
-for each read; docs/proposals/update-api.md), and the update phases from the update
+for each read; docs/architecture/updates.md), and the update phases from the update
 requests and notices. Nothing is copied, and nothing here decides an update.
 """
 

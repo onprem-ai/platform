@@ -3,6 +3,7 @@ package nodeevents
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/state"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/testwait"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -578,5 +580,246 @@ func softwareUpdateNotice(eventID string) *platformv1.NodeEvent {
 			Phase:   "healthy",
 			Message: "The software update to 3.2.0-rc.4 completed: the new version is running and healthy",
 		}},
+	}
+}
+
+// openConnection runs one delivery connection over the outbox that stays up
+// until the test ends, and returns the channel its send function puts every
+// event on: the connection a heartbeat's cursors arrive on.
+func openConnection(t *testing.T, outbox *Outbox, cursors Cursors) <-chan *platformv1.NodeEvent {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	sent := make(chan *platformv1.NodeEvent, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		outbox.DeliverEvents(ctx, cursors, func(ctx context.Context, event *platformv1.NodeEvent) error {
+			select {
+			case sent <- event:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}, DeliveryHooks{RetryDelay: 10 * time.Millisecond})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return sent
+}
+
+// awaitSent takes the next events the connection sent, in order.
+func awaitSent(t *testing.T, sent <-chan *platformv1.NodeEvent, count int) {
+	t.Helper()
+	for taken := range count {
+		select {
+		case <-sent:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("the delivery connection sent %d events, want %d", taken, count)
+		}
+	}
+}
+
+// awaitQueued waits until the stream's delivery has recorded the sequence
+// as handed to its send function: the send returning and the record of it
+// are two steps, and a heartbeat's cursor is clamped to the record.
+func awaitQueued(t *testing.T, outbox *Outbox, payloadKind string, sequence int64) {
+	t.Helper()
+	stream := outbox.streams[payloadKind]
+	testwait.Eventually(t, func() bool {
+		stream.mu.Lock()
+		defer stream.mu.Unlock()
+		return stream.queuedUpTo >= sequence
+	}, fmt.Sprintf("the %s delivery records sequence %d as handed to its send function", payloadKind, sequence))
+}
+
+func deliveryStateOf(t *testing.T, outbox *Outbox, payloadKind string) StreamDeliveryState {
+	t.Helper()
+	states, err := outbox.DeliveryState(context.Background())
+	if err != nil {
+		t.Fatalf("DeliveryState() error = %v, want nil", err)
+	}
+	for _, deliveryState := range states {
+		if deliveryState.PayloadKind == payloadKind {
+			return deliveryState
+		}
+	}
+	t.Fatalf("DeliveryState() has no %s stream", payloadKind)
+	return StreamDeliveryState{}
+}
+
+func appendReplicaEvents(t *testing.T, outbox *Outbox, eventIDs ...string) {
+	t.Helper()
+	for _, eventID := range eventIDs {
+		if _, err := outbox.Append(context.Background(), replicaEvent(eventID), PayloadKindReplicaEvent, time.Now().UTC()); err != nil {
+			t.Fatalf("Append() error = %v, want nil", err)
+		}
+	}
+}
+
+// The defect this guards: an event sent after the handshake stayed
+// undelivered on the node's books until the next handshake, so on a
+// connection that stayed up its age grew without bound and the
+// undelivered-events alerts fired for a stream that was moving.
+func TestAHeartbeatCursorMarksEventsSentOnAConnectionThatStaysUpAsDelivered(t *testing.T) {
+	outbox, _ := openOutbox(t)
+	ctx := context.Background()
+	appendReplicaEvents(t, outbox, "event-1", "event-2")
+	sent := openConnection(t, outbox, Cursors{})
+	awaitSent(t, sent, 2)
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 2)
+	if waiting := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); waiting.Undelivered != 2 || waiting.OldestUndeliveredAge <= 0 {
+		t.Fatalf("after sending and before the control plane's word: undelivered = %d, oldest age = %s; "+
+			"want 2 waiting, because a sent event is not a stored one", waiting.Undelivered, waiting.OldestUndeliveredAge)
+	}
+
+	if err := outbox.AcknowledgeStored(ctx, Cursors{ReplicaEvents: 2}); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if confirmed := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); confirmed.Undelivered != 0 || confirmed.OldestUndeliveredAge != 0 {
+		t.Fatalf("after the heartbeat's cursor 2: undelivered = %d, oldest age = %s; want none waiting, "+
+			"with no new handshake", confirmed.Undelivered, confirmed.OldestUndeliveredAge)
+	}
+
+	// The connection stays up and the next event is confirmed the same way;
+	// a heartbeat that repeats the old cursor confirms nothing new.
+	appendReplicaEvents(t, outbox, "event-3")
+	awaitSent(t, sent, 1)
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 3)
+	if err := outbox.AcknowledgeStored(ctx, Cursors{ReplicaEvents: 2}); err != nil {
+		t.Fatalf("AcknowledgeStored() with a repeated cursor error = %v, want nil", err)
+	}
+	if waiting := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); waiting.Undelivered != 1 {
+		t.Fatalf("after a repeated cursor 2: undelivered = %d, want event 3 still waiting", waiting.Undelivered)
+	}
+	if err := outbox.AcknowledgeStored(ctx, Cursors{ReplicaEvents: 3}); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if confirmed := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); confirmed.Undelivered != 0 {
+		t.Fatalf("after the heartbeat's cursor 3: undelivered = %d, want none waiting", confirmed.Undelivered)
+	}
+}
+
+func TestAHeartbeatCursorNeverCoversAnEventThisConnectionHasNotSent(t *testing.T) {
+	outbox, _ := openOutbox(t)
+	ctx := context.Background()
+	appendReplicaEvents(t, outbox, "event-1", "event-2")
+
+	// No connection has sent anything: a cursor above everything (a control
+	// plane that remembers a node whose database was rebuilt) confirms
+	// nothing.
+	if err := outbox.AcknowledgeStored(ctx, Cursors{ReplicaEvents: 99}); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if waiting := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); waiting.Undelivered != 2 {
+		t.Fatalf("with nothing sent, a cursor of 99 left %d undelivered, want both events still waiting", waiting.Undelivered)
+	}
+
+	// A connection that sent the first event and is held on the second: the
+	// same cursor confirms the first only.
+	connection, cancel := context.WithCancel(context.Background())
+	firstSent := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		outbox.DeliverEvents(connection, Cursors{}, func(ctx context.Context, event *platformv1.NodeEvent) error {
+			if event.GetInferenceServiceReplicaEvent().GetEventId() == "event-1" {
+				close(firstSent)
+				return nil
+			}
+			<-ctx.Done()
+			return ctx.Err()
+		}, DeliveryHooks{RetryDelay: 10 * time.Millisecond})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	select {
+	case <-firstSent:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the delivery connection did not send the first event")
+	}
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 1)
+	if err := outbox.AcknowledgeStored(ctx, Cursors{ReplicaEvents: 99}); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if waiting := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); waiting.Undelivered != 1 {
+		t.Fatalf("with one event sent, a cursor of 99 left %d undelivered, want exactly the unsent event waiting", waiting.Undelivered)
+	}
+}
+
+// A control plane of a release before the heartbeat carried cursors sends
+// zeros: they confirm nothing, and the handshake stays the only word.
+func TestAHeartbeatWithoutCursorsAcknowledgesNothing(t *testing.T) {
+	outbox, _ := openOutbox(t)
+	appendReplicaEvents(t, outbox, "event-1", "event-2")
+	sent := openConnection(t, outbox, Cursors{})
+	awaitSent(t, sent, 2)
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 2)
+	if err := outbox.AcknowledgeStored(context.Background(), CursorsFromHeartbeat(&platformv1.ManagementStreamHeartbeat{Sequence: 7})); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if waiting := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); waiting.Undelivered != 2 {
+		t.Fatalf("a heartbeat without cursors left %d undelivered, want both events still waiting", waiting.Undelivered)
+	}
+}
+
+func TestEachStreamIsAcknowledgedByItsOwnHeartbeatCursor(t *testing.T) {
+	outbox, _ := openOutbox(t)
+	ctx := context.Background()
+	appendReplicaEvents(t, outbox, "event-1")
+	if _, err := outbox.Append(ctx, errorReportEvent("report-1"), PayloadKindErrorReport, time.Now().UTC()); err != nil {
+		t.Fatalf("Append() error = %v, want nil", err)
+	}
+	sent := openConnection(t, outbox, Cursors{})
+	awaitSent(t, sent, 2)
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 1)
+	awaitQueued(t, outbox, PayloadKindErrorReport, 1)
+	heartbeat := &platformv1.ManagementStreamHeartbeat{Sequence: 1, LastReceivedErrorReportEventSequence: 1}
+	if err := outbox.AcknowledgeStored(ctx, CursorsFromHeartbeat(heartbeat)); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if reports := deliveryStateOf(t, outbox, PayloadKindErrorReport); reports.Undelivered != 0 {
+		t.Fatalf("the error report cursor left %d error reports undelivered, want none", reports.Undelivered)
+	}
+	if events := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); events.Undelivered != 1 {
+		t.Fatalf("the error report cursor left %d replica events undelivered, want the one the control plane did not name", events.Undelivered)
+	}
+}
+
+func TestAnAcknowledgementTheDatabaseRefusesNamesItsStreamAndIsTriedAgain(t *testing.T) {
+	outbox, store := openOutbox(t)
+	appendReplicaEvents(t, outbox, "event-1")
+	sent := openConnection(t, outbox, Cursors{})
+	awaitSent(t, sent, 1)
+	awaitQueued(t, outbox, PayloadKindReplicaEvent, 1)
+
+	refused, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := outbox.AcknowledgeStored(refused, Cursors{ReplicaEvents: 1})
+	if err == nil {
+		t.Fatal("AcknowledgeStored() with a database that refuses the write error = nil, want the reason")
+	}
+	for _, part := range []string{PayloadKindReplicaEvent, "up to 1", "context canceled"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("AcknowledgeStored() error = %q, want it to carry %q", err.Error(), part)
+		}
+	}
+	unacknowledged, countErr := store.CountUnacknowledgedNodeEvents(context.Background())
+	if countErr != nil {
+		t.Fatalf("CountUnacknowledgedNodeEvents() error = %v, want nil", countErr)
+	}
+	if unacknowledged != 1 {
+		t.Fatalf("unacknowledged = %d after a refused write, want the event still waiting", unacknowledged)
+	}
+	// The next heartbeat repeats the cursor, and the write that failed is
+	// tried again rather than skipped as already done.
+	if err := outbox.AcknowledgeStored(context.Background(), Cursors{ReplicaEvents: 1}); err != nil {
+		t.Fatalf("AcknowledgeStored() error = %v, want nil", err)
+	}
+	if confirmed := deliveryStateOf(t, outbox, PayloadKindReplicaEvent); confirmed.Undelivered != 0 {
+		t.Fatalf("after the retried write: undelivered = %d, want none waiting", confirmed.Undelivered)
 	}
 }

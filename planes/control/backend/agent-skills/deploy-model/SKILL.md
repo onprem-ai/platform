@@ -5,17 +5,32 @@ description: >-
   its profile's newest version: choose the profile and the GPUs, check before
   deploying, deploy after the operator confirms, and follow the replicas until they
   serve. Use when the operator asks to deploy, run, scale, move or redeploy a model.
+metadata:
+  task: deploy, scale or redeploy a model
+  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy
+  next.inference_services.deploy.dry_run: >-
+    Show the operator the model, the inference nodes and GPUs, the replicas and every
+    warning. Deploy only after the operator confirms.
+  next.inference_services.deploy: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
+  next.inference_services.set_replicas: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
+  next.inference_services.redeploy: >-
+    Follow the replicas (inference_services_read, operation get) until they serve, and
+    report each replica's stage (skill deploy-model, step 4).
 ---
 
 The stages a replica goes through, and what each warning means, are in
-docs:guides/deploying-models.md. Read the section for the step you are on.
+docs:guides/models-and-deployments/deploying-models.md. Read the section for the step you are on.
 
 ## 1. Find the model and the GPUs
 
-- The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (its
-  `model_catalog_id` and `deploy_profile_path`), and `deploy_profiles_detail` for what one
-  replica needs (GPU product and count, GPU memory).
-- Whether the model already runs: `inference_services_read`, operation `list`. To
+- The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (the
+  catalog and the path that name it), and `model_catalog_read`, operation
+  `deploy_profiles_get` for what one replica needs (GPU product and count, GPU memory).
+- Whether the model already runs: `inference_services_read`, operation `overview`. To
   change a running model, work on its service; never deploy a second service of the
   same model by mistake.
 - The GPUs: `inference_services_read`, operation `propose_replica_placement`, answers
@@ -23,25 +38,40 @@ docs:guides/deploying-models.md. Read the section for the step you are on.
 
 ## 2. Check, then ask
 
-- Run the deploy with `dry_run` true (`inference_services_change`, operation `deploy`):
-  it runs every check and answers the warnings, and deploys nothing.
+- Run the deploy as a dry run (`inference_services_change`, operation `deploy`): it
+  runs every check and answers the warnings, and deploys nothing.
 - Tell the operator what you will deploy: the model, the inference nodes and GPUs, the
   number of replicas, and every warning. Deploy only after the operator confirms.
 
 ## 3. Deploy
 
-- A new service: `inference_services_change`, operation `deploy`, with a new
-  `deploy_request_id`. A retry of the same deploy sends the same id.
-- More or fewer replicas of a running service: operation `set_replicas`. A replica the
-  list leaves out is undeployed: say which ones before you run it.
-- The profile's newest version for a running service: operation `redeploy`.
+- A new service: `inference_services_change`, operation `deploy`, with a new deploy
+  request id from `inference_services_read`, operation `begin_deploy`. A retry of the
+  same deploy sends the same id.
+- More or fewer replicas of a running service: `inference_services_change`, operation
+  `set_replicas`. A replica the list leaves out is undeployed: say which ones before you
+  run it.
+- The profile's newest version for a running service: `inference_services_change`,
+  operation `redeploy`.
+- Another revision of the profile (an older one, to go back): `model_catalog_read`,
+  operation `deploy_profiles_revisions_list`, answers the commits that changed the
+  profile and which of them the running services use. Send a revision with the deploy
+  (a new service) or the redeploy (a running one). Only a revision the answer marks as
+  applied can be deployed; the catalog stays at its own revision. A redeploy replaces
+  every replica at once: say so before you run it.
 
 ## 4. Follow until it serves
 
-- Check the replicas (`inference_services_read`, operation `get`) and call
-  `wait_seconds` between checks. Downloads can take hours: say so, and stop following
-  when the operator does not need to wait.
+- Check the replicas (`inference_services_read`, operation `get`), and wait between
+  checks. Downloads can take hours: say so, and stop following when the operator does
+  not need to wait.
 - A replica that is Blocked or Failed: read its reason and its error report
-  (`error_reports_read`), then follow the skill `investigate-failing-model`.
+  (`error_reports_read`, operation `get`), then follow the skill
+  `investigate-failing-model`.
 - Report the end state: each replica's inference node and stage, and the model name
   clients send.
+- Tell the operator how clients reach it: the address clients use (`gateway_read`,
+  operation `endpoints`) and whether an API gateway key exists (`api_gateway_read`,
+  operation `keys_list`). Without a key every client request is refused: offer to make
+  one (`api_gateway_change`, operation `keys_create`), and make it only when the
+  operator says so.

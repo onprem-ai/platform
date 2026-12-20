@@ -3388,12 +3388,29 @@ func (*ControlPlaneMessage_HostLogReadRequest) isControlPlaneMessage_Payload() {
 // a message, not as HTTP/2 PING frames, because the edge proxy terminates TLS and
 // HTTP/2 between the inference node and the control plane, and PING frames end at
 // the edge. docs/architecture/timeouts-and-liveness.md.
+//
+// The control plane's heartbeat also confirms the node's event streams while the
+// stream stays up: the three fields below. The node sets none of them, and the
+// control plane reads none of them from a node.
 type ManagementStreamHeartbeat struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Counts from 1 per stream and per side, so a log shows a gap.
-	Sequence      uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Counts from 1 per stream and per side, so a log shows a gap. Nothing acts on it.
+	Sequence uint64 `protobuf:"varint,1,opt,name=sequence,proto3" json:"sequence,omitempty"`
+	// Set by the control plane only: the highest event_sequence it holds, committed in
+	// its database, in each of the node's event streams. These are the same values
+	// ControlHello carries at the handshake (ControlHello.last_received_*_event_sequence),
+	// read again from the database after the control plane handled an event on this
+	// stream; a value never moves back while the stream stays up. The node marks as
+	// delivered every event at or below a cursor that its current connection has sent,
+	// and never an event that connection has not sent, whatever the cursor says. So an
+	// event sent on a connection that stays up is confirmed within a heartbeat instead
+	// of at the next handshake. 0 confirms nothing and changes nothing on the node: the
+	// control plane holds none of that stream, or it is a release before these fields.
+	LastReceivedInferenceServiceReplicaEventSequence uint64 `protobuf:"varint,2,opt,name=last_received_inference_service_replica_event_sequence,json=lastReceivedInferenceServiceReplicaEventSequence,proto3" json:"last_received_inference_service_replica_event_sequence,omitempty"`
+	LastReceivedErrorReportEventSequence             uint64 `protobuf:"varint,3,opt,name=last_received_error_report_event_sequence,json=lastReceivedErrorReportEventSequence,proto3" json:"last_received_error_report_event_sequence,omitempty"`
+	LastReceivedSoftwareUpdateEventSequence          uint64 `protobuf:"varint,4,opt,name=last_received_software_update_event_sequence,json=lastReceivedSoftwareUpdateEventSequence,proto3" json:"last_received_software_update_event_sequence,omitempty"`
+	unknownFields                                    protoimpl.UnknownFields
+	sizeCache                                        protoimpl.SizeCache
 }
 
 func (x *ManagementStreamHeartbeat) Reset() {
@@ -3429,6 +3446,27 @@ func (*ManagementStreamHeartbeat) Descriptor() ([]byte, []int) {
 func (x *ManagementStreamHeartbeat) GetSequence() uint64 {
 	if x != nil {
 		return x.Sequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedInferenceServiceReplicaEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedInferenceServiceReplicaEventSequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedErrorReportEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedErrorReportEventSequence
+	}
+	return 0
+}
+
+func (x *ManagementStreamHeartbeat) GetLastReceivedSoftwareUpdateEventSequence() uint64 {
+	if x != nil {
+		return x.LastReceivedSoftwareUpdateEventSequence
 	}
 	return 0
 }
@@ -4707,8 +4745,19 @@ type DesiredState struct {
 	// this revision names. When unset (a control plane of an earlier release), the node
 	// acts on model_weights and keeps every cached file set of another content kind.
 	CachedFileSets *CachedFileSets `protobuf:"bytes,19,opt,name=cached_file_sets,json=cachedFileSets,proto3" json:"cached_file_sets,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// SECRET. The Hugging Face access token an administrator stored on the control plane
+	// (Configuration, Providers tab), sent so the node can download gated and private
+	// Hugging Face repositories. The node sends it as `Authorization: Bearer <token>` on
+	// its requests to the Hugging Face hub and to no other host, keeps it with the
+	// accepted desired state in its state database on its own disk (as it keeps a pinned
+	// env file's bytes), and never logs it, writes it into an error report package, or
+	// echoes it in a result or event. Absent: no token is stored, and the node downloads
+	// without one, so only public repositories download. A changed or cleared token is a
+	// new desired state revision. A node of a release before this field ignores it and
+	// downloads without a token.
+	HuggingfaceAccessToken *string `protobuf:"bytes,20,opt,name=huggingface_access_token,json=huggingfaceAccessToken,proto3,oneof" json:"huggingface_access_token,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *DesiredState) Reset() {
@@ -4832,6 +4881,13 @@ func (x *DesiredState) GetCachedFileSets() *CachedFileSets {
 	return nil
 }
 
+func (x *DesiredState) GetHuggingfaceAccessToken() string {
+	if x != nil && x.HuggingfaceAccessToken != nil {
+		return *x.HuggingfaceAccessToken
+	}
+	return ""
+}
+
 // An exact lifecycle-manager release pin: the version the inference node
 // should run and the SHA-256 of the release manifest that version's artifacts
 // are verified against. The control plane fills both from the release it
@@ -4854,12 +4910,8 @@ type LifecycleManagerReleaseSpec struct {
 	// earlier stays, and the update does not wait for a grace period. False:
 	// replicas, jobs and downloads keep running through the switch.
 	EnterMaintenanceBeforeSwitch bool `protobuf:"varint,3,opt,name=enter_maintenance_before_switch,json=enterMaintenanceBeforeSwitch,proto3" json:"enter_maintenance_before_switch,omitempty"`
-	// The id of the software update request that pinned this release, so the node's
-	// notices can name the request they belong to. Empty from a control plane that
-	// does not state it.
-	SoftwareUpdateRequestId string `protobuf:"bytes,4,opt,name=software_update_request_id,json=softwareUpdateRequestId,proto3" json:"software_update_request_id,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
 }
 
 func (x *LifecycleManagerReleaseSpec) Reset() {
@@ -4911,13 +4963,6 @@ func (x *LifecycleManagerReleaseSpec) GetEnterMaintenanceBeforeSwitch() bool {
 		return x.EnterMaintenanceBeforeSwitch
 	}
 	return false
-}
-
-func (x *LifecycleManagerReleaseSpec) GetSoftwareUpdateRequestId() string {
-	if x != nil {
-		return x.SoftwareUpdateRequestId
-	}
-	return ""
 }
 
 // How an inference node verifies model weights it downloads from OnPrem AI model
@@ -10697,11 +10742,8 @@ type SoftwareUpdateNotice struct {
 	// Per-node monotonic sequence within the software update event stream, resumed through
 	// ControlHello.last_received_software_update_event_sequence.
 	EventSequence uint64 `protobuf:"varint,3,opt,name=event_sequence,json=eventSequence,proto3" json:"event_sequence,omitempty"`
-	// The software_update_request_id of the pin this notice reports on, repeated
-	// unchanged. Empty from a node that does not state it.
-	SoftwareUpdateRequestId string `protobuf:"bytes,4,opt,name=software_update_request_id,json=softwareUpdateRequestId,proto3" json:"software_update_request_id,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SoftwareUpdateNotice) Reset() {
@@ -10753,13 +10795,6 @@ func (x *SoftwareUpdateNotice) GetEventSequence() uint64 {
 		return x.EventSequence
 	}
 	return 0
-}
-
-func (x *SoftwareUpdateNotice) GetSoftwareUpdateRequestId() string {
-	if x != nil {
-		return x.SoftwareUpdateRequestId
-	}
-	return ""
 }
 
 type NodeTelemetry struct {
@@ -15790,9 +15825,12 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"%inference_service_replica_job_request\x18\x1c \x01(\v28.onprem_ai.platform.v1.InferenceServiceReplicaJobRequestH\x00R!inferenceServiceReplicaJobRequest\x12\\\n" +
 	"\x13maintenance_request\x18\x1d \x01(\v2).onprem_ai.platform.v1.MaintenanceRequestH\x00R\x12maintenanceRequest\x12^\n" +
 	"\x15host_log_read_request\x18\x1f \x01(\v2).onprem_ai.platform.v1.HostLogReadRequestH\x00R\x12hostLogReadRequestB\t\n" +
-	"\apayloadJ\x04\b\r\x10\x0eJ\x04\b\x10\x10\x11J\x04\b\x15\x10\x16R\theartbeatR&change_model_weights_directory_request\"7\n" +
+	"\apayloadJ\x04\b\r\x10\x0eJ\x04\b\x10\x10\x11J\x04\b\x15\x10\x16R\theartbeatR&change_model_weights_directory_request\"\xe1\x02\n" +
 	"\x19ManagementStreamHeartbeat\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequence\"\x87\x01\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\x12p\n" +
+	"6last_received_inference_service_replica_event_sequence\x18\x02 \x01(\x04R0lastReceivedInferenceServiceReplicaEventSequence\x12W\n" +
+	")last_received_error_report_event_sequence\x18\x03 \x01(\x04R$lastReceivedErrorReportEventSequence\x12]\n" +
+	",last_received_software_update_event_sequence\x18\x04 \x01(\x04R'lastReceivedSoftwareUpdateEventSequence\"\x87\x01\n" +
 	"\x1fInferenceNodeCertificateRenewal\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12E\n" +
@@ -15882,7 +15920,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x15control_plane_node_id\x18\x01 \x01(\tR\x12controlPlaneNodeId\x12\x18\n" +
 	"\aaddress\x18\x02 \x01(\tR\aaddress\x12'\n" +
 	"\x0fmanagement_port\x18\x03 \x01(\rR\x0emanagementPort\x12\x18\n" +
-	"\aenabled\x18\x04 \x01(\bR\aenabled\"\x80\b\n" +
+	"\aenabled\x18\x04 \x01(\bR\aenabled\"\xdc\b\n" +
 	"\fDesiredState\x12*\n" +
 	"\x11inference_node_id\x18\x01 \x01(\tR\x0finferenceNodeId\x124\n" +
 	"\x16desired_state_revision\x18\x02 \x01(\x04R\x14desiredStateRevision\x129\n" +
@@ -15898,12 +15936,13 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x19lifecycle_manager_release\x18\x10 \x01(\v22.onprem_ai.platform.v1.LifecycleManagerReleaseSpecR\x17lifecycleManagerRelease\x12C\n" +
 	"\x1elifecycle_manager_release_only\x18\x11 \x01(\bR\x1blifecycleManagerReleaseOnly\x12\\\n" +
 	"\x1dreplica_removal_request_grace\x18\x12 \x01(\v2\x19.google.protobuf.DurationR\x1areplicaRemovalRequestGrace\x12O\n" +
-	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\"\xe4\x01\n" +
+	"\x10cached_file_sets\x18\x13 \x01(\v2%.onprem_ai.platform.v1.CachedFileSetsR\x0ecachedFileSets\x12=\n" +
+	"\x18huggingface_access_token\x18\x14 \x01(\tH\x00R\x16huggingfaceAccessToken\x88\x01\x01B\x1b\n" +
+	"\x19_huggingface_access_token\"\xa7\x01\n" +
 	"\x1bLifecycleManagerReleaseSpec\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12'\n" +
 	"\x0fmanifest_sha256\x18\x02 \x01(\tR\x0emanifestSha256\x12E\n" +
-	"\x1fenter_maintenance_before_switch\x18\x03 \x01(\bR\x1centerMaintenanceBeforeSwitch\x12;\n" +
-	"\x1asoftware_update_request_id\x18\x04 \x01(\tR\x17softwareUpdateRequestId\"\x95\x01\n" +
+	"\x1fenter_maintenance_before_switch\x18\x03 \x01(\bR\x1centerMaintenanceBeforeSwitch\"\x95\x01\n" +
 	"\x10ModelStorageSpec\x12+\n" +
 	"\x11verify_signatures\x18\x01 \x01(\bR\x10verifySignatures\x12+\n" +
 	"\x11sigstore_identity\x18\x02 \x01(\tR\x10sigstoreIdentity\x12'\n" +
@@ -16527,12 +16566,11 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x1finference_service_replica_event\x18\r \x01(\v23.onprem_ai.platform.v1.InferenceServiceReplicaEventH\x00R\x1cinferenceServiceReplicaEvent\x12G\n" +
 	"\ferror_report\x18\x0e \x01(\v2\".onprem_ai.platform.v1.ErrorReportH\x00R\verrorReport\x12V\n" +
 	"\x0fsoftware_update\x18\x0f \x01(\v2+.onprem_ai.platform.v1.SoftwareUpdateNoticeH\x00R\x0esoftwareUpdateB\t\n" +
-	"\apayload\"\xaa\x01\n" +
+	"\apayload\"m\n" +
 	"\x14SoftwareUpdateNotice\x12\x14\n" +
 	"\x05phase\x18\x01 \x01(\tR\x05phase\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12%\n" +
-	"\x0eevent_sequence\x18\x03 \x01(\x04R\reventSequence\x12;\n" +
-	"\x1asoftware_update_request_id\x18\x04 \x01(\tR\x17softwareUpdateRequestId\"\xc6\x03\n" +
+	"\x0eevent_sequence\x18\x03 \x01(\x04R\reventSequence\"\xc6\x03\n" +
 	"\rNodeTelemetry\x12*\n" +
 	"\x11inference_node_id\x18\x01 \x01(\tR\x0finferenceNodeId\x12-\n" +
 	"\x12telemetry_sequence\x18\x02 \x01(\x04R\x11telemetrySequence\x12;\n" +
@@ -17783,6 +17821,7 @@ func file_onprem_ai_platform_v1_inference_management_proto_init() {
 		(*ControlPlaneMessage_MaintenanceRequest)(nil),
 		(*ControlPlaneMessage_HostLogReadRequest)(nil),
 	}
+	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[21].OneofWrappers = []any{}
 	file_onprem_ai_platform_v1_inference_management_proto_msgTypes[28].OneofWrappers = []any{
 		(*CachedFileSetSource_OnpremAi)(nil),
 		(*CachedFileSetSource_Huggingface)(nil),

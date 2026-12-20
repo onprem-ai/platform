@@ -674,8 +674,9 @@ def benchmark_files_match_their_schema(profile: ProfileFiles, _context: DeployCo
                 "ai-deploy-profiles/v1.1.0/benchmark.schema.json for text generation, .../v1.0.0/"
                 "embedding-benchmark.schema.json for embeddings, .../v1.1.0/ocr-benchmark.schema.json for "
                 "OCR, .../v1.0.0/decision-benchmark.schema.json for decisions, .../v1.0.0/agentic-benchmark.schema.json "
-                "for agentic benchmarks), or copy the benchmark file from a "
-                "replica benchmark (POST /api/v1/inference-services/replicas/benchmark/get) as it is"
+                "for agentic benchmarks), or copy a text generation, embeddings, OCR or decision benchmark file "
+                "from a replica benchmark (POST /api/v1/inference-services/replicas/benchmark/get) as it is; "
+                "an agentic benchmark file comes from its agentic benchmark run, never from a replica benchmark"
             ),
         )
         for problem in [*unreadable, *unreadable_embeddings, *unreadable_ocr, *unreadable_decisions, *unreadable_agentic]

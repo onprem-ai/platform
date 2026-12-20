@@ -43,13 +43,15 @@ RUN rm pyproject.toml uv.lock README.md \
 # The llm-d router's endpoint picker, which chooses each request's replica: llm-d
 # v1.0.0 (published 2026-10-16), built here from its source at the tag's commit, as its
 # own image build does (Dockerfile.epp: a static Go executable, CGO off, the commit and
-# the ref in its version package), with two differences: Go 1.27.4 instead of 1.27.2
+# the ref in its version package), with two differences: Go 1.27.5 instead of 1.27.2
 # (CVE-2026-97054, net/http's MaxBytesReader, HIGH; CVE-2026-111943, crypto/x509), and
-# golang.org/x/net 0.62.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html). The
-# gateway runs it as a child process (api_gateway/endpoint_picker.py); its ports are not
+# golang.org/x/net 0.64.0 instead of 0.60.0 (CVE-2026-78661, golang.org/x/net/html, and
+# two HIGH findings of the release image scan against 0.62.0: a malicious backend's
+# flood of trailers, and unbounded Unicode hostname conversion; v0.64.0 of 2026-12-08).
+# The gateway runs it as a child process (api_gateway/endpoint_picker.py); its ports are not
 # published. The source is fetched by its commit, and every module is verified against
 # go.sum. Return to the upstream image when an llm-d release carries the fixes.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf AS endpoint-picker
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS endpoint-picker
 ARG TARGETOS
 ARG TARGETARCH
 ARG LLM_D_REF=v1.0.0
@@ -60,7 +62,7 @@ RUN wget -q -O /tmp/llm-d.tar.gz "https://github.com/llm-d/llm-d-inference-sched
     && echo "${LLM_D_SOURCE_SHA256}  /tmp/llm-d.tar.gz" | sha256sum -c - \
     && tar -xzf /tmp/llm-d.tar.gz --strip-components=1 \
     && rm /tmp/llm-d.tar.gz \
-    && go get golang.org/x/net@v0.62.0 \
+    && go get golang.org/x/net@v0.64.0 \
     && go mod download && go mod verify \
     && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
         -ldflags "-s -w -X github.com/llm-d/llm-d-router/version.CommitSHA=${LLM_D_COMMIT} -X github.com/llm-d/llm-d-router/version.BuildRef=${LLM_D_REF}" \
@@ -86,24 +88,46 @@ ARG ZLIB_VERSION=1.4-r0
 # musl 1.2.6-r3 (arbitrary code execution through an integer overflow in regcomp, HIGH):
 # the release image scan found the base image's 1.2.6-r2; built 2026-10-21, outside the
 # 72-hour window.
-# krb5-libs 1.22.3-r0 (16 HIGH findings of the release image scan against 1.22.2-r1,
-# among them an unauthenticated KDC denial of service through an ASN.1 decoder read
-# overrun; Alpine's build of 2026-11-10) was taken inside the 72 hours under the
-# security exception, approved on 2026-11-10.
-ARG KRB5_VERSION=1.22.3-r0
+# krb5-libs 1.22.4-r0 (HIGH: a KDC denial of service through stack exhaustion, found by
+# the release image scan against 1.22.3-r0). Alpine built the fix on 2026-12-15, inside
+# the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
+ARG KRB5_VERSION=1.22.4-r0
 ARG TZDATA_VERSION=2026f-r0
-# busybox, busybox-binsh and ssl_client 1.37.0-r32 (HIGH: information disclosure through
-# busybox's HTTP daemon) and libcrypto3 and libssl3 3.5.10-r0 (HIGH: two OpenSSL QUIC
-# denial-of-service findings) were found by the image scan against the base image's
-# 1.37.0-r31 and 3.5.9-r0. Alpine built the fixes on 2026-12-01, inside the 7 days:
-# taken under the security exception (SECURITY.md); the person who merges reads the
+# busybox, busybox-binsh and ssl_client 1.37.0-r34 and libcrypto3 and libssl3 3.5.10-r0
+# (HIGH: information disclosure through busybox's HTTP daemon, and two OpenSSL QUIC
+# denial-of-service findings) fix what the image scan found against the base image's
+# 1.37.0-r31 and 3.5.9-r0. busybox 1.37.0-r34 is Alpine's build of 2026-12-16, inside
+# the 7 days: Alpine's index no longer holds 1.37.0-r32, so the image did not build;
+# taken under the security exception (SECURITY.md) on the human's instruction of
+# 2026-12-17 to fix the image findings and release. The person who merges reads the
 # advisories and the fix diff and says so in the merge.
-ARG BUSYBOX_VERSION=1.37.0-r32
+ARG BUSYBOX_VERSION=1.37.0-r34
 ARG OPENSSL_VERSION=3.5.10-r0
-RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
+# sqlite-libs 3.54.1-r1 (HIGH: arbitrary command execution through the .recover
+# command, found by the release image scan against 3.54.1-r0, which itself fixed three
+# HIGH findings against the base image's 3.53.4-r0). Alpine built the fix on 2026-12-16,
+# inside the 7 days: taken under the security exception (SECURITY.md), on the human's
+# instruction of 2026-12-17 to fix the scan's findings and release; the person who
+# merges reads the advisory and the fix diff and says so in the merge.
+ARG SQLITE_VERSION=3.54.1-r1
+# Alpine's arm64 index does not serve busybox 1.37.0-r34 and sqlite-libs 3.54.1-r1 yet
+# (checked 2026-12-17, a day after their x86_64 builds), so one pin cannot build both
+# architectures. The arm64 image takes busybox 1.37.0-r32 and sqlite-libs 3.54.1-r0, the
+# builds Alpine serves for it, until arm64 serves the fixes; their sqlite and busybox
+# findings are accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
+# dev/alpine-pins.sh on arm64 names the fixes, these two ARGs, the selection below and
+# those entries go.
+ARG TARGETARCH
+ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
+ARG SQLITE_VERSION_ARM64=3.54.1-r0
+RUN if [ "$TARGETARCH" = arm64 ]; then \
+        BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64" SQLITE_VERSION="$SQLITE_VERSION_ARM64"; fi \
+    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \
-        "krb5-libs=${KRB5_VERSION}" \
+        "krb5-libs=${KRB5_VERSION}" "sqlite-libs=${SQLITE_VERSION}" \
     && python -m pip uninstall --yes --quiet pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip
 

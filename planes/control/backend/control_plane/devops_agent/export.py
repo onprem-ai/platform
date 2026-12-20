@@ -11,7 +11,11 @@ import json
 import re
 from datetime import datetime
 
-from control_plane.devops_agent.threads import DevopsAgentMessageView, DevopsAgentThreadSummary
+from control_plane.devops_agent.threads import (
+    COMPACTION_SUMMARY_ROLE,
+    DevopsAgentMessageView,
+    DevopsAgentThreadSummary,
+)
 
 _BACKTICK_RUN = re.compile(r"`+")
 
@@ -61,6 +65,17 @@ def thread_markdown(
             continue
         if message.role == "user":
             lines += [f"## Operator ({_moment(message.created_at)})", "", message.content.strip(), ""]
+            continue
+        if message.role == COMPACTION_SUMMARY_ROLE:
+            lines += [
+                f"## Conversation compacted ({_moment(message.created_at)})",
+                "",
+                "From here on the agent read this summary instead of the answers and tool "
+                f"results before message {message.first_kept_position}:",
+                "",
+                message.content.strip(),
+                "",
+            ]
             continue
         if message.content.strip() or not message.tool_calls:
             lines += [f"## Agent ({_moment(message.created_at)})", ""]

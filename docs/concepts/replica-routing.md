@@ -67,6 +67,6 @@ Every request the API gateway counts in `onprem_ai_api_gateway_requests_total` c
 | `llm_d_router` | The routing component chose the replica. |
 | `random` | A request type the routing component does not score. Normal. |
 | `random_fallback` | The routing component should have chosen and could not. An error report says why. |
-| `direct` | The request named the replica itself, on a debug path (`/_debug/replicas/...`); nothing was chosen. |
+| `direct` | The request named the replica itself, on a debug path (`/_debug/replicas/...`, see [Requests to One Service or Replica](../guides/inference-api/one-service-or-replica.md)); nothing was chosen. |
 
 A count of `random_fallback` above zero is the first thing to look at when repeated prompts of a model with several replicas get slower.

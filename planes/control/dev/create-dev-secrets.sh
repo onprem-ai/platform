@@ -84,8 +84,18 @@ write_secret_atomically() {
   printf '%s\n' "$value" >"$temporary_path"
   chmod 600 "$temporary_path"
   mv -f "$temporary_path" "$destination_path"
-  chmod 600 "$destination_path"
+  chmod "$SECRET_FILE_MODE" "$destination_path"
 }
+
+# Who may read a secret. The containers read these files as their own user, which is
+# not the developer: the API gateway runs as uid 1000 (its release image's user), and a
+# developer whose uid is not 1000 would leave it unable to read its database password.
+# An installed control plane runs as root and gives each secret to the uid that reads it
+# (ctl/internal/controlplane/files.go); this script runs without root and cannot. So the
+# files are readable by every user (0444), and the directory (0700) is what keeps them
+# private: no other user of the machine can open a path inside it, while Docker mounts
+# each file into its container directly.
+SECRET_FILE_MODE=444
 
 umask 077
 mkdir -p "$SECRETS_DIRECTORY"
@@ -95,7 +105,7 @@ for secret_name in session_key config_encryption_key object_storage_access_key o
                    api_gateway_database_password; do
   secret_path="$SECRETS_DIRECTORY/$secret_name"
   if [[ -s "$secret_path" ]]; then
-    chmod 600 "$secret_path"
+    chmod "$SECRET_FILE_MODE" "$secret_path"
     printf 'kept %s (already present)\n' "$secret_path"
     continue
   fi
@@ -108,7 +118,7 @@ done
 key_path="$SECRETS_DIRECTORY/api_gateway_outbound_control_plane_api_key"
 digest_path="$SECRETS_DIRECTORY/api_gateway_control_plane_api_key_digest"
 if [[ -s "$key_path" && -s "$digest_path" ]]; then
-  chmod 600 "$key_path" "$digest_path"
+  chmod "$SECRET_FILE_MODE" "$key_path" "$digest_path"
   printf 'kept %s and its digest (already present)\n' "$key_path"
 else
   gateway_key="onprem-cp-$(random_hex 32)"

@@ -16,10 +16,10 @@ snapshot of an area: it is what the operator's pages show now.
 
 ## 1. The overview
 
-- Open alerts: `alerts_read`, operation `active`. The Watchdog alert always fires
-  (`is_expected` true): it is not a problem.
+- Whether the control plane is ready: `control_plane_read`, operation `status`.
+- Open alerts: `alerts_read`, operation `active`. The Watchdog alert always fires (the
+  answer marks it as expected): it is not a problem.
 - Errors the control plane recorded: `error_reports_read`, operation `overview`.
-- What each live snapshot holds: `live_channels_read`, operation `list`.
 
 ## 2. Inference nodes
 

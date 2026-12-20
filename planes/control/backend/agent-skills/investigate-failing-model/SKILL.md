@@ -14,8 +14,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 
 ## 1. Where it stands
 
-- `inference_services_read`, operation `list` (or `get` for one service): each
-  replica's stage, its reason, and its error report id when it has one.
+- `inference_services_read`, operation `overview` (or `inference_services_read`,
+  operation `get` for one service): each replica's stage, its reason, and its error
+  report id when it has one.
 - The model's test requests over time: `service_uptime_read`, operation `timeline`.
 - Open alerts on its inference nodes and GPUs: `alerts_read`, operation `active`. For a
   firing alert, follow the skill `triage-alert`.
@@ -23,7 +24,7 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 ## 2. What the control plane recorded
 
 - Error reports for the model's service and replicas: `error_reports_read`, operation
-  `list`, then `get` by id.
+  `overview`, then `error_reports_read`, operation `get` for one report.
 - What changed just before it broke (a deploy, a restart, a settings change):
   `audit_log_read`, operation `list`.
 
@@ -31,14 +32,15 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 
 - Its log: the deployment log and the model's own output
   (docs:guides/models-and-deployments/model-logs.md says which is which). Find the deployment log with
-  `logs_read`, operation `list`, and search it with operation `read`, like grep:
-  `pattern` (for example `error|Traceback|out of memory`), `ignore_case`,
-  `context_lines`, `tail_lines`. Never read a long log whole.
+  `logs_read`, operation `list`, and search it with `logs_read`, operation `read`, which
+  filters like grep, head and tail (for example for error, Traceback or out of memory).
+  Never read a long log whole.
 - Its containers: `inference_nodes_containers_read`, operation `inspect`: state, exit
   code, out of memory, restarts.
 - What runs on its GPUs: `inference_nodes_compute_devices_read`, operation
   `inspect_processes`. A process that is not the replica's may hold the GPU memory.
-- Its load: query its metrics (look the names up with `list_time_series_names` first).
+- Its load: `time_series_read`, operation `query`. Look the series names up first:
+  `time_series_read`, operation `list_names`.
 
 ## 4. Slow, not down
 

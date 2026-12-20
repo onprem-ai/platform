@@ -70,7 +70,7 @@ Each folder holds `summary.md` (the measurements, every answer and the verdict),
 | [02](runs/02/summary.md) | `7d4a42b0b` | 7.5 | 32 | 0 | 139,257 | A loopback inference node address is warned about; `describe_operation` answers a one-line shape instead of a 19,000-character schema; no invented 1970 connection time; the guide counts refusals by reason. |
 | [03](runs/03/summary.md) | `825c084a0` | 8 | 39 | 2 | 110,983 | `check-state` checks API gateway keys and reads nodes through their overview; `deploy-model` ends with how clients reach the model; the refusals section is listed in the guide's contents. |
 | [04](runs/04/summary.md) | `566bbb2e1` | 7 | 35 | 1 | 134,521 | `query_range` takes ISO 8601 times; the installation guide lists the NVIDIA driver and Container Toolkit. This run started right after a deploy, and the agent spent calls on the restart alerts the deploy raised; later runs wait for the alerts to settle. |
-| [05](runs/05/summary.md) | `18bed8a97` | 8 | 36 | 1 | 88,487 | The rejections read answers totals unless the grid is asked for (the "endpoint does not answer" task read 842 characters instead of about 30,000). |
+| [05](runs/05/summary.md) | `18bed8a97` | 8 | 36 | 1 | 88,487 | The rejections read answers totals unless the grid is asked for (the "endpoint does not answer" task read 842 characters instead of about 30,000). It waited the full 45 minutes, and the restart-loop alert the deploy raised was still open when it started. |
 
 MCP calls, refused calls and characters are the four tasks' sums (`measure.py`); the score is
 the one the agent gave in its verdict. Single runs vary by about one point.

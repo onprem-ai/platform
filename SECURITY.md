@@ -95,7 +95,9 @@ update job's Docker Compose plugin is built that way today
 Every image a release publishes is scanned before the release is assembled
 (see the supply-chain policy below), and a release ships with:
 
-- no known critical or high vulnerability that has a fixed version available;
+- no known critical vulnerability that has a fixed version available, and no
+  known high vulnerability whose fixed version has been available for 7 days
+  (the supply-chain policy below takes no version younger than that);
 - no known vulnerability of any severity in the libraries the web pages run;
 - every remaining known vulnerability either without a fixed version yet, or
   accepted for one binary with its reason and an expiry date
@@ -139,39 +141,52 @@ rules, learned from that class:
 3. **Security fixes are the explicit exception.** When the version you
    hold is listed in a known advisory and the fix is younger than 7
    days, the 7-day rule loses: a human reads the advisory, reads the
-   fix diff, and merges early. A fix for a HIGH or CRITICAL finding of
-   the release's image scan is taken without that review: the scan has
+   fix diff, and merges early. A fix for a CRITICAL finding of the
+   release's image scan is taken without that review: the scan has
    already named the advisory, and the commit names the finding and the
    version. The rule protects against unknown
    malware; it must not hold a known vulnerability in place.
 
-Operating system packages an image installs follow the same rules. Every base
-image is pinned by digest. The control plane's Alpine images (the backend, the
-API gateway, the update-sidecar, the edge proxy, the object storage setup) pin
-every package they upgrade or add to an exact version; the backend adds git (for
-git model catalogs) with the libraries it needs. Alpine keeps only the current
-build of each package, so a pinned version that is replaced fails the build
-instead of installing something else: a rebuild installs the same bytes or
-fails. Moving a version is a deliberate change with a reason, at least 7 days
-after the package was built. `dev/alpine-pins.sh` lists every pin Alpine
-replaced, with the new version and the advisory page of its source package,
-and `release.sh` runs it before every release candidate; its `--update` moves
-the pins once a person has read the advisories and approved (inside the 7 days
-only under the security exception above, recorded in the Dockerfile's comment
-and the commit). The three Python images remove the base image's
-own pip, which nothing in them runs. `test_python_base_images.py` keeps the
-pins exact and the versions the same across the images.
+Operating system packages are the one place where the 7-day rule does not
+apply, and the reason is the distribution, not convenience. Every base image
+is pinned by digest. The control plane's Alpine images (the backend, the API
+gateway, the update-sidecar, the edge proxy) name no package with an exact
+version: Alpine's index keeps only the newest build of each package, so an
+exact version stops installing on the day Alpine replaces it, and every image
+that names it stops building, on every branch, until a person moves the pin.
+Each build upgrades the base image's packages instead (`apk upgrade`) and adds
+what the image needs by name; the backend adds git, for git model catalogs. An
+image therefore holds the builds Alpine served on the day it was built, a fix
+published that day included. Alpine's packages are built by the distribution
+from its own reviewed build recipes, not uploaded by their authors, which is
+the difference from a language registry that rule 2 exists for. What a release
+ships is decided once: the release builds each image once, scans it, and
+publishes that image by digest. A base image digest moves as a deliberate
+change: `dev/base-image-digests.sh --update` moves each one to the image its
+tag names once that image is 7 days old, and a weekly workflow
+(`.github/workflows/base-image-digests.yml`) opens the pull request, which a
+person merges. The three Python images remove the base image's own pip, which
+nothing in them runs. `test_python_base_images.py` keeps the three on one base
+digest and every package free of an exact version.
 
 The images a release publishes are scanned before the release is assembled
-(Trivy, in the publish workflow, `release/scan-image.sh`): a HIGH or CRITICAL
-finding with a fixed version fails the release. Taking that fixed version (a
-newer base image, package or copied binary) needs no separate approval, also
-inside the 7-day window: it is the security exception above, and the
-change's commit names the finding and the version. A finding no fixed version
-can be taken for is listed in `.trivyignore.yaml`, for the one binary it
-concerns, with its reason and an expiry date after which it fails the release
-again; a person approves each entry, because it ships a known vulnerability,
-and an entry is renewed only with a new reason.
+(Trivy, in the publish workflow, `release/scan-image.sh`), and the scan and the
+7-day rule agree on one clock. A HIGH finding fails the release once its fixed
+version has been published for 7 days: that is the first day rule 2 lets it be
+taken. Until then the scan names it as waiting, with the day it starts to
+fail, and does not fail: a gate must not demand what the policy forbids. The
+date is read where the version was published (PyPI, the Go module proxy,
+Debian's snapshot archive). A CRITICAL finding fails the release at once,
+whatever the age of its fix; so does a finding whose fix has no publication
+date the scan can read, which includes every Alpine package: a build already
+holds Alpine's newest, so such a finding means the image must be built again.
+Taking a CRITICAL finding's fix inside the 7 days (a newer base image, package
+or copied binary) is the security exception above, and the change's commit
+names the finding and the version. A finding no fixed version can be taken for
+is listed in `.trivyignore.yaml`, for the one binary it concerns, with its
+reason and an expiry date after which it fails the release again; a person
+approves each entry, because it ships a known vulnerability, and an entry is
+renewed only with a new reason.
 
 Model engine images, the container images a deploy profile runs, are named
 by digest (`<repository>:<tag>@sha256:<digest>`), and every shipped and

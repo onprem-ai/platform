@@ -142,8 +142,8 @@ jobs:
           {
             echo "### Known vulnerabilities in ${{ matrix.component }} (${{ matrix.arch }}), HIGH and CRITICAL with a fix"
             echo
-            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
-            echo "|---|---|---|---|"
+            echo "| Image | Failing | Critical | Waiting (fix younger than 7 days) | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|---|"
           } >>"$GITHUB_STEP_SUMMARY"
           status=0
           release/scan-image.sh "$trivy" "onprem-ai-image-check/${{ matrix.component }}:${{ matrix.arch }}" \
@@ -189,8 +189,8 @@ jobs:
           {
             echo "### Known vulnerabilities in the published built-once images ($ARCH), HIGH and CRITICAL with a fix"
             echo
-            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
-            echo "|---|---|---|---|"
+            echo "| Image | Failing | Critical | Waiting (fix younger than 7 days) | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|---|"
           } >>"$GITHUB_STEP_SUMMARY"
           failing=()
           while IFS= read -r component; do

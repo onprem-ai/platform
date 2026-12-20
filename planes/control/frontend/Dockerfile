@@ -37,70 +37,14 @@ RUN npm run build \
 # the image of 2026-11-20, approved on 2026-11-21.
 FROM nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3
 
-# The operating system packages the base image carries an older build of, upgraded to
-# an exact version. Alpine keeps only the current build of each package, so a pinned
-# version that is replaced fails the build instead of installing something else; moving
-# one is a deliberate change, at least 72 hours after the package was built (SECURITY.md,
-# supply-chain policy). libexpat 2.9.0-r0 (CVE-2026-102633, CVE-2026-77214) was taken
-# inside the 72 hours under the security exception, approved on 2026-10-17. The same
-# versions as the control plane's Python images (test_python_base_images.py).
-# libx11 1.8.14-r0 (heap-based buffer overflow via a malicious X server, HIGH) was taken
-# inside the 72 hours under the security exception, approved on 2026-10-18.
-# brotli-libs 1.2.1-r0 (CVE-2026-111497, an out-of-bounds write in the decoder,
-# CRITICAL) and curl and libcurl 8.23.0-r0 (CVE-2026-92392, an HTTP/2 upload
-# use-after-free, HIGH): the release image scan found the base image's older builds,
-# approved on 2026-10-30; the same versions the backend image takes, outside the
-# 72-hour window.
-# libexpat 2.10.0-r0 (CVE-2026-113351, a denial of service with XML_ParserReset;
-# CVE-2026-115506, billion laughs attacks; CVE-2026-117610, a crash on empty parse
-# calls; CVE-2026-118370, a signed integer overflow in storeAtts) was built on
-# 2026-11-02, inside the 72 hours, and taken under the security exception, approved
-# on 2026-11-03: Alpine's index no longer holds 2.9.0-r0.
-# zlib 1.4-r0 (CVE-2026-27171; Alpine's "security upgrade to 1.4", built 2026-11-06)
-# was taken inside the 72 hours under the security exception, approved on 2026-11-06:
-# Alpine's index no longer holds 1.3.2-r1, so the image did not build.
-ARG ZLIB_VERSION=1.4-r0
-# musl 1.2.6-r3 (arbitrary code execution through an integer overflow in regcomp, HIGH):
-# the release image scan found the base image's 1.2.6-r2; built 2026-10-21, outside the
-# 72-hour window.
-# libxslt 1.1.43-r4 (two HIGH findings of the release image scan against 1.1.43-r3: a
-# type confusion and a use after free in XML; Alpine's build of 2026-11-10) was taken
-# inside the 72 hours under the security exception, approved on 2026-11-10.
-# libxml2 2.13.9-r3 (CVE-2026-86144, information disclosure, SSRF or a denial of service
-# through improper parseFlags propagation, HIGH; the release image scan found the base
-# image's 2.13.9-r2; Alpine's build of 2026-11-20) was taken inside the 72 hours under
-# the security exception, approved on 2026-11-21.
-# libexpat 2.11.0-r0 was taken under the standing override of 2026-11-25 (#401):
-# Alpine's index no longer holds 2.10.0-r0.
-# libxml2 2.13.9-r5 was taken under the same standing override: Alpine's index no
-# longer holds 2.13.9-r3 (taken on 2026-11-21 for CVE-2026-86144, see above).
-ARG LIBEXPAT_VERSION=2.11.0-r0
-ARG LIBX11_VERSION=1.8.14-r0
-ARG LIBXSLT_VERSION=1.1.43-r4
-ARG LIBXML2_VERSION=2.13.9-r5
-# busybox, busybox-binsh and ssl_client 1.37.0-r34 and libcrypto3 and libssl3 3.5.10-r0
-# (HIGH: information disclosure through busybox's HTTP daemon, and two OpenSSL QUIC
-# denial-of-service findings) fix what the image scan found against the base image's
-# 1.37.0-r31 and 3.5.9-r0. busybox 1.37.0-r34 is Alpine's build of 2026-12-16, inside
-# the 7 days: Alpine's index no longer holds 1.37.0-r32, so the image did not build;
-# taken under the security exception (SECURITY.md) on the human's instruction of
-# 2026-12-17 to fix the image findings and release. The person who merges reads the
-# advisories and the fix diff and says so in the merge.
-ARG BUSYBOX_VERSION=1.37.0-r34
-ARG OPENSSL_VERSION=3.5.10-r0
-# Alpine's arm64 index does not serve busybox 1.37.0-r34 yet (checked 2026-12-17, a day
-# after its x86_64 build), so one pin cannot build both architectures. The arm64 image
-# takes 1.37.0-r32, the build Alpine serves for it, until arm64 serves the fix; its
-# finding is accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
-# dev/alpine-pins.sh on arm64 names it, this ARG, the selection below and that entry go.
-ARG TARGETARCH
-ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
-RUN if [ "$TARGETARCH" = arm64 ]; then BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64"; fi \
-    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
-        "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
-        "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "libexpat=${LIBEXPAT_VERSION}" \
-        "libx11=${LIBX11_VERSION}" brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 \
-        "libxslt=${LIBXSLT_VERSION}" "libxml2=${LIBXML2_VERSION}"
+# The operating system packages: Alpine 3.24, the base image's release. The base image
+# is pinned by digest, and no package is named with an exact version: Alpine's index
+# keeps only the newest build of each package, so an exact version stops installing on
+# the day Alpine replaces it, and every build would stop with it. Each build upgrades
+# the base image's packages to the builds Alpine serves that day, which is how the
+# image takes the fixes that are newer than its base image; the release's image scan
+# is the gate on the result (SECURITY.md, supply-chain policy).
+RUN apk upgrade --no-cache
 
 # The edge's configuration: the routing every deployment shares, and production's
 # answer for the control plane port's `/` (the built UI). The development stack

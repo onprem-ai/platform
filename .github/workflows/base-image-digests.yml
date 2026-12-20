@@ -1,0 +1,89 @@
+name: Base Image Digests
+
+# Opens the pull request that moves the base images of the control plane's Alpine
+# images to the images their tags name today (dev/base-image-digests.sh, SECURITY.md
+# supply-chain policy).
+#
+# Once a week the script compares each pinned digest with its tag. When an image that
+# was built 7 days ago or earlier replaced a pinned one, the workflow writes the new
+# digest to the branch bot/base-image-digests and opens the pull request, or brings
+# the open one up to date. When nothing moved, it does nothing. A person merges.
+#
+# Nothing here can break a build: a digest that is not moved keeps building, and each
+# build upgrades the base image's packages itself.
+#
+# A pull request this workflow's token opens starts no workflow by itself, so the
+# last step starts the checks of the branch by hand: the component tests and the
+# image builds with their scans. They show on the pull request's commit.
+#
+# The repository setting "Allow GitHub Actions to create and approve pull requests"
+# (Settings, Actions, General) must be on; with it off, the step that opens the pull
+# request fails and says so.
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: base-image-digests
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPDATE_BRANCH: bot/base-image-digests
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+      - name: Compare each pinned digest with its tag, and write the moves
+        id: compare
+        run: |
+          status=0
+          dev/base-image-digests.sh --update >"$RUNNER_TEMP/update.md" || status=$?
+          cat "$RUNNER_TEMP/update.md"
+          # 0: nothing to move. 1: a move is written. Anything else: the check
+          # itself failed, and its output above says why.
+          if (( status > 1 )); then exit "$status"; fi
+          echo "updated=$status" >>"$GITHUB_OUTPUT"
+      - name: Open or update the pull request
+        if: steps.compare.outputs.updated == '1'
+        run: |
+          title="chore(packaging): move the base images to their tags' digests"
+          # The script's closing line is for a person at a terminal.
+          sed -i '/^Written\. /d' "$RUNNER_TEMP/update.md"
+          {
+            echo "Opened by \`.github/workflows/base-image-digests.yml\` from the output of \`dev/base-image-digests.sh --update\`."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/update.md"
+            echo '```'
+            echo
+            echo "The checks of this branch (component tests, image builds and scans) were started by the workflow and show on the commit."
+          } >"$RUNNER_TEMP/body.md"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$UPDATE_BRANCH"
+          git commit --all --quiet --message "$title" --message "$(cat "$RUNNER_TEMP/update.md")"
+          git push --force origin "$UPDATE_BRANCH"
+          if [[ -n "$(gh pr list --head "$UPDATE_BRANCH" --state open --json number --jq '.[].number')" ]]; then
+            gh pr edit "$UPDATE_BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$UPDATE_BRANCH" --base main --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+      - name: Start the checks of the branch
+        if: steps.compare.outputs.updated == '1'
+        run: |
+          gh workflow run component-tests.yml --ref "$UPDATE_BRANCH"
+          gh workflow run container-images.yml --ref "$UPDATE_BRANCH"

@@ -107,96 +107,22 @@ ENV PATH="/opt/venv/bin:$PATH"
 # install's writer then failed with "Permission denied" and the control plane
 # never became healthy. 0755: the edge proxy and the transport endpoint read it.
 #
-# The operating system packages: Alpine 3.24, the base image's release, pinned by the
-# base image's digest and, for every package this image upgrades or adds, by its exact
-# version. Alpine keeps only the current build of each package, so a pinned version that
-# is replaced fails the build loudly instead of installing something else; moving a
-# version is a deliberate change, like a lockfile update, at least 72 hours after the
-# package was built (SECURITY.md, supply-chain policy). The base image's own pip, which
-# nothing in the image runs, is removed, and with it ensurepip. The control plane's three
-# Python images use one base digest and one version of each shared package
+# The operating system packages: Alpine 3.24, the base image's release. The base image
+# is pinned by digest, and no package is named with an exact version: Alpine's index
+# keeps only the newest build of each package, so an exact version stops installing on
+# the day Alpine replaces it, and every build would stop with it. Each build upgrades
+# the base image's packages to the builds Alpine serves that day, which is how the
+# image takes the fixes that are newer than its base image; the release's image scan
+# is the gate on the result (SECURITY.md, supply-chain policy). The base
+# image's own pip, which nothing in the image runs, is removed, and with it ensurepip.
+# The control plane's three Python images use one base digest
 # (test_python_base_images.py).
 #
 # git: the control plane fetches git model catalogs with the git program, in a child
-# process (control_plane/catalog_git.py, docs/proposals/catalogs.md), at an exact
-# version, with the libraries it needs. libexpat 2.9.0-r0 (CVE-2026-102633,
-# CVE-2026-77214) was taken inside the 72 hours under the security exception, approved
-# on 2026-10-17: Alpine's index holds no other build of it beside git 2.54.0-r0.
-# c-ares 1.34.9-r0 (GHSA-wpr3-8q3r-4q8c, GHSA-fqh5-3x7m-wp44, GHSA-97vq-4mxv-7vhm:
-# memory corruption and a DNS reply from another server being accepted) was taken
-# inside the 72 hours under the security exception, approved on 2026-10-21: Alpine's
-# index no longer holds 1.34.8-r0. brotli-libs 1.2.1-r0 (CVE-2026-111497, an
-# out-of-bounds write that permits remote code execution) the same way, approved on
-# 2026-10-22: Alpine's index no longer holds 1.2.0-r1. libcurl 8.23.0-r0 (21 advisories
-# against 8.22.0, among them CVE-2026-92392, an HTTP/2 upload use-after-free) was built
-# 88 hours before it was taken, outside the 72-hour window, approved on 2026-10-29:
-# Alpine's index no longer holds 8.22.0-r0.
-# libexpat 2.10.0-r0 (CVE-2026-113351, a denial of service with XML_ParserReset;
-# CVE-2026-115506, billion laughs attacks; CVE-2026-117610, a crash on empty parse
-# calls; CVE-2026-118370, a signed integer overflow in storeAtts) was built on
-# 2026-11-02, inside the 72 hours, and taken under the security exception, approved
-# on 2026-11-03: Alpine's index no longer holds 2.9.0-r0.
-# zlib 1.4-r0 (CVE-2026-27171; Alpine's "security upgrade to 1.4", built 2026-11-06)
-# was taken inside the 72 hours under the security exception, approved on 2026-11-06:
-# Alpine's index no longer holds 1.3.2-r1, so the image did not build.
-ARG ZLIB_VERSION=1.4-r0
-# musl 1.2.6-r3 (arbitrary code execution through an integer overflow in regcomp, HIGH):
-# the release image scan found the base image's 1.2.6-r2; built 2026-10-21, outside the
-# 72-hour window.
-# git and git-init-template 2.54.1-r0 (Alpine's build of 2026-11-10) were taken inside the
-# 72 hours under the security exception, approved on 2026-11-10: Alpine's index no
-# longer holds 2.54.0-r0, so the image did not build.
-# krb5-libs 1.22.4-r0 (HIGH: a KDC denial of service through stack exhaustion, found by
-# the release image scan against 1.22.3-r0). Alpine built the fix on 2026-12-15, inside
-# the 7 days: taken under the security exception (SECURITY.md), on the human's
-# instruction of 2026-12-17 to fix the scan's findings and release; the person who
-# merges reads the advisory and the fix diff and says so in the merge.
-# zstd-libs 1.6.0-r1 (Alpine's build of 2026-11-24; no advisory names it) was taken
-# inside the 7 days under the standing override the human approved on 2026-11-25
-# until issue #401 (Debian for the control plane images): Alpine's index no longer
-# holds 1.5.7-r2, so the image did not build.
-ARG KRB5_VERSION=1.22.4-r0
-ARG TZDATA_VERSION=2026f-r0
-ARG GIT_VERSION=2.54.1-r0
-# libexpat 2.11.0-r0 was taken under the same standing override of 2026-11-25 (#401):
-# Alpine's index no longer holds 2.10.0-r0.
-ARG LIBEXPAT_VERSION=2.11.0-r0
-# busybox, busybox-binsh and ssl_client 1.37.0-r34 and libcrypto3 and libssl3 3.5.10-r0
-# (HIGH: information disclosure through busybox's HTTP daemon, and two OpenSSL QUIC
-# denial-of-service findings) fix what the image scan found against the base image's
-# 1.37.0-r31 and 3.5.9-r0. busybox 1.37.0-r34 is Alpine's build of 2026-12-16, inside
-# the 7 days: Alpine's index no longer holds 1.37.0-r32, so the image did not build;
-# taken under the security exception (SECURITY.md) on the human's instruction of
-# 2026-12-17 to fix the image findings and release. The person who merges reads the
-# advisories and the fix diff and says so in the merge.
-ARG BUSYBOX_VERSION=1.37.0-r34
-ARG OPENSSL_VERSION=3.5.10-r0
-# sqlite-libs 3.54.1-r1 (HIGH: arbitrary command execution through the .recover
-# command, found by the release image scan against 3.54.1-r0, which itself fixed three
-# HIGH findings against the base image's 3.53.4-r0). Alpine built the fix on 2026-12-16,
-# inside the 7 days: taken under the security exception (SECURITY.md), on the human's
-# instruction of 2026-12-17 to fix the scan's findings and release; the person who
-# merges reads the advisory and the fix diff and says so in the merge.
-ARG SQLITE_VERSION=3.54.1-r1
-# Alpine's arm64 index does not serve busybox 1.37.0-r34 and sqlite-libs 3.54.1-r1 yet
-# (checked 2026-12-17, a day after their x86_64 builds), so one pin cannot build both
-# architectures. The arm64 image takes busybox 1.37.0-r32 and sqlite-libs 3.54.1-r0, the
-# builds Alpine serves for it, until arm64 serves the fixes; their sqlite and busybox
-# findings are accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
-# dev/alpine-pins.sh on arm64 names the fixes, these two ARGs, the selection below and
-# those entries go.
-ARG TARGETARCH
-ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
-ARG SQLITE_VERSION_ARM64=3.54.1-r0
-RUN if [ "$TARGETARCH" = arm64 ]; then \
-        BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64" SQLITE_VERSION="$SQLITE_VERSION_ARM64"; fi \
-    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
-        "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
-        "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "tzdata=${TZDATA_VERSION}" \
-        "git=${GIT_VERSION}" "git-init-template=${GIT_VERSION}" "libexpat=${LIBEXPAT_VERSION}" \
-        brotli-libs=1.2.1-r0 c-ares=1.34.9-r0 libunistring=1.4.2-r0 libidn2=2.3.8-r0 \
-        nghttp2-libs=1.70.0-r0 libpsl=0.21.5-r3 zstd-libs=1.6.0-r1 libcurl=8.23.0-r0 \
-        pcre2=10.49-r0 "krb5-libs=${KRB5_VERSION}" "sqlite-libs=${SQLITE_VERSION}" \
+# process (control_plane/catalog_git.py, docs/proposals/catalogs.md), with the
+# libraries Alpine's package names for it.
+RUN apk upgrade --no-cache \
+    && apk add --no-cache git git-init-template \
     && python -m pip uninstall --yes --quiet pip \
     && rm -rf /usr/local/lib/python3.12/ensurepip
 

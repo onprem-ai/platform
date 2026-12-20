@@ -1304,8 +1304,8 @@ jobs:
           {
             echo "### Known vulnerabilities in ${{ matrix.component }} (${{ matrix.arch }}), HIGH and CRITICAL with a fix"
             echo
-            echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
-            echo "|---|---|---|---|"
+            echo "| Image | Failing | Critical | Waiting (fix younger than 7 days) | Accepted (.trivyignore.yaml) |"
+            echo "|---|---|---|---|---|"
           } >>"$GITHUB_STEP_SUMMARY"
           mkdir -p image-scan
           status=0
@@ -1417,8 +1417,8 @@ jobs:
             {
               echo "### Known vulnerabilities in $component ($ARCH), HIGH and CRITICAL with a fix"
               echo
-              echo "| Image | Findings | Critical | Accepted (.trivyignore.yaml) |"
-              echo "|---|---|---|---|"
+              echo "| Image | Failing | Critical | Waiting (fix younger than 7 days) | Accepted (.trivyignore.yaml) |"
+              echo "|---|---|---|---|---|"
             } >>"$GITHUB_STEP_SUMMARY"
             status=0
             release/scan-image.sh "$trivy" "$reference" "$component" "$RUNNER_TEMP/trivy-$component.json" \

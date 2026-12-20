@@ -59,6 +59,40 @@ The result must not serve agents only. Two principles keep it balanced:
    people who act directly, but a change made by an agent must be as visible
    as one made by a person.
 
+## What agent-first adds
+
+Four ideas carry this proposal. We searched for each and found none of them
+in the work on agent experience so far (see "Related work" for the closest
+work and how it differs):
+
+1. **Going around a tool the agent already has is the measure of adoption.**
+   The closest work asks whether an agent picks a technology among
+   alternatives ([propensity](https://developer.microsoft.com/blog/what-is-agent-experience-ax/)),
+   or compares the same task through MCP, a shell or a GUI
+   ([OpenMCP](https://doi.org/10.1145/3805621.3807649)). Here the agent has
+   the platform installed and a shell beside it, and every job it does with
+   the shell that an operation covers counts against the platform.
+2. **People must see every agent operation in the UI.** The closest work asks
+   for parity in the other direction: agents get what people get
+   ([principles of AX](https://agentexperience.ax/concepts/principles-of-ax/)),
+   agent actions produce readable results
+   ([Agents First, "visible outputs"](https://agentsfirst.dev/)), and audit
+   logs mark agent actions. Here each MCP operation must have a page that
+   shows what it read or changed, and that is checked by script for each run.
+3. **Humans read, agents write.** The closest work adds human UIs after the
+   agent interface, as one client among many
+   ([Agent-first Driven Development](https://zenodo.org/records/18649417)).
+   Here the UI has a defined first job: people watch what their agents do
+   and its effect, and tell their agents what to change.
+4. **Applied to operating infrastructure, not to writing code.** The work on
+   agent experience so far is about agents that build software with an SDK,
+   an API or a CLI ([DevAX](https://microsoft.github.io/agent-experience/)),
+   and about agents as developers
+   ([harness engineering](https://openai.com/index/harness-engineering/)).
+   Here the agent is the operator of a production GPU cluster, where a wrong
+   action stops a service, and where the evidence after a failure decides
+   whether anyone can find its cause.
+
 ## Related work
 
 The field has a name: **agent experience (AX)**, "the holistic experience AI
@@ -100,12 +134,6 @@ proposal takes from it, and what it adds:
 - **Tools that run it.** [AXIS](https://axis.run/) scores scenarios with many
   agent clients and fails a CI build when a baseline regresses: a candidate
   harness before we build our own.
-
-Not found elsewhere: going around a tool the agent already has, used as the
-adoption signal; the rule that every agent operation must be observable by
-people in the UI; humans reading while agents write as the expected way of
-working; and all of it applied to operating infrastructure rather than to
-writing code.
 
 We do not call it "agent driven development", because that name is used for
 agents that write software ([getadd.dev](https://getadd.dev/),

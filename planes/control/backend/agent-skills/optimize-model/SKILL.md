@@ -116,17 +116,21 @@ For each lever, one at a time:
 - Choose against the goal from step 0; without one, the best single-user speed that keeps
   most of the throughput. Say what the choice gives up.
 - Set the containers' CPU and memory reservations and limits from the last probe's highest
-  level, read from the metrics store by the rules of
-  docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md; never keep a limit
-  copied from another profile or guessed.
+  level, read from the metrics store. Open
+  docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md now, at this step, and
+  apply its table "From the measurement to the profile" row by row: the reservations, the
+  limits and `hardware.memory.host_bytes` each come from one row. Never set a value from
+  memory, from an earlier session, from another profile or by estimate. Write each value in
+  the journal with the measured figure and the row it came from.
 - Commit the chosen settings, redeploy, and run the full benchmark on exactly them
   (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; read it
   with `inference_services_read`, operation `replicas_benchmark_get`, until it has
   finished). Read the replica's GPU memory every half minute while it runs: the highest
   value is the peak (the skill `measure-gpu-memory`). After it, read every container's CPU
   and host memory of the start-up and of the run (`time_series_read`, operation `query`, the
-  guide's queries) and check them: no throttling above 1 %, no memory limit hit, the limits
-  near the rules. If the machine was lost, bring it back
+  guide's queries) and check them: no throttling above 1 %, no memory limit hit. Then open
+  the guide's table again and recompute every value from these measurements; change every
+  value that differs and commit it. If the machine was lost, bring it back
   and start again; if the run failed for another reason, find why before you run it again.
 - When the full benchmark fails on one workload (a failed request, an engine crash, a
   collapse at some level), never rerun the whole benchmark to test the fix: the workloads that
@@ -157,6 +161,14 @@ For each lever, one at a time:
   still missing.
 - Set the model name back to the published one, in both files, and commit; check the profile
   (`model_catalog_read`, operation `deploy_profiles_check`).
+- Final review, before you report or offer to publish: read this skill again from the top,
+  and open again every guide it names. Long sessions lose steps from memory; this reading
+  finds them. For each step, compare what you did with what the step says, and for each
+  value in `ai-deploy.yaml` and `compose.yaml` that a guide rule sets (GPU memory, the
+  reservations and limits, `hardware.memory.host_bytes`), compute it again from the rule
+  and the measurement. Write the result in the journal under "Final review": one line per
+  step, with the value and the rule it came from. Fix and commit every difference, then run
+  the profile check again.
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm
   first: it is destructive).
 - Report in a few lines: the baseline, the winner and what made it, the full benchmark's

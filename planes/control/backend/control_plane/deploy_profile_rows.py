@@ -24,6 +24,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from control_plane.ai_deploy_profiles import Capability
 from control_plane.deploy_profile_benchmarks import (
     AgenticBenchmarkFigures,
     BenchmarkPeakRates,
@@ -176,6 +177,9 @@ class DeployProfileListRow(BaseModel):
     moe: bool = False
     embedding: bool = False
     decisions: bool = False
+    # What the deployment offers (vision, tools, OCR, decisions, ...), from what the
+    # profile declares: the Models page's Capability filter.
+    capabilities: list[Capability] = []
     mtp: bool = False
     # The card's figures, each from the shown file of its kind (null without one).
     tps_decode: int | float | None = None

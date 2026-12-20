@@ -1216,7 +1216,7 @@ async def test_a_newer_major_version_is_an_error_naming_the_update() -> None:
     assert problem.severity is Severity.ERROR
     assert problem.line is not None
     assert marker.splitlines()[problem.line - 1].startswith("$schema:")
-    assert "newer major version" in problem.message and "up to 1.1.0" in problem.message
+    assert "newer major version" in problem.message and "up to 1.2.0" in problem.message
     assert problem.next_step is not None and "Updates page" in problem.next_step
 
 
@@ -1230,7 +1230,7 @@ async def test_a_newer_minor_version_is_a_hint_naming_what_it_deploys_without() 
     assert report.errors == []
     (problem,) = [p for p in report.problems if p.rule_id == "marker.schema-minor"]
     assert problem.severity is Severity.HINT
-    assert "version 1.3.0" in problem.message and "the 1.1.0 this control plane reads" in problem.message
+    assert "version 1.3.0" in problem.message and "the 1.2.0 this control plane reads" in problem.message
     assert "runtime.warmup_requests" in problem.message
     assert "marker.unknown-fields" in {result.rule_id for result in report.not_checked}
     assert not [p for p in report.problems if p.rule_id == "marker.unknown-fields"]
@@ -1261,6 +1261,18 @@ async def test_a_1_1_0_field_in_a_1_0_0_profile_is_an_unknown_field() -> None:
     assert "runtime.engine_memory_booking_bytes_per_device" in problem.message
     assert problem.next_step is not None
     assert "set $schema to https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/" in problem.next_step
+
+
+async def test_an_unknown_field_names_the_oldest_version_that_defines_it() -> None:
+    """A profile names the oldest version that defines every field it uses: a 1.0.0
+    profile that declares ``ocr`` is told 1.2.0, the version that added it."""
+    marker = PAIR_MARKER.replace("  capabilities:\n", "  capabilities:\n    ocr: true\n")
+    assert marker != PAIR_MARKER
+    report = await check_profile(_pair(**{"ai-deploy.yaml": marker.encode()}))
+    (problem,) = [p for p in report.problems if p.rule_id == "marker.unknown-fields"]
+    assert "model.capabilities.ocr" in problem.message
+    assert problem.next_step is not None
+    assert "set $schema to https://schemas.onprem.ai/ai-deploy-profiles/v1.2.0/" in problem.next_step
 
 
 def _vllm_held_to(fraction: str) -> bytes:

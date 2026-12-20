@@ -212,7 +212,7 @@
  * raw MP4 response. It is not OpenAI/vLLM /v1/videos. No shipped deploy profile
  * selects this panel: the deploy profile format has no field that names a playground
  * panel, so the playground gives a model with a passthrough smoke test the
- * transcription, image-generation or passthrough-JSON panel by its modalities. The
+ * transcription, image-generation or passthrough-JSON panel by its capabilities. The
  * request it sends is the passthrough smoke test request's body.
  */
 import { computed, ref, watch } from 'vue'

@@ -92,6 +92,20 @@ export interface DeployProfileFilterOptions {
 }
 
 /** What a benchmark file measures; each kind has its own read of one file in full. */
+/** What a deployment offers, as the control plane names it (`Capability` in `ai_deploy_profiles.py`). */
+export type Capability =
+  | 'tools'
+  | 'vision'
+  | 'audio'
+  | 'transcription'
+  | 'audio-gen'
+  | 'image-gen'
+  | 'video-gen'
+  | 'ocr'
+  | 'embeddings'
+  | 'reranking'
+  | 'decisions'
+
 export type BenchmarkKind = 'performance' | 'embedding' | 'ocr' | 'decision' | 'agentic'
 
 /** One benchmark file of a profile in short: what it is, where, and on which GPUs. */
@@ -183,6 +197,10 @@ export interface DeployProfileListRow {
   embedding: boolean
   /** The model answers typed decisions (POST /v1/decisions). */
   decisions: boolean
+  /** What the model takes in and gives out, as the control plane derives it from what
+   * the profile declares: the Models page filters by it, the playground picks its panel
+   * by it. */
+  capabilities: Capability[]
   mtp: boolean
   /** Decode tokens per second of one request alone, from the shown benchmark file. */
   tps_decode: number | null

@@ -571,18 +571,33 @@ def unknown_fields(profile: ProfileFiles, _context: DeployContext) -> list[Probl
             "the profile is written for a newer format version; marker.schema-minor names "
             "the fields this control plane does not know"
         )
-    newest_id = AI_DEPLOY_SCHEMA_IDS_BY_VERSION[max(AI_DEPLOY_SCHEMA_IDS_BY_VERSION)]
-    defined_by_newest = {
-        field.parts
-        for field in unknown_profile_fields(profile.marker_document, version.validated_schema_id)
-    } - {field.parts for field in unknown_profile_fields(profile.marker_document, newest_id)}
+    # Each unknown field's oldest version that defines it: the version the profile
+    # names (a profile names the oldest version that defines every field it uses).
+    later_versions = sorted(
+        candidate
+        for candidate in AI_DEPLOY_SCHEMA_IDS_BY_VERSION
+        if candidate[0] == version.validated_version[0] and candidate > version.validated_version
+    )
+    unknown_by_version = {
+        candidate: {
+            field.parts
+            for field in unknown_profile_fields(
+                profile.marker_document, AI_DEPLOY_SCHEMA_IDS_BY_VERSION[candidate]
+            )
+        }
+        for candidate in later_versions
+    }
     problems: list[Problem] = []
     for field in unknown_profile_fields(profile.marker_document, version.validated_schema_id):
-        if field.parts in defined_by_newest:
+        defining = next(
+            (candidate for candidate in later_versions if field.parts not in unknown_by_version[candidate]),
+            None,
+        )
+        if defining is not None:
             next_step = (
                 f"{field.path} is a field of a newer version of the format: set $schema to "
-                f"{newest_id}, after checking that every control plane that reads this "
-                "catalog reads that version"
+                f"{AI_DEPLOY_SCHEMA_IDS_BY_VERSION[defining]}, after checking that every "
+                "control plane that reads this catalog reads that version"
             )
         else:
             next_step = (

@@ -53,12 +53,13 @@ _V1ALPHA3_SCHEMA_ID = "https://schemas.onprem.ai/ai-deploy-profiles/v1alpha3/ai-
 #: The schema a new profile is written against: the newest version this control plane
 #: ships.
 AI_DEPLOY_SCHEMA_ID = (
-    "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ai-deploy.schema.json"
+    "https://schemas.onprem.ai/ai-deploy-profiles/v1.2.0/ai-deploy.schema.json"
 )
 #: Every schema version this control plane ships, by ID. ``.../v1/...`` is 1.0.0.
 AI_DEPLOY_SCHEMA_IDS_BY_VERSION: dict[tuple[int, int, int], str] = {
     (1, 0, 0): "https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json",
-    (1, 1, 0): AI_DEPLOY_SCHEMA_ID,
+    (1, 1, 0): "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ai-deploy.schema.json",
+    (1, 2, 0): AI_DEPLOY_SCHEMA_ID,
 }
 _AI_DEPLOY_SCHEMA_ID_PATTERN = re.compile(
     r"^https://schemas\.onprem\.ai/ai-deploy-profiles/v(?P<version>[0-9][0-9.]*)/ai-deploy\.schema\.json$"

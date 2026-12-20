@@ -141,6 +141,7 @@ describe('the passthrough smoke test', () => {
       reasoning: false,
       tool_use: false,
       image_output: false,
+      capabilities: ['vision'],
       context_length: null,
       gateway_path: '/apertus-8b-instruct',
       passthrough_endpoints: [{ method: 'POST', path: '/apertus-8b-instruct/ocr' }],
@@ -164,19 +165,14 @@ describe('the passthrough smoke test', () => {
     expect(model.passthroughSmokeTest).toEqual(OCR_SMOKE_TEST)
   })
 
-  it('gives a transcription model the transcription panel', async () => {
-    const model = await playgroundModelFor(
-      catalogEntry({
-        display: { name: 'Probe Transcribe', short_description: 'A probe profile.', logo_url: null },
-        runtime: 'cohere-transcribe',
-      }),
-    )
+  it('gives a transcription model the transcription panel, from the capabilities the control plane derives', async () => {
+    const model = await playgroundModelFor(catalogEntry({ capabilities: ['audio', 'transcription'] }))
 
     expect(model.playgroundType).toBe('transcription')
   })
 
   it('gives an image-generation model the image-gen panel', async () => {
-    const model = await playgroundModelFor(catalogEntry({ runtime: 'diffusers' }))
+    const model = await playgroundModelFor(catalogEntry({ capabilities: ['image-gen'] }))
 
     expect(model.playgroundType).toBe('image-gen')
   })
@@ -192,6 +188,7 @@ describe('the passthrough smoke test', () => {
       catalogEntry({
         runtime: 'sglang-diffusion',
         image_output: true,
+        capabilities: ['vision', 'image-gen'],
         passthrough_endpoints: endpoints,
         passthrough_smoke_test: null,
       }),
@@ -205,6 +202,7 @@ describe('the passthrough smoke test', () => {
     const model = await playgroundModelFor(
       catalogEntry({
         image_output: true,
+        capabilities: ['vision', 'image-gen'],
         gateway_path: null,
         passthrough_endpoints: [],
         passthrough_smoke_test: null,

@@ -108,6 +108,7 @@ function listedProfile(checkWarnings: number, throughput: Record<string, unknown
     ocr_pages_per_minute: null,
     ocr_accuracy_score: null,
     decisions: false,
+    capabilities: [],
     shown_decision_benchmark_file: null,
     decision_seconds_per_decision: null,
     decision_decisions_per_second: null,
@@ -583,33 +584,65 @@ describe('a model row in the list view', () => {
   })
 })
 
-describe('the modality filter', () => {
+describe('the capability filter', () => {
   it('shows only the models that call tools when Tools is ticked', async () => {
     await mountPage(0, {}, {
       profiles: [
-        { ...profileOn('rtx6k/___probe___-tools', 1, 'nvidia-rtx-pro-6000-blackwell'), tool_use: true },
+        { ...profileOn('rtx6k/___probe___-tools', 1, 'nvidia-rtx-pro-6000-blackwell'), capabilities: ['tools'] },
         profileOn('rtx6k/___probe___-no-tools', 1, 'nvidia-rtx-pro-6000-blackwell'),
       ],
-      query: { modality: 'tools' },
+      query: { capability: 'tools' },
     })
 
     const text = document.body.textContent!
     expect(text).toContain('rtx6k/___probe___-tools')
     expect(text).not.toContain('rtx6k/___probe___-no-tools')
-    expect(router.currentRoute.value.query.modality).toBe('tools')
+    expect(router.currentRoute.value.query.capability).toBe('tools')
   })
 
-  it('lists an image model on a general engine under Image Gen, from its declared output', async () => {
+  it('lists a decision model under Decisions', async () => {
+    await mountPage(0, {}, {
+      profiles: [
+        { ...profileOn('rtx6k/___probe___-decide', 1, 'nvidia-rtx-pro-6000-blackwell'), capabilities: ['vision', 'decisions'] },
+        profileOn('rtx6k/___probe___-chat', 1, 'nvidia-rtx-pro-6000-blackwell'),
+      ],
+      query: { capability: 'decisions' },
+    })
+
+    const text = document.body.textContent!
+    expect(text).toContain('rtx6k/___probe___-decide')
+    expect(text).not.toContain('rtx6k/___probe___-chat')
+  })
+
+  it('filters by the capabilities the control plane sends, never by the name or the description', async () => {
+    await mountPage(0, {}, {
+      profiles: [
+        {
+          ...profileOn('rtx6k/___probe___-worded', 1, 'nvidia-rtx-pro-6000-blackwell'),
+          display: { ...listedProfile(0).display, name: 'rtx6k/___probe___-worded OCR Rerank', short_description: 'OCR and transcription.' },
+          runtime: 'paddleocr',
+        },
+        { ...profileOn('rtx6k/___probe___-declared', 1, 'nvidia-rtx-pro-6000-blackwell'), capabilities: ['vision', 'ocr'] },
+      ],
+      query: { capability: 'ocr' },
+    })
+
+    const text = document.body.textContent!
+    expect(text).toContain('rtx6k/___probe___-declared')
+    expect(text).not.toContain('rtx6k/___probe___-worded')
+  })
+
+  it('lists an image model under Image Gen, from the capabilities the control plane sends', async () => {
     await mountPage(0, {}, {
       profiles: [
         {
           ...profileOn('rtx6k/___probe___-image', 1, 'nvidia-rtx-pro-6000-blackwell'),
           runtime: 'sglang-diffusion',
-          image_output: true,
+          capabilities: ['vision', 'image-gen'],
         },
         profileOn('rtx6k/___probe___-text', 1, 'nvidia-rtx-pro-6000-blackwell'),
       ],
-      query: { modality: 'image-gen' },
+      query: { capability: 'image-gen' },
     })
 
     const text = document.body.textContent!
@@ -620,15 +653,15 @@ describe('the modality filter', () => {
   it('lists Tools first in the menu', async () => {
     await mountPage(0)
 
-    document.body.querySelector<HTMLButtonElement>('[data-testid="models-filter-modality"]')!
+    document.body.querySelector<HTMLButtonElement>('[data-testid="models-filter-capability"]')!
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flushPromises()
 
-    const items = Array.from(document.body.querySelectorAll('[data-testid^="models-filter-modality-"]'))
+    const items = Array.from(document.body.querySelectorAll('[data-testid^="models-filter-capability-"]'))
       .map((item) => item.getAttribute('data-testid'))
-      .filter((testId) => testId !== 'models-filter-modality-changed' && testId !== 'models-filter-modality-reset')
-    expect(items[0]).toBe('models-filter-modality-tools')
-    expect(items).toHaveLength(9)
+      .filter((testId) => testId !== 'models-filter-capability-changed' && testId !== 'models-filter-capability-reset')
+    expect(items[0]).toBe('models-filter-capability-tools')
+    expect(items).toHaveLength(11)
   })
 })
 
@@ -725,7 +758,7 @@ describe('putting the filters back to their defaults', () => {
     await mountPage(0, {}, {
       filterOptions: FOUR_GPU_NODE_OPTIONS,
       profiles: MIXED_PROFILES,
-      query: { maturity: 'all', gpus: '8', hardware: 'nvidia-h200', modality: 'tools' },
+      query: { maturity: 'all', gpus: '8', hardware: 'nvidia-h200', capability: 'tools' },
     })
 
     await openMenu('models-menu')
@@ -736,7 +769,7 @@ describe('putting the filters back to their defaults', () => {
 
     expect(document.body.querySelector('[data-testid$="-changed"]')).toBeNull()
     expect(router.currentRoute.value.query.maturity).toBe('stable')
-    expect(router.currentRoute.value.query.modality).toBeUndefined()
+    expect(router.currentRoute.value.query.capability).toBeUndefined()
 
     // Nothing left to reset: the item stays, disabled, with why.
     await openMenu('models-menu')

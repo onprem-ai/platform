@@ -18,6 +18,7 @@ store answers 503 (``victoria_metrics_or_503``). An empty ``series`` list is a g
 "no such series" answer.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -112,10 +113,16 @@ def _translated(error: Exception) -> HTTPException:
     )
 
 
+_UNIX_SECONDS = re.compile(r"-?\d+(\.\d+)?")
+
+
 def _time_of(name: str, value: float | str) -> datetime:
     """A window bound as a time: unix seconds, or an ISO 8601 time with its timezone."""
     if isinstance(value, float | int):
         return datetime.fromtimestamp(value, tz=UTC)
+    if _UNIX_SECONDS.fullmatch(value.strip()):
+        # A query string's number arrives as text.
+        return datetime.fromtimestamp(float(value), tz=UTC)
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as error:
@@ -123,7 +130,7 @@ def _time_of(name: str, value: float | str) -> datetime:
             status_code=422,
             detail=(
                 f"{name} {value!r} is neither unix seconds nor an ISO 8601 time "
-                f"({error}); write it like 1766217600 or '2026-12-20T08:00:00Z'."
+                f"({error}); write it like 1797753600 or '2026-12-20T08:00:00Z'."
             ),
         ) from error
     if parsed.tzinfo is None:

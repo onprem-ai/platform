@@ -148,6 +148,12 @@ For each lever, one at a time:
   the measured CPU and host memory per container with the reservations, limits and
   `hardware.memory.host_bytes` set from them (the guide's "The journal"), and the ideas not
   tried.
+- Bring the profile's `README.md` up to the form of the catalog's rule
+  ([Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme)), from the journal and the benchmark
+  file: every section it lists, in its order ("This profile", "Does it fit", "Speed",
+  "Settings that differ from the recipe", "How we deployed it" and the rest), the checkpoint
+  linked at its revision. Read the rule itself, not a neighbouring profile's README: the
+  profile check does not look at the README.
 - Set the model name back to the published one, in both files, and commit; check the profile
   (`model_catalog_read`, operation `deploy_profiles_check`).
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm

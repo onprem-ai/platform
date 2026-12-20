@@ -138,7 +138,10 @@ Before you call an operation the first time, read its arguments with
   Never choose a name of your own and never replace another run's file. Only when a file
   of that exact name is already there (two runs started in the same minute) add a short
   id of your own before the extension.
-- Commit the profile file, the journal entry and the benchmark file together, in one
+- Bring the README's rows and sections that state memory and speed ("This profile",
+  "Does it fit", "Speed") up to the new figures, in the form of
+  [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme).
+- Commit the profile file, the journal entry, the README and the benchmark file together, in one
   commit (`model_catalog_change`, operation `catalogs_files_commit`, on the catalog
   revision that `model_catalog_read`, operation `catalogs_files_list` answered; a
   conflict means the catalog moved: read it again and redo the commit on top).

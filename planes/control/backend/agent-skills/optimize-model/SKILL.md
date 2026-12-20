@@ -1,7 +1,8 @@
 ---
 name: optimize-model
 description: >-
-  Find fast serving settings for a model on its GPUs in hours: research the levers (FP8
+  Find fast serving settings for a model on its GPUs in hours, not days: research what the
+  model, its checkpoints and the engine offer (FP8
   weights, KV cache and drafter by default; speculative decoding when it exists), check the
   answers first, change one setting per round in a draft and probe it, keep what wins, run
   the full benchmark once. Use when the operator asks to optimize, tune, speed up or
@@ -22,70 +23,75 @@ grid: one lever per round, a short probe each, one full benchmark at the end.
 
 - Find the service, its profile, catalog and GPUs (`inference_services_read`, operation
   `get`). Read `compose.yaml`, `ai-deploy.yaml` and the latest journal entries
-  (`model_catalog_read`, operation `catalogs_files_read`).
-- Propose: draft, test service and GPUs, goal (one user, many users, long context, or a
-  balance), time budget, levers in order. Wait for confirmation. Then change the draft and
+  (`model_catalog_read`, operation `catalogs_files_read`): what was tried before.
+- Propose: draft, test service and GPUs, goal (single-user speed, throughput at many users,
+  long context, or a balance), time budget, levers in order. Wait for confirmation. Then change the draft and
   redeploy the test service each round without asking again.
 - Never change the production service, never publish, never exceed the budget without
-  asking. Write the start time; check it each round. Budget spent: decide, then run the full
-  benchmark.
+  asking. Write the start time; check it each round. Budget spent, or the operator asks you to decide: decide
+  one set of settings, then run the full benchmark.
 
 ## 1. Research (no GPU, up to 30 min)
 
-"Research" in docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
+Most of the result is decided here, by reading. "Research" in docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 - **Precision: FP8 default** for weights, KV cache and drafter, or a smaller format the
   publisher or engine recommends for this GPU (NVFP4 on Blackwell). Set the KV cache type
-  explicitly (engine default is 16-bit). No trusted FP8 checkpoint: quantize at load time.
-  16-bit only for a cited reason: a publisher or engine recommendation against FP8, or a
-  quality loss your checks measured. Journal: the precision of all three, each 16-bit reason
-  with its link.
+  explicitly (engine default is 16-bit). No trusted FP8 checkpoint: quantize the official
+  weights at load time; never fall back to 16-bit for lack of a checkpoint. 16-bit only for a cited reason: an
+  explicit publisher or engine recommendation against FP8 for this model, or a quality loss
+  your checks measured. A missing recommendation for FP8 is no reason. Journal: the precision of all three, each 16-bit reason
+  quoted, with a link to its source.
 - **Speculative decoding: use it when it exists.** MTP heads (`num_nextn_predict_layers`
   in `config.json`), publisher drafter, trusted drafter, engine model-free method. The
-  baseline runs with it on, as the publisher sets it.
-- **Engine and image:** native support for the architecture; publisher image or plugin;
-  confirm support in the pinned image; the publisher's reasoning and tool-call parsers.
-- **Performance first:** a setting that needs a missing package or plugin: build the image,
-  tell the operator.
+  baseline runs with it on, as the publisher recommends.
+- **Engine and image:** which engine and version support the architecture natively;
+  whether the publisher ships an image or plugin; confirm support inside the exact pinned
+  image; use the publisher's reasoning and tool-call parsers.
+- **Performance first:** a setting that needs a missing package or plugin: build the image
+  rather than take a weaker setting; tell the operator.
 - List the levers in expected order: speculative length, KV cache and context, scheduler
   limits, kernels and backends, load-adaptive options.
 
 ## 2. Set up
 
-- Catalog with an upstream: no changes. Duplicate the profile into a catalog without one
+- Catalog with an upstream: no changes. Duplicate only this profile into a catalog without one
   (`model_catalog_change`, operation `catalogs_files_duplicate_deploy_profile`) or create a
   draft (`model_catalog_change`, operation `catalogs_drafts_create`).
 - Own model name in `ai-deploy.yaml` (`api.routing_model_id`) and `compose.yaml` (served
   name), for example ending in -tuning, so no client request reaches it. Commit
   (`model_catalog_change`, operation `catalogs_files_commit`).
-- Deploy as the test service (`inference_services_change`, operation `deploy`, dry run
-  first; docs:guides/models-and-deployments/deploying-models.md). Wait until ready, with a
-  pause between checks.
+- Deploy as the test service on the agreed GPUs (`inference_services_change`, operation `deploy`, dry run
+  first; docs:guides/models-and-deployments/deploying-models.md). Wait until its replica is
+  ready, with a pause between checks.
 
 ## 3. Answer checks before any speed number
 
-Through the client path: every reasoning mode, tool calls (parallel if claimed), an answer
-from a tool result, every input type and API the card claims, known-answer questions
-repeated, a hidden fact at growing context up to the maximum. Read the start-up log
-(docs:guides/models-and-deployments/model-logs.md): weights, KV cache tokens, kernels,
-warnings. Repeat in every round that can change answers.
+A faster model that answers worse is a failed result. With the baseline settings, through
+the client path: every reasoning mode, tool calls (parallel if claimed), an answer
+from a tool result, every input type and API the card claims, a fixed set of short
+known-answer questions repeated several times, a hidden fact at growing context up to the card's maximum. Read the start-up log
+(docs:guides/models-and-deployments/model-logs.md): weights, KV cache tokens, kernels
+and backends chosen, every warning. Repeat in every round that can change answers
+(precision, quantization, speculative settings that are not lossless).
 
 ## 4. Rounds
 
-Probe: fixed requests in flight, unique prompts, warm-up, fixed window (the guide's "The
+Probe: a fixed number of requests in flight against the engine, unique prompts, warm-up, fixed window (the guide's "The
 probe"); calibrate once against the full benchmark; decide on inter-token latency and
-per-user speed, not on throughput inside the noise. Per lever:
+per-user speed (they repeat closely), not on throughput inside the noise. Per lever:
 
-1. Change one setting in `compose.yaml`; commit, message names setting and value.
-2. Redeploy (`inference_services_change`, operation `redeploy`); wait until ready. No
-   start: read the log, record why, revert, next lever.
+1. Change one setting in the draft's `compose.yaml`; commit, message names setting and value.
+2. Redeploy the test service (`inference_services_change`, operation `redeploy`); wait
+   until ready. No start: read the replica's log, record why, set the value back, next lever.
 3. Repeat the answer checks the change can affect.
-4. Probe at 1, a middle and a high level.
+4. Probe at the agreed levels: 1, a middle and a high one.
 5. Read the engine's figures: KV cache size and use, running and waiting requests,
    speculative acceptance.
 6. Keep only a win above the noise where the goal needs it. Stop a direction that loses at
-   every level; bracket a numeric winner. Wins at one end, loses at the other: look for a
-   load-adaptive option first.
+   every level; bracket a numeric winner with one value on each side. Wins at one end, loses at
+   the other: look for a load-adaptive option first, and check the engine supports the
+   combination.
 7. Journal the round at once; tell the operator in one line.
 
 ## 5. Decide, full benchmark once
@@ -95,37 +101,51 @@ per-user speed, not on throughput inside the noise. Per lever:
 - **Limits from the rules, never from memory.** At this step open
   docs:guides/models-and-deployments/measuring-cpu-and-host-memory.md, table "From the
   measurement to the profile". Set each reservation, limit and
-  `hardware.memory.host_bytes` from its row and the last probe's top level. Journal: value,
-  measured figure, row. Never a value from memory, another profile or an estimate.
+  `hardware.memory.host_bytes` from its row, with figures read from the metrics store at the
+  last probe's highest concurrency level. Journal entry, section "CPU and host memory":
+  value, measured figure, row. Never a value from memory, another profile or an estimate.
 - Commit, redeploy, run the full benchmark on exactly these settings
   (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; poll
-  `inference_services_read`, operation `replicas_benchmark_get`, until finished). GPU memory
-  peak: the skill `measure-gpu-memory`. After it: CPU and host memory of start-up and run
+  `inference_services_read`, operation `replicas_benchmark_get`, until finished). GPU memory:
+  read the replica's use every half minute while it runs, the highest is the peak (the skill
+  `measure-gpu-memory`). After it: every container's CPU and host memory of start-up and run
   (`time_series_read`, operation `query`, the guide's queries); no throttling above 1 %, no
-  limit hit. Recompute every value from the table; commit each difference. Machine lost:
-  restore, start again. Other failure: find why first.
-- One workload fails: never rerun the full benchmark to test a fix. Fix one setting, run
-  only that workload (`inference_services_change`, operation `replicas_benchmark_start`)
-  past the failing level, then the full benchmark once on the final settings.
+  limit hit. Recompute every value from the table with the benchmark run's figures and the
+  start-up's (the higher memory peak). A value other than the committed one: change and
+  commit it, and write in the journal that the benchmark measured the compose file before
+  that change. Once the final full benchmark has passed, change no engine setting. Machine lost (unreachable
+  or stopped): bring it back, run again. Other failure: find why first.
+- One workload fails (a failed request, an engine crash, a collapse at a level): never
+  rerun the full benchmark to test a fix, the passed workloads take most of its hour. Find
+  the cause, change one setting, run only that workload against the replica
+  (`inference_services_change`, operation `replicas_benchmark_start`) past the failing
+  level. Only after it passes: the full benchmark once, on the final settings.
 
 ## 6. Finish
 
-- Commit the benchmark file unchanged at the path the run answers, plus only the journal
-  line (docs:guides/models-and-deployments/measuring-model-performance.md). Never edit
-  figures or replace another run's file.
-- `ai-deploy.yaml`: measured GPU memory. Journal (the guide's "The journal"): GPU, engine,
+- Commit the benchmark file at the path the run answers, unchanged except one added line
+  naming the journal entry (docs:guides/models-and-deployments/measuring-model-performance.md).
+  Never edit figures or replace another run's file. Its numbers belong to the compose file
+  it measured: measure the committed settings (only the limits of step 5 may change after
+  it, with the journal note).
+- Measured GPU memory into `ai-deploy.yaml` and the journal. Journal entry (named and written as the guide's "The journal" says): GPU, engine,
   image, precisions with reasons, every round with numbers (failed ones too), CPU and host
   memory per container with the values set, ideas not tried.
 - `README.md` in the form of the catalog's rule
   ([Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme)):
-  every section in its order, checkpoint linked at its revision. Read the rule, not another
-  README; the hints `readme.sections` and `readme.checkpoint-revision` name gaps.
+  from the journal and the benchmark file, every section in its order ("This profile",
+  "Does it fit", "Speed", "Settings that differ from the recipe", "How we deployed it", ...),
+  checkpoint linked at its revision. Read the rule, not another README; the profile check's
+  hints `readme.sections` and `readme.checkpoint-revision` name gaps.
 - Published model name back in both files; commit; check
   (`model_catalog_read`, operation `deploy_profiles_check`).
 - **Final review.** Read this skill again from the top. Per step: done as written? Each
   rule-set value (GPU memory, reservations, limits, `hardware.memory.host_bytes`):
-  recompute from the guide's rule and the measurement. Journal "Final review": one line per
-  value, with its rule. Fix, commit, check again.
+  recompute from its rule (GPU memory: the skill `measure-gpu-memory`; the rest: the CPU and
+  memory guide's table) and the measurement. Same journal entry, section "Final review": one
+  line per value, with its rule. Fix and commit each difference (a changed limit gets the
+  journal note of step 5), then run the profile check
+  again.
 - Undeploy the test service (`inference_services_change`, operation `undeploy`; confirm
   first, destructive).
 - Report in a few lines: baseline, winner and why, headline figures, memory peak against

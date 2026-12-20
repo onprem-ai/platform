@@ -14,16 +14,16 @@ The API gateway therefore rejects fast instead of queueing. A rejected request c
 |---|---|---|
 | First-token deadline | A streamed request produced no first token within the deadline. The gateway drops it and stops the engine generating for nobody. | `ttft_deadline_exceeded` |
 | No such route | No deployed model has the name, the path is not one of the API gateway's paths, or a debug path names a port the model does not answer on. HTTP 404 from the API gateway; a retry does not help. | `no_such_route` |
-| No routable replica | The model is deployed, but no running replica of it can take the request now. HTTP 503; retry. | `model_not_available` |
+| No routable replica | The model is deployed, but no running replica of it can take the request now. HTTP 503 with `Retry-After: 5`; retry. | `model_not_available` |
 | Request too large | The request body is above the limit. | `request_too_large` |
 | Response too large | The response is above the limit. The stream is cut. | (stream error) |
 | Upstream failure | The engine returned an error, or was unreachable. | `upstream_failure` |
 | Bad request | The body is not valid JSON for the route. | `invalid_request_error` |
 | Auth refusal | The key is missing, unknown, revoked, or the auth check could not run. | `missing_api_key`, `invalid_api_key`, `revoked_api_key`, `auth_unavailable` |
 
-The first-token deadline grows with the size of the request: at least 10 seconds, about 5 minutes for a half-megabyte prompt, and never more than 10 minutes. First-token and no-replica refusals return HTTP `503` with a `Retry-After: 2` header. A too-large request returns `413`. Back off instead of hot-retrying.
+The first-token deadline grows with the size of the request: at least 10 seconds, about 5 minutes for a half-megabyte prompt, and never more than 10 minutes. First-token refusals return HTTP `503` with a `Retry-After: 2` header, no-replica refusals with `Retry-After: 5`. A too-large request returns `413`. Back off instead of hot-retrying.
 
-The error vocabulary also defines `concurrency_budget_exceeded` and `kv_cache_utilization_exceeded`. The gateway does not enforce these limits today: a model's engine decides how many requests it runs at once and queues the rest. A client must not design around them.
+A model's engine decides how many requests it runs at once and queues the rest. The gateway itself carries at most 2000 requests at once to one inference node, far more than its engines run: a request beyond that is refused at once with HTTP `503`, the code `concurrency_budget_exceeded` and `Retry-After: 2`, so an overload ends in a refusal the client can act on and never in a lost connection to the inference node. The error vocabulary also defines `kv_cache_utilization_exceeded`; the gateway does not enforce it today, and a client must not design around it.
 
 ## Long Requests
 

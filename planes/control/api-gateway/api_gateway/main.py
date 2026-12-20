@@ -713,6 +713,13 @@ def _inference_request_failure(
     return message, {"subject": subject}, {}
 
 
+#: The back-off hint of a 503 ``model_not_available``: nothing serving the model is
+#: routable right now (a replica starting, the node's connection to the API gateway
+#: coming back). A client that retries at once turns one such moment into thousands of
+#: requests a second; the hint spaces them out while the cause clears.
+MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS = 5
+
+
 def _forward_failure(
     path: str, accounting: RequestAccounting, subject: str, error: Exception
 ) -> Response:
@@ -726,7 +733,7 @@ def _forward_failure(
         # refused with a 404 before forwarding): 503, a retry can succeed.
         accounting.rejected(RejectionReason.MODEL_NOT_AVAILABLE)
         logger.info("No routable replica for %s requested on %s: %s", subject, path, error)
-        return _refusal(path, 503, str(error), RejectionReason.MODEL_NOT_AVAILABLE)
+        return _refusal(path, 503, str(error), RejectionReason.MODEL_NOT_AVAILABLE, retry_after=MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS)
     if isinstance(error, RequestSlotsExhausted):
         accounting.rejected(RejectionReason.CONCURRENCY_BUDGET)
         logger.warning("Refused a request for %s: %s", subject, error)
@@ -933,7 +940,7 @@ async def _anthropic_messages_response(
             path,
             unroutable,
         )
-        return _refusal(path, 503, unroutable, RejectionReason.MODEL_NOT_AVAILABLE)
+        return _refusal(path, 503, unroutable, RejectionReason.MODEL_NOT_AVAILABLE, retry_after=MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS)
     try:
         anthropic_request = AnthropicMessagesRequest.model_validate_json(body)
     except ValidationError as error:
@@ -976,7 +983,7 @@ async def _anthropic_messages_response(
             path,
             error,
         )
-        return _refusal(path, 503, str(error), RejectionReason.MODEL_NOT_AVAILABLE)
+        return _refusal(path, 503, str(error), RejectionReason.MODEL_NOT_AVAILABLE, retry_after=MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS)
     except Exception as error:  # noqa: BLE001 -- unexpected: report_failure logs it whole and writes its report
         accounting.rejected(RejectionReason.UPSTREAM_FAILURE)
         message = (
@@ -1876,7 +1883,7 @@ async def route_by_model_path_prefix(
             path,
             unroutable,
         )
-        return _refusal(path, 503, unroutable, RejectionReason.MODEL_NOT_AVAILABLE)
+        return _refusal(path, 503, unroutable, RejectionReason.MODEL_NOT_AVAILABLE, retry_after=MODEL_NOT_AVAILABLE_RETRY_AFTER_SECONDS)
     try:
         body = await _request_body(request)
     except RequestTooLarge as error:

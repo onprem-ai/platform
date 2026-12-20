@@ -19,6 +19,7 @@ import grpc
 import pytest
 from grpc import aio
 
+from control_plane import management
 from control_plane.management import (
     CONNECTION_LOST_END_REASON,
     HEARTBEAT_INTERVAL_SECONDS,
@@ -74,6 +75,15 @@ class _RecordingContext:
 
     def invocation_metadata(self) -> list[tuple[str, str]]:
         return [("x-forwarded-for", "192.0.2.10")]
+
+
+class _ContextOfACallTheNodeEnded(_RecordingContext):
+    """The call is over on the node's side: grpcio cannot send a status on it."""
+
+    async def abort(self, code: grpc.StatusCode, details: str = "") -> None:
+        self.code = code
+        self.details = details
+        raise RuntimeError('Failed "execute_batch": (SendStatusFromServerOperation,)')
 
 
 INTERVAL = 0.5
@@ -211,3 +221,32 @@ async def test_a_heartbeat_from_the_node_is_never_an_unknown_payload(
         async for _message in service.Connect(node.messages(), _RecordingContext()):
             pass
     assert "has no handler" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_silent_node_that_already_ended_the_call_is_connection_lost_not_a_defect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A paused control plane is silent to both sides: the node ends the call first, and
+    the status the control plane then sends cannot be delivered. The stream still ends as
+    connection lost, and no defect report is written for it (issue 95)."""
+    reports = AsyncMock(return_value="report-1")
+    monkeypatch.setattr(management, "record_error_report", reports)
+    ticks, clock = _HeartbeatTicks(), _Clock()
+    registry = AsyncMock()
+    service = _service(ticks, clock, registry)
+    node = _Node(uuid.uuid4())
+    stream = service.Connect(node.messages(), _ContextOfACallTheNodeEnded())
+    assert (await anext(stream)).WhichOneof("payload") == "hello"
+
+    for _ in range(HEARTBEAT_MISSES_BEFORE_DEAD - 1):
+        clock.now += INTERVAL
+        await ticks.tick()
+        await _next_payload(stream, "management_stream_heartbeat")
+    clock.now += INTERVAL
+    await ticks.tick()
+    assert [message async for message in stream if message.WhichOneof("payload") == "management_stream_heartbeat"] == []
+
+    reports.assert_not_awaited()
+    registry.end_session.assert_awaited_once()
+    assert registry.end_session.await_args.kwargs["end_reason"] == CONNECTION_LOST_END_REASON

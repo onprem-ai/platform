@@ -174,6 +174,51 @@ func TunnelStatusTrailers() http.Header {
 	return http.Header{TunnelStatusTrailer: nil, TunnelMessageTrailer: nil, TunnelStatusDetailsTrailer: nil}
 }
 
+// The inference API tunnel's flow control. Every stream of a tunnel
+// connection (the control stream, each request, each byte stream) shares one
+// HTTP/2 connection, and so one connection-level flow-control window per
+// direction. With the HTTP/2 defaults (a 1 MiB connection window on the
+// node's server) a few dozen request bodies the engines had not read yet
+// used the whole window, and the API gateway's heartbeats on the control
+// stream waited behind them until the node ended the tunnel as silent (issue
+// 95). So both sides hold one invariant: the windows of all streams together
+// never reach the connection's window, and the rest is headroom no request
+// can take. A stream waits on its own window; the control stream never waits
+// on anyone else's.
+//
+// The windows are flow-control credit, not memory set aside: a side buffers
+// only what its peer actually sent and was not read yet, at most
+// TunnelMaxReceiveBufferPerStream per stream.
+const (
+	// TunnelMaxConcurrentStreams is how many streams the node's server takes
+	// at once on one tunnel connection. The API gateway admits fewer
+	// requests per node than this (its welcome's max_concurrent_requests),
+	// so the control stream and byte streams always find room, and a
+	// request beyond the bound is refused with a retry hint instead of
+	// waiting unseen for a stream.
+	TunnelMaxConcurrentStreams = 2048
+	// TunnelMaxReceiveBufferPerStream is each stream's window: a prompt of
+	// tens of thousands of tokens fits in one.
+	TunnelMaxReceiveBufferPerStream = 512 * 1024
+	// tunnelControlHeadroom is the part of the connection window no request
+	// can take.
+	tunnelControlHeadroom = 8 * 1024 * 1024
+	// TunnelMaxReceiveBufferPerConnection is the connection's window: every
+	// stream's window, and the headroom.
+	TunnelMaxReceiveBufferPerConnection = TunnelMaxConcurrentStreams*TunnelMaxReceiveBufferPerStream +
+		tunnelControlHeadroom
+)
+
+// TunnelHTTP2Config is the HTTP/2 configuration of both ends of a tunnel
+// connection: the node's server and the transport endpoint's client.
+func TunnelHTTP2Config() *http.HTTP2Config {
+	return &http.HTTP2Config{
+		MaxConcurrentStreams:          TunnelMaxConcurrentStreams,
+		MaxReceiveBufferPerStream:     TunnelMaxReceiveBufferPerStream,
+		MaxReceiveBufferPerConnection: TunnelMaxReceiveBufferPerConnection,
+	}
+}
+
 // NewTunnelTransport is the HTTP/2 client of one inference API tunnel
 // connection, for the control plane's side: every request it sends opens one
 // stream on conn (the node is the HTTP/2 server). It owns conn for the
@@ -196,6 +241,7 @@ func NewTunnelTransport(conn net.Conn) *TunnelTransport {
 		openedAt: time.Now(),
 		transport: &http.Transport{
 			Protocols: protocols,
+			HTTP2:     TunnelHTTP2Config(),
 			DialContext: func(context.Context, string, string) (net.Conn, error) {
 				var handed net.Conn
 				once.Do(func() { handed = conn })

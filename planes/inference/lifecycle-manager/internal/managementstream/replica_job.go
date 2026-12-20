@@ -73,7 +73,7 @@ func (c *Client) answerReplicaJob(
 			"request_id", request.GetRequestId(), "code", result.GetError().GetCode(),
 			"reason", result.GetError().GetMessage())
 	}
-	c.sendOrDrop(ctx, perConnection.outbound, &platformv1.InferenceNodeMessage{
+	perConnection.send(ctx, &platformv1.InferenceNodeMessage{
 		MessageId: uuid.NewString(),
 		SentAt:    timestamppb.Now(),
 		Payload: &platformv1.InferenceNodeMessage_InferenceServiceReplicaJobResult{

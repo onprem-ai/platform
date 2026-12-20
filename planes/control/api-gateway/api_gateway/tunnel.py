@@ -62,14 +62,19 @@ async def _abort_with_refusal(context: aio.ServicerContext, refusal: TunnelRefus
 
 MAX_REQUEST_BYTES = 16 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-#: Requests one inference API tunnel session carries at once; 0 means no limit. The
-#: tunnel is not where admission belongs: an engine already bounds what it runs at once
-#: (vLLM's ``--max-num-seqs``, SGLang's ``--max-running-requests``) and queues the rest,
-#: and a fixed per-node count here throttled every model on the node to a quarter of what
-#: its engine could run. Admission by the size of the work, per model, belongs where the
-#: KV cache pool is known. The value travels to the node in the welcome, and the node
-#: applies the same bound.
-MAX_CONCURRENT_REQUESTS = 0
+#: Requests one inference API tunnel session carries at once. This is not admission: an
+#: engine already bounds what it runs at once (vLLM's ``--max-num-seqs``, SGLang's
+#: ``--max-running-requests``) and queues the rest, and a per-node count near what the
+#: engines run throttled every model on the node to a quarter of what its engine could
+#: run. Admission by the size of the work, per model, belongs where the KV cache pool is
+#: known. The bound is the tunnel connection's own limit: it stays below the streams the
+#: node's HTTP/2 server takes on one connection (``TunnelMaxConcurrentStreams``, 2048, in
+#: contracts/transport/go/tunnel.go), so the control stream and byte streams always find
+#: one, and a request beyond it is refused at once with a retry hint
+#: (``RequestSlotsExhausted``) instead of waiting unseen in the transport endpoint for a
+#: stream until its first-token deadline. The value travels to the node in the welcome,
+#: and the node applies the same bound.
+MAX_CONCURRENT_REQUESTS = 2000
 
 #: How often the gateway sends a ``TunnelHeartbeat`` on every open session, starting once
 #: the welcome is sent, whatever else flows. Liveness is carried by messages because the

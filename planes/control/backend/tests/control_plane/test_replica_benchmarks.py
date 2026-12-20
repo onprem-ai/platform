@@ -31,7 +31,12 @@ from control_plane.deploy_profile_benchmarks import (
     read_benchmark_files,
     read_embedding_benchmark_files,
 )
-from control_plane.inference_node_requests import InferenceNodeDidNotAccept, UnsupportedInferenceNodeAnswer
+from control_plane.inference_node_requests import (
+    InferenceNodeDidNotAccept,
+    InferenceNodeDidNotAnswer,
+    UnsupportedInferenceNodeAnswer,
+)
+from control_plane.replica_benchmarks import api as benchmark_api
 from control_plane.replica_benchmarks.domain import (
     EMBEDDING_WORKLOAD_IDS,
     WORKLOAD_IDS,
@@ -1005,3 +1010,19 @@ def test_a_latency_series_shorter_than_its_levels_reads_as_no_latency() -> None:
     assert figures.query_latency is None
     assert figures.query_throughput is not None
     assert figures.query_throughput.inputs_per_second == 170.0
+
+
+@pytest.mark.parametrize("unreachable", [InferenceNodeDidNotAccept("not here"), InferenceNodeDidNotAnswer("no reply")])
+def test_a_cancel_that_cannot_reach_the_node_names_the_way_out(unreachable: Exception) -> None:
+    """A node that does not hear a cancel cannot be held by what its job waits for, and
+    the operator learns how to take the benchmark's files out of its desired state, which
+    needs no connection (issue 95)."""
+    refusal = benchmark_api._answer_refusal_of(
+        unreachable, target(), "cancel the benchmark of", benchmark_api._CANCEL_WHILE_UNREACHABLE
+    )
+
+    assert "/api/v1/inference-nodes/cached-file-sets/remove" in str(refusal.detail)
+    assert "ends on its own" in str(refusal.detail)
+    # Reads and starts keep their message without the cancel's way out.
+    plain = benchmark_api._answer_refusal_of(unreachable, target(), "read the benchmark of")
+    assert "cached-file-sets/remove" not in str(plain.detail)

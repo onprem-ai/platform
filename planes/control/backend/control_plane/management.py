@@ -971,12 +971,30 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
                 )
             if state.connection_lost:
                 inbound_task.cancel()
-                await context.abort(
-                    grpc.StatusCode.UNAVAILABLE,
-                    "The control plane received nothing from this inference node for "
-                    f"{self._silence_limit_seconds():g} seconds and ended its connection; "
-                    "the inference node connects again on its own.",
-                )
+                try:
+                    await context.abort(
+                        grpc.StatusCode.UNAVAILABLE,
+                        "The control plane received nothing from this inference node for "
+                        f"{self._silence_limit_seconds():g} seconds and ended its connection; "
+                        "the inference node connects again on its own.",
+                    )
+                except aio.AbortError:
+                    raise
+                except Exception as error:
+                    # The node usually ended the call first: it watches the same silence
+                    # (a paused or overloaded control plane is silent to both sides), and
+                    # grpcio then fails to send the status (ExecuteBatchError). The stream
+                    # still ends as connection lost, recorded on the session; a status
+                    # nobody can read is not a defect and writes no error report.
+                    logger.info(
+                        "Could not tell inference node %s why its silent stream ended: the "
+                        "node had already ended the call (%s: %s); the stream ends as "
+                        "connection lost",
+                        inference_node_id,
+                        type(error).__name__,
+                        error,
+                    )
+                    return
             # The inbound loop ended (stream closed by the node or aborted); surface its
             # failure, if any, as the outcome of this RPC.
             await inbound_task

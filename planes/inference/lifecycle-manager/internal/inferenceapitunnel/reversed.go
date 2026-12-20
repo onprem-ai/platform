@@ -110,6 +110,10 @@ type reversedServer struct {
 	// control is the one control stream's end: what HandleStream answered.
 	control     chan error
 	controlOnce sync.Once
+	// welcomed is closed when the API gateway's welcome completed the
+	// handshake; ServeConnection's handshake deadline ends there.
+	welcomed     chan struct{}
+	welcomedOnce sync.Once
 }
 
 func (s *reversedServer) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
@@ -164,7 +168,9 @@ func (s *reversedServer) serveControl(writer http.ResponseWriter, request *http.
 	// by its trailers (the gateway's status) or a read error, both of which
 	// HandleStream reports with their reason; a stream context cancelled by
 	// a reset would read as this side stopping.
-	s.control <- s.client.HandleStream(s.ctx, stream, s.observe, s.endpoint)
+	s.control <- s.client.HandleStream(s.ctx, stream, s.observe, s.endpoint, func() {
+		s.welcomedOnce.Do(func() { close(s.welcomed) })
+	})
 }
 
 // setRequestBound applies the API gateway's bound on concurrent requests,
@@ -432,6 +438,26 @@ func (s *reversedServer) serveByteStream(writer http.ResponseWriter, request *ht
 	<-done
 }
 
+// handshakeTimeout bounds the API gateway's part of the handshake, from the
+// open connection to its welcome: the control stream and the welcome. The
+// connection itself is bounded by transport.HandshakeTimeout. A variable so
+// this package's tests can shorten it.
+var handshakeTimeout = 30 * time.Second
+
+// handshakeTimeoutError ends a connection on which the API gateway did not
+// complete the handshake in time.
+type handshakeTimeoutError struct {
+	endpoint string
+	timeout  time.Duration
+}
+
+func (e *handshakeTimeoutError) Error() string {
+	return fmt.Sprintf(
+		"the API gateway at %s did not complete the inference API tunnel handshake within %s of the connection "+
+			"(no control stream or no welcome), so this inference node ended the connection and connects again",
+		e.endpoint, e.timeout)
+}
+
 // ServeConnection serves one inference API tunnel connection (the inner TLS
 // session, or any connection a test hands it) as its HTTP/2 server until it
 // ends, and answers what ended it: the control stream's end, or the
@@ -443,15 +469,18 @@ func (c *TunnelClient) ServeConnection(ctx context.Context, conn net.Conn, obser
 		observe:  observe,
 		endpoint: endpoint,
 		httpClient: &http.Client{
+			Transport:     c.engineTransport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		control: make(chan error, 1),
+		control:  make(chan error, 1),
+		welcomed: make(chan struct{}),
 	}
 	protocols := &http.Protocols{}
 	protocols.SetUnencryptedHTTP2(true)
 	httpServer := &http.Server{
 		Handler:           server,
 		Protocols:         protocols,
+		HTTP2:             transport.TunnelHTTP2Config(),
 		ReadHeaderTimeout: 30 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
@@ -462,15 +491,34 @@ func (c *TunnelClient) ServeConnection(ctx context.Context, conn net.Conn, obser
 	// serverReturned records that the select already took the server's one
 	// result, so the wait below does not wait for a second one that never comes.
 	serverReturned := false
-	select {
-	case ended = <-server.control:
-	case err := <-served:
-		serverReturned = true
-		ended = fmt.Errorf("the inference API tunnel connection ended before its control stream: %w", err)
-	case <-listener.ended:
-		ended = fmt.Errorf("the inference API tunnel connection ended before its control stream opened")
-	case <-ctx.Done():
-		ended = ctx.Err()
+	// The handshake deadline: the API gateway opens the control stream and
+	// welcomes this node within handshakeTimeout of the connection, or the
+	// connection ends and the run loop connects again. Without it a
+	// connection that is up (the transport's pings keep it alive) but never
+	// gets its control stream or its welcome holds the run loop forever,
+	// silently, and every model on the node answers 503 until a restart.
+	handshakeDeadline := time.NewTimer(handshakeTimeout)
+	defer handshakeDeadline.Stop()
+	handshakeExpired := handshakeDeadline.C
+	welcomed := server.welcomed
+	for done := false; !done; {
+		done = true
+		select {
+		case <-welcomed:
+			welcomed, handshakeExpired = nil, nil
+			handshakeDeadline.Stop()
+			done = false
+		case <-handshakeExpired:
+			ended = &handshakeTimeoutError{endpoint: endpoint.URL, timeout: handshakeTimeout}
+		case ended = <-server.control:
+		case err := <-served:
+			serverReturned = true
+			ended = fmt.Errorf("the inference API tunnel connection ended before its control stream: %w", err)
+		case <-listener.ended:
+			ended = fmt.Errorf("the inference API tunnel connection ended before its control stream opened")
+		case <-ctx.Done():
+			ended = ctx.Err()
+		}
 	}
 	_ = httpServer.Close()
 	_ = conn.Close()

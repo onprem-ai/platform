@@ -75,7 +75,7 @@ func (c *Client) answerChangeCachedFileSetDirectory(
 			"cached_file_set_directory", result.GetCachedFileSetDirectory(),
 			"previous_directory_removal_error", result.GetPreviousDirectoryRemovalError())
 	}
-	c.sendOrDrop(sendContext, perConnection.outbound, &platformv1.InferenceNodeMessage{
+	perConnection.send(sendContext, &platformv1.InferenceNodeMessage{
 		MessageId: uuid.NewString(),
 		SentAt:    timestamppb.Now(),
 		Payload: &platformv1.InferenceNodeMessage_ChangeCachedFileSetDirectoryResult{
@@ -91,5 +91,5 @@ func (c *Client) answerChangeCachedFileSetDirectory(
 			"could not observe this inference node's workloads for the snapshot after the directory change",
 			"error", observeErr.Error())
 	}
-	c.sendOrDrop(sendContext, perConnection.outbound, c.buildSnapshotMessage(perConnection.inventory, observation))
+	perConnection.send(sendContext, c.buildSnapshotMessage(perConnection.inventory, observation))
 }

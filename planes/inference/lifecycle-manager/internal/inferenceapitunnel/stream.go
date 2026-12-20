@@ -48,19 +48,26 @@ type servedConnectionError struct{ err error }
 func (e *servedConnectionError) Error() string { return e.err.Error() }
 func (e *servedConnectionError) Unwrap() error { return e.err }
 
+// tunnelControlStream is the control stream's two directions: the gRPC bidi
+// stream, or the reversed connection's control stream (reversed.go).
+type tunnelControlStream interface {
+	Send(*tunnelv1.NodeTunnelMessage) error
+	Recv() (*tunnelv1.GatewayTunnelMessage, error)
+}
+
 // HandleStream runs one connection: the handshake, the route publisher,
 // and the request dispatch loop. stream is the gRPC bidi stream; endpoint
 // is the endpoint this connection was opened for: its URL is stamped into
 // the connection status when the welcome completes, and its machine is the
-// one the hello says it meant to reach.
+// one the hello says it meant to reach. welcomed, when not nil, is called
+// the moment the API gateway's welcome completed the handshake:
+// ServeConnection's handshake deadline stops there.
 func (c *TunnelClient) HandleStream(
 	ctx context.Context,
-	stream interface {
-		Send(*tunnelv1.NodeTunnelMessage) error
-		Recv() (*tunnelv1.GatewayTunnelMessage, error)
-	},
+	stream tunnelControlStream,
 	observe observeReplicas,
 	endpoint GatewayEndpoint,
+	welcomed func(),
 ) error {
 	handler := &streamHandler{
 		client:   c,
@@ -119,6 +126,11 @@ func (c *TunnelClient) HandleStream(
 	c.setConnection(tunnelv1.ConnectionPhase_CONNECTION_PHASE_CONNECTED, endpoint.URL, "", "", false)
 	c.sessionServing = true
 	c.mu.Unlock()
+	if welcomed != nil {
+		welcomed()
+	}
+	c.logger.Info("connected to the API gateway", "endpoint", endpoint.URL,
+		"inference_gateway_session_id", sessionID, "api_gateway_control_plane_node_id", apiGateway)
 
 	// A derived context: cancelled when the dispatch loop returns, so the
 	// sender and route publisher exit cleanly even when the caller's

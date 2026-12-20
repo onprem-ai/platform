@@ -109,6 +109,8 @@ server (`network-requirements.md`, R2, R5).
 |---|---|---|
 | Heartbeat, management stream (`ManagementStreamHeartbeat`) and inference API tunnel (`TunnelHeartbeat`) | every 3 s from each side, once the stream is established (after the hello exchange), whatever other traffic flows | lets each side tell a quiet peer from a dead one through the decrypting edge proxy |
 | Dead peer | no message of any kind from the peer for 3 intervals (9 s) | finds a silently dead path (a NAT that dropped the mapping, a pulled cable, a killed control-plane machine) in about 9 to 10 s instead of after TCP retransmission gives up; one or two lost heartbeats on a congested link do not end a healthy stream |
+| Registration (management stream) and handshake (inference API tunnel) deadline | 30 s from the connection to the control plane's confirmation, or to the API gateway's control stream and welcome | a peer that accepts the connection and never confirms it would hold the node without a heartbeat to end it (no heartbeat flows before the hello exchange); the node ends the attempt with the reason and connects again (`managementstream/client.go` `registrationTimeout`, `inferenceapitunnel/reversed.go` `handshakeTimeout`) |
+| A message that takes long to handle | no limit on the work; one error report after 30 s, naming the message | the receive loop only reads, so a long reconcile never delays the next heartbeat; the report shows what holds the messages behind it (`managementstream/dispatch.go` `messageHandlingStallReport`) |
 | gRPC keepalive pings | not used | HTTP/2 PING frames do not cross the decrypting edge proxy, so they would only test the hop to the edge |
 | Edge proxy gRPC read and send timeout | 60 s (`grpc_read_timeout`, `grpc_send_timeout`, `client_body_timeout`) | far above the 3 s heartbeat, so the edge never cuts a quiet but healthy stream; it ends only a stream whose two sides both stopped |
 | Connection age and idle limit | none (written as the maximum) | a forced reconnect interrupts every request in flight |
@@ -123,6 +125,22 @@ The interval and the miss count are one constant pair per component:
 `HEARTBEAT_INTERVAL_SECONDS` and `HEARTBEAT_MISSES_BEFORE_DEAD` in the control-plane
 backend and the API gateway. Each side counts its heartbeats' `sequence` from 1 per
 stream. A heartbeat is otherwise ignored: it is never treated as an unknown message.
+
+A heartbeat proves only that the peer's messages arrive, so nothing may stand between
+a message's arrival and the moment it is counted:
+
+- The inference node's receive loop never handles a message whose handling may block.
+  It notes liveness and hands each message on: a desired state, a topology, a snapshot
+  request and the other messages that need their order go to one ordered handler per
+  connection; the event cursors a heartbeat carries go to a writer that keeps only the
+  newest; replica jobs, file transfers and the other commands that start work of their
+  own are dispatched at once, so a cancel never waits behind a desired state
+  (`managementstream/dispatch.go`).
+- The inference API tunnel carries the control stream and every request stream on one
+  HTTP/2 connection. Its windows keep every stream's window together below the
+  connection's, with room for the control stream, so request bodies an engine has not
+  read yet never hold its heartbeats back; the API gateway admits fewer requests than
+  the node's stream limit (`contracts/inference-node-transport.md`, Flow control).
 
 The inference node ends a stream whose peer went silent with a reason an operator
 reads ("the control plane at `<address>` stopped answering for 9 seconds") and

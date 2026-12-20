@@ -58,11 +58,12 @@ Anthropic-schema paths (`/v1/messages`) use the Anthropic error shape instead. T
 | `code` | When |
 |---|---|
 | `no_such_route` | The API gateway has no route for the request: no deployed model has that name, the path is not one of the gateway's paths, or a debug path names a port the model does not answer on (HTTP 404). The answer comes from the API gateway, not from a model. |
-| `model_not_available` | The model is deployed, but no running replica of it can take the request now (HTTP 503; retry) |
+| `model_not_available` | The model is deployed, but no running replica of it can take the request now (HTTP 503, `Retry-After: 5`) |
 | `invalid_request_error` | The body is not valid for the route |
 | `request_too_large` | The request body is above the limit (HTTP 413) |
 | `ttft_deadline_exceeded` | A streamed request produced no first token within the deadline (HTTP 503, `Retry-After: 2`) |
-| `concurrency_budget_exceeded`, `kv_cache_utilization_exceeded` | Defined in the gateway's error vocabulary; not enforced today |
+| `concurrency_budget_exceeded` | The inference node already carries 2000 requests through the gateway (HTTP 503, `Retry-After: 2`) |
+| `kv_cache_utilization_exceeded` | Defined in the gateway's error vocabulary; not enforced today |
 | `upstream_failure` | The engine returned an error, or was unreachable |
 | `missing_api_key`, `invalid_api_key`, `revoked_api_key` | The key is missing, unknown, or revoked (HTTP 401) |
 | `auth_unavailable` | The key database could not be reached (HTTP 503) |

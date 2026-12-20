@@ -4,15 +4,16 @@ scenarios:
   # application is held: it runs until released, or until the node gives it
   # up.
 
-  - name: a-held-application-blocks-the-stream-until-it-ends
+  - name: a-held-application-holds-the-desired-states-behind-it
     steps:
       - hold: {operation: apply}
       - send: {kind: desired_state, revision: 1}
       - expect:
           held: [apply]
           results: [ACCEPTED 1]
-      # The control plane's messages wait behind the application: a newer
-      # desired state sent now is taken in only after it.
+      # The desired states keep their order: a newer one sent now is taken in
+      # only after the application. The stream itself is not held: its
+      # receive loop only reads (issue 95).
       - send: {kind: desired_state, revision: 2}
       - expect:
           results: [ACCEPTED 1]
@@ -41,26 +42,24 @@ scenarios:
 
   # The application is the node's own work on a desired state it already
   # persisted, so a broken connection does not give it up: it runs to its
-  # end, and the reconnect waits for it, because the stream's receive loop
-  # is the one applying.
+  # end. The reconnect does not wait for it: the application runs beside the
+  # stream's receive loop, so an application that hangs never keeps the node
+  # away from the control plane (issue 95).
   - name: a-broken-connection-does-not-give-up-an-application-in-flight
     steps:
       - hold: {operation: apply}
       - send: {kind: desired_state, revision: 1}
       - break_stream: {}
       - advance: 5
-      - expect:
-          applied: []
-          held: [apply]
-          registrations: 1
-      - release: {operation: apply}
-      - expect:
-          applied: [1 applied]
-      - advance: 1.2
       - observe:
           connected: true
       - expect:
+          applied: []
+          held: [apply]
           registrations: 2
+      - release: {operation: apply}
+      - expect:
+          applied: [1 applied]
 
   # -------------------------------------------------------------------------
   # The control plane not reading: what the node sent waits in the

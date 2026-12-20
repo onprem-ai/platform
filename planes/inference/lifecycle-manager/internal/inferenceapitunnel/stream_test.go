@@ -96,7 +96,7 @@ func TestStreamHandlerHandshakeAndRouteAdvertisement(t *testing.T) {
 	// handshake and route advertisement.
 	handlerDone := make(chan error, 1)
 	go func() {
-		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{})
+		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{}, nil)
 	}()
 
 	// The gateway sends the welcome.
@@ -170,7 +170,7 @@ func TestStreamHandlerAcceptsRouteSetResult(t *testing.T) {
 
 	handlerDone := make(chan error, 1)
 	go func() {
-		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{})
+		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{}, nil)
 	}()
 
 	stream.send(&tunnelv1.GatewayTunnelMessage{
@@ -224,7 +224,7 @@ func TestAServedStreamEndsWrappedAsServedSoTheRunLoopResetsItsBackoff(t *testing
 	servedStream := newFakeGatewayStream()
 	handlerDone := make(chan error, 1)
 	go func() {
-		handlerDone <- client.HandleStream(ctx, servedStream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{})
+		handlerDone <- client.HandleStream(ctx, servedStream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{}, nil)
 	}()
 	servedStream.send(&tunnelv1.GatewayTunnelMessage{
 		Payload: &tunnelv1.GatewayTunnelMessage_Welcome{
@@ -253,7 +253,7 @@ func TestAServedStreamEndsWrappedAsServedSoTheRunLoopResetsItsBackoff(t *testing
 	unservedStream := newFakeGatewayStream()
 	unservedDone := make(chan error, 1)
 	go func() {
-		unservedDone <- client.HandleStream(ctx, unservedStream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{})
+		unservedDone <- client.HandleStream(ctx, unservedStream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{}, nil)
 	}()
 	unservedStream.close()
 	select {
@@ -282,7 +282,7 @@ func TestUnacknowledgedRoutesConvertToMissingAckWithinTheBoundedWait(t *testing.
 
 	handlerDone := make(chan error, 1)
 	go func() {
-		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{})
+		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{}, nil)
 	}()
 	stream.send(&tunnelv1.GatewayTunnelMessage{
 		Payload: &tunnelv1.GatewayTunnelMessage_Welcome{

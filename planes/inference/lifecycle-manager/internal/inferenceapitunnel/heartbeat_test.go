@@ -61,7 +61,7 @@ func TestTheTunnelSendsAHeartbeatEveryIntervalAndEndsWhenTheGatewayFallsSilent(t
 		defer close(stream.closed)
 		started := time.Now()
 		err := client.HandleStream(t.Context(), stream, func() []ReplicaForRoutes { return nil },
-			GatewayEndpoint{URL: "grpcs://control-plane.___probe___.example:443"})
+			GatewayEndpoint{URL: "grpcs://control-plane.___probe___.example:443"}, nil)
 		elapsed := time.Since(started)
 
 		// Silent since the welcome at 0 s: dead at 9 s, after the node's
@@ -106,7 +106,7 @@ func TestAGatewayHeartbeatKeepsTheTunnelUpAndIsNotDispatched(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() {
-			done <- client.HandleStream(ctx, stream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{})
+			done <- client.HandleStream(ctx, stream, func() []ReplicaForRoutes { return nil }, GatewayEndpoint{}, nil)
 		}()
 		stream.send(&tunnelv1.GatewayTunnelMessage{
 			Payload: &tunnelv1.GatewayTunnelMessage_Welcome{

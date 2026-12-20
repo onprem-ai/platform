@@ -104,7 +104,8 @@ Every image a release publishes is scanned before the release is assembled
   (`.trivyignore.yaml`). The reasons are available to customers on request.
 
 The control plane's images carry no known vulnerability with a severity
-rating today, and accept none (`.trivyignore.yaml` is empty). What a scanner
+rating today on amd64. The arm64 images accept three findings in busybox and
+sqlite until Alpine serves their fixes for arm64 (`.trivyignore.yaml`). What a scanner
 still reports has no severity: a time zone data update in the Debian base of
 the three Go images, and the deprecated `openpgp` package of `golang.org/x/crypto`,
 a module the Docker Compose plugin depends on. The scanner reports the module; the

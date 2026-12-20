@@ -156,10 +156,11 @@ assert entries or re.search(r"^vulnerabilities: \[\]$", text, re.MULTILINE), "ne
 today = datetime.date.today()
 for entry in entries:
     identifier = entry.splitlines()[0].strip()
-    paths = re.search(r'paths: \["([^"\]]+)"\]', entry)
+    # One binary by its path, or the operating system packages by their package URLs.
+    paths = re.search(r'paths: \["([^"\]]+)"\]', entry) or re.search(r'purls:\n(?: +- "pkg:[^"\n]+"\n)+', entry)
     expiry = re.search(r"expired_at: (\d{4}-\d{2}-\d{2})", entry)
     statement = re.search(r'statement: "([^"]+)"', entry)
-    assert paths, f"{identifier}: no single binary path"
+    assert paths, f"{identifier}: neither a single binary path nor package URLs"
     assert expiry, f"{identifier}: no expiry date"
     assert statement and len(statement.group(1)) > 20, f"{identifier}: no reason"
     assert datetime.date.fromisoformat(expiry.group(1)) > today, f"{identifier}: expired {expiry.group(1)}"

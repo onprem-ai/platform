@@ -870,6 +870,33 @@ def _answer_shape(operation: McpOperation) -> str | None:
     return f"{{{key}: [{{{fields}}}]{rest}}}"
 
 
+#: The most characters of an answer's shape written two levels deep; a longer one is
+#: written one level deep, so the shape stays a line an agent reads at a glance.
+_MAXIMUM_SHAPE_CHARACTERS = 1500
+
+
+def _schema_shape(operation: McpOperation) -> str | None:
+    """Any read's answer as one line, its fields two levels deep (one when that is too
+    long): ``{status, components[]{name, state (ok|failed)}}``. None for a change or an
+    answer the route declares no schema for."""
+    if operation.kind != "read":
+        return None
+    answer = _non_null(operation.output_schema)
+    # An answer that is a list at the top (the documentation index) is shaped by its items.
+    is_list = answer.get("type") == "array"
+    properties = (_non_null(answer.get("items")) if is_list else answer).get("properties")
+    if not properties:
+        return None
+    shape = ""
+    for depth in (2, 1, 0):
+        shape = "{" + ", ".join(
+            _field_shape(name, schema, depth=depth) for name, schema in properties.items()
+        ) + "}"
+        if len(shape) <= _MAXIMUM_SHAPE_CHARACTERS:
+            break
+    return f"[{shape}]" if is_list else shape
+
+
 def _arguments_of(operation: McpOperation) -> str:
     """The operation's arguments as a listing names them: required ones bare, optional
     ones with ``?``; empty for an operation without arguments."""
@@ -1223,9 +1250,11 @@ def _description_of(
         "input_schema": operation.input_schema,
     }
     if with_output_schema:
-        shape = _answer_shape(operation) if _is_overview(operation) else None
+        shape = (
+            _answer_shape(operation) if _is_overview(operation) else _schema_shape(operation)
+        )
         if shape is not None:
-            # Where an agent starts: the fields of one row, to write a filter against.
+            # Where an agent starts: the answer's fields, to write a filter against.
             description["answer_shape"] = shape
         description["output_schema"] = operation.output_schema
         description["selects_with_jmespath"] = operation.kind == "read"
@@ -1348,6 +1377,30 @@ def _json_with_contents(payload: dict[str, Any]) -> str:
             break
         contents = settled
     return "{" + ",".join(pieces) + "}"
+
+
+#: The most characters of an output schema ``describe_operation`` answers inline; a
+#: longer one (a schema whose definitions repeat once inlined runs to tens of
+#: thousands) is read as its own section, and ``answer_shape`` carries its fields.
+MAXIMUM_INLINE_OUTPUT_SCHEMA_CHARACTERS = 2000
+
+
+def _output_schema_by_section(payload: dict[str, Any]) -> dict[str, Any]:
+    """The description with a long output schema replaced by where to read it."""
+    schema = payload.get("output_schema")
+    if schema is None:
+        return payload
+    length = len(_compact(schema))
+    if length <= MAXIMUM_INLINE_OUTPUT_SCHEMA_CHARACTERS:
+        return payload
+    number = list(payload).index("output_schema") + 1
+    return {
+        **payload,
+        "output_schema": (
+            f"{length} characters, so not inline: answer_shape names its fields; "
+            f"`section` {number} reads it whole."
+        ),
+    }
 
 
 def _json_section(payload: dict[str, Any], section: int) -> dict[str, Any] | None:
@@ -1606,7 +1659,9 @@ class ControlPlaneMcpServer:
         procedure = _procedure(operation, self.catalog(), hierarchical=self._hierarchical)
         if procedure is not None:
             blocks.append(types.TextContent(type="text", text=procedure))
-        blocks.append(types.TextContent(type="text", text=_json_with_contents(payload)))
+        blocks.append(
+            types.TextContent(type="text", text=_json_with_contents(_output_schema_by_section(payload)))
+        )
         return types.CallToolResult(content=blocks, is_error=False)
 
     def _described_area(self, area: str, section: Any) -> types.CallToolResult:

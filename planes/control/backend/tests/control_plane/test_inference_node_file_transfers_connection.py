@@ -116,3 +116,35 @@ async def test_a_status_event_of_the_kind_is_stored(tmp_path) -> None:
     assert listed.file_transfers_connection["phase"] == "CONNECTION_PHASE_FAILED"
     assert listed.operator_connection_status.status == "degraded"
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_report_before_the_first_transfer_stores_no_invented_endpoint_or_time(
+    tmp_path,
+) -> None:
+    """Before its first transfer the node reports the connection with no endpoint and no
+    time, which protobuf answers as "" and 1970-01-01: a fresh agent read that date as a
+    fault. Both are stored as null, never as a value the node did not send."""
+    engine, sessions = await create_sqlite_sessions(tmp_path / "idle.sqlite")
+    inference_node_id = uuid.uuid4()
+    registry = InferenceNodeRegistry(sessions)
+    session_id = await add_connected_inference_node(sessions, inference_node_id)
+    snapshot = pb.NodeSnapshot(
+        snapshot_id="s1",
+        inference_node_id=str(inference_node_id),
+        connections=[
+            pb.ConnectionStatus(
+                kind=pb.CONNECTION_KIND_FILE_TRANSFERS, phase=pb.CONNECTION_PHASE_DISCONNECTED
+            )
+        ],
+    )
+    await registry.record_snapshot(snapshot, session_id)
+    async with sessions() as session:
+        [listed] = await read_inference_nodes(session)
+
+    assert listed.file_transfers_connection is not None
+    assert listed.file_transfers_connection["phase"] == "CONNECTION_PHASE_DISCONNECTED"
+    assert listed.file_transfers_connection["endpoint"] is None
+    assert listed.file_transfers_connection["changed_at"] is None
+    assert listed.connection_status == "connected"
+    await engine.dispose()

@@ -72,3 +72,22 @@ Overload refusals are **503**, not 429. They carry a `Retry-After` header -- bac
 Passthrough API responses are the exception: the backend service's status code and body are returned verbatim (see Passthrough APIs).
 
 For the full refusal behavior and client guidance, see [How the Gateway Refuses Work](../../concepts/concurrency-and-overload.md).
+
+## How many requests it refused, and why
+
+The API gateway counts every request it refuses in the series
+`onprem_ai_api_gateway_rejections_total`. Its `reason` label is the `code` above, spelled
+without `_exceeded` and `_error` (`concurrency_budget`, `ttft_deadline`,
+`kv_cache_utilization`, `invalid_request`), plus `client_disconnected` for a client that
+closed its connection before the answer started. The labels `routing_model_id` and
+`api_gateway_key_name` name the model and the key when the gateway knew them. The refusals
+of the last hour, by reason:
+
+```promql
+sum by (reason) (increase(onprem_ai_api_gateway_rejections_total[1h]))
+```
+
+Run it in Grafana or through the control plane's time series query (MCP: `time_series_read`,
+operation `query`). An empty answer means the gateway refused nothing in that hour. A request
+that never reached the API gateway (a wrong address, a client that does not trust the
+platform's certificate) is counted nowhere on the platform: ask the client for its own error.

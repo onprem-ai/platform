@@ -70,3 +70,8 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   `investigate-failing-model`.
 - Report the end state: each replica's inference node and stage, and the model name
   clients send.
+- Tell the operator how clients reach it: the address clients use (`gateway_read`,
+  operation `endpoints`) and whether an API gateway key exists (`api_gateway_read`,
+  operation `keys_list`). Without a key every client request is refused: offer to make
+  one (`api_gateway_change`, operation `keys_create`), and make it only when the
+  operator says so.

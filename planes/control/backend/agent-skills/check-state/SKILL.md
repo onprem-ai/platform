@@ -23,14 +23,18 @@ snapshot of an area: it is what the operator's pages show now.
 
 ## 2. Inference nodes
 
-- Every inference node, its connection and its live host and GPU use:
-  `live_channels_read`, operation `snapshot_inference_node_inventory`.
+- Every inference node, its connection, its GPUs and its inference engines:
+  `inference_nodes_read`, operation `overview`. A node's live host and GPU use is long
+  (`live_channels_read`, operation `snapshot_inference_node_inventory`): read it for a
+  node whose use matters to the question.
 - Whether a node's metrics arrive: `time_series_read`, operation
   `inference_nodes_list_latest_sample_times`.
 - Its software version and an update it can take: `software_updates_read`, operation
   `inference_nodes`.
 - Where the inference nodes connect to (the control plane's address for them):
-  `config_read`, operation `inference_node_endpoints`.
+  `config_read`, operation `inference_node_endpoints`. An address the answer warns about
+  is a problem to report, also while every node is connected: it blocks the next
+  inference node.
 
 ## 3. Models and their replicas
 
@@ -45,10 +49,14 @@ snapshot of an area: it is what the operator's pages show now.
 ## 4. The API gateway and its traffic
 
 - The addresses clients use: `gateway_read`, operation `endpoints`.
+- Whether clients can call it at all: `api_gateway_read`, operation `keys_list`. No
+  API gateway key is a problem to report while a model is deployed or about to be:
+  every client request is refused without one.
 - Requests per model now: `live_channels_read`, operation
   `snapshot_api_gateway_sparklines`.
-- Requests the gateway refused: `usage_read`, operation `gateway_rejections_timeline`.
-  What a refusal means: docs:concepts/concurrency-and-overload.md.
+- Requests the gateway refused, by reason: `time_series_read`, operation `query`, with
+  the refusals query of docs:guides/inference-api/api-overview.md ("How many requests it
+  refused, and why"). What a refusal means: docs:concepts/concurrency-and-overload.md.
 
 ## 5. The control plane itself
 

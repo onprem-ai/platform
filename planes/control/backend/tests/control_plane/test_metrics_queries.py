@@ -118,3 +118,37 @@ async def test_metric_names_are_filtered_and_counted() -> None:
         "metric_names": ["onprem_ai_GPU_x", "onprem_ai_gpu_temperature_celsius"],
         "total_matching": 2,
     }
+
+
+async def test_a_range_query_takes_iso_8601_times_with_their_timezone() -> None:
+    """A fresh agent wrote ISO times, was refused, and converted dates to unix seconds by
+    hand: both spellings name the same window."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "success", "data": {"result": []}})
+
+    application = _application(handler)
+    response = await _get(
+        application,
+        "/api/v1/time-series/query-range",
+        {"query": "up", "start": "2026-12-20T09:00:00+01:00", "end": "2026-12-20T08:30:00Z", "step": "1m"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert float(seen[0].url.params["start"]) == 1797753600.0
+    assert float(seen[0].url.params["end"]) == 1797755400.0
+
+
+async def test_a_range_query_time_without_a_timezone_is_refused_with_the_spelling() -> None:
+    application = _application(lambda request: pytest.fail("the store must not be asked"))
+
+    response = await _get(
+        application,
+        "/api/v1/time-series/query-range",
+        {"query": "up", "start": "2026-12-20T08:00:00", "end": "yesterday", "step": "1m"},
+    )
+
+    assert response.status_code == 422
+    assert "names no timezone" in response.json()["detail"]

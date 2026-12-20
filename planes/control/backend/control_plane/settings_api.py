@@ -542,9 +542,10 @@ class ControlPlaneMachineEndpoint(BaseModel):
     control_plane_address_warning: str | None = Field(
         description=(
             "Why no inference node on another machine can connect to the address in "
-            "effect (it is this machine's own loopback address), with where to set one "
-            "they reach. Null when the address is not a loopback address, or when there "
-            "is none."
+            "effect (it is this machine's own loopback address: 127.0.0.0/8, ::1 or "
+            "localhost), with where to set one they reach. Null when the address is not "
+            "a loopback address, or when there is none; null does not prove that other "
+            "machines reach it."
         )
     )
 

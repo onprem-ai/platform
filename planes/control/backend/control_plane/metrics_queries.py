@@ -173,7 +173,7 @@ async def query_metrics_range(
         Query(
             description=(
                 "The window's start: unix seconds, or an ISO 8601 time with its timezone "
-                "('2026-12-20T08:00:00Z')."
+                "('2026-12-20T08:00:00Z'); a time without one is refused (422)."
             )
         ),
     ],
@@ -182,7 +182,7 @@ async def query_metrics_range(
         Query(
             description=(
                 "The window's end: unix seconds, or an ISO 8601 time with its timezone "
-                "('2026-12-20T09:00:00Z')."
+                "('2026-12-20T09:00:00Z'); a time without one is refused (422)."
             )
         ),
     ],

@@ -30,7 +30,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import require_permission
@@ -154,12 +154,30 @@ class AggregateRejectionSeries(BaseModel):
     kv_guard_total: int
 
 
-class RejectionsTimelineResponse(BaseModel):
-    """The rejections read: per-model and per-key series for both traffic families, the
-    two aggregate lanes, the view's segment size, and the timezone the days align to."""
+class RejectionReasonTotal(BaseModel):
+    """How many requests the API gateway refused for one reason in the window."""
 
     model_config = _STRICT
 
+    reason: str
+    total: int
+
+
+class RejectionsTimelineResponse(BaseModel):
+    """The rejections read: every refusal by its reason, per-model and per-key series
+    for both traffic families, the two aggregate lanes, the view's segment size, and the
+    timezone the days align to."""
+
+    model_config = _STRICT
+
+    rejections_by_reason: list[RejectionReasonTotal] = Field(
+        description=(
+            "Every request the API gateway refused in the window, by reason: its error "
+            "codes as the metrics spell them (missing_api_key, invalid_api_key, "
+            "no_such_route, model_not_available, ...), the most refused first. Empty when "
+            "it refused nothing. A request that never reached the gateway is not counted."
+        )
+    )
     by_model: list[RoutingModelRejectionSeries]
     by_api_gateway_key_name: list[ApiGatewayKeyRejectionSeries]
     by_routing_model_id: list[RoutingModelPassthroughRejectionSeries]
@@ -389,9 +407,11 @@ def _build_rejection_range_queries(segment_minutes: int) -> tuple[str, ...]:
     """The window's range queries, grouped so one answer serves every breakdown.
 
     Grouping by ``operation`` as well as the breakdown key is what keeps the query
-    count at seven: the ``/v1``/passthrough family split, the per-model rows, and both
-    aggregate lanes all read the same results, split client-side. Order matters for
-    unpacking: gate/kv-guard/deadline by model, then by key, then requests by model.
+    count at seven for the three reasons the page draws: the ``/v1``/passthrough family
+    split, the per-model rows, and both aggregate lanes all read the same results, split
+    client-side. The eighth counts every reason. Order matters for unpacking:
+    gate/kv-guard/deadline by model, then by key, then requests by model, then every
+    reason.
     """
     window = f"[{segment_minutes}m]"
     rejected_total = "increase(onprem_ai_api_gateway_rejections_total"
@@ -417,6 +437,27 @@ def _build_rejection_range_queries(segment_minutes: int) -> tuple[str, ...]:
         by_key(KV_GUARD_REJECTION_REASON),
         by_key(DEADLINE_REJECTION_REASON),
         f"sum by (routing_model_id, operation) ({requests_total}{window}))",
+        f"sum by (reason) ({rejected_total}{window}))",
+    )
+
+
+def _totals_by_reason(series: list[dict]) -> list[RejectionReasonTotal]:
+    """Each reason's refusals over the window: the sum of its segments' increases."""
+    totals: dict[str, float] = {}
+    for item in series:
+        reason = str(item.get("metric", {}).get("reason", ""))
+        if not reason:
+            continue
+        totals[reason] = totals.get(reason, 0.0) + sum(
+            float(value) for _timestamp, value in item.get("values", [])
+        )
+    return sorted(
+        (
+            RejectionReasonTotal(reason=reason, total=round(total))
+            for reason, total in totals.items()
+            if round(total) > 0
+        ),
+        key=lambda each: (-each.total, each.reason),
     )
 
 
@@ -430,8 +471,21 @@ async def get_rejections_timeline(
     days: Annotated[
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
+    include_segments: Annotated[
+        bool,
+        Query(
+            description=(
+                "true: every series also answers its segments, the grid the Usage page "
+                "draws (long). false: each series answers its totals only, with days "
+                "empty."
+            )
+        ),
+    ] = False,
 ) -> RejectionsTimelineResponse:
-    """Rejections broken down by routing model, API gateway key, and traffic family.
+    """Requests the API gateway refused: every refusal by its reason (a missing key, an
+    unknown model name), and three reasons (concurrency budget, KV guard, first-token
+    deadline) by routing model, API gateway key and traffic family: totals, and with
+    include_segments the Usage page's grid (long).
 
     Per model: concurrency-budget (gate) rejections, KV-cache-utilization (KV guard)
     rejections, and first-token deadline timeouts as separate series, split by
@@ -453,6 +507,7 @@ async def get_rejections_timeline(
         kv_guard_key_result,
         deadline_key_result,
         requests_model_result,
+        reasons_result,
     ) = await asyncio.gather(
         *(
             query_victoria_metrics_or_502(queries, range_query, window)
@@ -559,7 +614,8 @@ async def get_rejections_timeline(
         segment_minutes,
     )
 
-    return RejectionsTimelineResponse(
+    response = RejectionsTimelineResponse(
+        rejections_by_reason=_totals_by_reason(reasons_result),
         by_model=by_model,
         by_api_gateway_key_name=by_api_gateway_key_name,
         by_routing_model_id=by_routing_model_id,
@@ -568,6 +624,31 @@ async def get_rejections_timeline(
         passthrough_total=passthrough_total,
         segment_minutes=segment_minutes,
         timezone=local_tz.key,
+    )
+    return response if include_segments else _totals_only(response)
+
+
+def _totals_only(response: RejectionsTimelineResponse) -> RejectionsTimelineResponse:
+    """The read without its segments: every series keeps its totals, its days empty. A
+    fresh agent read 29,000 characters of zero segments to learn that nothing was
+    refused; the totals answer that in a few hundred."""
+
+    def without_days[Series: BaseModel](series: Series) -> Series:
+        return series.model_copy(update={"days": []})
+
+    return response.model_copy(
+        update={
+            "by_model": [without_days(each) for each in response.by_model],
+            "by_api_gateway_key_name": [
+                without_days(each) for each in response.by_api_gateway_key_name
+            ],
+            "by_routing_model_id": [without_days(each) for each in response.by_routing_model_id],
+            "passthrough_by_api_gateway_key_name": [
+                without_days(each) for each in response.passthrough_by_api_gateway_key_name
+            ],
+            "llm_total": without_days(response.llm_total),
+            "passthrough_total": without_days(response.passthrough_total),
+        }
     )
 
 

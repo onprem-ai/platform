@@ -25,6 +25,8 @@ The installer runs as your user for the checks and the downloads. Before the ste
 
 The control plane runs on x86-64 and on ARM64 machines (an Apple silicon Mac included). The first install downloads about 450 MB and needs about 1 GB of disk, plus room for the database and metrics as they grow; an update downloads only what changed.
 
+Give the control plane at least 4 CPU cores and 8 GB of RAM. When the same machine is also an inference node (the install without a word), add the inference node's RAM: 4 GB for its software, plus the host RAM of the models it runs ([Installing an inference node](inference-node-installation.md), What the machine needs).
+
 On a new machine, the installer installs the release the release server names for a new machine; `--release 5.7.1` installs one exact release instead. `--release` chooses the release of a new installation only. Without a word, the same machine gets the control plane and becomes an inference node connected to it.
 
 ### Through a proxy server (optional)

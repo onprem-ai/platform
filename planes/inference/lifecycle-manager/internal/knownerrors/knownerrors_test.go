@@ -51,6 +51,7 @@ func TestEveryEngineLogLineMatchesARealLine(t *testing.T) {
 		"CUDA allocation":                            "RuntimeError: cudaErrorMemoryAllocation",
 		"SGLang, mem-fraction-static":                "RuntimeError: Not enough memory. Please try to increase --mem-fraction-static.",
 		"SGLang, no memory for the KV cache":         "ValueError: no GPU memory left for the KV cache",
+		"SGLang, no memory for the state cache":      "RuntimeError: Not enough GPU memory for hybrid (mamba/linear-attention) state cache.",
 	}
 	for name, line := range realLines {
 		code, ok := CodeForStartLog("loading weights\n" + line)

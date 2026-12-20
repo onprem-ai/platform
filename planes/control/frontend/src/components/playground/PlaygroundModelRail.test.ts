@@ -26,6 +26,7 @@ function model(overrides: Partial<PlaygroundModel>): PlaygroundModel {
     reasoning: false,
     contextLength: null,
     passthroughSmokeTest: null,
+    passthroughEndpoints: [],
     availability: 'SERVING',
     availabilityReason: null,
     catalogMatched: true,

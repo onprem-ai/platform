@@ -64,11 +64,28 @@ It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be
 
 An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy.
 
-- `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something, and `describe_operation` answers an operation's exact arguments.
+- `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something. `describe_operation` with only `area` lists the area's operations, one line each; with `operation` it answers one operation's exact arguments and the schema of its answer.
 - A collection whose records are long has an `overview` operation beside `list`: one short row per record, and `total`. Agents start there and read one record in full with `get`: inference nodes, inference services, deploy profiles (`deploy_profiles_detail`) and error reports; the deploy profile and error report overviews are paged with `limit` and `cursor`. `list` still answers every record in full, as the pages read it.
 - `/mcp/flat` offers one tool per operation, for clients that search their tools themselves. Use `/mcp` unless your client asks for one tool per operation.
 
-Operations that take something away are marked destructive in the tool's description, so the agent can ask you before it runs them.
+Operations that take something away are marked destructive, so the agent can ask you before it runs them.
+
+### Short first, detail one call away
+
+Agents often read only the start of an answer. So the endpoint keeps what an agent reads first short, and puts the detail one call away:
+
+- The instructions an agent receives when it connects fit into 1500 characters. They start with the rule that matters most: before a task that changes something, read the matching skill and follow it, with a list of tasks and their skills.
+- Each tool's description is at most 100 characters: what the area is, its skill, and where its operations are listed.
+- The skills stand where the agent acts. The `describe_operation` answer for an operation that has a skill (such as `deploy` of `inference_services_change`, skill `deploy-model`) starts with the skill. The area's read tool answers the skill as operation `how_to`. A successful change answers the skill's next step at its end: after a deploy with `dry_run`, to show you the plan and deploy only after you confirm.
+- A skill, a document or a `describe_operation` answer longer than 1500 characters starts with its length and a table of contents. The agent reads one section with `section` and the section's number.
+
+### Live snapshots
+
+`live_channels_read` answers what a page of the control plane shows right now (operation `list` names the snapshots), in full and long. For a question about records, an agent reads an area's `overview` instead.
+
+### Improving the endpoint for agents
+
+When the tools cost an agent calls it should not need (a missing filter or field, an answer that misled it, a step that needed a workaround), the instructions ask it to tell you and to offer an issue at [github.com/onprem-ai/platform/issues](https://github.com/onprem-ai/platform/issues): what it tried, what came back, and the improvement. The repository is public: the issue holds no names, addresses or data of your installation. The agent opens it only when you agree.
 
 An operation that only reads also takes `jmespath`: a [JMESPath](https://jmespath.org) expression that selects the part of the answer the agent needs, so a long list does not fill its context. `inference_nodes_read` with `{"operation": "list", "jmespath": "inference_nodes[].{name: display_name, status: operator_connection_status.label}"}` answers only those two fields of every node. The HTTP API always answers in full. `describe_operation` answers an operation's output schema to write the expression against. An expression that does not fit the answer is refused with the answer's shape, never with the whole answer.
 

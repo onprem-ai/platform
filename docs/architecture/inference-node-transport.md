@@ -25,7 +25,10 @@ both planes run one implementation of it, the Go module
   speak any TCP protocol to an engine (KV cache event subscriptions, for example)
   without the tunnel knowing that protocol.
 - **R6. Flow control per stream**: a slow client or a large upload does not stall other
-  requests on the same connection.
+  requests on the same connection, nor the control stream's heartbeats. HTTP/2 also
+  limits the whole connection, so the tunnel sizes its windows to keep every stream's
+  window together below the connection's, with room left for the control stream
+  (`contracts/inference-node-transport.md`, Flow control).
 - **R7. Each layer replaceable on its own**: a new binding or session protocol changes
   nothing above it.
 - **R8. One configured path, never automatic switching between transports.**

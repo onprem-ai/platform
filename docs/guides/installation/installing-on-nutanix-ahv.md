@@ -14,7 +14,7 @@ The control plane can run continuously in its own VM, and you add or remove GPU 
 |---|---|---|
 | Example name and address | `onprem-ai-control-plane`, `10.20.0.10` | `onprem-ai-inference-node`, `10.20.0.21` |
 | vCPUs | 4 | 8 for 1-2 GPUs, 16 for 4 GPUs, 32 for 8 GPUs |
-| Memory | 8 GB | 32 GB for 1 GPU, 64 GB for 2-4 GPUs, 128 GB for 5-8 GPUs |
+| Memory | 8 GB | 4 GB plus the models' host RAM, typically 32 GB for 1 GPU, 64 GB for 2-4 GPUs, 128 GB for 5-8 GPUs |
 | Disk | 128 GB | 64 GB system + 500 GB or more for model weights |
 | GPU | none | 1 or more, passthrough |
 | Runs all the time | yes | as demand needs |

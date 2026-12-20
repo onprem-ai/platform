@@ -55,6 +55,7 @@ function model(passthroughSmokeTest: PlaygroundPassthroughSmokeTest | null): Pla
     reasoning: false,
     contextLength: null,
     passthroughSmokeTest,
+    passthroughEndpoints: [],
     availability: 'SERVING',
     availabilityReason: null,
     catalogMatched: true,

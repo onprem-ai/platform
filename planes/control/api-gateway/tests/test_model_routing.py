@@ -214,6 +214,9 @@ async def test_an_unroutable_model_name_keeps_the_refusal_reason(client) -> None
     assert error["type"] == "model_not_available"
     # Nothing was swallowed at the HTTP boundary: the client sees the registry's own reason.
     assert "no routable replica serves 'qwen-72b'" in error["message"]
+    # A back-off hint, so clients that retry at once do not turn the moment into a
+    # retry storm (issue 95).
+    assert response.headers["retry-after"] == "5"
 
 
 async def test_a_replica_failure_is_forwarded_whole_with_its_error_report(client) -> None:
@@ -315,6 +318,7 @@ async def test_the_messages_api_reports_refusals_in_its_own_shape(client) -> Non
     assert response.json()["error"]["type"] == "overloaded_error"
     assert response.json()["error"]["code"] == "model_not_available"
     assert "qwen-72b" in response.json()["error"]["message"]
+    assert response.headers["retry-after"] == "5"
 
 
 async def test_both_refusal_shapes_carry_the_reason_code(client) -> None:

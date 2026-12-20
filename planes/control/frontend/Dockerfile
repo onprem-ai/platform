@@ -78,15 +78,25 @@ ARG LIBEXPAT_VERSION=2.11.0-r0
 ARG LIBX11_VERSION=1.8.14-r0
 ARG LIBXSLT_VERSION=1.1.43-r4
 ARG LIBXML2_VERSION=2.13.9-r5
-# busybox, busybox-binsh and ssl_client 1.37.0-r32 (HIGH: information disclosure through
-# busybox's HTTP daemon) and libcrypto3 and libssl3 3.5.10-r0 (HIGH: two OpenSSL QUIC
-# denial-of-service findings) were found by the image scan against the base image's
-# 1.37.0-r31 and 3.5.9-r0. Alpine built the fixes on 2026-12-01, inside the 7 days:
-# taken under the security exception (SECURITY.md); the person who merges reads the
+# busybox, busybox-binsh and ssl_client 1.37.0-r34 and libcrypto3 and libssl3 3.5.10-r0
+# (HIGH: information disclosure through busybox's HTTP daemon, and two OpenSSL QUIC
+# denial-of-service findings) fix what the image scan found against the base image's
+# 1.37.0-r31 and 3.5.9-r0. busybox 1.37.0-r34 is Alpine's build of 2026-12-16, inside
+# the 7 days: Alpine's index no longer holds 1.37.0-r32, so the image did not build;
+# taken under the security exception (SECURITY.md) on the human's instruction of
+# 2026-12-17 to fix the image findings and release. The person who merges reads the
 # advisories and the fix diff and says so in the merge.
-ARG BUSYBOX_VERSION=1.37.0-r32
+ARG BUSYBOX_VERSION=1.37.0-r34
 ARG OPENSSL_VERSION=3.5.10-r0
-RUN apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
+# Alpine's arm64 index does not serve busybox 1.37.0-r34 yet (checked 2026-12-17, a day
+# after its x86_64 build), so one pin cannot build both architectures. The arm64 image
+# takes 1.37.0-r32, the build Alpine serves for it, until arm64 serves the fix; its
+# finding is accepted in .trivyignore.yaml for arm64 only, with an expiry date. When
+# dev/alpine-pins.sh on arm64 names it, this ARG, the selection below and that entry go.
+ARG TARGETARCH
+ARG BUSYBOX_VERSION_ARM64=1.37.0-r32
+RUN if [ "$TARGETARCH" = arm64 ]; then BUSYBOX_VERSION="$BUSYBOX_VERSION_ARM64"; fi \
+    && apk add --no-cache "busybox=${BUSYBOX_VERSION}" "busybox-binsh=${BUSYBOX_VERSION}" \
         "ssl_client=${BUSYBOX_VERSION}" "libcrypto3=${OPENSSL_VERSION}" "libssl3=${OPENSSL_VERSION}" \
         "zlib=${ZLIB_VERSION}" musl=1.2.6-r3 musl-utils=1.2.6-r3 "libexpat=${LIBEXPAT_VERSION}" \
         "libx11=${LIBX11_VERSION}" brotli-libs=1.2.1-r0 curl=8.23.0-r0 libcurl=8.23.0-r0 \

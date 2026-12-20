@@ -120,7 +120,9 @@ func TestTheDrainWaitsForTheGatewaysAcknowledgementOfTheRouteSetWithoutTheReplic
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	handlerDone := make(chan error, 1)
-	go func() { handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{}) }()
+	go func() {
+		handlerDone <- client.HandleStream(ctx, stream, readyReplicaObservation, GatewayEndpoint{}, nil)
+	}()
 	stream.send(&tunnelv1.GatewayTunnelMessage{
 		Payload: &tunnelv1.GatewayTunnelMessage_Welcome{Welcome: &tunnelv1.TunnelWelcome{InferenceGatewaySessionId: "session-1"}},
 	})

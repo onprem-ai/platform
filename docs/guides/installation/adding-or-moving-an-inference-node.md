@@ -12,6 +12,7 @@ The machine is yours in both. It keeps its GPUs, its software and its name; only
 
 ## Before you start
 
+- **The machine meets what the inference node needs:** its distribution and Docker, the GPU driver and the NVIDIA Container Toolkit for NVIDIA GPUs, and the memory. The list is in [Installing an inference node](inference-node-installation.md) ("What the machine needs").
 - **The join token in the command is valid for 15 minutes.** Copy the command fresh from the page and run it right away. A command that failed needs a fresh one from the same page.
 - **You run the command as your own user.** It asks for your `sudo` password once, when it installs.
 - **The command checks the control plane's address against the certificate in itself before it changes anything.** A refusal at that point changed nothing.

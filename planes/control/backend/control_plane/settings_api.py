@@ -539,6 +539,38 @@ class ControlPlaneMachineEndpoint(BaseModel):
     #: certificates, once that list is empty. NULL when only the address in effect is
     #: announced.
     address_change: ControlPlaneAddressChange | None
+    control_plane_address_warning: str | None = Field(
+        description=(
+            "Why no inference node on another machine can connect to the address in "
+            "effect (it is this machine's own loopback address: 127.0.0.0/8, ::1 or "
+            "localhost), with where to set one they reach. Null when the address is not "
+            "a loopback address, or when there is none; null does not prove that other "
+            "machines reach it."
+        )
+    )
+
+
+def only_this_machine_reaches(address: str | None) -> str | None:
+    """The warning for an address only the machine itself reaches: a loopback address
+    works for an inference node on the same machine and for no other, so a second
+    inference node's install fails on it."""
+    if address is None:
+        return None
+    if address.lower() == "localhost" or address.lower().endswith(".localhost"):
+        loopback = True
+    else:
+        try:
+            loopback = ipaddress.ip_address(address).is_loopback
+        except ValueError:
+            loopback = False
+    if not loopback:
+        return None
+    return (
+        f"{address} is this machine's own loopback address: only an inference node on "
+        "this machine can connect to it. Before adding an inference node on another "
+        "machine, set an address that machine reaches under Configuration → Network → "
+        "Inference node endpoints."
+    )
 
 
 class InferenceNodeEndpointsView(BaseModel):
@@ -588,6 +620,7 @@ async def _machine_endpoint_view(
             if port is not None
             else None
         ),
+        control_plane_address_warning=only_this_machine_reaches(address),
     )
 
 

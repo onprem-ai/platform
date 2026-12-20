@@ -23,6 +23,7 @@ function model(): PlaygroundModel {
     reasoning: false,
     contextLength: null,
     passthroughSmokeTest: null,
+    passthroughEndpoints: [],
     availability: 'SERVING',
     availabilityReason: null,
     catalogMatched: true,

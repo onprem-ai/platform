@@ -28,6 +28,7 @@ var productionUsageExceptions = map[string]string{
 	"internal/inferenceapitunnel/fakegateway.WithSessionsHeldFrom":                   "fake API-gateway fixture: holds a reconnect before its welcome, for the run-loop test of a break's reported reason (#172)",
 	"internal/managementstream/fakecontrolplane.FakeModelStorage.AddModel":           "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.FakeModelStorage.SHA256SUMS":         "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
+	"internal/managementstream/fakecontrolplane.WithConfirmationWithheld":            "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.ConnectionCount":              "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.PushDesiredState":             "fake control-plane fixture for the management-stream tests and the tests/ dev binary",
 	"internal/managementstream/fakecontrolplane.Server.PushTopology":                 "fake control-plane fixture for the management-stream tests and the tests/ dev binary",

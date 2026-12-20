@@ -81,6 +81,13 @@ both planes use, are in `transport/go` (`tunnel.go`).
   endpoint's request listener: a `CONNECT` with the same headers and the node in
   `X-Onprem-Ai-Inference-Node-Id`. Adding a target kind adds a value to this vocabulary
   and its rule on the node.
+- **Flow control.** Both ends set the same HTTP/2 settings
+  (`TunnelHTTP2Config` in `tunnel.go`): at most 2048 concurrent streams, a 512 KiB
+  window per stream, and a connection window of every stream's window plus 8 MiB. The
+  windows of all streams together never reach the connection's window, so request and
+  response bodies can never use up the window the control stream's messages need: the
+  heartbeats keep flowing whatever the requests carry. The API gateway admits fewer
+  requests per node than the stream limit (`max_concurrent_requests` in its welcome).
 - **The API gateway's side.** The endpoint names its request listener (host:port on the
   compose network) in the `x-inference-node-transport-endpoint` metadata of the
   `ConnectInference` call; the API gateway sends each request for that session there,

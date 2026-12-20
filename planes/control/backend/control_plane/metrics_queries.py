@@ -18,6 +18,7 @@ store answers 503 (``victoria_metrics_or_503``). An empty ``series`` list is a g
 "no such series" answer.
 """
 
+import re
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -112,6 +113,37 @@ def _translated(error: Exception) -> HTTPException:
     )
 
 
+_UNIX_SECONDS = re.compile(r"-?\d+(\.\d+)?")
+
+
+def _time_of(name: str, value: float | str) -> datetime:
+    """A window bound as a time: unix seconds, or an ISO 8601 time with its timezone."""
+    if isinstance(value, float | int):
+        return datetime.fromtimestamp(value, tz=UTC)
+    if _UNIX_SECONDS.fullmatch(value.strip()):
+        # A query string's number arrives as text.
+        return datetime.fromtimestamp(float(value), tz=UTC)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{name} {value!r} is neither unix seconds nor an ISO 8601 time "
+                f"({error}); write it like 1797753600 or '2026-12-20T08:00:00Z'."
+            ),
+        ) from error
+    if parsed.tzinfo is None:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{name} {value!r} names no timezone, so its moment is unclear; add one, "
+                "like '2026-12-20T08:00:00Z' or '2026-12-20T09:00:00+01:00'."
+            ),
+        )
+    return parsed.astimezone(UTC)
+
+
 @router.get("/query", **admin_ui())
 async def query_metrics(
     request: Request,
@@ -136,8 +168,24 @@ async def query_metrics(
 async def query_metrics_range(
     request: Request,
     query: Annotated[str, Query(min_length=1, description="A PromQL/MetricsQL expression.")],
-    start: Annotated[float, Query(description="The window's start, in unix seconds.")],
-    end: Annotated[float, Query(description="The window's end, in unix seconds.")],
+    start: Annotated[
+        float | str,
+        Query(
+            description=(
+                "The window's start: unix seconds, or an ISO 8601 time with its timezone "
+                "('2026-12-20T08:00:00Z'); a time without one is refused (422)."
+            )
+        ),
+    ],
+    end: Annotated[
+        float | str,
+        Query(
+            description=(
+                "The window's end: unix seconds, or an ISO 8601 time with its timezone "
+                "('2026-12-20T09:00:00Z'); a time without one is refused (422)."
+            )
+        ),
+    ],
     step: Annotated[
         str,
         Query(
@@ -157,7 +205,9 @@ async def query_metrics_range(
     store refuses (a wrong expression, too many points) answers 422 with the store's
     reason.
     """
-    if end < start:
+    window_start = _time_of("start", start)
+    window_end = _time_of("end", end)
+    if window_end < window_start:
         raise HTTPException(
             status_code=422,
             detail=f"The window ends ({end}) before it starts ({start}); end must be after start.",
@@ -166,8 +216,8 @@ async def query_metrics_range(
     try:
         result = await queries.query_range(
             query,
-            start=datetime.fromtimestamp(start, tz=UTC),
-            end=datetime.fromtimestamp(end, tz=UTC),
+            start=window_start,
+            end=window_end,
             step=step,
             timeout=USAGE_QUERY_TIMEOUT_SECONDS,
         )

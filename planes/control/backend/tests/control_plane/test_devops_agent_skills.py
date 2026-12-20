@@ -26,9 +26,15 @@ from control_plane.devops_agent.tools import (
 _BODY = "## 1. Step\n\n- Read docs:concepts/alert-coverage.md for the rule.\n"
 
 
+#: The metadata every skill carries; a test of the metadata rules writes its own.
+_METADATA = "metadata:\n  task: check a thing"
+
+
 def _write_skill(root: Path, directory: str, frontmatter: str, body: str = _BODY) -> Path:
     skill_dir = root / directory
     skill_dir.mkdir(parents=True)
+    if "metadata" not in frontmatter:
+        frontmatter = f"{frontmatter}\n{_METADATA}"
     (skill_dir / "SKILL.md").write_text(f"---\n{frontmatter}\n---\n\n{body}", encoding="utf-8")
     return skill_dir
 
@@ -87,6 +93,25 @@ def test_a_folded_yaml_description_is_read_as_one_line(tmp_path: Path) -> None:
             "docs:guides/no-such-topic/keycloak.md names no document",
         ),
         ("empty-body", "name: empty-body\ndescription: d", "", "the body is empty"),
+        ("no-task", "name: no-task\ndescription: d\nmetadata:\n  operations: a.b", _BODY, "metadata.task is missing"),
+        (
+            "bad-operation",
+            "name: bad-operation\ndescription: d\nmetadata:\n  task: t\n  operations: inference_services_change",
+            _BODY,
+            "is not <area>.<operation>",
+        ),
+        (
+            "unlisted-next",
+            "name: unlisted-next\ndescription: d\nmetadata:\n  task: t\n  next.a.b: Do it.",
+            _BODY,
+            "names an operation that metadata.operations does not list",
+        ),
+        (
+            "unknown-key",
+            "name: unknown-key\ndescription: d\nmetadata:\n  task: t\n  owner: me",
+            _BODY,
+            "is not task, operations or next",
+        ),
     ],
 )
 def test_a_skill_that_breaks_a_rule_is_refused_with_the_reason(

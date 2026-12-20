@@ -121,6 +121,17 @@ class DeployProfilePassthroughSmokeTest(BaseModel):
     expected_status: int
 
 
+class DeployProfilePassthroughEndpoint(BaseModel):
+    """One endpoint a passthrough API declares: its method and its full API gateway path
+    (the rendered ``path_prefix``, then the endpoint), sent after the API gateway's base
+    URL as it is."""
+
+    model_config = _ROW_CONFIG
+
+    method: str
+    path: str
+
+
 class DeployProfileBenchmarkFileEntry(BaseModel):
     """One benchmark file of a profile, in short: what it is, when and on which GPUs it
     was measured. ``path`` is relative to the profile; GET
@@ -159,6 +170,7 @@ class DeployProfileListRow(BaseModel):
     release_date: str | None = None
     multimodal: bool = False
     image_input: bool = False
+    image_output: bool = False
     reasoning: bool = False
     tool_use: bool = False
     moe: bool = False
@@ -183,6 +195,7 @@ class DeployProfileListRow(BaseModel):
     shown_ocr_benchmark_file: DeployProfileBenchmarkFileEntry | None = None
     shown_decision_benchmark_file: DeployProfileBenchmarkFileEntry | None = None
     gateway_path: str | None = None
+    passthrough_endpoints: list[DeployProfilePassthroughEndpoint] = []
     passthrough_smoke_test: DeployProfilePassthroughSmokeTest | None = None
     # How many errors and warnings the deploy profile checker reports for the profile.
     check_errors: int

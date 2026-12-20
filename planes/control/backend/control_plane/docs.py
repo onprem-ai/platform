@@ -26,6 +26,7 @@ from control_plane.docs_content import (
     read_download,
 )
 from control_plane.admin_ui import admin_ui
+from control_plane.text_sections import section_numbers, section_text
 
 router = APIRouter(prefix="/api/docs", tags=["documentation"])
 
@@ -57,9 +58,19 @@ async def get_documentation_content(
         description="The directory name of the document's topic, as the index answers it in the "
         "document's `topic`; leave it out for a document whose `topic` is null",
     ),
+    section: int | None = Query(
+        default=None,
+        ge=0,
+        description="Optional. One section of the document, by its number in the answer's "
+        "table_of_contents; leave it out for the whole document",
+    ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> DocumentContent:
-    """One document's frontmatter fields and its markdown body.
+    """One document's frontmatter fields and its markdown body; with `section`, one
+    section of the body. A document longer than 1500 characters starts with its table
+    of contents: its length and its sections (its ## headings, each with what stands
+    under it), each with its number and the character it starts at in the body. A
+    section number the document does not have answers 404 with the ones it has.
 
     README.md is group metadata, never a document. A name carrying path
     separators is refused as a bad request; a well-formed name that names
@@ -77,6 +88,15 @@ async def get_documentation_content(
             + (f", topic {topic!r}" if topic is not None else "")
             + "; the index (/api/docs/index) lists every document with its topic",
         )
+    if section is not None:
+        text = section_text(document.content, section)
+        if text is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"The document {file!r} has no section {section}. Its sections are "
+                f"{', '.join(map(str, section_numbers(document.content)))}.",
+            )
+        document = document.model_copy(update={"content": text})
     return document
 
 

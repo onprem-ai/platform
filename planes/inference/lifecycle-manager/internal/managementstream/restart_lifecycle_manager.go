@@ -53,7 +53,7 @@ func (c *Client) handleRestartLifecycleManager(
 		c.log.WarnContext(ctx, "refused to restart: no service manager starts this inference node again",
 			"request_id", requestID, "code", restartLifecycleManagerUnsupervised)
 	}
-	c.sendOrDrop(ctx, perConnection.outbound, &platformv1.InferenceNodeMessage{
+	perConnection.send(ctx, &platformv1.InferenceNodeMessage{
 		MessageId: uuid.NewString(),
 		SentAt:    timestamppb.Now(),
 		Payload: &platformv1.InferenceNodeMessage_RestartLifecycleManagerResult{

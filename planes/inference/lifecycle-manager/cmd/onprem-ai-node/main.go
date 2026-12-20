@@ -1263,6 +1263,12 @@ func runNode(args []string) error {
 		// tunnel's next connection too.
 		grpctransport.FromDirectory(nodeidentity.In(settings.InferenceNodeDataDirectory), settings.OutboundProxy))
 	tunnelClient.SetOutboundProxy(settings.OutboundProxy)
+	tunnelClient.SetFailureRecorder(func(ctx context.Context, err error, operation string) string {
+		return errorreports.RecordUnexpectedException(ctx, err, errorreports.Site{
+			Domain:    errorreports.DomainInferenceNodes,
+			Operation: operation,
+		})
+	})
 	metrics.SetInferenceAPITunnelSessionEnds(tunnelClient.ConnectionEnds)
 	// Every removal leaves the API gateway's routes, and lets its running
 	// requests finish, before the replica stops.

@@ -10,7 +10,9 @@ thumb), and the desktop got a better product for it. Agent-first designs for
 the harder user first: an agent pays for every character it reads, cannot
 guess what a field means, and does not improvise around a missing operation
 the way a person clicks around a missing button. People get a better product
-for it too.
+for it too. The analogy is not ours alone:
+[Agents First](https://agentsfirst.dev/) (Joshua Baer, 2026) makes the same
+one, after Luke Wroblewski's "Mobile First" (2009).
 
 It is measured the way test driven development measures code: the test says
 what "done" means before the work starts. The specification is a pool of real

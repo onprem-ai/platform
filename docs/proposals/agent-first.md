@@ -102,6 +102,18 @@ agents have as the user of a product or platform" (Mathias Biilmann, Netlify,
 [January 2025](https://biilmann.blog/articles/introducing-ax/)). What this
 proposal takes from it, and what it adds:
 
+- **The method: improve tools with agents, on real tasks.** Anthropic's
+  [Writing effective tools for AI agents](https://www.anthropic.com/research/writing-tools-for-agents)
+  (September 2025) describes the loop this proposal runs: generate many
+  evaluation tasks grounded in real use, each with an outcome a verifier
+  checks; run agents on them and collect calls, tokens, errors and time;
+  read the raw transcripts and not only the agents' feedback, because what
+  they leave out matters; let an agent improve the tools from the
+  transcripts; and keep a held-out test set so the tools do not overfit to
+  the tasks they were improved on. The method is theirs. This proposal makes
+  it the development practice of a whole infrastructure product, adds the
+  four ideas above, injected faults, a task for every incident, and a
+  release gate.
 - **Measure, don't guess.** Microsoft's
   [Developer Agent Experience](https://microsoft.github.io/agent-experience/)
   defines the loop: representative scenarios, a baseline, the gaps, targeted

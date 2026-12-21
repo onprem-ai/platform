@@ -21,7 +21,7 @@ Most of the result is decided by reading, before any GPU time. Read what this mo
 
 ## Check the answers first
 
-A faster model that answers worse is a failed result. With the baseline settings, run the answer checks of [Adding a new model](./adding-a-new-model.md), "Check the answers", and repeat them in every round that can change answers (precision, quantization, speculative settings that are not lossless).
+A faster model that answers worse is a failed result. With the baseline settings, run the answer checks of [Adding a new model](./adding-a-new-model.md), "Check the answers": the capability tests (`inference_services_change`, operation `capability_tests_run`, [Capability tests](./capability-tests.md)) once per reasoning mode, then the checks they do not cover. Repeat them in every round that can change answers (precision, quantization, speculative settings that are not lossless).
 
 ## The probe
 

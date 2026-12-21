@@ -1,10 +1,11 @@
 ---
 name: investigate-failing-model
 description: >-
-  Find out why a deployed model does not serve, fails requests, or is slow: its
-  replicas' stages and reasons, error reports, logs, containers, GPU processes and
-  metrics, then the likely cause and the next step. Use when the operator says a model
-  is down, unavailable, degraded, failing, stuck deploying, slow, or giving errors.
+  Find out why a deployed model does not serve, fails requests, answers wrongly, or is
+  slow: its replicas' stages and reasons, error reports, logs, containers, GPU processes,
+  metrics and capability tests, then the likely cause and the next step. Use when the
+  operator says a model is down, unavailable, degraded, failing, stuck deploying, slow,
+  giving errors, or that its tool calls, streamed answers or picture input do not work.
 metadata:
   task: a model that fails or is slow
 ---
@@ -53,7 +54,26 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - Which replica a request reached: docs:concepts/replica-routing.md.
 - To measure speed, or to make it faster: the skill `optimize-model`.
 
-## 5. Answer
+## 5. Serving, but the answers are wrong
+
+When clients get answers that their code cannot use (a tool call that arrives as text, a
+tool choice setting the model ignores, streamed tool calls a client merges, a picture not seen,
+template tokens in the text):
+
+- Run the capability tests (`inference_services_change`, operation
+  `capability_tests_run`), once per reasoning mode: pass or fail per case, with what the
+  model answered (docs:guides/models-and-deployments/capability-tests.md). They send test
+  requests to the serving model: tell the operator before you run them.
+- When only some requests fail and the service has several replicas, run them against each
+  replica (its `inference_service_replica_id`) to find the one that differs.
+- A failed case names the defect: the guide's "When a case fails" says where its fix lives
+  (the engine image, a parser, the chat template). The fix is a change to the deploy
+  profile: the skill `optimize-model` works in a draft.
+- Every case passes and the defect is real: the set has a gap. Write down the smallest
+  request that shows it, and offer to report it (the guide's "When the set misses a
+  defect").
+
+## 6. Answer
 
 - What fails, where (by the control plane's ids), since when, and the evidence.
 - The likely cause, how sure you are, and what would confirm it.

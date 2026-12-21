@@ -80,7 +80,7 @@ docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 A faster model that answers worse is a failed result. With the baseline settings, run the
 capability tests (`inference_services_change`, operation `capability_tests_run`) once per
-reasoning mode: they check tool calls under every `tool_choice`, parallel and streamed calls,
+reasoning mode: they check tool calls under every tool choice setting, parallel and streamed calls,
 an answer built from a tool result, pictures and text free of parser markup, and answer pass
 or fail per case (docs:guides/models-and-deployments/capability-tests.md). Record every failed
 case. Then check what they do not cover, through the path clients use: every other input type

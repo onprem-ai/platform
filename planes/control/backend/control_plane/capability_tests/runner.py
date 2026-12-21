@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import time
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict
 
@@ -83,7 +84,7 @@ async def _verdict_of(case: CapabilityTestCase, gateway: ModelGateway, streaming
 
 
 async def run_capability_tests(
-    gateway: ModelGateway, suites: list[CapabilityTestSuite] | list[str]
+    gateway: ModelGateway, suites: Sequence[str]
 ) -> list[CapabilityTestResult]:
     """Run every case of ``suites`` and answer one result per case and streaming
     mode, in the set's order."""

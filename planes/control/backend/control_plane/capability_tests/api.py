@@ -69,18 +69,22 @@ class RunCapabilityTestsRequest(BaseModel):
             "The suites to run: chat (system, developer and plain messages), tools (one "
             "and several tools, parallel calls and the order of streamed calls, a tool "
             "result used in the answer, every tool_choice, a tool loop), vision "
-            "(pictures the test draws), vision-tools, integrity (no parser markup in "
+            "(pictures the test draws), vision-tools (a tool call whose arguments come "
+            "from a picture), integrity (no parser markup in "
             "the text, answers that end, no repetition, reasoning effort levels), "
             "embeddings. Omit it to run the suites that fit what the deploy profile "
-            "declares under model.capabilities. Name one suite to keep a run short."
+            "declares under model.capabilities. A suite named here runs whatever the "
+            "profile declares, and its cases fail on a model that cannot do them. "
+            "Name one suite to keep a run short."
         ),
     )
     extra_request_fields: dict[str, Any] | None = Field(
         default=None,
         description=(
             "Fields added to every chat completion request of the run, for a setting "
-            "the model reads from the request. Run the set once per reasoning mode "
-            'this way, for example {"chat_template_kwargs": {"thinking": false}} for a '
+            "the model reads from the request. One call tests one reasoning mode: call "
+            "once per mode, each with that mode's fields, for example"
+            ' {"chat_template_kwargs": {"thinking": false}} for a '
             "model whose chat template takes that switch. A field a case sets itself "
             "(messages, tools, tool_choice) is not replaced."
         ),
@@ -194,32 +198,37 @@ async def run_inference_service_capability_tests(
 ) -> CapabilityTestReport:
     """Run the capability tests of a deployed model: fixed requests, pass or fail per case.
 
-    The requests go through the API gateway, the way a client's do, to a replica that
-    serves; the model answers them next to its clients' requests, a few at a time.
-    They check the serving stack, not how clever the model is: a tool call arrives as
-    structured tool_calls under every tool_choice (auto, required, a named tool,
-    none), streamed tool calls are numbered in the order they arrive, a tool result
-    is used, a tool loop ends in an answer, a picture is seen, the text holds no
-    parser markup and ends on its own, embeddings come back. Every chat case runs
-    twice, streamed and not streamed.
+    The requests go through the API gateway, the way a client's do, to whichever
+    replica of the service the gateway routes each one to. The model answers them next
+    to its clients' requests, four cases at a time, so clients may wait a little
+    longer while a run lasts. They check the serving stack, not how clever the model
+    is: a tool call arrives as structured tool_calls under every tool_choice (auto,
+    required, a named tool, none), streamed tool calls are numbered in the order they
+    arrive, a tool result is used, a tool loop ends in an answer, a picture is seen,
+    the text holds no leaked template or parser tokens and stops by itself instead
+    of at the token limit, embeddings come back. Every case that sends chat
+    completions runs twice, streamed and not streamed.
 
-    Each result has an outcome (passed, failed, or not-applicable for a case the
-    model has nothing to test with) and a detail that quotes what the model answered.
-    Nothing is stored and nothing is changed: the answer is the whole record. A run
-    of every suite takes from under a minute to several minutes with a reasoning
-    model; name one suite to keep a call short.
+    Each result has an outcome and a detail that quotes what the model answered:
+    passed, failed, or not-applicable when the model lacks what the case compares
+    (a model without reasoning effort levels). Answers vary between runs: run a case
+    that failed once again before acting on it. The control plane stores no result
+    and changes no setting: the answer is the whole record. The requests count in
+    the usage figures like any client's, under the API gateway key
+    service-capability-test. A run of every suite takes from under a minute to
+    several minutes with a reasoning model; name one suite to keep a call short.
 
     Refusals: 404 for an inference service that does not exist; 409 while no replica
-    of it serves (wait, then run again), for a deploy profile that cannot be read,
-    and for a model without an OpenAI API.
+    of it serves (wait, then run again), when the files the service was deployed
+    with cannot be read (the answer says why), and for a model whose deploy profile
+    declares no OpenAI-compatible API.
     """
     target = await _target_of(request, database_session, run_request.inference_service_id)
     # The run takes minutes and reads nothing more: the connection goes back now.
     await database_session.close()
-    suites = [
-        suite
-        for suite in CAPABILITY_TEST_SUITES
-        if suite in (run_request.suites or target.declared_suites)
+    wanted_suites = run_request.suites or target.declared_suites
+    suites: list[CapabilityTestSuite] = [
+        suite for suite in CAPABILITY_TEST_SUITES if suite in wanted_suites
     ]
     api_key = _api_gateway_key(request)
     async with await internal_service_http_client(

@@ -305,7 +305,8 @@ async def _streamed_answer(response: httpx.Response) -> ChatAnswer:
             for part in delta.get("tool_calls") or []:
                 if not isinstance(part, dict):
                     continue
-                function = part.get("function") if isinstance(part.get("function"), dict) else {}
+                function_part = part.get("function")
+                function: dict[str, Any] = function_part if isinstance(function_part, dict) else {}
                 index = part.get("index")
                 index = index if isinstance(index, int) and not isinstance(index, bool) else None
                 name = _text_of(function.get("name"))

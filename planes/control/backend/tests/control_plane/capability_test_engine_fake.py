@@ -1,4 +1,4 @@
-"""A fake engine behind the API gateway for the capability tests' own tests.
+"""A fake engine behind an OpenAI-compatible endpoint, for the capability tests' own tests.
 
 ``FakeEngine`` answers ``POST /v1/chat/completions`` and ``POST /v1/embeddings`` the
 way a sound engine answers the capability test cases, streamed or whole. Each defect a

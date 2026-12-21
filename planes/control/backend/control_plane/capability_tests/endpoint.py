@@ -1,8 +1,10 @@
-"""The capability tests' client of the API gateway: one request, one typed answer.
+"""The capability tests' client of one OpenAI-compatible endpoint: one request, one
+typed answer.
 
-A case sends a chat completion or an embeddings request the way a client does,
-through the API gateway with an API gateway key, and reads the answer as a
-``ChatAnswer``: the text, the reasoning, the tool calls and the finish reason, the
+The endpoint is a base address that ends in ``/v1``: the API gateway for a deployed
+model, the gateway's path to one replica, or an address outside this deployment. A
+case sends a chat completion or an embeddings request the way a client does, and
+reads the answer as a ``ChatAnswer``: the text, the reasoning, the tool calls and the finish reason, the
 same shape whether the answer was streamed or not. A streamed answer is put together
 the way the OpenAI client libraries do it (a tool call's parts are joined by their
 ``index``), and it also keeps the ``index`` every call started with, in arrival
@@ -19,8 +21,10 @@ from pydantic import BaseModel, ConfigDict
 
 from control_plane.outbound_http import AsyncHttpClient
 
-OPENAI_CHAT_COMPLETIONS_PATH = "/v1/chat/completions"
-OPENAI_EMBEDDINGS_PATH = "/v1/embeddings"
+#: Paths below an OpenAI-compatible base address, which ends in ``/v1``.
+CHAT_COMPLETIONS_PATH = "/chat/completions"
+EMBEDDINGS_PATH = "/embeddings"
+MODELS_PATH = "/models"
 
 #: The longest answer text a failure's detail quotes: enough to show what the engine
 #: answered, short enough that a whole run stays readable.
@@ -37,9 +41,9 @@ def cropped(text: str, limit: int = MAXIMUM_QUOTED_CHARACTERS) -> str:
     return text[:limit] + SHORTENED_MARK
 
 
-class GatewayRequestFailed(Exception):
-    """A request the API gateway did not answer with a 2xx, with the complete reason:
-    the status and the answer's body, or the transport error."""
+class EndpointRequestFailed(Exception):
+    """A request the endpoint did not answer with a 2xx, with the complete reason: the
+    status and the answer's body, or the transport error."""
 
 
 class ToolCall(BaseModel):
@@ -100,52 +104,71 @@ class ChatAnswer(BaseModel):
         return message
 
 
-class ModelGateway:
-    """One deployed model, reached through the API gateway with one key."""
+class OpenAiEndpoint:
+    """One model at one OpenAI-compatible endpoint, with the key it asks for, if any."""
 
     def __init__(
         self,
         *,
         client: AsyncHttpClient,
-        gateway_base_url: str,
-        api_key: str,
-        routing_model_id: str,
+        openai_base_url: str,
+        api_key: str | None,
+        model: str,
         extra_request_fields: dict[str, Any],
     ) -> None:
         self._client = client
-        self._base_url = gateway_base_url.rstrip("/")
+        self._base_url = openai_base_url.rstrip("/")
         self._api_key = api_key
-        self._routing_model_id = routing_model_id
+        self._model = model
         self._extra_request_fields = extra_request_fields
 
+    @staticmethod
+    async def first_served_model(
+        client: AsyncHttpClient, openai_base_url: str, api_key: str | None
+    ) -> str:
+        """The first model name the endpoint lists (``GET <base>/models``): the name
+        to send to an engine that is reached directly and serves one model.
+
+        Raises ``EndpointRequestFailed`` with the complete reason.
+        """
+        url = openai_base_url.rstrip("/") + MODELS_PATH
+        try:
+            response = await client.get(url, headers=_headers(api_key))
+        except httpx.HTTPError as error:
+            raise _transport_failure(error, api_key) from error
+        if not 200 <= response.status_code < 300:
+            raise _failure(response.status_code, response.text, api_key)
+        data = _json_of(response.text).get("data")
+        first = data[0] if isinstance(data, list) and data else None
+        name = first.get("id") if isinstance(first, dict) else None
+        if not isinstance(name, str) or not name:
+            raise EndpointRequestFailed(
+                f"the model list names no model: {cropped(_without_the_key(response.text, api_key))}"
+            )
+        return name
+
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self._api_key}"}
+        return _headers(self._api_key)
 
-    def _without_the_key(self, text: str) -> str:
-        return text.replace(self._api_key, "[the API gateway key]")
+    def _failure(self, status_code: int, body: str) -> EndpointRequestFailed:
+        return _failure(status_code, body, self._api_key)
 
-    def _failure(self, status_code: int, body: str) -> GatewayRequestFailed:
-        answered = cropped(self._without_the_key(body)) if body.strip() else "an empty body"
-        return GatewayRequestFailed(f"HTTP {status_code}: {answered}")
-
-    def _transport_failure(self, error: httpx.HTTPError) -> GatewayRequestFailed:
-        return GatewayRequestFailed(
-            self._without_the_key(f"no answer from the API gateway: {type(error).__name__}: {error}")
-        )
+    def _transport_failure(self, error: httpx.HTTPError) -> EndpointRequestFailed:
+        return _transport_failure(error, self._api_key)
 
     async def chat(self, body: dict[str, Any], *, streaming: bool) -> ChatAnswer:
         """Send one chat completion and answer what the model said.
 
         The caller's extra request fields go into every request; a field the case
-        sets itself wins. Raises ``GatewayRequestFailed`` with the complete reason.
+        sets itself wins. Raises ``EndpointRequestFailed`` with the complete reason.
         """
         request = {
             **self._extra_request_fields,
             **body,
-            "model": self._routing_model_id,
+            "model": self._model,
             "stream": streaming,
         }
-        url = self._base_url + OPENAI_CHAT_COMPLETIONS_PATH
+        url = self._base_url + CHAT_COMPLETIONS_PATH
         try:
             if not streaming:
                 response = await self._client.post(url, json=request, headers=self._headers())
@@ -168,12 +191,12 @@ class ModelGateway:
     async def embeddings(self, texts: str | list[str]) -> list[list[float]]:
         """The vectors of ``texts``, in the order of the answer's ``index``.
 
-        Raises ``GatewayRequestFailed`` with the complete reason.
+        Raises ``EndpointRequestFailed`` with the complete reason.
         """
-        request = {"model": self._routing_model_id, "input": texts}
+        request = {"model": self._model, "input": texts}
         try:
             response = await self._client.post(
-                self._base_url + OPENAI_EMBEDDINGS_PATH, json=request, headers=self._headers()
+                self._base_url + EMBEDDINGS_PATH, json=request, headers=self._headers()
             )
         except httpx.HTTPError as error:
             raise self._transport_failure(error) from error
@@ -181,7 +204,7 @@ class ModelGateway:
             raise self._failure(response.status_code, response.text)
         data = _json_of(response.text).get("data")
         if not isinstance(data, list):
-            raise GatewayRequestFailed(
+            raise EndpointRequestFailed(
                 f"the embeddings answer holds no data list: {cropped(response.text)}"
             )
         vectors: list[list[float]] = []
@@ -191,7 +214,7 @@ class ModelGateway:
                 isinstance(value, (int, float)) and not isinstance(value, bool)
                 for value in embedding
             ):
-                raise GatewayRequestFailed(
+                raise EndpointRequestFailed(
                     "an entry of the embeddings answer holds no list of numbers as its "
                     f"embedding: {cropped(json.dumps(entry))}"
                 )
@@ -199,15 +222,34 @@ class ModelGateway:
         return vectors
 
 
+def _headers(api_key: str | None) -> dict[str, str]:
+    return {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+
+def _without_the_key(text: str, api_key: str | None) -> str:
+    return text.replace(api_key, "[the API key]") if api_key else text
+
+
+def _failure(status_code: int, body: str, api_key: str | None) -> EndpointRequestFailed:
+    answered = cropped(_without_the_key(body, api_key)) if body.strip() else "an empty body"
+    return EndpointRequestFailed(f"HTTP {status_code}: {answered}")
+
+
+def _transport_failure(error: httpx.HTTPError, api_key: str | None) -> EndpointRequestFailed:
+    return EndpointRequestFailed(
+        _without_the_key(f"no answer from the endpoint: {type(error).__name__}: {error}", api_key)
+    )
+
+
 def _json_of(text: str) -> dict[str, Any]:
     try:
         parsed = json.loads(text)
     except ValueError as error:
-        raise GatewayRequestFailed(
+        raise EndpointRequestFailed(
             f"the answer is not JSON ({error}): {cropped(text)}"
         ) from error
     if not isinstance(parsed, dict):
-        raise GatewayRequestFailed(f"the answer is not a JSON object: {cropped(text)}")
+        raise EndpointRequestFailed(f"the answer is not a JSON object: {cropped(text)}")
     return parsed
 
 
@@ -229,18 +271,18 @@ def _reasoning_of(message: dict[str, Any]) -> str:
 def _whole_answer(body: dict[str, Any]) -> ChatAnswer:
     choices = body.get("choices")
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise GatewayRequestFailed(f"the answer holds no choice: {cropped(json.dumps(body))}")
+        raise EndpointRequestFailed(f"the answer holds no choice: {cropped(json.dumps(body))}")
     choice = choices[0]
     message = choice.get("message")
     if not isinstance(message, dict):
-        raise GatewayRequestFailed(
+        raise EndpointRequestFailed(
             f"the answer's choice holds no message: {cropped(json.dumps(body))}"
         )
     tool_calls: list[ToolCall] = []
     for entry in message.get("tool_calls") or []:
         function = entry.get("function") if isinstance(entry, dict) else None
         if not isinstance(function, dict):
-            raise GatewayRequestFailed(
+            raise EndpointRequestFailed(
                 f"a tool call of the answer holds no function: {cropped(json.dumps(body))}"
             )
         call_id = entry.get("id")

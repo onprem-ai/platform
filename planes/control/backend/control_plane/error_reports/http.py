@@ -99,6 +99,9 @@ _ENV_FILE_TEXT_BODY_KEY = "env_file_text"
 # may hold a secret an operator wrote into it by hand: both are replaced the same way.
 _SECRET_TEXT_BODY_KEYS_BY_PATH_PREFIX = {
     _ENV_FILE_COMMANDS_PATH_PREFIX: (_ENV_FILE_TEXT_BODY_KEY,),
+    # The key of an endpoint outside this deployment, sent to have it tested: often
+    # shorter than the free-text rule's 32 characters.
+    "/api/v1/inference-services/capability-tests/": ("endpoint_api_key",),
     "/api/v1/alert-notifications/": (
         "alertmanager_dotenv",
         "alertmanager_config",

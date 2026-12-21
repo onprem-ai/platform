@@ -1,7 +1,7 @@
 """Running the capability test cases against one deployed model.
 
 ``run_capability_tests`` runs the cases of the wanted suites through one
-``ModelGateway`` and answers one result per case and streaming mode, in the set's
+``OpenAiEndpoint`` and answers one result per case and streaming mode, in the set's
 order. A few cases run at a time: a deployed model serves clients while it is tested,
 and the cases are independent of each other. A case that cannot get an answer is a
 failed case with the complete reason, never an exception of the run.
@@ -24,7 +24,7 @@ from control_plane.capability_tests.cases import (
     CapabilityTestSuite,
     Verdict,
 )
-from control_plane.capability_tests.gateway import GatewayRequestFailed, ModelGateway, cropped
+from control_plane.capability_tests.endpoint import EndpointRequestFailed, OpenAiEndpoint, cropped
 
 #: How many cases run at a time against the model.
 CASES_AT_A_TIME = 4
@@ -73,18 +73,20 @@ def suites_of_capabilities(capabilities: AiDeployCapabilities) -> list[Capabilit
     return suites
 
 
-async def _verdict_of(case: CapabilityTestCase, gateway: ModelGateway, streaming: bool) -> Verdict:
+async def _verdict_of(
+    case: CapabilityTestCase, endpoint: OpenAiEndpoint, streaming: bool
+) -> Verdict:
     try:
         if case.chat is not None:
-            return await case.chat(functools.partial(gateway.chat, streaming=streaming))
+            return await case.chat(functools.partial(endpoint.chat, streaming=streaming))
         assert case.embed is not None  # a case holds exactly one of the two
-        return await case.embed(gateway.embeddings)
-    except GatewayRequestFailed as failed:
+        return await case.embed(endpoint.embeddings)
+    except EndpointRequestFailed as failed:
         return Verdict(outcome="failed", detail=str(failed))
 
 
 async def run_capability_tests(
-    gateway: ModelGateway, suites: Sequence[str]
+    endpoint: OpenAiEndpoint, suites: Sequence[str]
 ) -> list[CapabilityTestResult]:
     """Run every case of ``suites`` and answer one result per case and streaming
     mode, in the set's order."""
@@ -99,7 +101,7 @@ async def run_capability_tests(
     async def run_one(case: CapabilityTestCase, streaming: bool) -> CapabilityTestResult:
         async with at_a_time:
             started = time.monotonic()
-            verdict = await _verdict_of(case, gateway, streaming)
+            verdict = await _verdict_of(case, endpoint, streaming)
             return CapabilityTestResult(
                 suite=case.suite,
                 case=case.name,

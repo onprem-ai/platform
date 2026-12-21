@@ -1,6 +1,6 @@
 """The capability tests: each case passes on a sound engine and fails on its defect.
 
-Every test runs the real cases through the real gateway client against
+Every test runs the real cases through the real endpoint client against
 ``FakeEngine`` (``capability_test_engine_fake.py``), which answers the way an engine
 does, streamed or whole. A test switches one defect on and names the cases that must
 fail, so a case that stops catching its defect fails here.
@@ -12,17 +12,22 @@ import httpx
 import pytest
 
 from control_plane.ai_deploy_profiles import AiDeployCapabilities
+from pydantic import ValidationError
+
 from control_plane.capability_tests import (
     CAPABILITY_TEST_CASES,
     CAPABILITY_TEST_SUITES,
     CapabilityTestResult,
-    ModelGateway,
+    EndpointRequestFailed,
+    OpenAiEndpoint,
     run_capability_tests,
     suites_of_capabilities,
 )
+from control_plane.capability_tests.api import RunCapabilityTestsRequest
+from control_plane.error_reports.http import _body_as_captured
 from tests.control_plane.capability_test_engine_fake import FakeEngine
 
-GATEWAY = "http://api-gateway.test"
+ENDPOINT = "http://api-gateway.test/v1"
 
 
 async def _run(
@@ -31,14 +36,14 @@ async def _run(
     extra_request_fields: dict[str, object] | None = None,
 ) -> list[CapabilityTestResult]:
     async with httpx.AsyncClient(transport=engine.transport()) as client:
-        gateway = ModelGateway(
+        endpoint = OpenAiEndpoint(
             client=client,
-            gateway_base_url=GATEWAY,
+            openai_base_url=ENDPOINT,
             api_key="___probe___key",
-            routing_model_id="___probe___model",
+            model="___probe___model",
             extra_request_fields=extra_request_fields or {},
         )
-        return await run_capability_tests(gateway, suites)
+        return await run_capability_tests(endpoint, suites)
 
 
 def _failed(results: list[CapabilityTestResult]) -> set[tuple[str, bool]]:
@@ -310,7 +315,7 @@ async def test_a_batch_answered_with_one_vector_fails_the_batch_case() -> None:
     assert _failed(results) == {("batch_embedding", False)}
 
 
-# -- the gateway client -----------------------------------------------------------
+# -- the endpoint client ----------------------------------------------------------
 
 
 async def test_a_refused_request_fails_the_case_with_the_status_and_the_whole_reason() -> None:
@@ -329,14 +334,14 @@ async def test_a_request_that_gets_no_answer_fails_the_case_with_the_transport_e
         raise httpx.ConnectError("connection refused", request=request)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
-        gateway = ModelGateway(
+        endpoint = OpenAiEndpoint(
             client=client,
-            gateway_base_url=GATEWAY,
+            openai_base_url=ENDPOINT,
             api_key="___probe___key",
-            routing_model_id="___probe___model",
+            model="___probe___model",
             extra_request_fields={},
         )
-        results = await run_capability_tests(gateway, ["chat"])
+        results = await run_capability_tests(endpoint, ["chat"])
 
     assert {result.outcome for result in results} == {"failed"}
     assert "ConnectError: connection refused" in results[0].detail
@@ -405,3 +410,106 @@ def test_the_suites_follow_what_the_deploy_profile_declares(
     capabilities: AiDeployCapabilities, suites: list[str]
 ) -> None:
     assert suites_of_capabilities(capabilities) == suites
+
+
+# -- an endpoint without a key, and one that names its own model ------------------
+
+
+async def test_an_endpoint_without_a_key_sends_no_authorization_header() -> None:
+    engine = FakeEngine()
+    async with httpx.AsyncClient(transport=engine.transport()) as client:
+        endpoint = OpenAiEndpoint(
+            client=client,
+            openai_base_url=ENDPOINT,
+            api_key=None,
+            model="___probe___model",
+            extra_request_fields={},
+        )
+        results = await run_capability_tests(endpoint, ["chat"])
+
+    assert {result.outcome for result in results} == {"passed"}
+    assert all("authorization" not in request["headers"] for request in engine.requests)
+
+
+async def test_the_first_model_an_endpoint_serves_is_read_from_its_model_list() -> None:
+    def models(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"data": [{"id": "served-name"}, {"id": "other"}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(models)) as client:
+        assert await OpenAiEndpoint.first_served_model(client, ENDPOINT, "___probe___key") == (
+            "served-name"
+        )
+
+
+async def test_a_model_list_that_is_refused_says_so_with_the_status_and_the_reason() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="replica is not routable")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+        with pytest.raises(EndpointRequestFailed, match="HTTP 503: replica is not routable"):
+            await OpenAiEndpoint.first_served_model(client, ENDPOINT, "___probe___key")
+
+
+# -- the run request: exactly one target -------------------------------------------
+
+
+def _request(**fields: object) -> RunCapabilityTestsRequest:
+    return RunCapabilityTestsRequest.model_validate(fields)
+
+
+def test_a_run_names_an_inference_service_a_replica_or_an_endpoint() -> None:
+    assert _request(inference_service_id="svc").inference_service_id == "svc"
+    assert _request(inference_service_replica_id="rep").inference_service_replica_id == "rep"
+    outside = _request(
+        endpoint_base_url="https://llm.example.com/v1",
+        endpoint_model="some-model",
+        endpoint_api_key="___probe___key",
+        suites=["tools"],
+    )
+    assert outside.endpoint_api_key is not None
+    assert outside.endpoint_api_key.get_secret_value() == "___probe___key"
+    # The key never shows in the request's own text: a log line, a trace's locals.
+    assert "___probe___key" not in repr(outside)
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({}, "exactly one"),
+        ({"inference_service_id": "svc", "inference_service_replica_id": "rep"}, "exactly one"),
+        (
+            {"inference_service_id": "svc", "endpoint_base_url": "https://llm.example.com/v1"},
+            "exactly one",
+        ),
+        ({"endpoint_base_url": "https://llm.example.com/v1", "suites": ["chat"]}, "endpoint_model"),
+        (
+            {"endpoint_base_url": "https://llm.example.com/v1", "endpoint_model": "m"},
+            "suites",
+        ),
+        (
+            {"endpoint_base_url": "ftp://llm.example.com/v1", "endpoint_model": "m", "suites": ["chat"]},
+            "http",
+        ),
+        ({"inference_service_id": "svc", "endpoint_api_key": "k"}, "endpoint_base_url"),
+        ({"inference_service_id": "svc", "endpoint_model": "m"}, "endpoint_base_url"),
+    ],
+)
+def test_a_run_request_that_does_not_name_one_whole_target_is_refused(
+    fields: dict[str, object], reason: str
+) -> None:
+    with pytest.raises(ValidationError, match=reason):
+        _request(**fields)
+
+
+def test_an_error_report_never_keeps_the_endpoint_key_of_a_run_request() -> None:
+    body = (
+        '{"endpoint_base_url": "https://llm.example.com/v1", "endpoint_model": "m", '
+        '"endpoint_api_key": "sk-short", "suites": ["chat"]}'
+    )
+
+    captured = _body_as_captured("/api/v1/inference-services/capability-tests/run", body)
+
+    assert captured is not None
+    assert "sk-short" not in captured
+    assert "https://llm.example.com/v1" in captured

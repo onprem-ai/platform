@@ -1,7 +1,7 @@
 ---
 title: Capability tests
 order: 23
-description: Test what a deployed model's API does with a fixed set of requests (tool calls under every tool_choice, streamed tool calls, pictures, clean text, embeddings), read the result per case, and run the set once per reasoning mode.
+description: Test what a model's API does with a fixed set of requests (tool calls under every tool_choice, streamed tool calls, pictures, clean text, embeddings), against an inference service, one replica or an endpoint outside the platform, and read the result per case.
 ---
 
 A model that starts and answers "hello" can still fail its clients: a tool call that arrives as text, a `tool_choice` the engine ignores, two streamed tool calls a client merges into one. The capability tests send a fixed set of requests to a deployed model and answer pass or fail per case. They check the serving stack (the engine, its parsers, the chat template), not how clever the model is. The smoke test asks whether a model answers at all, and a benchmark how fast ([Measuring model performance](./measuring-model-performance.md)).
@@ -10,15 +10,21 @@ Run them after the first deploy of a new profile, and again after every change t
 
 ## Run them
 
-Use `inference_services_change`, operation `capability_tests_run`, with the `inference_service_id` of a service that has a replica serving. Over HTTP it is `POST /api/v1/inference-services/capability-tests/run`.
+Use `inference_services_change`, operation `capability_tests_run`. Over HTTP it is `POST /api/v1/inference-services/capability-tests/run`. Name exactly one target:
 
-The requests go through the API gateway, the way a client's do, a few at a time. The model answers them next to its clients' requests. Nothing is stored and nothing is changed: the answer is the whole record, so write a failed case into the profile's journal.
+| Target | Name it with | The requests go |
+|---|---|---|
+| An inference service | `inference_service_id` | through the API gateway by the model's name, the way a client's do. With several replicas the gateway chooses one per request. |
+| One replica | `inference_service_replica_id` | through the API gateway's path to exactly that replica ([Requests to One Service or Replica](../inference-api/one-service-or-replica.md)). Use it when one replica answers differently from the others. |
+| An endpoint outside the platform | `endpoint_base_url`, `endpoint_model`, and `endpoint_api_key` when it asks for one | from the control plane to that address, which ends in `/v1`. Use it to test another OpenAI-compatible API with the same set, or to compare a deployed model with the API it replaces. Name the `suites`: such an endpoint has no deploy profile. |
+
+Four cases run at a time. A deployed model answers them next to its clients' requests. Nothing is stored and nothing is changed: the answer is the whole record, so write a failed case into the profile's journal. An endpoint's key is used for the run only.
 
 A run of every suite takes from under a minute to several minutes with a reasoning model. Name one suite in `suites` to keep a call short.
 
 ## The suites
 
-Without `suites`, a run takes the suites that fit what the deploy profile declares under `model.capabilities`: `chat` and `integrity` for a model that answers in text, `tools` with `tool_use`, `vision` with `image` input, `vision-tools` with both, `embeddings` with `embedding`. Name a suite to run it whatever the profile declares.
+Without `suites`, a run against an inference service or a replica takes the suites that fit what the deploy profile declares under `model.capabilities`: `chat` and `integrity` for a model that answers in text, `tools` with `tool_use`, `vision` with `image` input, `vision-tools` with both, `embeddings` with `embedding`. Name a suite to run it whatever the profile declares.
 
 Every chat case runs twice, streamed and not streamed: an engine parses the two with different code.
 

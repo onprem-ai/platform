@@ -1,5 +1,6 @@
-"""Capability tests: a fixed set of requests that check what a deployed model's API
-does, through the API gateway, the way a client meets it.
+"""Capability tests: a fixed set of requests that check what a model's API does, the
+way a client meets it: a deployed inference service or one of its replicas through
+the API gateway, or an OpenAI-compatible endpoint outside this deployment.
 
 The smoke test asks whether a model answers at all, and a replica benchmark how fast.
 The capability tests ask whether the serving stack does what clients rely on: tool
@@ -16,7 +17,7 @@ from control_plane.capability_tests.cases import (
     CapabilityTestCase,
     CapabilityTestSuite,
 )
-from control_plane.capability_tests.gateway import ChatAnswer, GatewayRequestFailed, ModelGateway
+from control_plane.capability_tests.endpoint import ChatAnswer, EndpointRequestFailed, OpenAiEndpoint
 from control_plane.capability_tests.runner import (
     CapabilityTestResult,
     run_capability_tests,
@@ -30,8 +31,8 @@ __all__ = [
     "CapabilityTestResult",
     "CapabilityTestSuite",
     "ChatAnswer",
-    "GatewayRequestFailed",
-    "ModelGateway",
+    "EndpointRequestFailed",
+    "OpenAiEndpoint",
     "router",
     "run_capability_tests",
     "suites_of_capabilities",

@@ -21,9 +21,9 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from control_plane.capability_tests.gateway import (
+from control_plane.capability_tests.endpoint import (
     ChatAnswer,
-    GatewayRequestFailed,
+    EndpointRequestFailed,
     ToolCall,
     cropped,
 )
@@ -973,7 +973,7 @@ async def reasoning_effort_levels_distinct(chat: Chat) -> Verdict:
                     "chat_template_kwargs": chat_template_kwargs,
                 }
             )
-        except GatewayRequestFailed as refused:
+        except EndpointRequestFailed as refused:
             return Verdict(
                 outcome="not-applicable",
                 detail=f"the engine does not take reasoning effort {level!r}: {refused}",

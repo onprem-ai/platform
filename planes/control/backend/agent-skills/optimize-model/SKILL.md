@@ -82,10 +82,13 @@ A faster model that answers worse is a failed result. With the baseline settings
 capability tests (`inference_services_change`, operation `capability_tests_run`) once per
 reasoning mode: they check tool calls under every tool choice setting, parallel and streamed calls,
 an answer built from a tool result, pictures and text free of parser markup, and answer pass
-or fail per case (docs:guides/models-and-deployments/capability-tests.md). Record every failed
-case. Then check what they do not cover, through the path clients use: every other input type
+or fail per case (docs:guides/models-and-deployments/capability-tests.md). A newly released
+model often fails one of them. Record every failed case, and fix it before you measure (the
+guide's "When a case fails"). Then check what they do not cover, through the path clients use: every other input type
 and API the card claims, a fixed set of short questions with known answers repeated several
-times, and a hidden fact at increasing context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
+times, and a hidden fact at increasing context lengths up to the card's maximum. A defect of the serving
+stack that these find and the capability tests passed over is a gap in the set: tell the
+operator and offer to report it (the guide's "When the set misses a defect"). Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
 weights, KV cache tokens, kernels and backends chosen, every warning. Repeat the checks in
 every round that can change answers: precision, quantization, speculative settings that are
 not lossless.

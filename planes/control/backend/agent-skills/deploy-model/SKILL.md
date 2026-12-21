@@ -68,6 +68,12 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 - A replica that is Blocked or Failed: read its reason and its error report
   (`error_reports_read`, operation `get`), then follow the skill
   `investigate-failing-model`.
+- A profile deployed here for the first time, or redeployed on another revision: offer to
+  run the capability tests (`inference_services_change`, operation `capability_tests_run`),
+  and run them when the operator agrees. They send test requests to the serving model and
+  answer pass or fail per case: tool calls, streamed tool calls, pictures, text free of
+  parser markup (docs:guides/models-and-deployments/capability-tests.md). Report every
+  failed case with its detail.
 - Report the end state: each replica's inference node and stage, and the model name
   clients send.
 - Tell the operator how clients reach it: the address clients use (`gateway_read`,

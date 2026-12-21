@@ -8,6 +8,12 @@ calls as structured ``tool_calls`` under every ``tool_choice``, streamed tool ca
 numbered in arrival order, pictures seen, answers free of parser markup, embeddings.
 ``cases.py`` holds the set, ``runner.py`` runs it, ``api.py`` is the command an
 operator or an agent calls.
+
+The set grows with every defect found on a real model that no case caught. Such a
+defect becomes a case in this order: a switch in the fake engine that answers the way
+the model did (``tests/control_plane/capability_test_engine_fake.py``), a test that
+names the cases that must fail under it, then the case in ``cases.py`` and its row
+in the guide (``docs/guides/models-and-deployments/capability-tests.md``).
 """
 
 from control_plane.capability_tests.api import router

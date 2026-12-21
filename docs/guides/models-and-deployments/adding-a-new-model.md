@@ -62,12 +62,14 @@ Then read the profile check: **Check results** in the model's menu, or `POST /ap
 
 ## Check the answers
 
-A model that starts is not yet a model that answers correctly. Check through the path clients use, before any speed number, and again after every change that can change answers (precision, quantization, speculative settings that are not lossless):
+A model that starts is not yet a model that answers correctly. A newly released model often has a defect in exactly what the capability tests check: its engine support, its parsers and its chat template are as new as the model. Check through the path clients use, before any speed number, and again after every change that can change answers (precision, quantization, speculative settings that are not lossless):
 
-- the capability tests (`inference_services_change`, operation `capability_tests_run`), once per reasoning mode the model offers: tool calls under every `tool_choice`, parallel and streamed calls, an answer built from a tool result, pictures, text free of parser markup ([Capability tests](./capability-tests.md)). Write every failed case into the journal;
+- the capability tests (`inference_services_change`, operation `capability_tests_run`), once per reasoning mode the model offers: tool calls under every `tool_choice`, parallel and streamed calls, an answer built from a tool result, pictures, text free of parser markup ([Capability tests](./capability-tests.md)). Write every failed case into the journal, and fix it before you measure: "When a case fails" in that guide says where to look;
 - every other input type and every API the card lists, which the capability tests do not cover;
 - a fixed set of short questions with known answers in the model's languages and domain, each asked several times, compared with the baseline;
 - a hidden fact at increasing context lengths up to the card's maximum.
+
+When one of these other checks finds a defect of the serving stack that the capability tests passed over, report it so the set gains a case: [Capability tests](./capability-tests.md), "When the set misses a defect".
 
 Read the start-up log ([Model logs](./model-logs.md)): the memory the weights took, the KV cache size in tokens, the kernels and backends chosen, the time each phase took, and every warning; warnings often name the next lever.
 

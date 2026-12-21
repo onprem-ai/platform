@@ -65,7 +65,8 @@ template tokens in the text):
   model answered (docs:guides/models-and-deployments/capability-tests.md). They send test
   requests to the serving model: tell the operator before you run them.
 - When only some requests fail and the service has several replicas, run them against each
-  replica (its `inference_service_replica_id`) to find the one that differs.
+  replica (name the replica's id as the target, not the service's) to find the one that
+  differs.
 - A failed case names the defect: the guide's "When a case fails" says where its fix lives
   (the engine image, a parser, the chat template). The fix is a change to the deploy
   profile: the skill `optimize-model` works in a draft.

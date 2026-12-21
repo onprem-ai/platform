@@ -1,8 +1,11 @@
 package reconciliation
 
 import (
+	"context"
 	"testing"
 	"time"
+
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/testwait"
 )
 
 func telemetryReadsReconciler() *ReplicaReconciler {
@@ -77,4 +80,66 @@ func TestTelemetryReadsAreCurrentWhileTheMutexIsFree(t *testing.T) {
 	if len(durations) != 1 || durations[0].Duration != 3*time.Second {
 		t.Fatalf("HealthCheckDurations() = %+v, want the current 3s, not the published 1s", durations)
 	}
+}
+
+// The defect this guards: a status observation waited for a replica's
+// health check with the reconciler mutex held, and the metrics exposition
+// waited for the same mutex past its scrape's limit, so every metric family
+// of the node stopped arriving while such a replica ran. Here the health
+// check does not answer until the test lets it, and the reads must answer
+// meanwhile, with what the observation before published.
+func TestTelemetryReadsAnswerWhileAStatusObservationWaitsForAHealthCheck(t *testing.T) {
+	executor := &fakeContainerExecutor{}
+	probe := scriptedProbe(true, "200 OK")
+	reconciler := NewReplicaReconciler(ReplicaReconcilerDependencies{
+		DeploymentPlans:               testPlanStore,
+		ModelWeightsRoot:              func() string { return "/mw" },
+		ContainerExecutor:             executor,
+		HealthProbe:                   probe,
+		TransitionPollIntervalSeconds: 0.01,
+		HardwareSample:                attributionHardwareSample(0, 0),
+	})
+	if err := reconciler.Reconcile(context.Background(), recoveryDesiredState(1, stackingSpec("___probe___replica"))); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	testwait.Eventually(t, func() bool {
+		statuses := reconciler.Observe()
+		return len(statuses) == 1 && statuses[0].Phase == PhaseReady
+	}, "the replica to reach READY")
+	// One observation of the READY replica, so its values are published.
+	reconciler.Observe()
+	before := reconciler.ContainerProcesses()
+	if len(before) == 0 {
+		t.Fatalf("ContainerProcesses() = none after an observation of a READY replica")
+	}
+
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	probe.mu.Lock()
+	probe.answer = func(probeCall) (bool, string) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-release
+		return true, "200 OK"
+	}
+	probe.mu.Unlock()
+	observed := make(chan struct{})
+	go func() {
+		defer close(observed)
+		reconciler.Observe()
+	}()
+	<-entered // the observation now holds the mutex and waits for the health check
+
+	during := reconciler.ContainerProcesses()
+	if len(during) != len(before) || during[0] != before[0] {
+		t.Fatalf("ContainerProcesses() while a health check is awaited = %+v, want the published %+v", during, before)
+	}
+	_ = reconciler.HealthCheckDurations()
+	_ = reconciler.GetReplicaGPUAttribution()
+	_ = reconciler.ReplicaGPUUsage()
+
+	close(release)
+	<-observed
 }

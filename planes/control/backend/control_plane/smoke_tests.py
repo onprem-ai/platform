@@ -873,7 +873,7 @@ class SmokeTestRunner:
             )
             # A service that is gone ends its streak of file read failures.
             current_service_ids = {row.inference_service_id for row in rows}
-            ready_service_ids = await _service_ids_with_a_reachable_replica(
+            ready_service_ids = await service_ids_with_a_reachable_replica(
                 database_session, sorted(current_service_ids)
             )
             maintenance_service_ids = await _service_ids_on_a_node_in_maintenance(
@@ -1166,7 +1166,7 @@ async def _service_ids_on_a_node_in_maintenance(
     return {inference_service_id for inference_service_id, all_held in held.items() if all_held}
 
 
-async def _service_ids_with_a_reachable_replica(
+async def service_ids_with_a_reachable_replica(
     database_session: AsyncSession, inference_service_ids: list[str]
 ) -> set[str]:
     """The services of which at least one replica can answer: its node reports it

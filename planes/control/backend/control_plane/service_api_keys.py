@@ -48,6 +48,8 @@ SERVICE_API_KEYS: Final = (
     "playground",
     # The DevOps agent's model calls (control_plane.devops_agent).
     "devops-agent",
+    # The capability tests' requests to a deployed model (control_plane.capability_tests).
+    "capability-test",
 )
 
 

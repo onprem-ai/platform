@@ -64,7 +64,8 @@ Then read the profile check: **Check results** in the model's menu, or `POST /ap
 
 A model that starts is not yet a model that answers correctly. Check through the path clients use, before any speed number, and again after every change that can change answers (precision, quantization, speculative settings that are not lossless):
 
-- every reasoning mode the model offers, tool calls (parallel ones if the card claims them), an answer built from a tool result, every input type and every API the card lists;
+- the capability tests (`inference_services_change`, operation `capability_tests_run`), once per reasoning mode the model offers: tool calls under every `tool_choice`, parallel and streamed calls, an answer built from a tool result, pictures, text free of parser markup ([Capability tests](./capability-tests.md)). Write every failed case into the journal;
+- every other input type and every API the card lists, which the capability tests do not cover;
 - a fixed set of short questions with known answers in the model's languages and domain, each asked several times, compared with the baseline;
 - a hidden fact at increasing context lengths up to the card's maximum.
 

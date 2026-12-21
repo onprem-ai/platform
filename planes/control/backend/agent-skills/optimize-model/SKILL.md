@@ -78,11 +78,14 @@ docs:guides/models-and-deployments/adding-a-new-model.md lists what to read.
 
 ## 3. Check the answers before any speed number
 
-A faster model that answers worse is a failed result. With the baseline settings, check
-through the path clients use: every reasoning mode, tool calls (parallel ones if claimed), an
-answer built from a tool result, every input type and API the card claims, a fixed set of
-short questions with known answers repeated several times, and a hidden fact at increasing
-context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
+A faster model that answers worse is a failed result. With the baseline settings, run the
+capability tests (`inference_services_change`, operation `capability_tests_run`) once per
+reasoning mode: they check tool calls under every tool choice setting, parallel and streamed calls,
+an answer built from a tool result, pictures and text free of parser markup, and answer pass
+or fail per case (docs:guides/models-and-deployments/capability-tests.md). Record every failed
+case. Then check what they do not cover, through the path clients use: every other input type
+and API the card claims, a fixed set of short questions with known answers repeated several
+times, and a hidden fact at increasing context lengths up to the card's maximum. Read the start-up log (docs:guides/models-and-deployments/model-logs.md):
 weights, KV cache tokens, kernels and backends chosen, every warning. Repeat the checks in
 every round that can change answers: precision, quantization, speculative settings that are
 not lossless.

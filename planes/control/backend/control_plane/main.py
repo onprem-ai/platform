@@ -76,6 +76,7 @@ from control_plane.container_inspect import ContainerInspectBroker
 from control_plane.host_log_read import HostLogReadBroker
 from control_plane.replica_jobs import ReplicaJobBroker
 from control_plane.replica_benchmarks import router as replica_benchmarks_router
+from control_plane.capability_tests import router as capability_tests_router
 from control_plane.inference_service_replica_events import (
     router as inference_service_replica_events_router,
 )
@@ -1330,6 +1331,7 @@ fastapi_app.include_router(inference_node_restart_router)
 fastapi_app.include_router(inference_node_maintenance_router)
 fastapi_app.include_router(container_inspect_router)
 fastapi_app.include_router(replica_benchmarks_router)
+fastapi_app.include_router(capability_tests_router)
 fastapi_app.include_router(inference_service_replica_events_router)
 fastapi_app.include_router(api_gateway_keys_router)
 fastapi_app.include_router(control_plane_api_keys_router)

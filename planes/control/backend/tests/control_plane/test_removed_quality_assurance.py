@@ -63,12 +63,14 @@ def test_removed_quality_assurance_routes_are_absent_from_openapi(
 ) -> None:
     _client, application = control_plane_api
     # The removed features' paths. The replica benchmark
-    # (/api/v1/inference-services/replicas/benchmark) is a current operation, so the
-    # removed benchmark is matched by its own path, not by the word.
+    # (/api/v1/inference-services/replicas/benchmark) and the capability tests
+    # (/api/v1/inference-services/capability-tests) are current operations, so the
+    # removed benchmark and the removed capability test are matched by their own
+    # paths, not by the word.
     removed_terms = (
         "integrations",
         "harbor-bench",
-        "capability-test",
+        "/api/capability-test",
         "/api/inference-services/benchmark",
     )
 

@@ -215,6 +215,8 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/inference-services/replicas/benchmark/start",
         "/api/v1/inference-services/replicas/benchmark/get",
         "/api/v1/inference-services/replicas/benchmark/cancel",
+        # The capability tests: an Operator who deploys a model checks what it answers.
+        "/api/v1/inference-services/capability-tests/run",
         "/api/v1/inference-services/replicas/follow-output",
         "/api/v1/inference-services/replicas/renew-output-follow",
         "/api/v1/inference-services/replicas/stop-output-follow",

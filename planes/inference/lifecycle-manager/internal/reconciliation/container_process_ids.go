@@ -17,8 +17,12 @@ type ReplicaContainerProcess struct {
 // and container so an exposition built from it is byte-stable. A container
 // not observed yet, or not running, is absent.
 func (r *ReplicaReconciler) ContainerProcesses() []ReplicaContainerProcess {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	return readTelemetry(r, r.containerProcessesLocked,
+		func(reads *replicaTelemetryReads) []ReplicaContainerProcess { return reads.containerProcesses })
+}
+
+// containerProcessesLocked builds the list. The caller holds the mutex.
+func (r *ReplicaReconciler) containerProcessesLocked() []ReplicaContainerProcess {
 	var processes []ReplicaContainerProcess
 	for _, tracked := range r.trackedReplicas {
 		for containerName, processID := range tracked.containerProcessIDs {

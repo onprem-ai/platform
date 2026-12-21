@@ -123,6 +123,9 @@ func (r *ReplicaReconciler) observeDetailedLocked(ctx context.Context) ReplicaOb
 	for index := range observed {
 		result.Replicas[observed[index].statusIndex].GPUAllocations = join.allocationsOf(observed[index].tracked)
 	}
+	// The metrics exposition and the telemetry sample read these while the
+	// next observation holds the mutex (readTelemetry).
+	r.publishTelemetryReadsLocked(join)
 
 	// The desired replicas the node's maintenance keeps off the node: each
 	// is STOPPED with the maintenance as its status, and stays desired.

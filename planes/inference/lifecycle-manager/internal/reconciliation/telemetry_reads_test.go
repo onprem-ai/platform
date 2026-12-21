@@ -97,9 +97,10 @@ func TestTelemetryReadsAnswerWhileAStatusObservationWaitsForAHealthCheck(t *test
 		ContainerExecutor:             executor,
 		HealthProbe:                   probe,
 		TransitionPollIntervalSeconds: 0.01,
-		HardwareSample:                attributionHardwareSample(0, 0),
+		HardwareSample:                attributionHardwareSample(12*1024*1024*1024, 1024*1024*1024),
+		GPUProcessSampler:             (&mutableProcessSample{}).sample,
 	})
-	if err := reconciler.Reconcile(context.Background(), recoveryDesiredState(1, stackingSpec("___probe___replica"))); err != nil {
+	if err := reconciler.Reconcile(context.Background(), recoveryDesiredState(1, stackingSpec("first-replica"))); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
 	testwait.Eventually(t, func() bool {

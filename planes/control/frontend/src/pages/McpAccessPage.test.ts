@@ -125,6 +125,17 @@ function listed(controlPlaneApiKeys: ControlPlaneApiKeyView[]): ControlPlaneApiK
   }
 }
 
+/** Open the part of the scope picker that holds the filter and the two permission
+ * lists; it is closed until the person opens it or chooses "Custom scope". */
+async function openPermissions(): Promise<void> {
+  const toggle = byTestId('control-plane-api-key-scope-permissions-toggle')!
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    toggle.click()
+    await settle()
+  }
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+}
+
 /** The create request the dialog sends when only the name was typed. */
 function createRequest(overrides: Record<string, unknown>) {
   return {
@@ -513,17 +524,24 @@ describe('control plane API key expiry', () => {
     )!
     nameInput.value = 'reader'
     nameInput.dispatchEvent(new Event('input'))
-    // The account's permissions are offered, disabled while the key may do everything.
-    const metrics = document.body.querySelector<HTMLInputElement>(
-      '[data-testid="control-plane-api-key-scope-metrics:read"]',
-    )!
-    expect(metrics.disabled).toBe(true)
+    // The permissions are one step away: closed at first, with the selection in one line.
+    const toggle = byTestId('control-plane-api-key-scope-permissions-toggle')!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(byTestId('control-plane-api-key-scope-summary')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '3 of 3 permissions, 0 of 2 privileged',
+    )
     // Privileged permissions are offered apart, never among the ordinary ones.
     expect(byTestId('control-plane-api-key-scope-users:write')).toBeNull()
     expect(byTestId('control-plane-api-key-privileged-scope-users:write')).not.toBeNull()
+    // "Custom scope" opens them, with the ticks the default showed: every ordinary one.
     byTestId('control-plane-api-key-scope-chosen')!.click()
     await settle()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const metrics = byTestId('control-plane-api-key-scope-metrics:read') as HTMLInputElement
     expect(metrics.disabled).toBe(false)
+    expect(metrics.checked).toBe(true)
+    byTestId('control-plane-api-key-scopes-unselect-all')!.click()
+    await settle()
     metrics.click()
     await settle()
     byTestId('control-plane-api-key-submit')!.click()
@@ -535,10 +553,38 @@ describe('control plane API key expiry', () => {
     wrapper.unmount()
   })
 
-  it('adds a privileged permission beside everything the roles allow', async () => {
+  it('creates a key with the same scope as the account, privileged permissions included', async () => {
     vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
-      ...controlPlaneApiKeyFixture({ name: 'provisioner', scopes: ['all-of-account', 'users:write'] }),
+      ...controlPlaneApiKeyFixture({ name: 'provisioner' }),
+      key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('provisioner')
+    // Never the default: a privileged permission is asked for.
+    expect((byTestId('control-plane-api-key-scope-all') as HTMLInputElement).checked).toBe(true)
+    expect((byTestId('control-plane-api-key-scope-same-as-user') as HTMLInputElement).checked).toBe(false)
+
+    byTestId('control-plane-api-key-scope-same-as-user')!.click()
+    await settle()
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({
+        name: 'provisioner',
+        scopes: ['all-of-account', 'control-plane-api-keys:write', 'users:write'],
+      }),
+    )
+    wrapper.unmount()
+  })
+
+  it('a privileged permission ticked under the default makes it a custom scope with every ordinary one', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'provisioner' }),
       key: CONTROL_PLANE_API_KEY,
       key_second_half: null,
     })
@@ -554,13 +600,18 @@ describe('control plane API key expiry', () => {
     expect(byTestId('control-plane-api-key-privileged-scopes')!.textContent).toContain(
       'Deactivate and reactivate accounts',
     )
+    await openPermissions()
     byTestId('control-plane-api-key-privileged-scope-users:write')!.click()
     await settle()
+    expect((byTestId('control-plane-api-key-scope-chosen') as HTMLInputElement).checked).toBe(true)
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
     expect(createControlPlaneApiKey).toHaveBeenCalledWith(
-      createRequest({ name: 'provisioner', scopes: ['all-of-account', 'users:write'] }),
+      createRequest({
+        name: 'provisioner',
+        scopes: ['alerts:read', 'metrics:read', 'models:write', 'users:write'],
+      }),
     )
     wrapper.unmount()
   })
@@ -585,6 +636,9 @@ describe('control plane API key expiry', () => {
     nameInput.value = 'grafana'
     nameInput.dispatchEvent(new Event('input'))
     byTestId('control-plane-api-key-scope-chosen')!.click()
+    await settle()
+    // "Custom scope" starts from every ordinary permission: clear them, tick one.
+    byTestId('control-plane-api-key-scopes-unselect-all')!.click()
     await settle()
     byTestId('control-plane-api-key-scope-alerts:read')!.click()
     await settle()
@@ -909,6 +963,7 @@ describe('the Read only choice of the create dialog', () => {
 
     byTestId('control-plane-api-key-scope-read-only')!.click()
     await settle()
+    await openPermissions()
     expect(checkbox('alerts:read').checked).toBe(true)
     expect(checkbox('metrics:read').checked).toBe(true)
     expect(checkbox('models:write').checked).toBe(false)

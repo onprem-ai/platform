@@ -149,9 +149,11 @@ async def test_an_upload_is_validated_used_and_audited_with_the_password(harness
     missing = await browser.post("/api/certificates/upload", json=body)
     assert missing.status_code == status.HTTP_403_FORBIDDEN
     assert "needs your password" in missing.json()["detail"]
+    assert missing.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
     wrong = await browser.post("/api/certificates/upload", json={**body, "password": "___probe___-wrong"})
     assert wrong.status_code == status.HTTP_403_FORBIDDEN
     assert "not correct" in wrong.json()["detail"]
+    assert wrong.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
 
     response = await browser.post("/api/certificates/upload", json={**body, "password": ADMIN_PASSWORD})
     assert response.status_code == status.HTTP_200_OK, response.text
@@ -383,6 +385,7 @@ async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) 
             )
     assert refused.value.status_code == status.HTTP_403_FORBIDDEN
     assert "Sign out, sign in again" in refused.value.detail
+    assert refused.value.headers == {"X-Onprem-Ai-Confirm-Identity": "recent-sign-in"}
 
 
 async def test_additional_names_are_validated_stored_audited_and_named_by_the_management_certificate(

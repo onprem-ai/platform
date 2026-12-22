@@ -18,7 +18,7 @@ import { createDeferred } from '@/utils/deferred'
 // the key list for the facts it shows, and sends one create command. Everything it
 // shows about addresses, lifetimes, permissions and refusals is the control plane's.
 
-const auth = reactive({ user: { username: '___probe___-admin', has_password: true } })
+const auth = reactive({ user: { username: '___probe___-admin' } })
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
 
 // The address the page is opened at: only its fragment matters here.
@@ -95,15 +95,33 @@ function allowedAnswer(overrides: Partial<CreatedControlPlaneApiKey> = {}): Crea
 }
 
 /** A refusal as the control plane answers it. */
-function refusal(status: number, detail: string, errorReportId?: string) {
+function refusal(
+  status: number,
+  detail: string,
+  errorReportId?: string,
+  headers: Record<string, string> = {},
+) {
   return Object.assign(new Error(`Request failed with status code ${status}`), {
     isAxiosError: true,
     response: {
       status,
       data: errorReportId === undefined ? { detail } : { detail, error_report_id: errorReportId },
+      headers,
     },
   })
 }
+
+/** The refusal that asks for the account's password, as the control plane answers
+ * it: the sentence, and the header that names the confirmation (lower case, as the
+ * HTTP client keeps header names). */
+function passwordAsked(detail: string) {
+  return refusal(403, detail, undefined, { 'x-onprem-ai-confirm-identity': 'password' })
+}
+
+const PASSWORD_NEEDED =
+  'Allowing an AI agent access from any network address needs your password to confirm it. Enter it and try again.'
+const PASSWORD_NOT_CORRECT =
+  'The password is not correct, so nothing was changed. Enter your own password and try again.'
 
 function mountPage() {
   return mount(AgentAccessConfirmPage, {
@@ -145,7 +163,7 @@ beforeEach(() => {
   sessionStorage.clear()
   navigation.replace.mockReset()
   navigation.hash = LINK_HASH
-  auth.user = { username: '___probe___-admin', has_password: true }
+  auth.user = { username: '___probe___-admin' }
   vi.mocked(listControlPlaneApiKeys).mockReset().mockResolvedValue(listed())
   vi.mocked(createControlPlaneApiKey).mockReset().mockResolvedValue(allowedAnswer())
   vi.mocked(copyToClipboard).mockReset().mockResolvedValue(undefined)
@@ -206,8 +224,13 @@ describe('what the agent access confirm page shows', () => {
     ])
     expect(lifetime.selectedOptions[0]?.textContent).toBe('8 hours')
 
-    // "May do": everything the roles allow is the default; the lists are the account's.
+    // "May do": the account's scope without privileged permissions is the default;
+    // the lists are the account's, one step away.
     expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-all')!.checked).toBe(true)
+    expect(byTestId('control-plane-api-key-scope-permissions-toggle')!.getAttribute('aria-expanded')).toBe('false')
+    expect(byTestId('control-plane-api-key-scope-summary')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      '3 of 3 permissions, 0 of 1 privileged',
+    )
     expect(byTestId('control-plane-api-key-scope-alerts:read')).not.toBeNull()
     expect(byTestId('control-plane-api-key-privileged-scope-users:write')).not.toBeNull()
     wrapper.unmount()
@@ -222,8 +245,7 @@ describe('what the agent access confirm page shows', () => {
     expect(labelOf('agent-access-name')).toBe('Name')
     expect(labelOf('control-plane-api-key-allowed-source-ranges')).toBe('Works from')
     expect(labelOf('agent-access-lifetime')).toBe('For')
-    expect(labelOf('agent-access-password')).toBe('Your password')
-    expect(byTestId('control-plane-api-key-scopes')!.querySelector('legend')!.textContent).toBe('May do')
+    expect(byTestId('control-plane-api-key-scope-choices')!.querySelector('legend')!.textContent).toBe('May do')
     expect(byTestId('agent-access-allow')!.textContent!.trim()).toBe('Allow access')
     expect(byTestId('agent-access-allow')!.getAttribute('type')).toBe('submit')
     wrapper.unmount()
@@ -310,7 +332,6 @@ describe('a link without its three values', () => {
       expect(byTestId<HTMLTextAreaElement>('control-plane-api-key-allowed-source-ranges')!.disabled).toBe(true)
       expect(byTestId<HTMLSelectElement>('agent-access-lifetime')!.disabled).toBe(true)
       expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-all')!.disabled).toBe(true)
-      expect(byTestId<HTMLInputElement>('agent-access-password')!.disabled).toBe(true)
       const allowButton = byTestId<HTMLButtonElement>('agent-access-allow')!
       expect(allowButton.disabled).toBe(true)
       expect(byTestId('agent-access-allow-unavailable')!.getAttribute('aria-label')).toContain(
@@ -368,7 +389,7 @@ describe('the request Allow access sends', () => {
     wrapper.unmount()
   })
 
-  it('sends null for the addresses when the limit is removed, with the password entered', async () => {
+  it('sends null for the addresses when the limit is removed, and no password before one is asked', async () => {
     const wrapper = mountPage()
     await flushPromises()
     byTestId('control-plane-api-key-remove-address-limit')!.click()
@@ -377,12 +398,10 @@ describe('the request Allow access sends', () => {
     expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toContain(
       'any address',
     )
-    typeInto('agent-access-password', '___probe___-password')
-    await flushPromises()
     await allow()
 
     expect(createControlPlaneApiKey).toHaveBeenCalledWith(
-      defaultRequest({ allowed_source_ranges: null, password: '___probe___-password' }),
+      defaultRequest({ allowed_source_ranges: null, password: null }),
     )
     wrapper.unmount()
   })
@@ -413,10 +432,27 @@ describe('the request Allow access sends', () => {
     wrapper.unmount()
   })
 
+  it('sends the scope of the account with every privileged permission for "Same scope as you"', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    byTestId('control-plane-api-key-scope-same-as-user')!.click()
+    await flushPromises()
+    await allow()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      defaultRequest({ scopes: ['all-of-account', 'users:write'] }),
+    )
+    wrapper.unmount()
+  })
+
   it('sends the permissions chosen one by one, a privileged one among them', async () => {
     const wrapper = mountPage()
     await flushPromises()
     byTestId('control-plane-api-key-scope-chosen')!.click()
+    await flushPromises()
+    // "Custom scope" opens the lists with every ordinary permission ticked.
+    expect(byTestId('control-plane-api-key-scope-permissions-toggle')!.getAttribute('aria-expanded')).toBe('true')
+    byTestId('control-plane-api-key-scopes-unselect-all')!.click()
     await flushPromises()
     byTestId('control-plane-api-key-scope-models:write')!.click()
     await flushPromises()
@@ -432,34 +468,144 @@ describe('the request Allow access sends', () => {
 })
 
 describe('the password field', () => {
-  it('is always drawn and says when it is needed', async () => {
+  it('is not drawn before the control plane asks for the password', async () => {
     const wrapper = mountPage()
     await flushPromises()
+
+    expect(byTestId('agent-access-password')).toBeNull()
+    expect(byTestId('agent-access-password-field')).toBeNull()
+    expect(document.body.textContent).not.toContain('Your password')
+    wrapper.unmount()
+  })
+
+  it('is drawn, focused, with the control plane\'s sentence, when the refusal asks for the password', async () => {
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(passwordAsked(PASSWORD_NEEDED))
+    const wrapper = mountPage()
+    await flushPromises()
+    typeInto('agent-access-name', 'agent-build-server')
+    byTestId('control-plane-api-key-remove-address-limit')!.click()
+    await flushPromises()
+    await allow()
 
     const password = byTestId<HTMLInputElement>('agent-access-password')!
     expect(password.getAttribute('type')).toBe('password')
     expect(password.getAttribute('autocomplete')).toBe('current-password')
     expect(password.disabled).toBe(false)
-    expect(password.getAttribute('aria-describedby')).toBe('agent-access-password-help')
-    expect(byTestId('agent-access-password-help')!.textContent).toContain(
-      'an address other than your own, or from',
+    expect(password.value).toBe('')
+    expect(document.activeElement).toBe(password)
+    expect(document.body.querySelector(`label[for="${password.id}"]`)!.textContent!.trim()).toBe('Your password')
+    // The reason is the control plane's own sentence, tied to the field.
+    const reason = byTestId('agent-access-password-reason')!
+    expect(password.getAttribute('aria-describedby')).toBe(reason.id)
+    expect(reason.getAttribute('role')).toBe('alert')
+    expect(reason.querySelector('[data-testid="api-failure-message"]')!.textContent).toBe(PASSWORD_NEEDED)
+    // Shown one time, at the field.
+    expect(byTestId('agent-access-refusal')).toBeNull()
+
+    // Everything else stays as filled, and nothing was allowed.
+    expect(byTestId('agent-access-allowed')).toBeNull()
+    expect(byTestId<HTMLInputElement>('agent-access-name')!.value).toBe('agent-build-server')
+    expect(byTestId<HTMLTextAreaElement>('control-plane-api-key-allowed-source-ranges')!.value).toBe('')
+    expect(byTestId<HTMLButtonElement>('agent-access-allow')!.disabled).toBe(false)
+
+    // The next "Allow access" sends the password.
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue(
+      allowedAnswer({ name: 'agent-build-server', allowed_source_ranges: null }),
     )
-    expect(byTestId('agent-access-password-unavailable')).toBeNull()
+    typeInto('agent-access-password', '___probe___-password')
+    await flushPromises()
+    await allow()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledTimes(2)
+    expect(createControlPlaneApiKey).toHaveBeenNthCalledWith(
+      1,
+      defaultRequest({ name: 'agent-build-server', allowed_source_ranges: null, password: null }),
+    )
+    expect(createControlPlaneApiKey).toHaveBeenNthCalledWith(
+      2,
+      defaultRequest({
+        name: 'agent-build-server',
+        allowed_source_ranges: null,
+        password: '___probe___-password',
+      }),
+    )
+    expect(byTestId('agent-access-code')!.textContent).toBe(CODE)
+    // The password is gone from the page once the access is allowed.
+    expect(byTestId<HTMLInputElement>('agent-access-password')!.value).toBe('')
+    expect(byTestId('agent-access-password-reason')).toBeNull()
     wrapper.unmount()
   })
 
-  it('is disabled with the reason for an account that signs in with single sign-on', async () => {
-    auth.user = { username: '___probe___-sso', has_password: false }
+  it('stays, cleared, with the new sentence, when the password was not correct', async () => {
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(passwordAsked(PASSWORD_NEEDED))
     const wrapper = mountPage()
     await flushPromises()
-
-    expect(byTestId<HTMLInputElement>('agent-access-password')!.disabled).toBe(true)
-    const reason = byTestId('agent-access-password-unavailable')!.getAttribute('aria-label')
-    expect(reason).toContain('single sign-on')
-    expect(reason).toContain('within the last 10 minutes')
-    // The access can still be allowed: the control plane decides what it needs.
     await allow()
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith(defaultRequest())
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(passwordAsked(PASSWORD_NOT_CORRECT))
+    typeInto('agent-access-password', '___probe___-not-the-password')
+    await flushPromises()
+    await allow()
+
+    const password = byTestId<HTMLInputElement>('agent-access-password')!
+    expect(password.value).toBe('')
+    expect(document.activeElement).toBe(password)
+    expect(
+      byTestId('agent-access-password-reason')!.querySelector('[data-testid="api-failure-message"]')!.textContent,
+    ).toBe(PASSWORD_NOT_CORRECT)
+    expect(byTestId('agent-access-refusal')).toBeNull()
+    expect(createControlPlaneApiKey).toHaveBeenLastCalledWith(
+      defaultRequest({ password: '___probe___-not-the-password' }),
+    )
+    wrapper.unmount()
+  })
+
+  it('shows another refusal in its own place while the field stays drawn', async () => {
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(passwordAsked(PASSWORD_NEEDED))
+    const wrapper = mountPage()
+    await flushPromises()
+    await allow()
+    const taken = `The control plane API key was not created.\nCause: ___probe___ a key of yours has this name already\nFix: 1. Choose another name.`
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(refusal(409, taken))
+    typeInto('agent-access-password', '___probe___-password')
+    await flushPromises()
+    await allow()
+
+    expect(byTestId('agent-access-refusal')!.querySelector('[data-testid="api-failure-message"]')!.textContent).toBe(taken)
+    expect(byTestId('agent-access-password-reason')).toBeNull()
+    const password = byTestId<HTMLInputElement>('agent-access-password')!
+    expect(password.value).toBe('___probe___-password')
+    expect(password.getAttribute('aria-describedby')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('is not drawn for a single sign-on account that must sign in again: the refusal says what to do', async () => {
+    const signInAgain =
+      'Allowing an AI agent access from any network address needs a recent sign-in: your account signs in with single sign-on, and the last sign-in is more than 10 minutes old. Sign out, sign in again, and repeat it within 10 minutes.'
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(
+      refusal(403, signInAgain, undefined, { 'x-onprem-ai-confirm-identity': 'recent-sign-in' }),
+    )
+    const wrapper = mountPage()
+    await flushPromises()
+    await allow()
+
+    expect(byTestId('agent-access-password')).toBeNull()
+    const shown = byTestId('agent-access-refusal')!
+    expect(shown.getAttribute('role')).toBe('alert')
+    expect(shown.querySelector('[data-testid="api-failure-message"]')!.textContent).toBe(signInAgain)
+    wrapper.unmount()
+  })
+
+  it('reacts to the header alone, never to the words of a refusal', async () => {
+    // The same sentence without the header: an ordinary refusal, and no field.
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(refusal(403, PASSWORD_NEEDED))
+    const wrapper = mountPage()
+    await flushPromises()
+    await allow()
+
+    expect(byTestId('agent-access-password')).toBeNull()
+    expect(byTestId('agent-access-refusal')!.querySelector('[data-testid="api-failure-message"]')!.textContent).toBe(
+      PASSWORD_NEEDED,
+    )
     wrapper.unmount()
   })
 })
@@ -468,7 +614,6 @@ describe('after the access was allowed', () => {
   it('shows the code, the words about it, until when and from where it works, in place of the button', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    typeInto('agent-access-password', '___probe___-password')
     await allow()
 
     expect(byTestId('agent-access-allow')).toBeNull()
@@ -517,9 +662,9 @@ describe('after the access was allowed', () => {
     expect(listLink.text()).toBe('Settings → MCP access')
     expect(result.textContent).toContain('revoke it at any time')
 
-    // The link is used: the form stays drawn, disabled, and the password is gone.
+    // The link is used: the form stays drawn, disabled.
     expect(byTestId<HTMLInputElement>('agent-access-name')!.disabled).toBe(true)
-    expect(byTestId<HTMLInputElement>('agent-access-password')!.value).toBe('')
+    expect(byTestId('agent-access-password')).toBeNull()
     wrapper.unmount()
   })
 
@@ -573,16 +718,6 @@ describe('a refusal of the control plane', () => {
       422,
       `${NOT_CREATED}\nCause: ___probe___ 10.0.0.5/24 has host bits set\nFix: 1. Give 10.0.0.0/24 instead.`,
     ],
-    [
-      'a missing password',
-      403,
-      'Allowing an AI agent access from an address other than your own needs your password to confirm it. Enter it and try again.',
-    ],
-    [
-      'a wrong password',
-      403,
-      'The password is not correct, so nothing was changed. Enter your own password and try again.',
-    ],
   ]
 
   for (const [what, status, detail] of REFUSALS) {
@@ -592,7 +727,6 @@ describe('a refusal of the control plane', () => {
       await flushPromises()
       typeInto('agent-access-name', 'agent-build-server')
       typeInto('control-plane-api-key-allowed-source-ranges', '198.51.100.4')
-      typeInto('agent-access-password', '___probe___-password')
       await flushPromises()
       await allow()
 
@@ -609,7 +743,6 @@ describe('a refusal of the control plane', () => {
       expect(byTestId<HTMLTextAreaElement>('control-plane-api-key-allowed-source-ranges')!.value).toBe(
         '198.51.100.4',
       )
-      expect(byTestId<HTMLInputElement>('agent-access-password')!.value).toBe('___probe___-password')
       const allowButton = byTestId<HTMLButtonElement>('agent-access-allow')!
       expect(allowButton.disabled).toBe(false)
 

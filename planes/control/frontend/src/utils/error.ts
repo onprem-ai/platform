@@ -24,6 +24,7 @@ interface ApiErrorLike {
       stack_trace?: unknown
       error_report_id?: unknown
     }
+    headers?: unknown
   }
   message?: string
 }
@@ -132,6 +133,24 @@ export const formatApiErrorWithDiagnostics = (
 export const errorReportIdOf = (err: unknown): string | null => {
   const id = (err as ApiErrorLike | null)?.response?.data?.error_report_id
   return typeof id === 'string' && id !== '' ? id : null
+}
+
+/**
+ * The value of a response header a failed API call carried, or null when the answer
+ * has no such header (or there was no answer).
+ *
+ * For a fact about a refusal that the control plane states beside its sentence, so a
+ * page reacts to the fact and never parses the sentence. The name is matched whatever
+ * its case: axios keeps response header names in lower case.
+ */
+export const responseHeaderOf = (err: unknown, name: string): string | null => {
+  const headers = (err as ApiErrorLike | null)?.response?.headers
+  if (typeof headers !== 'object' || headers === null) return null
+  const wanted = name.toLowerCase()
+  for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+    if (key.toLowerCase() === wanted && typeof value === 'string' && value !== '') return value
+  }
+  return null
 }
 
 /**

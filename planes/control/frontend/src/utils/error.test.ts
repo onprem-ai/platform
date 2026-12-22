@@ -6,6 +6,7 @@ import {
   formatApiError,
   formatApiErrorWithDiagnostics,
   installFailureToastRouter,
+  responseHeaderOf,
   showApiError,
   showFailureToast,
 } from '@/utils/error'
@@ -59,6 +60,31 @@ describe('formatApiError for a response that explained nothing', () => {
 
   it('keeps the plain fallback for an error that is not an HTTP call', () => {
     expect(formatApiError(new Error('boom'))).toBe('boom')
+  })
+})
+
+describe('responseHeaderOf', () => {
+  it('reads a header of the failed answer, whatever the case of its name', () => {
+    const refused = {
+      response: { status: 403, data: {}, headers: { 'x-onprem-ai-confirm-identity': 'password' } },
+    }
+    expect(responseHeaderOf(refused, 'X-Onprem-Ai-Confirm-Identity')).toBe('password')
+    expect(
+      responseHeaderOf(
+        { response: { headers: { 'X-Onprem-Ai-Confirm-Identity': 'recent-sign-in' } } },
+        'x-onprem-ai-confirm-identity',
+      ),
+    ).toBe('recent-sign-in')
+  })
+
+  it('answers null, never an invented value, when the header or the answer is missing', () => {
+    expect(responseHeaderOf({ response: { status: 403, headers: {} } }, 'X-Onprem-Ai-Confirm-Identity')).toBeNull()
+    expect(responseHeaderOf({ response: { status: 403 } }, 'X-Onprem-Ai-Confirm-Identity')).toBeNull()
+    expect(responseHeaderOf(new Error('Network Error'), 'X-Onprem-Ai-Confirm-Identity')).toBeNull()
+    expect(responseHeaderOf(null, 'X-Onprem-Ai-Confirm-Identity')).toBeNull()
+    expect(
+      responseHeaderOf({ response: { headers: { 'x-onprem-ai-confirm-identity': '' } } }, 'X-Onprem-Ai-Confirm-Identity'),
+    ).toBeNull()
   })
 })
 

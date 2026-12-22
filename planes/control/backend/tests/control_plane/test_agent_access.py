@@ -748,8 +748,11 @@ async def test_access_from_anywhere_else_asks_for_the_password(
     assert without.status_code == status.HTTP_403_FORBIDDEN, without.text
     assert expected_words in without.json()["detail"]
     assert "needs your password to confirm it" in without.json()["detail"]
+    # The header tells the page which confirmation to ask for; it parses no sentence.
+    assert without.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
     assert wrong.status_code == status.HTTP_403_FORBIDDEN, wrong.text
     assert "The password is not correct, so nothing was changed" in wrong.json()["detail"]
+    assert wrong.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
     assert await _key_names(sessions) == []
     # The session is not ended by the refusal, and the right password confirms.
     confirmed = await _allow(
@@ -769,6 +772,7 @@ async def test_the_address_of_another_browser_is_not_the_callers_own(harness) ->
 
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
     assert "needs your password to confirm it" in refused.json()["detail"]
+    assert refused.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
     assert await _key_names(sessions) == []
 
 
@@ -805,6 +809,7 @@ async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) 
     assert refused.value.status_code == status.HTTP_403_FORBIDDEN
     assert "Allowing an AI agent access from any network address" in refused.value.detail
     assert "Sign out, sign in again" in refused.value.detail
+    assert refused.value.headers == {"X-Onprem-Ai-Confirm-Identity": "recent-sign-in"}
 
 
 async def test_a_caller_with_a_key_is_not_asked_and_stays_within_its_own_limits(harness) -> None:

@@ -1146,6 +1146,15 @@ def holds_permission(user: User, permission: Permission) -> bool:
 RECENT_SIGN_IN_SECONDS = 10 * 60
 
 
+#: The response header of a refusal by ``confirm_own_identity``: which confirmation the
+#: signed-in person is asked for. A page reads it instead of the refusal's sentence.
+CONFIRM_IDENTITY_HEADER = "X-Onprem-Ai-Confirm-Identity"
+#: The account's own password is missing or not correct: ask for it.
+CONFIRM_IDENTITY_BY_PASSWORD = "password"
+#: A single sign-on account's last sign-in is too old: it signs in again.
+CONFIRM_IDENTITY_BY_RECENT_SIGN_IN = "recent-sign-in"
+
+
 async def confirm_own_identity(
     request: Request,
     session: AsyncSession,
@@ -1160,7 +1169,12 @@ async def confirm_own_identity(
     from an address other than its own browser's
     (``control_plane_api_keys.create_control_plane_api_key``). ``what`` starts the
     refusal: the action in operator words ("Rotating the root certificate"). Refused
-    with 403 and the next step; never 401, which would end the session."""
+    with 403 and the next step; never 401, which would end the session.
+
+    Every refusal carries the response header ``X-Onprem-Ai-Confirm-Identity``
+    (``CONFIRM_IDENTITY_HEADER``), which tells a page which confirmation to ask for, so
+    no page parses the sentence: ``password`` when the account's password is missing or
+    not correct, ``recent-sign-in`` when a single sign-on account must sign in again."""
     row = await session.get(UserRow, user.user_id)
     stored_password_hash = row.password_hash if row is not None else None
     if stored_password_hash is None:
@@ -1174,11 +1188,13 @@ async def confirm_own_identity(
                 "and the last sign-in is more than 10 minutes old. Sign out, sign in "
                 "again, and repeat it within 10 minutes."
             ),
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_RECENT_SIGN_IN},
         )
     if not password:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"{what} needs your password to confirm it. Enter it and try again.",
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_PASSWORD},
         )
     if not await asyncio.to_thread(password_hash.verify, password, stored_password_hash):
         raise HTTPException(
@@ -1187,4 +1203,5 @@ async def confirm_own_identity(
                 "The password is not correct, so nothing was changed. Enter your own "
                 "password and try again."
             ),
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_PASSWORD},
         )

@@ -127,31 +127,29 @@
         :disabled="formDisabledReason !== null"
       />
 
-      <!-- The confirmation of identity. The control plane decides when it is needed
-           and refuses with the reason; the field is always drawn, and disabled with
-           the reason for an account that has no password. -->
-      <div class="flex flex-col gap-1 text-sm">
-        <span class="flex items-center gap-1">
-          <Label for="agent-access-password">Your password</Label>
-          <InfoHint
-            v-if="!hasPassword"
-            :text="NO_PASSWORD_REASON"
-            data-testid="agent-access-password-unavailable"
-          />
-        </span>
+      <!-- The confirmation of identity, drawn only once the control plane asked for
+           it: it refuses "Allow access" and names the password as the confirmation
+           (`CONFIRM_IDENTITY_HEADER`). Its sentence is the field's reason. The page
+           decides nothing about when a password is needed. -->
+      <div v-if="passwordAsked" class="flex flex-col gap-1 text-sm" data-testid="agent-access-password-field">
+        <Label for="agent-access-password">Your password</Label>
         <Input
           id="agent-access-password"
           v-model="password"
           type="password"
           autocomplete="current-password"
           data-testid="agent-access-password"
-          aria-describedby="agent-access-password-help"
-          :disabled="!hasPassword || formDisabledReason !== null"
+          :aria-describedby="passwordRefusal === null ? undefined : 'agent-access-password-reason'"
+          :disabled="formDisabledReason !== null"
         />
-        <span id="agent-access-password-help" class="text-xs text-muted-foreground" data-testid="agent-access-password-help">
-          Needed only when the access works from an address other than your own, or from
-          any address: it confirms that it is you. Leave it empty otherwise.
-        </span>
+        <ApiFailureMessage
+          v-if="passwordRefusal !== null"
+          id="agent-access-password-reason"
+          :failure="passwordRefusal"
+          role="alert"
+          data-testid="agent-access-password-reason"
+          class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+        />
       </div>
 
       <ApiFailureMessage
@@ -245,8 +243,14 @@
  * access" sends the create command with the link's digest and ticket; the control
  * plane answers the second half of the two-part key, the code, which is shown this one
  * time and lives only in this page's state.
+ *
+ * The page asks for no password at first. When the control plane refuses and its
+ * answer's `X-Onprem-Ai-Confirm-Identity` header says `password`, the page draws the
+ * password field with the refusal's sentence, and the next "Allow access" sends it.
+ * Every other refusal, the one for a single sign-on account that must sign in again
+ * included, is shown as the control plane answers it.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { KeyRound, Loader2, TriangleAlert } from 'lucide-vue-next'
 
@@ -274,19 +278,18 @@ import {
   type ControlPlaneApiKeyScopeChoices,
   type ControlPlaneApiKeyScopeSelection,
 } from '@/utils/controlPlaneApiKeyForm'
-import { apiFailureOf, localFailure, type ApiFailure } from '@/utils/error'
+import { apiFailureOf, localFailure, responseHeaderOf, type ApiFailure } from '@/utils/error'
 
 defineOptions({ name: 'AgentAccessConfirmPage' })
 
 /** Behind the absence marker of a fact the key list did not answer. */
 const NOT_ANSWERED_REASON = 'The control plane did not answer this; see the message above.'
 
-/** Why the password field is disabled for an account without a password. */
-const NO_PASSWORD_REASON =
-  'Your account signs in with single sign-on and has no password here. For access from an '
-  + 'address other than your own, or from any address, a sign-in within the last 10 minutes '
-  + 'confirms that it is you: sign out, sign in again, and open the link of your AI agent '
-  + 'again within 10 minutes.'
+/** The response header of a refusal that asks the signed-in person to confirm that it
+ * is them (`auth.confirm_own_identity` on the control plane), and its value when the
+ * confirmation is the account's password. */
+const CONFIRM_IDENTITY_HEADER = 'X-Onprem-Ai-Confirm-Identity'
+const CONFIRM_IDENTITY_BY_PASSWORD = 'password'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -343,11 +346,12 @@ const name = ref(link.value?.name ?? '')
 const worksFrom = ref('')
 const lifetimeHours = ref<number | null>(null)
 const scopeSelection = ref<ControlPlaneApiKeyScopeSelection>(allOfAccountScopeSelection())
+/** True once the control plane refused "Allow access" and asked for the password: the
+ * field is drawn from then on. */
+const passwordAsked = ref(false)
 const password = ref('')
-
-/** A single sign-on account has no password to enter; the control plane confirms it
- * by a recent sign-in instead. */
-const hasPassword = computed(() => auth.user?.has_password !== false)
+/** The control plane's sentence of the refusal that asks for the password. */
+const passwordRefusal = ref<ApiFailure | null>(null)
 
 const pending = ref(false)
 const refusal = ref<ApiFailure | null>(null)
@@ -384,6 +388,7 @@ async function allowAccess(): Promise<void> {
   if (allowed.value !== null) return
   pending.value = true
   refusal.value = null
+  passwordRefusal.value = null
   try {
     const created = await createControlPlaneApiKey({
       agent_key_half_digest: link.value.agentKeyHalfDigest,
@@ -392,7 +397,7 @@ async function allowAccess(): Promise<void> {
       scopes: scopesOfSelection(scopeSelection.value),
       lifetime_hours: lifetimeHours.value,
       allowed_source_ranges: allowedSourceRangesOfText(worksFrom.value),
-      password: password.value === '' ? null : password.value,
+      password: passwordAsked.value && password.value !== '' ? password.value : null,
     })
     if (created.key_second_half === null) {
       refusal.value = localFailure(
@@ -406,7 +411,18 @@ async function allowAccess(): Promise<void> {
     password.value = ''
   } catch (error) {
     // The form stays as the person filled it, to correct and send again.
-    refusal.value = apiFailureOf(error, 'The access was not allowed')
+    const failure = apiFailureOf(error, 'The access was not allowed')
+    if (responseHeaderOf(error, CONFIRM_IDENTITY_HEADER) === CONFIRM_IDENTITY_BY_PASSWORD) {
+      // The control plane asks for the password (none was sent, or it was not
+      // correct): draw the field, empty, with the sentence as its reason.
+      passwordAsked.value = true
+      password.value = ''
+      passwordRefusal.value = failure
+      await nextTick()
+      document.getElementById('agent-access-password')?.focus()
+    } else {
+      refusal.value = failure
+    }
   } finally {
     pending.value = false
   }

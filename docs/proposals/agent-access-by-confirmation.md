@@ -114,7 +114,12 @@ person                         agent                          control plane
      from the person's own address, or removing the limit, asks for the existing
      confirmation of identity (B8).
    - **For:** 1 hour, 8 hours (default), 1 day, 3 days, 7 days (A4).
-   - **May do:** everything I may do (default), read only, or chosen permissions.
+   - **May do:** same scope as the person, the same without privileged permissions
+     (default), read only, or a custom scope. The permission lists are one step
+     away, behind "Show permissions".
+
+   The page shows no password field at first. When the control plane refuses and
+   asks for the password (B8), the page draws the field with the refusal's sentence.
 5. **The control plane makes the second half** and stores the key row for the
    signed-in user. The page shows the second half once, as a short code, with the
    words: "Give this code to your AI agent; it cannot connect without it. Never give

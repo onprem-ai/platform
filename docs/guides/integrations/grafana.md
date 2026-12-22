@@ -11,7 +11,7 @@ The control plane keeps 30 days of metrics in its metrics store (see [Metrics](.
 Open **Settings → MCP access** and choose **Add key** (see [Automation via APIs and CLI](../automation/apis-and-cli.md)).
 
 - **Name**: `grafana`, or the name of your Grafana instance.
-- **May do**: choose *Only the permissions chosen below* and tick only `prometheus:read`. With this scope, the key reads metrics through the Prometheus HTTP API and does nothing else: no other page, no other command, no change. A key that leaks cannot change the platform.
+- **May do**: choose *Custom scope*, which opens the permission lists with every permission ticked. Choose **Unselect all** and tick only `prometheus:read`. With this scope, the key reads metrics through the Prometheus HTTP API and does nothing else: no other page, no other command, no change. A key that leaks cannot change the platform.
 - **Expires after**: choose a period, and create a new key before it ends. Grafana stops showing data on the day the key expires.
 
 Create the key with an account of its own when the dashboards must outlive one person's account.

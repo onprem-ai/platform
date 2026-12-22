@@ -12,7 +12,8 @@ import {
 
 // The scope picker the create dialog and the agent access confirm page share: what a
 // new control plane API key may do. The lists are the control plane's; the picker
-// holds the choice and the ticks and computes no permission of its own.
+// holds the choice and the ticks and computes no permission of its own. The filter and
+// the two lists sit in a part that is closed until it is opened.
 
 const CHOICES: ControlPlaneApiKeyScopeChoices = {
   permission_scope_choices: ['alerts:read', 'metrics:read', 'models:write'],
@@ -73,44 +74,163 @@ async function tick(wrapper: VueWrapper, testId: string): Promise<void> {
   await wrapper.vm.$nextTick()
 }
 
+const ALL_ORDINARY = ['alerts:read', 'metrics:read', 'models:write']
+const ALL_PRIVILEGED = ['users:read', 'users:write']
+
+function byTestId(wrapper: VueWrapper, testId: string) {
+  return wrapper.get(`[data-testid="${testId}"]`)
+}
+
+/** Whether the part with the filter and the lists is open: its own element is hidden
+ * while it is closed, and the button says which it is. */
+function permissionsAreOpen(wrapper: VueWrapper): boolean {
+  const toggle = byTestId(wrapper, 'control-plane-api-key-scope-permissions-toggle')
+  const region = byTestId(wrapper, 'control-plane-api-key-scope-permissions')
+  const hidden = (region.element as HTMLElement).style.display === 'none'
+  expect(toggle.attributes('aria-expanded')).toBe(hidden ? 'false' : 'true')
+  return !hidden
+}
+
+async function openPermissions(wrapper: VueWrapper): Promise<void> {
+  if (!permissionsAreOpen(wrapper)) {
+    await tick(wrapper, 'control-plane-api-key-scope-permissions-toggle')
+  }
+}
+
+/** The ticked boxes of both lists, as drawn. */
+function drawnTicks(wrapper: VueWrapper): { ordinary: string[]; privileged: string[] } {
+  return {
+    ordinary: ALL_ORDINARY.filter(
+      (permission) => input(wrapper, `control-plane-api-key-scope-${permission}`).checked,
+    ),
+    privileged: ALL_PRIVILEGED.filter(
+      (permission) => input(wrapper, `control-plane-api-key-privileged-scope-${permission}`).checked,
+    ),
+  }
+}
+
+function summary(wrapper: VueWrapper): string {
+  return byTestId(wrapper, 'control-plane-api-key-scope-summary').text().replace(/\s+/g, ' ')
+}
+
 describe('the scope picker', () => {
-  it('starts with everything the roles allow, the ordinary permissions drawn but disabled', () => {
+  it('starts with the same scope as the account without privileged permissions', () => {
     const { wrapper, selection } = mountPicker()
 
+    expect(input(wrapper, 'control-plane-api-key-scope-same-as-user').checked).toBe(false)
     expect(input(wrapper, 'control-plane-api-key-scope-all').checked).toBe(true)
     expect(input(wrapper, 'control-plane-api-key-scope-read-only').checked).toBe(false)
     expect(input(wrapper, 'control-plane-api-key-scope-chosen').checked).toBe(false)
-    for (const permission of CHOICES.permission_scope_choices) {
-      expect(input(wrapper, `control-plane-api-key-scope-${permission}`).disabled).toBe(true)
-    }
-    // Privileged permissions are offered apart, each with what it opens, and are
-    // ticked one by one beside every choice.
-    expect(wrapper.find('[data-testid="control-plane-api-key-scope-users:write"]').exists()).toBe(false)
-    expect(input(wrapper, 'control-plane-api-key-privileged-scope-users:write').disabled).toBe(false)
-    expect(wrapper.get('[data-testid="control-plane-api-key-privileged-scopes"]').text()).toContain(
-      'Deactivate and reactivate accounts',
-    )
     expect(scopesOfSelection(selection.value)).toEqual(['all-of-account'])
+    // The ticks show it, though the selection was made before the lists arrived.
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ALL_ORDINARY, privileged: [] })
+    expect(summary(wrapper)).toBe('3 of 3 permissions, 0 of 2 privileged')
   })
 
-  it('groups its controls for a screen reader: a legend for each list, one radio group', () => {
+  it('offers the four choices in order, as one radio group with a legend', () => {
     const { wrapper } = mountPicker()
 
-    expect(wrapper.get('[data-testid="control-plane-api-key-scopes"]').element.tagName).toBe('FIELDSET')
-    expect(wrapper.get('[data-testid="control-plane-api-key-scopes"] legend').text()).toBe('May do')
-    expect(wrapper.get('[data-testid="control-plane-api-key-privileged-scopes"] legend').text()).toBe(
-      'Also allow (privileged)',
-    )
-    const radios = wrapper.findAll('input[type="radio"]')
-    expect(radios).toHaveLength(3)
+    const group = byTestId(wrapper, 'control-plane-api-key-scope-choices')
+    expect(group.element.tagName).toBe('FIELDSET')
+    expect(group.get('legend').text()).toBe('May do')
+    const radios = group.findAll('input[type="radio"]')
+    expect(radios.map((radio) => radio.attributes('value'))).toEqual([
+      'same-as-user', 'all-of-account', 'read-only', 'chosen',
+    ])
     expect(new Set(radios.map((radio) => radio.attributes('name'))).size).toBe(1)
-    // Every radio and every checkbox sits in a label that names it.
+    const labels = radios.map((radio) => radio.element.closest('label')!.textContent!.replace(/\s+/g, ' ').trim())
+    expect(labels[0]).toMatch(/^Same scope as you Includes the privileged permissions: creating keys, showing stored secrets, managing accounts\.$/)
+    expect(labels[1]).toBe('Same scope as you, without privileged permissions')
+    expect(labels[2]).toMatch(/^Read only /)
+    expect(labels[3]).toBe('Custom scope')
+  })
+
+  it('groups each list for a screen reader and names every box', async () => {
+    const { wrapper } = mountPicker()
+    await openPermissions(wrapper)
+
+    expect(byTestId(wrapper, 'control-plane-api-key-scopes').element.tagName).toBe('FIELDSET')
+    expect(wrapper.get('[data-testid="control-plane-api-key-scopes"] legend').text()).toBe('Permissions')
+    expect(byTestId(wrapper, 'control-plane-api-key-privileged-scopes').element.tagName).toBe('FIELDSET')
+    expect(wrapper.get('[data-testid="control-plane-api-key-privileged-scopes"] legend').text()).toBe(
+      'Privileged permissions',
+    )
     for (const control of wrapper.findAll('input[type="radio"], input[type="checkbox"]')) {
       expect(control.element.closest('label')?.textContent?.trim()).not.toBe('')
     }
-    expect(wrapper.get('[data-testid="control-plane-api-key-scope-read-only"]').element.closest('label')!.textContent).toContain(
-      'Read only',
+    // Privileged permissions are offered apart, each with what it opens.
+    expect(wrapper.find('[data-testid="control-plane-api-key-scope-users:write"]').exists()).toBe(false)
+    expect(byTestId(wrapper, 'control-plane-api-key-privileged-scopes').text()).toContain(
+      'Deactivate and reactivate accounts',
     )
+  })
+
+  it('keeps the permissions closed at first, and the button opens and closes them', async () => {
+    const { wrapper } = mountPicker()
+    const toggle = byTestId(wrapper, 'control-plane-api-key-scope-permissions-toggle')
+
+    expect(permissionsAreOpen(wrapper)).toBe(false)
+    expect(toggle.element.tagName).toBe('BUTTON')
+    expect(toggle.text()).toBe('Show permissions')
+    expect(toggle.attributes('aria-controls')).toBe(
+      byTestId(wrapper, 'control-plane-api-key-scope-permissions').attributes('id'),
+    )
+    // The summary is drawn while they are closed.
+    expect(summary(wrapper)).toBe('3 of 3 permissions, 0 of 2 privileged')
+
+    await tick(wrapper, 'control-plane-api-key-scope-permissions-toggle')
+    expect(permissionsAreOpen(wrapper)).toBe(true)
+    expect(toggle.text()).toBe('Hide permissions')
+
+    await tick(wrapper, 'control-plane-api-key-scope-permissions-toggle')
+    expect(permissionsAreOpen(wrapper)).toBe(false)
+  })
+
+  it('"Custom scope" opens the permissions and keeps the ticks that were shown', async () => {
+    const { wrapper, selection } = mountPicker()
+
+    await tick(wrapper, 'control-plane-api-key-scope-chosen')
+
+    expect(permissionsAreOpen(wrapper)).toBe(true)
+    expect(selection.value).toEqual({
+      choice: 'chosen',
+      chosenPermissions: ALL_ORDINARY,
+      chosenPrivilegedPermissions: [],
+    })
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ALL_ORDINARY, privileged: [] })
+    expect(scopesOfSelection(selection.value)).toEqual(ALL_ORDINARY)
+  })
+
+  it('draws the permissions open for a selection that starts as "Custom scope"', () => {
+    const { wrapper } = mountPicker({
+      selection: { choice: 'chosen', chosenPermissions: ['metrics:read'], chosenPrivilegedPermissions: [] },
+    })
+
+    expect(permissionsAreOpen(wrapper)).toBe(true)
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ['metrics:read'], privileged: [] })
+  })
+
+  it('"Same scope as you" ticks every box of both lists and sends every privileged permission', async () => {
+    const { wrapper, selection } = mountPicker()
+
+    await tick(wrapper, 'control-plane-api-key-scope-same-as-user')
+
+    expect(input(wrapper, 'control-plane-api-key-scope-same-as-user').checked).toBe(true)
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ALL_ORDINARY, privileged: ALL_PRIVILEGED })
+    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account', 'users:read', 'users:write'])
+    expect(summary(wrapper)).toBe('3 of 3 permissions, 2 of 2 privileged')
+    // A preset does not open the permissions.
+    expect(permissionsAreOpen(wrapper)).toBe(false)
+  })
+
+  it('going back to "without privileged permissions" clears the privileged ticks', async () => {
+    const { wrapper, selection } = mountPicker()
+    await tick(wrapper, 'control-plane-api-key-scope-same-as-user')
+
+    await tick(wrapper, 'control-plane-api-key-scope-all')
+
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ALL_ORDINARY, privileged: [] })
+    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account'])
   })
 
   it('"Read only" ticks exactly the permissions the control plane names, and no privileged one', async () => {
@@ -130,59 +250,108 @@ describe('the scope picker', () => {
       chosenPrivilegedPermissions: [],
     })
     expect(input(wrapper, 'control-plane-api-key-scope-read-only').checked).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-scope-alerts:read').checked).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-scope-metrics:read').checked).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-scope-models:write').checked).toBe(false)
-    expect(input(wrapper, 'control-plane-api-key-privileged-scope-users:write').checked).toBe(false)
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ['alerts:read', 'metrics:read'], privileged: [] })
     expect(scopesOfSelection(selection.value)).toEqual(['alerts:read', 'metrics:read'])
+    expect(summary(wrapper)).toBe('2 of 3 permissions, 0 of 2 privileged')
   })
 
-  it('keeps the read-only ticks editable: a changed tick makes it the chosen permissions', async () => {
+  it('a tick removed under "without privileged permissions" makes it custom with all the others', async () => {
     const { wrapper, selection } = mountPicker()
-    await tick(wrapper, 'control-plane-api-key-scope-read-only')
-    expect(input(wrapper, 'control-plane-api-key-scope-alerts:read').disabled).toBe(false)
+    await openPermissions(wrapper)
+    expect(input(wrapper, 'control-plane-api-key-scope-metrics:read').disabled).toBe(false)
 
-    await tick(wrapper, 'control-plane-api-key-scope-alerts:read')
+    await tick(wrapper, 'control-plane-api-key-scope-metrics:read')
+
     expect(selection.value.choice).toBe('chosen')
     expect(input(wrapper, 'control-plane-api-key-scope-chosen').checked).toBe(true)
-    expect(scopesOfSelection(selection.value)).toEqual(['metrics:read'])
-
-    await tick(wrapper, 'control-plane-api-key-scope-models:write')
-    expect(scopesOfSelection(selection.value)).toEqual(['metrics:read', 'models:write'])
+    expect(scopesOfSelection(selection.value)).toEqual(['alerts:read', 'models:write'])
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ['alerts:read', 'models:write'], privileged: [] })
   })
 
-  it('a privileged permission ticked after "Read only" is added and makes it the chosen permissions', async () => {
+  it('a privileged tick added under "without privileged permissions" makes it custom with every ordinary one', async () => {
     const { wrapper, selection } = mountPicker()
-    await tick(wrapper, 'control-plane-api-key-scope-read-only')
+    await openPermissions(wrapper)
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scope-users:write')
+
+    expect(selection.value.choice).toBe('chosen')
+    expect(scopesOfSelection(selection.value)).toEqual([...ALL_ORDINARY, 'users:write'])
+  })
+
+  it('a tick removed under "Same scope as you" makes it custom with everything else', async () => {
+    const { wrapper, selection } = mountPicker()
+    await tick(wrapper, 'control-plane-api-key-scope-same-as-user')
+    await openPermissions(wrapper)
+
     await tick(wrapper, 'control-plane-api-key-privileged-scope-users:read')
 
     expect(selection.value.choice).toBe('chosen')
-    expect(scopesOfSelection(selection.value)).toEqual(['alerts:read', 'metrics:read', 'users:read'])
+    expect(scopesOfSelection(selection.value)).toEqual([...ALL_ORDINARY, 'users:write'])
+    expect(drawnTicks(wrapper)).toEqual({ ordinary: ALL_ORDINARY, privileged: ['users:write'] })
   })
 
-  it('adds a privileged permission beside everything the roles allow, and takes it away again', async () => {
+  it('a changed tick under "Read only" makes it custom, starting from the read-only ticks', async () => {
     const { wrapper, selection } = mountPicker()
+    await tick(wrapper, 'control-plane-api-key-scope-read-only')
+    await openPermissions(wrapper)
 
-    await tick(wrapper, 'control-plane-api-key-privileged-scope-users:write')
-    expect(selection.value.choice).toBe('all-of-account')
-    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account', 'users:write'])
-
-    await tick(wrapper, 'control-plane-api-key-privileged-scope-users:write')
-    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account'])
-  })
-
-  it('sends only the ticked permissions once "Only the permissions chosen below" is chosen, and keeps them when going back', async () => {
-    const { wrapper, selection } = mountPicker()
-
-    await tick(wrapper, 'control-plane-api-key-scope-chosen')
-    await tick(wrapper, 'control-plane-api-key-scope-metrics:read')
+    await tick(wrapper, 'control-plane-api-key-scope-alerts:read')
+    expect(selection.value.choice).toBe('chosen')
     expect(scopesOfSelection(selection.value)).toEqual(['metrics:read'])
 
-    await tick(wrapper, 'control-plane-api-key-scope-all')
-    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account'])
-    // The tick is kept, drawn disabled, for when the person chooses again.
-    expect(input(wrapper, 'control-plane-api-key-scope-metrics:read').checked).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-scope-metrics:read').disabled).toBe(true)
+    await tick(wrapper, 'control-plane-api-key-scope-models:write')
+    await tick(wrapper, 'control-plane-api-key-privileged-scope-users:read')
+    expect(scopesOfSelection(selection.value)).toEqual(['metrics:read', 'models:write', 'users:read'])
+  })
+
+  it('"Select all" and "Unselect all" under a preset make it custom from the ticks shown', async () => {
+    const { wrapper, selection } = mountPicker()
+    await openPermissions(wrapper)
+    // Every ordinary permission is ticked, no privileged one.
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
+    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(false)
+    expect(input(wrapper, 'control-plane-api-key-privileged-scopes-select-all').disabled).toBe(false)
+    expect(input(wrapper, 'control-plane-api-key-privileged-scopes-unselect-all').disabled).toBe(true)
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-select-all')
+    expect(selection.value).toEqual({
+      choice: 'chosen',
+      chosenPermissions: ALL_ORDINARY,
+      chosenPrivilegedPermissions: ALL_PRIVILEGED,
+    })
+
+    await tick(wrapper, 'control-plane-api-key-scope-read-only')
+    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
+    expect(selection.value.choice).toBe('chosen')
+    expect(selection.value.chosenPermissions).toEqual(ALL_ORDINARY)
+    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
+  })
+
+  it('"Select all" and "Unselect all" tick and clear a whole list, each list by itself', async () => {
+    const { wrapper, selection } = mountPicker({
+      selection: { choice: 'chosen', chosenPermissions: [], chosenPrivilegedPermissions: [] },
+    })
+    // Nothing is ticked: only "Select all" has something to do.
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(false)
+    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(true)
+
+    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
+    expect(selection.value.chosenPermissions).toEqual(ALL_ORDINARY)
+    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-select-all')
+    expect(selection.value.chosenPrivilegedPermissions).toEqual(ALL_PRIVILEGED)
+    expect(scopesOfSelection(selection.value)).toEqual([...ALL_ORDINARY, ...ALL_PRIVILEGED])
+    expect(summary(wrapper)).toBe('3 of 3 permissions, 2 of 2 privileged')
+
+    await tick(wrapper, 'control-plane-api-key-scopes-unselect-all')
+    expect(selection.value.chosenPermissions).toEqual([])
+    expect(selection.value.chosenPrivilegedPermissions).toEqual(ALL_PRIVILEGED)
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-unselect-all')
+    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
+    expect(summary(wrapper)).toBe('0 of 3 permissions, 0 of 2 privileged')
   })
 
   it('filters both lists by one text and counts the ticks it hides', async () => {
@@ -202,38 +371,13 @@ describe('the scope picker', () => {
     expect(wrapper.get('[data-testid="control-plane-api-key-scope-filter-hidden-chosen"]').text()).toContain(
       '1 ticked permission is',
     )
+    // The summary counts every tick, also the hidden one.
+    expect(summary(wrapper)).toBe('1 of 3 permissions, 0 of 2 privileged')
 
     // A privileged permission is found by its description too.
     await filter.setValue('roles')
     expect(wrapper.find('[data-testid="control-plane-api-key-privileged-scope-users:write"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="control-plane-api-key-scopes-no-match"]').text()).toContain('"roles"')
-  })
-
-  it('"Select all" and "Unselect all" tick and clear a whole list, each list by itself', async () => {
-    const { wrapper, selection } = mountPicker({
-      selection: { choice: 'chosen', chosenPermissions: [], chosenPrivilegedPermissions: [] },
-    })
-    // Nothing is ticked: only "Select all" has something to do.
-    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(false)
-    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(true)
-
-    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
-    expect(selection.value.chosenPermissions).toEqual(['alerts:read', 'metrics:read', 'models:write'])
-    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
-    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
-
-    await tick(wrapper, 'control-plane-api-key-privileged-scopes-select-all')
-    expect(selection.value.chosenPrivilegedPermissions).toEqual(['users:read', 'users:write'])
-    expect(scopesOfSelection(selection.value)).toEqual([
-      'alerts:read', 'metrics:read', 'models:write', 'users:read', 'users:write',
-    ])
-
-    await tick(wrapper, 'control-plane-api-key-scopes-unselect-all')
-    expect(selection.value.chosenPermissions).toEqual([])
-    expect(selection.value.chosenPrivilegedPermissions).toEqual(['users:read', 'users:write'])
-
-    await tick(wrapper, 'control-plane-api-key-privileged-scopes-unselect-all')
-    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
   })
 
   it('with a filter, the two buttons act on the shown permissions only and say so', async () => {
@@ -259,31 +403,20 @@ describe('the scope picker', () => {
     expect(selection.value.chosenPermissions).toEqual(['models:write'])
   })
 
-  it('"Select all" after "Read only" makes it the chosen permissions, and the list buttons wait while the key may do everything', async () => {
-    const { wrapper, selection } = mountPicker()
-    // Everything the roles allow: the ordinary list is not sent, so its buttons are disabled.
-    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(true)
-    expect(input(wrapper, 'control-plane-api-key-privileged-scopes-select-all').disabled).toBe(false)
-
-    await tick(wrapper, 'control-plane-api-key-scope-read-only')
-    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
-    expect(selection.value.choice).toBe('chosen')
-    expect(selection.value.chosenPermissions).toEqual(['alerts:read', 'metrics:read', 'models:write'])
-  })
-
   it('says so when the roles hold no privileged permission', () => {
     const { wrapper } = mountPicker({ choices: { ...CHOICES, privileged_scope_choices: [] } })
 
     expect(wrapper.get('[data-testid="control-plane-api-key-privileged-scopes-none"]').text()).toContain(
       'no privileged permission',
     )
+    expect(summary(wrapper)).toBe('3 of 3 permissions, 0 of 0 privileged')
   })
 
-  it('shows a spinner in each list, and no absence marker, until the control plane answered', () => {
-    const { wrapper } = mountPicker({ choices: null })
+  it('shows a spinner in the summary and in each list, and no absence marker, until the control plane answered', () => {
+    const { wrapper, selection } = mountPicker({ choices: null })
 
     for (const region of [
+      'control-plane-api-key-scope-summary',
       'control-plane-api-key-scopes-loading',
       'control-plane-api-key-privileged-scopes-loading',
     ]) {
@@ -295,8 +428,12 @@ describe('the scope picker', () => {
     expect(wrapper.find('[data-testid="control-plane-api-key-privileged-scopes-none"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="control-plane-api-key-scopes-no-match"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('N/A')
-    // "Read only" cannot tick a list that has not arrived.
-    expect(input(wrapper, 'control-plane-api-key-scope-read-only').disabled).toBe(true)
+    // The default needs no list; the three choices that read the lists wait for them.
+    expect(input(wrapper, 'control-plane-api-key-scope-all').disabled).toBe(false)
+    expect(scopesOfSelection(selection.value)).toEqual(['all-of-account'])
+    for (const choice of ['same-as-user', 'read-only', 'chosen']) {
+      expect(input(wrapper, `control-plane-api-key-scope-${choice}`).disabled, choice).toBe(true)
+    }
   })
 
   it('shows the absence marker with the reason when the read failed', () => {
@@ -307,9 +444,13 @@ describe('the scope picker', () => {
     expect(notAnswered.attributes('title')).toContain('did not answer')
     expect(wrapper.get('[data-testid="control-plane-api-key-privileged-scopes-not-answered"]').text()).toBe('N/A')
     expect(wrapper.find('[data-testid="control-plane-api-key-scopes-loading"]').exists()).toBe(false)
+    const summaryLine = byTestId(wrapper, 'control-plane-api-key-scope-summary')
+    expect(summaryLine.text()).toBe('N/A')
+    expect(summaryLine.find('svg').exists()).toBe(false)
+    expect(summaryLine.get('span').attributes('title')).toContain('did not answer')
   })
 
-  it('draws every control disabled when the parent says so', () => {
+  it('draws every choice, box, list button and the filter disabled when the parent says so', () => {
     const { wrapper } = mountPicker({
       disabled: true,
       selection: { choice: 'chosen', chosenPermissions: [], chosenPrivilegedPermissions: [] },
@@ -318,5 +459,15 @@ describe('the scope picker', () => {
     for (const control of wrapper.findAll('input')) {
       expect((control.element as HTMLInputElement).disabled, control.attributes('data-testid')).toBe(true)
     }
+    for (const button of [
+      'control-plane-api-key-scopes-select-all',
+      'control-plane-api-key-scopes-unselect-all',
+      'control-plane-api-key-privileged-scopes-select-all',
+      'control-plane-api-key-privileged-scopes-unselect-all',
+    ]) {
+      expect(input(wrapper, button).disabled, button).toBe(true)
+    }
+    // Looking stays possible.
+    expect(input(wrapper, 'control-plane-api-key-scope-permissions-toggle').disabled).toBe(false)
   })
 })

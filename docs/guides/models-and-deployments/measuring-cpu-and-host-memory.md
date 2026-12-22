@@ -167,8 +167,8 @@ Measured from the metrics store, replica `<id>`, start-up 10:02–10:13 UTC, ful
 | inference | start-up | 1.1 | 3.8 | 0 % | 6.9 GiB |
 | inference | benchmark | 1.4 | 2.6 | 0 % | 5.2 GiB |
 
-Set: reservations 2 CPUs and 7G; limits 4 CPUs and 9G; `host_bytes` 9 GiB.
-```
+Set (rule): reservations 2 CPUs (median 1.4, up) and 7G (peak 6.9, up); limits 4 CPUs
+(2.6 × 1.5, up) and 9G (6.9 × 1.25, up); `host_bytes` 9 GiB (sum of limits).
 
 Name the queries' windows, every container, the values set and the rule each came from. A
 profile whose limits were set before this guide says in its next journal entry that the

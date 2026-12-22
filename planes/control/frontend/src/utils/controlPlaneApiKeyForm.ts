@@ -1,7 +1,7 @@
 /**
  * What the two forms that make a control plane API key share: the create dialog of the
  * MCP access page and the agent access confirm page. Both draw the same scope picker
- * (`ControlPlaneApiKeyScopePicker.vue`) and the same "Works from" field
+ * (`ControlPlaneApiKeyScopePicker.vue`) and the same "Allowed IPs" field
  * (`AllowedSourceRangesField.vue`), and both turn what the person chose into the
  * create request's `scopes` and `allowed_source_ranges` with the functions here.
  *
@@ -13,7 +13,7 @@ import {
   type PrivilegedScopeChoice,
 } from '@/utils/controlPlaneApiKeyCommands'
 
-/** The four choices of "May do":
+/** The four choices of "Permission scope":
  * - `same-as-user`: everything the account's roles allow and every privileged
  *   permission the account holds;
  * - `all-of-account`: everything the account's roles allow, no privileged permission;
@@ -50,10 +50,26 @@ export interface ControlPlaneApiKeyScopeChoices {
   read_only_scope_choices: string[]
 }
 
-/** The selection both forms start with: everything the roles allow, nothing
- * privileged. A privileged permission is never part of the default. */
+/** The selection the create dialog starts with: everything the roles allow, nothing
+ * privileged. */
 export function allOfAccountScopeSelection(): ControlPlaneApiKeyScopeSelection {
   return { choice: 'all-of-account', chosenPermissions: [], chosenPrivilegedPermissions: [] }
+}
+
+/** The selection the agent access confirm page starts with: the account's own scope,
+ * with every privileged permission it holds. `choices` is null before the control
+ * plane answered the lists; the page calls this again with the answer, so the
+ * selection then holds the privileged permissions that are sent. */
+export function sameAsUserScopeSelection(
+  choices: ControlPlaneApiKeyScopeChoices | null,
+): ControlPlaneApiKeyScopeSelection {
+  return {
+    choice: 'same-as-user',
+    chosenPermissions: [...(choices?.permission_scope_choices ?? [])],
+    chosenPrivilegedPermissions: (choices?.privileged_scope_choices ?? []).map(
+      (choice) => choice.permission,
+    ),
+  }
 }
 
 /** The create request's `scopes` for a selection. */
@@ -66,7 +82,7 @@ export function scopesOfSelection(selection: ControlPlaneApiKeyScopeSelection): 
   ]
 }
 
-/** The create request's `allowed_source_ranges` for the text of a "Works from" field:
+/** The create request's `allowed_source_ranges` for the text of a "Allowed IPs" field:
  * its entries, one per line or separated by commas, as typed; null for an empty field,
  * which means any address. */
 export function allowedSourceRangesOfText(text: string): string[] | null {

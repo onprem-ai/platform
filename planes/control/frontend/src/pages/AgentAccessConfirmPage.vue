@@ -44,8 +44,8 @@
     <form class="surface flex flex-col gap-4 p-4" data-testid="agent-access-form" @submit.prevent="allowAccess">
       <div class="flex flex-col gap-1 text-sm">
         <span class="flex items-center gap-1">
-          <Label for="agent-access-name">Name</Label>
-          <InfoHint :text="nameExplanation" label="About Name" data-testid="agent-access-name-info" />
+          <Label for="agent-access-name">Access name:</Label>
+          <InfoHint :text="nameExplanation" label="About Access name" data-testid="agent-access-name-info" />
         </span>
         <Input
           id="agent-access-name"
@@ -59,12 +59,12 @@
         />
       </div>
 
-      <!-- "Works from": the address the control plane saw this browser come from,
+      <!-- "Allowed IPs": the address the control plane saw this browser come from,
            never a value from the link. Not drawn as a field before the control plane
            answered: an empty field would say "any address". -->
       <div class="flex flex-col gap-1 text-sm" data-testid="agent-access-works-from">
         <template v-if="facts === null">
-          <span class="font-medium leading-none">Works from</span>
+          <span class="font-medium leading-none">Allowed IPs:</span>
           <span v-if="factsState === 'loading'" data-testid="agent-access-works-from-loading">
             <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
           </span>
@@ -82,8 +82,8 @@
 
       <div class="flex flex-col gap-1 text-sm">
         <span class="flex items-center gap-1">
-          <Label for="agent-access-lifetime">For</Label>
-          <InfoHint :text="LIFETIME_EXPLANATION" label="About For" data-testid="agent-access-lifetime-info" />
+          <Label for="agent-access-lifetime">Expires in:</Label>
+          <InfoHint :text="LIFETIME_EXPLANATION" label="About Expires in" data-testid="agent-access-lifetime-info" />
         </span>
         <span v-if="factsState === 'loading'" data-testid="agent-access-lifetime-loading">
           <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
@@ -212,7 +212,7 @@
           <dd class="font-mono" data-testid="agent-access-allowed-name">{{ allowed.key.name }}</dd>
           <dt class="text-muted-foreground">Works until:</dt>
           <dd data-testid="agent-access-allowed-until">{{ allowed.key.expires_at === null ? 'never' : formatTimestampWithTimeZone(allowed.key.expires_at) }}</dd>
-          <dt class="text-muted-foreground">Works from:</dt>
+          <dt class="text-muted-foreground">Allowed IPs:</dt>
           <dd class="font-mono" data-testid="agent-access-allowed-from">{{ allowed.key.allowed_source_ranges === null ? 'any address' : allowed.key.allowed_source_ranges.join(', ') }}</dd>
         </dl>
       </section>
@@ -267,7 +267,7 @@ import {
   type CreatedControlPlaneApiKey,
 } from '@/utils/controlPlaneApiKeyCommands'
 import {
-  allOfAccountScopeSelection,
+  sameAsUserScopeSelection,
   allowedSourceRangesOfText,
   scopesOfSelection,
   type ControlPlaneApiKeyScopeChoices,
@@ -350,7 +350,7 @@ const nameExplanation = computed(() => {
   const nameRule = facts.value?.name_rule ?? null
   return nameRule === null ? NAME_LISTED : `${nameRule} ${NAME_LISTED}`
 })
-/** The longest lifetime of an access without an address limit, for the "Works from"
+/** The longest lifetime of an access without an address limit, for the "Allowed IPs"
  * explanation; the number is the control plane's. */
 const withoutLimitExplanation = computed(() => {
   const hours = facts.value?.agent_access_lifetime_hours_without_address_limit ?? null
@@ -358,11 +358,14 @@ const withoutLimitExplanation = computed(() => {
 })
 
 const name = ref(link.value?.name ?? '')
-/** The "Works from" field's text; filled with the person's own address once the
+/** The "Allowed IPs" field's text; filled with the person's own address once the
  * control plane answered it. */
 const worksFrom = ref('')
 const lifetimeHours = ref<number | null>(null)
-const scopeSelection = ref<ControlPlaneApiKeyScopeSelection>(allOfAccountScopeSelection())
+/** The page starts with the account's own scope. Its privileged permissions are the
+ * control plane's answer, filled in when the list answered; "Allow access" waits for
+ * that answer, so the choice is never sent without them. */
+const scopeSelection = ref<ControlPlaneApiKeyScopeSelection>(sameAsUserScopeSelection(null))
 /** True once the control plane refused "Allow access" and asked for the password: the
  * field is drawn from then on. */
 const passwordAsked = ref(false)
@@ -400,6 +403,9 @@ onMounted(async () => {
     const answered = await listControlPlaneApiKeys(false)
     worksFrom.value = answered.request_source_address ?? ''
     lifetimeHours.value = answered.agent_access_default_lifetime_hours
+    if (scopeSelection.value.choice === 'same-as-user') {
+      scopeSelection.value = sameAsUserScopeSelection(answered)
+    }
     facts.value = answered
   } catch (error) {
     loadError.value = apiFailureOf(error, 'The control plane did not answer what this page needs')

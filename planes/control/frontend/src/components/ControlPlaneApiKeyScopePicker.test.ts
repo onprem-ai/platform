@@ -132,7 +132,7 @@ describe('the scope picker', () => {
 
     const group = byTestId(wrapper, 'control-plane-api-key-scope-choices')
     expect(group.element.tagName).toBe('FIELDSET')
-    expect(group.get('legend').text()).toBe('May do')
+    expect(group.get('legend').text()).toBe('Permission scope:')
     const radios = group.findAll('input[type="radio"]')
     expect(radios.map((radio) => radio.attributes('value'))).toEqual([
       'same-as-user', 'all-of-account', 'read-only', 'chosen',
@@ -153,7 +153,7 @@ describe('the scope picker', () => {
     const EXPLANATIONS: [string, string, string[]][] = [
       [
         'control-plane-api-key-scope-choices-info',
-        'About May do',
+        'About Permission scope',
         [
           'Same scope as you: everything your roles allow, and the privileged permissions you hold (creating keys, showing stored secrets, managing accounts).',
           'Same scope as you, without privileged permissions: everything your roles allow, nothing privileged.',

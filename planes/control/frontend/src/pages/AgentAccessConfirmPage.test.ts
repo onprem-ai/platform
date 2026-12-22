@@ -165,7 +165,9 @@ function defaultRequest(overrides: Record<string, unknown> = {}) {
     agent_key_half_digest: AGENT_KEY_HALF_DIGEST,
     agent_access_ticket: TICKET,
     name: NAME,
-    scopes: ['all-of-account'],
+    // "Same scope as you", the page's default: the account's scope and every
+    // privileged permission the key list answered for it.
+    scopes: ['all-of-account', 'users:write'],
     lifetime_hours: 8,
     allowed_source_ranges: [REQUEST_SOURCE_ADDRESS],
     password: null,
@@ -215,7 +217,7 @@ describe('what the agent access confirm page shows', () => {
     const name = byTestId<HTMLInputElement>('agent-access-name')!
     expect(name.value).toBe(NAME)
     expect(name.disabled).toBe(false)
-    await expectExplanation('agent-access-name-info', 'About Name', [
+    await expectExplanation('agent-access-name-info', 'About Access name', [
       NAME_RULE,
       'The access is listed under this name.',
     ])
@@ -234,15 +236,15 @@ describe('what the agent access confirm page shows', () => {
     expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toBe(
       'Limited: works only from the addresses above.',
     )
-    await expectExplanation('control-plane-api-key-allowed-source-ranges-info', 'About Works from', [
+    await expectExplanation('control-plane-api-key-allowed-source-ranges-info', 'About Allowed IPs', [
       'Network addresses or ranges, one per line or separated by commas.',
       'A request from any other address is refused.',
       'Without a limit, the access can last at most 1 day.',
     ])
-    await expectExplanation('agent-access-lifetime-info', 'About For', [
+    await expectExplanation('agent-access-lifetime-info', 'About Expires in', [
       'The access ends by itself after this time. You can revoke it earlier under Settings → MCP access.',
     ])
-    await expectExplanation('control-plane-api-key-scope-choices-info', 'About May do', [
+    await expectExplanation('control-plane-api-key-scope-choices-info', 'About Permission scope', [
       'Read only: every permission that only reads, nothing privileged.',
       'A key never does more than your roles allow.',
     ])
@@ -257,12 +259,13 @@ describe('what the agent access confirm page shows', () => {
     ])
     expect(lifetime.selectedOptions[0]?.textContent).toBe('8 hours')
 
-    // "May do": the account's scope without privileged permissions is the default;
-    // the lists are the account's, one step away.
-    expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-all')!.checked).toBe(true)
+    // "Permission scope": the account's own scope is the default on this page; the
+    // lists are the account's, one step away.
+    expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-same-as-user')!.checked).toBe(true)
+    expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-all')!.checked).toBe(false)
     expect(byTestId('control-plane-api-key-scope-permissions-toggle')!.getAttribute('aria-expanded')).toBe('false')
     expect(byTestId('control-plane-api-key-scope-summary')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      '3 of 3 permissions, 0 of 1 privileged',
+      '3 of 3 permissions, 1 of 1 privileged',
     )
     expect(byTestId('control-plane-api-key-scope-alerts:read')).not.toBeNull()
     expect(byTestId('control-plane-api-key-privileged-scope-users:write')).not.toBeNull()
@@ -275,10 +278,10 @@ describe('what the agent access confirm page shows', () => {
 
     const labelOf = (testId: string) =>
       document.body.querySelector(`label[for="${byTestId(testId)!.id}"]`)?.textContent?.trim()
-    expect(labelOf('agent-access-name')).toBe('Name')
-    expect(labelOf('control-plane-api-key-allowed-source-ranges')).toBe('Works from')
-    expect(labelOf('agent-access-lifetime')).toBe('For')
-    expect(byTestId('control-plane-api-key-scope-choices')!.querySelector('legend')!.textContent!.trim()).toBe('May do')
+    expect(labelOf('agent-access-name')).toBe('Access name:')
+    expect(labelOf('control-plane-api-key-allowed-source-ranges')).toBe('Allowed IPs:')
+    expect(labelOf('agent-access-lifetime')).toBe('Expires in:')
+    expect(byTestId('control-plane-api-key-scope-choices')!.querySelector('legend')!.textContent!.trim()).toBe('Permission scope:')
     expect(byTestId('agent-access-allow')!.textContent!.trim()).toBe('Allow access')
     expect(byTestId('agent-access-allow')!.getAttribute('type')).toBe('submit')
     wrapper.unmount()
@@ -299,11 +302,17 @@ describe('what the agent access confirm page shows', () => {
       expect(byTestId(region)!.querySelector('svg'), region).not.toBeNull()
       expect(byTestId(region)!.textContent!.trim(), region).toBe('')
     }
+    // The default choice is drawn selected before the lists arrive, and nothing can
+    // be sent before they do.
+    expect(byTestId<HTMLInputElement>('control-plane-api-key-scope-same-as-user')!.checked).toBe(true)
+    byTestId('agent-access-allow')!.click()
+    await flushPromises()
+    expect(createControlPlaneApiKey).not.toHaveBeenCalled()
     // The info icons are drawn from the start.
     expect(byTestId('agent-access-name-info')).not.toBeNull()
     expect(byTestId('agent-access-lifetime-info')).not.toBeNull()
     // No field that would state a value the control plane has not given: an empty
-    // "Works from" would say "any address", an empty list "no permission".
+    // "Allowed IPs" would say "any address", an empty list "no permission".
     expect(byTestId('control-plane-api-key-allowed-source-ranges')).toBeNull()
     expect(byTestId('agent-access-lifetime')).toBeNull()
     expect(byTestId('control-plane-api-key-privileged-scopes-none')).toBeNull()
@@ -388,13 +397,18 @@ describe('a link without its three values', () => {
 })
 
 describe('the request Allow access sends', () => {
-  it('sends the link, the prefilled address, the default lifetime, every permission and no password', async () => {
+  it('sends the link, the prefilled address, the default lifetime, the account\'s own scope and no password', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await allow()
 
     expect(createControlPlaneApiKey).toHaveBeenCalledTimes(1)
     expect(createControlPlaneApiKey).toHaveBeenCalledWith(defaultRequest())
+    // Nothing touched: `all-of-account` and every privileged permission of the account.
+    expect(vi.mocked(createControlPlaneApiKey).mock.calls[0][0].scopes).toEqual([
+      'all-of-account',
+      ...listed().privileged_scope_choices.map((choice) => choice.permission),
+    ])
     // Never a lifetime in days beside the hours, and never a stored copy.
     const request = vi.mocked(createControlPlaneApiKey).mock.calls[0][0]
     expect(request).not.toHaveProperty('lifetime_days')
@@ -466,16 +480,29 @@ describe('the request Allow access sends', () => {
     wrapper.unmount()
   })
 
-  it('sends the scope of the account with every privileged permission for "Same scope as you"', async () => {
+  it('sends the scope of the account alone for "Same scope as you, without privileged permissions"', async () => {
     const wrapper = mountPage()
     await flushPromises()
-    byTestId('control-plane-api-key-scope-same-as-user')!.click()
+    byTestId('control-plane-api-key-scope-all')!.click()
     await flushPromises()
     await allow()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
-      defaultRequest({ scopes: ['all-of-account', 'users:write'] }),
-    )
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(defaultRequest({ scopes: ['all-of-account'] }))
+    wrapper.unmount()
+  })
+
+  it('keeps the default when the person chose another scope before the lists arrived', async () => {
+    const answer = createDeferred<ControlPlaneApiKeyList>()
+    vi.mocked(listControlPlaneApiKeys).mockReturnValue(answer.promise)
+    const wrapper = mountPage()
+    await flushPromises()
+    byTestId('control-plane-api-key-scope-all')!.click()
+    await flushPromises()
+    answer.resolve(listed())
+    await flushPromises()
+    await allow()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(defaultRequest({ scopes: ['all-of-account'] }))
     wrapper.unmount()
   })
 
@@ -484,13 +511,13 @@ describe('the request Allow access sends', () => {
     await flushPromises()
     byTestId('control-plane-api-key-scope-chosen')!.click()
     await flushPromises()
-    // "Custom scope" opens the lists with every ordinary permission ticked.
+    // "Custom scope" opens the lists with the ticks the default showed: every
+    // permission of both lists.
     expect(byTestId('control-plane-api-key-scope-permissions-toggle')!.getAttribute('aria-expanded')).toBe('true')
+    expect(byTestId<HTMLInputElement>('control-plane-api-key-privileged-scope-users:write')!.checked).toBe(true)
     byTestId('control-plane-api-key-scopes-unselect-all')!.click()
     await flushPromises()
     byTestId('control-plane-api-key-scope-models:write')!.click()
-    await flushPromises()
-    byTestId('control-plane-api-key-privileged-scope-users:write')!.click()
     await flushPromises()
     await allow()
 

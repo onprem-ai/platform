@@ -2,10 +2,10 @@
 <template>
   <div class="flex flex-col gap-1 text-sm">
     <span class="flex items-center gap-1">
-      <Label :for="inputId">Works from</Label>
+      <Label :for="inputId">Allowed IPs:</Label>
       <InfoHint
         :text="explanation"
-        label="About Works from"
+        label="About Allowed IPs"
         data-testid="control-plane-api-key-allowed-source-ranges-info"
       />
     </span>
@@ -74,7 +74,7 @@
 
 <script setup lang="ts">
 /**
- * The "Works from" field of a control plane API key: the network addresses or ranges
+ * The "Allowed IPs" field of a control plane API key: the network addresses or ranges
  * the key works from, as text the person edits. Shared by the create dialog of the MCP
  * access page and the agent access confirm page.
  *

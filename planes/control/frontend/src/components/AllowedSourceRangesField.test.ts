@@ -5,7 +5,7 @@ import { defineComponent, h, ref } from 'vue'
 import AllowedSourceRangesField from '@/components/AllowedSourceRangesField.vue'
 import { allowedSourceRangesOfText } from '@/utils/controlPlaneApiKeyForm'
 
-// The "Works from" field the create dialog and the agent access confirm page share.
+// The "Allowed IPs" field the create dialog and the agent access confirm page share.
 // It holds the text the person types and checks nothing; the person's own address is
 // the control plane's answer.
 
@@ -58,14 +58,14 @@ const REMOVE_LIMIT = '[data-testid="control-plane-api-key-remove-address-limit"]
 const INFO = '[data-testid="control-plane-api-key-allowed-source-ranges-info"]'
 const MEANING = '[data-testid="control-plane-api-key-allowed-source-ranges-meaning"]'
 
-describe('the Works from field', () => {
+describe('the Allowed IPs field', () => {
   it('is named by its label and described by the one line under it, its meaning', () => {
     const { wrapper } = mountField()
 
     const field = wrapper.get(FIELD)
     expect(field.element.tagName).toBe('TEXTAREA')
     const id = field.attributes('id')!
-    expect(wrapper.get(`label[for="${id}"]`).text()).toBe('Works from')
+    expect(wrapper.get(`label[for="${id}"]`).text()).toBe('Allowed IPs:')
     const describedBy = field.attributes('aria-describedby')!.split(' ')
     expect(describedBy).toHaveLength(1)
     expect(wrapper.get(`[id="${describedBy[0]}"]`).element).toBe(wrapper.get(MEANING).element)
@@ -85,7 +85,7 @@ describe('the Works from field', () => {
 
     const icon = wrapper.get(INFO)
     expect(icon.element.tagName).toBe('BUTTON')
-    expect(icon.attributes('aria-label')).toBe('About Works from')
+    expect(icon.attributes('aria-label')).toBe('About Allowed IPs')
     await icon.trigger('click')
     await vi.waitFor(() => {
       for (const sentence of SENTENCES) expect(document.body.textContent).toContain(sentence)
@@ -153,7 +153,7 @@ describe('the Works from field', () => {
   })
 })
 
-describe('the request value of a Works from text', () => {
+describe('the request value of a Allowed IPs text', () => {
   it('is null for an empty text: any address', () => {
     expect(allowedSourceRangesOfText('')).toBeNull()
     expect(allowedSourceRangesOfText('  \n , \n')).toBeNull()

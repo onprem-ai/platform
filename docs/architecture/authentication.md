@@ -639,10 +639,10 @@ instructions for my AI agent": it reads the instructions, copies the text and sh
 until when its ticket is valid. The confirm page (`AgentAccessConfirmPage.vue`, route
 `/mcp-access/confirm`, sign-in required) reads the link's three values from the
 address's fragment and the key list for the facts above. Opening it sends no command.
-Its fields are Name, Works from (prefilled with `request_source_address`), For and
-May do; "Allow access" sends the create command, and the code
+Its fields are Access name, Allowed IPs (prefilled with `request_source_address`),
+Expires in and Permission scope; "Allow access" sends the create command, and the code
 (`key_second_half`) is shown once, in the page's state only. A link without all three
-values draws the form disabled. The scope picker and the "Works from" field are shared
+values draws the form disabled. The scope picker and the "Allowed IPs" field are shared
 with the create dialog (`ControlPlaneApiKeyScopePicker.vue`,
 `AllowedSourceRangesField.vue`).
 
@@ -655,15 +655,17 @@ same header: the field stays, emptied, with the new sentence. With `recent-sign-
 no field is drawn, and the sentence, which says to sign out and sign in again, is
 shown as every other refusal.
 
-**The scope picker.** "May do" has four choices: "Same scope as you" (`all-of-account`
+**The scope picker.** "Permission scope" has four choices: "Same scope as you" (`all-of-account`
 and every privileged permission the account holds), "Same scope as you, without
-privileged permissions" (`all-of-account`; the default, because a privileged
-permission is never given by default), "Read only" (`read_only_scope_choices`) and
+privileged permissions" (`all-of-account`), "Read only" (`read_only_scope_choices`) and
 "Custom scope" (the permissions ticked). The account's two permission lists, ordinary
 and privileged, are in a part that "Show permissions" opens; it is closed at first, and
 "Custom scope" opens it. The ticks show what the choice gives the key, a line beside
 the button counts them, and a changed tick makes the choice "Custom scope", starting
-from the ticks that were shown.
+from the ticks that were shown. The create dialog starts with "Same scope as you,
+without privileged permissions". The confirm page starts with "Same scope as you": the
+person's own agent gets what the person may do, and "Allow access" waits until the
+key list answered the account's privileged permissions.
 
 **The link across the sign-in.** The fragment never leaves the browser, also when the
 person has to sign in first. A browser without a session is sent to the login page

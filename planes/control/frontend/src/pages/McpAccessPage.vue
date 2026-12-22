@@ -187,7 +187,7 @@
               <TableHead>Created</TableHead>
               <TableHead>Last used</TableHead>
               <TableHead>Expires</TableHead>
-              <TableHead>Works from</TableHead>
+              <TableHead>Allowed IPs</TableHead>
               <TableHead>Scopes</TableHead>
               <TableHead>State</TableHead>
               <TableHead class="text-right">Actions</TableHead>
@@ -689,7 +689,7 @@ const controlPlaneApiKeyScopeSelection = ref<ControlPlaneApiKeyScopeSelection>(
 /** What a new key may be given, as the control plane answered for this account; null
  * until it answered. */
 const controlPlaneApiKeyScopeChoices = ref<ControlPlaneApiKeyScopeChoices | null>(null)
-/** The "Works from" field's text: addresses or ranges; empty means any address. */
+/** The "Allowed IPs" field's text: addresses or ranges; empty means any address. */
 const controlPlaneApiKeyWorksFrom = ref('')
 /** The address the control plane saw this browser's request come from; null until it
  * answered, and when it could not tell. */

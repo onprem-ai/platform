@@ -7,10 +7,10 @@
          one step away, below. -->
     <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-scope-choices">
       <legend class="mb-1 flex items-center gap-1">
-        May do
+        Permission scope:
         <InfoHint
           :text="MAY_DO_EXPLANATION"
-          label="About May do"
+          label="About Permission scope"
           data-testid="control-plane-api-key-scope-choices-info"
         />
       </legend>
@@ -280,9 +280,9 @@
  * What a new control plane API key may do. Shared by the create dialog of the MCP
  * access page and the agent access confirm page.
  *
- * "May do" has four choices: "Same scope as you" (everything the account's roles
+ * "Permission scope" has four choices: "Same scope as you" (everything the account's roles
  * allow and every privileged permission the account holds), "Same scope as you,
- * without privileged permissions" (the default), "Read only" (the control plane's
+ * without privileged permissions", "Read only" (the control plane's
  * `read_only_scope_choices`) and "Custom scope" (the permissions ticked).
  *
  * The permissions are one step away: a part that "Show permissions" opens, closed at
@@ -295,8 +295,9 @@
  *
  * The lists are the signed-in account's own, as the key list answered them
  * (`choices`); null means not answered yet (a spinner), or, with `choicesFailed`, that
- * the read failed (the absence marker). Only the default choice needs no list, so the
- * other three wait for the answer.
+ * the read failed (the absence marker). Only "Same scope as you, without privileged
+ * permissions" needs no list, so the other three cannot be chosen before the answer;
+ * one of them that the parent starts with is drawn selected all the same.
  *
  * The selection lives in the parent (`v-model`); `scopesOfSelection`
  * (`utils/controlPlaneApiKeyForm.ts`) turns it into the create request's `scopes`.

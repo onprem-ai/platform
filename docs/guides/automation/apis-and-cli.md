@@ -26,11 +26,11 @@ Open **Settings → MCP access** (the page for every control plane API key, whet
 
 - **Name**: name it after the program or agent that will use it.
 - **Expires after**: 7, 30, 90 or 365 days, or never; 30 days is preselected. On that day the key stops working.
-- **Works from**: the network addresses or ranges the key works from, one per line or separated by commas. **Use my address** fills in the address the control plane sees your browser at, and **Remove the limit** empties the field. Empty: the key works from any address.
-- **May do**: *Same scope as you* (everything your roles allow, with the privileged permissions you hold: creating keys, showing stored secrets, managing accounts), *Same scope as you, without privileged permissions* (preselected), *Read only* (every permission that only reads) or *Custom scope*. The line beside **Show permissions** counts the permissions the key gets. **Show permissions** opens the two lists, ordinary and privileged, with the ticks of your choice; *Custom scope* opens them too. Change a tick and the choice becomes *Custom scope*, starting from the ticks you saw. **Filter permissions** narrows both lists, and each list has **Select all** and **Unselect all**, which tick or clear the permissions the filter shows. A key for a program that only reads is safer with only the reads it needs.
+- **Allowed IPs**: the network addresses or ranges the key works from, one per line or separated by commas. **Use my address** fills in the address the control plane sees your browser at, and **Remove the limit** empties the field. Empty: the key works from any address.
+- **Permission scope**: *Same scope as you* (everything your roles allow, with the privileged permissions you hold: creating keys, showing stored secrets, managing accounts), *Same scope as you, without privileged permissions* (preselected), *Read only* (every permission that only reads) or *Custom scope*. The line beside **Show permissions** counts the permissions the key gets. **Show permissions** opens the two lists, ordinary and privileged, with the ticks of your choice; *Custom scope* opens them too. Change a tick and the choice becomes *Custom scope*, starting from the ticks you saw. **Filter permissions** narrows both lists, and each list has **Select all** and **Unselect all**, which tick or clear the permissions the filter shows. A key for a program that only reads is safer with only the reads it needs.
 - **Privileged permissions** (the second list under **Show permissions**): permissions a key gets only with *Same scope as you*, or when you tick them here: managing control plane API keys, showing env file values, managing accounts, the single sign-on settings, and rotating the root certificate. A key that leaks with them can create more keys or change who may sign in, so give them only to a key that needs them.
 
-The key is shown once, when it is created. Copy it then. The list on the page shows each key with its expiry, the addresses it works from (**Works from**; *any address* for a key without a limit) and its scopes. Revoke a key on the same page; it stops working on its next request. An expiry cannot be extended: create a new key before the old one expires.
+The key is shown once, when it is created. Copy it then. The list on the page shows each key with its expiry, the addresses it works from (**Allowed IPs**; *any address* for a key without a limit) and its scopes. Revoke a key on the same page; it stops working on its next request. An expiry cannot be extended: create a new key before the old one expires.
 
 A key acts as the account that created it, so it stops working when that account is deactivated or loses the role it relies on. For automation that should outlive a person, create the key with an account of its own.
 
@@ -43,7 +43,7 @@ A key that leaks is worth less when it ends soon and works only from your own ne
 - **Only from given addresses.** List the network addresses the key works from: up to 8 entries, each one address (`203.0.113.7`, `2001:db8::7`) or one range (`10.20.0.0/16`). A request with the key from any other address is refused with 401; the answer names the key and the address the request came from. Leave the limit out for a key that works from any address.
 - **For hours.** Give the lifetime in hours, 1 to 168 (seven days), instead of days.
 
-The create dialog offers the address limit as **Works from**. A lifetime in hours is given through the API, with a key that holds *control plane API keys: write*:
+The create dialog offers the address limit as **Allowed IPs**. A lifetime in hours is given through the API, with a key that holds *control plane API keys: write*:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
@@ -54,7 +54,7 @@ curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 
 - Give `lifetime_hours` or `lifetime_days`, never both.
 - Which address to give: `request_source_address` in the answer of `GET /api/v1/control-plane/api-keys/list` is the address your own request came from, as the control plane sees it. Behind a proxy or a NAT gateway that is the gateway's address, and it is the one to list.
-- The key list shows each key's address limit as `allowed_source_ranges`; the page shows it in the column **Works from**.
+- The key list shows each key's address limit as `allowed_source_ranges`; the page shows it in the column **Allowed IPs**.
 - When an agent or a script is refused because of its address, create a new key from that address, or run it on a machine the key works from.
 - A key that has an address limit creates only keys that work from the same addresses or fewer.
 
@@ -68,10 +68,10 @@ To connect your own AI agent, you do not create a key and you do not copy one. Y
 2. Paste the text to your agent. The text holds no key. It holds a ticket for your account that is valid for 15 minutes.
 3. The agent answers with a link. Open it and sign in if the control plane asks; the link survives the sign-in.
 4. Check the page, **Grant Access to AI Agent**. Continue only if your own AI agent sent you this link. Opening the page changes nothing.
-   - **Name**: the agent proposes `agent-` and the name of its machine. You can change it.
-   - **Works from**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. **Remove the limit** empties the field, and **Use my address** puts your own address back.
-   - **For**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without a limit under **Works from** the longest time is 1 day.
-   - **May do**: *Same scope as you* (everything your roles allow, with the privileged permissions you hold: creating keys, showing stored secrets, managing accounts), *Same scope as you, without privileged permissions* (preselected), *Read only* (every permission that only reads) or *Custom scope*. **Show permissions** opens the lists, as in the create dialog.
+   - **Access name**: the agent proposes `agent-` and the name of its machine. You can change it.
+   - **Allowed IPs**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. **Remove the limit** empties the field, and **Use my address** puts your own address back.
+   - **Expires in**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without a limit under **Allowed IPs** the longest time is 1 day.
+   - **Permission scope**: *Same scope as you* (preselected; everything your roles allow, with the privileged permissions you hold: creating keys, showing stored secrets, managing accounts), *Same scope as you, without privileged permissions*, *Read only* (every permission that only reads) or *Custom scope*. **Show permissions** opens the lists, as in the create dialog.
 5. Choose **Allow access**. When the access works from an address other than your browser's own, or from any address, the control plane asks you to confirm that it is you: the page then shows the field **Your password** with the reason. Enter it and choose **Allow access** again. An account that signs in with single sign-on has no password here: the page says to sign out, sign in again, and open the link again within 10 minutes. In place of the button, the page shows a short code, one time, with until when the access works and from which addresses.
 6. Paste the code to your agent. The agent joins it with the part it made itself, tests the connection, and configures its MCP client.
 
@@ -81,7 +81,7 @@ To connect your own AI agent, you do not create a key and you do not copy one. Y
 - A link works one time. When the page says "This link has been used already", or that the link has expired or was copied by another account, copy the instructions again: the agent makes a new link. After any other refusal (a name that is taken, an address the control plane does not accept, a missing or wrong password) the page keeps what you entered: correct it and choose **Allow access** again.
 - When the page says the link is incomplete, a chat program cut it or it was opened by hand. Copy the instructions again.
 - A lost code cannot be shown again: leaving or reloading the page loses it. Revoke the access and copy the instructions again.
-- When the agent says its requests are refused because of its address, it tells you the address the control plane sees. Copy the instructions again and enter that address under **Works from**.
+- When the agent says its requests are refused because of its address, it tells you the address the control plane sees. Copy the instructions again and enter that address under **Allowed IPs**.
 - The instructions carry the control plane's root certificate, so the agent checks the control plane's certificate by itself and asks you for no file. The agent changes nothing on its machine outside its own folder `~/.config/onprem-ai/`. When the control plane uses its own certificate authority, the agent therefore works with the MCP endpoint directly and does not add it to an MCP client: a client needs the root certificate in its own trust settings, which you change yourself, see **Trusting the certificate** above.
 
 A program can do the same through the API: `GET /api/v1/control-plane/api-keys/agent-access-instructions/get` answers the instructions, and `POST /api/v1/control-plane/api-keys/create` with `agent_key_half_digest` and `agent_access_ticket` answers the code as `key_second_half`. Both need a key that holds *control plane API keys: write*.

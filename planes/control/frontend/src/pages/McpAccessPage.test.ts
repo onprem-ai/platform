@@ -846,7 +846,7 @@ describe('copying the instructions for an AI agent', () => {
 })
 
 describe('where a control plane API key works from', () => {
-  it('shows each key\'s ranges in the Works from column, and "any address" without a limit', async () => {
+  it('shows each key\'s ranges in the Allowed IPs column, and "any address" without a limit', async () => {
     vi.mocked(listControlPlaneApiKeys).mockResolvedValue(
       listed([
         controlPlaneApiKeyFixture({ name: 'anywhere', allowed_source_ranges: null }),
@@ -861,7 +861,7 @@ describe('where a control plane API key works from', () => {
     await settle()
     expect(
       [...document.body.querySelectorAll('th')].map((heading) => heading.textContent!.trim()),
-    ).toContain('Works from')
+    ).toContain('Allowed IPs')
     expect(byTestId('control-plane-api-key-works-from-anywhere')!.textContent).toBe('any address')
     expect(byTestId('control-plane-api-key-works-from-anywhere')!.getAttribute('title')).toContain(
       'any network address',
@@ -884,7 +884,7 @@ describe('where a control plane API key works from', () => {
     await openCreateDialogNamed('limited')
     const worksFrom = byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement
     // The field is named for a screen reader by its label.
-    expect(document.body.querySelector(`label[for="${worksFrom.id}"]`)!.textContent).toContain('Works from')
+    expect(document.body.querySelector(`label[for="${worksFrom.id}"]`)!.textContent).toContain('Allowed IPs')
     // Empty means any address, and the field says so.
     expect(worksFrom.value).toBe('')
     expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toContain(
@@ -999,13 +999,13 @@ describe('the explanations of the create dialog', () => {
     )
     await expectExplanation(
       'control-plane-api-key-allowed-source-ranges-info',
-      'About Works from',
+      'About Allowed IPs',
       ['Network addresses or ranges, one per line or separated by commas.'],
       createForm,
     )
     await expectExplanation(
       'control-plane-api-key-scope-choices-info',
-      'About May do',
+      'About Permission scope',
       ['Custom scope: only the permissions you tick under Show permissions.'],
       createForm,
     )

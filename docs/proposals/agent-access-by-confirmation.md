@@ -107,15 +107,17 @@ person                         agent                          control plane
    missing is refused, with the next step: copy the instructions again. The page
    shows the sentence "Only continue if your own AI agent sent you this link." and
    four fields:
-   - **Name:** from the link, under the existing name rule.
-   - **Works from:** prefilled with the address of the person's own browser. It can
+   - **Access name:** from the link, under the existing name rule.
+   - **Allowed IPs:** prefilled with the address of the person's own browser. It can
      be edited to another address or a range, more can be added, and the limit can
      be removed (A3). The address is never taken from the link. Changing it away
      from the person's own address, or removing the limit, asks for the existing
      confirmation of identity (B8).
-   - **For:** 1 hour, 8 hours (default), 1 day, 3 days, 7 days (A4).
-   - **May do:** same scope as the person, the same without privileged permissions
-     (default), read only, or a custom scope. The permission lists are one step
+   - **Expires in:** 1 hour, 8 hours (default), 1 day, 3 days, 7 days (A4).
+   - **Permission scope:** same scope as the person (default, privileged
+     permissions included: the person approves their own agent, by the human's
+     decision of 2026-12-22), the same without privileged permissions, read only,
+     or a custom scope. The permission lists are one step
      away, behind "Show permissions".
 
    The page shows no password field at first. When the control plane refuses and
@@ -410,7 +412,7 @@ Gaps and how each is closed:
 - *Which address is compared behind a proxy; are bare addresses accepted; does
   `0.0.0.0/0` mean the same as NULL?* "The check" names the address, the field
   description says an address is stored as its range, and C1 refuses the catch-all.
-- *Is the name free text from the link? Is "Works from" editable?* C2, and the page
+- *Is the name free text from the link? Is "Allowed IPs" editable?* C2, and the page
   shows both as input fields; the end time is shown with its time zone.
 - *`api` reads as "programmatic" but includes browser sessions.* That is the
   existing vocabulary and not changed here; the record's key field tells a script

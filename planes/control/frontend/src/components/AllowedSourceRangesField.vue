@@ -59,7 +59,7 @@
         :disabled="disabled"
         @click="emit('update:modelValue', '')"
       >
-        Remove the limit
+        Allow any IP
       </Button>
     </div>
     <!-- The one line under the field, with words only when the field is empty: an

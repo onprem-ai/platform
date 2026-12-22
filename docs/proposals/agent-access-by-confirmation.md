@@ -1,7 +1,7 @@
 # Agent access by confirmation: a time-limited, address-limited key the agent asks for
 
-Status: proposed, 2026-12-22. Decisions A1 to A4 are made (see "Decided"); B1 to B5
-and C1 to C7 are this document's proposals and open to be struck.
+Status: proposed, 2026-12-22. Decisions A1 to A4 and B6 to B8 are made (see
+"Decided"); B1 to B5 and C1 to C7 are this document's proposals and open to be struck.
 
 ## Why
 
@@ -22,7 +22,10 @@ not in place of them.
 ## Goals
 
 - A person connects their agent by pasting one text block and confirming one page.
-- The secret never leaves the agent's machine. The control plane never learns it.
+- No key is ever copied as a whole. The agent makes one half and keeps it; the
+  control plane makes the other half and shows it once, after the person confirmed.
+- A person who is tricked into confirming a request they did not start gives the
+  attacker nothing that works.
 - Access ends by itself after hours or days, and works only from the confirmed
   network addresses.
 - The person can give the agent less than they may do themselves, with one click for
@@ -47,8 +50,9 @@ not in place of them.
 
 | | Digest link (chosen) | OAuth device flow | OAuth as the MCP standard specifies it |
 |---|---|---|---|
-| What the person does | Paste a text block, confirm one page | Paste a text block, enter a code | Enter the address; the browser opens |
-| Who makes the secret | The agent | The control plane | The control plane |
+| What the person does | Paste a text block, confirm one page, paste a short code back | Paste a text block, enter a code | Enter the address; the browser opens |
+| Who makes the secret | The agent and the control plane, one half each | The control plane | The control plane |
+| A person confirms an attacker's request | The attacker's half does not work alone | The attacker has access | Defeated, unless the person consents to an attacker's client |
 | Routes open to anyone | None | Start and poll | Metadata, registration, token |
 | Agent on another machine | Works | Works | Breaks: the browser must run on the agent's machine |
 | Hosted clients that cannot run commands | Does not work | Does not work | Works, if they can reach the control plane |
@@ -61,60 +65,93 @@ it ends in an ordinary control plane API key row, so the list, revocation, scope
 expiry and audit that exist today apply unchanged. OAuth can later issue the same
 kind of row, so nothing built here is thrown away.
 
-Security in short: against the device flow it is not weaker, and better in two
-points (no open route, and the confirmation is bound to a network address). Against
-OAuth it is weaker in two points: OAuth returns the token to the machine the browser
-runs on, which defeats a link sent by an attacker, and its tokens are short-lived and
-renewed. The address limit and the short lifetimes here cover most of that. One point
-is weaker than both: the agent makes the secret, and a digest cannot be checked for
-randomness (B1).
+Security in short: against the device flow it is stronger. Both have a person carry a
+short code, but in the device flow the code comes from whoever started the request,
+so also from an attacker, and the person types it into the page. Here the code comes
+from the control plane after sign-in and goes to the person's own agent (B7).
+Against OAuth it stays weaker in one point: OAuth's tokens are short-lived and
+renewed. The address limit and the short lifetimes cover most of that.
 
 ## How it works
 
 ```text
 person                         agent                          control plane
-  | copy text block  ------------------------------------------>  (Settings → MCP access)
+  | copy text block  <-----------------------------------------  ticket: this user, 15 min
   | paste  ------------------->|
-  |                            | make a key, keep it in a file
+  |                            | make the first half, keep it in a file
   |                            | compute its SHA-256 digest
-  |<--- link + short code -----|
-  | open link, signed in  ------------------------------------->  confirm page
-  | compare code, choose addresses, time, scopes, click  ------>  key row from the digest
-  |                            | try /mcp every 10 s  --------->  401 ... then 200
+  |<--- link ------------------|
+  | open link, signed in  ------------------------------------->  confirm page checks the ticket
+  | choose addresses, time, scopes, click  -------------------->  key row; second half shown once
+  |<------------------------------------------------------------  "K7QF-2MXD-9P"
+  | paste the code  ---------->|
+  |                            | first half + "." + code  ----->  /mcp answers
   |                            | write the MCP client configuration
 ```
 
 1. **Copy.** Settings → MCP access gets a button "Copy instructions for my AI agent".
    The text holds the control plane's address, the MCP endpoint, how to trust the
-   control plane's root CA, and the commands below. It holds no secret.
-2. **The agent makes the key.** It writes `onprem-cp-` and 30 random bytes
+   control plane's root CA, the commands below, and a ticket (B6): a signed value
+   that names the user and the time, valid for 15 minutes. The ticket alone opens
+   nothing.
+2. **The agent makes the first half.** It writes `onprem-cp-` and 30 random bytes
    (`openssl rand`) into a file only its user can read, and computes the digest the
    way `control_plane.auth.hash_control_plane_api_key` does
-   (`printf %s "$KEY" | sha256sum`).
-3. **The agent answers with a link and a code.** The link is
-   `https://<address>/mcp-access/confirm?key-digest=<64 hex>&name=<name>`. The code
-   is the first eight characters of the digest as `3f9a-c21e`. The link holds only
-   the digest; whoever sees it cannot use it.
+   (`printf %s "$HALF" | sha256sum`).
+3. **The agent answers with a link:**
+   `https://<address>/mcp-access/confirm?agent-key-half-digest=<64 hex>&ticket=<ticket>&name=<name>`.
+   Whoever sees the link cannot use it.
 4. **The person confirms.** The page requires sign-in and survives it. Opening it
-   changes nothing. It shows the code to compare, the sentence "Only continue if your
-   own AI agent sent you this link.", and three choices:
+   changes nothing. A link whose ticket is another user's, older than 15 minutes or
+   missing is refused, with the next step: copy the instructions again. The page
+   shows the sentence "Only continue if your own AI agent sent you this link." and
+   four fields:
+   - **Name:** from the link, under the existing name rule.
    - **Works from:** prefilled with the address of the person's own browser. It can
      be edited to another address or a range, more can be added, and the limit can
-     be removed (A3). The address is never taken from the link: a link sent by an
-     attacker would otherwise open access for the attacker's network.
+     be removed (A3). The address is never taken from the link. Changing it away
+     from the person's own address, or removing the limit, asks for the existing
+     confirmation of identity (B8).
    - **For:** 1 hour, 8 hours (default), 1 day, 3 days, 7 days (A4).
    - **May do:** everything I may do (default), read only, or chosen permissions.
-5. **The control plane stores a key row** from the digest, for the signed-in user.
-6. **The agent finds out by itself.** It calls `/mcp` every 10 seconds for 15
-   minutes; the answer turns from 401 to 200. Then it writes its MCP client
-   configuration with the key from the file. If it gives up, and it does not run on
-   the person's machine, it tells the person its own public address to enter.
+5. **The control plane makes the second half** and stores the key row for the
+   signed-in user. The page shows the second half once, as a short code, with the
+   words: "Give this code to your AI agent; it cannot connect without it. Never give
+   it to anyone else, and never enter it on a web page." It also says until when
+   the access works, from which addresses, and that it is listed and can be revoked
+   under Settings → MCP access.
+6. **The person pastes the code to the agent.** The agent joins its half and the
+   code with a dot, calls `/mcp` once to check, and writes its MCP client
+   configuration. If the call is refused because of the address, and the agent does
+   not run on the person's machine, it tells the person its own public address.
 
-After the click the page says that access is on, until when, from which addresses,
-and that the key is listed and can be revoked under Settings → MCP access. The link
-works once: the digest is then taken, and a second click is refused with "This link
-has been used already", for every user alike and without naming the key. Nothing
-looks a key up by its digest.
+A lost code cannot be shown again: the person revokes the key and the agent starts
+over with a new first half. The link works once: a second click is refused with "This link has been used
+already", for every user alike and without naming the key. Nothing looks a key up
+by a digest.
+
+### The two halves
+
+```text
+first half    made by the agent:   onprem-cp-<30 random bytes>
+second half   made by the control plane:
+              the first 10 characters (base32) of
+              HMAC-SHA-256(control plane signing secret, digest of the first half)
+the key       <first half>.<second half>
+stored        key_digest = SHA-256(<digest of the first half>.<second half>)
+```
+
+- The control plane stores neither half and no marker: a bearer value with a dot is
+  split at the dot (neither half can contain one), the first half is digested, and the row is found by the digest of both.
+  The existing unique constraint on `key_digest` makes a second confirmation of the
+  same link fail.
+- The second half is not stored and still cannot be predicted: it needs the control
+  plane's signing secret. It is worth exactly as long as the key row: after the end
+  time or a revocation it opens nothing.
+- 10 base32 characters are 50 bits. Guessing them takes requests to the control
+  plane with the first half in hand, from an allowed address, before the key ends.
+- A weak first half (an agent that ignored the given command) no longer makes a
+  weak key: the control plane's half is always full strength.
 
 ## What is stored, and where
 
@@ -123,8 +160,9 @@ its concept. No new table.
 
 | Fact | Home | Change |
 |---|---|---|
-| The credential, its owner, scopes, end time, revocation | `control_plane_api_keys` | None. A row made from a digest already exists as a kind: the provisioned key (`provisioned_control_plane_api_key.py`), with `key_prefix` NULL. |
-| A digest is never accepted twice | `control_plane_api_keys.key_digest` is unique, and rows are never deleted | None |
+| The credential, its owner, scopes, end time, revocation | `control_plane_api_keys` | None. A row whose key the control plane never saw already exists as a kind: the provisioned key (`provisioned_control_plane_api_key.py`), with `key_prefix` NULL. |
+| A link is never confirmed twice | `control_plane_api_keys.key_digest` is unique, and rows are never deleted; the same link always gives the same digest | None |
+| The ticket and the second half | Nowhere: both are computed from the control plane's signing secret and checked by computing them again | None |
 | Which addresses the key works from | `control_plane_api_keys` | New nullable column `allowed_source_ranges TEXT[]`; NULL means any address. Never an empty array (check constraint). |
 | Who confirmed, when, from where | The audit record `control-plane-api-key.create` | It gains `client_ip` (today it passes none) and the ranges and lifetime in its parameters. |
 | That an action came through MCP | `control_plane_audit_log.trigger_kind`, a closed vocabulary | New value `mcp` beside `api`, `grpc`, `internal`. |
@@ -136,7 +174,7 @@ approval as a new table; it is named here so the approval of this proposal cover
 
 ### The create route, extended
 
-`POST /api/v1/control-plane/api-keys/create` gains three optional fields. A separate
+`POST /api/v1/control-plane/api-keys/create` gains four optional fields. A separate
 "confirm" route would be a second way to create a key; the confirm page calls this
 one.
 
@@ -144,40 +182,47 @@ one.
 lifetime_hours: integer | null
     How many hours the key works, 1 to 168. Give lifetime_days or lifetime_hours,
     never both.
-key_digest: string | null
-    Register a key the caller generated itself, by its digest: the lowercase hex
-    SHA-256 (64 characters) of the key's UTF-8 bytes. The control plane then
-    generates no key and never learns it. Omitted: the control plane generates the
-    key.
 allowed_source_ranges: list[string] | null
     The network addresses the key works from: each entry one IPv4 or IPv6 address
     or a CIDR range, at most 8. A request with the key from any other address is
     refused. An address is stored as its range (/32, /128). null: the key works
-    from any address; a key registered by key_digest then ends within 24 hours.
+    from any address.
+agent_key_half_digest: string | null
+    Make a two-part key whose first half the caller generated itself: the lowercase
+    hex SHA-256 (64 characters) of that half's UTF-8 bytes. The control plane never
+    learns that half; it answers the second half, and only both halves together,
+    joined as "<first half>.<second half>", are the key. Needs agent_access_ticket.
+    A lifetime must be given; one that ends later than 168 hours, or later than 24
+    hours when allowed_source_ranges is null, is refused. Omitted: the control plane generates the whole
+    key.
+agent_access_ticket: string | null
+    The ticket from the agent access instructions the same user fetched in the last
+    15 minutes. Refused when it is another user's or older. One ticket serves
+    every request made within its 15 minutes.
 ```
 
-With `key_digest`, a lifetime must be given: the default of 30 days is for keys the
-control plane makes.
+The response gains `control_plane_api_key_second_half`, shown this one time; its
+`control_plane_api_key` is null for a two-part key. `store_secret_value` is refused
+together with `agent_key_half_digest`: the control plane never has the whole key.
 
-The response's `control_plane_api_key` is null when the request gave `key_digest`.
-`store_secret_value` is refused together with `key_digest`: there is no key to store.
-
-All three fields work on their own. A person can give a normal key an address limit,
-or a lifetime in hours, from the existing create dialog.
+`lifetime_hours` and `allowed_source_ranges` work on their own. A person can give a
+normal key an address limit, or a lifetime in hours, from the existing create dialog.
 
 Because the route is the existing one, the rule "every capability is possible
-programmatically" holds: a caller with a key may confirm a digest, under the rules
-that exist today (a key never makes a key with more scopes or a longer life than its
-own). A key with an address limit adds one rule of the same kind: it never makes a
-key with a wider address limit than its own.
+programmatically" holds: a caller with a key may make a two-part key, under the
+rules that exist today (a key never makes a key with more scopes or a longer life
+than its own). A key with an address limit adds one rule of the same kind: it never
+makes a key with a wider address limit than its own. The confirmation of identity
+(B8) is asked of a browser session; a caller with a key is bound by that last rule
+instead.
 
 ### The instructions
 
 `GET /api/v1/control-plane/api-keys/agent-access-instructions` answers the text
 block as `text/markdown`, built from the address the request reached the control
-plane on, the way the list route builds `mcp_endpoint_url`. It needs the permission
-the list route needs, and serves the button on the page. The same text, from the
-same template, is a section of the open `/llms.txt` (C3).
+plane on, the way the list route builds `mcp_endpoint_url`, with a fresh ticket for
+the calling user. It needs the permission the list route needs. Calling it changes
+nothing and stores nothing.
 
 ### The key list
 
@@ -217,22 +262,21 @@ a key that lives hours or days.
 
 ## Proposals from the security comparison
 
-- **B1. Secret quality.** The text block gives the exact command that makes the key.
-  The control plane refuses a digest that is not 64 lowercase hex characters, and a
-  digest it has seen before (the unique constraint already does this, for revoked
-  keys too).
+- **B1. Secret quality.** The text block gives the exact command that makes the
+  first half, and the control plane refuses a digest that is not 64 lowercase hex
+  characters. A poorly made first half is covered by the second half (B7).
 - **B2. Privileged permissions** are never part of "everything I may do". They are
   ticked one by one, as in the create dialog today.
-- **B3. No address limit only for a short time.** A key made from a digest without
+- **B3. No address limit only for a short time.** A two-part key without
   `allowed_source_ranges` is refused when it would work longer than 24 hours.
 - **B4. A limit on failed key attempts** on `/mcp` and the API, per source address.
   There is none today, which concerns every key. It is its own piece of work and its
-  own issue; this proposal does not depend on it, because a key made by the given
-  command cannot be guessed. The limit must allow the agent's one attempt every 10
-  seconds.
+  own issue. This proposal is safe without it only as long as the first half stays
+  on the agent's machine; with the limit, the 50 bits of the second half hold even
+  when the first half leaks.
 - **B5. Issue #147 first.** The MCP endpoint must verify the key before it answers
-  anything. Until then an agent's waiting loop cannot tell "not confirmed yet" from
-  "confirmed" by listing tools.
+  anything. Until then the agent's check after it got the code proves nothing: the
+  endpoint lists its tools for any bearer value.
 
 ## Further calls made here
 
@@ -243,11 +287,10 @@ a key that lives hours or days.
   text block proposes `agent-<host name>`. The page shows it in an input field under
   the existing name rule (lowercase letters, digits, hyphens), so a link cannot put
   free text on the page. A taken name is refused with the existing rule's text.
-- **C3. `/llms.txt` carries the instructions** as a section, so a person can also
-  tell an agent only the control plane's address. An agent without a credential
-  cannot call the instructions route, and `/llms.txt` is open already; the text holds
-  no secret.
-- **C4. A key made from a digest always ends.** Its lifetime is at most 168 hours,
+- **C3. `/llms.txt` does not carry the instructions.** They hold a ticket bound to
+  a user, so an agent that knows only the address cannot have them. `/llms.txt` says
+  one sentence: ask your person to copy the instructions under Settings → MCP access.
+- **C4. A two-part key always ends.** Its lifetime is at most 168 hours,
   through `lifetime_hours` or `lifetime_days` alike, and "never expires" is refused.
   A long-lived key is made by the control plane, as today.
 - **C5. "Read only" leaves out the privileged read permissions**
@@ -272,16 +315,34 @@ a key that lives hours or days.
 - **A3.** The address limit is on by default, prefilled from the browser, editable
   to an address or a range, and removable.
 - **A4.** 1 hour, 8 hours (default), 1 day, 3 days, 7 days.
+- **B6. A ticket in the instructions,** bound to the user who copied them and to 15
+  minutes. A link without a valid one is refused. An attacker who has no ticket of
+  this user cannot even bring them to a confirm page that works.
+- **B7. The second half comes from the control plane, after the confirmation,** and
+  the person gives it to their own agent. It replaces a code the agent shows and the
+  person compares or types: such a code is made by whoever started the request, so
+  an attacker supplies it with the link. A person who confirms an attacker's link
+  gives the attacker nothing; the attacker would need a second deception to obtain
+  the code.
+- **B8. Changing the address away from the person's own, or removing the limit,**
+  asks for the existing confirmation of identity
+  (`control_plane.auth.confirm_administrator_identity`: the password, or for a single
+  sign-on account a sign-in within the last 10 minutes).
+
+What an attack now needs, all of it: the instructions of this user within 15
+minutes, the user's confirmation, the code from the user's page, and a place in the
+user's network.
 
 ## Order of work
 
 1. Issue #147 (the MCP endpoint verifies the key) and issue #148 (one way to read
    the caller's address; audit records carry it).
-2. The column, the check in the key verifier, and the three fields on the create
-   route. Usable from the API and the existing create dialog.
+2. The column, the check in the key verifier, and `lifetime_hours` and
+   `allowed_source_ranges` on the create route. Usable from the API and the existing create dialog.
 3. `trigger_kind = "mcp"` and the audit page.
 4. The "read only" choice on the scope picker.
-5. The instructions route, the text block and the confirm page.
+5. The ticket, the two-part key, the instructions route, the text block and the
+   confirm page.
 6. The guide `scripts-and-agents.md` and `/llms.txt`.
 
 ## Left to the builder
@@ -289,34 +350,42 @@ a key that lives hours or days.
 - The exact wording of the text block, tested with a real agent on macOS, Linux and
   Git Bash on Windows, against a control plane with its own root CA.
 - How the confirm page keeps the link across sign-in.
+- Which of the control plane's existing signing secrets the ticket and the second
+  half use, each with its own purpose label so one can never stand in for the other.
+- A name for `confirm_administrator_identity` that fits its second use.
 - The migration number and the SQLite variant of the array column, as `scopes` does
   it.
 
 ## The cold reads
 
-Four excerpts, each read by a fresh agent with no access to the repository
-(2026-12-22).
+Six excerpts, each read by a fresh agent with no access to the repository
+(2026-12-22). The create route and the confirm page were read twice: once in their
+first shape, and again, by new readers, after the ticket and the two-part key
+changed them. The table shows the readings of the shapes proposed here.
 
 | Excerpt | Reading | Verdict |
 |---|---|---|
-| The create route with `lifetime_hours`, `key_digest`, `allowed_source_ranges` | Right: creates a key; with a digest the server never sees the key and answers none. | Passes with gaps |
+| The create route with `lifetime_hours`, `allowed_source_ranges`, `agent_key_half_digest`, `agent_access_ticket` and the answer's `control_plane_api_key_second_half` | Right: with the digest the caller keeps the first half, the server answers the second, and neither the first half alone nor the response alone opens anything. | Passes with gaps |
 | `CREATE TABLE control_plane_api_keys` with `allowed_source_ranges TEXT[]` and its check constraint | Right: a list of ranges checked against the caller's address on each request; NULL is no limit; an empty array is refused on purpose. | Passes with gaps |
 | The audit record with `trigger_kind` `api`, `mcp`, `grpc`, `internal` | Right: an agent's tool call is `mcp` with the key owner as the user and the key set; `api` does not include it; `client_ip` is the agent's machine. | Passes with gaps |
-| The instructions route and the confirm page | Right: the route only reads; opening the page writes nothing; the click creates a key for the signed-in user from the digest; the link alone lets nobody in. | Passes with gaps |
+| The instructions route, the confirm page and its text after the click | Right: the route grants nothing; opening the page writes nothing; the click creates a key for the signed-in user. Asked what an attacker has after a user confirmed the attacker's link: only their own half; they still need the code only the user sees, and the user's address. | Passes with gaps |
 
 Gaps and how each is closed:
 
-- *Does the 24 hour rule for a key without an address limit also apply to
-  `lifetime_days`, and what if no lifetime is given?* The rule is now stated on the
-  key's end, not on one field, and a lifetime is required with `key_digest`.
-- *Is a self-made key checked for strength?* It cannot be; B1 names what is done
-  instead.
+- *Is a lifetime required for a two-part key, and is one beyond the bound refused or
+  shortened?* The field now says: required, and refused.
+- *Is the ticket single use?* No, and the field says so; a link is.
+- *Can a dot appear inside a half?* No; "The two halves" says so.
+- *A weak first half could be guessed by someone who holds the second half.* B1
+  gives the command; B4 limits guessing against the control plane.
+- *The ticket sits in a link, so in the browser's history.* It opens nothing alone
+  and ends after 15 minutes.
+- *What if the code is lost?* "How it works" says: revoke and start over.
 - *Which address is compared behind a proxy; are bare addresses accepted; does
   `0.0.0.0/0` mean the same as NULL?* "The check" names the address, the field
   description says an address is stored as its range, and C1 refuses the catch-all.
-- *Where do I see the key and revoke it early; does the link work twice; is the
-  name free text from the link?* The page's text after the click and C2 answer
-  these.
+- *Is the name free text from the link? Is "Works from" editable?* C2, and the page
+  shows both as input fields; the end time is shown with its time zone.
 - *`api` reads as "programmatic" but includes browser sessions.* That is the
   existing vocabulary and not changed here; the record's key field tells a script
   from a browser. Worth its own look when the audit page is touched (step 3).

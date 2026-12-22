@@ -98,8 +98,10 @@ person                         agent                          control plane
    way `control_plane.auth.hash_control_plane_api_key` does
    (`printf %s "$HALF" | sha256sum`).
 3. **The agent answers with a link:**
-   `https://<address>/mcp-access/confirm?agent-key-half-digest=<64 hex>&ticket=<ticket>&name=<name>`.
-   Whoever sees the link cannot use it.
+   `https://<address>/mcp-access/confirm#agent-key-half-digest=<64 hex>&ticket=<ticket>&name=<name>`.
+   The values are in the fragment, after `#`, which a browser never sends: the edge
+   proxy's access log does not see them, as with a recovery sign-in link. Whoever
+   sees the link cannot use it.
 4. **The person confirms.** The page requires sign-in and survives it. Opening it
    changes nothing. A link whose ticket is another user's, older than 15 minutes or
    missing is refused, with the next step: copy the instructions again. The page
@@ -200,8 +202,8 @@ agent_access_ticket: string | null
     every request made within its 15 minutes.
 ```
 
-The response gains `control_plane_api_key_second_half`, shown this one time; its
-`control_plane_api_key` is null for a two-part key. `store_secret_value` is refused
+The response gains `key_second_half`, shown this one time, beside the existing `key`,
+which is null for a two-part key. `store_secret_value` is refused
 together with `agent_key_half_digest`: the control plane never has the whole key.
 
 `lifetime_hours` and `allowed_source_ranges` work on their own. A person can give a
@@ -241,7 +243,7 @@ to read the caller's address, for audit records too.
 
 A request from another address is refused with 401 and a text that names the key and
 says it does not work from this address, without naming the allowed ones. The
-refusal becomes an audit record, which is new: no 401 is audited today (C6).
+refusal is a rejected credential like an expired key (C6).
 
 ### The audit record
 
@@ -295,15 +297,15 @@ a key that lives hours or days.
 - **C5. "Read only" leaves out the privileged read permissions**
   (`control-plane-api-keys:read`, `users:read`, `single-sign-on-settings:read`).
   They are ticked one by one, as B2 says for every privileged permission.
-- **C6. The address refusal is a new audit action**
-  (`control-plane-api-key.refuse-source-address`), written at most once per key and
-  source address per hour, so an agent retrying from a wrong address does not fill
-  the log. The marker for "already written" is a Redis key with an expiry: losing it
-  costs one more record, never a decision.
+- **C6. The address refusal is a rejected credential.** The error trace policy
+  already writes the audit record `request.refused` for a key that does not verify,
+  and the alert rules for rejected credentials already count repeats. The address
+  refusal takes that path; the record names the key and the source address. No new
+  audit action.
 - **C7. `trigger_kind = "mcp"` means the `/mcp` and `/mcp/flat` endpoints only.** The
-  built-in DevOps agent's tool calls use the same in-process marker but never pass
-  the endpoint; their records stay as they are, and showing them apart is not part
-  of this proposal.
+  built-in DevOps agent's tool calls set the same in-process marker but never pass
+  the endpoint, so the marker says which of the two it is; the DevOps agent's records
+  stay as they are.
 
 ## Decided
 
@@ -342,7 +344,7 @@ user's network.
 4. The "read only" choice on the scope picker.
 5. The ticket, the two-part key, the instructions route, the text block and the
    confirm page.
-6. The guide `scripts-and-agents.md` and `/llms.txt`.
+6. The guide `docs/guides/automation/apis-and-cli.md` and `/llms.txt`.
 
 ## Left to the builder
 
@@ -364,7 +366,7 @@ changed them. The table shows the readings of the shapes proposed here.
 
 | Excerpt | Reading | Verdict |
 |---|---|---|
-| The create route with `lifetime_hours`, `allowed_source_ranges`, `agent_key_half_digest`, `agent_access_ticket` and the answer's `control_plane_api_key_second_half` | Right: with the digest the caller keeps the first half, the server answers the second, and neither the first half alone nor the response alone opens anything. | Passes with gaps |
+| The create route with `lifetime_hours`, `allowed_source_ranges`, `agent_key_half_digest`, `agent_access_ticket` and the answer's second half | Right: with the digest the caller keeps the first half, the server answers the second, and neither the first half alone nor the response alone opens anything. | Passes with gaps |
 | `CREATE TABLE control_plane_api_keys` with `allowed_source_ranges TEXT[]` and its check constraint | Right: a list of ranges checked against the caller's address on each request; NULL is no limit; an empty array is refused on purpose. | Passes with gaps |
 | The audit record with `trigger_kind` `api`, `mcp`, `grpc`, `internal` | Right: an agent's tool call is `mcp` with the key owner as the user and the key set; `api` does not include it; `client_ip` is the agent's machine. | Passes with gaps |
 | The instructions route, the confirm page and its text after the click | Right: the route grants nothing; opening the page writes nothing; the click creates a key for the signed-in user. Asked what an attacker has after a user confirmed the attacker's link: only their own half; they still need the code only the user sees, and the user's address. | Passes with gaps |
@@ -378,7 +380,7 @@ Gaps and how each is closed:
 - *A weak first half could be guessed by someone who holds the second half.* B1
   gives the command; B4 limits guessing against the control plane.
 - *The ticket sits in a link, so in the browser's history.* It opens nothing alone
-  and ends after 15 minutes.
+  and ends after 15 minutes, and it is in the fragment, so no server logs it.
 - *What if the code is lost?* "How it works" says: revoke and start over.
 - *Which address is compared behind a proxy; are bare addresses accepted; does
   `0.0.0.0/0` mean the same as NULL?* "The check" names the address, the field

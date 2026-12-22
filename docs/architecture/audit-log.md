@@ -37,7 +37,7 @@ system is a first-class question, never an inference.
   at the time of the action: an account renamed later does not rewrite who acted),
   `actor_control_plane_api_key_id` (the control plane API key the action was taken with;
   NULL for a browser session), and `client_ip`. For an MCP tool call the address is the
-  agent's own request.
+  one the agent's own request came from, on every record the tool call writes.
 - **`system`**: the control plane acting on its own (a revision it builds, a node's
   enrollment or departure, a provisioned key, a recovery command run on the machine).
   When a seeded system account acted, the record carries its real id and name; when the

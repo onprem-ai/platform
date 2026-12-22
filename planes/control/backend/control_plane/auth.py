@@ -70,6 +70,7 @@ from control_plane.request_identity import (
     mark_rejected,
     mark_route_audited,
     mark_unauthenticated,
+    source_address_of,
 )
 from control_plane.recovery import (
     RECOVERY_CREATE_ADMINISTRATOR_COMMAND,
@@ -384,7 +385,7 @@ async def setup(
             },
         ),
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         outcome="succeeded",
     )
     await session.commit()
@@ -419,7 +420,7 @@ async def login(
             "sign_in_method": "local",
         },
     )
-    client_ip = request.client.host if request.client else None
+    client_ip = source_address_of(request)
     if not valid or row is None or not row.is_active:
         # The failed attempt is a security signal: the attempted username
         # and the client IP, never any credential material.
@@ -501,7 +502,7 @@ async def _refuse_recovery_link(
         action="auth.login-failed",
         trigger=trigger,
         actor=SystemActor(),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         parameters={"detail": str(refused)},
         outcome_reason="recovery-link-refused",
     )
@@ -586,7 +587,7 @@ async def recovery_set_password(
         trigger=trigger,
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
         targets=[AuditTarget(kind="user", id=str(row.user_id))],
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         parameters={"username": row.username},
         outcome="succeeded",
     )
@@ -631,7 +632,7 @@ async def recovery_sign_in(
         action="auth.login",
         trigger=trigger,
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         outcome="succeeded",
     )
     await session.commit()
@@ -699,7 +700,7 @@ async def logout(
             actor=UserActor(
                 actor_user_id=logout_user.user_id, actor_username=logout_user.username
             ),
-            client_ip=request.client.host if request.client else None,
+            client_ip=source_address_of(request),
             outcome="succeeded",
         )
         await database_session.commit()
@@ -888,6 +889,29 @@ async def _verified_control_plane_api_key_user(
     return key_row, row
 
 
+async def verify_bearer_control_plane_api_key(
+    request: Request, database_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """Verify the control plane API key a request presents as ``Authorization: Bearer``,
+    for a gate in front of code no route's dependency guards (the MCP endpoint, before
+    its protocol layer answers anything).
+
+    The same check, the same refusal texts and the same marks for the error trace
+    policy as ``require_user`` gives a route: returns when the key verifies (known, not
+    revoked, not expired, its account active and allowed by the single sign-on rule),
+    with the request marked authenticated; raises the 401 with the reason otherwise,
+    with the request marked rejected (unauthenticated when it carries no Authorization
+    header at all). A browser session is not read: the caller takes keys only. Refreshes
+    the key's ``last_used_at`` as every verification does, at most once a minute.
+    """
+    control_plane_api_key = _bearer_control_plane_api_key(request)
+    if control_plane_api_key is None:
+        mark_unauthenticated(request.scope)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    async with database_sessions() as session:
+        await _verified_control_plane_api_key_user(request, control_plane_api_key, session)
+
+
 async def _authenticated_session_user(request: Request, session: AsyncSession) -> UserRow | None:
     """The browser session's user, with the request marked for the error trace policy:
     authenticated; rejected when the session named a user it may no longer act as
@@ -913,8 +937,8 @@ async def identify_request(
 ) -> None:
     """Mark a request no authentication has looked at yet, for the error trace policy.
 
-    A request that failed before any route's authentication ran -- a path no route
-    serves, the MCP endpoint's own refusals -- is identified here, the way
+    A request that failed before any authentication ran -- a path no route serves,
+    the MCP endpoint's trailing-slash 404 -- is identified here, the way
     ``require_user`` would have: a control plane API key when it carries one, the
     browser session otherwise. A request already marked keeps its marks. A credential
     that cannot be checked (no database in this process, or the check itself failed)

@@ -328,6 +328,41 @@ async def test_the_mcp_401_is_audited_and_writes_no_report(harness) -> None:
     assert refused_request_counter.counts() == {("mcp", "unauthenticated", "4xx", "/mcp"): 1}
 
 
+async def test_a_rejected_key_at_the_mcp_endpoint_is_audited_once_without_the_key(harness) -> None:
+    """The endpoint's own gate refuses a key that does not verify, before the protocol
+    layer: one audit record, as a rejected ``mcp`` caller, and no report."""
+    main, _browser, sessions = harness
+    unknown_key = "___probe___-not-a-real-control-plane-api-key"
+    async with main.run_mcp_session_manager(), _anonymous(main) as agent:
+        response = await agent.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {unknown_key}"},
+        )
+    await drain_seed_tasks()
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json() == {
+        "detail": (
+            "The control plane API key is not valid: it is unknown or has been "
+            "revoked. Create a new one under Settings → MCP access."
+        )
+    }
+    assert await _reports(sessions) == []
+    (record,) = await _audit_rows(sessions, "request.refused")
+    assert record.parameters["caller"] == "mcp"
+    assert record.parameters["authentication"] == "rejected"
+    assert record.parameters["path"] == "/mcp"
+    assert record.client_ip == "127.0.0.1"
+    assert record.actor_user_id is None and record.actor_username is None
+    stored = json.dumps(
+        [record.parameters, record.trigger, record.outcome_reason, record.targets]
+    )
+    assert unknown_key not in stored
+    assert refused_request_counter.counts() == {("mcp", "rejected", "4xx", "/mcp"): 1}
+
+
 async def test_the_mcp_trailing_slash_404_of_an_agent_writes_no_report(harness) -> None:
     main, _browser, sessions = harness
     control_plane_api_key = await _create_control_plane_api_key(main)

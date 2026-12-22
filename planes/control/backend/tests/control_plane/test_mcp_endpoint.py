@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,12 +21,14 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
+from sqlalchemy import select
 
 from control_plane import socketio_server as socketio_module
 from control_plane.auth import password_hash
 from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.live_channels import SNAPSHOT_CHANNELS
+from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow
 from control_plane.permissions import Role
 from tests.control_plane.accounts import store_account
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
@@ -92,20 +94,25 @@ async def _create_control_plane_api_key(main) -> str:
 
 @asynccontextmanager
 async def _mcp_client(
-    main, control_plane_api_key: str | None, *, path: str = "/mcp"
+    main,
+    control_plane_api_key: str | None,
+    *,
+    path: str = "/mcp",
+    agent_address: tuple[str, int] = ("127.0.0.1", 123),
 ) -> AsyncIterator[Client]:
     """An MCP client connected to the application, with the endpoint's session
     managers running for the connection's lifetime -- entered and left in the test's
     own task, as the application lifespan does in production (an anyio task group
     must be left in the task that entered it). ``path`` picks the view: ``/mcp``
-    the hierarchical one, ``/mcp/flat`` the flat one."""
+    the hierarchical one, ``/mcp/flat`` the flat one. ``agent_address`` is the address
+    and port the agent's requests come from."""
     headers = (
         {"Authorization": f"Bearer {control_plane_api_key}"}
         if control_plane_api_key is not None
         else {}
     )
     http_client = httpx2.AsyncClient(
-        transport=httpx2.ASGITransport(app=main.fastapi_app),
+        transport=httpx2.ASGITransport(app=main.fastapi_app, client=agent_address),
         base_url="http://test",
         headers=headers,
     )
@@ -606,21 +613,175 @@ async def test_an_unknown_tool_is_refused_with_where_to_look(harness) -> None:
     assert "'inference_nodes_read' with {\"operation\": \"overview\"}" in _text_of(flat_name)
 
 
-async def test_a_revoked_control_plane_api_key_cannot_call_a_tool(harness) -> None:
+async def _list_tools_over_http(main, control_plane_api_key: str, path: str = "/mcp"):
+    """One ``tools/list`` request as a client without the SDK sends it, so a refusal is
+    read as the HTTP answer it is."""
+    async with main.run_mcp_session_manager(), AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as agent:
+        return await agent.post(
+            path,
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {control_plane_api_key}"},
+        )
+
+
+async def test_the_tool_list_is_refused_to_a_bearer_string_that_is_no_key(harness) -> None:
+    main, _browser = harness
+
+    for path in ("/mcp", "/mcp/flat"):
+        response = await _list_tools_over_http(main, "x", path)
+
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED, path
+        assert response.headers["www-authenticate"] == "Bearer"
+        assert response.json() == {
+            "detail": (
+                "The control plane API key is not valid: it is unknown or has been "
+                "revoked. Create a new one under Settings → MCP access."
+            )
+        }
+        assert "tools" not in response.text
+
+
+async def test_initialize_is_refused_to_a_bearer_string_that_is_no_key(harness) -> None:
+    main, _browser = harness
+    async with main.run_mcp_session_manager(), AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as agent:
+        response = await agent.post(
+            "/mcp",
+            json=_MCP_INITIALIZE,
+            headers={**_MCP_HEADERS, "Authorization": "Bearer x"},
+        )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "serverInfo" not in response.text
+    assert "unknown or has been revoked" in response.json()["detail"]
+
+
+async def test_a_credential_that_is_not_a_bearer_key_is_refused_with_the_form_it_takes(
+    harness,
+) -> None:
+    main, _browser = harness
+    async with main.run_mcp_session_manager(), AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as agent:
+        response = await agent.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**_MCP_HEADERS, "Authorization": "Basic ___probe___"},
+        )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "must be 'Bearer <control plane API key>'" in response.json()["detail"]
+
+
+async def test_a_revoked_control_plane_api_key_is_refused_before_the_tool_list(harness) -> None:
     main, browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
     listed = await browser.get("/api/v1/control-plane/api-keys/list")
     control_plane_api_keys = listed.json()["control_plane_api_keys"]
-    await browser.post(
+    revoked = await browser.post(
         "/api/v1/control-plane/api-keys/revoke",
         json={"control_plane_api_key_id": control_plane_api_keys[0]["control_plane_api_key_id"]},
     )
+    assert revoked.status_code == status.HTTP_200_OK, revoked.text
 
-    async with _mcp_client(main, control_plane_api_key) as client:
-        result = await client.call_tool("inference_services_read", {"operation": "list"})
+    response = await _list_tools_over_http(main, control_plane_api_key)
 
-    assert result.is_error
-    assert json.loads(_text_of(result))["status"] == 401
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "unknown or has been revoked" in response.json()["detail"]
+    assert "tools" not in response.text
+
+
+async def test_an_expired_control_plane_api_key_is_refused_with_its_date(harness) -> None:
+    main, _browser = harness
+    import control_plane.database as database_module
+
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    expired_at = datetime.now(UTC) - timedelta(days=1)
+    async with database_module.session_factory() as database_session:
+        row = (
+            await database_session.scalars(
+                select(ControlPlaneApiKeyRow).where(ControlPlaneApiKeyRow.name == "mcp")
+            )
+        ).one()
+        row.created_at = datetime.now(UTC) - timedelta(days=31)
+        row.expires_at = expired_at
+        await database_session.commit()
+
+    response = await _list_tools_over_http(main, control_plane_api_key)
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED
+    assert response.headers["www-authenticate"] == "Bearer"
+    detail = response.json()["detail"]
+    assert f"'mcp' expired on {expired_at.date().isoformat()}" in detail
+    assert "Settings → MCP access" in detail
+    assert "tools" not in response.text
+
+
+async def test_a_valid_control_plane_api_key_lists_the_tools(harness) -> None:
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+
+    for path in ("/mcp", "/mcp/flat"):
+        async with _mcp_client(main, control_plane_api_key, path=path) as client:
+            tools = (await client.list_tools()).tools
+
+        assert tools, path
+
+
+# ---------------------------------------------------------------------------
+# Where a tool call came from
+# ---------------------------------------------------------------------------
+
+
+async def test_an_audit_record_of_a_tool_call_carries_the_agents_address(harness) -> None:
+    """The route behind a tool runs in process, so its own peer is this process: the
+    audit record names the address the agent's request came from instead."""
+    main, browser = harness
+    import control_plane.database as database_module
+
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={
+            "name": "key-manager",
+            "scopes": ["metrics:read", "control-plane-api-keys:write"],
+        },
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+
+    async with _mcp_client(
+        main, created.json()["key"], agent_address=("203.0.113.9", 40000)
+    ) as client:
+        result = await client.call_tool(
+            "control_plane_change",
+            {
+                "operation": "api_keys_create",
+                "arguments": {
+                    "name": "made-by-the-agent",
+                    "scopes": ["metrics:read"],
+                    "lifetime_days": 1,
+                },
+            },
+        )
+
+    assert not result.is_error, _text_of(result)
+    async with database_module.session_factory() as database_session:
+        records = (
+            await database_session.scalars(
+                select(ControlPlaneAuditLogRow).where(
+                    ControlPlaneAuditLogRow.action == "control-plane-api-key.create"
+                )
+            )
+        ).all()
+    address_by_key_name = {record.parameters["name"]: record.client_ip for record in records}
+    assert address_by_key_name == {
+        "key-manager": "127.0.0.1",
+        "made-by-the-agent": "203.0.113.9",
+    }
 
 
 # ---------------------------------------------------------------------------

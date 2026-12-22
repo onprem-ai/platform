@@ -246,6 +246,8 @@ async def issue_control_plane_api_key(
             scopes=scopes,
             trigger=_internal_trigger(API_KEY_CREATE_WORDS),
             actor=SystemActor(),
+            # A command on the machine: no request, so no address.
+            client_ip=None,
             additional_parameters={
                 "username": user_row.username,
                 "created_administrator": create_administrator,

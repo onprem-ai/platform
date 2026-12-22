@@ -5,11 +5,18 @@ The authentication code marks the request's scope state the moment it decides
 key, rejected (a credential that does not verify), unauthenticated (none). The error
 trace policy (``control_plane.error_reports.request_traces``) reads the marks when the
 request fails, and identifies a request itself only when it failed before any
-authentication ran (a path no route serves, the MCP endpoint's own refusals).
+authentication ran (a path no route serves, the MCP endpoint's trailing-slash 404).
 
 A route call the MCP endpoint makes for a tool call runs in process, inside the tool
 call's own task; ``mcp_tool_call`` marks that task, so the route's failure is traced as
-the ``mcp`` caller's, with the source address of the agent's request.
+the ``mcp`` caller's, with the source address of the agent's request. The built-in
+DevOps agent sets the same mark for its tool calls and never passes the MCP endpoint;
+``came_through_mcp_endpoint`` tells the two apart.
+
+``source_address_of`` is the one way to read where a request came from: an audit
+record's ``client_ip``, an error report, a log line. Inside a tool call the route's own
+``request.client`` is the in-process caller, never the agent, so nothing reads it
+directly.
 
 A module of its own that imports nothing from the control plane, because ``auth``
 imports it and the policy's code imports ``auth``.
@@ -21,6 +28,7 @@ from contextvars import ContextVar
 from enum import StrEnum
 from typing import Any
 
+from starlette.requests import Request
 from starlette.types import Scope
 
 #: The scope state keys. One request, one set of marks.
@@ -58,19 +66,27 @@ class AuthenticationOutcome(StrEnum):
 
 
 class McpToolCall:
-    """The agent request a tool call's route call is made for."""
+    """The agent request a tool call's route call is made for: where the agent's request
+    came from, and whether it came through the MCP endpoint (``/mcp``, ``/mcp/flat``) or
+    from the built-in DevOps agent, which calls the tools in process."""
 
-    def __init__(self, source_address: str | None) -> None:
+    def __init__(self, source_address: str | None, *, through_mcp_endpoint: bool) -> None:
         self.source_address = source_address
+        self.through_mcp_endpoint = through_mcp_endpoint
 
 
 _mcp_tool_call: ContextVar[McpToolCall | None] = ContextVar("mcp_tool_call", default=None)
 
 
 @contextmanager
-def mcp_tool_call(source_address: str | None) -> Iterator[None]:
-    """Mark the route calls made inside this block as an MCP tool call's."""
-    token = _mcp_tool_call.set(McpToolCall(source_address))
+def mcp_tool_call(source_address: str | None, *, through_mcp_endpoint: bool) -> Iterator[None]:
+    """Mark the route calls made inside this block as an MCP tool call's.
+
+    ``through_mcp_endpoint`` is True for a tool call an agent made through the MCP
+    endpoint, False for one the built-in DevOps agent made in process."""
+    token = _mcp_tool_call.set(
+        McpToolCall(source_address, through_mcp_endpoint=through_mcp_endpoint)
+    )
     try:
         yield
     finally:
@@ -80,6 +96,24 @@ def mcp_tool_call(source_address: str | None) -> Iterator[None]:
 def current_mcp_tool_call() -> McpToolCall | None:
     """The MCP tool call this task is running a route call for, or None."""
     return _mcp_tool_call.get()
+
+
+def came_through_mcp_endpoint() -> bool:
+    """Whether this task runs a route call for a tool call an agent made through the MCP
+    endpoint. False outside a tool call, and False for the built-in DevOps agent's tool
+    calls, which never pass the endpoint."""
+    tool_call = _mcp_tool_call.get()
+    return tool_call is not None and tool_call.through_mcp_endpoint
+
+
+def source_address_of(request: Request) -> str | None:
+    """Where the request came from: for an MCP tool call, the address of the agent's own
+    request (the route call runs in process, so its own peer is this process); otherwise
+    the peer of the request's connection. None when it is not known."""
+    tool_call = _mcp_tool_call.get()
+    if tool_call is not None:
+        return tool_call.source_address
+    return request.client.host if request.client else None
 
 
 def _state_of(scope: Scope) -> dict[str, Any]:

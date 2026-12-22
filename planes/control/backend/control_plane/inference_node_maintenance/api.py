@@ -45,6 +45,7 @@ from control_plane.inference_node_maintenance.domain import (
 from control_plane.inference_node_requests import InferenceNodeDidNotAccept, InferenceNodeDidNotAnswer
 from control_plane.models import InferenceNodeRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,7 @@ async def start_inference_node_maintenance(
             kind="api", context={"method": "POST", "route": START_ROUTE, "request_id": request_id}
         ),
         actor=UserActor.of(administrator),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=inference_node.inference_node_id,
         targets=[AuditTarget(kind="inference-node", id=str(inference_node.inference_node_id))],
         parameters={"note": payload.note, "grace_period_seconds": payload.grace_period_seconds},
@@ -191,7 +192,7 @@ async def end_inference_node_maintenance(
             kind="api", context={"method": "POST", "route": END_ROUTE, "request_id": request_id}
         ),
         actor=UserActor.of(administrator),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=inference_node.inference_node_id,
         targets=[AuditTarget(kind="inference-node", id=str(inference_node.inference_node_id))],
         parameters={},

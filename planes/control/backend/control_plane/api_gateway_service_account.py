@@ -176,6 +176,8 @@ async def _apply_once(
             scopes=list(API_GATEWAY_CONTROL_PLANE_API_KEY_SCOPES),
             trigger=_TRIGGER,
             actor=SystemActor(),
+            # The control plane's own act at start: no request, so no address.
+            client_ip=None,
             parameters={
                 "username": API_GATEWAY_SERVICE_ACCOUNT_USERNAME,
                 # The account's creation is recorded with its first key, as the

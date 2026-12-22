@@ -51,6 +51,7 @@ from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_aud
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.config_encryption import (
     decrypt_under_config_encryption_key,
     encrypt_under_config_encryption_key,
@@ -669,7 +670,7 @@ def _actor_of(administrator: User) -> UserActor:
 
 
 def _client_ip_of(http_request: Request) -> str | None:
-    return http_request.client.host if http_request.client else None
+    return source_address_of(http_request)
 
 
 async def _commit_or_report(database_session: AsyncSession, what_failed: str) -> None:

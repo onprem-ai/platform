@@ -63,7 +63,7 @@ from control_plane.database import get_session
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.mcp_endpoint import MCP_FLAT_PATH, MCP_PATH
 from control_plane.models import ControlPlaneApiKeyRow, UserRow
-from control_plane.request_identity import AuthenticationMethod
+from control_plane.request_identity import AuthenticationMethod, source_address_of
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
 
@@ -294,13 +294,16 @@ async def add_control_plane_api_key_row(
     scopes: list[str],
     trigger: AuditTrigger,
     actor: UserActor | SystemActor,
+    client_ip: str | None,
     parameters: dict[str, Any],
     additional_targets: list[AuditTarget] | None = None,
 ) -> ControlPlaneApiKeyRow:
     """Add one control plane API key's row and its ``control-plane-api-key.create``
     audit record to the session, uncommitted: the one place a key's record is written,
     whichever way the key came to exist. The caller has checked the name; the scopes
-    are checked here."""
+    are checked here. ``client_ip`` is the address of the request that asked for the
+    key (``request_identity.source_address_of``), and None when no request did: the
+    control plane itself or a command on the machine made it."""
     refuse_scopes_outside_the_vocabulary(scopes)
     created_at = datetime.now(UTC)
     control_plane_api_key_row = ControlPlaneApiKeyRow(
@@ -323,6 +326,7 @@ async def add_control_plane_api_key_row(
         trigger=trigger,
         actor=actor,
         targets=[_audit_target(control_plane_api_key_row), *(additional_targets or [])],
+        client_ip=client_ip,
         parameters=parameters,
         outcome="succeeded",
     )
@@ -339,6 +343,7 @@ async def create_control_plane_api_key_row(
     store_secret_value: bool,
     trigger: AuditTrigger,
     actor: UserActor | SystemActor,
+    client_ip: str | None,
     scopes: list[str] | None = None,
     additional_parameters: dict[str, Any] | None = None,
     additional_targets: list[AuditTarget] | None = None,
@@ -348,8 +353,9 @@ async def create_control_plane_api_key_row(
     The one implementation behind the create route and the machine command
     (``onprem-ai-ctl api-key create --bypass-sign-in``, which runs
     ``python -m control_plane.recovery api-key create --bypass-sign-in``): the name rule, the key's shape, its
-    digest, the opt-in encrypted copy, and the audit record. Returns the row and the
-    key, which exists nowhere else. Raises ``ControlPlaneApiKeyRefused`` for a name
+    digest, the opt-in encrypted copy, and the audit record (``client_ip`` is the
+    address of the request that asked for the key, None for the machine command).
+    Returns the row and the key, which exists nowhere else. Raises ``ControlPlaneApiKeyRefused`` for a name
     outside the rule or already taken."""
     scopes = [KEY_SCOPE_ALL_OF_ACCOUNT] if scopes is None else scopes
     refuse_a_control_plane_api_key_name_outside_the_rule(name)
@@ -377,6 +383,7 @@ async def create_control_plane_api_key_row(
         scopes=scopes,
         trigger=trigger,
         actor=actor,
+        client_ip=client_ip,
         parameters={
             "name": name,
             "store_secret_value": store_secret_value,
@@ -788,6 +795,7 @@ def _scope_choices_of(user: User) -> dict[str, Any]:
 )
 async def create_control_plane_api_key(
     request: CreateControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> CreatedControlPlaneApiKey:
@@ -814,6 +822,7 @@ async def create_control_plane_api_key(
             scopes=request.scopes,
             trigger=_api_trigger("/api/v1/control-plane/api-keys/create"),
             actor=_actor(user),
+            client_ip=source_address_of(http_request),
         )
     except ControlPlaneApiKeyRefused as refused:
         raise HTTPException(
@@ -836,6 +845,7 @@ async def create_control_plane_api_key(
 @router.post("/revoke", **admin_ui(audited("control-plane-api-key.revoke")))
 async def revoke_control_plane_api_key(
     request: RevokeControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ControlPlaneApiKeyView:
@@ -872,6 +882,7 @@ async def revoke_control_plane_api_key(
             trigger=_api_trigger("/api/v1/control-plane/api-keys/revoke"),
             actor=_actor(user),
             targets=[_audit_target(control_plane_api_key_row)],
+            client_ip=source_address_of(http_request),
             outcome="succeeded",
         )
         await _commit(database_session, "revoke the control plane API key")
@@ -881,6 +892,7 @@ async def revoke_control_plane_api_key(
 @router.post("/reveal-key", **admin_ui(audited("control-plane-api-key.reveal-key")))
 async def reveal_control_plane_api_key(
     request: RevealControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RevealedControlPlaneApiKey:
@@ -942,6 +954,7 @@ async def reveal_control_plane_api_key(
         trigger=_api_trigger("/api/v1/control-plane/api-keys/reveal-key"),
         actor=_actor(user),
         targets=[_audit_target(control_plane_api_key_row)],
+        client_ip=source_address_of(http_request),
         outcome="succeeded",
     )
     await _commit(database_session, "record that the control plane API key was shown")

@@ -61,6 +61,14 @@ a stored secret included: an API gateway key reaches only the API gateway, never
 control plane's API.
 Revealing a stored API gateway key secret stays a session's.
 
+The MCP endpoint (`/mcp`, `/mcp/flat`) takes a control plane API key only, never a
+session. Its gate (`control_plane/mcp_endpoint.py`) verifies the key of every request
+with the routes' own check (`verify_bearer_control_plane_api_key` in
+`control_plane/auth.py`) before the protocol layer answers anything, the tool list
+included: a missing key, or one that is unknown, revoked, expired or whose account may
+not act, is answered 401 with the `WWW-Authenticate: Bearer` challenge and the same
+reason a route gives. The route call behind a tool verifies the key again.
+
 ## Permissions and roles
 
 What an account may do is decided by its roles (`control_plane/permissions.py`):

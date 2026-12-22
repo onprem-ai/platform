@@ -46,6 +46,7 @@ from control_plane.request_identity import (
     authentication_outcome_of,
     current_mcp_tool_call,
     mark_traced,
+    source_address_of,
     was_traced,
 )
 
@@ -101,14 +102,6 @@ def route_label_of(request: Request) -> str:
     route = request.scope.get("route")
     template = getattr(route, "path_format", None) or getattr(route, "path", None)
     return template if isinstance(template, str) and template else UNROUTED_ROUTE
-
-
-def source_address_of(request: Request) -> str | None:
-    """Where the request came from: for an MCP tool call, the agent's own request."""
-    tool_call = current_mcp_tool_call()
-    if tool_call is not None:
-        return tool_call.source_address
-    return request.client.host if request.client else None
 
 
 async def decision_for(request: Request, status_code: int) -> tuple[RequestIdentity, ErrorTraceDecision]:

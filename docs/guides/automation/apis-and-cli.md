@@ -62,7 +62,7 @@ It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be
 
 ## The MCP endpoint
 
-An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy.
+An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy. The endpoint answers only a key that works: without a key, or with one that is unknown, revoked or expired, every request is refused with 401 and the reason, before any tool is listed.
 
 - `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something. `describe_operation` with only `area` lists the area's operations, one line each; with `operation` it answers one operation's exact arguments and the schema of its answer.
 - A collection whose records are long has an `overview` operation beside `list`: one short row per record, and `total`. Agents start there and read one record in full with `get`: inference nodes, inference services, deploy profiles (`deploy_profiles_detail`) and error reports; the deploy profile and error report overviews are paged with `limit` and `cursor`. `list` still answers every record in full, as the pages read it.

@@ -52,6 +52,7 @@ from control_plane.database import get_session
 from control_plane.document_object_store import document_object_store_of
 from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 
 logger = logging.getLogger("uvicorn.error")
@@ -332,7 +333,7 @@ async def commit_catalog_files(
         action="model-catalog.commit-files",
         trigger=AuditTrigger(kind="api", context={"method": "POST", "route": "/api/v1/model-catalog/catalogs/files/commit"}),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         targets=[AuditTarget(kind="model-catalog", id=registry_row.model_catalog_id)],
         parameters={
             "revision": revision,
@@ -430,7 +431,7 @@ async def duplicate_deploy_profile(
             context={"method": "POST", "route": "/api/v1/model-catalog/catalogs/files/duplicate-deploy-profile"},
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         targets=[
             AuditTarget(kind="model-catalog", id=source_row.model_catalog_id),
             AuditTarget(kind="model-catalog", id=target_row.model_catalog_id),

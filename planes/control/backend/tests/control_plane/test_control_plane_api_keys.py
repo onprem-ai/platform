@@ -445,6 +445,42 @@ async def test_the_audit_log_attributes_control_plane_api_key_management_to_the_
         assert created["key"] not in str(record.parameters)
 
 
+async def test_the_audit_log_names_the_address_a_key_was_created_and_revoked_from(harness) -> None:
+    _browser, _agent, sessions, application = harness
+    async with AsyncClient(
+        transport=ASGITransport(app=application, client=("203.0.113.9", 40000)),
+        base_url="http://test",
+    ) as elsewhere:
+        signed_in = await elsewhere.post(
+            "/api/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
+        )
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.text
+        created = await _create_control_plane_api_key(elsewhere, "made-elsewhere")
+        revoked = await elsewhere.post(
+            "/api/v1/control-plane/api-keys/revoke",
+            json={"control_plane_api_key_id": created["control_plane_api_key_id"]},
+        )
+        assert revoked.status_code == status.HTTP_200_OK, revoked.text
+
+    async with sessions() as database_session:
+        records = (
+            await database_session.scalars(
+                select(ControlPlaneAuditLogRow).where(
+                    ControlPlaneAuditLogRow.action.in_(
+                        [
+                            "control-plane-api-key.create",
+                            "control-plane-api-key.revoke",
+                        ]
+                    )
+                )
+            )
+        ).all()
+    assert {record.action: record.client_ip for record in records} == {
+        "control-plane-api-key.create": "203.0.113.9",
+        "control-plane-api-key.revoke": "203.0.113.9",
+    }
+
+
 async def test_last_used_is_recorded_when_a_control_plane_api_key_signs_in(harness) -> None:
     browser, agent, sessions, _application = harness
     created = await _create_control_plane_api_key(browser)

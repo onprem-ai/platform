@@ -335,6 +335,8 @@ async def _apply_once(
         scopes=list(provisioned.scopes),
         trigger=_TRIGGER,
         actor=SystemActor(),
+        # The control plane's own act at start: no request, so no address.
+        client_ip=None,
         parameters={
             "name": provisioned.name,
             "username": provisioned.username,

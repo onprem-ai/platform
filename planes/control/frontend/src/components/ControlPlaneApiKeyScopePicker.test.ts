@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 
@@ -50,8 +50,19 @@ function mountPicker(options: PickerOptions = {}) {
         })
     },
   })
-  return { wrapper: mount(Parent), selection }
+  // Attached to the document: the test window sends a clicked checkbox's or radio's
+  // change event only for an element that is in the document, as the pages' are.
+  const wrapper = mount(Parent, { attachTo: document.body })
+  mounted.push(wrapper)
+  return { wrapper, selection }
 }
+
+const mounted: VueWrapper[] = []
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  document.body.innerHTML = ''
+})
 
 function input(wrapper: VueWrapper, testId: string): HTMLInputElement {
   return wrapper.get<HTMLInputElement>(`[data-testid="${testId}"]`).element

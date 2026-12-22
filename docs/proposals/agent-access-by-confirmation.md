@@ -372,6 +372,14 @@ changed them. The table shows the readings of the shapes proposed here.
 | The audit record with `trigger_kind` `api`, `mcp`, `grpc`, `internal` | Right: an agent's tool call is `mcp` with the key owner as the user and the key set; `api` does not include it; `client_ip` is the agent's machine. | Passes with gaps |
 | The instructions route, the confirm page and its text after the click | Right: the route grants nothing; opening the page writes nothing; the click creates a key for the signed-in user. Asked what an attacker has after a user confirmed the attacker's link: only their own half; they still need the code only the user sees, and the user's address. | Passes with gaps |
 
+The names the code uses were read once more when the build was done (2026-12-22): the
+route `api-keys/agent-access-instructions/get` with `instructions_markdown` and
+`agent_access_ticket_expires_at`, and the create answer's `key` and `key_second_half`.
+Reading right: the route creates no key, and the second half alone opens nothing and
+goes to whoever holds the first half. Verdict: passes with gaps; the reader asked
+whether the ticket is stored and whether a new call ends an earlier ticket, and the
+field's description now says.
+
 Gaps and how each is closed:
 
 - *Is a lifetime required for a two-part key, and is one beyond the bound refused or

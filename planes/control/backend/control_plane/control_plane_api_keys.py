@@ -887,7 +887,9 @@ class AgentAccessInstructions(BaseModel):
     agent_access_ticket_expires_at: datetime = Field(
         description=(
             "When the ticket in the instructions stops working: 15 minutes after this "
-            "answer. A link made from the instructions is refused after it."
+            "answer. A link made from the instructions is refused after it. The ticket "
+            "is a signed value and is stored nowhere: every call answers a new one, and "
+            "an earlier one works until its own end."
         )
     )
 

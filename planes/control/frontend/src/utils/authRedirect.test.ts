@@ -13,6 +13,23 @@ beforeEach(() => {
   sessionStorage.clear()
 })
 
+/** A browser that refuses sessionStorage (blocked site data): every call throws.
+ * Replaces the global itself, so it holds whatever the test window's storage is made
+ * of; undone after the test (unstubGlobals in vitest.config.ts). */
+function stubRefusingStorage() {
+  const refuse = (): never => {
+    throw new Error('___probe___ storage is blocked')
+  }
+  const refusing = {
+    getItem: vi.fn(refuse),
+    setItem: vi.fn(refuse),
+    removeItem: vi.fn(refuse),
+    clear: vi.fn(refuse),
+  }
+  vi.stubGlobal('sessionStorage', refusing)
+  return refusing
+}
+
 describe('buildLoginPathWithRedirect', () => {
   it('names the page to come back to', () => {
     expect(buildLoginPathWithRedirect('/servers?node=a')).toBe('/login?redirect=%2Fservers%3Fnode%3Da')
@@ -50,12 +67,12 @@ describe('buildLoginPathWithRedirect', () => {
 
   it('still builds the login address, without the fragment, when the storage refuses', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-    vi.spyOn(Object.getPrototypeOf(sessionStorage) as typeof sessionStorage, 'setItem').mockImplementation(() => {
-      throw new Error('___probe___ storage is blocked')
-    })
+    stubRefusingStorage()
 
     expect(buildLoginPathWithRedirect(PATH + FRAGMENT)).toBe('/login?redirect=%2Fmcp-access%2Fconfirm')
     expect(console.warn).toHaveBeenCalled()
+    // A target without a fragment clears the entry: that refusal breaks nothing either.
+    expect(buildLoginPathWithRedirect('/servers')).toBe('/login?redirect=%2Fservers')
   })
 })
 
@@ -88,11 +105,12 @@ describe('takeKeptFragment', () => {
   })
 
   it('answers nothing, and throws nothing, when the storage refuses', () => {
-    vi.spyOn(Object.getPrototypeOf(sessionStorage) as typeof sessionStorage, 'getItem').mockImplementation(() => {
-      throw new Error('___probe___ storage is blocked')
-    })
+    buildLoginPathWithRedirect(PATH + FRAGMENT)
+    const refusing = stubRefusingStorage()
 
     expect(takeKeptFragment(PATH)).toBeNull()
+    // The storage was asked, and its refusal is the answer "nothing kept".
+    expect(refusing.getItem).toHaveBeenCalledWith(STORAGE_KEY)
   })
 })
 

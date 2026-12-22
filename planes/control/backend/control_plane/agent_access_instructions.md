@@ -103,6 +103,8 @@ Configure your MCP client with the endpoint and the key as a bearer token. Write
 }
 ```
 
+If you have no MCP client, call the endpoint with `curl` as in step 4: the MCP methods `tools/list` and `tools/call` work the same way, each as one request with the key, and need no session.
+
 If step 1 needed the root CA file, your MCP client needs it too: give it the same file the way the client documents (a Node.js client reads the environment variable `NODE_EXTRA_CA_CERTS`).
 
 Then delete the first half; the key file holds the whole key:
@@ -112,6 +114,6 @@ NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0
 rm -f "$HOME/.config/onprem-ai/$NAME.key-first-half"
 ```
 
-Tell the person that you are connected. The access ends at the time the page showed them. It is listed under Settings > MCP access (@@ORIGIN@@/mcp-access), where they can revoke it at any time.
+Tell the person that you are connected. The person chose on the page what the key may do, and it can be less than they may do themselves (for example reading only): a call the key may not make is refused with the permission it lacks, and only a new access changes that. The access ends at the time the page showed them. It is listed under Settings > MCP access (@@ORIGIN@@/mcp-access), where they can revoke it at any time.
 
 When you are connected, the MCP endpoint's own instructions and @@ORIGIN@@/llms.txt say how to work with the control plane.

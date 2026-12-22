@@ -141,7 +141,7 @@ by a digest.
 ```text
 first half    made by the agent:   onprem-cp-<30 random bytes>
 second half   made by the control plane:
-              the first 10 characters (base32) of
+              the first 8 characters (base32) of
               HMAC-SHA-256(control plane signing secret, digest of the first half)
 the key       <first half>.<second half>
 stored        key_digest = SHA-256(<digest of the first half>.<second half>)
@@ -154,7 +154,8 @@ stored        key_digest = SHA-256(<digest of the first half>.<second half>)
 - The second half is not stored and still cannot be predicted: it needs the control
   plane's signing secret. It is worth exactly as long as the key row: after the end
   time or a revocation it opens nothing.
-- 10 base32 characters are 50 bits. Guessing them takes requests to the control
+- 8 base32 characters are 40 bits, shown like a device code in two groups of four.
+  Guessing them takes requests to the control
   plane with the first half in hand, from an allowed address, before the key ends.
 - A weak first half (an agent that ignored the given command) no longer makes a
   weak key: the control plane's half is always full strength.
@@ -279,7 +280,7 @@ a key that lives hours or days.
 - **B4. A limit on failed key attempts** on `/mcp` and the API, per source address.
   There is none today, which concerns every key. It is its own piece of work and its
   own issue. This proposal is safe without it only as long as the first half stays
-  on the agent's machine; with the limit, the 50 bits of the second half hold even
+  on the agent's machine; with the limit, the 40 bits of the second half hold even
   when the first half leaks.
 - **B5. Issue #147 first.** The MCP endpoint must verify the key before it answers
   anything. Until then the agent's check after it got the code proves nothing: the

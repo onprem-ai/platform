@@ -69,7 +69,7 @@ describe('listControlPlaneApiKeys', () => {
 
 describe('createControlPlaneApiKey', () => {
   it('posts the request as given, under the control plane\'s field names', async () => {
-    const created = { name: 'agent-___probe___', key: null, key_second_half: 'K7QF2MXD9P' }
+    const created = { name: 'agent-___probe___', key: null, key_second_half: 'H7M6AOMI' }
     vi.mocked(axios.post).mockResolvedValue({ data: created })
     const request = {
       agent_key_half_digest: 'a'.repeat(64),

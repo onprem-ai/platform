@@ -47,7 +47,9 @@ const NAME = 'agent-___probe___-laptop'
 const LINK_HASH = `#agent-key-half-digest=${AGENT_KEY_HALF_DIGEST}&ticket=${TICKET}&name=${NAME}`
 const REQUEST_SOURCE_ADDRESS = '203.0.113.7'
 const NAME_RULE = '___probe___ name rule from the control plane.'
-const CODE = 'K7QF2MXD9P'
+/** The second half as the control plane answers it, and as the page shows and copies it. */
+const CODE = 'H7M6AOMI'
+const GROUPED_CODE = 'H7M6-AOMI'
 const EXPIRES_AT = '2026-12-22T18:00:00Z'
 
 /** The key list's answer, as the control plane sends it. */
@@ -147,7 +149,7 @@ async function expectExplanation(testId: string, name: string, sentences: string
   const icon = byTestId<HTMLButtonElement>(testId)!
   expect(icon.tagName).toBe('BUTTON')
   expect(icon.getAttribute('aria-label')).toBe(name)
-  const page = document.body.querySelector('[data-testid="agent-access-form"]')!
+  const page = (byTestId('agent-access-form') ?? byTestId('agent-access-allowed'))!
   for (const sentence of sentences) expect(page.textContent).not.toContain(sentence)
   await openInfoHint(icon, sentences)
 }
@@ -563,9 +565,9 @@ describe('the password field', () => {
         password: '___probe___-password',
       }),
     )
-    expect(byTestId('agent-access-code')!.textContent).toBe(CODE)
-    // The password is gone from the page once the access is allowed.
-    expect(byTestId<HTMLInputElement>('agent-access-password')!.value).toBe('')
+    expect(byTestId('agent-access-code')!.textContent).toBe(GROUPED_CODE)
+    // The password field is gone with the form once the access is allowed.
+    expect(byTestId('agent-access-password')).toBeNull()
     expect(byTestId('agent-access-password-reason')).toBeNull()
     wrapper.unmount()
   })
@@ -645,38 +647,69 @@ describe('the password field', () => {
 })
 
 describe('after the access was allowed', () => {
-  it('shows the code, the words about it, until when and from where it works, in place of the button', async () => {
+  it('shows the result alone: what is left to do, the grouped code, and the facts of the access', async () => {
     const wrapper = mountPage()
     await flushPromises()
     await allow()
 
-    expect(byTestId('agent-access-allow')).toBeNull()
-    const result = byTestId('agent-access-allowed')!
-    expect(result.getAttribute('role')).toBe('status')
+    // The form and the warning about the link's sender are gone.
+    for (const gone of [
+      'agent-access-form',
+      'agent-access-own-agent-warning',
+      'agent-access-name',
+      'control-plane-api-key-allowed-source-ranges',
+      'agent-access-lifetime',
+      'control-plane-api-key-scope-choices',
+      'agent-access-password',
+      'agent-access-allow',
+    ]) {
+      expect(byTestId(gone), gone).toBeNull()
+    }
 
-    // The code: large, monospace, as text and character by character.
+    const result = byTestId('agent-access-allowed')!
+    // Not "done": the headline is the one instruction, and it has the focus, so a
+    // screen reader reads it.
+    const headline = byTestId('agent-access-allowed-headline')!
+    expect(headline.tagName).toBe('H2')
+    expect(headline.textContent!.trim()).toBe(
+      'Copy this code and paste it to your AI agent to finish the setup.',
+    )
+    expect(document.activeElement).toBe(headline)
+    expect(result.getAttribute('aria-labelledby')).toBe(headline.id)
+    expect(result.firstElementChild).toBe(headline)
+    expect(document.body.textContent).not.toContain('Access allowed')
+    expect(document.body.textContent).not.toContain('Almost there')
+    expect(document.body.textContent).not.toContain('character by character')
+
+    // The way back, above the result.
+    const back = wrapper
+      .findAllComponents(RouterLinkStub)
+      .find((each) => each.attributes('data-testid') === 'agent-access-back-link')!
+    expect(back.props('to')).toEqual({ name: RouteNames.McpAccess })
+    expect(back.text()).toBe('Back to MCP access')
+    expect(back.element.nextElementSibling).toBe(result)
+
+    // The code: large, monospace, two groups of four, named character by character.
     const code = byTestId('agent-access-code')!
     expect(code.tagName).toBe('CODE')
-    expect(code.textContent).toBe(CODE)
+    expect(code.textContent).toBe(GROUPED_CODE)
     expect(code.className).toContain('font-mono')
-    expect(code.className).toContain('text-3xl')
-    expect(byTestId('agent-access-code-spelled')!.textContent).toContain('K 7 Q F 2 M X D 9 P')
-    expect(byTestId('agent-access-code-spelled')!.className).toContain('sr-only')
+    expect(code.className).toContain('text-4xl')
+    expect(code.getAttribute('aria-label')).toBe('Code for your AI agent: H 7 M 6 A O M I')
 
+    // Copied grouped: the agent's instructions take the hyphen out.
     const copy = byTestId('agent-access-code-copy')!
     expect(copy.getAttribute('aria-label')).toBe('Copy the code')
     copy.click()
-    expect(copyToClipboard).toHaveBeenCalledWith(CODE)
+    expect(copyToClipboard).toHaveBeenCalledWith(GROUPED_CODE)
 
-    expect(byTestId('agent-access-code-words')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      'Give this code to your AI agent; it cannot connect without it. Never give it to anyone else, and never enter it on a web page.',
-    )
     // That the code is shown one time stays in view; what to do when it is lost is
     // behind the info icon beside it.
     expect(byTestId('agent-access-code-once')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
       'The code is shown only now.',
     )
     await expectExplanation('agent-access-code-once-info', 'About a lost code', [
+      'Give the code only to your own AI agent, and never enter it on a web page.',
       'If you leave or reload this page before your AI agent has the code, the code is lost',
       'revoke the access under Settings → MCP access, copy the instructions again',
     ])
@@ -694,16 +727,18 @@ describe('after the access was allowed', () => {
       }),
     )
     expect(byTestId('agent-access-allowed-from')!.textContent).toBe(`${REQUEST_SOURCE_ADDRESS}/32`)
-    const listLink = wrapper
-      .findAllComponents(RouterLinkStub)
-      .find((each) => each.attributes('data-testid') === 'agent-access-allowed-list-link')!
-    expect(listLink.props('to')).toEqual({ name: RouteNames.McpAccess })
-    expect(listLink.text()).toBe('Settings → MCP access')
-    expect(result.textContent).toContain('revoke it there at any time')
+    wrapper.unmount()
+  })
 
-    // The link is used: the form stays drawn, disabled.
-    expect(byTestId<HTMLInputElement>('agent-access-name')!.disabled).toBe(true)
-    expect(byTestId('agent-access-password')).toBeNull()
+  it('shows a code of another length as the control plane answered it, ungrouped', async () => {
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue(allowedAnswer({ key_second_half: 'H7M6AOMIP5' }))
+    const wrapper = mountPage()
+    await flushPromises()
+    await allow()
+
+    expect(byTestId('agent-access-code')!.textContent).toBe('H7M6AOMIP5')
+    byTestId('agent-access-code-copy')!.click()
+    expect(copyToClipboard).toHaveBeenCalledWith('H7M6AOMIP5')
     wrapper.unmount()
   })
 
@@ -725,6 +760,9 @@ describe('after the access was allowed', () => {
 
     expect(byTestId('agent-access-allowed')).toBeNull()
     expect(byTestId('agent-access-refusal')!.textContent).toContain('answered no code')
+    // The form stays drawn.
+    expect(byTestId('agent-access-form')).not.toBeNull()
+    expect(byTestId('agent-access-name')).not.toBeNull()
     wrapper.unmount()
   })
 })
@@ -789,7 +827,7 @@ describe('a refusal of the control plane', () => {
       await allow()
       expect(createControlPlaneApiKey).toHaveBeenCalledTimes(2)
       expect(byTestId('agent-access-refusal')).toBeNull()
-      expect(byTestId('agent-access-code')!.textContent).toBe(CODE)
+      expect(byTestId('agent-access-code')!.textContent).toBe(GROUPED_CODE)
       wrapper.unmount()
     })
   }

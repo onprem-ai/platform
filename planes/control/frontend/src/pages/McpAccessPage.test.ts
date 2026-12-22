@@ -1064,7 +1064,7 @@ describe('an answer of the create dialog without a key', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...controlPlaneApiKeyFixture({ name: 'halved' }),
       key: null,
-      key_second_half: 'K7QF2MXD9P',
+      key_second_half: 'H7M6AOMI',
     })
     const wrapper = mountPage()
     await settle()

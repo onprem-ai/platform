@@ -8,6 +8,10 @@
       An AI agent asks for access as
       <span class="font-mono" data-testid="agent-access-account">{{ auth.user?.username ?? 'N/A' }}</span>.
     </p>
+    <!-- Until the access is allowed: the warning, the notices and the form. Once it is
+         allowed, the result below takes their place: the person has one thing left to
+         do, and nothing else is drawn beside it. -->
+    <template v-if="allowed === null">
     <!-- The one sentence that stops a person from confirming a stranger's link: a
          heavy border, bold text and an icon, so it does not rely on color. -->
     <p
@@ -146,8 +150,7 @@
         class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
       />
 
-      <!-- The action, and in its place, after the access was allowed, the code. -->
-      <div v-if="allowed === null" class="flex items-center gap-2">
+      <div class="flex items-center gap-2">
         <Button
           type="submit"
           data-testid="agent-access-allow"
@@ -162,29 +165,44 @@
           data-testid="agent-access-allow-unavailable"
         />
       </div>
+    </form>
+    </template>
+
+    <!-- The access is allowed, and the setup is not finished: the agent needs the
+         code. The headline is the one instruction, and it takes the focus, so a
+         screen reader reads it. -->
+    <template v-else>
+      <RouterLink
+        class="inline-flex items-center gap-1 self-start text-sm underline underline-offset-2"
+        :to="{ name: RouteNames.McpAccess }"
+        data-testid="agent-access-back-link"
+      >
+        <ArrowLeft class="h-4 w-4" aria-hidden="true" />
+        Back to MCP access
+      </RouterLink>
       <section
-        v-else
         class="flex flex-col gap-3 rounded-md border-2 border-foreground p-4 text-sm"
-        role="status"
-        aria-live="polite"
+        aria-labelledby="agent-access-allowed-headline"
         data-testid="agent-access-allowed"
       >
-        <h2 class="text-base font-semibold">Access allowed. The code for your AI agent:</h2>
+        <h2
+          id="agent-access-allowed-headline"
+          ref="allowedHeadline"
+          tabindex="-1"
+          class="text-lg font-semibold outline-none"
+          data-testid="agent-access-allowed-headline"
+        >Copy this code and paste it to your AI agent to finish the setup.</h2>
         <div class="flex items-center gap-3">
+          <!-- Grouped for reading only; named for a screen reader, one character at
+               a time. -->
           <code
-            class="select-all font-mono text-3xl font-semibold tracking-[0.25em]"
+            role="img"
+            class="select-all font-mono text-4xl font-semibold tracking-[0.2em]"
+            :aria-label="`Code for your AI agent: ${allowed.code.split('').join(' ')}`"
             data-testid="agent-access-code"
-          >{{ allowed.code }}</code>
-          <!-- The same code for a screen reader, one character at a time. -->
-          <span class="sr-only" data-testid="agent-access-code-spelled">
-            The code, character by character: {{ allowed.code.split('').join(' ') }}
-          </span>
-          <CopyButton :value="allowed.code" label="the code" data-testid="agent-access-code-copy" />
+          >{{ groupedCode }}</code>
+          <CopyButton :value="groupedCode" label="the code" data-testid="agent-access-code-copy" />
         </div>
-        <p class="font-semibold" data-testid="agent-access-code-words">
-          Give this code to your AI agent; it cannot connect without it. Never give it to
-          anyone else, and never enter it on a web page.
-        </p>
         <p class="flex items-center gap-1" data-testid="agent-access-code-once">
           The code is shown only now.
           <InfoHint
@@ -201,16 +219,8 @@
           <dt class="text-muted-foreground">Works from:</dt>
           <dd class="font-mono" data-testid="agent-access-allowed-from">{{ allowed.key.allowed_source_ranges === null ? 'any address' : allowed.key.allowed_source_ranges.join(', ') }}</dd>
         </dl>
-        <p>
-          Listed under
-          <RouterLink
-            class="underline underline-offset-2"
-            :to="{ name: RouteNames.McpAccess }"
-            data-testid="agent-access-allowed-list-link"
-          >Settings → MCP access</RouterLink>; revoke it there at any time.
-        </p>
       </section>
-    </form>
+    </template>
   </div>
 </template>
 
@@ -230,7 +240,9 @@
  * (the person's own address, the lifetimes, the permissions, the name rule). "Allow
  * access" sends the create command with the link's digest and ticket; the control
  * plane answers the second half of the two-part key, the code, which is shown this one
- * time and lives only in this page's state.
+ * time and lives only in this page's state. Once the access is allowed, the form is
+ * gone and the page shows the result alone: the instruction to paste the code to the
+ * agent, the code, and the facts of the access.
  *
  * The page asks for no password at first. When the control plane refuses and its
  * answer's `X-Onprem-Ai-Confirm-Identity` header says `password`, the page draws the
@@ -240,7 +252,7 @@
  */
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { KeyRound, Loader2, TriangleAlert } from 'lucide-vue-next'
+import { ArrowLeft, KeyRound, Loader2, TriangleAlert } from 'lucide-vue-next'
 
 import AllowedSourceRangesField from '@/components/AllowedSourceRangesField.vue'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
@@ -278,9 +290,10 @@ const NAME_LISTED = 'The access is listed under this name.'
 const LIFETIME_EXPLANATION =
   'The access ends by itself after this time. You can revoke it earlier under Settings → MCP access.'
 const CODE_LOST_EXPLANATION =
-  'If you leave or reload this page before your AI agent has the code, the code is lost: '
-  + 'revoke the access under Settings → MCP access, copy the instructions again, and give '
-  + 'them to your agent.'
+  'Give the code only to your own AI agent, and never enter it on a web page. If you leave '
+  + 'or reload this page before your AI agent has the code, the code is lost: revoke the '
+  + 'access under Settings → MCP access, copy the instructions again, and give them to '
+  + 'your agent.'
 
 /** The response header of a refusal that asks the signed-in person to confirm that it
  * is them (`auth.confirm_own_identity` on the control plane), and its value when the
@@ -367,12 +380,18 @@ const pending = ref(false)
 const refusal = ref<ApiFailure | null>(null)
 /** The access the control plane allowed, with the code: only in this page's state. */
 const allowed = ref<{ key: CreatedControlPlaneApiKey; code: string } | null>(null)
+/** The result's headline, which takes the focus when the result replaces the form. */
+const allowedHeadline = ref<HTMLElement | null>(null)
+/** The code as a person reads and copies it: its 8 characters in two groups of four
+ * with a hyphen (the agent's instructions take the hyphen out). A value of another
+ * length is shown as the control plane answered it. */
+const groupedCode = computed(() => {
+  const code = allowed.value?.code ?? ''
+  return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code
+})
 
 /** Why the form cannot be used, in the person's words; null when it can. */
 const formDisabledReason = computed<string | null>(() => {
-  if (allowed.value !== null) {
-    return 'The access is allowed. A link works one time.'
-  }
   if (link.value === null) {
     return 'This link is incomplete. Copy the instructions again under Settings → MCP access and give them to your AI agent; it answers with a new link.'
   }
@@ -419,6 +438,8 @@ async function allowAccess(): Promise<void> {
     }
     allowed.value = { key: created, code: created.key_second_half }
     password.value = ''
+    await nextTick()
+    allowedHeadline.value?.focus()
   } catch (error) {
     // The form stays as the person filled it, to correct and send again.
     const failure = apiFailureOf(error, 'The access was not allowed')

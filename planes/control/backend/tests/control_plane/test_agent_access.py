@@ -215,12 +215,12 @@ def test_the_digest_of_a_two_part_key_has_one_spelling(signing_secret: str) -> N
     ).digest()
     second_half = base64.b32encode(
         hmac.new(purpose_key, first_half_digest.encode("utf-8"), hashlib.sha256).digest()
-    ).decode("ascii")[:10]
+    ).decode("ascii")[:8]
     stored_digest = hashlib.sha256(f"{first_half_digest}.{second_half}".encode("utf-8")).hexdigest()
 
     assert first_half_digest == "1ddbf0f30d48479a9a263d2ace77ecd490294c03ffc96eddf698541f58d18fef"
-    assert second_half == "XIKPRFKF3V"
-    assert stored_digest == "aeffdc094bc9533200f51ebe00bb02c807636bdccfab5d4f82d717269e646249"
+    assert second_half == "XIKPRFKF"
+    assert stored_digest == "d00def9eac202e383f142813fee90a26151a8de3330b0ca349d05f471629ef7b"
     assert key_second_half(first_half_digest) == second_half
     assert two_part_control_plane_api_key_digest(first_half_digest, second_half) == stored_digest
     # The verifier splits a presented key of this shape at its dot and arrives at the same digest.
@@ -239,13 +239,13 @@ def test_the_digest_of_a_two_part_key_has_one_spelling(signing_secret: str) -> N
     assert hash_control_plane_api_key(f"{first_half_digest}.{second_half}") != stored_digest
 
 
-def test_the_second_half_is_ten_base32_characters_and_depends_on_the_signing_secret(
+def test_the_second_half_is_eight_base32_characters_and_depends_on_the_signing_secret(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signing_secret: str
 ) -> None:
     _first_half, first_half_digest = _new_first_half()
     second_half = key_second_half(first_half_digest)
 
-    assert re.fullmatch(r"[A-Z2-7]{10}", second_half)
+    assert re.fullmatch(r"[A-Z2-7]{8}", second_half)
     assert key_second_half(first_half_digest) == second_half
     assert key_second_half(_new_first_half()[1]) != second_half
     other_secret_path = tmp_path / "another-session-key"
@@ -266,7 +266,7 @@ async def test_a_two_part_key_answers_only_its_second_half_and_stores_only_the_d
     answer = created.json()
     assert answer["key"] is None
     second_half = answer["key_second_half"]
-    assert re.fullmatch(r"[A-Z2-7]{10}", second_half)
+    assert re.fullmatch(r"[A-Z2-7]{8}", second_half)
     assert answer["key_prefix"] is None
     assert answer["secret_stored"] is False
     assert answer["name"] == "agent-probe"
@@ -533,11 +533,11 @@ def test_the_audit_log_never_writes_a_half_a_digest_of_one_or_a_ticket() -> None
     assert _redact_parameters(
         {
             "name": "agent-probe",
-            "key_second_half": "XIKPRFKF3V",
+            "key_second_half": "XIKPRFKF",
             "agent_key_half_digest": "1ddb",
             "agent_access_ticket": "___probe___",
             "password": "___probe___",
-            "nested": {"key_second_half": "XIKPRFKF3V", "two_part_key": True},
+            "nested": {"key_second_half": "XIKPRFKF", "two_part_key": True},
         }
     ) == {"name": "agent-probe", "nested": {"two_part_key": True}}
 

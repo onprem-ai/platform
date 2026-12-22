@@ -582,7 +582,7 @@ No table, no column and no route open to anyone belongs to it
    another account's is refused with 403, and a digest that is not 64 lowercase hex
    characters with 422, each with the next step: copy the instructions again.
 5. **The second half** is made by the control plane and answered once, as
-   `key_second_half` (`key` is null): the first 10 characters of the base32 text
+   `key_second_half` (`key` is null): the first 8 characters of the base32 text
    (RFC 4648 alphabet, uppercase) of HMAC-SHA-256 over the first half's digest. The
    HMAC's key is HMAC-SHA-256 of the purpose label
    `onprem-ai:control-plane:agent-key-second-half:v1` under the session secret. It
@@ -590,7 +590,7 @@ No table, no column and no route open to anyone belongs to it
    key's row.
 6. **The key** is `<first half>.<second half>`. Neither half can contain a dot. The one
    function that digests a key (`hash_control_plane_api_key` in `control_plane/auth.py`)
-   splits a presented value at its last dot when ten base32 characters follow it, and
+   splits a presented value at its last dot when eight base32 characters follow it, and
    digests every other value whole: the API, the MCP endpoint and git take a two-part
    key wherever they take a key, and a key a provisioning system made keeps its digest.
    The text the stored digest is made of (`<digest of the first half>.<second half>`)

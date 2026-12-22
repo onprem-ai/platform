@@ -70,7 +70,7 @@ Do nothing else until the person pastes the code. If the person says the page re
 
 ## Step 4: join the two halves and test the key
 
-The code is 10 letters and digits. Put it between the quotes in the third line, as the person pasted it. The block finds the name from the first half's file.
+The code is 8 letters and digits, shown in two groups of four with a hyphen (for example `H7M6-AOMI`). Put it between the quotes in the third line, as the person pasted it. The block finds the name from the first half's file.
 
 ```sh
 umask 077

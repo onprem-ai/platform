@@ -45,8 +45,11 @@ _AGENT_ACCESS_TICKET_SALT = "onprem-ai:control-plane:agent-access-ticket:v1"
 #: secret is used for.
 _KEY_SECOND_HALF_PURPOSE = b"onprem-ai:control-plane:agent-key-second-half:v1"
 
-#: How many base32 characters the second half has: 50 bits.
-KEY_SECOND_HALF_CHARACTERS = 10
+#: How many base32 characters the second half has: 40 bits. A person carries it from
+#: the confirm page to their agent, so it is as short as a device code, shown in two
+#: groups of four. It is worth something only together with the first half, which
+#: never leaves the agent's machine.
+KEY_SECOND_HALF_CHARACTERS = 8
 
 #: The digest of a first half as the create route takes it: the lowercase hex SHA-256
 #: of the half's UTF-8 bytes, the spelling of ``auth.hash_control_plane_api_key``.

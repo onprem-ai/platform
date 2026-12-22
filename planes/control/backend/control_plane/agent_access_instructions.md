@@ -48,14 +48,15 @@ Always make a new first half: each one works for one link only. Never reuse a fi
 ```sh
 umask 077
 mkdir -p "$HOME/.config/onprem-ai"
-NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-' | cut -c1-40)"
+rm -f "$HOME/.config/onprem-ai/"agent-*.key-first-half
+NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-' | cut -c1-40)-$(date -u +%m%d-%H%M)"
 HALF_FILE="$HOME/.config/onprem-ai/$NAME.key-first-half"
 printf 'onprem-cp-%s' "$(openssl rand -base64 30 | tr '+/' '-_' | tr -d '=\n')" > "$HALF_FILE"
 DIGEST="$(printf %s "$(cat "$HALF_FILE")" | openssl dgst -sha256 -r | cut -c1-64)"
 printf '%s\n' "@@ORIGIN@@/mcp-access/confirm#agent-key-half-digest=$DIGEST&ticket=@@TICKET@@&name=$NAME"
 ```
 
-The block prints one link and nothing else. The file `~/.config/onprem-ai/<name>.key-first-half` holds the first half, readable only by your user. The link holds only the SHA-256 digest of the first half, the ticket and a name for the key (`agent-` and this machine's short host name); it opens nothing on its own.
+The block prints one link and nothing else. The file `~/.config/onprem-ai/<name>.key-first-half` holds the first half, readable only by your user. The link holds only the SHA-256 digest of the first half, the ticket and a name for the key (`agent-`, this machine's short host name, and the date and time in UTC, so a second access from this machine gets a name of its own); it opens nothing on its own.
 
 ## Step 3: give the person the link
 
@@ -69,11 +70,11 @@ Do nothing else until the person pastes the code. If the person says the page re
 
 ## Step 4: join the two halves and test the key
 
-The code is 10 letters and digits. Put it between the quotes in the third line, as the person pasted it.
+The code is 10 letters and digits. Put it between the quotes in the third line, as the person pasted it. The block finds the name from the first half's file.
 
 ```sh
 umask 077
-NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-' | cut -c1-40)"
+NAME="$(basename "$(ls "$HOME/.config/onprem-ai/"agent-*.key-first-half)" .key-first-half)"
 CODE="$(printf %s '<the code>' | tr -d ' -' | tr '[:lower:]' '[:upper:]')"
 KEY_FILE="$HOME/.config/onprem-ai/$NAME.key"
 printf '%s.%s' "$(cat "$HOME/.config/onprem-ai/$NAME.key-first-half")" "$CODE" > "$KEY_FILE"
@@ -120,8 +121,7 @@ Look whether the file `~/.config/onprem-ai/@@ROOT_CA_FILE_NAME@@` still exists a
 Then delete the first half; the key file holds the whole key:
 
 ```sh
-NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-' | cut -c1-40)"
-rm -f "$HOME/.config/onprem-ai/$NAME.key-first-half"
+rm -f "$HOME/.config/onprem-ai/"agent-*.key-first-half
 ```
 
 Tell the person in one or two plain sentences that you are connected, and that the access is listed under Settings > MCP access (@@ORIGIN@@/mcp-access), where they can revoke it at any time. Say nothing about certificates, files or the halves of the key, unless a step failed or the person asks.

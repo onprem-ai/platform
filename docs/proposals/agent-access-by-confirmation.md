@@ -1,15 +1,15 @@
 # Agent access by confirmation: a time-limited, address-limited key the agent asks for
 
 Status: proposed, 2026-12-22. Decisions A1 to A4 are made (see "Decided"); B1 to B5
-and C1 to C3 are this document's proposals and open to be struck.
+and C1 to C7 are this document's proposals and open to be struck.
 
 ## Why
 
 Connecting an agent to the MCP endpoint takes a person through Settings → MCP access
 today: create a control plane API key, copy it once, and put it into the agent's
 client configuration by hand. The key is a secret that travels through the clipboard
-and often through a chat window, it works from every network address, and its
-shortest lifetime is seven days.
+and often through a chat window, it works from every network address, and the
+dialog's shortest lifetime is seven days.
 
 The account server already has a better pattern for SSH access to an instance: the
 person pastes a text block to their agent, the agent makes its own key pair and
@@ -38,8 +38,9 @@ not in place of them.
 
 ## Anti-goals
 
-- A route that anybody can call without a credential. The control plane has no
-  request rate limiting, so this design needs none.
+- A route that takes a request or changes anything without a credential. The
+  control plane has no request rate limiting, so this design needs none. (Open,
+  fixed text such as `/llms.txt` is not meant.)
 - A second kind of credential with its own table, its own check and its own list.
 
 ## Approaches
@@ -111,7 +112,9 @@ person                         agent                          control plane
 
 After the click the page says that access is on, until when, from which addresses,
 and that the key is listed and can be revoked under Settings → MCP access. The link
-works once: the digest is then taken, and opening it again shows the existing key.
+works once: the digest is then taken, and a second click is refused with "This link
+has been used already", for every user alike and without naming the key. Nothing
+looks a key up by its digest.
 
 ## What is stored, and where
 
@@ -173,7 +176,8 @@ key with a wider address limit than its own.
 `GET /api/v1/control-plane/api-keys/agent-access-instructions` answers the text
 block as `text/markdown`, built from the address the request reached the control
 plane on, the way the list route builds `mcp_endpoint_url`. It needs the permission
-the list route needs.
+the list route needs, and serves the button on the page. The same text, from the
+same template, is a section of the open `/llms.txt` (C3).
 
 ### The key list
 
@@ -187,12 +191,13 @@ The address check belongs in the one place that verifies a key
 (`control_plane.auth._control_plane_api_key_user`), not in the MCP endpoint: the key
 also opens the HTTP API, and a limit that holds on one door only is no limit. The
 address it compares is the one `source_address_of()` answers: for an MCP tool call
-the agent's own address, not the 127.0.0.1 of the in-process route call. Issue #148
-makes that helper the one way to read the caller's address.
+the agent's own address, not the 127.0.0.1 of the in-process route call. The helper
+exists today in `error_reports/request_traces.py`; issue #148 makes it the one way
+to read the caller's address, for audit records too.
 
 A request from another address is refused with 401 and a text that names the key and
 says it does not work from this address, without naming the allowed ones. The
-refusal is an audit record.
+refusal becomes an audit record, which is new: no 401 is audited today (C6).
 
 ### The audit record
 
@@ -205,8 +210,8 @@ not have to look the key up.
 ### Read only
 
 A choice on the scope picker, for the confirm page and the create dialog alike: it
-ticks every permission ending in `:read` that the account's roles allow, and the
-person can change the selection afterwards. The key stores the list as it is at that
+ticks every permission ending in `:read` that the account's roles allow and that is
+not privileged (C5), and the person can change the selection afterwards. The key stores the list as it is at that
 moment; a read permission a later release adds is not in it. That is acceptable for
 a key that lives hours or days.
 
@@ -238,8 +243,25 @@ a key that lives hours or days.
   text block proposes `agent-<host name>`. The page shows it in an input field under
   the existing name rule (lowercase letters, digits, hyphens), so a link cannot put
   free text on the page. A taken name is refused with the existing rule's text.
-- **C3. `/llms.txt` names the instructions route**, so a person can also tell an
-  agent only the control plane's address.
+- **C3. `/llms.txt` carries the instructions** as a section, so a person can also
+  tell an agent only the control plane's address. An agent without a credential
+  cannot call the instructions route, and `/llms.txt` is open already; the text holds
+  no secret.
+- **C4. A key made from a digest always ends.** Its lifetime is at most 168 hours,
+  through `lifetime_hours` or `lifetime_days` alike, and "never expires" is refused.
+  A long-lived key is made by the control plane, as today.
+- **C5. "Read only" leaves out the privileged read permissions**
+  (`control-plane-api-keys:read`, `users:read`, `single-sign-on-settings:read`).
+  They are ticked one by one, as B2 says for every privileged permission.
+- **C6. The address refusal is a new audit action**
+  (`control-plane-api-key.refuse-source-address`), written at most once per key and
+  source address per hour, so an agent retrying from a wrong address does not fill
+  the log. The marker for "already written" is a Redis key with an expiry: losing it
+  costs one more record, never a decision.
+- **C7. `trigger_kind = "mcp"` means the `/mcp` and `/mcp/flat` endpoints only.** The
+  built-in DevOps agent's tool calls use the same in-process marker but never pass
+  the endpoint; their records stay as they are, and showing them apart is not part
+  of this proposal.
 
 ## Decided
 

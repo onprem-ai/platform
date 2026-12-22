@@ -1562,7 +1562,7 @@ async def create_control_plane_api_key(
     )
 
 
-@router.get("/agent-access-instructions/get")
+@router.get("/agent-access-instructions/get", **admin_ui())
 async def get_agent_access_instructions(
     http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],

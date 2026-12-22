@@ -1,0 +1,435 @@
+<template>
+  <div class="mx-auto flex w-full max-w-2xl flex-col gap-4">
+    <header class="flex items-center gap-2">
+      <KeyRound class="h-[22px] w-[22px] text-muted-foreground" />
+      <h1 class="text-2xl font-semibold">Allow an AI agent access</h1>
+    </header>
+    <p class="text-sm">
+      An AI agent asks for access to this control plane as the signed-in account,
+      <span class="font-mono" data-testid="agent-access-account">{{ auth.user?.username ?? 'N/A' }}</span>.
+      Opening this page changes nothing.
+    </p>
+    <!-- The one sentence that stops a person from confirming a stranger's link: a
+         heavy border, bold text and an icon, so it does not rely on color. -->
+    <p
+      class="flex items-start gap-2 rounded-md border-2 border-foreground p-3 text-sm font-semibold"
+      role="note"
+      data-testid="agent-access-own-agent-warning"
+    >
+      <TriangleAlert class="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+      Only continue if your own AI agent sent you this link.
+    </p>
+
+    <!-- A link opened by hand, or cut by a chat program: its own state. The form
+         below stays drawn, disabled. -->
+    <p
+      v-if="link === null"
+      class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm"
+      role="alert"
+      data-testid="agent-access-link-incomplete"
+    >
+      This link is incomplete: it does not hold everything your AI agent put into it, so
+      no access can be allowed with it. Copy the instructions again under
+      <RouterLink class="underline underline-offset-2" :to="{ name: RouteNames.McpAccess }">Settings → MCP access</RouterLink>
+      and give them to your AI agent; it answers with a new link.
+    </p>
+
+    <ApiFailureMessage
+      v-if="loadError !== null"
+      :failure="loadError"
+      role="alert"
+      data-testid="agent-access-load-error"
+      class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+    />
+
+    <form class="surface flex flex-col gap-4 p-4" data-testid="agent-access-form" @submit.prevent="allowAccess">
+      <div class="flex flex-col gap-1 text-sm">
+        <Label for="agent-access-name">Name</Label>
+        <Input
+          id="agent-access-name"
+          v-model="name"
+          class="font-mono"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          data-testid="agent-access-name"
+          aria-describedby="agent-access-name-rule"
+          :disabled="formDisabledReason !== null"
+        />
+        <span id="agent-access-name-rule" class="text-xs text-muted-foreground" data-testid="agent-access-name-rule">
+          <Loader2 v-if="factsState === 'loading'" class="inline h-3 w-3 animate-spin" aria-label="Loading" />
+          <span v-else-if="facts === null || facts.name_rule === null" :title="NOT_ANSWERED_REASON">N/A</span>
+          <template v-else>{{ facts.name_rule }}</template>
+          The access is listed under this name.
+        </span>
+      </div>
+
+      <!-- "Works from": the address the control plane saw this browser come from,
+           never a value from the link. Not drawn as a field before the control plane
+           answered: an empty field would say "any address". -->
+      <div class="flex flex-col gap-1 text-sm" data-testid="agent-access-works-from">
+        <template v-if="facts === null">
+          <span class="font-medium leading-none">Works from</span>
+          <span v-if="factsState === 'loading'" data-testid="agent-access-works-from-loading">
+            <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
+          </span>
+          <span v-else class="text-muted-foreground" :title="NOT_ANSWERED_REASON">N/A</span>
+        </template>
+        <AllowedSourceRangesField
+          v-else
+          v-model="worksFrom"
+          :request-source-address="facts.request_source_address"
+          :request-source-address-answered="true"
+          :disabled="formDisabledReason !== null"
+        />
+        <span class="text-xs text-muted-foreground" data-testid="agent-access-without-limit">
+          Without a limit, the access can last at most
+          <Loader2 v-if="factsState === 'loading'" class="inline h-3 w-3 animate-spin" aria-label="Loading" />
+          <span
+            v-else-if="facts === null || facts.agent_access_lifetime_hours_without_address_limit === null"
+            :title="NOT_ANSWERED_REASON"
+          >N/A</span>
+          <template v-else>{{ lifetimeLabel(facts.agent_access_lifetime_hours_without_address_limit) }}</template>.
+        </span>
+      </div>
+
+      <div class="flex flex-col gap-1 text-sm">
+        <Label for="agent-access-lifetime">For</Label>
+        <span v-if="factsState === 'loading'" data-testid="agent-access-lifetime-loading">
+          <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
+        </span>
+        <span v-else-if="facts === null" class="text-muted-foreground" :title="NOT_ANSWERED_REASON">N/A</span>
+        <select
+          v-else
+          id="agent-access-lifetime"
+          v-model="lifetimeHours"
+          required
+          class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+          data-testid="agent-access-lifetime"
+          aria-describedby="agent-access-lifetime-help"
+          :disabled="formDisabledReason !== null"
+        >
+          <option
+            v-for="hours in facts.agent_access_lifetime_hour_choices"
+            :key="hours"
+            :value="hours"
+          >{{ lifetimeLabel(hours) }}</option>
+        </select>
+        <span id="agent-access-lifetime-help" class="text-xs text-muted-foreground">
+          The access ends by itself after this time. You can revoke it earlier.
+        </span>
+      </div>
+
+      <ControlPlaneApiKeyScopePicker
+        v-model="scopeSelection"
+        :choices="scopeChoices"
+        :choices-failed="factsState === 'failed'"
+        :disabled="formDisabledReason !== null"
+      />
+
+      <!-- The confirmation of identity. The control plane decides when it is needed
+           and refuses with the reason; the field is always drawn, and disabled with
+           the reason for an account that has no password. -->
+      <div class="flex flex-col gap-1 text-sm">
+        <span class="flex items-center gap-1">
+          <Label for="agent-access-password">Your password</Label>
+          <InfoHint
+            v-if="!hasPassword"
+            :text="NO_PASSWORD_REASON"
+            data-testid="agent-access-password-unavailable"
+          />
+        </span>
+        <Input
+          id="agent-access-password"
+          v-model="password"
+          type="password"
+          autocomplete="current-password"
+          data-testid="agent-access-password"
+          aria-describedby="agent-access-password-help"
+          :disabled="!hasPassword || formDisabledReason !== null"
+        />
+        <span id="agent-access-password-help" class="text-xs text-muted-foreground" data-testid="agent-access-password-help">
+          Needed only when the access works from an address other than your own, or from
+          any address: it confirms that it is you. Leave it empty otherwise.
+        </span>
+      </div>
+
+      <ApiFailureMessage
+        v-if="refusal !== null"
+        :failure="refusal"
+        role="alert"
+        data-testid="agent-access-refusal"
+        class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+      />
+
+      <!-- The action, and in its place, after the access was allowed, the code. -->
+      <div v-if="allowed === null" class="flex items-center gap-2">
+        <Button
+          type="submit"
+          data-testid="agent-access-allow"
+          :disabled="pending || factsState === 'loading' || formDisabledReason !== null"
+        >
+          <Loader2 v-if="pending || factsState === 'loading'" class="animate-spin" aria-label="Loading" />
+          Allow access
+        </Button>
+        <InfoHint
+          v-if="formDisabledReason !== null"
+          :text="formDisabledReason"
+          data-testid="agent-access-allow-unavailable"
+        />
+      </div>
+      <section
+        v-else
+        class="flex flex-col gap-3 rounded-md border-2 border-foreground p-4 text-sm"
+        role="status"
+        aria-live="polite"
+        data-testid="agent-access-allowed"
+      >
+        <h2 class="text-base font-semibold">Access allowed. The code for your AI agent:</h2>
+        <div class="flex items-center gap-3">
+          <code
+            class="select-all font-mono text-3xl font-semibold tracking-[0.25em]"
+            data-testid="agent-access-code"
+          >{{ allowed.code }}</code>
+          <!-- The same code for a screen reader, one character at a time. -->
+          <span class="sr-only" data-testid="agent-access-code-spelled">
+            The code, character by character: {{ allowed.code.split('').join(' ') }}
+          </span>
+          <CopyButton :value="allowed.code" label="the code" data-testid="agent-access-code-copy" />
+        </div>
+        <p class="font-semibold" data-testid="agent-access-code-words">
+          Give this code to your AI agent; it cannot connect without it. Never give it to
+          anyone else, and never enter it on a web page.
+        </p>
+        <p data-testid="agent-access-code-once">
+          The code is shown only now. If you leave or reload this page before your agent
+          has it, the code is lost: revoke the access under Settings → MCP access, copy
+          the instructions again, and give them to your agent.
+        </p>
+        <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+          <dt class="text-muted-foreground">Name:</dt>
+          <dd class="font-mono" data-testid="agent-access-allowed-name">{{ allowed.key.name }}</dd>
+          <dt class="text-muted-foreground">Works until:</dt>
+          <dd data-testid="agent-access-allowed-until">{{ allowed.key.expires_at === null ? 'never' : formatTimestampWithTimeZone(allowed.key.expires_at) }}</dd>
+          <dt class="text-muted-foreground">Works from:</dt>
+          <dd class="font-mono" data-testid="agent-access-allowed-from">{{ allowed.key.allowed_source_ranges === null ? 'any address' : allowed.key.allowed_source_ranges.join(', ') }}</dd>
+        </dl>
+        <p>
+          The access is listed under
+          <RouterLink
+            class="underline underline-offset-2"
+            :to="{ name: RouteNames.McpAccess }"
+            data-testid="agent-access-allowed-list-link"
+          >Settings → MCP access</RouterLink>,
+          where you can revoke it at any time.
+        </p>
+      </section>
+    </form>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * The agent access confirm page: the signed-in person allows their own AI agent access
+ * to the control plane, without a key ever being copied.
+ *
+ * The agent's link is `/mcp-access/confirm#agent-key-half-digest=<64 hex>&ticket=<ticket>&name=<name>`.
+ * The three values are in the fragment on purpose: a browser never sends a fragment,
+ * so no server logs them. The page reads them from the route's hash, or after a
+ * sign-in from the fragment `utils/authRedirect.ts` kept in the browser, and checks
+ * nothing about them: the control plane validates the request and its refusal is shown as it
+ * answers it.
+ *
+ * Opening the page changes nothing: it reads the key list for the facts the form shows
+ * (the person's own address, the lifetimes, the permissions, the name rule). "Allow
+ * access" sends the create command with the link's digest and ticket; the control
+ * plane answers the second half of the two-part key, the code, which is shown this one
+ * time and lives only in this page's state.
+ */
+import { computed, onMounted, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { KeyRound, Loader2, TriangleAlert } from 'lucide-vue-next'
+
+import AllowedSourceRangesField from '@/components/AllowedSourceRangesField.vue'
+import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import ControlPlaneApiKeyScopePicker from '@/components/ControlPlaneApiKeyScopePicker.vue'
+import CopyButton from '@/components/CopyButton.vue'
+import InfoHint from '@/components/InfoHint.vue'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RouteNames } from '@/router/route-names'
+import { takeKeptFragment } from '@/utils/authRedirect'
+import { useAuthStore } from '@/stores/auth'
+import {
+  createControlPlaneApiKey,
+  listControlPlaneApiKeys,
+  type ControlPlaneApiKeyList,
+  type CreatedControlPlaneApiKey,
+} from '@/utils/controlPlaneApiKeyCommands'
+import {
+  allOfAccountScopeSelection,
+  allowedSourceRangesOfText,
+  scopesOfSelection,
+  type ControlPlaneApiKeyScopeChoices,
+  type ControlPlaneApiKeyScopeSelection,
+} from '@/utils/controlPlaneApiKeyForm'
+import { apiFailureOf, localFailure, type ApiFailure } from '@/utils/error'
+
+defineOptions({ name: 'AgentAccessConfirmPage' })
+
+/** Behind the absence marker of a fact the key list did not answer. */
+const NOT_ANSWERED_REASON = 'The control plane did not answer this; see the message above.'
+
+/** Why the password field is disabled for an account without a password. */
+const NO_PASSWORD_REASON =
+  'Your account signs in with single sign-on and has no password here. For access from an '
+  + 'address other than your own, or from any address, a sign-in within the last 10 minutes '
+  + 'confirms that it is you: sign out, sign in again, and open the link of your AI agent '
+  + 'again within 10 minutes.'
+
+const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+/** The three values of the agent's link, from the address's fragment; null when one
+ * is missing. */
+interface AgentAccessLink {
+  agentKeyHalfDigest: string
+  ticket: string
+  name: string
+}
+
+function agentAccessLinkOf(hash: string): AgentAccessLink | null {
+  const values = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash)
+  const agentKeyHalfDigest = values.get('agent-key-half-digest') ?? ''
+  const ticket = values.get('ticket') ?? ''
+  const name = values.get('name') ?? ''
+  if (agentKeyHalfDigest === '' || ticket === '' || name === '') return null
+  return { agentKeyHalfDigest, ticket, name }
+}
+
+/** The fragment kept in the browser while the person signed in: the sign-in's
+ * redirect carries no fragment, so the page comes back without one. Taken once. */
+const keptFragment = route.hash === '' ? takeKeptFragment(route.fullPath) : null
+const link = computed(() => agentAccessLinkOf(route.hash !== '' ? route.hash : keptFragment ?? ''))
+if (keptFragment !== null) {
+  // Back into the address: a reload still has the values, and the address is the one
+  // source from here on. The same page stays mounted, and the guard lets a signed-in
+  // browser through, so this is one navigation and no loop.
+  void router.replace({ path: route.path, query: route.query, hash: keptFragment })
+}
+
+/** The key list's answer: the facts the form shows. null until it answered. */
+const facts = ref<ControlPlaneApiKeyList | null>(null)
+const loadError = ref<ApiFailure | null>(null)
+const factsState = computed<'loading' | 'failed' | 'answered'>(() => {
+  if (facts.value !== null) return 'answered'
+  return loadError.value === null ? 'loading' : 'failed'
+})
+const scopeChoices = computed<ControlPlaneApiKeyScopeChoices | null>(() =>
+  facts.value === null
+    ? null
+    : {
+        permission_scope_choices: facts.value.permission_scope_choices,
+        privileged_scope_choices: facts.value.privileged_scope_choices,
+        read_only_scope_choices: facts.value.read_only_scope_choices,
+      },
+)
+
+const name = ref(link.value?.name ?? '')
+/** The "Works from" field's text; filled with the person's own address once the
+ * control plane answered it. */
+const worksFrom = ref('')
+const lifetimeHours = ref<number | null>(null)
+const scopeSelection = ref<ControlPlaneApiKeyScopeSelection>(allOfAccountScopeSelection())
+const password = ref('')
+
+/** A single sign-on account has no password to enter; the control plane confirms it
+ * by a recent sign-in instead. */
+const hasPassword = computed(() => auth.user?.has_password !== false)
+
+const pending = ref(false)
+const refusal = ref<ApiFailure | null>(null)
+/** The access the control plane allowed, with the code: only in this page's state. */
+const allowed = ref<{ key: CreatedControlPlaneApiKey; code: string } | null>(null)
+
+/** Why the form cannot be used, in the person's words; null when it can. */
+const formDisabledReason = computed<string | null>(() => {
+  if (allowed.value !== null) {
+    return 'The access is allowed. A link works one time.'
+  }
+  if (link.value === null) {
+    return 'This link is incomplete. Copy the instructions again under Settings → MCP access and give them to your AI agent; it answers with a new link.'
+  }
+  if (factsState.value === 'failed') {
+    return 'The control plane did not answer what this page needs; see the message above. Reload the page.'
+  }
+  return null
+})
+
+onMounted(async () => {
+  try {
+    const answered = await listControlPlaneApiKeys(false)
+    worksFrom.value = answered.request_source_address ?? ''
+    lifetimeHours.value = answered.agent_access_default_lifetime_hours
+    facts.value = answered
+  } catch (error) {
+    loadError.value = apiFailureOf(error, 'The control plane did not answer what this page needs')
+  }
+})
+
+async function allowAccess(): Promise<void> {
+  if (link.value === null || facts.value === null || lifetimeHours.value === null) return
+  if (allowed.value !== null) return
+  pending.value = true
+  refusal.value = null
+  try {
+    const created = await createControlPlaneApiKey({
+      agent_key_half_digest: link.value.agentKeyHalfDigest,
+      agent_access_ticket: link.value.ticket,
+      name: name.value,
+      scopes: scopesOfSelection(scopeSelection.value),
+      lifetime_hours: lifetimeHours.value,
+      allowed_source_ranges: allowedSourceRangesOfText(worksFrom.value),
+      password: password.value === '' ? null : password.value,
+    })
+    if (created.key_second_half === null) {
+      refusal.value = localFailure(
+        `The control plane allowed the access ${created.name} but answered no code, so `
+          + 'your AI agent cannot connect with it. Revoke it under Settings → MCP access '
+          + 'and copy the instructions again.',
+      )
+      return
+    }
+    allowed.value = { key: created, code: created.key_second_half }
+    password.value = ''
+  } catch (error) {
+    // The form stays as the person filled it, to correct and send again.
+    refusal.value = apiFailureOf(error, 'The access was not allowed')
+  } finally {
+    pending.value = false
+  }
+}
+
+/** A lifetime in the unit a person reads: whole days as days, anything else as hours. */
+function lifetimeLabel(hours: number): string {
+  if (hours % 24 === 0) {
+    const days = hours / 24
+    return days === 1 ? '1 day' : `${days} days`
+  }
+  return hours === 1 ? '1 hour' : `${hours} hours`
+}
+
+/** A time with its time zone, so "until when" cannot be misread. */
+function formatTimestampWithTimeZone(timestamp: string): string {
+  return new Date(timestamp).toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZoneName: 'short',
+  })
+}
+</script>

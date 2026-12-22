@@ -15,6 +15,7 @@ import ModelsPage from '@/pages/ModelsPage.vue'
 import DeployProfileManifestPage from '@/pages/DeployProfileManifestPage.vue'
 import DeployPage from '@/pages/DeployPage.vue'
 import McpAccessPage from '@/pages/McpAccessPage.vue'
+import AgentAccessConfirmPage from '@/pages/AgentAccessConfirmPage.vue'
 import DeploymentsPage from '@/pages/DeploymentsPage.vue'
 import ApisPage from '@/pages/ApisPage.vue'
 import UpdatesPage from '@/pages/UpdatesPage.vue'
@@ -198,6 +199,14 @@ const router = createRouter({
       path: '/mcp-access',
       name: RouteNames.McpAccess,
       component: McpAccessPage,
+      meta: { title: 'MCP access' }
+    },
+    {
+      // The link an AI agent answers with: its values are in the fragment, which stays
+      // in the browser across the sign-in (`utils/authRedirect.ts`).
+      path: '/mcp-access/confirm',
+      name: RouteNames.AgentAccessConfirm,
+      component: AgentAccessConfirmPage,
       meta: { title: 'MCP access' }
     },
     {

@@ -47,5 +47,5 @@ The control plane sends a small real test request through the gateway for every 
 - **Servers**: every inference node, its GPUs, and its live resource use.
 - **Error reports**: failure packages the platform collected for you.
 - **Usage**: request and token usage per model and per API gateway key.
-- **Settings → MCP access**: control plane API keys for automation and agents; [Automation via APIs and CLI](automation/apis-and-cli.md) explains the HTTP API, its OpenAPI document (`/api/v1/openapi.json`), the MCP endpoint and the command line.
+- **Settings → MCP access**: control plane API keys for automation and agents, and **Copy instructions for my AI agent** to connect your own agent without creating a key; [Automation via APIs and CLI](automation/apis-and-cli.md) explains the HTTP API, its OpenAPI document (`/api/v1/openapi.json`), the MCP endpoint and the command line.
 - **Documentation**: the rest of this manual.

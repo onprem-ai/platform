@@ -26,10 +26,11 @@ Open **Settings → MCP access** (the page for every control plane API key, whet
 
 - **Name**: name it after the program or agent that will use it.
 - **Expires after**: 7, 30, 90 or 365 days, or never; 30 days is preselected. On that day the key stops working.
-- **May do**: *Everything your roles allow, except the privileged permissions*, or only the permissions you tick. A key for a program that only reads is safer with only the reads it needs.
+- **Works from**: the network addresses or ranges the key works from, one per line or separated by commas. **Use my address** fills in the address the control plane sees your browser at, and **Remove the limit** empties the field. Empty: the key works from any address.
+- **May do**: *Everything your roles allow, except the privileged permissions below*, *Read only*, or *Only the permissions chosen below*. *Read only* ticks every permission that only reads; you can change the ticks afterwards. **Filter permissions** narrows both lists. A key for a program that only reads is safer with only the reads it needs.
 - **Also allow (privileged)**: permissions a key never gets unless you tick them here: managing control plane API keys, showing env file values, managing accounts, the single sign-on settings, and rotating the root certificate. A key that leaks with them can create more keys or change who may sign in, so give them only to a key that needs them.
 
-The key is shown once, when it is created. Copy it then. Revoke a key on the same page; it stops working on its next request. An expiry cannot be extended: create a new key before the old one expires.
+The key is shown once, when it is created. Copy it then. The list on the page shows each key with its expiry, the addresses it works from (**Works from**; *any address* for a key without a limit) and its scopes. Revoke a key on the same page; it stops working on its next request. An expiry cannot be extended: create a new key before the old one expires.
 
 A key acts as the account that created it, so it stops working when that account is deactivated or loses the role it relies on. For automation that should outlive a person, create the key with an account of its own.
 
@@ -42,7 +43,7 @@ A key that leaks is worth less when it ends soon and works only from your own ne
 - **Only from given addresses.** List the network addresses the key works from: up to 8 entries, each one address (`203.0.113.7`, `2001:db8::7`) or one range (`10.20.0.0/16`). A request with the key from any other address is refused with 401; the answer names the key and the address the request came from. Leave the limit out for a key that works from any address.
 - **For hours.** Give the lifetime in hours, 1 to 168 (seven days), instead of days.
 
-The create dialog offers the address limit. A lifetime in hours is given through the API, with a key that holds *control plane API keys: write*:
+The create dialog offers the address limit as **Works from**. A lifetime in hours is given through the API, with a key that holds *control plane API keys: write*:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
@@ -53,7 +54,7 @@ curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 
 - Give `lifetime_hours` or `lifetime_days`, never both.
 - Which address to give: `request_source_address` in the answer of `GET /api/v1/control-plane/api-keys/list` is the address your own request came from, as the control plane sees it. Behind a proxy or a NAT gateway that is the gateway's address, and it is the one to list.
-- The key list shows each key's address limit as `allowed_source_ranges`.
+- The key list shows each key's address limit as `allowed_source_ranges`; the page shows it in the column **Works from**.
 - When an agent or a script is refused because of its address, create a new key from that address, or run it on a machine the key works from.
 - A key that has an address limit creates only keys that work from the same addresses or fewer.
 
@@ -63,22 +64,24 @@ A deployment that is provisioned with nobody signing in can receive its first ke
 
 To connect your own AI agent, you do not create a key and you do not copy one. You give the agent a text, it answers with a link, and you allow the access on one page. The agent needs a shell with `openssl` and `curl` on macOS, Linux or Git Bash on Windows; an agent that cannot run commands gets a key from **Add key** instead.
 
-1. Open **Settings → MCP access** and choose **Copy instructions for my AI agent**.
+1. Open **Settings → MCP access** and choose **Copy instructions for my AI agent**. The page copies the text and says until when the ticket in it is valid.
 2. Paste the text to your agent. The text holds no key. It holds a ticket for your account that is valid for 15 minutes.
-3. The agent answers with a link. Open it and sign in if the control plane asks.
-4. Check the page. Continue only if your own agent sent you this link.
+3. The agent answers with a link. Open it and sign in if the control plane asks; the link survives the sign-in.
+4. Check the page, **Allow an AI agent access**. Continue only if your own AI agent sent you this link. Opening the page changes nothing.
    - **Name**: the agent proposes `agent-` and the name of its machine. You can change it.
-   - **Works from**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. You can also remove the limit. For any address other than your browser's own, the page asks for your password; an account that signs in with single sign-on must have signed in within the last 10 minutes.
-   - **For**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without an address limit the longest time is 1 day.
-   - **May do**: everything your roles allow except the privileged permissions, read only, or the permissions you tick.
-5. Choose **Allow access**. The page shows a short code, one time.
+   - **Works from**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. **Remove the limit** empties the field, and **Use my address** puts your own address back.
+   - **For**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without a limit under **Works from** the longest time is 1 day.
+   - **May do**: *Everything your roles allow, except the privileged permissions below*, *Read only*, or *Only the permissions chosen below*, and under **Also allow (privileged)** the privileged permissions you tick one by one.
+   - **Your password**: needed only when the access works from an address other than your browser's own, or from any address. Leave it empty otherwise. For an account that signs in with single sign-on the field is disabled: such an account must have signed in within the last 10 minutes instead.
+5. Choose **Allow access**. In place of the button, the page shows a short code, one time, with until when the access works and from which addresses.
 6. Paste the code to your agent. The agent joins it with the part it made itself, tests the connection, and configures its MCP client.
 
 **The code.** The key has two halves. The agent makes the first half and keeps it on its machine. The control plane makes the second half: that is the code. Neither half works alone, and the control plane stores neither. Give the code only to your own agent. Never give it to anyone else, and never enter it on a web page.
 
 - The access is listed under **Settings → MCP access** like every key. Revoke it there at any time; it also ends by itself after the time you chose.
-- A link works one time. When the page says "This link has been used already", or that the link has expired or was copied by another account, copy the instructions again: the agent makes a new link.
-- A lost code cannot be shown again. Revoke the access and copy the instructions again.
+- A link works one time. When the page says "This link has been used already", or that the link has expired or was copied by another account, copy the instructions again: the agent makes a new link. After any other refusal (a name that is taken, an address the control plane does not accept, a missing or wrong password) the page keeps what you entered: correct it and choose **Allow access** again.
+- When the page says the link is incomplete, a chat program cut it or it was opened by hand. Copy the instructions again.
+- A lost code cannot be shown again: leaving or reloading the page loses it. Revoke the access and copy the instructions again.
 - When the agent says its requests are refused because of its address, it tells you the address the control plane sees. Copy the instructions again and enter that address under **Works from**.
 - When the agent's machine does not trust the control plane's certificate, the agent asks you for the root CA file: see **Trusting the certificate** above.
 

@@ -2,14 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { reactive } from 'vue'
 import McpAccessPage from '@/pages/McpAccessPage.vue'
+import { copyToClipboard } from '@/utils/clipboard'
 import {
   createControlPlaneApiKey,
+  getAgentAccessInstructions,
   listControlPlaneApiKeys,
   revealControlPlaneApiKey,
   revokeControlPlaneApiKey,
+  type ControlPlaneApiKeyList,
   type ControlPlaneApiKeyView,
 } from '@/utils/controlPlaneApiKeyCommands'
 import { RouteNames } from '@/router/route-names'
+import { createDeferred } from '@/utils/deferred'
 
 // The test window (happy-dom) has no confirm(): each test that reaches a
 // confirmation stubs it, and the stub is undone after the test
@@ -45,12 +49,16 @@ vi.mock('@/utils/controlPlaneApiKeyCommands', async (importOriginal) => ({
   revealControlPlaneApiKey: vi.fn(),
   createControlPlaneApiKey: vi.fn(),
   revokeControlPlaneApiKey: vi.fn(),
+  getAgentAccessInstructions: vi.fn(),
 }))
+// The page's copy mechanism, with its own tests (utils/clipboard.test.ts).
+vi.mock('@/utils/clipboard', () => ({ copyToClipboard: vi.fn() }))
 
 const CONTROL_PLANE_API_KEY = 'onprem-cp-___probe___secret-key'
 const MCP_ENDPOINT_URL = 'http://control-plane.example:5173/mcp'
 const MCP_FLAT_ENDPOINT_URL = 'http://control-plane.example:5173/mcp/flat'
 const NAME_RULE = '___probe___ name rule from the control plane.'
+const REQUEST_SOURCE_ADDRESS = '203.0.113.7'
 
 function controlPlaneApiKeyFixture(
   overrides: Partial<ControlPlaneApiKeyView> = {},
@@ -69,6 +77,7 @@ function controlPlaneApiKeyFixture(
     expires_at: '2026-10-26T09:00:00Z',
     expired: false,
     scopes: ['all-of-account'],
+    allowed_source_ranges: null,
     ...overrides,
   }
 }
@@ -95,7 +104,7 @@ function byTestId(testId: string): HTMLElement | null {
 }
 
 /** A list answer of these control plane API keys, as the control plane sends it. */
-function listed(controlPlaneApiKeys: ControlPlaneApiKeyView[]) {
+function listed(controlPlaneApiKeys: ControlPlaneApiKeyView[]): ControlPlaneApiKeyList {
   return {
     control_plane_api_keys: controlPlaneApiKeys,
     mcp_endpoint_url: MCP_ENDPOINT_URL,
@@ -103,11 +112,27 @@ function listed(controlPlaneApiKeys: ControlPlaneApiKeyView[]) {
     name_rule: NAME_RULE,
     lifetime_day_choices: [7, 30, 90, 365, null],
     default_lifetime_days: 30,
-    permission_scope_choices: ['alerts:read', 'metrics:read'],
+    permission_scope_choices: ['alerts:read', 'metrics:read', 'models:write'],
     privileged_scope_choices: [
       { permission: 'control-plane-api-keys:write', description: 'Create, list, show and revoke the account\'s control plane API keys' },
       { permission: 'users:write', description: 'Deactivate and reactivate accounts, and change their roles' },
     ],
+    read_only_scope_choices: ['alerts:read', 'metrics:read'],
+    request_source_address: REQUEST_SOURCE_ADDRESS,
+    agent_access_lifetime_hour_choices: [1, 8, 24, 72, 168],
+    agent_access_default_lifetime_hours: 8,
+    agent_access_lifetime_hours_without_address_limit: 24,
+  }
+}
+
+/** The create request the dialog sends when only the name was typed. */
+function createRequest(overrides: Record<string, unknown>) {
+  return {
+    store_secret_value: false,
+    lifetime_days: 30,
+    scopes: ['all-of-account'],
+    allowed_source_ranges: null,
+    ...overrides,
   }
 }
 
@@ -124,19 +149,12 @@ beforeEach(() => {
   navigation.query = {}
   navigation.replace.mockReset()
   auth.permissions = ['users:write']
-  vi.mocked(listControlPlaneApiKeys).mockReset().mockResolvedValue({
-    control_plane_api_keys: [controlPlaneApiKeyFixture()],
-    mcp_endpoint_url: MCP_ENDPOINT_URL,
-    mcp_flat_endpoint_url: MCP_FLAT_ENDPOINT_URL,
-    name_rule: NAME_RULE,
-    lifetime_day_choices: [7, 30, 90, 365, null],
-    default_lifetime_days: 30,
-    permission_scope_choices: ['alerts:read', 'metrics:read'],
-    privileged_scope_choices: [],
-  })
+  vi.mocked(listControlPlaneApiKeys).mockReset().mockResolvedValue({ ...listed([controlPlaneApiKeyFixture()]), privileged_scope_choices: [] })
   vi.mocked(createControlPlaneApiKey).mockReset()
   vi.mocked(revokeControlPlaneApiKey).mockReset()
   vi.mocked(revealControlPlaneApiKey).mockReset()
+  vi.mocked(getAgentAccessInstructions).mockReset()
+  vi.mocked(copyToClipboard).mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -156,16 +174,7 @@ describe('McpAccessPage', () => {
   })
 
   it('always draws last used and the endpoint, as N/A when there is no value', async () => {
-    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
-      control_plane_api_keys: [controlPlaneApiKeyFixture({ last_used_at: null })],
-      mcp_endpoint_url: null,
-      mcp_flat_endpoint_url: null,
-      name_rule: NAME_RULE,
-    lifetime_day_choices: [7, 30, 90, 365, null],
-    default_lifetime_days: 30,
-    permission_scope_choices: ['alerts:read', 'metrics:read'],
-    privileged_scope_choices: [],
-    })
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({ ...listed([controlPlaneApiKeyFixture({ last_used_at: null })]), privileged_scope_choices: [], mcp_endpoint_url: null, mcp_flat_endpoint_url: null })
     const wrapper = mountPage()
     await settle()
     expect(byTestId('control-plane-api-key-last-used-mcp')!.textContent).toBe('N/A')
@@ -175,16 +184,7 @@ describe('McpAccessPage', () => {
   })
 
   it('draws a key provided to the deployment as its digest with N/A for its prefix', async () => {
-    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
-      control_plane_api_keys: [controlPlaneApiKeyFixture({ key_prefix: null, expires_at: null })],
-      mcp_endpoint_url: MCP_ENDPOINT_URL,
-      mcp_flat_endpoint_url: MCP_FLAT_ENDPOINT_URL,
-      name_rule: NAME_RULE,
-      lifetime_day_choices: [7, 30, 90, 365, null],
-      default_lifetime_days: 30,
-      permission_scope_choices: ['alerts:read', 'metrics:read'],
-      privileged_scope_choices: [],
-    })
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({ ...listed([controlPlaneApiKeyFixture({ key_prefix: null, expires_at: null })]), privileged_scope_choices: [] })
     const wrapper = mountPage()
     await settle()
     expect(byTestId('control-plane-api-key-prefix-mcp')!.textContent!.trim()).toBe('N/A')
@@ -207,7 +207,7 @@ describe('McpAccessPage', () => {
       control_plane_api_key_id: 'control-plane-api-key-2',
       name: 'second',
     })
-    vi.mocked(createControlPlaneApiKey).mockResolvedValue({ ...second, key: CONTROL_PLANE_API_KEY })
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({ ...second, key: CONTROL_PLANE_API_KEY, key_second_half: null })
     const wrapper = mountPage()
     await settle()
     // After creating, the page asks the control plane for the list again.
@@ -223,7 +223,9 @@ describe('McpAccessPage', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('second', false, 30, ['all-of-account'])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'second' }),
+    )
     expect(listControlPlaneApiKeys).toHaveBeenCalledTimes(2)
     // The new key opens masked: it reaches the screen only when the operator asks.
     expect(byTestId('control-plane-api-key-created-key')!.textContent).not.toContain(CONTROL_PLANE_API_KEY)
@@ -251,6 +253,7 @@ describe('McpAccessPage', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...selfHealing,
       key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
     })
     const wrapper = mountPage()
     await settle()
@@ -269,7 +272,9 @@ describe('McpAccessPage', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('self-healing', true, 30, ['all-of-account'])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'self-healing', store_secret_value: true }),
+    )
     expect(byTestId('control-plane-api-key-stored-self-healing')!.textContent).toContain('stored')
     wrapper.unmount()
   })
@@ -379,18 +384,9 @@ describe('McpAccessPage', () => {
   })
 
   it('shows a stored key in a dialog after the control plane reads it back', async () => {
-    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
-      control_plane_api_keys: [
-        controlPlaneApiKeyFixture({ secret_stored: true, secret_unavailable_reason: null }),
-      ],
-      mcp_endpoint_url: MCP_ENDPOINT_URL,
-      mcp_flat_endpoint_url: MCP_FLAT_ENDPOINT_URL,
-      name_rule: NAME_RULE,
-    lifetime_day_choices: [7, 30, 90, 365, null],
-    default_lifetime_days: 30,
-    permission_scope_choices: ['alerts:read', 'metrics:read'],
-    privileged_scope_choices: [],
-    })
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(
+      listed([controlPlaneApiKeyFixture({ secret_stored: true, secret_unavailable_reason: null })]),
+    )
     vi.mocked(revealControlPlaneApiKey).mockResolvedValue({
       name: 'mcp',
       key: CONTROL_PLANE_API_KEY,
@@ -435,7 +431,9 @@ describe('McpAccessPage', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
     // The name goes to the control plane as typed; its refusal is what the operator reads.
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('Bad Name', false, 30, ['all-of-account'])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'Bad Name' }),
+    )
     expect(byTestId('control-plane-api-key-error')!.textContent).toContain(
       "'Bad Name' cannot name a control plane API key.",
     )
@@ -449,6 +447,7 @@ describe('control plane API key expiry', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...controlPlaneApiKeyFixture({ name: 'never-ending', expires_at: null }),
       key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
     })
     const wrapper = mountPage()
     await settle()
@@ -473,7 +472,9 @@ describe('control plane API key expiry', () => {
     await settle()
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('never-ending', false, null, ['all-of-account'])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'never-ending', lifetime_days: null }),
+    )
     wrapper.unmount()
   })
 
@@ -501,6 +502,7 @@ describe('control plane API key expiry', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...controlPlaneApiKeyFixture({ name: 'reader', scopes: ['metrics:read'] }),
       key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
     })
     const wrapper = mountPage()
     await settle()
@@ -527,7 +529,9 @@ describe('control plane API key expiry', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('reader', false, 30, ['metrics:read'])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'reader', scopes: ['metrics:read'] }),
+    )
     wrapper.unmount()
   })
 
@@ -536,6 +540,7 @@ describe('control plane API key expiry', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...controlPlaneApiKeyFixture({ name: 'provisioner', scopes: ['all-of-account', 'users:write'] }),
       key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
     })
     const wrapper = mountPage()
     await settle()
@@ -554,10 +559,9 @@ describe('control plane API key expiry', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('provisioner', false, 30, [
-      'all-of-account',
-      'users:write',
-    ])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'provisioner', scopes: ['all-of-account', 'users:write'] }),
+    )
     wrapper.unmount()
   })
 
@@ -569,6 +573,7 @@ describe('control plane API key expiry', () => {
     vi.mocked(createControlPlaneApiKey).mockResolvedValue({
       ...controlPlaneApiKeyFixture({ name: 'grafana', scopes: ['alerts:read', 'prometheus:read'] }),
       key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
     })
     const wrapper = mountPage()
     await settle()
@@ -615,10 +620,9 @@ describe('control plane API key expiry', () => {
     byTestId('control-plane-api-key-submit')!.click()
     await settle()
 
-    expect(createControlPlaneApiKey).toHaveBeenCalledWith('grafana', false, 30, [
-      'alerts:read',
-      'prometheus:read',
-    ])
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'grafana', scopes: ['alerts:read', 'prometheus:read'] }),
+    )
     wrapper.unmount()
   })
 
@@ -653,6 +657,294 @@ describe('control plane API key expiry', () => {
     await settle()
     expect(byTestId('control-plane-api-key-scopes-mcp')!.textContent).toContain('all-of-account')
     expect(byTestId('control-plane-api-key-scopes-reader')!.textContent).toContain('metrics:read, alerts:read')
+    wrapper.unmount()
+  })
+})
+
+/** A refusal as the control plane answers it. */
+function refusal(status: number, detail: string, errorReportId?: string) {
+  return Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true,
+    response: {
+      status,
+      data: errorReportId === undefined ? { detail } : { detail, error_report_id: errorReportId },
+    },
+  })
+}
+
+async function openCreateDialogNamed(name: string): Promise<void> {
+  byTestId('create-control-plane-api-key')!.click()
+  await settle()
+  const nameInput = byTestId('control-plane-api-key-name-input') as HTMLInputElement
+  nameInput.value = name
+  nameInput.dispatchEvent(new Event('input'))
+  await settle()
+}
+
+describe('the key table while the control plane has not answered', () => {
+  it('draws a spinner row, no text and no empty list', async () => {
+    const answer = createDeferred<ControlPlaneApiKeyList>()
+    vi.mocked(listControlPlaneApiKeys).mockReturnValue(answer.promise)
+    const wrapper = mountPage()
+    await settle()
+    const loading = byTestId('control-plane-api-keys-loading')!
+    expect(loading.querySelector('svg')).not.toBeNull()
+    expect(loading.textContent!.trim()).toBe('')
+    expect(byTestId('control-plane-api-keys-empty')).toBeNull()
+
+    answer.resolve(listed([]))
+    await settle()
+    expect(byTestId('control-plane-api-keys-loading')).toBeNull()
+    expect(byTestId('control-plane-api-keys-empty')).not.toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('copying the instructions for an AI agent', () => {
+  const INSTRUCTIONS = '# Connect to the onprem.ai control plane\n___probe___ instructions with a ticket'
+  const TICKET_EXPIRES_AT = '2026-12-22T10:15:00Z'
+
+  it('always draws the button, and says nothing was copied before it is used', async () => {
+    const wrapper = mountPage()
+    await settle()
+    const button = byTestId('copy-agent-access-instructions') as HTMLButtonElement
+    expect(button.textContent).toContain('Copy instructions for my AI agent')
+    expect(button.disabled).toBe(false)
+    expect(byTestId('agent-access-instructions')!.textContent).toContain('no key is copied')
+    expect(byTestId('agent-access-instructions-status')!.textContent).toContain('No instructions copied yet.')
+    expect(getAgentAccessInstructions).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('fetches the instructions, copies the text, and says until when the ticket is valid', async () => {
+    vi.mocked(getAgentAccessInstructions).mockResolvedValue({
+      instructions_markdown: INSTRUCTIONS,
+      agent_access_ticket_expires_at: TICKET_EXPIRES_AT,
+    })
+    const wrapper = mountPage()
+    await settle()
+    byTestId('copy-agent-access-instructions')!.click()
+    await settle()
+
+    expect(getAgentAccessInstructions).toHaveBeenCalledTimes(1)
+    expect(copyToClipboard).toHaveBeenCalledWith(INSTRUCTIONS, 'Instructions copied')
+    const status = byTestId('agent-access-instructions-status')!
+    expect(status.getAttribute('role')).toBe('status')
+    expect(status.textContent).toContain('Paste them to your AI agent; it answers with a link.')
+    // The end time as the page shows every other time.
+    expect(byTestId('agent-access-ticket-expires-at')!.textContent).toBe(
+      new Date(TICKET_EXPIRES_AT).toLocaleString(),
+    )
+    expect(byTestId('agent-access-instructions-error')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('shows the refusal the control plane answers, with its error report, and copies nothing', async () => {
+    vi.mocked(getAgentAccessInstructions).mockRejectedValue(
+      refusal(
+        422,
+        'The agent access instructions were not made.\nCause: ___probe___ no Host header\nFix: 1. ___probe___ next step',
+        '01a0e222-9320-7fbf-b09c-3ec52167e64b',
+      ),
+    )
+    const wrapper = mountPage()
+    await settle()
+    byTestId('copy-agent-access-instructions')!.click()
+    await settle()
+
+    expect(copyToClipboard).not.toHaveBeenCalled()
+    const error = byTestId('agent-access-instructions-error')!
+    expect(error.getAttribute('role')).toBe('alert')
+    expect(error.textContent).toContain('Cause: ___probe___ no Host header')
+    expect(error.textContent).toContain('Fix: 1. ___probe___ next step')
+    expect(error.textContent).toContain('01a0e222-9320-7fbf-b09c-3ec52167e64b')
+    expect(error.querySelector('[data-testid="api-failure-open-error-report"]')).not.toBeNull()
+    expect(byTestId('agent-access-ticket-expires-at')).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('where a control plane API key works from', () => {
+  it('shows each key\'s ranges in the Works from column, and "any address" without a limit', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(
+      listed([
+        controlPlaneApiKeyFixture({ name: 'anywhere', allowed_source_ranges: null }),
+        controlPlaneApiKeyFixture({
+          control_plane_api_key_id: 'control-plane-api-key-2',
+          name: 'limited',
+          allowed_source_ranges: ['203.0.113.7/32', '10.20.0.0/16'],
+        }),
+      ]),
+    )
+    const wrapper = mountPage()
+    await settle()
+    expect(
+      [...document.body.querySelectorAll('th')].map((heading) => heading.textContent!.trim()),
+    ).toContain('Works from')
+    expect(byTestId('control-plane-api-key-works-from-anywhere')!.textContent).toBe('any address')
+    expect(byTestId('control-plane-api-key-works-from-anywhere')!.getAttribute('title')).toContain(
+      'any network address',
+    )
+    expect(byTestId('control-plane-api-key-works-from-limited')!.textContent).toBe(
+      '203.0.113.7/32, 10.20.0.0/16',
+    )
+    wrapper.unmount()
+  })
+
+  it('sends the addresses typed in the create dialog, one per line or separated by commas', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'limited' }),
+      key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('limited')
+    const worksFrom = byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement
+    // The field is named for a screen reader by its label.
+    expect(document.body.querySelector(`label[for="${worksFrom.id}"]`)!.textContent).toContain('Works from')
+    // Empty means any address, and the field says so.
+    expect(worksFrom.value).toBe('')
+    expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toContain(
+      'any address',
+    )
+    worksFrom.value = '203.0.113.7,\n 10.20.0.0/16\n'
+    worksFrom.dispatchEvent(new Event('input'))
+    await settle()
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'limited', allowed_source_ranges: ['203.0.113.7', '10.20.0.0/16'] }),
+    )
+    wrapper.unmount()
+  })
+
+  it('fills in the address the control plane saw, and removes the limit again', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'mine' }),
+      key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('mine')
+    const worksFrom = byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement
+    expect(byTestId('control-plane-api-key-own-address')!.textContent).toBe(REQUEST_SOURCE_ADDRESS)
+    byTestId('control-plane-api-key-use-own-address')!.click()
+    await settle()
+    expect(worksFrom.value).toBe(REQUEST_SOURCE_ADDRESS)
+
+    byTestId('control-plane-api-key-remove-address-limit')!.click()
+    await settle()
+    expect(worksFrom.value).toBe('')
+
+    byTestId('control-plane-api-key-use-own-address')!.click()
+    await settle()
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'mine', allowed_source_ranges: [REQUEST_SOURCE_ADDRESS] }),
+    )
+    wrapper.unmount()
+  })
+
+  it('keeps the own-address control drawn, disabled with the reason, when the control plane cannot tell the address', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue({
+      ...listed([controlPlaneApiKeyFixture()]),
+      request_source_address: null,
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('mine')
+    expect((byTestId('control-plane-api-key-use-own-address') as HTMLButtonElement).disabled).toBe(true)
+    expect(byTestId('control-plane-api-key-own-address-not-known')!.getAttribute('aria-label')).toContain(
+      'could not tell',
+    )
+    wrapper.unmount()
+  })
+
+  it('shows the control plane\'s refusal of an address and keeps the dialog filled', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockRejectedValue(
+      refusal(422, 'The control plane API key was not created.\nCause: ___probe___ 0.0.0.0/0 holds every address\nFix: 1. Remove the limit instead.'),
+    )
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('everywhere')
+    const worksFrom = byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement
+    worksFrom.value = '0.0.0.0/0'
+    worksFrom.dispatchEvent(new Event('input'))
+    await settle()
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    // The entry goes to the control plane as typed; its refusal is what the person reads.
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'everywhere', allowed_source_ranges: ['0.0.0.0/0'] }),
+    )
+    expect(byTestId('control-plane-api-key-error')!.textContent).toContain(
+      'Cause: ___probe___ 0.0.0.0/0 holds every address',
+    )
+    expect((byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement).value).toBe('0.0.0.0/0')
+    wrapper.unmount()
+  })
+})
+
+describe('the Read only choice of the create dialog', () => {
+  it('ticks exactly the permissions the control plane names, and they stay editable', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'reader', scopes: ['alerts:read'] }),
+      key: CONTROL_PLANE_API_KEY,
+      key_second_half: null,
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('reader')
+    const checkbox = (permission: string) =>
+      byTestId(`control-plane-api-key-scope-${permission}`) as HTMLInputElement
+
+    byTestId('control-plane-api-key-scope-read-only')!.click()
+    await settle()
+    expect(checkbox('alerts:read').checked).toBe(true)
+    expect(checkbox('metrics:read').checked).toBe(true)
+    expect(checkbox('models:write').checked).toBe(false)
+    expect(checkbox('alerts:read').disabled).toBe(false)
+
+    // A tick changed afterwards: the other ticks stay, the choice is the chosen ones.
+    checkbox('metrics:read').click()
+    await settle()
+    expect((byTestId('control-plane-api-key-scope-chosen') as HTMLInputElement).checked).toBe(true)
+    expect((byTestId('control-plane-api-key-scope-read-only') as HTMLInputElement).checked).toBe(false)
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    expect(createControlPlaneApiKey).toHaveBeenCalledWith(
+      createRequest({ name: 'reader', scopes: ['alerts:read'] }),
+    )
+    wrapper.unmount()
+  })
+})
+
+describe('an answer of the create dialog without a key', () => {
+  it('says so in the dialog instead of showing an empty key', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    vi.mocked(createControlPlaneApiKey).mockResolvedValue({
+      ...controlPlaneApiKeyFixture({ name: 'halved' }),
+      key: null,
+      key_second_half: 'K7QF2MXD9P',
+    })
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('halved')
+    byTestId('control-plane-api-key-submit')!.click()
+    await settle()
+
+    expect(byTestId('control-plane-api-key-created-key')).toBeNull()
+    expect(byTestId('control-plane-api-key-error')!.textContent).toContain('answered no key value')
     wrapper.unmount()
   })
 })

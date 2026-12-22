@@ -1,0 +1,116 @@
+<!-- src/components/AllowedSourceRangesField.vue -->
+<template>
+  <div class="flex flex-col gap-1 text-sm">
+    <Label :for="inputId">Works from</Label>
+    <Textarea
+      :id="inputId"
+      :model-value="modelValue"
+      rows="2"
+      class="font-mono text-xs"
+      placeholder="203.0.113.7, 10.20.0.0/16"
+      spellcheck="false"
+      autocomplete="off"
+      data-testid="control-plane-api-key-allowed-source-ranges"
+      :disabled="disabled"
+      :aria-describedby="`${inputId}-help ${inputId}-meaning`"
+      @update:model-value="(text: string | number) => emit('update:modelValue', String(text))"
+    />
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- The person's own address is the control plane's answer, never detected here.
+           Always drawn: a spinner until it answered, disabled with the reason when it
+           could not tell. -->
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid="control-plane-api-key-use-own-address"
+        :disabled="disabled || requestSourceAddress === null"
+        @click="fillInOwnAddress"
+      >
+        <Loader2
+          v-if="!requestSourceAddressAnswered"
+          class="animate-spin"
+          aria-label="Loading"
+        />
+        Use my address
+        <code
+          v-if="requestSourceAddress !== null"
+          class="font-mono"
+          data-testid="control-plane-api-key-own-address"
+        >{{ requestSourceAddress }}</code>
+      </Button>
+      <InfoHint
+        v-if="requestSourceAddressAnswered && requestSourceAddress === null"
+        :text="OWN_ADDRESS_NOT_KNOWN"
+        data-testid="control-plane-api-key-own-address-not-known"
+      />
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid="control-plane-api-key-remove-address-limit"
+        :disabled="disabled"
+        @click="emit('update:modelValue', '')"
+      >
+        Remove the limit
+      </Button>
+    </div>
+    <span :id="`${inputId}-help`" class="text-xs text-muted-foreground">
+      Network addresses or ranges, one per line or separated by commas. A request from
+      any other address is refused. Empty: the key works from any address.
+    </span>
+    <!-- What the field means as it stands, in words: an empty field is a choice. -->
+    <span
+      :id="`${inputId}-meaning`"
+      class="text-xs font-medium"
+      data-testid="control-plane-api-key-allowed-source-ranges-meaning"
+    >{{ allowedSourceRangesOfText(modelValue) === null ? 'No limit: works from any address.' : 'Limited: works only from the addresses above.' }}</span>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * The "Works from" field of a control plane API key: the network addresses or ranges
+ * the key works from, as text the person edits. Shared by the create dialog of the MCP
+ * access page and the agent access confirm page.
+ *
+ * The field holds text and checks nothing: `allowedSourceRangesOfText`
+ * (`utils/controlPlaneApiKeyForm.ts`) turns it into the create request's
+ * `allowed_source_ranges`, and the control plane validates the entries. The person's
+ * own address is `request_source_address` of the key list, the address the control
+ * plane saw the browser's request come from.
+ */
+import { useId } from 'vue'
+import { Loader2 } from 'lucide-vue-next'
+
+import InfoHint from '@/components/InfoHint.vue'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { allowedSourceRangesOfText } from '@/utils/controlPlaneApiKeyForm'
+
+const props = withDefaults(
+  defineProps<{
+    modelValue: string
+    /** The address the control plane saw this browser's request come from; null
+     * before it answered, and when it could not tell. */
+    requestSourceAddress: string | null
+    /** Whether the control plane has answered `requestSourceAddress`. */
+    requestSourceAddressAnswered: boolean
+    disabled?: boolean
+  }>(),
+  { disabled: false },
+)
+
+const emit = defineEmits<{ (event: 'update:modelValue', text: string): void }>()
+
+const OWN_ADDRESS_NOT_KNOWN =
+  'The control plane could not tell which address this browser reaches it from. Enter the address yourself.'
+
+const inputId = useId()
+
+function fillInOwnAddress(): void {
+  if (props.requestSourceAddress === null) return
+  emit('update:modelValue', props.requestSourceAddress)
+}
+</script>

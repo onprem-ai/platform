@@ -632,6 +632,35 @@ The key list answers what the confirm page offers, so the page computes nothing:
 `agent_access_lifetime_hours_without_address_limit` (24) and `read_only_scope_choices`,
 the account's permissions that end in `:read` and are not privileged.
 
+**The pages.** Settings → MCP access (`McpAccessPage.vue`) has the button "Copy
+instructions for my AI agent": it reads the instructions, copies the text and shows
+until when its ticket is valid. The confirm page (`AgentAccessConfirmPage.vue`, route
+`/mcp-access/confirm`, sign-in required) reads the link's three values from the
+address's fragment and the key list for the facts above. Opening it sends no command.
+Its fields are Name, Works from (prefilled with `request_source_address`), For, May do
+and Your password; "Allow access" sends the create command, and the code
+(`key_second_half`) is shown once, in the page's state only. A link without all three
+values draws the form disabled. The scope picker and the "Works from" field are shared
+with the create dialog (`ControlPlaneApiKeyScopePicker.vue`,
+`AllowedSourceRangesField.vue`). The page does not decide when the password is needed:
+it sends what was entered, and the control plane's refusal says what is missing.
+
+**The link across the sign-in.** The fragment never leaves the browser, also when the
+person has to sign in first. A browser without a session is sent to the login page
+with the page to come back to as its `redirect` value, and with single sign-on that
+value goes on to `GET /api/auth/oidc/login` as `return_to`; neither ever holds a
+fragment. `buildLoginPathWithRedirect` (`utils/authRedirect.ts`), the one function that
+builds the login address for the router's guard and for a session that ended
+mid-page, cuts the fragment off and keeps it in the tab's `sessionStorage`: one entry,
+holding the path and the fragment, replaced or cleared by the next sign-in target.
+`sessionStorage` belongs to one tab and one origin and survives the trip to the
+identity provider and back, so the password sign-in and single sign-on work alike.
+After the sign-in the confirm page takes the entry for its own path
+(`takeKeptFragment`, which removes it: one use) and puts the fragment back into the
+address, so a reload still has it. A browser that refuses `sessionStorage` signs in
+all the same and arrives without the fragment; the page then says the link is
+incomplete, and the person opens the agent's link again, now signed in.
+
 ## API gateway keys
 
 An API gateway key authenticates a client of the inference API at the API gateway, not

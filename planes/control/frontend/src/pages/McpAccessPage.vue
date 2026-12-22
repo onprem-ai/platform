@@ -74,6 +74,54 @@
       </span>
     </div>
 
+    <!-- Agent access by confirmation: the person copies instructions, their agent
+         answers with a link, and the confirm page allows the access. No key is copied.
+         Always drawn; the line below the button says what was copied last. -->
+    <section class="surface flex flex-col gap-2 p-4 text-sm" data-testid="agent-access-instructions">
+      <div class="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          class="h-8 gap-1.5 text-xs"
+          data-testid="copy-agent-access-instructions"
+          :disabled="agentAccessInstructionsPending"
+          @click="copyAgentAccessInstructions"
+        >
+          <Loader2 v-if="agentAccessInstructionsPending" class="animate-spin" aria-label="Loading" />
+          <Copy v-else class="h-4 w-4" />
+          Copy instructions for my AI agent
+        </Button>
+        <span class="text-xs text-muted-foreground">
+          Connect your own AI agent without creating a key: the instructions hold a ticket
+          for your account and no key is copied.
+        </span>
+        <InfoHint :text="AGENT_ACCESS_INFO" data-testid="agent-access-instructions-info" />
+      </div>
+      <ApiFailureMessage
+        v-if="agentAccessInstructionsError !== null"
+        :failure="agentAccessInstructionsError"
+        role="alert"
+        data-testid="agent-access-instructions-error"
+        class="text-xs text-destructive"
+      />
+      <p
+        v-else
+        class="text-xs"
+        role="status"
+        aria-live="polite"
+        data-testid="agent-access-instructions-status"
+      >
+        <template v-if="agentAccessTicketExpiresAt === null">
+          <span class="text-muted-foreground">No instructions copied yet.</span>
+        </template>
+        <template v-else>
+          Paste them to your AI agent; it answers with a link. The ticket in them is
+          valid until
+          <span data-testid="agent-access-ticket-expires-at">{{ formatTimestamp(agentAccessTicketExpiresAt) }}</span>.
+        </template>
+      </p>
+    </section>
+
     <ApiFailureMessage
       v-if="loadError !== null"
       :failure="loadError"
@@ -139,17 +187,24 @@
               <TableHead>Created</TableHead>
               <TableHead>Last used</TableHead>
               <TableHead>Expires</TableHead>
+              <TableHead>Works from</TableHead>
               <TableHead>Scopes</TableHead>
               <TableHead>State</TableHead>
               <TableHead class="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            <TableRow v-if="controlPlaneApiKeys === null">
-              <TableCell colspan="9" class="text-sm text-muted-foreground">Loading control plane API keys…</TableCell>
+            <!-- Not answered yet: a spinner, never text and never the empty list
+                 (DEVELOPMENT.md, UI: loading is a state of its own). A failed read is
+                 the message above the table. -->
+            <TableRow v-if="controlPlaneApiKeys === null && loadError === null" data-testid="control-plane-api-keys-loading">
+              <TableCell colspan="10"><Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" /></TableCell>
+            </TableRow>
+            <TableRow v-else-if="controlPlaneApiKeys === null" data-testid="control-plane-api-keys-not-answered">
+              <TableCell colspan="10" class="text-sm text-muted-foreground">N/A</TableCell>
             </TableRow>
             <TableRow v-else-if="controlPlaneApiKeys.length === 0" data-testid="control-plane-api-keys-empty">
-              <TableCell colspan="9" class="text-sm text-muted-foreground">
+              <TableCell colspan="10" class="text-sm text-muted-foreground">
                 {{
                   showRevokedControlPlaneApiKeys
                     ? 'No control plane API key exists yet.'
@@ -195,6 +250,11 @@
                 class="whitespace-nowrap text-xs"
                 :data-testid="`control-plane-api-key-expires-${controlPlaneApiKey.name}`"
               >{{ controlPlaneApiKey.expires_at === null ? 'never' : formatTimestamp(controlPlaneApiKey.expires_at) }}</TableCell>
+              <TableCell
+                class="font-mono text-xs"
+                :data-testid="`control-plane-api-key-works-from-${controlPlaneApiKey.name}`"
+                :title="controlPlaneApiKey.allowed_source_ranges === null ? 'This key has no address limit: it works from any network address' : 'A request with this key from any other address is refused'"
+              >{{ controlPlaneApiKey.allowed_source_ranges === null ? 'any address' : controlPlaneApiKey.allowed_source_ranges.join(', ') }}</TableCell>
               <TableCell
                 class="text-xs"
                 :data-testid="`control-plane-api-key-scopes-${controlPlaneApiKey.name}`"
@@ -317,116 +377,18 @@
               revoked.
             </span>
           </label>
-          <!-- What the key may do: within the account's roles, never more. The
-               permissions offered are the signed-in account's own, as the control
-               plane answered them, ordinary and privileged apart; each list is always
-               drawn, the ordinary one disabled while the key may do everything. -->
-          <!-- One filter for both permission lists below: a ticked permission the
-               filter hides stays ticked, and the line under the field counts them. -->
-          <label class="flex flex-col gap-1 text-sm">
-            Filter permissions
-            <Input
-              v-model="controlPlaneApiKeyScopeFilter"
-              type="search"
-              placeholder="prometheus"
-              data-testid="control-plane-api-key-scope-filter"
-              @keydown.enter.prevent
-            />
-            <span
-              v-if="controlPlaneApiKeyHiddenChosenScopeCount > 0"
-              class="text-xs text-muted-foreground"
-              data-testid="control-plane-api-key-scope-filter-hidden-chosen"
-            >{{ controlPlaneApiKeyHiddenChosenScopeCount }} ticked
-              {{ controlPlaneApiKeyHiddenChosenScopeCount === 1 ? 'permission is' : 'permissions are' }}
-              hidden by the filter and stay chosen.</span>
-          </label>
-          <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-scopes">
-            <legend class="mb-1">May do</legend>
-            <label class="flex items-center gap-2">
-              <input
-                v-model="controlPlaneApiKeyScopeChoice"
-                type="radio"
-                value="all-of-account"
-                data-testid="control-plane-api-key-scope-all"
-              />
-              Everything your roles allow, except the privileged permissions below
-            </label>
-            <label class="flex items-center gap-2">
-              <input
-                v-model="controlPlaneApiKeyScopeChoice"
-                type="radio"
-                value="chosen"
-                data-testid="control-plane-api-key-scope-chosen"
-              />
-              Only the permissions chosen below
-            </label>
-            <div class="grid max-h-40 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto rounded-md border p-2 text-xs">
-              <label
-                v-for="permission in controlPlaneApiKeyFilteredPermissionScopeChoices"
-                :key="permission"
-                class="flex items-center gap-1.5 font-mono"
-                :class="controlPlaneApiKeyScopeChoice === 'all-of-account' ? 'opacity-50' : ''"
-              >
-                <input
-                  v-model="controlPlaneApiKeyChosenPermissions"
-                  type="checkbox"
-                  :value="permission"
-                  :disabled="controlPlaneApiKeyScopeChoice === 'all-of-account'"
-                  :data-testid="`control-plane-api-key-scope-${permission}`"
-                />
-                {{ permission }}
-              </label>
-              <span
-                v-if="controlPlaneApiKeyFilteredPermissionScopeChoices.length === 0"
-                class="col-span-2 text-muted-foreground"
-                data-testid="control-plane-api-key-scopes-no-match"
-              >No permission matches "{{ controlPlaneApiKeyScopeFilter.trim() }}".</span>
-            </div>
-            <span class="text-xs text-muted-foreground">
-              A key never does more than your roles allow. A key for a program that only
-              reads is safer with only the reads it needs.
-            </span>
-          </fieldset>
-          <!-- The privileged permissions: never part of "everything", added one by
-               one, beside either choice above. Always drawn; with none to offer, the
-               absence marker says why. -->
-          <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-privileged-scopes">
-            <legend class="mb-1">Also allow (privileged)</legend>
-            <div class="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md border p-2 text-xs">
-              <label
-                v-for="choice in controlPlaneApiKeyFilteredPrivilegedScopeChoices"
-                :key="choice.permission"
-                class="flex items-start gap-1.5"
-              >
-                <input
-                  v-model="controlPlaneApiKeyChosenPrivilegedPermissions"
-                  type="checkbox"
-                  class="mt-0.5"
-                  :value="choice.permission"
-                  :data-testid="`control-plane-api-key-privileged-scope-${choice.permission}`"
-                />
-                <span>
-                  <span class="font-mono">{{ choice.permission }}</span>
-                  <span class="text-muted-foreground">: {{ choice.description }}</span>
-                </span>
-              </label>
-              <span
-                v-if="controlPlaneApiKeyPrivilegedScopeChoices.length === 0"
-                class="text-muted-foreground"
-                data-testid="control-plane-api-key-privileged-scopes-none"
-              >Your roles hold no privileged permission.</span>
-              <span
-                v-else-if="controlPlaneApiKeyFilteredPrivilegedScopeChoices.length === 0"
-                class="text-muted-foreground"
-                data-testid="control-plane-api-key-privileged-scopes-no-match"
-              >No privileged permission matches "{{ controlPlaneApiKeyScopeFilter.trim() }}".</span>
-            </div>
-            <span class="text-xs text-muted-foreground">
-              A key reaches these only when they are ticked here. A key that leaks with
-              them can create keys, show stored secrets or change accounts: give them only
-              to a key that needs them.
-            </span>
-          </fieldset>
+          <AllowedSourceRangesField
+            v-model="controlPlaneApiKeyWorksFrom"
+            :request-source-address="requestSourceAddress"
+            :request-source-address-answered="controlPlaneApiKeys !== null"
+          />
+          <!-- What the key may do: the scope picker the agent access confirm page
+               shares. -->
+          <ControlPlaneApiKeyScopePicker
+            v-model="controlPlaneApiKeyScopeSelection"
+            :choices="controlPlaneApiKeyScopeChoices"
+            :choices-failed="controlPlaneApiKeyScopeChoices === null && loadError !== null"
+          />
           <!-- The opt-in. This is the only moment the choice exists: the key is
                generated by this request and cannot be recovered afterwards. -->
           <div class="flex items-start gap-3 rounded-md border p-3">
@@ -563,6 +525,13 @@
             key here and it stops working on its next request.
           </p>
           <p>
+            To connect your own AI agent without creating a key, choose Copy instructions
+            for my AI agent and paste them to the agent. It makes one half of a key itself
+            and answers with a link; on the page the link opens you allow the access, for
+            hours or days and from the addresses you name, and give the agent the short
+            code the page shows. The access is listed here like every key.
+          </p>
+          <p>
             The same operations are HTTP routes: the control plane's OpenAPI document is
             <code class="font-mono">GET /api/v1/openapi.json</code> at this address. The
             Automation via APIs and CLI guide under Documentation explains the API, MCP and the
@@ -589,11 +558,26 @@
  * as whoever created it and appears once, in the dialog that follows its creation,
  * and nowhere else.
  */
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Ban, BookOpen, Check, Eye, Info, KeyRound, Lock, Menu, MoreHorizontal, Plus } from 'lucide-vue-next'
+import {
+  Ban,
+  BookOpen,
+  Check,
+  Copy,
+  Eye,
+  Info,
+  KeyRound,
+  Loader2,
+  Lock,
+  Menu,
+  MoreHorizontal,
+  Plus,
+} from 'lucide-vue-next'
 
 import { Button } from '@/components/ui/button'
+import AllowedSourceRangesField from '@/components/AllowedSourceRangesField.vue'
+import ControlPlaneApiKeyScopePicker from '@/components/ControlPlaneApiKeyScopePicker.vue'
 import CopyButton from '@/components/CopyButton.vue'
 import SecretValueField from '@/components/SecretValueField.vue'
 import {
@@ -624,23 +608,39 @@ import { documentationPageLocation } from '@/composables/useDocumentation'
 import { useAuthStore } from '@/stores/auth'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import InfoHint from '@/components/InfoHint.vue'
-import { apiFailureOf, type ApiFailure } from '@/utils/error'
+import { copyToClipboard } from '@/utils/clipboard'
+import { apiFailureOf, localFailure, type ApiFailure } from '@/utils/error'
 import {
   KEY_SCOPE_ALL_OF_ACCOUNT,
   createControlPlaneApiKey,
+  getAgentAccessInstructions,
   listControlPlaneApiKeys,
   revealControlPlaneApiKey,
   revokeControlPlaneApiKey,
   type RevealedControlPlaneApiKey,
   type ControlPlaneApiKeyView,
   type CreatedControlPlaneApiKey,
-  type PrivilegedScopeChoice,
 } from '@/utils/controlPlaneApiKeyCommands'
+import {
+  allOfAccountScopeSelection,
+  allowedSourceRangesOfText,
+  scopesOfSelection,
+  type ControlPlaneApiKeyScopeChoices,
+  type ControlPlaneApiKeyScopeSelection,
+} from '@/utils/controlPlaneApiKeyForm'
 
 /** What control plane API keys are for, behind the info icon beside their title. */
 const CONTROL_PLANE_API_KEYS_INFO =
   'Control plane API keys let your automation and agents operate the platform through its API '
   + 'and MCP endpoint, as you, with your permissions.'
+
+/** What "Copy instructions for my AI agent" is for, behind the info icon beside it. */
+const AGENT_ACCESS_INFO =
+  'Paste the instructions to your own AI agent. It makes one half of a key itself and answers '
+  + 'with a link. On the page the link opens you allow the access, for hours or days and from '
+  + 'the addresses you name, and the page shows a short code to give the agent. No key is '
+  + 'ever copied, and the access is listed here like every key. The ticket in the '
+  + 'instructions is for your account, works for a few minutes, and alone opens nothing.'
 
 const auth = useAuthStore()
 
@@ -660,43 +660,18 @@ const showRevokedControlPlaneApiKeys = ref(false)
 const createControlPlaneApiKeyOpen = ref(false)
 const controlPlaneApiKeyName = ref('')
 const controlPlaneApiKeyStoreSecretValue = ref(false)
-const controlPlaneApiKeyScopeChoice = ref<'all-of-account' | 'chosen'>('all-of-account')
-const controlPlaneApiKeyChosenPermissions = ref<string[]>([])
-const controlPlaneApiKeyChosenPrivilegedPermissions = ref<string[]>([])
-/** What a new key may be given, as the control plane answered for this account. */
-const controlPlaneApiKeyPermissionScopeChoices = ref<string[]>([])
-const controlPlaneApiKeyPrivilegedScopeChoices = ref<PrivilegedScopeChoice[]>([])
-/** Narrows both permission lists of the create dialog: a permission whose name holds
- * the text, a privileged one also when its description does; case is ignored. */
-const controlPlaneApiKeyScopeFilter = ref('')
-const controlPlaneApiKeyScopeFilterText = computed(() =>
-  controlPlaneApiKeyScopeFilter.value.trim().toLowerCase(),
+/** What the new key may do, as the scope picker holds it. */
+const controlPlaneApiKeyScopeSelection = ref<ControlPlaneApiKeyScopeSelection>(
+  allOfAccountScopeSelection(),
 )
-const controlPlaneApiKeyFilteredPermissionScopeChoices = computed(() =>
-  controlPlaneApiKeyPermissionScopeChoices.value.filter((permission) =>
-    permission.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value),
-  ),
-)
-const controlPlaneApiKeyFilteredPrivilegedScopeChoices = computed(() =>
-  controlPlaneApiKeyPrivilegedScopeChoices.value.filter(
-    (choice) =>
-      choice.permission.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value)
-      || choice.description.toLowerCase().includes(controlPlaneApiKeyScopeFilterText.value),
-  ),
-)
-/** Ticked permissions the filter hides: they stay part of the key. The ordinary ones
- * count only while they are sent ("Only the permissions chosen below"). */
-const controlPlaneApiKeyHiddenChosenScopeCount = computed(() => {
-  const shown = new Set([
-    ...controlPlaneApiKeyFilteredPermissionScopeChoices.value,
-    ...controlPlaneApiKeyFilteredPrivilegedScopeChoices.value.map((choice) => choice.permission),
-  ])
-  const chosen = [
-    ...(controlPlaneApiKeyScopeChoice.value === 'chosen' ? controlPlaneApiKeyChosenPermissions.value : []),
-    ...controlPlaneApiKeyChosenPrivilegedPermissions.value,
-  ]
-  return chosen.filter((permission) => !shown.has(permission)).length
-})
+/** What a new key may be given, as the control plane answered for this account; null
+ * until it answered. */
+const controlPlaneApiKeyScopeChoices = ref<ControlPlaneApiKeyScopeChoices | null>(null)
+/** The "Works from" field's text: addresses or ranges; empty means any address. */
+const controlPlaneApiKeyWorksFrom = ref('')
+/** The address the control plane saw this browser's request come from; null until it
+ * answered, and when it could not tell. */
+const requestSourceAddress = ref<string | null>(null)
 /** The lifetimes the control plane offers, and the one it preselects. */
 const controlPlaneApiKeyLifetimeChoices = ref<(number | null)[]>([])
 const controlPlaneApiKeyDefaultLifetimeDays = ref<number | null>(null)
@@ -704,7 +679,16 @@ const controlPlaneApiKeyLifetimeDays = ref<number | null>(null)
 const createControlPlaneApiKeyPending = ref(false)
 const createControlPlaneApiKeyError = ref<ApiFailure | null>(null)
 
-const createdControlPlaneApiKey = ref<CreatedControlPlaneApiKey | null>(null)
+/** A key the create dialog made: the control plane generated it whole, so `key` is
+ * set (a two-part key is made on the agent access confirm page only). */
+type CreatedWholeControlPlaneApiKey = CreatedControlPlaneApiKey & { key: string }
+const createdControlPlaneApiKey = ref<CreatedWholeControlPlaneApiKey | null>(null)
+
+/** Copying the agent access instructions: the request in flight, its refusal, and
+ * until when the ticket in the instructions copied last is valid. */
+const agentAccessInstructionsPending = ref(false)
+const agentAccessInstructionsError = ref<ApiFailure | null>(null)
+const agentAccessTicketExpiresAt = ref<string | null>(null)
 /** A key read back from its stored copy, shown until its dialog closes. */
 const shownControlPlaneApiKey = ref<RevealedControlPlaneApiKey | null>(null)
 
@@ -740,8 +724,12 @@ async function refreshControlPlaneApiKeys(): Promise<void> {
     controlPlaneApiKeyNameRule.value = controlPlaneApiKeyList.name_rule
     controlPlaneApiKeyLifetimeChoices.value = controlPlaneApiKeyList.lifetime_day_choices
     controlPlaneApiKeyDefaultLifetimeDays.value = controlPlaneApiKeyList.default_lifetime_days
-    controlPlaneApiKeyPermissionScopeChoices.value = controlPlaneApiKeyList.permission_scope_choices
-    controlPlaneApiKeyPrivilegedScopeChoices.value = controlPlaneApiKeyList.privileged_scope_choices
+    controlPlaneApiKeyScopeChoices.value = {
+      permission_scope_choices: controlPlaneApiKeyList.permission_scope_choices,
+      privileged_scope_choices: controlPlaneApiKeyList.privileged_scope_choices,
+      read_only_scope_choices: controlPlaneApiKeyList.read_only_scope_choices,
+    }
+    requestSourceAddress.value = controlPlaneApiKeyList.request_source_address
     loadError.value = null
   } catch (error) {
     loadError.value = apiFailureOf(error, 'The control plane API keys could not be listed')
@@ -756,10 +744,8 @@ function toggleShowRevokedControlPlaneApiKeys(): void {
 function openCreateControlPlaneApiKeyDialog(): void {
   controlPlaneApiKeyName.value = ''
   controlPlaneApiKeyStoreSecretValue.value = false
-  controlPlaneApiKeyScopeChoice.value = 'all-of-account'
-  controlPlaneApiKeyChosenPermissions.value = []
-  controlPlaneApiKeyChosenPrivilegedPermissions.value = []
-  controlPlaneApiKeyScopeFilter.value = ''
+  controlPlaneApiKeyScopeSelection.value = allOfAccountScopeSelection()
+  controlPlaneApiKeyWorksFrom.value = ''
   controlPlaneApiKeyLifetimeDays.value = controlPlaneApiKeyDefaultLifetimeDays.value
   createControlPlaneApiKeyError.value = null
   createControlPlaneApiKeyOpen.value = true
@@ -769,20 +755,24 @@ async function submitCreateControlPlaneApiKey(): Promise<void> {
   createControlPlaneApiKeyPending.value = true
   createControlPlaneApiKeyError.value = null
   try {
-    const createdControlPlaneApiKeyWithKey = await createControlPlaneApiKey(
-      controlPlaneApiKeyName.value,
-      controlPlaneApiKeyStoreSecretValue.value,
-      controlPlaneApiKeyLifetimeDays.value,
-      [
-        ...(controlPlaneApiKeyScopeChoice.value === 'all-of-account'
-          ? [KEY_SCOPE_ALL_OF_ACCOUNT]
-          : controlPlaneApiKeyChosenPermissions.value),
-        ...controlPlaneApiKeyChosenPrivilegedPermissions.value,
-      ],
-    )
-    createdControlPlaneApiKey.value = createdControlPlaneApiKeyWithKey
-    createControlPlaneApiKeyOpen.value = false
+    const created = await createControlPlaneApiKey({
+      name: controlPlaneApiKeyName.value,
+      store_secret_value: controlPlaneApiKeyStoreSecretValue.value,
+      lifetime_days: controlPlaneApiKeyLifetimeDays.value,
+      scopes: scopesOfSelection(controlPlaneApiKeyScopeSelection.value),
+      allowed_source_ranges: allowedSourceRangesOfText(controlPlaneApiKeyWorksFrom.value),
+    })
     await refreshControlPlaneApiKeys()
+    if (created.key === null) {
+      // The dialog asks for a whole key; an answer without one cannot be shown.
+      createControlPlaneApiKeyError.value = localFailure(
+        `The control plane created the key ${created.name} but answered no key value, so `
+          + 'it cannot be shown. Revoke it in the list and create a new one.',
+      )
+      return
+    }
+    createdControlPlaneApiKey.value = { ...created, key: created.key }
+    createControlPlaneApiKeyOpen.value = false
   } catch (error) {
     createControlPlaneApiKeyError.value = apiFailureOf(
       error,
@@ -790,6 +780,24 @@ async function submitCreateControlPlaneApiKey(): Promise<void> {
     )
   } finally {
     createControlPlaneApiKeyPending.value = false
+  }
+}
+
+/** Fetch the instructions, with a fresh ticket for this account, and copy them. */
+async function copyAgentAccessInstructions(): Promise<void> {
+  agentAccessInstructionsPending.value = true
+  agentAccessInstructionsError.value = null
+  try {
+    const instructions = await getAgentAccessInstructions()
+    await copyToClipboard(instructions.instructions_markdown, 'Instructions copied')
+    agentAccessTicketExpiresAt.value = instructions.agent_access_ticket_expires_at
+  } catch (error) {
+    agentAccessInstructionsError.value = apiFailureOf(
+      error,
+      'The instructions for your AI agent could not be made',
+    )
+  } finally {
+    agentAccessInstructionsPending.value = false
   }
 }
 

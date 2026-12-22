@@ -2,12 +2,8 @@
   <div class="mx-auto flex w-full max-w-2xl flex-col gap-4">
     <header class="flex items-center gap-2">
       <KeyRound class="h-[22px] w-[22px] text-muted-foreground" />
-      <h1 class="text-2xl font-semibold">Allow an AI agent access</h1>
+      <h1 class="text-2xl font-semibold">Grant Access to AI Agent</h1>
     </header>
-    <p class="text-sm">
-      An AI agent asks for access as
-      <span class="font-mono" data-testid="agent-access-account">{{ auth.user?.username ?? 'N/A' }}</span>.
-    </p>
     <!-- Until the access is allowed: the warning, the notices and the form. Once it is
          allowed, the result below takes their place: the person has one thing left to
          do, and nothing else is drawn beside it. -->
@@ -264,7 +260,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { RouteNames } from '@/router/route-names'
 import { takeKeptFragment } from '@/utils/authRedirect'
-import { useAuthStore } from '@/stores/auth'
 import {
   createControlPlaneApiKey,
   listControlPlaneApiKeys,
@@ -301,7 +296,6 @@ const CODE_LOST_EXPLANATION =
 const CONFIRM_IDENTITY_HEADER = 'X-Onprem-Ai-Confirm-Identity'
 const CONFIRM_IDENTITY_BY_PASSWORD = 'password'
 
-const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 

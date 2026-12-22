@@ -188,15 +188,13 @@ afterEach(() => {
 })
 
 describe('what the agent access confirm page shows', () => {
-  it('says who is asked, and gives the warning weight without relying on color', async () => {
+  it('shows its title, and gives the warning weight without relying on color', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(document.body.querySelector('h1')!.textContent).toContain('Allow an AI agent access')
-    expect(byTestId('agent-access-account')!.parentElement!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
-      'An AI agent asks for access as ___probe___-admin.',
-    )
-    expect(byTestId('agent-access-account')!.textContent).toBe('___probe___-admin')
+    expect(document.body.querySelector('h1')!.textContent).toBe('Grant Access to AI Agent')
+    // Nothing between the title and the warning.
+    expect(byTestId('agent-access-account')).toBeNull()
     const warning = byTestId('agent-access-own-agent-warning')!
     expect(warning.textContent!.trim()).toBe('Only continue if your own AI agent sent you this link.')
     // An icon, a heavy border and bold text: the weight survives a grey-scale screen.

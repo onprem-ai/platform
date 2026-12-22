@@ -67,7 +67,7 @@ To connect your own AI agent, you do not create a key and you do not copy one. Y
 1. Open **Settings → MCP access** and choose **Copy instructions for my AI agent**. The page copies the text and says until when the ticket in it is valid.
 2. Paste the text to your agent. The text holds no key. It holds a ticket for your account that is valid for 15 minutes.
 3. The agent answers with a link. Open it and sign in if the control plane asks; the link survives the sign-in.
-4. Check the page, **Allow an AI agent access**. Continue only if your own AI agent sent you this link. Opening the page changes nothing.
+4. Check the page, **Grant Access to AI Agent**. Continue only if your own AI agent sent you this link. Opening the page changes nothing.
    - **Name**: the agent proposes `agent-` and the name of its machine. You can change it.
    - **Works from**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. **Remove the limit** empties the field, and **Use my address** puts your own address back.
    - **For**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without a limit under **Works from** the longest time is 1 day.

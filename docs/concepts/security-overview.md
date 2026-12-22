@@ -198,6 +198,15 @@ promises nothing that is not delivered.
   lifetime of hours or days; a request with it from any other address is refused and
   recorded in the audit log. A key never creates a key with more permissions, a longer
   life or a wider address limit than its own.
+- An AI agent can be connected without anyone copying a key. The agent makes one half
+  of the key and keeps it; the control plane makes the other half and shows it once, as
+  a short code, to the signed-in person who allowed the access. The control plane
+  stores only a SHA-256 digest of both halves together, so neither the agent's half nor
+  the code is kept anywhere on it. Such a key ends after 7 days at most, and after 1
+  day at most when it works from any address. A person who is brought to confirm a
+  request they did not start gives away nothing that works: the request's sender holds
+  only their own half, and access from any address but the person's own asks for the
+  person's password first.
 - Stored secrets (environment file values, the license key, the root certificate's private
   key) are encrypted with AES-GCM under a key kept outside the database
   (`secrets/config_encryption_key`).

@@ -643,6 +643,64 @@ async def test_the_tool_list_is_refused_to_a_bearer_string_that_is_no_key(harnes
         assert "tools" not in response.text
 
 
+async def test_a_two_part_key_opens_the_endpoint_and_its_first_half_alone_does_not(
+    harness,
+) -> None:
+    """Agent access by confirmation ends in an ordinary key row, so the gate takes the
+    joined key as it takes any key: the agent's check after it got the code (one
+    ``initialize``) answers 200, and the first half without the code is refused."""
+    import hashlib
+    import secrets
+
+    main, browser = harness
+    first_half = f"onprem-cp-{secrets.token_urlsafe(30)}"
+    instructions = await browser.get(
+        "/api/v1/control-plane/api-keys/agent-access-instructions/get"
+    )
+    assert instructions.status_code == status.HTTP_200_OK, instructions.text
+    ticket = re.search(
+        r"&ticket=([A-Za-z0-9_.\-]+)&name=", instructions.json()["instructions_markdown"]
+    )
+    assert ticket is not None
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={
+            "name": "agent-probe",
+            "agent_key_half_digest": hashlib.sha256(first_half.encode("utf-8")).hexdigest(),
+            "agent_access_ticket": ticket.group(1),
+            "lifetime_hours": 8,
+            # The browser's own address, which is the agent's here: no password asked.
+            "allowed_source_ranges": ["127.0.0.1"],
+        },
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    assert created.json()["key"] is None
+    control_plane_api_key = f"{first_half}.{created.json()['key_second_half']}"
+
+    async with main.run_mcp_session_manager(), AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as agent:
+        connected = await agent.post(
+            "/mcp",
+            json=_MCP_INITIALIZE,
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {control_plane_api_key}"},
+        )
+        first_half_alone = await agent.post(
+            "/mcp",
+            json=_MCP_INITIALIZE,
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {first_half}"},
+        )
+    async with _mcp_client(main, control_plane_api_key) as client:
+        tools = (await client.list_tools()).tools
+
+    assert connected.status_code == status.HTTP_200_OK, connected.text
+    assert connected.json()["result"]["serverInfo"]["name"]
+    assert first_half_alone.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "serverInfo" not in first_half_alone.text
+    assert "unknown or has been revoked" in first_half_alone.json()["detail"]
+    assert tools
+
+
 async def test_initialize_is_refused_to_a_bearer_string_that_is_no_key(harness) -> None:
     main, _browser = harness
     async with main.run_mcp_session_manager(), AsyncClient(

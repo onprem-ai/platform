@@ -69,6 +69,19 @@ def test_every_skill_is_listed_with_its_description() -> None:
     assert '`POST /api/v1/agent-skills/get` (body: `{"name": "<skill>"}`)' in text
 
 
+def test_the_text_says_a_person_can_copy_instructions_that_need_no_key() -> None:
+    """The instructions themselves hold a ticket for one account, so they are not in
+    this open text: it tells the agent to ask its person for them."""
+    text = llms_txt("https://10.0.4.10:3443", "5.10.4", [])
+
+    get_access = text[text.index("## Get access") : text.index("## Ways in")]
+    assert "No key has to be created by hand" in get_access
+    assert "copy instructions for their AI agent under Settings > MCP access" in get_access
+    assert "Ask your person for them" in get_access
+    assert "ticket=" not in text
+    assert "agent-key-half-digest" not in text
+
+
 def test_without_a_host_the_text_names_paths_only() -> None:
     text = llms_txt("", "5.10.4", [])
 

@@ -59,6 +59,31 @@ curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 
 A deployment that is provisioned with nobody signing in can receive its first key from its configuration, or make one on the machine: see [Secrets](../machine-administration/secrets.md).
 
+## Connect an AI agent by copying instructions
+
+To connect your own AI agent, you do not create a key and you do not copy one. You give the agent a text, it answers with a link, and you allow the access on one page. The agent needs a shell with `openssl` and `curl` on macOS, Linux or Git Bash on Windows; an agent that cannot run commands gets a key from **Add key** instead.
+
+1. Open **Settings → MCP access** and choose **Copy instructions for my AI agent**.
+2. Paste the text to your agent. The text holds no key. It holds a ticket for your account that is valid for 15 minutes.
+3. The agent answers with a link. Open it and sign in if the control plane asks.
+4. Check the page. Continue only if your own agent sent you this link.
+   - **Name**: the agent proposes `agent-` and the name of its machine. You can change it.
+   - **Works from**: the address of your own browser. Keep it when the agent runs on your machine. When it runs on another machine, enter that machine's address or range. You can also remove the limit. For any address other than your browser's own, the page asks for your password; an account that signs in with single sign-on must have signed in within the last 10 minutes.
+   - **For**: 1 hour, 8 hours, 1 day, 3 days or 7 days; 8 hours is preselected. Without an address limit the longest time is 1 day.
+   - **May do**: everything your roles allow except the privileged permissions, read only, or the permissions you tick.
+5. Choose **Allow access**. The page shows a short code, one time.
+6. Paste the code to your agent. The agent joins it with the part it made itself, tests the connection, and configures its MCP client.
+
+**The code.** The key has two halves. The agent makes the first half and keeps it on its machine. The control plane makes the second half: that is the code. Neither half works alone, and the control plane stores neither. Give the code only to your own agent. Never give it to anyone else, and never enter it on a web page.
+
+- The access is listed under **Settings → MCP access** like every key. Revoke it there at any time; it also ends by itself after the time you chose.
+- A link works one time. When the page says "This link has been used already", or that the link has expired or was copied by another account, copy the instructions again: the agent makes a new link.
+- A lost code cannot be shown again. Revoke the access and copy the instructions again.
+- When the agent says its requests are refused because of its address, it tells you the address the control plane sees. Copy the instructions again and enter that address under **Works from**.
+- When the agent's machine does not trust the control plane's certificate, the agent asks you for the root CA file: see **Trusting the certificate** above.
+
+A program can do the same through the API: `GET /api/v1/control-plane/api-keys/agent-access-instructions/get` answers the instructions, and `POST /api/v1/control-plane/api-keys/create` with `agent_key_half_digest` and `agent_access_ticket` answers the code as `key_second_half`. Both need a key that holds *control plane API keys: write*.
+
 ## The HTTP API
 
 Send the key as a bearer token:
@@ -84,7 +109,7 @@ It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be
 
 ## The MCP endpoint
 
-An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy. The endpoint answers only a key that works: without a key, or with one that is unknown, revoked, expired or used from an address outside its limit, every request is refused with 401 and the reason, before any tool is listed.
+An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy. To connect your own agent without creating a key, see [Connect an AI agent by copying instructions](#connect-an-ai-agent-by-copying-instructions). The endpoint answers only a key that works: without a key, or with one that is unknown, revoked, expired or used from an address outside its limit, every request is refused with 401 and the reason, before any tool is listed.
 
 - `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something. `describe_operation` with only `area` lists the area's operations, one line each; with `operation` it answers one operation's exact arguments and the schema of its answer.
 - A collection whose records are long has an `overview` operation beside `list`: one short row per record, and `total`. Agents start there and read one record in full with `get`: inference nodes, inference services, deploy profiles (`deploy_profiles_detail`) and error reports; the deploy profile and error report overviews are paged with `limit` and `cursor`. `list` still answers every record in full, as the pages read it.

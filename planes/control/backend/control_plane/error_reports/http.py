@@ -108,6 +108,13 @@ _SECRET_TEXT_BODY_KEYS_BY_PATH_PREFIX = {
         "alertmanager_config",
         "alertmanager_templates",
     ),
+    # Allowing an agent access: the person's password, which is short, and the link's
+    # ticket and digest, which are in the link's fragment so that no server logs them.
+    "/api/v1/control-plane/api-keys/create": (
+        "password",
+        "agent_access_ticket",
+        "agent_key_half_digest",
+    ),
 }
 
 

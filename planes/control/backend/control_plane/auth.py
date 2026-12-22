@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
@@ -103,6 +104,16 @@ def control_plane_api_key_has_expired(control_plane_api_key_row: ControlPlaneApi
     return datetime.now(UTC) >= expires_at
 
 
+#: The shape of a two-part key, and of nothing else: ``onprem-cp-`` and url-safe base64
+#: characters, one dot, and the ten base32 characters of the second half
+#: (``control_plane.agent_access.key_second_half``). A key of any other shape is digested
+#: whole, a dot in it included: a key a provisioning system made itself
+#: (``control_plane.provisioned_control_plane_api_key``) is whatever that system chose.
+_TWO_PART_CONTROL_PLANE_API_KEY = re.compile(
+    r"(?P<first_half>onprem-cp-[A-Za-z0-9_-]+)\.(?P<second_half>[A-Z2-7]{10})"
+)
+
+
 def hash_control_plane_api_key(control_plane_api_key: str) -> str:
     """The digest of one control plane API key: lowercase hex SHA-256 of the UTF-8 key.
 
@@ -110,8 +121,33 @@ def hash_control_plane_api_key(control_plane_api_key: str) -> str:
     because a digest computed two ways is a key nobody can use. A plain hash
     suffices -- a control plane API key is 30 bytes of randomness, not a password,
     so there is nothing a slow hash would protect against that its entropy does not.
+
+    A two-part key (``<first half>.<second half>``, ``control_plane.agent_access``) is
+    digested the two-part way: a value of exactly that shape
+    (``_TWO_PART_CONTROL_PLANE_API_KEY``) is split at its dot, and the digest is
+    ``two_part_control_plane_api_key_digest`` of the first half's own digest and the
+    second half. Neither half can contain a dot (the first is url-safe base64 after
+    ``onprem-cp-``, the second is base32), and a key the control plane generates whole
+    has none. Any other value is digested whole, as it always was. Every way a key
+    is presented (a Bearer header, git's Basic password, the MCP endpoint's gate) comes
+    through here, so a two-part key works wherever a key works.
     """
-    return hashlib.sha256(control_plane_api_key.encode("utf-8")).hexdigest()
+    two_part = _TWO_PART_CONTROL_PLANE_API_KEY.fullmatch(control_plane_api_key)
+    if two_part is None:
+        return hashlib.sha256(control_plane_api_key.encode("utf-8")).hexdigest()
+    return two_part_control_plane_api_key_digest(
+        hashlib.sha256(two_part.group("first_half").encode("utf-8")).hexdigest(),
+        two_part.group("second_half"),
+    )
+
+
+def two_part_control_plane_api_key_digest(first_half_digest: str, second_half: str) -> str:
+    """The stored digest of a two-part key: lowercase hex SHA-256 of
+    ``<digest of the first half>.<second half>``, where the digest of the first half is
+    the lowercase hex SHA-256 of its UTF-8 bytes. The create route computes it from the
+    digest the agent sent, which is all the control plane ever learns of the first
+    half; ``hash_control_plane_api_key`` computes the same from a presented key."""
+    return hashlib.sha256(f"{first_half_digest}.{second_half}".encode("utf-8")).hexdigest()
 
 
 async def roles_of_account(session: AsyncSession, user_id: uuid.UUID) -> frozenset[Role]:
@@ -1101,22 +1137,26 @@ def holds_permission(user: User, permission: Permission) -> bool:
 
 
 #: How recent a sign-in must be for an account without a password (single sign-on) to
-#: confirm a certificate action: it cannot type a password, so a fresh sign-in is its
+#: confirm its own identity: it cannot type a password, so a fresh sign-in is its
 #: confirmation.
 RECENT_SIGN_IN_SECONDS = 10 * 60
 
 
-async def confirm_administrator_identity(
+async def confirm_own_identity(
     request: Request,
     session: AsyncSession,
     user: User,
     password: str | None,
     what: str,
 ) -> None:
-    """The confirmation a sensitive administrator action asks for (the certificate
-    actions): the administrator's own password, or, for an account without one (single
-    sign-on), a sign-in within the last ``RECENT_SIGN_IN_SECONDS``. Refused with 403 and
-    the next step; never 401, which would end the session."""
+    """The confirmation a sensitive action asks of the signed-in person, that it is
+    still them at the browser: their own password, or, for an account without one
+    (single sign-on), a sign-in within the last ``RECENT_SIGN_IN_SECONDS``. Asked by an
+    administrator's certificate actions, and by any account that allows an agent access
+    from an address other than its own browser's
+    (``control_plane_api_keys.create_control_plane_api_key``). ``what`` starts the
+    refusal: the action in operator words ("Rotating the root certificate"). Refused
+    with 403 and the next step; never 401, which would end the session."""
     row = await session.get(UserRow, user.user_id)
     stored_password_hash = row.password_hash if row is not None else None
     if stored_password_hash is None:

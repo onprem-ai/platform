@@ -142,6 +142,20 @@ def _comparable_address(
     return address
 
 
+def source_range_of_address(source_address: str | None) -> str | None:
+    """The one range a single address is stored as (``203.0.113.7`` is
+    ``203.0.113.7/32``, ``2001:db8::7`` is ``2001:db8::7/128``), the way
+    ``normalized_source_ranges`` writes it: an IPv4 address written as IPv6 becomes the
+    IPv4 one, a scope id is left out. None for an address that is not known or is no IP
+    address."""
+    if source_address is None:
+        return None
+    address = _comparable_address(source_address)
+    if address is None:
+        return None
+    return str(ipaddress.ip_network(address))
+
+
 def source_address_is_allowed(source_address: str | None, ranges: list[str]) -> bool:
     """Whether a request from ``source_address`` lies inside one of a key's stored
     ``ranges``.

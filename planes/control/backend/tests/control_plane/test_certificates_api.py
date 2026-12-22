@@ -360,7 +360,7 @@ async def test_a_provisioner_uploads_with_a_key_and_rotates_only_with_the_named_
 async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) -> None:
     from fastapi import HTTPException
 
-    from control_plane.auth import confirm_administrator_identity
+    from control_plane.auth import confirm_own_identity
 
     _browser, sessions, _application = harness
     user_id = uuid.uuid4()
@@ -374,11 +374,11 @@ async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) 
             self.session = {SESSION_STARTED_AT_KEY: started_at}
 
     async with sessions() as database_session:
-        await confirm_administrator_identity(
+        await confirm_own_identity(
             _Request(int(time.time()) - 60), database_session, user, None, "Rotating the root certificate"
         )
         with pytest.raises(HTTPException) as refused:
-            await confirm_administrator_identity(
+            await confirm_own_identity(
                 _Request(int(time.time()) - 3600), database_session, user, None, "Rotating the root certificate"
             )
     assert refused.value.status_code == status.HTTP_403_FORBIDDEN

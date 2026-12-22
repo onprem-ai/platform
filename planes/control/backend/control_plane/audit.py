@@ -134,6 +134,9 @@ AUDIT_ACTIONS = frozenset({
 _CREDENTIAL_FIELD_NAMES = frozenset({
     "password", "secret", "token", "key", "license_key", "session_secret",
     "api_key", "secret_value", "bearer", "authorization", "credential",
+    # Agent access by confirmation (control_plane.agent_access): the second half of a
+    # two-part key, the digest of its first half, and the ticket.
+    "key_second_half", "agent_key_half_digest", "agent_access_ticket",
 })
 
 #: The parameters snapshot's bound, mirroring the node's detail limits.

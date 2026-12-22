@@ -63,6 +63,28 @@
         />
         Only the permissions chosen below
       </label>
+      <!-- Both always drawn: they tick or clear the permissions the filter shows,
+           and one with nothing to do is disabled. -->
+      <div class="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          :disabled="!canSelectShownPermissions"
+          :aria-label="`Select all ${shownWords}permissions`"
+          data-testid="control-plane-api-key-scopes-select-all"
+          @click="selectAllShownPermissions"
+        >Select all{{ shownSuffix }}</Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          :disabled="!canUnselectShownPermissions"
+          :aria-label="`Unselect all ${shownWords}permissions`"
+          data-testid="control-plane-api-key-scopes-unselect-all"
+          @click="unselectAllShownPermissions"
+        >Unselect all{{ shownSuffix }}</Button>
+      </div>
       <div class="grid max-h-40 grid-cols-2 gap-x-3 gap-y-1 overflow-y-auto rounded-md border p-2 text-xs">
         <span
           v-if="choices === null && !choicesFailed"
@@ -109,6 +131,28 @@
          absence marker says why. -->
     <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-privileged-scopes">
       <legend class="mb-1">Also allow (privileged)</legend>
+      <!-- Both always drawn: they tick or clear the permissions the filter shows,
+           and one with nothing to do is disabled. -->
+      <div class="flex items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          :disabled="!canSelectShownPrivilegedPermissions"
+          :aria-label="`Select all ${shownWords}privileged permissions`"
+          data-testid="control-plane-api-key-privileged-scopes-select-all"
+          @click="selectAllShownPrivilegedPermissions"
+        >Select all{{ shownSuffix }}</Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          :disabled="!canUnselectShownPrivilegedPermissions"
+          :aria-label="`Unselect all ${shownWords}privileged permissions`"
+          data-testid="control-plane-api-key-privileged-scopes-unselect-all"
+          @click="unselectAllShownPrivilegedPermissions"
+        >Unselect all{{ shownSuffix }}</Button>
+      </div>
       <div class="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-md border p-2 text-xs">
         <span
           v-if="choices === null && !choicesFailed"
@@ -175,12 +219,16 @@
  * `read_only_scope_choices` and no privileged permission; a tick changed afterwards
  * moves the choice to "Only the permissions chosen below" and keeps the other ticks.
  *
+ * One filter narrows both lists. Each list has "Select all" and "Unselect all", which
+ * tick or clear the permissions the filter shows and leave the hidden ones as they are.
+ *
  * The selection lives in the parent (`v-model`); `scopesOfSelection`
  * (`utils/controlPlaneApiKeyForm.ts`) turns it into the create request's `scopes`.
  */
 import { computed, ref } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type {
   ControlPlaneApiKeyScopeChoices,
@@ -243,6 +291,94 @@ const hiddenChosenScopeCount = computed(() => {
   ]
   return chosen.filter((permission) => !shown.has(permission)).length
 })
+
+/** With a filter, the two buttons of a list say that they act on what is shown. */
+const shownSuffix = computed(() => (scopeFilterText.value === '' ? '' : ' shown'))
+const shownWords = computed(() => (scopeFilterText.value === '' ? '' : 'shown '))
+
+const shownPrivilegedPermissions = computed(() =>
+  filteredPrivilegedScopeChoices.value.map((choice) => choice.permission),
+)
+
+function someAreNot(shown: string[], chosen: string[]): boolean {
+  return shown.some((permission) => !chosen.includes(permission))
+}
+function someAre(shown: string[], chosen: string[]): boolean {
+  return shown.some((permission) => chosen.includes(permission))
+}
+
+const canSelectShownPermissions = computed(
+  () =>
+    !ordinaryPermissionsDisabled.value
+    && someAreNot(filteredPermissionScopeChoices.value, props.modelValue.chosenPermissions),
+)
+const canUnselectShownPermissions = computed(
+  () =>
+    !ordinaryPermissionsDisabled.value
+    && someAre(filteredPermissionScopeChoices.value, props.modelValue.chosenPermissions),
+)
+const canSelectShownPrivilegedPermissions = computed(
+  () =>
+    !props.disabled
+    && someAreNot(shownPrivilegedPermissions.value, props.modelValue.chosenPrivilegedPermissions),
+)
+const canUnselectShownPrivilegedPermissions = computed(
+  () =>
+    !props.disabled
+    && someAre(shownPrivilegedPermissions.value, props.modelValue.chosenPrivilegedPermissions),
+)
+
+/** `chosen` with every shown permission added, in the order they were ticked. */
+function withShown(chosen: string[], shown: string[]): string[] {
+  return [...chosen, ...shown.filter((permission) => !chosen.includes(permission))]
+}
+function withoutShown(chosen: string[], shown: string[]): string[] {
+  return chosen.filter((permission) => !shown.includes(permission))
+}
+
+function selectAllShownPermissions(): void {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    choice: choiceAfterATick(),
+    chosenPermissions: withShown(
+      props.modelValue.chosenPermissions,
+      filteredPermissionScopeChoices.value,
+    ),
+  })
+}
+
+function unselectAllShownPermissions(): void {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    choice: choiceAfterATick(),
+    chosenPermissions: withoutShown(
+      props.modelValue.chosenPermissions,
+      filteredPermissionScopeChoices.value,
+    ),
+  })
+}
+
+function selectAllShownPrivilegedPermissions(): void {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    choice: choiceAfterATick(),
+    chosenPrivilegedPermissions: withShown(
+      props.modelValue.chosenPrivilegedPermissions,
+      shownPrivilegedPermissions.value,
+    ),
+  })
+}
+
+function unselectAllShownPrivilegedPermissions(): void {
+  emit('update:modelValue', {
+    ...props.modelValue,
+    choice: choiceAfterATick(),
+    chosenPrivilegedPermissions: withoutShown(
+      props.modelValue.chosenPrivilegedPermissions,
+      shownPrivilegedPermissions.value,
+    ),
+  })
+}
 
 function chooseAllOfAccount(): void {
   emit('update:modelValue', { ...props.modelValue, choice: 'all-of-account' })

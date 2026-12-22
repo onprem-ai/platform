@@ -209,6 +209,69 @@ describe('the scope picker', () => {
     expect(wrapper.get('[data-testid="control-plane-api-key-scopes-no-match"]').text()).toContain('"roles"')
   })
 
+  it('"Select all" and "Unselect all" tick and clear a whole list, each list by itself', async () => {
+    const { wrapper, selection } = mountPicker({
+      selection: { choice: 'chosen', chosenPermissions: [], chosenPrivilegedPermissions: [] },
+    })
+    // Nothing is ticked: only "Select all" has something to do.
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(false)
+    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(true)
+
+    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
+    expect(selection.value.chosenPermissions).toEqual(['alerts:read', 'metrics:read', 'models:write'])
+    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-select-all')
+    expect(selection.value.chosenPrivilegedPermissions).toEqual(['users:read', 'users:write'])
+    expect(scopesOfSelection(selection.value)).toEqual([
+      'alerts:read', 'metrics:read', 'models:write', 'users:read', 'users:write',
+    ])
+
+    await tick(wrapper, 'control-plane-api-key-scopes-unselect-all')
+    expect(selection.value.chosenPermissions).toEqual([])
+    expect(selection.value.chosenPrivilegedPermissions).toEqual(['users:read', 'users:write'])
+
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-unselect-all')
+    expect(selection.value.chosenPrivilegedPermissions).toEqual([])
+  })
+
+  it('with a filter, the two buttons act on the shown permissions only and say so', async () => {
+    const { wrapper, selection } = mountPicker({
+      selection: { choice: 'chosen', chosenPermissions: ['models:write'], chosenPrivilegedPermissions: [] },
+    })
+    await wrapper.get('[data-testid="control-plane-api-key-scope-filter"]').setValue('read')
+
+    const selectAll = wrapper.get('[data-testid="control-plane-api-key-scopes-select-all"]')
+    expect(selectAll.text()).toBe('Select all shown')
+    expect(selectAll.attributes('aria-label')).toBe('Select all shown permissions')
+    expect(
+      wrapper.get('[data-testid="control-plane-api-key-privileged-scopes-unselect-all"]').attributes('aria-label'),
+    ).toBe('Unselect all shown privileged permissions')
+
+    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
+    expect(selection.value.chosenPermissions).toEqual(['models:write', 'alerts:read', 'metrics:read'])
+    await tick(wrapper, 'control-plane-api-key-privileged-scopes-select-all')
+    expect(selection.value.chosenPrivilegedPermissions).toEqual(['users:read'])
+
+    // The hidden tick stays when the shown ones are cleared.
+    await tick(wrapper, 'control-plane-api-key-scopes-unselect-all')
+    expect(selection.value.chosenPermissions).toEqual(['models:write'])
+  })
+
+  it('"Select all" after "Read only" makes it the chosen permissions, and the list buttons wait while the key may do everything', async () => {
+    const { wrapper, selection } = mountPicker()
+    // Everything the roles allow: the ordinary list is not sent, so its buttons are disabled.
+    expect(input(wrapper, 'control-plane-api-key-scopes-select-all').disabled).toBe(true)
+    expect(input(wrapper, 'control-plane-api-key-scopes-unselect-all').disabled).toBe(true)
+    expect(input(wrapper, 'control-plane-api-key-privileged-scopes-select-all').disabled).toBe(false)
+
+    await tick(wrapper, 'control-plane-api-key-scope-read-only')
+    await tick(wrapper, 'control-plane-api-key-scopes-select-all')
+    expect(selection.value.choice).toBe('chosen')
+    expect(selection.value.chosenPermissions).toEqual(['alerts:read', 'metrics:read', 'models:write'])
+  })
+
   it('says so when the roles hold no privileged permission', () => {
     const { wrapper } = mountPicker({ choices: { ...CHOICES, privileged_scope_choices: [] } })
 

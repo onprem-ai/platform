@@ -1,7 +1,6 @@
 # Agent access by confirmation: a time-limited, address-limited key the agent asks for
 
-Status: proposed, 2026-12-22. Decisions A1 to A4 and B6 to B8 are made (see
-"Decided"); B1 to B5 and C1 to C7 are this document's proposals and open to be struck.
+Status: accepted 2026-12-22, with B1 to B8 and C1 to C7. Not built yet.
 
 ## Why
 

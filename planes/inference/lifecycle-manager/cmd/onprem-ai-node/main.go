@@ -1299,8 +1299,9 @@ func runNode(args []string) error {
 	// The node finished starting: its identity, durable state, and every
 	// reconciler are loaded. Readiness requires the term.
 	runtimeState.markInitialized()
+	metricsAnswerWatch := newMetricsAnswerWatch(logger)
 	diagnosticsServer := diagnostics.New(runtimeState.snapshot, func() ([]byte, bool) {
-		return metrics.Render(), true
+		return metricsAnswerWatch.Answer(metrics.Render), true
 	}, settings.Version, logger)
 	if err := diagnosticsServer.Listen(diagnosticsSocket); err != nil {
 		return err

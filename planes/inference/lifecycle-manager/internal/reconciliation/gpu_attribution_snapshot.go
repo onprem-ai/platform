@@ -74,14 +74,16 @@ type ReplicaGPUAttribution struct {
 // the node's metrics exposition: the status observation's join
 // (joinGPUAttribution) over fresh samples, joined on the process ids the
 // last status observation found, at the granularity the exposition labels
-// by process id. The reconciler mutex guards the whole snapshot, and a
-// sampler that fails reuses its last sample, so one failed read empties no
-// exposition.
+// by process id. A sampler that fails reuses its last sample, so one failed
+// read empties no exposition. It never waits for the reconciler mutex
+// (readTelemetry): while a status observation holds it, the answer is that
+// observation's own join.
 func (r *ReplicaReconciler) GetReplicaGPUAttribution() ReplicaGPUAttribution {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	ctx := context.Background()
-	return replicaGPUAttributionOf(r.trackedReplicas, r.joinGPUAttributionLocked(ctx))
+	return readTelemetry(r,
+		func() ReplicaGPUAttribution {
+			return replicaGPUAttributionOf(r.trackedReplicas, r.joinGPUAttributionLocked(context.Background()))
+		},
+		func(reads *replicaTelemetryReads) ReplicaGPUAttribution { return reads.gpuAttribution })
 }
 
 // joinGPUAttributionLocked joins every tracked replica against fresh
@@ -206,12 +208,19 @@ func (r *ReplicaReconciler) attributionProcessIDsLocked(ctx context.Context, tra
 // telemetry sample: the lines its status carries, from the same join over
 // fresh samples, so the control plane keeps a short history of them beside
 // the GPUs' own. A replica allocated no GPU is absent; the order is by
-// replica id. The reconciler mutex guards the whole read.
+// replica id. It never waits for the reconciler mutex (readTelemetry). The
+// lines are shared with other readers and must not be changed.
 func (r *ReplicaReconciler) ReplicaGPUUsage() []*platformv1.ReplicaGpuUsage {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	join := r.joinGPUAttributionLocked(context.Background())
+	return readTelemetry(r,
+		func() []*platformv1.ReplicaGpuUsage {
+			return r.replicaGPUUsageLocked(r.joinGPUAttributionLocked(context.Background()))
+		},
+		func(reads *replicaTelemetryReads) []*platformv1.ReplicaGpuUsage { return reads.gpuUsage })
+}
 
+// replicaGPUUsageLocked builds the GPU allocation lines from one join. The
+// caller holds the mutex.
+func (r *ReplicaReconciler) replicaGPUUsageLocked(join gpuAttributionJoin) []*platformv1.ReplicaGpuUsage {
 	ids := make([]string, 0, len(r.trackedReplicas))
 	for replicaID, tracked := range r.trackedReplicas {
 		if len(tracked.spec.GPU.GPUUUIDs) > 0 {

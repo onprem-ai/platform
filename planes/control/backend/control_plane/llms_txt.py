@@ -56,7 +56,8 @@ def llms_txt(origin: str, release: str, skills: list[SkillSummary]) -> str:
 
 1. A person creates a control plane API key in the admin UI, under Settings > MCP access ({origin}/mcp-access). The key has only the permissions that person gives it. The page also shows a client configuration to copy.
 2. Send the key as a bearer token on every request: `Authorization: Bearer <key>`.
-3. The control plane can use a certificate from its own certificate authority. Download that root certificate under Configuration > Security > Certificates ({origin}/config/security#certificates) and give it to your client. Do not switch off certificate checks.
+3. No key has to be created by hand: a person can copy instructions for their AI agent under Settings > MCP access and give them to you. Ask your person for them. They are not in this text, because they hold a ticket for that person's account.
+4. The control plane can use a certificate from its own certificate authority. Download that root certificate under Configuration > Security > Certificates ({origin}/config/security#certificates) and give it to your client. Do not switch off certificate checks.
 
 ## Ways in
 

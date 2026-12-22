@@ -65,4 +65,32 @@ describe('InfoHint', () => {
     expect(wrapper.get('[data-testid="hint"]').attributes('aria-label')).toBe('___probe___ summary')
     wrapper.unmount()
   })
+
+  it('with a label, is named by what it explains and keeps the lines of its text', async () => {
+    const wrapper = mount(InfoHint, {
+      props: { text: '___probe___ first line\n___probe___ second line', label: 'About ___probe___' },
+      attrs: { 'data-testid': 'hint' },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[data-testid="hint"]')
+    expect(trigger.attributes('aria-label')).toBe('About ___probe___')
+    expect(document.body.textContent).not.toContain('___probe___ second line')
+    await trigger.trigger('click')
+    await vi.waitFor(() => expect(document.body.textContent).toContain('___probe___ second line'))
+    const shown = [...document.body.querySelectorAll('*')].find(
+      (each) => each.children.length === 0 && each.textContent!.includes('___probe___ second line'),
+    )!
+    expect(shown.textContent).toContain('___probe___ first line\n___probe___ second line')
+    expect(shown.className).toContain('whitespace-pre-line')
+    wrapper.unmount()
+  })
+
+  it('with a label and a title, names the dialog\'s icon by the label', () => {
+    const wrapper = mount(InfoHint, {
+      props: { text: '___probe___ long text', title: '___probe___ heading', label: 'About ___probe___' },
+      attrs: { 'data-testid': 'hint' },
+    })
+    expect(wrapper.get('[data-testid="hint"]').attributes('aria-label')).toBe('About ___probe___')
+    wrapper.unmount()
+  })
 })

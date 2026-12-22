@@ -46,6 +46,7 @@ from control_plane.error_reports.domain import (
 from control_plane.error_reports.seed import store_submitted_error_report
 from control_plane.models import ErrorReportRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 
 router = APIRouter(prefix="/api/v1/error-reports", tags=["error reports"])
@@ -273,8 +274,8 @@ async def submit_error_report(
         # account's names nobody.
         username=submitter.username if request.plane in PERSON_SUBMITTING_PLANES else None,
         client_ip=(
-            http_request.client.host
-            if request.plane in PERSON_SUBMITTING_PLANES and http_request.client is not None
+            source_address_of(http_request)
+            if request.plane in PERSON_SUBMITTING_PLANES
             else None
         ),
         package_location=PackageLocation.CONTROL_PLANE,

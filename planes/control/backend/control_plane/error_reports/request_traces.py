@@ -38,14 +38,14 @@ from control_plane.redaction import redact_text
 from control_plane.refused_request_series import UNROUTED_ROUTE, refused_request_counter
 from control_plane.request_identity import (
     ROUTE_AUDITED_KEY,
-    USER_ID_KEY,
-    USERNAME_KEY,
     AuthenticationMethod,
     AuthenticationOutcome,
+    authenticated_identity,
     authentication_method_of,
     authentication_outcome_of,
     current_mcp_tool_call,
     mark_traced,
+    source_address_of,
     was_traced,
 )
 
@@ -101,14 +101,6 @@ def route_label_of(request: Request) -> str:
     route = request.scope.get("route")
     template = getattr(route, "path_format", None) or getattr(route, "path", None)
     return template if isinstance(template, str) and template else UNROUTED_ROUTE
-
-
-def source_address_of(request: Request) -> str | None:
-    """Where the request came from: for an MCP tool call, the agent's own request."""
-    tool_call = current_mcp_tool_call()
-    if tool_call is not None:
-        return tool_call.source_address
-    return request.client.host if request.client else None
 
 
 async def decision_for(request: Request, status_code: int) -> tuple[RequestIdentity, ErrorTraceDecision]:
@@ -272,7 +264,7 @@ async def _audit(
                 database_session,
                 action=REQUEST_REFUSED_AUDIT_ACTION,
                 trigger=AuditTrigger(
-                    kind="api",
+                    kind=_trigger_kind_of(identity),
                     context={
                         "method": request.method,
                         "route": request.url.path,
@@ -309,18 +301,39 @@ async def _audit(
         )
 
 
+def _trigger_kind_of(identity: RequestIdentity) -> str:
+    """The trigger kind this module names for a refused request's record.
+
+    ``mcp`` for a refusal the MCP endpoint itself answered (its gate's 401 for a key
+    that does not verify, its trailing-slash 404): the request came through the
+    endpoint, and no tool call runs yet, so nothing else would say so. Inside a tool
+    call the kind is named ``api`` here and decided by ``record_audit``, which knows
+    whether the call came through the endpoint or from the built-in DevOps agent: the
+    policy's ``mcp`` caller covers both, and the DevOps agent's records stay ``api``.
+    """
+    if identity.caller == "mcp" and current_mcp_tool_call() is None:
+        return "mcp"
+    return "api"
+
+
 def _actor_of(request: Request, identity: RequestIdentity) -> UserActor | SystemActor:
-    """The authenticated user by their real id and name; nobody (both NULL) for a
-    request that did not authenticate -- never a name that looks like a user's."""
-    state = _state(request)
-    user_id = state.get(USER_ID_KEY)
-    username = state.get(USERNAME_KEY)
-    if identity.authentication is AuthenticationOutcome.AUTHENTICATED and isinstance(user_id, str) and isinstance(username, str):
-        try:
-            return UserActor(actor_user_id=uuid.UUID(user_id), actor_username=username)
-        except ValueError:
-            return SystemActor()
-    return SystemActor()
+    """The authenticated user by their real id and name, with the control plane API key
+    the request authenticated with when it used one; nobody (both NULL) for a request
+    that did not authenticate -- never a name that looks like a user's."""
+    authenticated = authenticated_identity(request.scope)
+    if identity.authentication is not AuthenticationOutcome.AUTHENTICATED or authenticated is None:
+        return SystemActor()
+    user_id, username, control_plane_api_key_id = authenticated
+    try:
+        return UserActor(
+            actor_user_id=uuid.UUID(user_id),
+            actor_username=username,
+            actor_control_plane_api_key_id=(
+                uuid.UUID(control_plane_api_key_id) if control_plane_api_key_id else None
+            ),
+        )
+    except ValueError:
+        return SystemActor()
 
 
 def _body_bytes(request: Request) -> bytes:

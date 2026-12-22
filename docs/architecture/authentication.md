@@ -35,7 +35,8 @@ setup of common identity providers, is the guide
 | Password | Local accounts | `POST /api/auth/login` | `control_plane/auth.py` |
 | Single sign-on | Accounts of the identity provider | `GET /api/auth/oidc/login` and `/callback` | `control_plane/oidc.py` |
 | Recovery link | An operator with a shell on the machine | `POST /api/auth/recovery/set-password` (a local account while password sign-in is on), `POST /api/auth/recovery/sign-in` (otherwise) | `control_plane/recovery.py` |
-| Control plane API key | Scripts and agents, as their user, until it expires (30 days by default, chosen when it is created, or never) | Every request (`Authorization: Bearer`) | `control_plane/auth.py` |
+| Control plane API key | Scripts and agents, as their user, until it expires (30 days by default; days, hours or never, chosen when it is created), from any address or only from the network addresses it is limited to | Every request (`Authorization: Bearer`) | `control_plane/auth.py` |
+| Two-part control plane API key (agent access by confirmation) | A person's own AI agent: the agent makes one half, the signed-in person confirms, the control plane gives the other half; for hours or days, at most 7 | Every request (`Authorization: Bearer <first half>.<second half>`) | `control_plane/agent_access.py`, `control_plane/control_plane_api_keys.py` |
 | Control plane API key made on the machine | A provisioning system or an agent, with a shell on the machine and nobody signing in | Every request (`Authorization: Bearer`) | `control_plane/recovery.py` (`api-key create --bypass-sign-in`), run by `onprem-ai-ctl api-key create --bypass-sign-in` |
 | Control plane API key provided as a secret | A provisioning system, from the first start, with nobody signing in | Every request (`Authorization: Bearer`) | `control_plane/provisioned_control_plane_api_key.py` |
 | First setup | The first administrator of a fresh install | `POST /api/auth/setup` | `control_plane/auth.py` |
@@ -60,6 +61,14 @@ are reached only when named on the key. API gateway keys are not privileged, rev
 a stored secret included: an API gateway key reaches only the API gateway, never the
 control plane's API.
 Revealing a stored API gateway key secret stays a session's.
+
+The MCP endpoint (`/mcp`, `/mcp/flat`) takes a control plane API key only, never a
+session. Its gate (`control_plane/mcp_endpoint.py`) verifies the key of every request
+with the routes' own check (`verify_bearer_control_plane_api_key` in
+`control_plane/auth.py`) before the protocol layer answers anything, the tool list
+included: a missing key, or one that is unknown, revoked, expired, presented from an
+address outside its limit, or whose account may not act, is answered 401 with the `WWW-Authenticate: Bearer` challenge and the same
+reason a route gives. The route call behind a tool verifies the key again.
 
 ## Permissions and roles
 
@@ -117,7 +126,8 @@ What an account may do is decided by its roles (`control_plane/permissions.py`):
 
 Every route under `/api/v1/control-plane/api-keys/` needs `control-plane-api-keys:write`,
 a privileged permission (see **Scopes**): a key reaches it only when an administrator
-named it on the key, and then makes keys with at most its own scopes. A deployment that
+named it on the key, and then makes keys with at most its own scopes, its own expiry
+and its own address limit (see **Address limit and lifetime of a key**). A deployment that
 is operated with nobody signing in gets its first key from the machine or from its own
 configuration (see "Control plane API keys without a person" below); the trust boundary
 of those paths is the deployment's configuration and the machine, as it is for recovery
@@ -343,7 +353,8 @@ Checked on every request (`_session_user` and `_control_plane_api_key_user` in
 (`control_plane/socketio_server.py`):
 
 - the session is younger than the session length, or the control plane API key is
-  neither revoked nor past its `expires_at`;
+  neither revoked nor past its `expires_at`, and the request comes from an address
+  inside the key's `allowed_source_ranges` when it has them;
 - the account exists, is active, and is a person (a service account acts only through
   its control plane API keys);
 - a browser session started after the account's last password change (see
@@ -501,6 +512,177 @@ roles allow **and** its scopes name (`narrowed_by_key_scopes` in
   longer changes model catalogs; it reads them as before. A script that pushes catalogs
   needs a new key that names `model-catalog:write`.
 
+## Address limit and lifetime of a key
+
+Both are chosen when the key is created (`POST /api/v1/control-plane/api-keys/create`)
+and never change.
+
+- **Lifetime.** `lifetime_days` (1 to 3650, 30 when nothing is given, `null` for a key
+  that never expires) or `lifetime_hours` (1 to 168), never both: a request that names
+  both is refused with 422, `lifetime_days: null` included. The row stores the moment
+  (`expires_at`), whichever unit was given.
+- **Address limit.** `allowed_source_ranges` names the network addresses the key works
+  from: up to 8 entries, each one IPv4 or IPv6 address or a CIDR range
+  (`control_plane/source_ranges.py`). An address is stored as its range (`/32`, `/128`),
+  and an IPv4 address written as IPv6 (`::ffff:203.0.113.7`) as the IPv4 one. No limit is
+  NULL: an empty list and a range that holds every address (`0.0.0.0/0`, `::/0`) are
+  refused, so "no limit" has one spelling. A range with host bits set (`10.0.0.5/24`)
+  and a scope id (`fe80::1%eth0`) are refused with the entry to give instead.
+- **The check** is in the one place that verifies a key (`_control_plane_api_key_user` in
+  `control_plane/auth.py`), so it holds for the API, the MCP endpoint and git alike. The
+  address compared is the one `source_address_of` answers
+  (`control_plane/request_identity.py`): for an MCP tool call the agent's own address,
+  otherwise the peer of the request's connection. A request from outside the limit, or
+  whose address is not known, is refused with 401. The refusal names the key and the
+  address the request came from, never the addresses the key works from, and it does
+  not count as a use of the key (`last_used_at` stays). It is a rejected credential for
+  the error trace policy, like an expired key: no error report, one `request.refused`
+  audit record with the reason and the address.
+- **A key never makes a key that can do more, live longer or work from more addresses
+  than itself.** A request made with a key is held to three rules, each refused with 422
+  and no key made: the new key's scopes are ones the requesting key can use, it expires
+  no later than the requesting key, and, when the requesting key has an address limit,
+  the new key's `allowed_source_ranges` are given and each lies inside one of the
+  requesting key's ranges. A browser session is bounded by the account's roles only.
+- The key list answers each key's `allowed_source_ranges` and, as
+  `request_source_address`, the address the list request itself came from as the control
+  plane sees it, for a form to prefill the limit with.
+- A key made on the machine or provided as a secret has no address limit.
+
+## Agent access by confirmation
+
+A person connects their own AI agent to the MCP endpoint without creating or copying a
+key. The key that results is an ordinary `control_plane_api_keys` row, so the list,
+revocation, scopes, expiry, the address limit and the audit log apply to it unchanged.
+No table, no column and no route open to anyone belongs to it
+(`control_plane/agent_access.py`, `control_plane/control_plane_api_keys.py`).
+
+1. **The instructions.** `GET /api/v1/control-plane/api-keys/agent-access-instructions/get`
+   (permission `control-plane-api-keys:write`, as the key list) answers Markdown text
+   written for the agent, and when its ticket ends. The text is
+   `control_plane/agent_access_instructions.md` with this control plane's values put
+   in: the address the request reached it on, the MCP endpoint, the calling account's
+   username and its ticket. Calling the route writes nothing.
+2. **The ticket** is a signed value naming the account, valid for 15 minutes. It is made
+   and checked the way a recovery link is (`URLSafeTimedSerializer` with the session
+   secret) under its own purpose label, `onprem-ai:control-plane:agent-access-ticket:v1`,
+   so a ticket is no recovery link and no session cookie. It is not stored and not
+   single use: one ticket serves every request of its account within its 15 minutes,
+   and alone it opens nothing.
+3. **The first half** is made by the agent: `onprem-cp-` and 30 random bytes as url-safe
+   base64, kept in a file only the agent's user reads. The agent answers with a link,
+   `/mcp-access/confirm#agent-key-half-digest=<digest>&ticket=<ticket>&name=<name>`. The
+   values are in the fragment, which a browser never sends, so no server logs them. The
+   digest is the lowercase hex SHA-256 of the first half's UTF-8 bytes: the control
+   plane never learns the half itself.
+4. **The confirmation** is `POST /api/v1/control-plane/api-keys/create` with
+   `agent_key_half_digest` and `agent_access_ticket`, by the signed-in person (or by a
+   caller with a key that holds `control-plane-api-keys:write`, under the rules every
+   key-made key is held to). A ticket that is expired, not this control plane's or
+   another account's is refused with 403, and a digest that is not 64 lowercase hex
+   characters with 422, each with the next step: copy the instructions again.
+5. **The second half** is made by the control plane and answered once, as
+   `key_second_half` (`key` is null): the first 8 characters of the base32 text
+   (RFC 4648 alphabet, uppercase) of HMAC-SHA-256 over the first half's digest. The
+   HMAC's key is HMAC-SHA-256 of the purpose label
+   `onprem-ai:control-plane:agent-key-second-half:v1` under the session secret. It
+   cannot be predicted without that secret, and it is worth exactly as long as the
+   key's row.
+6. **The key** is `<first half>.<second half>`. Neither half can contain a dot. The one
+   function that digests a key (`hash_control_plane_api_key` in `control_plane/auth.py`)
+   splits a presented value at its last dot when eight base32 characters follow it, and
+   digests every other value whole: the API, the MCP endpoint and git take a two-part
+   key wherever they take a key, and a key a provisioning system made keeps its digest.
+   The text the stored digest is made of (`<digest of the first half>.<second half>`)
+   has that shape itself, so presenting it misses: the digest from the agent's link
+   and the code together are not a key.
+
+**What is stored:** `key_digest`, the SHA-256 of `<digest of the first half>.<second
+half>`, with `key_prefix` NULL and no stored copy, as for a key provided as a secret.
+Neither half, no digest of one half, no ticket and no marker is stored. The audit
+record `control-plane-api-key.create` says `two_part_key: true`; the audit log drops a
+parameter named `key_second_half`, `agent_key_half_digest` or `agent_access_ticket`,
+and an error report's captured request leaves them and `password` out.
+
+**A link works once.** The same first half always gives the same `key_digest`, which is
+unique, and rows are never deleted. A second request with the same digest is refused
+with 409, "This link has been used already", in the same words for every account and
+without naming the key. The route checks before it writes, and two requests at the
+same moment end the same way: the one that loses the unique `key_digest` is answered
+the same refusal.
+
+**A two-part key always ends.** A lifetime must be given. One that ends later than 168
+hours (in hours or in days), `lifetime_days: null`, and one that ends later than 24
+hours without `allowed_source_ranges` are refused with 422. `store_secret_value` is
+refused: the control plane never has the whole key.
+
+**The confirmation of identity.** A browser session that makes a two-part key is asked
+to confirm that it is still the same person (`confirm_own_identity` in
+`control_plane/auth.py`: the account's password, or for an account without one a
+sign-in within the last 10 minutes; refused with 403 and the next step, and with the
+response header `X-Onprem-Ai-Confirm-Identity`, `password` or `recent-sign-in`, which
+tells a page which confirmation to ask for, so no page reads the sentence), unless
+`allowed_source_ranges` is exactly the address the request itself comes from, as one
+range. So a person who is brought to confirm a link they did not ask for gives access
+from their own address only, and the code that completes the key is shown to them, not
+to whoever made the link. A request made with a key is not asked: the requesting key's
+own address limit binds the new key.
+
+The key list answers what the confirm page offers, so the page computes nothing:
+`agent_access_lifetime_hour_choices` (1, 8, 24, 72, 168),
+`agent_access_default_lifetime_hours` (8),
+`agent_access_lifetime_hours_without_address_limit` (24) and `read_only_scope_choices`,
+the account's permissions that end in `:read` and are not privileged.
+
+**The pages.** Settings → MCP access (`McpAccessPage.vue`) has the button "Copy
+instructions for my AI agent": it reads the instructions, copies the text and shows
+until when its ticket is valid. The confirm page (`AgentAccessConfirmPage.vue`, route
+`/mcp-access/confirm`, sign-in required) reads the link's three values from the
+address's fragment and the key list for the facts above. Opening it sends no command.
+Its fields are Access name, Allowed IPs (prefilled with `request_source_address`),
+Expires in and Permission scope; "Allow access" sends the create command, and the code
+(`key_second_half`) is shown once, in the page's state only. A link without all three
+values draws the form disabled. The scope picker and the "Allowed IPs" field are shared
+with the create dialog (`ControlPlaneApiKeyScopePicker.vue`,
+`AllowedSourceRangesField.vue`).
+
+The page does not decide when the password is needed, and draws no password field at
+first. When the control plane refuses "Allow access" with
+`X-Onprem-Ai-Confirm-Identity: password`, the page draws the field "Your password"
+with the refusal's sentence as its reason, keeps the other fields as filled, and the
+next "Allow access" sends the password. A password that is not correct answers the
+same header: the field stays, emptied, with the new sentence. With `recent-sign-in`
+no field is drawn, and the sentence, which says to sign out and sign in again, is
+shown as every other refusal.
+
+**The scope picker.** "Permission scope" has four choices: "Same scope as you" (`all-of-account`
+and every privileged permission the account holds), "Same scope as you, without
+privileged permissions" (`all-of-account`), "Read only" (`read_only_scope_choices`) and
+"Custom scope" (the permissions ticked). The account's two permission lists, ordinary
+and privileged, are in a part that "Show permissions" opens; it is closed at first, and
+"Custom scope" opens it. The ticks show what the choice gives the key, a line beside
+the button counts them, and a changed tick makes the choice "Custom scope", starting
+from the ticks that were shown. The create dialog starts with "Same scope as you,
+without privileged permissions". The confirm page starts with "Same scope as you": the
+person's own agent gets what the person may do, and "Allow access" waits until the
+key list answered the account's privileged permissions.
+
+**The link across the sign-in.** The fragment never leaves the browser, also when the
+person has to sign in first. A browser without a session is sent to the login page
+with the page to come back to as its `redirect` value, and with single sign-on that
+value goes on to `GET /api/auth/oidc/login` as `return_to`; neither ever holds a
+fragment. `buildLoginPathWithRedirect` (`utils/authRedirect.ts`), the one function that
+builds the login address for the router's guard and for a session that ended
+mid-page, cuts the fragment off and keeps it in the tab's `sessionStorage`: one entry,
+holding the path and the fragment, replaced or cleared by the next sign-in target.
+`sessionStorage` belongs to one tab and one origin and survives the trip to the
+identity provider and back, so the password sign-in and single sign-on work alike.
+After the sign-in the confirm page takes the entry for its own path
+(`takeKeptFragment`, which removes it: one use) and puts the fragment back into the
+address, so a reload still has it. A browser that refuses `sessionStorage` signs in
+all the same and arrives without the fragment; the page then says the link is
+incomplete, and the person opens the agent's link again, now signed in.
+
 ## API gateway keys
 
 An API gateway key authenticates a client of the inference API at the API gateway, not
@@ -552,7 +734,11 @@ checking (`api_gateway/api_key_auth.py`).
 
 Every audit record of a request names the account that acted and, when a control plane
 API key authenticated the request, the key (`actor_control_plane_api_key_id`, NULL for a
-browser session): the same for a refused request.
+browser session): the same for a refused request. The audit log's list answers the
+key's name beside the id (`actor_control_plane_api_key_name`). A record of an action an
+agent took through the MCP endpoint carries `trigger_kind` `mcp` and, as `client_ip`,
+the agent's address; every other request is `api`
+([Audit log](audit-log.md), Triggers).
 
 | Event | Action | Notes |
 |---|---|---|
@@ -562,7 +748,9 @@ browser session): the same for a refused request.
 | First setup | `auth.login` | |
 | A recovery link made | `auth.recovery-link-issued` | The account; never the token |
 | A password set with a recovery link | `auth.recovery-set-password` | The account; never the token or the password |
+| A control plane API key made by a request | `control-plane-api-key.create` | The account, the key it was made with when one was, and the address the request came from; the parameters hold the new key's name, scopes, lifetime (`lifetime_days` or `lifetime_hours`, as given), `allowed_source_ranges` and `two_part_key` (whether the caller made the key's first half itself); never the key, a half of it, a digest or the ticket |
 | A control plane API key made on the machine or provided as a secret | `control-plane-api-key.create` | The system actor; the account and the key's name; never the key or its digest |
+| A key that does not verify: unknown, revoked, expired, or presented from an address outside its limit | `request.refused` | No account (the credential was rejected); `outcome_reason` names the key when it is real, and `client_ip` the address |
 | Single sign-on settings changed | `settings.single-sign-on.update` | Whether the client secret was replaced, never the secret |
 | Account deactivated or reactivated | `user.deactivate`, `user.reactivate` | |
 | A stored API gateway key secret revealed | `api-gateway-key.reveal-secret` | The key; never the secret |
@@ -577,11 +765,12 @@ browser session): the same for a refused request.
 | Accounts, their kind, their passwords and when they last changed, their link to the identity provider, their last sign-in | `users` |
 | The roles each account holds | `user_roles` |
 | What each role allows | `control_plane/permissions.py` (code, served by `list-roles`) |
-| Control plane API keys | `control_plane_api_keys` (digest only, `expires_at` and `scopes`; `key_prefix` NULL for a key provided as a secret) |
+| Control plane API keys | `control_plane_api_keys` (digest only, `expires_at` and `scopes`; `key_prefix` NULL for a key provided as a secret and for a two-part key, whose digest is the digest of both halves; `allowed_source_ranges`, the network ranges the key works from, NULL for any address) |
 | A control plane API key provided as a secret | The deployment's `PROVISIONED_CONTROL_PLANE_API_KEY_*` settings and its digest file, until its row is created |
 | The session length | `control_plane_settings.session_max_age_seconds`, or `SESSION_MAX_AGE` |
 | Login methods and identity provider settings | `control_plane_settings`, or the deployment's environment |
 | The client secret | `control_plane_secrets` row `oidc_client_secret` (encrypted), or `OIDC_CLIENT_SECRET_FILE` |
 | API gateway keys | `api_gateway_keys` (digest; `encrypted_secret_value` only when the stored API key secret was chosen) |
+| The ticket of the agent access instructions, the second half of a two-part key | Nowhere: both are computed from the session secret (`SESSION_SECRET_FILE`), each under its own purpose label, and checked by computing them again |
 | A browser session, a sign-in in progress | The signed session cookie |
 | Who signed in, who was refused, who changed what | `control_plane_audit_log` |

@@ -17,6 +17,7 @@ export const RouteNames = {
   Deploy: 'deploy',
   Deployments: 'deployments',
   McpAccess: 'mcp-access',
+  AgentAccessConfirm: 'agent-access-confirm',
   Apis: 'apis',
   Config: 'config',
   Status: 'status',

@@ -56,6 +56,7 @@ from control_plane.auth import require_permission
 from control_plane.database import get_session
 from control_plane.models import ControlPlaneSecretRow, ControlPlaneSettingsRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 
 logger = logging.getLogger("uvicorn.error")
@@ -247,7 +248,7 @@ def _api_trigger(route: str) -> AuditTrigger:
 
 
 def _client_ip_of(http_request: Request) -> str | None:
-    return http_request.client.host if http_request.client else None
+    return source_address_of(http_request)
 
 
 async def _read_stored_or_refuse(database_session: AsyncSession) -> StoredAlertNotifications:

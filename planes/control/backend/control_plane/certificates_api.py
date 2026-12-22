@@ -12,7 +12,7 @@ nothing.
 
 An administrator changes three things from the card, each audited. A browser
 session confirms each with the administrator's own password
-(``auth.confirm_administrator_identity``); a control plane API key is its own
+(``auth.confirm_own_identity``); a control plane API key is its own
 credential, and rotating the root needs the privileged scope
 certificates:rotate-root named on the key:
 
@@ -51,7 +51,7 @@ from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import (
-    confirm_administrator_identity,
+    confirm_own_identity,
     require_permission,
 )
 from control_plane.permissions import Permission
@@ -999,7 +999,7 @@ async def rotate_root_certificate(
     A browser session confirms with the administrator's password; a control plane API
     key needs certificates:rotate-root named in its scopes, which is its confirmation."""
     if user.authentication_method is AuthenticationMethod.SESSION:
-        await confirm_administrator_identity(
+        await confirm_own_identity(
             request, database_session, user, body.password, "Rotating the root certificate"
         )
     try:
@@ -1099,7 +1099,7 @@ async def upload_certificate(
     certificate itself uploads with an administrator's control plane API key, which is
     its credential."""
     if user.authentication_method is AuthenticationMethod.SESSION:
-        await confirm_administrator_identity(
+        await confirm_own_identity(
             request, database_session, user, body.password, "Uploading a certificate"
         )
     now = datetime.now(UTC)
@@ -1184,7 +1184,7 @@ async def set_certificate_source(
     confirms with the administrator's password; a provisioner uses an administrator's
     control plane API key, which is its credential, as for an upload."""
     if user.authentication_method is AuthenticationMethod.SESSION:
-        await confirm_administrator_identity(
+        await confirm_own_identity(
             request, database_session, user, body.password, "Changing the certificate source"
         )
     now = datetime.now(UTC)

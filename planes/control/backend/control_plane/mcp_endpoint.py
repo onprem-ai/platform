@@ -2,7 +2,9 @@
 
 ``/mcp`` and ``/mcp/flat`` speak the Model Context Protocol's streamable HTTP
 transport (the official ``mcp`` SDK, stateless, JSON responses) and are gated by
-the control plane API keys of ``control_plane.control_plane_api_keys``. Nothing here is
+the control plane API keys of ``control_plane.control_plane_api_keys``: the gate
+verifies the key of every request before the protocol layer answers anything, the
+tool list included, and the route call behind a tool verifies it again. Nothing here is
 written per operation: one catalog is generated from the application, and two
 views of it are served.
 
@@ -77,7 +79,7 @@ from typing import Any, Literal
 
 import httpx
 import mcp_types as types
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from fastapi.dependencies.models import Dependant
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -92,7 +94,8 @@ from starlette.routing import BaseRoute, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from control_plane.agent_skills import SkillPlacement, list_skill_placements, read_skill
-from control_plane.auth import require_user
+from control_plane import database
+from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
 from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
 from control_plane.jmespath_selection import (
@@ -105,7 +108,7 @@ from control_plane.jmespath_selection import (
 )
 from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
-from control_plane.request_identity import mark_rejected, mark_unauthenticated, mcp_tool_call
+from control_plane.request_identity import mark_unauthenticated, mcp_tool_call
 from control_plane.short_rows import SHORT_ROWS_KEY
 from control_plane.text_sections import (
     LONG_ANSWER_CHARACTERS,
@@ -1545,7 +1548,7 @@ class ControlPlaneMcpServer:
     ) -> types.CallToolResult:
         tool_arguments = params.arguments or {}
         client = getattr(context.request, "client", None)
-        with mcp_tool_call(getattr(client, "host", None)):
+        with mcp_tool_call(getattr(client, "host", None), through_mcp_endpoint=True):
             return await self._call_tool_as(context, params, tool_arguments)
 
     async def _call_tool_as(
@@ -2049,52 +2052,63 @@ class ControlPlaneMcpServer:
         return _text_result(result, is_error=True)
 
 
-class _RequireBearerToken:
-    """Refuses a request without ``Authorization: Bearer`` before the MCP layer.
+class _RequireControlPlaneApiKey:
+    """Verifies the request's control plane API key before the MCP layer sees it.
 
-    The route calls behind every tool check the control plane API key themselves;
-    this only turns a missing credential into the HTTP 401 an MCP client expects,
-    with the ``WWW-Authenticate`` challenge, instead of a protocol-level error. The
-    request is marked for the error trace policy: no Authorization header is
+    Every request to the endpoint -- ``initialize``, ``tools/list``, a tool call --
+    passes only with a key that verifies: known, not revoked, not expired, its account
+    active and allowed by the single sign-on rule (``control_plane.auth``, the check
+    every route makes). Anything else is answered here with HTTP 401, the
+    ``WWW-Authenticate`` challenge an MCP client expects and the reason, and never
+    reaches the protocol layer, so the tool list is answered to nobody without a key
+    that works. The route call behind a tool still verifies the key itself.
+
+    The request is marked for the error trace policy: no Authorization header is
     unauthenticated (a browser session is not a credential this endpoint takes), a
-    header with another scheme is a credential that does not verify.
+    header that is not a key that verifies is rejected, a key that verifies is
+    authenticated.
     """
 
     def __init__(self, app: ASGIApp) -> None:
         self._app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers") or [])
-            authorization = headers.get(b"authorization", b"").decode("latin-1")
-            if not authorization.lower().startswith("bearer "):
-                if authorization:
-                    mark_rejected(scope)
-                else:
-                    mark_unauthenticated(scope)
-                body = json.dumps(
-                    {
-                        "detail": (
-                            "The MCP endpoint requires 'Authorization: Bearer "
-                            "<control plane API key>'. Create a control plane "
-                            "API key under Settings → MCP access."
-                        )
-                    }
-                ).encode("utf-8")
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 401,
-                        "headers": [
-                            (b"content-type", b"application/json"),
-                            (b"www-authenticate", b"Bearer"),
-                            (b"content-length", str(len(body)).encode("ascii")),
-                        ],
-                    }
-                )
-                await send({"type": "http.response.body", "body": body})
-                return
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        request = Request(scope, receive)
+        if not request.headers.get("authorization"):
+            mark_unauthenticated(scope)
+            await self._refuse(
+                send,
+                status.HTTP_401_UNAUTHORIZED,
+                "The MCP endpoint requires 'Authorization: Bearer <control plane API "
+                "key>'. Create a control plane API key under Settings → MCP access.",
+            )
+            return
+        try:
+            # The database the routes themselves read, looked up per request.
+            await verify_bearer_control_plane_api_key(request, database.session_factory)
+        except HTTPException as refused:
+            await self._refuse(send, refused.status_code, refused.detail)
+            return
         await self._app(scope, receive, send)
+
+    @staticmethod
+    async def _refuse(send: Send, status_code: int, detail: Any) -> None:
+        body = json.dumps({"detail": detail}).encode("utf-8")
+        await send(
+            {
+                "type": "http.response.start",
+                "status": status_code,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"www-authenticate", b"Bearer"),
+                    (b"content-length", str(len(body)).encode("ascii")),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 class _NotServedWithTrailingSlash:
@@ -2130,8 +2144,8 @@ class _TracedFailures:
     """Sends every failed answer of an MCP path through the error trace policy.
 
     A success streams through untouched. A failure (status 400 or above) is held until
-    it is complete, traced with its own sentence -- the 401 of a missing credential,
-    the 404 of a trailing slash, a request the protocol layer refused -- and sent with
+    it is complete, traced with its own sentence -- the 401 of a missing credential or
+    of a key that does not verify, the 404 of a trailing slash, a request the protocol layer refused -- and sent with
     ``error_report_id`` added to its JSON body when the policy wrote a report. Each
     tool call's own route call is traced where it runs, as the ``mcp`` caller's.
     """
@@ -2224,8 +2238,9 @@ def build_mcp_application(
     and the control plane keeps no MCP session between requests, so any
     control-plane backend instance answers any call -- the control plane stays
     stateless. DNS-rebinding protection is left to the control plane's own host
-    handling: the endpoint answers only authenticated calls, and the in-process tool
-    calls never leave the process.
+    handling: the endpoint answers only calls whose control plane API key verifies
+    (``_RequireControlPlaneApiKey``), and the in-process tool calls never leave the
+    process.
     """
     client = httpx.AsyncClient(  # noqa: TID251 -- in process over ASGI, never a network connection
         # raise_app_exceptions=False: a route's unexpected failure is answered by the
@@ -2249,12 +2264,12 @@ def build_mcp_application(
     routes: list[BaseRoute] = [
         Route(
             MCP_PATH,
-            endpoint=_TracedFailures(_RequireBearerToken(hierarchical), MCP_PATH),
+            endpoint=_TracedFailures(_RequireControlPlaneApiKey(hierarchical), MCP_PATH),
             include_in_schema=False,
         ),
         Route(
             MCP_FLAT_PATH,
-            endpoint=_TracedFailures(_RequireBearerToken(flat), MCP_FLAT_PATH),
+            endpoint=_TracedFailures(_RequireControlPlaneApiKey(flat), MCP_FLAT_PATH),
             include_in_schema=False,
         ),
         Route(

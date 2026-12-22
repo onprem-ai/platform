@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.audit import AUDIT_ACTIONS, AuditRecord, audit_record_of_row
+from control_plane.audit import AUDIT_ACTIONS, AuditRecord, audit_records_of_rows
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -58,9 +58,10 @@ class AuditLogListRequest(BaseModel):
     trigger_kind: str | None = Field(
         default=None,
         description=(
-            "Only records fired this way: 'api' (an HTTP API request), 'grpc' (a message "
-            "from an inference node), or 'internal' (the control plane's own code). Omit for "
-            "every kind."
+            "Only records fired this way: 'api' (an HTTP API request, from a browser "
+            "session or a script), 'mcp' (a tool call an agent made through the MCP "
+            "endpoint, /mcp or /mcp/flat), 'grpc' (a message from an inference node), or "
+            "'internal' (the control plane's own code). Omit for every kind."
         ),
     )
     action: str | None = Field(
@@ -153,7 +154,9 @@ async def list_audit_log(
     Admin-only: the trail names users; reading it is an admin capability.
     The filters compose (actor + node + time window + action + trigger
     kind), the cursor is the oldest record's id from the previous page, and
-    the response carries the full record shape.
+    the response carries the full record shape. A record of an action taken with a
+    control plane API key names the key by id and by name, and one an agent took
+    through the MCP endpoint carries the trigger kind 'mcp'.
     """
     query = select(ControlPlaneAuditLogRow).order_by(
         ControlPlaneAuditLogRow.occurred_at.desc()
@@ -229,7 +232,7 @@ async def list_audit_log(
         next_cursor = rows[-1].audit_log_id
 
     return AuditLogListResponse(
-        records=[audit_record_of_row(row) for row in rows],
+        records=await audit_records_of_rows(database_session, rows),
         next_cursor=next_cursor,
     )
 

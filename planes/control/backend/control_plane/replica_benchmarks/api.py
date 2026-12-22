@@ -116,6 +116,7 @@ from control_plane.replica_jobs.plans import (
     store_replica_job_plan,
 )
 from control_plane.replica_placement import inference_node_gpus
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
@@ -496,7 +497,7 @@ async def start_replica_benchmark(
             context={"method": "POST", "route": "/api/v1/inference-services/replicas/benchmark/start", "request_id": str(uuid.uuid4())},
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=target.inference_node_id,
         routing_model_id=target.routing_model_id,
         targets=[
@@ -571,7 +572,7 @@ async def cancel_replica_benchmark(
             context={"method": "POST", "route": "/api/v1/inference-services/replicas/benchmark/cancel", "request_id": str(uuid.uuid4())},
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=target.inference_node_id,
         routing_model_id=target.routing_model_id,
         targets=[

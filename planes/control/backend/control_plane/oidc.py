@@ -57,6 +57,7 @@ from control_plane.models import UserRoleRow, UserRow
 from control_plane.outbound_http import certificate_failure_layout
 from control_plane.permissions import Role
 from control_plane.redaction import redact_text
+from control_plane.request_identity import source_address_of
 from control_plane.sessions import start_session
 from control_plane.smoke_test_failures import operator_message
 from control_plane.trusted_certificate_authorities import (
@@ -410,7 +411,7 @@ def _trigger(route: str) -> AuditTrigger:
 
 
 def _client_ip(request: Request) -> str | None:
-    return request.client.host if request.client else None
+    return source_address_of(request)
 
 
 async def _refuse(request: Request, failure: SingleSignOnFailure, route: str) -> None:

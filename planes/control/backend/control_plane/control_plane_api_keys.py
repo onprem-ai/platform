@@ -11,9 +11,24 @@ body of the creation response, exactly once.
 Every command here needs control-plane-api-keys:write, a privileged permission: a
 control plane API key reaches it only when its scopes name it
 (``control_plane.permissions.PRIVILEGED_PERMISSIONS``), so a key that leaks without it
-cannot make another. A key that holds it makes keys with at most its own scopes. Revocation is the only way a control plane
-API key stops working -- there is no delete, so the record and the audit trail keep
-answering "which client was this, and when did it stop?".
+cannot make another. A key that holds it makes keys with at most its own scopes, its
+own expiry and its own address limit. Revocation is the only way a control plane
+API key stops working before its expiry -- there is no delete, so the record and the
+audit trail keep answering "which client was this, and when did it stop?".
+
+A key may be limited to the network addresses it works from
+(``allowed_source_ranges``, ``control_plane.source_ranges``): the key verifier refuses
+it from any other address. Its lifetime is given in days or in hours.
+
+A two-part key is one the control plane never sees whole (``control_plane.agent_access``):
+the caller makes the first half and sends only its SHA-256 digest
+(``agent_key_half_digest``) with a ticket from the agent access instructions; the
+control plane answers the second half, once. Stored is the digest of both
+(``control_plane.auth.two_part_control_plane_api_key_digest``) and nothing else: no
+half, no marker, no display prefix. A two-part key always ends, after at most
+``MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS``, and after at most
+``TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT`` when it works from any address.
+The same digest makes a key one time, so a link works once.
 
 A user may opt in, per key and only at creation (the one moment the key exists to
 store), to keeping an encrypted copy in ``encrypted_secret_value``: AES-GCM under the
@@ -34,17 +49,29 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_access import (
+    AGENT_KEY_HALF_DIGEST_PATTERN,
+    COPY_THE_INSTRUCTIONS_AGAIN,
+    AgentAccessTicketRefused,
+    agent_access_instructions,
+    check_agent_access_ticket,
+    issue_agent_access_ticket,
+    key_second_half,
+)
 from control_plane.audit import AuditTarget, AuditTrigger, SystemActor, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import (
+    confirm_own_identity,
     control_plane_api_key_has_expired,
     hash_control_plane_api_key,
     holds_permission,
     require_permission,
+    two_part_control_plane_api_key_digest,
 )
 from control_plane.permissions import (
     KEY_SCOPE_ALL_OF_ACCOUNT,
@@ -59,13 +86,22 @@ from control_plane.config_encryption import (
     decrypt_under_config_encryption_key,
     encrypt_under_config_encryption_key,
 )
+from control_plane.certificate_authority import active_root
 from control_plane.database import get_session
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.mcp_endpoint import MCP_FLAT_PATH, MCP_PATH
 from control_plane.models import ControlPlaneApiKeyRow, UserRow
-from control_plane.request_identity import AuthenticationMethod
+from control_plane.request_identity import AuthenticationMethod, source_address_of
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
+from control_plane.smoke_test_failures import operator_message
+from control_plane.source_ranges import (
+    MAXIMUM_SOURCE_RANGES,
+    SourceRangesRefused,
+    normalized_source_ranges,
+    source_range_of_address,
+    source_ranges_are_within,
+)
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -93,6 +129,22 @@ DEFAULT_CONTROL_PLANE_API_KEY_LIFETIME_DAYS = 30
 MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_DAYS = 3650
 #: The lifetimes the create dialog offers, in days; None is "never expires".
 CONTROL_PLANE_API_KEY_LIFETIME_DAY_CHOICES: list[int | None] = [7, 30, 90, 365, None]
+#: The longest lifetime a key may be given in hours: seven days. A longer one is given
+#: in days.
+MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS = 168
+
+#: The longest a two-part key works when it has no address limit, in hours: a key that
+#: works from any address is given for a day at most.
+TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT = 24
+#: The lifetimes the agent access confirm page offers, in hours: 1 hour, 8 hours, 1 day,
+#: 3 days, 7 days.
+AGENT_ACCESS_LIFETIME_HOUR_CHOICES: list[int] = [1, 8, 24, 72, 168]
+#: The lifetime the agent access confirm page preselects, in hours.
+AGENT_ACCESS_DEFAULT_LIFETIME_HOURS = 8
+
+#: The first line of every refusal to create a key that is laid out as an operator
+#: message.
+_NOT_CREATED = "The control plane API key was not created."
 
 #: How much random material a control plane API key carries: 30 bytes as url-safe
 #: base64 is 40 characters -- far past anything guessable, short enough to paste.
@@ -149,6 +201,32 @@ class ControlPlaneApiKeyRefused(Exception):
     def __init__(self, message: str, *, name_taken: bool) -> None:
         super().__init__(message)
         self.name_taken = name_taken
+
+
+class AgentAccessTicketNotAccepted(ControlPlaneApiKeyRefused):
+    """The ticket of a two-part key's request is expired, not this control plane's, or
+    another account's; the message says which and the next step."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, name_taken=False)
+
+
+class AgentAccessLinkUsed(ControlPlaneApiKeyRefused):
+    """A two-part key was asked for with a first half that made a key before: a link
+    works one time. The message is the same for every account and names no key."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            operator_message(
+                "This link has been used already.",
+                [
+                    "a control plane API key was made with it before, and a link "
+                    "works one time"
+                ],
+                [COPY_THE_INSTRUCTIONS_AGAIN],
+            ),
+            name_taken=False,
+        )
 
 
 def refuse_scopes_outside_the_vocabulary(scopes: list[str]) -> None:
@@ -218,13 +296,64 @@ def refuse_scopes_the_creating_key_does_not_hold(user: User, scopes: list[str]) 
         )
 
 
+class ControlPlaneApiKeyLifetime(BaseModel):
+    """How long a new control plane API key works, in the unit it was asked for: days,
+    hours, or neither, which is a key that never expires. Never both: one lifetime has
+    one spelling."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    lifetime_days: int | None = None
+    lifetime_hours: int | None = None
+
+    @model_validator(mode="after")
+    def given_in_one_unit(self) -> "ControlPlaneApiKeyLifetime":
+        if self.lifetime_days is not None and self.lifetime_hours is not None:
+            raise ValueError("a lifetime is given in days or in hours, never both")
+        return self
+
+    def duration(self) -> timedelta | None:
+        """The lifetime as a duration; None for a key that never expires."""
+        if self.lifetime_hours is not None:
+            return timedelta(hours=self.lifetime_hours)
+        if self.lifetime_days is not None:
+            return timedelta(days=self.lifetime_days)
+        return None
+
+    def audit_parameters(self) -> dict[str, int | None]:
+        """The lifetime as the audit record of the key's creation carries it: under the
+        field it was given in, so ``lifetime_hours`` for hours, and ``lifetime_days``
+        otherwise, where null says the key never expires. One of the two, never both: a
+        null beside the other would read as "never expires"."""
+        if self.lifetime_hours is not None:
+            return {"lifetime_hours": self.lifetime_hours}
+        return {"lifetime_days": self.lifetime_days}
+
+
+def _longest_lifetime_words(remaining: timedelta) -> str | None:
+    """The longest lifetime a key that expires in ``remaining`` can give a key it makes,
+    as the request fields name it; None when less than an hour is left, which is shorter
+    than any lifetime the create command takes."""
+    whole_hours = int(remaining.total_seconds() // 3600)
+    if whole_hours < 1:
+        return None
+    hours_words = (
+        f"lifetime_hours of at most {whole_hours}"
+        if whole_hours <= MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS
+        else None
+    )
+    days_words = f"lifetime_days of at most {remaining.days}" if remaining.days >= 1 else None
+    return " or ".join(words for words in (days_words, hours_words) if words is not None)
+
+
 async def refuse_a_lifetime_beyond_the_creating_key(
-    database_session: AsyncSession, user: User, lifetime_days: int | None
+    database_session: AsyncSession, user: User, lifetime: ControlPlaneApiKeyLifetime
 ) -> None:
     """Raise ``ControlPlaneApiKeyRefused`` when a request made with a control plane API
     key asks for a new key that would work longer than the requesting key does: a key
     that will expire, or is revoked tomorrow, never leaves a key behind that outlives
-    it by its own choice. A browser session passes here."""
+    it by its own choice. The lifetime is compared as a duration, whichever unit it was
+    given in. A browser session passes here."""
     if user.control_plane_api_key_id is None:
         return
     creating_key = await database_session.get(ControlPlaneApiKeyRow, user.control_plane_api_key_id)
@@ -235,14 +364,76 @@ async def refuse_a_lifetime_beyond_the_creating_key(
         if creating_key.expires_at.tzinfo is not None
         else creating_key.expires_at.replace(tzinfo=UTC)
     )
-    if lifetime_days is not None and datetime.now(UTC) + timedelta(days=lifetime_days) <= creating_expires_at:
+    duration = lifetime.duration()
+    now = datetime.now(UTC)
+    if duration is not None and now + duration <= creating_expires_at:
         return
-    remaining_days = max((creating_expires_at - datetime.now(UTC)).days, 0)
+    in_the_browser = (
+        "create the key in the browser under Settings → MCP access, where the "
+        "requesting key's expiry is no limit."
+    )
+    longest = _longest_lifetime_words(creating_expires_at - now)
     raise ControlPlaneApiKeyRefused(
-        "A control plane API key cannot make a key that works longer than it does: the "
-        f"key this request used expires on {creating_expires_at.isoformat()}. Ask for "
-        f"lifetime_days of at most {remaining_days}, or create the key in the browser "
-        "under Settings → MCP access.",
+        operator_message(
+            _NOT_CREATED,
+            [
+                "a control plane API key cannot make a key that works longer than it "
+                "does, and the key this request used expires on "
+                f"{creating_expires_at.isoformat()}"
+            ],
+            (
+                [f"Ask for {longest}.", f"Or {in_the_browser}"]
+                if longest is not None
+                else [
+                    "The key this request used expires within the hour, so it can make "
+                    f"no key: {in_the_browser}"
+                ]
+            ),
+        ),
+        name_taken=False,
+    )
+
+
+async def refuse_source_ranges_beyond_the_creating_key(
+    database_session: AsyncSession, user: User, allowed_source_ranges: list[str] | None
+) -> None:
+    """Raise ``ControlPlaneApiKeyRefused`` when a request made with a control plane API
+    key that has an address limit asks for a new key that would work from more
+    addresses than the requesting key does: one without a limit, or with a range
+    outside the requesting key's own. ``allowed_source_ranges`` are the new key's
+    stored ranges (``source_ranges.normalized_source_ranges``). A browser session
+    passes here, and so does a key without a limit."""
+    if user.control_plane_api_key_id is None:
+        return
+    creating_key = await database_session.get(ControlPlaneApiKeyRow, user.control_plane_api_key_id)
+    if creating_key is None or creating_key.allowed_source_ranges is None:
+        return
+    own_ranges = list(creating_key.allowed_source_ranges)
+    if allowed_source_ranges is None:
+        asked = "this request asked for a key without an address limit"
+    else:
+        outside = [
+            asked_range
+            for asked_range in allowed_source_ranges
+            if not source_ranges_are_within([asked_range], own_ranges)
+        ]
+        if not outside:
+            return
+        asked = f"these ranges lie outside its own: {', '.join(outside)}"
+    raise ControlPlaneApiKeyRefused(
+        operator_message(
+            _NOT_CREATED,
+            [
+                "a control plane API key with an address limit cannot make a key that "
+                f"works from more addresses than it does, and {asked}"
+            ],
+            [
+                "Give allowed_source_ranges that lie inside the requesting key's own: "
+                f"{', '.join(own_ranges)}.",
+                "Or create the key in the browser under Settings → MCP access, where "
+                "the requesting key's address limit is no limit.",
+            ],
+        ),
         name_taken=False,
     )
 
@@ -290,17 +481,30 @@ async def add_control_plane_api_key_row(
     key_prefix: str | None,
     key_digest: str,
     encrypted_secret_value: str | None,
-    lifetime_days: int | None,
+    lifetime: timedelta | None,
     scopes: list[str],
     trigger: AuditTrigger,
     actor: UserActor | SystemActor,
+    client_ip: str | None,
     parameters: dict[str, Any],
     additional_targets: list[AuditTarget] | None = None,
+    allowed_source_ranges: list[str] | None = None,
 ) -> ControlPlaneApiKeyRow:
     """Add one control plane API key's row and its ``control-plane-api-key.create``
     audit record to the session, uncommitted: the one place a key's record is written,
     whichever way the key came to exist. The caller has checked the name; the scopes
-    are checked here."""
+    are checked here. ``lifetime`` is how long the key works from now, None for a key
+    that never expires. ``allowed_source_ranges`` are the stored ranges the key works
+    from (``source_ranges.normalized_source_ranges``), None for a key that works from
+    any address: only a request names them, so a key the control plane or a command on
+    the machine makes has none. ``client_ip`` is the address of the request that asked
+    for the key (``request_identity.source_address_of``), and None when no request did:
+    the control plane itself or a command on the machine made it."""
+    if allowed_source_ranges is not None and not allowed_source_ranges:
+        raise ValueError(
+            "a key's address limit is never an empty list: no limit is None "
+            "(control_plane.source_ranges.normalized_source_ranges refuses an empty one)"
+        )
     refuse_scopes_outside_the_vocabulary(scopes)
     created_at = datetime.now(UTC)
     control_plane_api_key_row = ControlPlaneApiKeyRow(
@@ -311,10 +515,11 @@ async def add_control_plane_api_key_row(
         key_digest=key_digest,
         encrypted_secret_value=encrypted_secret_value,
         scopes=list(scopes),
-        created_at=created_at,
-        expires_at=(
-            created_at + timedelta(days=lifetime_days) if lifetime_days is not None else None
+        allowed_source_ranges=(
+            list(allowed_source_ranges) if allowed_source_ranges is not None else None
         ),
+        created_at=created_at,
+        expires_at=created_at + lifetime if lifetime is not None else None,
     )
     database_session.add(control_plane_api_key_row)
     await record_audit(
@@ -323,6 +528,7 @@ async def add_control_plane_api_key_row(
         trigger=trigger,
         actor=actor,
         targets=[_audit_target(control_plane_api_key_row), *(additional_targets or [])],
+        client_ip=client_ip,
         parameters=parameters,
         outcome="succeeded",
     )
@@ -335,11 +541,13 @@ async def create_control_plane_api_key_row(
     user_id: uuid.UUID,
     owner_words: str,
     name: str,
-    lifetime_days: int | None,
+    lifetime: ControlPlaneApiKeyLifetime,
     store_secret_value: bool,
     trigger: AuditTrigger,
     actor: UserActor | SystemActor,
+    client_ip: str | None,
     scopes: list[str] | None = None,
+    allowed_source_ranges: list[str] | None = None,
     additional_parameters: dict[str, Any] | None = None,
     additional_targets: list[AuditTarget] | None = None,
 ) -> tuple[ControlPlaneApiKeyRow, str]:
@@ -348,8 +556,14 @@ async def create_control_plane_api_key_row(
     The one implementation behind the create route and the machine command
     (``onprem-ai-ctl api-key create --bypass-sign-in``, which runs
     ``python -m control_plane.recovery api-key create --bypass-sign-in``): the name rule, the key's shape, its
-    digest, the opt-in encrypted copy, and the audit record. Returns the row and the
-    key, which exists nowhere else. Raises ``ControlPlaneApiKeyRefused`` for a name
+    digest, the opt-in encrypted copy, and the audit record (``client_ip`` is the
+    address of the request that asked for the key, None for the machine command). The
+    record's parameters carry the lifetime under the field it was given in
+    (``lifetime_days`` or ``lifetime_hours``), ``allowed_source_ranges``, the stored
+    ranges the key works from (None: any address; the machine command gives none), and
+    ``two_part_key: false`` (a two-part key is made by
+    ``create_two_part_control_plane_api_key_row``).
+    Returns the row and the key, which exists nowhere else. Raises ``ControlPlaneApiKeyRefused`` for a name
     outside the rule or already taken."""
     scopes = [KEY_SCOPE_ALL_OF_ACCOUNT] if scopes is None else scopes
     refuse_a_control_plane_api_key_name_outside_the_rule(name)
@@ -373,20 +587,177 @@ async def create_control_plane_api_key_row(
         key_prefix=key_prefix,
         key_digest=key_digest,
         encrypted_secret_value=encrypted_secret_value,
-        lifetime_days=lifetime_days,
+        lifetime=lifetime.duration(),
         scopes=scopes,
         trigger=trigger,
         actor=actor,
+        client_ip=client_ip,
         parameters={
             "name": name,
             "store_secret_value": store_secret_value,
-            "lifetime_days": lifetime_days,
+            "two_part_key": False,
+            **lifetime.audit_parameters(),
+            "allowed_source_ranges": allowed_source_ranges,
             "scopes": scopes,
             **(additional_parameters or {}),
         },
         additional_targets=additional_targets,
+        allowed_source_ranges=allowed_source_ranges,
     )
     return control_plane_api_key_row, control_plane_api_key
+
+
+def refuse_an_agent_key_half_digest_outside_the_rule(agent_key_half_digest: str) -> None:
+    """Raise ``ControlPlaneApiKeyRefused`` when ``agent_key_half_digest`` is not the
+    shape of a first half's digest: exactly 64 lowercase hexadecimal characters. The
+    refusal never repeats the value."""
+    if AGENT_KEY_HALF_DIGEST_PATTERN.fullmatch(agent_key_half_digest) is None:
+        raise ControlPlaneApiKeyRefused(
+            operator_message(
+                _NOT_CREATED,
+                [
+                    "agent_key_half_digest is not the SHA-256 digest of a first half: "
+                    "it has to be exactly 64 lowercase hexadecimal characters"
+                ],
+                [
+                    "Open the whole link your AI agent sent, without changing it.",
+                    f"Or: {COPY_THE_INSTRUCTIONS_AGAIN}",
+                ],
+            ),
+            name_taken=False,
+        )
+
+
+def refuse_a_two_part_key_lifetime_outside_the_rule(
+    lifetime: ControlPlaneApiKeyLifetime, allowed_source_ranges: list[str] | None
+) -> None:
+    """Raise ``ControlPlaneApiKeyRefused`` when a two-part key would not end in time: a
+    two-part key always ends, after at most
+    ``MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS``, whichever unit the lifetime was
+    given in, and after at most ``TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT``
+    when it has no address limit (``allowed_source_ranges`` is None)."""
+    longest_hours = MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS
+    without_limit_hours = TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT
+    duration = lifetime.duration()
+    if duration is None:
+        cause = (
+            "lifetime_days: null asks for a key that never expires, and a two-part key "
+            "always ends"
+        )
+    elif duration > timedelta(hours=longest_hours):
+        cause = (
+            f"a two-part key works for at most {longest_hours} hours (7 days), and "
+            f"this request asked for {duration.days} days"
+        )
+    elif allowed_source_ranges is None and duration > timedelta(hours=without_limit_hours):
+        raise ControlPlaneApiKeyRefused(
+            operator_message(
+                _NOT_CREATED,
+                [
+                    "a two-part key without an address limit works for at most "
+                    f"{without_limit_hours} hours, and this request asked for longer"
+                ],
+                [
+                    f"Give lifetime_hours of at most {without_limit_hours}.",
+                    "Or give allowed_source_ranges, the addresses the key works from: "
+                    f"with them it may work for up to {longest_hours} hours.",
+                ],
+            ),
+            name_taken=False,
+        )
+    else:
+        return
+    raise ControlPlaneApiKeyRefused(
+        operator_message(
+            _NOT_CREATED,
+            [cause],
+            [
+                f"Give lifetime_hours, 1 to {longest_hours}, or lifetime_days, 1 to "
+                f"{longest_hours // 24}."
+            ],
+        ),
+        name_taken=False,
+    )
+
+
+async def a_control_plane_api_key_has_the_digest(
+    database_session: AsyncSession, key_digest: str
+) -> bool:
+    """Whether a key's row, revoked or expired included, holds this digest. Rows are
+    never deleted, so the first half of a two-part key makes a key one time."""
+    return (
+        await database_session.scalar(
+            select(ControlPlaneApiKeyRow.control_plane_api_key_id).where(
+                ControlPlaneApiKeyRow.key_digest == key_digest
+            )
+        )
+        is not None
+    )
+
+
+async def create_two_part_control_plane_api_key_row(
+    database_session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    owner_words: str,
+    name: str,
+    agent_key_half_digest: str,
+    lifetime: ControlPlaneApiKeyLifetime,
+    scopes: list[str],
+    allowed_source_ranges: list[str] | None,
+    trigger: AuditTrigger,
+    actor: UserActor | SystemActor,
+    client_ip: str | None,
+) -> tuple[ControlPlaneApiKeyRow, str]:
+    """Add the record of a two-part key, uncommitted, and return the row with the key's
+    second half, which exists nowhere else.
+
+    The caller made the first half and gives only its digest
+    (``agent_key_half_digest``); the second half is computed from it
+    (``agent_access.key_second_half``), and the row stores the digest of both
+    (``auth.two_part_control_plane_api_key_digest``) with no display prefix and no
+    stored copy, as for a key provided to the deployment. The audit record says
+    ``two_part_key: true`` and never holds the digest of the first half or the second
+    half. Raises ``AgentAccessLinkUsed`` when a key was made with this first half
+    before, and ``ControlPlaneApiKeyRefused`` for a digest, a name or a lifetime outside
+    the rule, or a name already taken. The caller has checked the ticket."""
+    refuse_a_control_plane_api_key_name_outside_the_rule(name)
+    refuse_scopes_outside_the_vocabulary(scopes)
+    refuse_an_agent_key_half_digest_outside_the_rule(agent_key_half_digest)
+    refuse_a_two_part_key_lifetime_outside_the_rule(lifetime, allowed_source_ranges)
+    second_half = key_second_half(agent_key_half_digest)
+    key_digest = two_part_control_plane_api_key_digest(agent_key_half_digest, second_half)
+    # Before the name: a second click on the same link names the same key, and it is
+    # told that the link was used, not that the name is taken.
+    if await a_control_plane_api_key_has_the_digest(database_session, key_digest):
+        raise AgentAccessLinkUsed()
+    await refuse_a_taken_control_plane_api_key_name(
+        database_session, user_id=user_id, name=name, owner_words=owner_words
+    )
+    control_plane_api_key_row = await add_control_plane_api_key_row(
+        database_session,
+        user_id=user_id,
+        name=name,
+        # The control plane never saw the key, so no character of it is known.
+        key_prefix=None,
+        key_digest=key_digest,
+        encrypted_secret_value=None,
+        lifetime=lifetime.duration(),
+        scopes=scopes,
+        trigger=trigger,
+        actor=actor,
+        client_ip=client_ip,
+        parameters={
+            "name": name,
+            "store_secret_value": False,
+            "two_part_key": True,
+            **lifetime.audit_parameters(),
+            "allowed_source_ranges": allowed_source_ranges,
+            "scopes": scopes,
+        },
+        allowed_source_ranges=allowed_source_ranges,
+    )
+    return control_plane_api_key_row, second_half
 
 
 class ControlPlaneApiKeyView(BaseModel):
@@ -418,17 +789,34 @@ class ControlPlaneApiKeyView(BaseModel):
     # What the key may do within its account's roles: all-of-account, or permission
     # names.
     scopes: list[str]
+    # The network ranges the key works from, as CIDR ranges; a request with the key
+    # from any other address is refused. None when the key works from any address.
+    allowed_source_ranges: list[str] | None
     # True once ``expires_at`` has passed: the key is refused like a revoked one.
     expired: bool
 
 
 class CreatedControlPlaneApiKey(ControlPlaneApiKeyView):
     """A control plane API key together with its secret, exactly once: not logged,
-    not stored, and not returned by any other response."""
+    not stored, and not returned by any other response. The secret is the whole key
+    (``key``), or, for a two-part key, its second half (``key_second_half``): exactly
+    one of the two is set."""
 
     model_config = _STRICT
 
-    key: str
+    key: str | None = Field(
+        description=(
+            "The key, shown this one time. null for a two-part key: the control plane "
+            "never has the whole key, see key_second_half."
+        )
+    )
+    key_second_half: str | None = Field(
+        description=(
+            "The second half of a two-part key, shown this one time; the holder of the "
+            "first half appends it after a dot: <first half>.<second half> is the key. "
+            "null for a key the control plane generated whole."
+        )
+    )
 
 
 class PrivilegedScopeChoice(BaseModel):
@@ -459,12 +847,52 @@ class ControlPlaneApiKeyListResponse(BaseModel):
     lifetime_day_choices: list[int | None]
     #: The lifetime the create dialog preselects, in days.
     default_lifetime_days: int
+    #: The network address this very request came from, as the control plane sees it:
+    #: the caller's own address (behind a proxy or a NAT, the address of that hop), for
+    #: a form to prefill ``allowed_source_ranges`` with. For an MCP tool call it is the
+    #: agent's address. None when the control plane cannot tell.
+    request_source_address: str | None
     #: The permissions of the signed-in account a key may be given one by one, the
     #: privileged ones left out (they are in ``privileged_scope_choices``).
     permission_scope_choices: list[str]
     #: The privileged permissions the signed-in account holds, which a key reaches only
     #: when named: offered beside all-of-account, each with what it opens.
     privileged_scope_choices: list[PrivilegedScopeChoice]
+    #: The permissions the "Read only" choice ticks: every permission of the signed-in
+    #: account that only reads (its name ends in ``:read``) and is not privileged. A
+    #: subset of ``permission_scope_choices``.
+    read_only_scope_choices: list[str]
+    #: The lifetimes the agent access confirm page offers for a two-part key, in hours.
+    agent_access_lifetime_hour_choices: list[int]
+    #: The lifetime the agent access confirm page preselects, in hours.
+    agent_access_default_lifetime_hours: int
+    #: The longest a two-part key works when it has no address limit
+    #: (``allowed_source_ranges`` null), in hours; a longer one is refused.
+    agent_access_lifetime_hours_without_address_limit: int
+
+
+class AgentAccessInstructions(BaseModel):
+    """The instructions a person gives their AI agent to connect it to the MCP endpoint
+    without copying a key, and when the ticket in them stops working."""
+
+    model_config = _STRICT
+
+    instructions_markdown: str = Field(
+        description=(
+            "The instructions as Markdown text, written for an AI agent: the control "
+            "plane's address, the MCP endpoint, its root certificate, and the "
+            "commands that make the first half of a two-part key and the link the "
+            "person confirms. Holds a ticket for the calling account and no key."
+        )
+    )
+    agent_access_ticket_expires_at: datetime = Field(
+        description=(
+            "When the ticket in the instructions stops working: 15 minutes after this "
+            "answer. A link made from the instructions is refused after it. The ticket "
+            "is a signed value and is stored nowhere: every call answers a new one, and "
+            "an earlier one works until its own end."
+        )
+    )
 
 
 class CreateControlPlaneApiKeyRequest(BaseModel):
@@ -514,9 +942,84 @@ class CreateControlPlaneApiKeyRequest(BaseModel):
         le=MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_DAYS,
         description=(
             "How many days the key works, from now; null means it never expires. "
-            f"{DEFAULT_CONTROL_PLANE_API_KEY_LIFETIME_DAYS} when omitted. Made with a "
-            "control plane API key that expires, at most until that key expires; "
-            "longer (null included) is refused with 422."
+            f"{DEFAULT_CONTROL_PLANE_API_KEY_LIFETIME_DAYS} when omitted and no "
+            "lifetime_hours is given. Give lifetime_days or lifetime_hours, never both "
+            "(null counts as given). Made with a control plane API key that expires, at "
+            "most until that key expires; longer (null included) is refused with 422."
+        ),
+    )
+    lifetime_hours: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS,
+        description=(
+            "How many hours the key works, from now, 1 to "
+            f"{MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS}. Give lifetime_days or "
+            "lifetime_hours, never both: both is refused with 422. Omit to give the "
+            "lifetime in days. Made with a control plane API key that expires, at most "
+            "until that key expires; longer is refused with 422."
+        ),
+    )
+    allowed_source_ranges: list[str] | None = Field(
+        default=None,
+        description=(
+            "The network addresses the key works from: each entry one IPv4 or IPv6 "
+            f"address or a CIDR range, at most {MAXIMUM_SOURCE_RANGES}. A request with "
+            "the key from any other address is refused. An address is stored as its "
+            "range (/32, /128). null: the key works from any address. A range that "
+            "holds every address (0.0.0.0/0, ::/0), an empty list and a range with "
+            "host bits set (10.0.0.5/24) are refused with 422 and the entry to give "
+            "instead. Made with a control plane API key that has an address limit "
+            "itself, the ranges must be given and lie within that key's own. Your own "
+            "address as the control plane sees it is request_source_address of GET "
+            "/api/v1/control-plane/api-keys/list."
+        ),
+    )
+    # Checked by the route, as ``name`` is and for the same reason: its refusal says
+    # what a digest is and the next step, where a schema pattern would answer with the
+    # expression and repeat the value.
+    agent_key_half_digest: str | None = Field(
+        default=None,
+        max_length=200,
+        description=(
+            "Make a two-part key whose first half the caller generated itself: the "
+            "lowercase hex SHA-256 (64 characters) of that half's UTF-8 bytes. The "
+            "control plane never learns that half; it answers the second half "
+            "(key_second_half), and only both halves together, joined as "
+            '"<first half>.<second half>", are the key. Needs agent_access_ticket. A '
+            "lifetime must be given; one that ends later than "
+            f"{MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS} hours, or later than "
+            f"{TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT} hours when "
+            "allowed_source_ranges is null, is refused with 422, and so is "
+            "lifetime_days: null and store_secret_value: true. A digest that made a "
+            "key before is refused with 409: a first half is used one time. Omitted: "
+            "the control plane generates the whole key."
+        ),
+    )
+    agent_access_ticket: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "The ticket from the agent access instructions the same user fetched in "
+            "the last 15 minutes (GET /api/v1/control-plane/api-keys/"
+            "agent-access-instructions/get). Refused with 403 when it is another "
+            "user's or older. One ticket serves every request made within its 15 "
+            "minutes. Given only together with agent_key_half_digest."
+        ),
+    )
+    password: str | None = Field(
+        default=None,
+        max_length=1024,
+        description=(
+            "Your own password, to confirm that it is you. Asked only of a browser "
+            "session that makes a two-part key (agent_key_half_digest) whose "
+            "allowed_source_ranges is anything other than exactly the address the "
+            "request comes from (request_source_address of GET "
+            "/api/v1/control-plane/api-keys/list), null included; refused with 403 "
+            "when it is missing or wrong. An account without a password (single "
+            "sign-on) confirms with a sign-in within the last 10 minutes instead. A "
+            "request made with a control plane API key is not asked: it is bound by "
+            "that key's own address limit."
         ),
     )
 
@@ -584,19 +1087,53 @@ def _parse_control_plane_api_key_id(value: str) -> uuid.UUID:
         ) from exc
 
 
+def _records_not_written(what: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        detail=(
+            f"Could not {what}: the control plane failed while writing its "
+            "records. An error report has been generated; contact support "
+            "with the error report id in this response."
+        ),
+    )
+
+
 async def _commit(database_session: AsyncSession, what: str) -> None:
     try:
         await database_session.commit()
     except Exception as exc:
         await database_session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=(
-                f"Could not {what}: the control plane failed while writing its "
-                "records. An error report has been generated; contact support "
-                "with the error report id in this response."
-            ),
-        ) from exc
+        raise _records_not_written(what) from exc
+
+
+async def _commit_a_two_part_key(database_session: AsyncSession, key_digest: str) -> None:
+    """Commit a new two-part key's row. Two requests with the same link can both pass
+    the check that no key has the digest; the second then fails on the unique
+    ``key_digest``, and is refused as the link it is: used already."""
+    what = "create the control plane API key"
+    try:
+        await database_session.commit()
+    except IntegrityError as exc:
+        await database_session.rollback()
+        if await a_control_plane_api_key_has_the_digest(database_session, key_digest):
+            raise _refusal_response(AgentAccessLinkUsed()) from exc
+        raise _records_not_written(what) from exc
+    except Exception as exc:
+        await database_session.rollback()
+        raise _records_not_written(what) from exc
+
+
+def _refusal_response(refused: ControlPlaneApiKeyRefused) -> HTTPException:
+    """The answer to a key that was not made: 409 for a name already taken and for a
+    link already used (both conflict with an existing key), 403 for a ticket that is
+    not accepted, 422 otherwise."""
+    if refused.name_taken or isinstance(refused, AgentAccessLinkUsed):
+        status_code = status.HTTP_409_CONFLICT
+    elif isinstance(refused, AgentAccessTicketNotAccepted):
+        status_code = status.HTTP_403_FORBIDDEN
+    else:
+        status_code = status.HTTP_422_UNPROCESSABLE_CONTENT
+    return HTTPException(status_code=status_code, detail=str(refused))
 
 
 def _secret_unavailable_reason(
@@ -683,6 +1220,11 @@ async def _control_plane_api_key_view(
         expires_at=control_plane_api_key_row.expires_at,
         expired=control_plane_api_key_has_expired(control_plane_api_key_row),
         scopes=list(control_plane_api_key_row.scopes),
+        allowed_source_ranges=(
+            list(control_plane_api_key_row.allowed_source_ranges)
+            if control_plane_api_key_row.allowed_source_ranges is not None
+            else None
+        ),
     )
 
 
@@ -739,7 +1281,9 @@ async def list_control_plane_api_keys(
 ) -> ControlPlaneApiKeyListResponse:
     """The control plane API keys this account may see: every account's with the
     permission control-plane-api-keys:read, its own otherwise. Active ones only, unless
-    ``include_revoked`` asks for the revoked ones too."""
+    ``include_revoked`` asks for the revoked ones too. Each key says which network
+    ranges it works from (``allowed_source_ranges``), and the answer names the address
+    this request came from (``request_source_address``), to limit a new key to."""
     query = select(ControlPlaneApiKeyRow).order_by(
         ControlPlaneApiKeyRow.created_at, ControlPlaneApiKeyRow.name
     )
@@ -758,18 +1302,31 @@ async def list_control_plane_api_keys(
         name_rule=CONTROL_PLANE_API_KEY_NAME_RULE,
         lifetime_day_choices=CONTROL_PLANE_API_KEY_LIFETIME_DAY_CHOICES,
         default_lifetime_days=DEFAULT_CONTROL_PLANE_API_KEY_LIFETIME_DAYS,
+        request_source_address=source_address_of(http_request),
+        agent_access_lifetime_hour_choices=AGENT_ACCESS_LIFETIME_HOUR_CHOICES,
+        agent_access_default_lifetime_hours=AGENT_ACCESS_DEFAULT_LIFETIME_HOURS,
+        agent_access_lifetime_hours_without_address_limit=(
+            TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT
+        ),
         **_scope_choices_of(user),
     )
 
 
 def _scope_choices_of(user: User) -> dict[str, Any]:
     """What a new key of this account may be given: its roles' permissions, ordinary
-    and privileged apart. The account's roles, not the request's key: a key is made
-    within the account, and the create route bounds a key-made key by its own scopes."""
+    and privileged apart, and the ordinary ones that only read (the "Read only"
+    choice; a privileged read permission is ticked one by one, like every privileged
+    permission). The account's roles, not the request's key: a key is made within the
+    account, and the create route bounds a key-made key by its own scopes."""
     held = permissions_of_roles(frozenset(Role(role) for role in user.roles))
     return {
         "permission_scope_choices": sorted(
             permission.value for permission in held if permission not in PRIVILEGED_PERMISSIONS
+        ),
+        "read_only_scope_choices": sorted(
+            permission.value
+            for permission in held
+            if permission not in PRIVILEGED_PERMISSIONS and permission.value.endswith(":read")
         ),
         "privileged_scope_choices": [
             PrivilegedScopeChoice(
@@ -781,6 +1338,123 @@ def _scope_choices_of(user: User) -> dict[str, Any]:
     }
 
 
+def _lifetime_asked_for(request: CreateControlPlaneApiKeyRequest) -> ControlPlaneApiKeyLifetime:
+    """The lifetime a create request asks for: ``lifetime_hours`` when given,
+    ``lifetime_days`` otherwise (its default when the request names neither). Raises
+    ``ControlPlaneApiKeyRefused`` when the request names both; ``lifetime_days: null``
+    is named too, because it asks for a key that never expires."""
+    if request.lifetime_hours is None:
+        return ControlPlaneApiKeyLifetime(lifetime_days=request.lifetime_days)
+    if "lifetime_days" in request.model_fields_set:
+        raise ControlPlaneApiKeyRefused(
+            operator_message(
+                _NOT_CREATED,
+                [
+                    "lifetime_days and lifetime_hours were both given; lifetime_days: "
+                    "null counts too, because it asks for a key that never expires"
+                ],
+                ["Give lifetime_days or lifetime_hours, never both."],
+            ),
+            name_taken=False,
+        )
+    return ControlPlaneApiKeyLifetime(lifetime_hours=request.lifetime_hours)
+
+
+def _two_part_key_request(request: CreateControlPlaneApiKeyRequest) -> tuple[str, str] | None:
+    """The digest of the first half and the ticket of a request for a two-part key;
+    None for a request for a key the control plane generates whole. Raises
+    ``ControlPlaneApiKeyRefused`` for a ticket without a digest, a digest outside its
+    shape or without a ticket, ``store_secret_value`` (the control plane never has the
+    whole key to store), and a request that names no lifetime (a two-part key always
+    ends, so the 30-day default is never assumed for it)."""
+    agent_key_half_digest = request.agent_key_half_digest
+    agent_access_ticket = request.agent_access_ticket
+    if agent_key_half_digest is None:
+        if agent_access_ticket is None:
+            return None
+        cause = (
+            "agent_access_ticket was given without agent_key_half_digest: a ticket "
+            "belongs to a two-part key, whose first half the caller makes"
+        )
+        fix = [
+            "Give agent_key_half_digest too, as the agent access instructions say.",
+            "Or leave agent_access_ticket out, for a key the control plane generates "
+            "whole.",
+        ]
+    else:
+        refuse_an_agent_key_half_digest_outside_the_rule(agent_key_half_digest)
+        if agent_access_ticket is None:
+            cause = (
+                "agent_key_half_digest was given without agent_access_ticket: a "
+                "two-part key needs the ticket from the agent access instructions"
+            )
+            fix = [
+                "Open the whole link your AI agent sent, without changing it.",
+                f"Or: {COPY_THE_INSTRUCTIONS_AGAIN}",
+            ]
+        elif request.store_secret_value:
+            cause = (
+                "store_secret_value asks for an encrypted copy of the key, and the "
+                "control plane never has the whole of a two-part key"
+            )
+            fix = ["Leave store_secret_value out (false)."]
+        elif "lifetime_days" not in request.model_fields_set and request.lifetime_hours is None:
+            cause = "no lifetime was given, and a two-part key always ends"
+            fix = [
+                f"Give lifetime_hours, 1 to {MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS}"
+                f" (at most {TWO_PART_KEY_LIFETIME_HOURS_WITHOUT_ADDRESS_LIMIT} without "
+                "allowed_source_ranges), or lifetime_days, 1 to "
+                f"{MAXIMUM_CONTROL_PLANE_API_KEY_LIFETIME_HOURS // 24}."
+            ]
+        else:
+            return agent_key_half_digest, agent_access_ticket
+    raise ControlPlaneApiKeyRefused(operator_message(_NOT_CREATED, [cause], fix), name_taken=False)
+
+
+def _refuse_a_ticket_that_is_not_accepted(agent_access_ticket: str, user: User) -> None:
+    """Raise ``AgentAccessTicketNotAccepted`` unless the ticket is this account's and
+    not older than its 15 minutes (``agent_access.check_agent_access_ticket``)."""
+    try:
+        check_agent_access_ticket(agent_access_ticket, user.user_id)
+    except AgentAccessTicketRefused as refused:
+        raise AgentAccessTicketNotAccepted(
+            operator_message(_NOT_CREATED, [refused.cause], refused.fix)
+        ) from refused
+
+
+async def _confirm_identity_for_access_from_another_address(
+    http_request: Request,
+    database_session: AsyncSession,
+    user: User,
+    password: str | None,
+    allowed_source_ranges: list[str] | None,
+) -> None:
+    """Ask a browser session that makes a two-part key for the confirmation of its own
+    identity (``auth.confirm_own_identity``), unless the key works from exactly the
+    address this request comes from and no other. A person who is tricked into
+    confirming a link then gives access from their own address only; any other
+    address, or none, takes their password (or, for a single sign-on account, a recent
+    sign-in). A request made with a control plane API key is not asked: its key's own
+    address limit bounds the new key
+    (``refuse_source_ranges_beyond_the_creating_key``)."""
+    if user.authentication_method is AuthenticationMethod.CONTROL_PLANE_API_KEY:
+        return
+    own_range = source_range_of_address(source_address_of(http_request))
+    if own_range is not None and allowed_source_ranges == [own_range]:
+        return
+    await confirm_own_identity(
+        http_request,
+        database_session,
+        user,
+        password,
+        (
+            "Allowing an AI agent access from any network address"
+            if allowed_source_ranges is None
+            else "Allowing an AI agent access from an address other than your own"
+        ),
+    )
+
+
 @router.post(
     "/create",
     status_code=status.HTTP_201_CREATED,
@@ -788,6 +1462,7 @@ def _scope_choices_of(user: User) -> dict[str, Any]:
 )
 async def create_control_plane_api_key(
     request: CreateControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> CreatedControlPlaneApiKey:
@@ -795,47 +1470,173 @@ async def create_control_plane_api_key(
     this response is the only copy that will ever exist; the control plane keeps
     its digest.
 
+    The key works for ``lifetime_days`` or ``lifetime_hours`` (30 days when neither is
+    given), and from any network address unless ``allowed_source_ranges`` limits it.
+
+    With ``agent_key_half_digest`` and ``agent_access_ticket`` it makes a two-part key
+    instead: the caller made the first half and keeps it, this response holds only the
+    second half (``key_second_half``; ``key`` is null), and the key is
+    ``<first half>.<second half>``. A two-part key needs a lifetime, of at most 168
+    hours, and of at most 24 hours without ``allowed_source_ranges``. The same digest
+    makes a key one time: a second request with it is refused with 409 ("This link has
+    been used already"). A browser session confirms with ``password`` when the key is
+    to work from anywhere but the request's own address.
+
     Made with a control plane API key (whose scopes must name the privileged
     control-plane-api-keys:write), the new key acts as the same account and gets at
-    most the scopes and the lifetime of the requesting key: a request for more is
-    refused with 422 and no key is made."""
+    most the scopes, the lifetime and the address limit of the requesting key: a
+    request for more is refused with 422 and no key is made."""
+    control_plane_api_key: str | None = None
+    second_half: str | None = None
+    two_part_key_digest: str | None = None
     try:
+        two_part_key_request = _two_part_key_request(request)
+        lifetime = _lifetime_asked_for(request)
+        allowed_source_ranges = (
+            normalized_source_ranges(request.allowed_source_ranges)
+            if request.allowed_source_ranges is not None
+            else None
+        )
         refuse_scopes_the_creating_key_does_not_hold(user, request.scopes)
-        await refuse_a_lifetime_beyond_the_creating_key(
-            database_session, user, request.lifetime_days
+        await refuse_a_lifetime_beyond_the_creating_key(database_session, user, lifetime)
+        await refuse_source_ranges_beyond_the_creating_key(
+            database_session, user, allowed_source_ranges
         )
-        control_plane_api_key_row, control_plane_api_key = await create_control_plane_api_key_row(
-            database_session,
-            user_id=user.user_id,
-            owner_words="of yours",
-            name=request.name,
-            lifetime_days=request.lifetime_days,
-            store_secret_value=request.store_secret_value,
-            scopes=request.scopes,
-            trigger=_api_trigger("/api/v1/control-plane/api-keys/create"),
-            actor=_actor(user),
-        )
-    except ControlPlaneApiKeyRefused as refused:
+        trigger = _api_trigger("/api/v1/control-plane/api-keys/create")
+        if two_part_key_request is None:
+            (
+                control_plane_api_key_row,
+                control_plane_api_key,
+            ) = await create_control_plane_api_key_row(
+                database_session,
+                user_id=user.user_id,
+                owner_words="of yours",
+                name=request.name,
+                lifetime=lifetime,
+                store_secret_value=request.store_secret_value,
+                scopes=request.scopes,
+                allowed_source_ranges=allowed_source_ranges,
+                trigger=trigger,
+                actor=_actor(user),
+                client_ip=source_address_of(http_request),
+            )
+        else:
+            agent_key_half_digest, agent_access_ticket = two_part_key_request
+            _refuse_a_ticket_that_is_not_accepted(agent_access_ticket, user)
+            # Before the confirmation of identity: a request that would be refused
+            # anyway never asks for a password first.
+            refuse_a_two_part_key_lifetime_outside_the_rule(lifetime, allowed_source_ranges)
+            await _confirm_identity_for_access_from_another_address(
+                http_request, database_session, user, request.password, allowed_source_ranges
+            )
+            (
+                control_plane_api_key_row,
+                second_half,
+            ) = await create_two_part_control_plane_api_key_row(
+                database_session,
+                user_id=user.user_id,
+                owner_words="of yours",
+                name=request.name,
+                agent_key_half_digest=agent_key_half_digest,
+                lifetime=lifetime,
+                scopes=request.scopes,
+                allowed_source_ranges=allowed_source_ranges,
+                trigger=trigger,
+                actor=_actor(user),
+                client_ip=source_address_of(http_request),
+            )
+            two_part_key_digest = control_plane_api_key_row.key_digest
+    except SourceRangesRefused as refused:
         raise HTTPException(
-            status_code=(
-                status.HTTP_409_CONFLICT
-                if refused.name_taken
-                else status.HTTP_422_UNPROCESSABLE_CONTENT
-            ),
-            detail=str(refused),
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(refused)
         ) from refused
-    await _commit(database_session, "create the control plane API key")
+    except ControlPlaneApiKeyRefused as refused:
+        raise _refusal_response(refused) from refused
+    if two_part_key_digest is None:
+        await _commit(database_session, "create the control plane API key")
+    else:
+        await _commit_a_two_part_key(database_session, two_part_key_digest)
     return CreatedControlPlaneApiKey(
         **(
             await _control_plane_api_key_view(database_session, control_plane_api_key_row, user)
         ).model_dump(),
         key=control_plane_api_key,
+        key_second_half=second_half,
+    )
+
+
+@router.get("/agent-access-instructions/get", **admin_ui())
+async def get_agent_access_instructions(
+    http_request: Request,
+    user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> AgentAccessInstructions:
+    """The instructions a person copies and gives to their own AI agent, to connect it
+    to the MCP endpoint without creating or copying a key. Calling this changes nothing
+    and stores nothing, and the answer holds no key.
+
+    The text is for the agent: it names the control plane's address as this request
+    reached it, the MCP endpoint and the calling account, and tells the agent to make
+    the first half of a two-part key, to answer with a link, and what to do with the
+    code the person brings back. The link opens the confirm page, where the signed-in
+    person allows the access (POST /api/v1/control-plane/api-keys/create with
+    ``agent_key_half_digest`` and ``agent_access_ticket``). The text carries a fresh
+    ticket for the calling account, which works for 15 minutes
+    (``agent_access_ticket_expires_at``) and alone opens nothing; each call answers a
+    new one, and earlier ones keep working until their own 15 minutes end. The text
+    also carries the control plane's root certificate, which is public, so the agent
+    checks the control plane's certificate without asking the person for a file."""
+    origin = browser_origin_url(http_request, "")
+    mcp_endpoint_url = browser_origin_url(http_request, MCP_PATH)
+    if origin is None or mcp_endpoint_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=operator_message(
+                "The agent access instructions were not made.",
+                [
+                    "this request carried no Host header, so the control plane cannot "
+                    "tell which address the agent should connect to"
+                ],
+                [
+                    "Send the request to the control plane's own address, as the "
+                    "browser does (for example https://10.0.4.10:3443)."
+                ],
+            ),
+        )
+    root = await active_root(database_session)
+    if root is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=operator_message(
+                "The agent access instructions were not made.",
+                [
+                    "this control plane has no root certificate yet; it makes one when "
+                    "it starts, and the instructions carry it"
+                ],
+                [
+                    "Restart the control plane, then copy the instructions again.",
+                    "If this persists: the control plane's startup log names the reason.",
+                ],
+            ),
+        )
+    ticket, ticket_expires_at = issue_agent_access_ticket(user.user_id)
+    return AgentAccessInstructions(
+        instructions_markdown=agent_access_instructions(
+            origin=origin,
+            mcp_endpoint_url=mcp_endpoint_url,
+            username=user.username,
+            ticket=ticket,
+            ticket_expires_at=ticket_expires_at,
+            root_certificate_pem=root.certificate_pem,
+        ),
+        agent_access_ticket_expires_at=ticket_expires_at,
     )
 
 
 @router.post("/revoke", **admin_ui(audited("control-plane-api-key.revoke")))
 async def revoke_control_plane_api_key(
     request: RevokeControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ControlPlaneApiKeyView:
@@ -872,6 +1673,7 @@ async def revoke_control_plane_api_key(
             trigger=_api_trigger("/api/v1/control-plane/api-keys/revoke"),
             actor=_actor(user),
             targets=[_audit_target(control_plane_api_key_row)],
+            client_ip=source_address_of(http_request),
             outcome="succeeded",
         )
         await _commit(database_session, "revoke the control plane API key")
@@ -881,6 +1683,7 @@ async def revoke_control_plane_api_key(
 @router.post("/reveal-key", **admin_ui(audited("control-plane-api-key.reveal-key")))
 async def reveal_control_plane_api_key(
     request: RevealControlPlaneApiKeyRequest,
+    http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RevealedControlPlaneApiKey:
@@ -942,6 +1745,7 @@ async def reveal_control_plane_api_key(
         trigger=_api_trigger("/api/v1/control-plane/api-keys/reveal-key"),
         actor=_actor(user),
         targets=[_audit_target(control_plane_api_key_row)],
+        client_ip=source_address_of(http_request),
         outcome="succeeded",
     )
     await _commit(database_session, "record that the control plane API key was shown")

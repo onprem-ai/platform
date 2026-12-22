@@ -226,6 +226,13 @@ services:
       CONTROL_PLANE_NODE_ID: ${CONTROL_PLANE_NODE_ID:-4cbf4a5d-a831-4ed5-8d0f-7f5738559e13}
       SESSION_SECRET_FILE: /run/secrets/session_key
       CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
+      # The client's address, as in the installed deployment
+      # (deploy/compose.template.yaml): the edge proxy replaces X-Forwarded-For
+      # with the address the connection came from, and this service believes the
+      # header from any address on the compose network, because no service
+      # publishes its port. Without it every request is recorded as coming from
+      # the edge proxy, and a key's address limit compares the edge proxy's address.
+      FORWARDED_ALLOW_IPS: "*"
       LICENSE_SERVER_ENTITLEMENT_URL: ${LICENSE_SERVER_ENTITLEMENT_URL:-https://entitlement.api.onprem.ai/v1/entitlement}
       LICENSE_SERVER_TIMEOUT_SECONDS: ${LICENSE_SERVER_TIMEOUT_SECONDS:-10}
       MODEL_STORAGE_API_URL: ${MODEL_STORAGE_API_URL:-https://license.api.onprem.ai}
@@ -399,6 +406,9 @@ services:
         condition: service_healthy
     environment:
       <<: *outbound-proxy-environment
+      # The client's address from the edge proxy's X-Forwarded-For, as the backend
+      # above and the installed deployment.
+      FORWARDED_ALLOW_IPS: "*"
       # The gateway's own samples only. Engine and node metrics reach VictoriaMetrics from
       # the inference node's vmagent; forwarding them through the gateway would make this
       # process a telemetry dependency of every node without it observing anything itself.

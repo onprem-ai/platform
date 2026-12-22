@@ -175,7 +175,7 @@ from control_plane.operator_actions import (
     record_operator_action,
 )
 from control_plane.post_commit import run_post_commit_steps
-from control_plane.request_identity import mark_route_audited
+from control_plane.request_identity import mark_route_audited, source_address_of
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
 
@@ -2946,7 +2946,7 @@ async def deploy_inference_service(
             },
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=(
             next(iter(inference_nodes_by_id)) if len(inference_nodes_by_id) == 1 else None
         ),
@@ -3583,7 +3583,7 @@ async def set_inference_service_replicas(
             },
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=(
             affected_inference_node_ids[0] if len(affected_inference_node_ids) == 1 else None
         ),
@@ -3966,7 +3966,7 @@ async def redeploy_inference_service(
             },
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=(
             affected_inference_node_ids[0] if len(affected_inference_node_ids) == 1 else None
         ),
@@ -4360,7 +4360,7 @@ async def _undeploy(
             },
         ),
         actor=UserActor.of(authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         routing_model_id=routing_model_id,
         targets=[
             AuditTarget(kind="inference-service", id=str(inference_service_id)),
@@ -4502,7 +4502,7 @@ async def restart_inference_service_replica(
             },
         ),
         actor=UserActor.of(_authenticated_user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         inference_node_id=replica.inference_node_id,
         routing_model_id=inference_service.routing_model_id,
         targets=[

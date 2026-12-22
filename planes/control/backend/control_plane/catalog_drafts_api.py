@@ -45,6 +45,7 @@ from control_plane.database import get_session
 from control_plane.document_object_store import document_object_store_of
 from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
 
 logger = logging.getLogger("uvicorn.error")
@@ -181,7 +182,7 @@ async def _audit(
         action=action,
         trigger=AuditTrigger(kind="api", context={"method": "POST", "route": route}),
         actor=UserActor.of(user),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         targets=[
             AuditTarget(kind="model-catalog", id=catalog.model_catalog_id),
             AuditTarget(kind="model-catalog", id=draft_model_catalog_id),

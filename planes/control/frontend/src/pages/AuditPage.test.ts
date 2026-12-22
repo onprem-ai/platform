@@ -25,6 +25,8 @@ function record(overrides: Record<string, unknown>) {
     actor_kind: 'user',
     actor_user_id: '11111111-1111-1111-1111-111111111111',
     actor_username: '___probe___-admin',
+    actor_control_plane_api_key_id: null,
+    actor_control_plane_api_key_name: null,
     client_ip: null,
     action: 'inference-node.restart',
     trigger_kind: 'api',
@@ -182,5 +184,82 @@ describe('the audit page Record filter', () => {
 
     expect(routerReplace).toHaveBeenCalled()
     expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty('audit_log_id')
+  })
+})
+
+describe('the audit page actor cell', () => {
+  async function actorCellOf(overrides: Record<string, unknown>): Promise<string> {
+    vi.mocked(axios.post).mockReset().mockResolvedValue({
+      data: { records: [record({ outcome: 'succeeded', outcome_reason: null, ...overrides })], next_cursor: null },
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    return wrapper.get('[data-testid="audit-actor-record-1"]').text()
+  }
+
+  it('shows the user alone for a browser session', async () => {
+    expect(await actorCellOf({})).toBe('___probe___-admin')
+  })
+
+  it('names the control plane API key an action was taken with', async () => {
+    expect(
+      await actorCellOf({
+        actor_control_plane_api_key_id: '22222222-2222-2222-2222-222222222222',
+        actor_control_plane_api_key_name: 'night-run',
+      }),
+    ).toBe('___probe___-admin, with night-run')
+  })
+
+  it('says that an agent acted through the MCP endpoint, and with which key', async () => {
+    expect(
+      await actorCellOf({
+        trigger_kind: 'mcp',
+        actor_control_plane_api_key_id: '22222222-2222-2222-2222-222222222222',
+        actor_control_plane_api_key_name: 'agent-___probe___-laptop',
+      }),
+    ).toBe('___probe___-admin, through MCP, with agent-___probe___-laptop')
+  })
+
+  it('keeps the label for the control plane acting on its own', async () => {
+    expect(
+      await actorCellOf({
+        actor_kind: 'system',
+        actor_user_id: null,
+        actor_username: null,
+        trigger_kind: 'internal',
+      }),
+    ).toBe('system')
+  })
+})
+
+describe('the audit page trigger kind filter', () => {
+  it('offers the four kinds the audit log records, in operator words, under a label', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const select = wrapper.get('[data-testid="audit-filter-trigger-kind"]')
+    expect(wrapper.get(`label[for="${select.attributes('id')}"]`).text()).toBe('Through:')
+    expect(select.findAll('option').map((option) => [option.attributes('value'), option.text()])).toEqual([
+      ['', 'All'],
+      ['api', 'API or browser'],
+      ['mcp', 'MCP (an AI agent)'],
+      ['grpc', 'Inference node'],
+      ['internal', 'Control plane itself'],
+    ])
+  })
+
+  it('asks the control plane for the records of the kind chosen, and for every kind again', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(vi.mocked(axios.post).mock.calls[0][1]).not.toHaveProperty('trigger_kind')
+
+    const select = wrapper.get('[data-testid="audit-filter-trigger-kind"]')
+    await select.setValue('mcp')
+    await flushPromises()
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).toMatchObject({ trigger_kind: 'mcp' })
+
+    await select.setValue('')
+    await flushPromises()
+    expect(vi.mocked(axios.post).mock.calls.at(-1)?.[1]).not.toHaveProperty('trigger_kind')
   })
 })

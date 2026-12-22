@@ -331,10 +331,12 @@ async def _apply_once(
         key_prefix=None,
         key_digest=provisioned.key_digest,
         encrypted_secret_value=None,
-        lifetime_days=None,
+        lifetime=None,
         scopes=list(provisioned.scopes),
         trigger=_TRIGGER,
         actor=SystemActor(),
+        # The control plane's own act at start: no request, so no address.
+        client_ip=None,
         parameters={
             "name": provisioned.name,
             "username": provisioned.username,

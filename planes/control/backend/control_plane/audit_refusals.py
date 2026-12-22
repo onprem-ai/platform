@@ -35,7 +35,7 @@ from control_plane.audit import (
     UserActor,
     record_audit,
 )
-from control_plane.request_identity import authenticated_identity
+from control_plane.request_identity import authenticated_identity, source_address_of
 from control_plane.models import (
     DesiredInferenceServiceReplicaRow,
     DesiredInferenceServiceRow,
@@ -223,7 +223,7 @@ async def record_refused_command(
                     },
                 ),
                 actor=actor,
-                client_ip=request.client.host if request.client else None,
+                client_ip=source_address_of(request),
                 inference_node_id=inference_node_id,
                 routing_model_id=routing_model_id,
                 targets=targets,

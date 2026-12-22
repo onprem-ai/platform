@@ -201,7 +201,7 @@ class DevopsAgentTools:
         self._source_address = source_address
 
     async def _get(self, path: str, query: dict[str, Any]) -> httpx.Response:
-        with mcp_tool_call(self._source_address):
+        with mcp_tool_call(self._source_address, through_mcp_endpoint=False):
             return await self._client.get(
                 path,
                 params={key: value for key, value in query.items() if value is not None},
@@ -209,7 +209,7 @@ class DevopsAgentTools:
             )
 
     async def _control_plane_tool(self, name: str, arguments: dict[str, Any]) -> str:
-        with mcp_tool_call(self._source_address):
+        with mcp_tool_call(self._source_address, through_mcp_endpoint=False):
             result: types.CallToolResult = await self._mcp_server.call_tool_with_credential(
                 name, arguments, self._credential_headers
             )

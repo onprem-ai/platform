@@ -149,9 +149,11 @@ async def test_an_upload_is_validated_used_and_audited_with_the_password(harness
     missing = await browser.post("/api/certificates/upload", json=body)
     assert missing.status_code == status.HTTP_403_FORBIDDEN
     assert "needs your password" in missing.json()["detail"]
+    assert missing.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
     wrong = await browser.post("/api/certificates/upload", json={**body, "password": "___probe___-wrong"})
     assert wrong.status_code == status.HTTP_403_FORBIDDEN
     assert "not correct" in wrong.json()["detail"]
+    assert wrong.headers["X-Onprem-Ai-Confirm-Identity"] == "password"
 
     response = await browser.post("/api/certificates/upload", json={**body, "password": ADMIN_PASSWORD})
     assert response.status_code == status.HTTP_200_OK, response.text
@@ -360,7 +362,7 @@ async def test_a_provisioner_uploads_with_a_key_and_rotates_only_with_the_named_
 async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) -> None:
     from fastapi import HTTPException
 
-    from control_plane.auth import confirm_administrator_identity
+    from control_plane.auth import confirm_own_identity
 
     _browser, sessions, _application = harness
     user_id = uuid.uuid4()
@@ -374,15 +376,16 @@ async def test_a_single_sign_on_account_confirms_with_a_recent_sign_in(harness) 
             self.session = {SESSION_STARTED_AT_KEY: started_at}
 
     async with sessions() as database_session:
-        await confirm_administrator_identity(
+        await confirm_own_identity(
             _Request(int(time.time()) - 60), database_session, user, None, "Rotating the root certificate"
         )
         with pytest.raises(HTTPException) as refused:
-            await confirm_administrator_identity(
+            await confirm_own_identity(
                 _Request(int(time.time()) - 3600), database_session, user, None, "Rotating the root certificate"
             )
     assert refused.value.status_code == status.HTTP_403_FORBIDDEN
     assert "Sign out, sign in again" in refused.value.detail
+    assert refused.value.headers == {"X-Onprem-Ai-Confirm-Identity": "recent-sign-in"}
 
 
 async def test_additional_names_are_validated_stored_audited_and_named_by_the_management_certificate(

@@ -3,6 +3,7 @@ import { mount, RouterLinkStub } from '@vue/test-utils'
 import { reactive } from 'vue'
 import LoginPage from '@/pages/LoginPage.vue'
 import type { AccountRecovery, SingleSignOnStatus } from '@/stores/auth'
+import { buildLoginPathWithRedirect, takeKeptFragment } from '@/utils/authRedirect'
 
 const route = reactive<{ query: Record<string, string> }>({ query: {} })
 const replace = vi.fn()
@@ -171,6 +172,25 @@ describe('LoginPage with single sign-on only', () => {
     expect(byTestId('single-sign-on-redirecting')!.textContent).toContain('___probe___ Keycloak')
     // No password form, no username field.
     expect(document.body.querySelector('input[type="password"]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('hands single sign-on the page to come back to without the fragment of an AI agent\'s link', async () => {
+    const assign = vi.fn()
+    vi.spyOn(globalThis, 'location', 'get').mockReturnValue({ assign } as unknown as Location)
+    // The login address as the guard builds it for the agent's link.
+    const login = buildLoginPathWithRedirect(
+      '/mcp-access/confirm#agent-key-half-digest=abc&ticket=t.1&name=agent-a',
+    )
+    route.query = { redirect: new URLSearchParams(login.split('?')[1]).get('redirect')! }
+    auth.singleSignOn = onlyStatus()
+    const wrapper = mountPage()
+    await settle()
+    expect(assign).toHaveBeenCalledWith('/api/auth/oidc/login?return_to=%2Fmcp-access%2Fconfirm')
+    // The fragment waits in the browser for the page it belongs to.
+    expect(takeKeptFragment('/mcp-access/confirm')).toBe(
+      '#agent-key-half-digest=abc&ticket=t.1&name=agent-a',
+    )
     wrapper.unmount()
   })
 

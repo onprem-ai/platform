@@ -62,6 +62,7 @@ from control_plane.error_reports.seed import (
     render_stack_frames,
 )
 from control_plane.redaction import REDACTED, redact_headers, redact_mapping, redact_text
+from control_plane.request_identity import current_mcp_tool_call, source_address_of
 from control_plane.log_expectations import log_expected_exception
 
 logger = logging.getLogger("uvicorn.error")
@@ -106,6 +107,13 @@ _SECRET_TEXT_BODY_KEYS_BY_PATH_PREFIX = {
         "alertmanager_dotenv",
         "alertmanager_config",
         "alertmanager_templates",
+    ),
+    # Allowing an agent access: the person's password, which is short, and the link's
+    # ticket and digest, which are in the link's fragment so that no server logs them.
+    "/api/v1/control-plane/api-keys/create": (
+        "password",
+        "agent_access_ticket",
+        "agent_key_half_digest",
     ),
 }
 
@@ -446,7 +454,7 @@ async def _report_failure(
             involved_object_ids=involved_object_ids_of(request),
             request_capture=capture_of(request),
             authenticated_user_id=session.get("user_id"),
-            client_ip=request.client.host if request.client else None,
+            client_ip=source_address_of(request),
         )
     except Exception as handler_exc:
         logger.exception(
@@ -625,7 +633,7 @@ async def _report_refusal(request: Request, error: ErrorDetailView) -> str | Non
             involved_object_ids=involved_object_ids,
             request_capture=capture_of(request),
             authenticated_user_id=session.get("user_id"),
-            client_ip=request.client.host if request.client else None,
+            client_ip=source_address_of(request),
         )
     except Exception as capture_exc:
         logger.exception(
@@ -852,8 +860,6 @@ def _unrouted_call_by_a_program(request: Request) -> bool:
     An unrouted call reached no route, so no authentication dependency ran: a page is
     recognized by its signed-in browser session (the session cookie), anything else --
     a bearer key, an MCP tool call, no credential -- is a program."""
-    from control_plane.request_identity import current_mcp_tool_call
-
     if current_mcp_tool_call() is not None:
         return True
     session = request.scope.get("session") or {}

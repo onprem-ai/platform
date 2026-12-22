@@ -47,6 +47,7 @@ Change the copy's files in the browser (open the model's page and edit them), or
 
 - **Remove what belongs to the template's model**: its `journal/` entries, its `benchmarks/` files and the measured memory values in `ai-deploy.yaml`. A model's page shows the newest benchmark file of its profile, so a copied file would show another model's speed. The profile check hints that the measurement is missing until you write your own.
 - **`ai-deploy.yaml`**: the name, subtitle and description people see (written by [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md)); the model's facts (release date, parameters, license, capabilities, context length); the weights, pinned by revision with the list of their files; the hardware the profile is qualified on; `api.routing_model_id`, a model name no running service uses.
+- **Capabilities are what the Models page filters by.** Its Capability filter reads only what `ai-deploy.yaml` declares: `model.capabilities.input` and `output` (image or video in is Vision, audio in is Audio, image, video or audio out is Image Gen, Video Gen or Audio Gen), `tool_use`, `embedding`, `decisions`, `ocr` (a model made to read documents; format 1.2.0), and the standard endpoints the APIs declare (`POST /v1/audio/transcriptions`, `POST /v1/images/generations`, `POST /v1/rerank`). The name and the description place a model in no filter.
 - **`compose.yaml`**: the image, pinned by digest; the engine's command from the research, with the publisher's parsers; the served model name, the same as `api.routing_model_id`.
 - **The files beside them**: the model's logo under `assets/`, the license texts under `licenses/`, and a `README.md` in the form [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme) sets: its sections in its order, each fact with its source. Before the first start it has the title, the opening paragraph, "The model" and "License"; the sections that summarise measurements ("This profile", "Does it fit", "Speed", "Settings that differ from the recipe", "How we deployed it") are written once the profile is benchmarked.
 
@@ -61,11 +62,14 @@ Then read the profile check: **Check results** in the model's menu, or `POST /ap
 
 ## Check the answers
 
-A model that starts is not yet a model that answers correctly. Check through the path clients use, before any speed number, and again after every change that can change answers (precision, quantization, speculative settings that are not lossless):
+A model that starts is not yet a model that answers correctly. A newly released model often has a defect in exactly what the capability tests check: its engine support, its parsers and its chat template are as new as the model. Check through the path clients use, before any speed number, and again after every change that can change answers (precision, quantization, speculative settings that are not lossless):
 
-- every reasoning mode the model offers, tool calls (parallel ones if the card claims them), an answer built from a tool result, every input type and every API the card lists;
+- the capability tests (`inference_services_change`, operation `capability_tests_run`), once per reasoning mode the model offers: tool calls under every `tool_choice`, parallel and streamed calls, an answer built from a tool result, pictures, text free of parser markup ([Capability tests](./capability-tests.md)). Write every failed case into the journal, and fix it before you measure: "When a case fails" in that guide says where to look;
+- every other input type and every API the card lists, which the capability tests do not cover;
 - a fixed set of short questions with known answers in the model's languages and domain, each asked several times, compared with the baseline;
 - a hidden fact at increasing context lengths up to the card's maximum.
+
+When one of these other checks finds a defect of the serving stack that the capability tests passed over, report it so the set gains a case: [Capability tests](./capability-tests.md), "When the set misses a defect".
 
 Read the start-up log ([Model logs](./model-logs.md)): the memory the weights took, the KV cache size in tokens, the kernels and backends chosen, the time each phase took, and every warning; warnings often name the next lever.
 

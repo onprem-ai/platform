@@ -76,6 +76,8 @@ The **APIs** page shows one availability per model name, from the stages of all 
 
 While a model is Deploying, the test request is not sent and no alert fires. The **Status** page draws that time as deploying, not as an outage. A test request that fails because the model is busy, while clients get answers, is drawn as **Saturated**, not as downtime, and no alert fires for it.
 
+A model that is Serving answers; whether its answers are what clients rely on (tool calls, streamed tool calls, pictures, text free of parser markup) is a separate check. After the first deploy of a profile on your GPUs, and after a redeploy on another revision of it, run the capability tests: [Capability tests](./capability-tests.md).
+
 ## When you undeploy
 
 **Undeploy** asks the inference node to stop the model's replicas. The replicas stay on the server card, as **Stopping**, until the inference node has stopped them, usually within a minute. Their GPU memory stays allocated until then, so a new deploy is never offered memory that is still in use. Then the replicas, and the model on the **APIs** page, leave the list. While they stop, the **APIs** page shows the model as **Not serving** with the reason **Undeploying**, and **Restart** and **Undeploy** on their cards are disabled.

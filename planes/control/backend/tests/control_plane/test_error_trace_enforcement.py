@@ -278,6 +278,7 @@ async def test_a_rejected_control_plane_api_key_is_audited_without_the_key(harne
     assert record.parameters["authentication"] == "rejected"
     assert record.parameters["caller"] == "api"
     assert record.client_ip == "127.0.0.1"
+    assert record.trigger_kind == "api"
     stored = json.dumps(
         [record.parameters, record.trigger, record.outcome_reason, record.targets]
     )
@@ -328,6 +329,131 @@ async def test_the_mcp_401_is_audited_and_writes_no_report(harness) -> None:
     assert refused_request_counter.counts() == {("mcp", "unauthenticated", "4xx", "/mcp"): 1}
 
 
+async def test_a_rejected_key_at_the_mcp_endpoint_is_audited_once_without_the_key(harness) -> None:
+    """The endpoint's own gate refuses a key that does not verify, before the protocol
+    layer: one audit record, as a rejected ``mcp`` caller, and no report."""
+    main, _browser, sessions = harness
+    unknown_key = "___probe___-not-a-real-control-plane-api-key"
+    async with main.run_mcp_session_manager(), _anonymous(main) as agent:
+        response = await agent.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {unknown_key}"},
+        )
+    await drain_seed_tasks()
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert response.json() == {
+        "detail": (
+            "The control plane API key is not valid: it is unknown or has been "
+            "revoked. Create a new one under Settings → MCP access."
+        )
+    }
+    assert await _reports(sessions) == []
+    (record,) = await _audit_rows(sessions, "request.refused")
+    assert record.parameters["caller"] == "mcp"
+    assert record.parameters["authentication"] == "rejected"
+    assert record.parameters["path"] == "/mcp"
+    assert record.client_ip == "127.0.0.1"
+    # Refused at the endpoint's own gate, before any tool call: still through MCP.
+    assert record.trigger_kind == "mcp"
+    assert record.actor_user_id is None and record.actor_username is None
+    stored = json.dumps(
+        [record.parameters, record.trigger, record.outcome_reason, record.targets]
+    )
+    assert unknown_key not in stored
+    assert refused_request_counter.counts() == {("mcp", "rejected", "4xx", "/mcp"): 1}
+
+
+async def _create_limited_control_plane_api_key(main, allowed_source_ranges: list[str]) -> str:
+    """A key of the operator that works only from ``allowed_source_ranges``."""
+    async with _anonymous(main) as operator:
+        signed_in = await operator.post(
+            "/api/auth/login",
+            json={"username": OPERATOR_USERNAME, "password": OPERATOR_PASSWORD},
+        )
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.text
+        created = await operator.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={"name": "limited", "allowed_source_ranges": allowed_source_ranges},
+        )
+        assert created.status_code == status.HTTP_201_CREATED, created.text
+        return created.json()["key"]
+
+
+async def test_a_key_from_outside_its_address_limit_is_audited_once_as_a_rejected_credential(
+    harness,
+) -> None:
+    """The address refusal takes the path of an expired key: no report, one
+    ``request.refused`` record with the reason and the address the request came from,
+    and never the addresses the key works from."""
+    main, _browser, sessions = harness
+    control_plane_api_key = await _create_limited_control_plane_api_key(main, ["203.0.113.0/24"])
+    await _clear_audit(sessions)
+    async with _anonymous(main) as client:
+        response = await client.post(
+            "/api/v1/error-reports/list",
+            json={},
+            headers={"Authorization": f"Bearer {control_plane_api_key}"},
+        )
+    await drain_seed_tasks()
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "error_report_id" not in response.json()
+    assert "'limited' does not work from 127.0.0.1" in response.json()["detail"]
+    assert await _reports(sessions) == []
+    (record,) = await _audit_rows(sessions)
+    assert record.action == "request.refused"
+    assert record.parameters["authentication"] == "rejected"
+    assert record.parameters["caller"] == "api"
+    assert record.parameters["status_code"] == 401
+    assert record.client_ip == "127.0.0.1"
+    assert record.trigger_kind == "api"
+    assert record.outcome == "refused"
+    assert "'limited' does not work from 127.0.0.1" in record.outcome_reason
+    assert record.actor_user_id is None and record.actor_username is None
+    stored = json.dumps(
+        [record.parameters, record.trigger, record.outcome_reason, record.targets]
+    )
+    assert control_plane_api_key not in stored
+    assert "203.0.113" not in stored
+    assert refused_request_counter.counts() == {
+        ("api", "rejected", "4xx", "/api/v1/error-reports/list"): 1
+    }
+
+
+async def test_a_key_from_outside_its_address_limit_is_refused_at_the_mcp_endpoint(
+    harness,
+) -> None:
+    """The limit holds on both doors: the MCP endpoint's gate uses the same verifier,
+    and answers nothing of the protocol."""
+    main, _browser, sessions = harness
+    control_plane_api_key = await _create_limited_control_plane_api_key(main, ["203.0.113.0/24"])
+    await _clear_audit(sessions)
+    async with main.run_mcp_session_manager(), _anonymous(main) as agent:
+        response = await agent.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            headers={**_MCP_HEADERS, "Authorization": f"Bearer {control_plane_api_key}"},
+        )
+    await drain_seed_tasks()
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert "'limited' does not work from 127.0.0.1" in response.json()["detail"]
+    assert "tools" not in response.text
+    assert await _reports(sessions) == []
+    (record,) = await _audit_rows(sessions)
+    assert record.action == "request.refused"
+    assert record.parameters["caller"] == "mcp"
+    assert record.parameters["authentication"] == "rejected"
+    assert record.client_ip == "127.0.0.1"
+    assert record.trigger_kind == "mcp"
+    assert refused_request_counter.counts() == {("mcp", "rejected", "4xx", "/mcp"): 1}
+
+
 async def test_the_mcp_trailing_slash_404_of_an_agent_writes_no_report(harness) -> None:
     main, _browser, sessions = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
@@ -370,6 +496,10 @@ async def test_an_agents_refused_tool_call_writes_no_report(harness) -> None:
     (record,) = await _audit_rows(sessions, "request.refused")
     assert record.parameters["caller"] == "mcp"
     assert record.parameters["path"] == "/api/v1/error-reports/list"
+    # The agent's tool call: through MCP, as this user, with this key.
+    assert record.trigger_kind == "mcp"
+    assert record.actor_username == OPERATOR_USERNAME
+    assert record.actor_control_plane_api_key_id is not None
     assert refused_request_counter.counts() == {
         ("mcp", "authenticated", "4xx", "/api/v1/error-reports/list"): 1
     }

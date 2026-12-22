@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -22,6 +23,12 @@ import (
 // VmagentVersion is the vmagent version the packaged-binary installation
 // pins.
 const VmagentVersion = "1.150.0"
+
+// ScrapeInterval is how often vmagent scrapes the node's metrics, and how
+// long it waits for one answer: vmagent never waits longer for a scrape than
+// its interval. An answer that takes longer is a scrape that failed, and
+// vmagent then writes none of the node's metric families for that scrape.
+const ScrapeInterval = 2 * time.Second
 
 // remoteWriteEnabled reads the desired state's metrics switch. The metrics
 // writes go to the control-plane machine the management stream is connected
@@ -286,14 +293,14 @@ func (r *VmagentReconciler) ConnectionStatus() *platformv1.ConnectionStatus {
 func (r *VmagentReconciler) renderScrapeConfiguration() []byte {
 	return []byte(fmt.Sprintf(
 		"global:\n"+
-			"  scrape_interval: 2s\n"+
+			"  scrape_interval: %s\n"+
 			"scrape_configs:\n"+
 			"  - job_name: onprem_ai_inference_node\n"+
 			"    static_configs:\n"+
 			"      - targets: ['inference-node']\n"+
 			"        labels:\n"+
 			"          __unix_socket__: %s\n",
-		strconv.Quote(r.diagnosticsSocket),
+		ScrapeInterval, strconv.Quote(r.diagnosticsSocket),
 	))
 }
 

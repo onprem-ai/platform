@@ -36,8 +36,13 @@ system is a first-class question, never an inference.
 - **`user`**: an authenticated account. `actor_user_id`, `actor_username` (a snapshot
   at the time of the action: an account renamed later does not rewrite who acted),
   `actor_control_plane_api_key_id` (the control plane API key the action was taken with;
-  NULL for a browser session), and `client_ip`. For an MCP tool call the address is the
-  agent's own request.
+  NULL for a browser session), and `client_ip`, the address the request came from
+  (`source_address_of` in `control_plane/request_identity.py`, the one way to read it).
+  For an MCP tool call the address is the one the agent's own request came from, on
+  every record the tool call writes. The list answers the key's name beside its id
+  (`actor_control_plane_api_key_name`), read from the key's own record for the whole
+  page in one query; the audit table stores the id only, and a key is revoked, never
+  deleted, so the name is always there.
 - **`system`**: the control plane acting on its own (a revision it builds, a node's
   enrollment or departure, a provisioned key, a recovery command run on the machine).
   When a seeded system account acted, the record carries its real id and name; when the
@@ -108,12 +113,23 @@ the source:
 
 | `trigger_kind` | `trigger` |
 |---|---|
-| `api` | `{"method", "route", "request_id"}` |
+| `api` | `{"method", "route", "request_id"}`: an HTTP request, from a browser session or from a script with a control plane API key (`actor_control_plane_api_key_id` tells the two apart) |
+| `mcp` | `{"method", "route", "request_id"}`: a tool call an agent made through the MCP endpoint (`/mcp`, `/mcp/flat`); the route is the one the tool ran |
 | `grpc` | `{"service", ...}`: the enrollment or management service call that caused it |
 | `internal` | `{"function": "control_plane.model_weight_upgrade"}`: the code pointer |
 
-The table's check (`ck_audit_log_trigger_kind`, migration `0133_audit_trigger_kind_check`)
-admits these three kinds and no other: a kind is added with the code that writes it.
+The table's check (`ck_audit_log_trigger_kind`, migrations `0133_audit_trigger_kind_check`
+and `0139_audit_trigger_kind_mcp`) admits these four kinds and no other: a kind is added
+with the code that writes it.
+
+`mcp` is decided in one place. The route behind a tool is the route a page or a script
+calls, and it names its trigger `api`; `record_audit` stores `mcp` in its place when the
+action is a tool call an agent made through the MCP endpoint
+(`came_through_mcp_endpoint` in `control_plane/request_identity.py`), so no route decides
+it. A refusal at the endpoint's own gate (a key that does not verify, before any tool
+runs) is `mcp` too. The built-in DevOps agent calls the same tools in process and never
+passes the endpoint: its records are `api`. A record of an action through MCP therefore
+names the acting user, the key, the agent's address and the kind `mcp`.
 
 `trigger_ref` in the list filter matches any value inside `trigger`, so one request, one
 node session or one function can be followed through the trail. The `request_id` is
@@ -172,7 +188,9 @@ under concurrent writers.
 - `POST /api/v1/audit-log/list`: filters `actor_user_id`, `actor_kind`, `trigger_kind`,
   `action`, `inference_node_id`, `occurred_from`, `occurred_until`, `trigger_ref`,
   `audit_log_id`; `limit` 1 to 500, default 100; newest first; `next_cursor` is the
-  oldest record of the page, and a cursor naming no record is refused with 422. The
+  oldest record of the page, and a cursor naming no record is refused with 422. Each
+  record names its key by id and by name (`actor_control_plane_api_key_id`,
+  `actor_control_plane_api_key_name`); `trigger_kind: "mcp"` answers what agents did. The
   question the log exists for, "everything that touched this inference node today,
   newest first, with who did it", is one request.
 - `GET /api/v1/audit-log/list-actions`: the vocabulary, for the action filter.
@@ -180,7 +198,11 @@ under concurrent writers.
   the Operator role; an Administrator holds it, and a control plane API key holds it
   when its scopes do.
 - The `/audit` page lists and filters the records and links each one to its error
-  report; the Status page's timeline shows deploys, restarts and undeploys on their
+  report. Its actor cell says who acted and how: the user alone for a browser session,
+  "<user>, with <key name>" for a control plane API key, and "<user>, through MCP,
+  with <key name>" for an agent's tool call. Its filter **Through** narrows by
+  `trigger_kind`: API or browser (`api`), MCP (`mcp`), inference node (`grpc`), the
+  control plane itself (`internal`). The Status page's timeline shows deploys, restarts and undeploys on their
   model's lane through `routing_model_id`.
 
 Records are kept indefinitely. The table holds one row per command; there is no

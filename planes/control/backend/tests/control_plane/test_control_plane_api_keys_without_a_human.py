@@ -524,7 +524,7 @@ def test_every_control_plane_api_key_command_needs_a_privileged_permission() -> 
     key, in the browser or in the deployment's configuration, never by all-of-account."""
     routes = [route for route in control_plane_api_keys_router.routes if isinstance(route, APIRoute)]
     assert {route.path.rsplit("/", 1)[-1] for route in routes} == {
-        "list", "create", "revoke", "reveal-key",
+        "list", "create", "revoke", "reveal-key", "get",
     }
     for route in routes:
         required = [

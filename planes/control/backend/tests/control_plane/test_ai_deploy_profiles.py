@@ -990,3 +990,77 @@ def test_a_version_the_schema_accepts_is_one_the_deploy_can_compare() -> None:
     for version in ("13", "13.0", "580.65.06", "0.0.1"):
         parse_ai_deploy_profile(_gpu_with(min_cuda_version=version))
         assert dotted_version_numbers(version) is not None
+
+
+# --------------------------------------------------------------------------------------
+# Capabilities: what the Models page filters by, from what the profile declares
+# --------------------------------------------------------------------------------------
+
+
+def _capabilities(**fields: Any) -> dict[str, Any]:
+    capabilities: dict[str, Any] = {"input": ["text"], "output": ["text"]}
+    capabilities.update(fields)
+    return capabilities
+
+
+def _with(capabilities: dict[str, Any], *, openai_endpoints: list[str] | None = None) -> dict[str, Any]:
+    document = marker_document()
+    document["model"]["capabilities"] = capabilities
+    if openai_endpoints is not None:
+        document["api"]["openai"]["endpoints"] = openai_endpoints
+    return document
+
+
+@pytest.mark.parametrize(
+    ("document", "capabilities"),
+    [
+        (_with(_capabilities()), []),
+        (_with(_capabilities(tool_use=True, input=["text", "image"])), ["tools", "vision"]),
+        (_with(_capabilities(input=["text", "video"])), ["vision"]),
+        (_with(_capabilities(input=["text", "audio"])), ["audio"]),
+        (_with(_capabilities(output=["audio"])), ["audio-gen"]),
+        (_with(_capabilities(input=["text", "image"], output=["video", "audio"])), ["vision", "audio-gen", "video-gen"]),
+        (_with(_capabilities(input=["text", "image"], output=["image"])), ["vision", "image-gen"]),
+        (_with(_capabilities(input=["image"], ocr=True)), ["vision", "ocr"]),
+        (
+            _with(_capabilities(embedding=True), openai_endpoints=["POST /v1/embeddings"]),
+            ["embeddings"],
+        ),
+        (
+            _with(_capabilities(embedding=True), openai_endpoints=["POST /v1/rerank"]),
+            ["reranking"],
+        ),
+        (
+            _with(_capabilities(decisions=True), openai_endpoints=["POST /v1/decisions"]),
+            ["decisions"],
+        ),
+        (
+            _with(_capabilities(), openai_endpoints=["POST /v1/audio/transcriptions"]),
+            ["audio", "transcription"],
+        ),
+        (
+            _with(_capabilities(), openai_endpoints=["POST /v1/images/generations"]),
+            ["image-gen"],
+        ),
+    ],
+)
+def test_the_capabilities_come_from_what_the_profile_declares(
+    document: dict[str, Any], capabilities: list[str]
+) -> None:
+    assert summary_of(document)["capabilities"] == capabilities
+
+
+def test_the_name_and_the_description_name_no_capability() -> None:
+    """Words in the free text never move a model into a filter: an author rewriting a
+    description for readers cannot change where the Models page lists it."""
+    document = _with(_capabilities())
+    document["display"]["name"] = "Whisper OCR Rerank Audio Transcribe"
+    document["display"]["short_description"] = "OCR, reranking, audio and transcription."
+    document["runtime"]["engine"] = "paddleocr"
+    assert summary_of(document)["capabilities"] == []
+
+
+def test_a_profile_of_format_1_1_0_reads_without_ocr() -> None:
+    document = _with(_capabilities(input=["image"]))
+    document["$schema"] = "https://schemas.onprem.ai/ai-deploy-profiles/v1.1.0/ai-deploy.schema.json"
+    assert summary_of(document)["capabilities"] == ["vision"]

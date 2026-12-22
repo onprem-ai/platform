@@ -23,8 +23,12 @@ type ReplicaHealthCheckDuration struct {
 // exposition built from it is byte-stable. A container not probed since the
 // replica became ready is absent, never a zero.
 func (r *ReplicaReconciler) HealthCheckDurations() []ReplicaHealthCheckDuration {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	return readTelemetry(r, r.healthCheckDurationsLocked,
+		func(reads *replicaTelemetryReads) []ReplicaHealthCheckDuration { return reads.healthCheckDurations })
+}
+
+// healthCheckDurationsLocked builds the list. The caller holds the mutex.
+func (r *ReplicaReconciler) healthCheckDurationsLocked() []ReplicaHealthCheckDuration {
 	var durations []ReplicaHealthCheckDuration
 	for _, tracked := range r.trackedReplicas {
 		if tracked.phase != PhaseReady {

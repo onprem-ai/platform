@@ -225,6 +225,7 @@ async def issue_control_plane_api_key(
     # Imported here: control_plane.auth imports this module for its command lines, and
     # control_plane_api_keys imports control_plane.auth.
     from control_plane.control_plane_api_keys import (
+        ControlPlaneApiKeyLifetime,
         ControlPlaneApiKeyRefused,
         create_control_plane_api_key_row,
     )
@@ -241,11 +242,13 @@ async def issue_control_plane_api_key(
             user_id=user_row.user_id,
             owner_words=f"of {user_row.username!r}",
             name=name,
-            lifetime_days=lifetime_days,
+            lifetime=ControlPlaneApiKeyLifetime(lifetime_days=lifetime_days),
             store_secret_value=False,
             scopes=scopes,
             trigger=_internal_trigger(API_KEY_CREATE_WORDS),
             actor=SystemActor(),
+            # A command on the machine: no request, so no address.
+            client_ip=None,
             additional_parameters={
                 "username": user_row.username,
                 "created_administrator": create_administrator,

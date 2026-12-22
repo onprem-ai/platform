@@ -16,7 +16,6 @@ from control_plane.auth import require_permission
 from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports import record_error_report
-from control_plane.error_reports.request_traces import source_address_of
 from control_plane.inference_nodes import read_inference_nodes
 from control_plane.ip_locations import (
     IP_LOCATION_LOOKUP_FAILED_CODE,
@@ -27,6 +26,7 @@ from control_plane.ip_locations import (
 )
 from control_plane.models import ControlPlaneNodeRow, InferenceNodeRow
 from control_plane.permissions import Permission
+from control_plane.request_identity import source_address_of
 from control_plane.software_updates.connection_status import OperatorConnectionStatusName
 from control_plane.stored_moments import as_utc
 from control_plane.schemas import User

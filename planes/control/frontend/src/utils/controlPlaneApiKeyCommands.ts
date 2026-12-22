@@ -41,14 +41,54 @@ export interface ControlPlaneApiKeyView {
   /** What the key may do within its account's roles: `all-of-account`, or permission
    * names. */
   scopes: string[]
+  /** The network ranges the key works from, as CIDR ranges; null when it works from
+   * any address. */
+  allowed_source_ranges: string[] | null
 }
 
 /** The scope of a key that may do everything its account's roles allow. */
 export const KEY_SCOPE_ALL_OF_ACCOUNT = 'all-of-account'
 
-/** Mirrors `CreatedControlPlaneApiKey`: a control plane API key with its secret, exactly once. */
+/** Mirrors `CreatedControlPlaneApiKey`: a control plane API key with its secret, exactly
+ * once. The secret is the whole key (`key`), or, for a two-part key, its second half
+ * (`key_second_half`): exactly one of the two is set. */
 export interface CreatedControlPlaneApiKey extends ControlPlaneApiKeyView {
-  key: string
+  /** The key, shown this one time; null for a two-part key. */
+  key: string | null
+  /** The second half of a two-part key, shown this one time; null for a key the
+   * control plane generated whole. */
+  key_second_half: string | null
+}
+
+/** Mirrors `CreateControlPlaneApiKeyRequest`. A field left out is left to the control
+ * plane's default; `lifetime_days: null` asks for a key that never expires, so a
+ * request that gives `lifetime_hours` leaves `lifetime_days` out. */
+export interface CreateControlPlaneApiKeyRequest {
+  name: string
+  /** What the key may do: `all-of-account` and/or permission names. */
+  scopes: string[]
+  /** Keep an encrypted copy of the key for a control plane agent. */
+  store_secret_value?: boolean
+  /** How many days the key works; null means it never expires. */
+  lifetime_days?: number | null
+  /** How many hours the key works. Never together with `lifetime_days`. */
+  lifetime_hours?: number
+  /** The addresses or ranges the key works from; null means any address. */
+  allowed_source_ranges: string[] | null
+  /** The digest of the first half an AI agent made itself: asks for a two-part key. */
+  agent_key_half_digest?: string
+  /** The ticket from the agent access instructions, beside `agent_key_half_digest`. */
+  agent_access_ticket?: string
+  /** The signed-in person's own password, to confirm that it is them; null when
+   * none was entered. */
+  password?: string | null
+}
+
+/** Mirrors `AgentAccessInstructions`: the text a person gives their AI agent, and
+ * when the ticket in it stops working. The text holds no key. */
+export interface AgentAccessInstructions {
+  instructions_markdown: string
+  agent_access_ticket_expires_at: string
 }
 
 /** Mirrors `ControlPlaneApiKeyListResponse`. `mcp_endpoint_url` is built by the
@@ -70,6 +110,20 @@ export interface ControlPlaneApiKeyList {
   /** The account's privileged permissions, which a key reaches only when named, each
    * with what it opens. */
   privileged_scope_choices: PrivilegedScopeChoice[]
+  /** The permissions the "Read only" choice ticks; a subset of
+   * `permission_scope_choices`. */
+  read_only_scope_choices: string[]
+  /** The network address this request came from, as the control plane sees it; null
+   * when it cannot tell. */
+  request_source_address: string | null
+  /** The lifetimes the agent access confirm page offers, in hours. */
+  agent_access_lifetime_hour_choices: number[]
+  /** The lifetime the agent access confirm page preselects, in hours; null when the
+   * answer named none. */
+  agent_access_default_lifetime_hours: number | null
+  /** The longest a two-part key works without an address limit, in hours; null when
+   * the answer named none. */
+  agent_access_lifetime_hours_without_address_limit: number | null
 }
 
 /** Mirrors `PrivilegedScopeChoice`. */
@@ -113,22 +167,44 @@ export async function listControlPlaneApiKeys(
     privileged_scope_choices: Array.isArray(data?.privileged_scope_choices)
       ? (data.privileged_scope_choices as PrivilegedScopeChoice[])
       : [],
+    read_only_scope_choices: Array.isArray(data?.read_only_scope_choices)
+      ? (data.read_only_scope_choices as string[])
+      : [],
+    request_source_address:
+      typeof data?.request_source_address === 'string' ? data.request_source_address : null,
+    agent_access_lifetime_hour_choices: Array.isArray(data?.agent_access_lifetime_hour_choices)
+      ? (data.agent_access_lifetime_hour_choices as number[])
+      : [],
+    agent_access_default_lifetime_hours:
+      typeof data?.agent_access_default_lifetime_hours === 'number'
+        ? data.agent_access_default_lifetime_hours
+        : null,
+    agent_access_lifetime_hours_without_address_limit:
+      typeof data?.agent_access_lifetime_hours_without_address_limit === 'number'
+        ? data.agent_access_lifetime_hours_without_address_limit
+        : null,
   }
 }
 
-/** A control plane API key that acts as the signed-in user; with `storeSecretValue`,
- * the control plane keeps an encrypted copy of it for a control plane agent. It works
- * `lifetimeDays` days from now; null means it never expires. It may do what the
- * user's roles allow and `scopes` name. */
+/** A control plane API key that acts as the signed-in user, as `request` asks for it:
+ * a whole key the control plane generates (answered once as `key`), or, with
+ * `agent_key_half_digest` and `agent_access_ticket`, a two-part key whose second half
+ * is answered once as `key_second_half`. */
 export async function createControlPlaneApiKey(
-  name: string,
-  storeSecretValue: boolean,
-  lifetimeDays: number | null,
-  scopes: string[],
+  request: CreateControlPlaneApiKeyRequest,
 ): Promise<CreatedControlPlaneApiKey> {
   const response = await axios.post<CreatedControlPlaneApiKey>(
     `${CONTROL_PLANE_API_KEYS_COMMAND_PATH}/create`,
-    { name, store_secret_value: storeSecretValue, lifetime_days: lifetimeDays, scopes },
+    request,
+  )
+  return response.data
+}
+
+/** The instructions the signed-in person gives their own AI agent, with a fresh ticket
+ * for their account. Calling it changes nothing. */
+export async function getAgentAccessInstructions(): Promise<AgentAccessInstructions> {
+  const response = await axios.get<AgentAccessInstructions>(
+    `${CONTROL_PLANE_API_KEYS_COMMAND_PATH}/agent-access-instructions/get`,
   )
   return response.data
 }

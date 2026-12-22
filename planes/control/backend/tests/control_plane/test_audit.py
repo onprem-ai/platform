@@ -21,7 +21,7 @@ from control_plane.audit_routes import list_audit_actions
 from control_plane.models import ControlPlaneAuditLogRow
 
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
-from tests.control_plane.accounts import account
+from tests.control_plane.accounts import account, store_account
 from control_plane.permissions import Role
 
 
@@ -295,5 +295,183 @@ class TestTheRoutingModel:
             row = await _one_record(sessions, action="api-gateway-key.create")
             assert row.routing_model_id is None
             assert audit_record_of_row(row).routing_model_id is None
+        finally:
+            await engine.dispose()
+
+
+class TestTheMcpTriggerKind:
+    async def test_an_action_through_the_mcp_endpoint_is_stored_as_mcp(self, tmp_path) -> None:
+        """Every writer names an HTTP request ``api``; the recorder stores ``mcp`` for
+        a tool call an agent made through the MCP endpoint, and returns what it stored."""
+        from control_plane.request_identity import mcp_tool_call
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-mcp.sqlite")
+        try:
+            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+                row = await _one_record(sessions)
+                async with sessions() as session:
+                    returned = await record_audit(
+                        session,
+                        action="inference-service.deploy",
+                        trigger=_api_trigger(),
+                        actor=SystemActor(),
+                        outcome="succeeded",
+                    )
+            assert row.trigger_kind == "mcp"
+            assert returned.trigger_kind == "mcp"
+            # The context is the API request's: the route the tool call ran.
+            assert row.trigger["route"] == "/api/v1/inference-services/deploy"
+            assert audit_record_of_row(row).trigger_kind == "mcp"
+        finally:
+            await engine.dispose()
+
+    async def test_the_devops_agents_tool_call_stays_api(self, tmp_path) -> None:
+        """The built-in DevOps agent marks its tool calls too, and never passes the MCP
+        endpoint: its records stay ``api``."""
+        from control_plane.request_identity import mcp_tool_call
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-devops.sqlite")
+        try:
+            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=False):
+                row = await _one_record(sessions)
+            assert row.trigger_kind == "api"
+        finally:
+            await engine.dispose()
+
+    async def test_a_request_outside_a_tool_call_stays_api(self, tmp_path) -> None:
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-api.sqlite")
+        try:
+            assert (await _one_record(sessions)).trigger_kind == "api"
+        finally:
+            await engine.dispose()
+
+    async def test_only_an_api_trigger_becomes_mcp(self, tmp_path) -> None:
+        """What the control plane's own code or an inference node's message caused
+        while a tool call ran keeps its kind."""
+        from control_plane.request_identity import mcp_tool_call
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-kinds.sqlite")
+        try:
+            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+                internal = await _one_record(
+                    sessions,
+                    trigger=AuditTrigger(
+                        kind="internal", context={"function": "control_plane.___probe___"}
+                    ),
+                )
+                grpc = await _one_record(
+                    sessions,
+                    trigger=AuditTrigger(kind="grpc", context={"service": "___probe___"}),
+                )
+            assert internal.trigger_kind == "internal"
+            assert grpc.trigger_kind == "grpc"
+        finally:
+            await engine.dispose()
+
+    async def test_the_refusal_path_follows_the_same_rule(self, tmp_path) -> None:
+        from control_plane.audit import record_refusal
+        from control_plane.request_identity import mcp_tool_call
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-refusal.sqlite")
+        try:
+            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+                record = await record_refusal(
+                    sessions,
+                    action="inference-service.deploy",
+                    trigger=_api_trigger(),
+                    actor=SystemActor(),
+                )
+            assert record.trigger_kind == "mcp"
+            assert record.outcome == "refused"
+        finally:
+            await engine.dispose()
+
+    async def test_the_list_finds_the_records_of_agents_by_their_kind(self, tmp_path) -> None:
+        from control_plane.audit_routes import AuditLogListRequest, list_audit_log
+        from control_plane.request_identity import mcp_tool_call
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-filter.sqlite")
+        try:
+            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+                through_mcp = await _one_record(sessions)
+            await _one_record(sessions)
+            administrator = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())
+            async with sessions() as session:
+                listed = await list_audit_log(
+                    AuditLogListRequest(trigger_kind="mcp"),
+                    request=None,  # type: ignore[arg-type]
+                    _administrator=administrator,
+                    database_session=session,
+                )
+            assert [record.audit_log_id for record in listed.records] == [
+                through_mcp.audit_log_id
+            ]
+            assert listed.records[0].trigger_kind == "mcp"
+            assert listed.records[0].client_ip == "10.0.0.1"
+        finally:
+            await engine.dispose()
+
+
+class TestTheKeyOfARecord:
+    async def test_the_list_answers_the_key_by_id_and_by_name(self, tmp_path) -> None:
+        """A record of an action taken with a control plane API key names the key; the
+        list reads the name from the key's own record, so a reader need not look it up.
+        A record of a browser session names none."""
+        from control_plane.audit_routes import AuditLogListRequest, list_audit_log
+        from control_plane.models import ControlPlaneApiKeyRow
+
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-key.sqlite")
+        try:
+            control_plane_api_key_id = uuid.uuid4()
+            async with sessions() as session:
+                # The key's account first: a key names the account it acts as.
+                owner = await store_account(session, "admin", Role.ADMINISTRATOR)
+                user_id = owner.user_id
+                session.add(
+                    ControlPlaneApiKeyRow(
+                        control_plane_api_key_id=control_plane_api_key_id,
+                        user_id=user_id,
+                        name="___probe___-agent",
+                        key_prefix=None,
+                        key_digest="0" * 64,
+                        encrypted_secret_value=None,
+                        scopes=["all-of-account"],
+                        created_at=datetime.now(UTC),
+                        expires_at=None,
+                    )
+                )
+                await session.commit()
+            with_the_key = await _one_record(
+                sessions,
+                actor=UserActor(
+                    actor_user_id=user_id,
+                    actor_username="admin",
+                    actor_control_plane_api_key_id=control_plane_api_key_id,
+                ),
+            )
+            again_with_the_key = await _one_record(
+                sessions,
+                actor=UserActor(
+                    actor_user_id=user_id,
+                    actor_username="admin",
+                    actor_control_plane_api_key_id=control_plane_api_key_id,
+                ),
+            )
+            in_the_browser = await _one_record(sessions)
+            administrator = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())
+            async with sessions() as session:
+                listed = await list_audit_log(
+                    AuditLogListRequest(),
+                    request=None,  # type: ignore[arg-type]
+                    _administrator=administrator,
+                    database_session=session,
+                )
+            by_id = {record.audit_log_id: record for record in listed.records}
+            for row in (with_the_key, again_with_the_key):
+                record = by_id[row.audit_log_id]
+                assert record.actor_control_plane_api_key_id == control_plane_api_key_id
+                assert record.actor_control_plane_api_key_name == "___probe___-agent"
+            assert by_id[in_the_browser.audit_log_id].actor_control_plane_api_key_id is None
+            assert by_id[in_the_browser.audit_log_id].actor_control_plane_api_key_name is None
         finally:
             await engine.dispose()

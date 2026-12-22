@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import NoReturn
@@ -70,7 +71,10 @@ from control_plane.request_identity import (
     mark_rejected,
     mark_route_audited,
     mark_unauthenticated,
+    source_address_of,
 )
+from control_plane.smoke_test_failures import operator_message
+from control_plane.source_ranges import source_address_is_allowed
 from control_plane.recovery import (
     RECOVERY_CREATE_ADMINISTRATOR_COMMAND,
     RECOVERY_SIGN_IN_LINK_COMMAND,
@@ -100,6 +104,20 @@ def control_plane_api_key_has_expired(control_plane_api_key_row: ControlPlaneApi
     return datetime.now(UTC) >= expires_at
 
 
+#: The shape of a two-part key: anything, a dot, and the eight base32 characters of the
+#: second half (``control_plane.agent_access.key_second_half``). The first half is
+#: deliberately not held to a shape. A two-part key's stored digest is the SHA-256 of
+#: ``<digest of the first half>.<second half>``, and that text has this shape itself: so
+#: whoever presents it (the digest travels in the agent's link) is digested the two-part
+#: way and misses, and only the first half itself opens the key. Were the first half held
+#: to ``onprem-cp-...``, that text would be digested whole and would match. A value of
+#: any other shape is digested whole, a dot in it included: a key a provisioning system
+#: made itself (``control_plane.provisioned_control_plane_api_key``) keeps its digest.
+_TWO_PART_CONTROL_PLANE_API_KEY = re.compile(
+    r"(?P<first_half>.+)\.(?P<second_half>[A-Z2-7]{8})", re.DOTALL
+)
+
+
 def hash_control_plane_api_key(control_plane_api_key: str) -> str:
     """The digest of one control plane API key: lowercase hex SHA-256 of the UTF-8 key.
 
@@ -107,8 +125,33 @@ def hash_control_plane_api_key(control_plane_api_key: str) -> str:
     because a digest computed two ways is a key nobody can use. A plain hash
     suffices -- a control plane API key is 30 bytes of randomness, not a password,
     so there is nothing a slow hash would protect against that its entropy does not.
+
+    A two-part key (``<first half>.<second half>``, ``control_plane.agent_access``) is
+    digested the two-part way: a value that ends in a dot and a second half
+    (``_TWO_PART_CONTROL_PLANE_API_KEY``) is split at that dot, and the digest is
+    ``two_part_control_plane_api_key_digest`` of the first half's own digest and the
+    second half. Neither half can contain a dot (the first is url-safe base64 after
+    ``onprem-cp-``, the second is base32), and a key the control plane generates whole
+    has none. Any other value is digested whole, as it always was. Every way a key
+    is presented (a Bearer header, git's Basic password, the MCP endpoint's gate) comes
+    through here, so a two-part key works wherever a key works.
     """
-    return hashlib.sha256(control_plane_api_key.encode("utf-8")).hexdigest()
+    two_part = _TWO_PART_CONTROL_PLANE_API_KEY.fullmatch(control_plane_api_key)
+    if two_part is None:
+        return hashlib.sha256(control_plane_api_key.encode("utf-8")).hexdigest()
+    return two_part_control_plane_api_key_digest(
+        hashlib.sha256(two_part.group("first_half").encode("utf-8")).hexdigest(),
+        two_part.group("second_half"),
+    )
+
+
+def two_part_control_plane_api_key_digest(first_half_digest: str, second_half: str) -> str:
+    """The stored digest of a two-part key: lowercase hex SHA-256 of
+    ``<digest of the first half>.<second half>``, where the digest of the first half is
+    the lowercase hex SHA-256 of its UTF-8 bytes. The create route computes it from the
+    digest the agent sent, which is all the control plane ever learns of the first
+    half; ``hash_control_plane_api_key`` computes the same from a presented key."""
+    return hashlib.sha256(f"{first_half_digest}.{second_half}".encode("utf-8")).hexdigest()
 
 
 async def roles_of_account(session: AsyncSession, user_id: uuid.UUID) -> frozenset[Role]:
@@ -384,7 +427,7 @@ async def setup(
             },
         ),
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         outcome="succeeded",
     )
     await session.commit()
@@ -419,7 +462,7 @@ async def login(
             "sign_in_method": "local",
         },
     )
-    client_ip = request.client.host if request.client else None
+    client_ip = source_address_of(request)
     if not valid or row is None or not row.is_active:
         # The failed attempt is a security signal: the attempted username
         # and the client IP, never any credential material.
@@ -501,7 +544,7 @@ async def _refuse_recovery_link(
         action="auth.login-failed",
         trigger=trigger,
         actor=SystemActor(),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         parameters={"detail": str(refused)},
         outcome_reason="recovery-link-refused",
     )
@@ -586,7 +629,7 @@ async def recovery_set_password(
         trigger=trigger,
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
         targets=[AuditTarget(kind="user", id=str(row.user_id))],
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         parameters={"username": row.username},
         outcome="succeeded",
     )
@@ -631,7 +674,7 @@ async def recovery_sign_in(
         action="auth.login",
         trigger=trigger,
         actor=UserActor(actor_user_id=row.user_id, actor_username=row.username),
-        client_ip=request.client.host if request.client else None,
+        client_ip=source_address_of(request),
         outcome="succeeded",
     )
     await session.commit()
@@ -699,7 +742,7 @@ async def logout(
             actor=UserActor(
                 actor_user_id=logout_user.user_id, actor_username=logout_user.username
             ),
-            client_ip=request.client.host if request.client else None,
+            client_ip=source_address_of(request),
             outcome="succeeded",
         )
         await database_session.commit()
@@ -743,14 +786,55 @@ def _bearer_control_plane_api_key(request: Request) -> str | None:
     return control_plane_api_key
 
 
+def _source_address_refusal(
+    control_plane_api_key_row: ControlPlaneApiKeyRow, source_address: str | None
+) -> HTTPException:
+    """The 401 for a key presented from outside its address limit. It names the key and
+    the address the request came from, which the caller knows already, and never the
+    addresses the key works from: those would tell a thief where to go."""
+    name = control_plane_api_key_row.name
+    if source_address is None:
+        what = f"The control plane API key {name!r} was refused for this request."
+        cause = (
+            "the key works only from the network addresses chosen when it was created, "
+            "and the control plane could not tell which address this request came from"
+        )
+    else:
+        what = f"The control plane API key {name!r} does not work from {source_address}."
+        cause = (
+            "the key works only from the network addresses chosen when it was created, "
+            f"and this request came from {source_address}"
+        )
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=operator_message(
+            what,
+            [cause],
+            [
+                "Create or confirm access again from this address under "
+                "Settings → MCP access.",
+                "Or run the agent or script on a machine the key works from.",
+            ],
+        ),
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 async def _control_plane_api_key_user(
-    control_plane_api_key: str, session: AsyncSession
+    control_plane_api_key: str, session: AsyncSession, source_address: str | None
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
     """The user a control plane API key acts as, or a 401 with the reason it does not.
 
     One refusal text for an unknown and a revoked key alike: telling a caller that
     a guessed key once existed is information for the guesser, and the operator
     who owns a revoked key reads its state in the list.
+
+    ``source_address`` is where the request came from
+    (``request_identity.source_address_of``), None when it is not known. A key with an
+    address limit (``allowed_source_ranges``) is refused from any address outside it,
+    an unknown one included, and a refused request does not count as a use of the key:
+    ``last_used_at`` stays as it was. The address is a parameter so that no way into
+    this check can leave it out.
     """
     refusal = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -780,6 +864,11 @@ async def _control_plane_api_key_user(
             ),
             headers={"WWW-Authenticate": "Bearer"},
         )
+    allowed_source_ranges = control_plane_api_key_row.allowed_source_ranges
+    if allowed_source_ranges is not None and not source_address_is_allowed(
+        source_address, allowed_source_ranges
+    ):
+        raise _source_address_refusal(control_plane_api_key_row, source_address)
     user_row = await session.get(UserRow, control_plane_api_key_row.user_id)
     if user_row is None or not user_row.is_active:
         raise HTTPException(
@@ -872,9 +961,14 @@ async def _verified_control_plane_api_key_user(
     request: Request, control_plane_api_key: str, session: AsyncSession
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
     """The key and the account it acts as, with the request marked for the error trace
-    policy: authenticated, or rejected (the key does not verify)."""
+    policy: authenticated, or rejected (the key does not verify: unknown, revoked,
+    expired, or presented from an address outside its limit). Every caller that
+    verifies a key comes through here, so the address the request came from is read in
+    this one place."""
     try:
-        key_row, row = await _control_plane_api_key_user(control_plane_api_key, session)
+        key_row, row = await _control_plane_api_key_user(
+            control_plane_api_key, session, source_address_of(request)
+        )
     except HTTPException:
         mark_rejected(request.scope)
         raise
@@ -886,6 +980,30 @@ async def _verified_control_plane_api_key_user(
         control_plane_api_key_id=str(key_row.control_plane_api_key_id),
     )
     return key_row, row
+
+
+async def verify_bearer_control_plane_api_key(
+    request: Request, database_sessions: async_sessionmaker[AsyncSession]
+) -> None:
+    """Verify the control plane API key a request presents as ``Authorization: Bearer``,
+    for a gate in front of code no route's dependency guards (the MCP endpoint, before
+    its protocol layer answers anything).
+
+    The same check, the same refusal texts and the same marks for the error trace
+    policy as ``require_user`` gives a route: returns when the key verifies (known, not
+    revoked, not expired, presented from an address inside its limit when it has one,
+    its account active and allowed by the single sign-on rule),
+    with the request marked authenticated; raises the 401 with the reason otherwise,
+    with the request marked rejected (unauthenticated when it carries no Authorization
+    header at all). A browser session is not read: the caller takes keys only. Refreshes
+    the key's ``last_used_at`` as every verification does, at most once a minute.
+    """
+    control_plane_api_key = _bearer_control_plane_api_key(request)
+    if control_plane_api_key is None:
+        mark_unauthenticated(request.scope)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    async with database_sessions() as session:
+        await _verified_control_plane_api_key_user(request, control_plane_api_key, session)
 
 
 async def _authenticated_session_user(request: Request, session: AsyncSession) -> UserRow | None:
@@ -913,8 +1031,8 @@ async def identify_request(
 ) -> None:
     """Mark a request no authentication has looked at yet, for the error trace policy.
 
-    A request that failed before any route's authentication ran -- a path no route
-    serves, the MCP endpoint's own refusals -- is identified here, the way
+    A request that failed before any authentication ran -- a path no route serves,
+    the MCP endpoint's trailing-slash 404 -- is identified here, the way
     ``require_user`` would have: a control plane API key when it carries one, the
     browser session otherwise. A request already marked keeps its marks. A credential
     that cannot be checked (no database in this process, or the check itself failed)
@@ -1023,22 +1141,40 @@ def holds_permission(user: User, permission: Permission) -> bool:
 
 
 #: How recent a sign-in must be for an account without a password (single sign-on) to
-#: confirm a certificate action: it cannot type a password, so a fresh sign-in is its
+#: confirm its own identity: it cannot type a password, so a fresh sign-in is its
 #: confirmation.
 RECENT_SIGN_IN_SECONDS = 10 * 60
 
 
-async def confirm_administrator_identity(
+#: The response header of a refusal by ``confirm_own_identity``: which confirmation the
+#: signed-in person is asked for. A page reads it instead of the refusal's sentence.
+CONFIRM_IDENTITY_HEADER = "X-Onprem-Ai-Confirm-Identity"
+#: The account's own password is missing or not correct: ask for it.
+CONFIRM_IDENTITY_BY_PASSWORD = "password"
+#: A single sign-on account's last sign-in is too old: it signs in again.
+CONFIRM_IDENTITY_BY_RECENT_SIGN_IN = "recent-sign-in"
+
+
+async def confirm_own_identity(
     request: Request,
     session: AsyncSession,
     user: User,
     password: str | None,
     what: str,
 ) -> None:
-    """The confirmation a sensitive administrator action asks for (the certificate
-    actions): the administrator's own password, or, for an account without one (single
-    sign-on), a sign-in within the last ``RECENT_SIGN_IN_SECONDS``. Refused with 403 and
-    the next step; never 401, which would end the session."""
+    """The confirmation a sensitive action asks of the signed-in person, that it is
+    still them at the browser: their own password, or, for an account without one
+    (single sign-on), a sign-in within the last ``RECENT_SIGN_IN_SECONDS``. Asked by an
+    administrator's certificate actions, and by any account that allows an agent access
+    from an address other than its own browser's
+    (``control_plane_api_keys.create_control_plane_api_key``). ``what`` starts the
+    refusal: the action in operator words ("Rotating the root certificate"). Refused
+    with 403 and the next step; never 401, which would end the session.
+
+    Every refusal carries the response header ``X-Onprem-Ai-Confirm-Identity``
+    (``CONFIRM_IDENTITY_HEADER``), which tells a page which confirmation to ask for, so
+    no page parses the sentence: ``password`` when the account's password is missing or
+    not correct, ``recent-sign-in`` when a single sign-on account must sign in again."""
     row = await session.get(UserRow, user.user_id)
     stored_password_hash = row.password_hash if row is not None else None
     if stored_password_hash is None:
@@ -1052,11 +1188,13 @@ async def confirm_administrator_identity(
                 "and the last sign-in is more than 10 minutes old. Sign out, sign in "
                 "again, and repeat it within 10 minutes."
             ),
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_RECENT_SIGN_IN},
         )
     if not password:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"{what} needs your password to confirm it. Enter it and try again.",
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_PASSWORD},
         )
     if not await asyncio.to_thread(password_hash.verify, password, stored_password_hash):
         raise HTTPException(
@@ -1065,4 +1203,5 @@ async def confirm_administrator_identity(
                 "The password is not correct, so nothing was changed. Enter your own "
                 "password and try again."
             ),
+            headers={CONFIRM_IDENTITY_HEADER: CONFIRM_IDENTITY_BY_PASSWORD},
         )

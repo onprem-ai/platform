@@ -18,6 +18,7 @@ import (
 	"maps"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
@@ -293,6 +294,10 @@ type ReplicaReconciler struct {
 	applyMu sync.Mutex
 
 	mu sync.Mutex
+	// telemetryReads is what the last status observation published for the
+	// metrics exposition and the telemetry sample, which never wait for mu
+	// (telemetry_reads.go). Not guarded by mu.
+	telemetryReads atomic.Pointer[replicaTelemetryReads]
 	// desiredState is the desired state in force: the newest one applied.
 	// An automatic restart applies it again.
 	desiredState *platformv1.DesiredState

@@ -18,8 +18,7 @@
  */
 
 import { computed, ref, type Ref } from 'vue'
-import { deriveModelModalities } from '@/utils/modelModalities'
-import { deployProfileKey, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
+import { deployProfileKey, type DeployProfileDisplay, type Capability } from '@/utils/modelCatalogDeployProfiles'
 import { useDeployProfiles } from '@/stores/deployProfiles'
 import { routableModelsView } from '@/utils/routableModelGroups'
 import { useLiveStream } from '@/stores/liveStats'
@@ -106,13 +105,14 @@ interface PlaygroundCatalogEntry {
   deploy_profile_path: string
   routing_model_id: string | null
   display: Pick<DeployProfileDisplay, 'name' | 'short_description' | 'logo_url'>
-  runtime: string | null
   embedding: boolean
   decisions: boolean
   multimodal: boolean
   reasoning: boolean
   tool_use: boolean
   image_output: boolean
+  /** What the deployment offers, as the control plane derives it. */
+  capabilities: Capability[]
   context_length: number | null
   passthrough_endpoints: PlaygroundPassthroughEndpoint[]
   passthrough_smoke_test: PlaygroundPassthroughSmokeTest | null
@@ -128,17 +128,17 @@ function derivePlaygroundType(
   if (
     catalogEntry !== null &&
     catalogEntry.passthrough_endpoints.length > 0 &&
-    deriveModelModalities(catalogEntry).has('image-gen')
+    catalogEntry.capabilities.includes('image-gen')
   ) {
     return 'image-gen'
   }
   // A model with a declared custom API gets that model's panel: the passthrough smoke
   // test request is the model's own statement of how it is called.
   if (passthroughSmokeTest !== null) {
-    if (catalogEntry !== null && deriveModelModalities(catalogEntry).has('transcription')) {
+    if (catalogEntry !== null && catalogEntry.capabilities.includes('transcription')) {
       return 'transcription'
     }
-    if (catalogEntry !== null && deriveModelModalities(catalogEntry).has('image-gen')) {
+    if (catalogEntry !== null && catalogEntry.capabilities.includes('image-gen')) {
       return 'image-gen'
     }
     return 'passthrough-json'

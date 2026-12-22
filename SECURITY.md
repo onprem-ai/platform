@@ -12,6 +12,31 @@ control plane frontend, inference node lifecycle manager, or the shared
 contracts), how to reproduce it, what an attacker gains, and any affected
 versions you have seen it in.
 
+## Findings of maintainers and agents
+
+This repository is public: an issue, a pull request, a commit message and a comment
+are read by anyone, from the moment they are written. A maintainer, or an agent
+working for one, who finds something security relevant in this repository's code
+therefore files it as a **draft repository security advisory**, never as an issue:
+the *Security* tab, *Advisories*, *New draft security advisory*
+(`gh api -X POST repos/<owner>/<repository>/security-advisories`). A draft is visible
+to the maintainers only.
+
+- **Security relevant** is anything that lets someone read, change or do more than
+  their credential and permissions allow, or a secret that is stored, logged, shown or
+  sent where it should not be: a check that is missing or can be bypassed, a
+  credential in an error report or a log, an answer given to a caller that did not
+  authenticate. When in doubt, it is security relevant.
+- A missing hardening measure that nobody can use by itself (no limit on failed
+  attempts, a stricter default) is an ordinary issue.
+- The fix's pull request, commits and tests say what changed and why it is right now.
+  They do not describe how the unfixed state is used. A fix that cannot be written
+  without showing that is developed in the advisory's temporary private fork.
+- The advisory is published when a release carries the fix ("Vulnerability handling"
+  below); until then no public text names the finding.
+- Something already written in public by mistake is reported to a maintainer at
+  once: editing it does not remove it, its history stays readable.
+
 ## How the platform is built for security
 
 `docs/concepts/security-overview.md` is the one description of it: privileges at runtime and

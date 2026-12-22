@@ -67,10 +67,17 @@ Most of the result is decided here, by reading. "Research" in docs:guides/models
 
 ## 3. Answer checks before any speed number
 
-A faster model that answers worse is a failed result. With the baseline settings, through
-the client path: every reasoning mode, tool calls (parallel if claimed), an answer
-from a tool result, every input type and API the card claims, a fixed set of short
-known-answer questions repeated several times, a hidden fact at growing context up to the card's maximum. Read the start-up log
+A faster model that answers worse is a failed result. With the baseline settings, run the
+capability tests (`inference_services_change`, operation `capability_tests_run`) once per
+reasoning mode: tool calls under every tool choice setting, parallel and streamed calls, an
+answer from a tool result, pictures, text free of parser markup; pass or fail per case
+(docs:guides/models-and-deployments/capability-tests.md). A newly released model often fails
+one. Record every failed case and fix it before you measure (the guide's "When a case
+fails"). Then, through the client path, what they do not cover: every other input type and
+API the card claims, a fixed set of short known-answer questions repeated several times, a
+hidden fact at growing context up to the card's maximum. A defect of the serving stack these
+find and the capability tests passed over is a gap in the set: tell the operator and offer
+to report it (the guide's "When the set misses a defect"). Read the start-up log
 (docs:guides/models-and-deployments/model-logs.md): weights, KV cache tokens, kernels
 and backends chosen, every warning. Repeat in every round that can change answers
 (precision, quantization, speculative settings that are not lossless).

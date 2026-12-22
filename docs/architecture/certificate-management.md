@@ -316,7 +316,7 @@ identifier, and never outlive their root.
   (`POST /api/certificates/set-source`) are an administrator's, audited
   (`certificate.upload`, `certificate.set-source`). A browser session confirms with the
   administrator's password, or, for an account without one (single sign-on), a sign-in
-  within the last 10 minutes (`auth.confirm_administrator_identity`). An upload is also
+  within the last 10 minutes (`auth.confirm_own_identity`). An upload is also
   accepted from an administrator's control plane API key (a provisioner that renews
   through the API); choosing a source and rotating the root are browser only.
 - **Provisioned**: `onprem-ai-ctl install` reads the settings `TLS_CERTIFICATE_FILE`

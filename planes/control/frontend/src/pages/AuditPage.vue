@@ -23,6 +23,25 @@
           <option value="system">System</option>
         </select>
       </div>
+      <!-- How the action reached the control plane: the four kinds the audit log
+           records, in operator words. -->
+      <div class="flex items-center gap-1.5">
+        <label for="audit-filter-trigger-kind" class="text-xs text-muted-foreground">Through:</label>
+        <select
+          id="audit-filter-trigger-kind"
+          class="control h-8 cursor-pointer px-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
+          data-testid="audit-filter-trigger-kind"
+          :value="filters.trigger_kind ?? ''"
+          @change="setFilter('trigger_kind', $event)"
+        >
+          <option value="">All</option>
+          <option
+            v-for="triggerKind in TRIGGER_KINDS"
+            :key="triggerKind.value"
+            :value="triggerKind.value"
+          >{{ triggerKind.label }}</option>
+        </select>
+      </div>
       <div class="flex items-center gap-1.5">
         <label for="audit-filter-action" class="text-xs text-muted-foreground">Action:</label>
         <select
@@ -131,20 +150,15 @@
             <td class="p-2 whitespace-nowrap text-xs text-muted-foreground">
               {{ formatTime(record.occurred_at) }}
             </td>
-            <td class="p-2 text-xs">
-              <span
-                v-if="record.actor_kind === 'user' && record.actor_username"
-                class="font-medium"
-              >
-                {{ record.actor_username }}
-              </span>
-              <span v-else-if="record.actor_username" class="font-medium">
-                {{ record.actor_username }}
-              </span>
+            <!-- Who acted, and how: a browser session shows the user alone; a control
+                 plane API key adds ", with <key name>"; an agent's tool call through the
+                 MCP endpoint adds ", through MCP" before it. -->
+            <td class="p-2 text-xs" :data-testid="`audit-actor-${record.audit_log_id}`">
+              <span v-if="record.actor_username" class="font-medium">{{ record.actor_username }}</span>
               <!-- The display label when the control plane itself acted
                    with no specific user: the label lives in the UI, never
                    in the stored data. -->
-              <span v-else class="text-muted-foreground italic">system</span>
+              <span v-else class="text-muted-foreground italic">system</span><span>{{ actorHow(record) }}</span>
             </td>
             <td class="p-2 whitespace-nowrap font-mono text-xs">{{ record.action }}</td>
             <td class="p-2 text-xs text-muted-foreground">
@@ -286,8 +300,14 @@ interface AuditRecord {
   actor_kind: string
   actor_user_id: string | null
   actor_username: string | null
+  /** The control plane API key the action was taken with; `null` for a browser
+   * session and for the control plane acting on its own. */
+  actor_control_plane_api_key_id: string | null
+  /** That key's name; `null` exactly when no key is named. */
+  actor_control_plane_api_key_name: string | null
   client_ip: string | null
   action: string
+  /** How the action reached the control plane: `api`, `mcp`, `grpc` or `internal`. */
   trigger_kind: string
   trigger: Record<string, string>
   inference_node_id: string | null
@@ -319,8 +339,30 @@ function auditLogIdFromRoute(): string | undefined {
   return typeof value === 'string' && value !== '' ? value : undefined
 }
 
+/** The trigger kinds the audit log records, in operator words. `api` is every HTTP
+ * request that did not come through the MCP endpoint, a browser session's and a
+ * script's alike. */
+const TRIGGER_KINDS = [
+  { value: 'api', label: 'API or browser' },
+  { value: 'mcp', label: 'MCP (an AI agent)' },
+  { value: 'grpc', label: 'Inference node' },
+  { value: 'internal', label: 'Control plane itself' },
+] as const
+
+/** How the actor acted, after their name: through the MCP endpoint, and with which
+ * control plane API key. Empty for a browser session. */
+function actorHow(record: AuditRecord): string {
+  const through = record.trigger_kind === 'mcp' ? ', through MCP' : ''
+  const withKey =
+    record.actor_control_plane_api_key_name === null
+      ? ''
+      : `, with ${record.actor_control_plane_api_key_name}`
+  return through + withKey
+}
+
 const filters = ref<{
   actor_kind?: string
+  trigger_kind?: string
   action?: string
   outcome?: string
   inference_node_id?: string

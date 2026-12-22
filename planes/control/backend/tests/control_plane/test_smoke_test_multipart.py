@@ -325,7 +325,7 @@ async def test_a_service_with_no_ready_replica_is_recorded_as_deploying_and_not_
         await session.commit()
     monkeypatch.setattr(smoke_tests, "session_factory", sessions)
     async with sessions() as session:
-        reachable = await smoke_tests._service_ids_with_a_reachable_replica(
+        reachable = await smoke_tests.service_ids_with_a_reachable_replica(
             session, [service.inference_service_id]
         )
     assert reachable == set()
@@ -339,7 +339,7 @@ async def test_a_service_with_no_ready_replica_is_recorded_as_deploying_and_not_
         observed.inference_gateway_route_phase = "INFERENCE_GATEWAY_ROUTE_PHASE_ROUTABLE"
         observed.inference_gateway_session_id = "gateway-session-1"
         await session.commit()
-        assert await smoke_tests._service_ids_with_a_reachable_replica(
+        assert await smoke_tests.service_ids_with_a_reachable_replica(
             session, [service.inference_service_id]
         ) == {service.inference_service_id}
 

@@ -31,6 +31,7 @@ from control_plane.live_channels import SNAPSHOT_CHANNELS
 from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow
 from control_plane.permissions import Role
 from tests.control_plane.accounts import store_account
+from tests.control_plane.root_certificate_support import add_active_root
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 ADMIN_USERNAME = "admin"
@@ -652,7 +653,11 @@ async def test_a_two_part_key_opens_the_endpoint_and_its_first_half_alone_does_n
     import hashlib
     import secrets
 
+    import control_plane.database as database_module
+
     main, browser = harness
+    # The instructions carry the root certificate.
+    await add_active_root(database_module.session_factory)
     first_half = f"onprem-cp-{secrets.token_urlsafe(30)}"
     instructions = await browser.get(
         "/api/v1/control-plane/api-keys/agent-access-instructions/get"

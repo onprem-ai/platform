@@ -56,6 +56,7 @@ from control_plane.schemas import User
 from control_plane.sessions import SESSION_STARTED_AT_KEY
 from tests.control_plane.accounts import account, store_account
 from tests.control_plane.operator_message_support import assert_is_operator_layout
+from tests.control_plane.root_certificate_support import ROOT_CERTIFICATE_PEM, add_active_root
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 ADMIN_USERNAME = "admin"
@@ -118,39 +119,12 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signing_secre
             "/api/auth/setup", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
         )
         assert setup.status_code == status.HTTP_201_CREATED, setup.text
-        await _add_active_root(sessions)
+        await add_active_root(sessions)
         async with AsyncClient(
             transport=ASGITransport(app=application), base_url="http://test"
         ) as agent:
             yield browser, agent, sessions, application
     await engine.dispose()
-
-
-#: A root certificate's text as the instructions carry it; not a certificate, so it can
-#: never be taken for a real one.
-ROOT_CERTIFICATE_PEM = (
-    "-----BEGIN CERTIFICATE-----\nX19fcHJvYmVfX18gcm9vdCBjZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n"
-)
-
-
-async def _add_active_root(sessions) -> None:
-    """The active root certificate, which the instructions carry."""
-    now = datetime.now(UTC)
-    async with sessions() as database_session:
-        database_session.add(
-            CertificateAuthorityRow(
-                certificate_authority_id=uuid.uuid4(),
-                common_name="___probe___ root",
-                certificate_pem=ROOT_CERTIFICATE_PEM,
-                sha256_fingerprint="0" * 64,
-                encrypted_private_key="___probe___",
-                state="active",
-                not_valid_before=now,
-                not_valid_after=now + timedelta(days=1),
-                created_at=now,
-            )
-        )
-        await database_session.commit()
 
 
 @asynccontextmanager
@@ -1043,7 +1017,7 @@ def test_the_instructions_text_fills_every_value_it_is_given() -> None:
     )
 
     assert "curl -sS \"$@\" -o /dev/null -w 'HTTP %{http_code}\\n' https://[2001:db8::10]:3443/api/version" in text
-    assert 'CA="$HOME/.config/onprem-ai/2001-db8--10-3443.root-ca.crt"' in text
+    assert 'CA="$HOME/.config/onprem-ai/2001-db8-10-3443.root-ca.crt"' in text
     assert "-X POST https://[2001:db8::10]:3443/mcp \\\n" in text
     assert '"url": "https://[2001:db8::10]:3443/mcp"' in text
     assert "&ticket=___probe___.ticket&name=$NAME" in text

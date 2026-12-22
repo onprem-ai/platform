@@ -151,7 +151,7 @@ def root_certificate_file_name(origin: str) -> str:
     """The name of the file an agent keeps this control plane's root certificate in:
     the origin's host and port with every character outside letters, digits, dots and
     hyphens as a hyphen, so it is one safe file name in a shell
-    (``https://[2001:db8::10]:3443`` gives ``2001-db8--10-3443.root-ca.crt``)."""
+    (``https://[2001:db8::10]:3443`` gives ``2001-db8-10-3443.root-ca.crt``)."""
     address = origin.split("://", 1)[-1]
     return re.sub(r"[^A-Za-z0-9.]+", "-", address).strip("-") + ".root-ca.crt"
 

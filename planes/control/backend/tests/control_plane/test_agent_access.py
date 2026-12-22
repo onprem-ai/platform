@@ -217,7 +217,7 @@ def test_the_digest_of_a_two_part_key_has_one_spelling(signing_secret: str) -> N
     assert stored_digest == "aeffdc094bc9533200f51ebe00bb02c807636bdccfab5d4f82d717269e646249"
     assert key_second_half(first_half_digest) == second_half
     assert two_part_control_plane_api_key_digest(first_half_digest, second_half) == stored_digest
-    # The verifier splits a presented key at its last dot and arrives at the same digest.
+    # The verifier splits a presented key of this shape at its dot and arrives at the same digest.
     assert hash_control_plane_api_key(f"{first_half}.{second_half}") == stored_digest
     # A key without a dot is digested as ever: the SHA-256 of the key.
     assert hash_control_plane_api_key(first_half) == first_half_digest

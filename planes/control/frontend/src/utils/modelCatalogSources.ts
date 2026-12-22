@@ -355,6 +355,9 @@ export const MODEL_CATALOG_GIT_ACCESS_PATH = '/api/v1/model-catalog/catalogs/git
 export interface ModelCatalogGitAccess {
   model_catalog_id: string
   git_clone_url: string | null
+  git_branch: string | null
+  git_clone_command: string | null
+  git_push_command: string | null
   git_push_accepted: boolean
   git_push_refused_reason: string | null
 }

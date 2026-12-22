@@ -54,12 +54,12 @@
         <template v-else-if="gitAccess !== null">
           <!-- The clone command, with the push rule behind its info icon. -->
           <CopyValueField
-            v-if="gitAccess.git_clone_url !== null"
-            :value="`git clone ${gitAccess.git_clone_url}`"
+            v-if="gitAccess.git_clone_command !== null"
+            :value="gitAccess.git_clone_command"
             label="clone command"
             test-id="edit-catalog-clone-url"
             :hint="gitAccess.git_push_accepted
-              ? 'Pushes are accepted: push to it with a control plane API key that may change catalogs (model-catalog:write) as the password.'
+              ? `Pushes are accepted: run ${gitAccess.git_push_command ?? 'git push'} in the clone, with a control plane API key that may change catalogs (model-catalog:write) as the password. The push is imported, and git prints the outcome.`
               : `Pushes are refused. ${gitAccess.git_push_refused_reason ?? ''}`"
           />
           <p v-else class="text-sm text-muted-foreground" data-testid="edit-catalog-clone-url">

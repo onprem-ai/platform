@@ -39,7 +39,7 @@
           class="animate-spin"
           aria-label="Loading"
         />
-        Use my address
+        Use my IP:
         <code
           v-if="requestSourceAddress !== null"
           class="font-mono"

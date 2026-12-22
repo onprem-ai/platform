@@ -194,6 +194,10 @@ promises nothing that is not delivered.
 
 - Passwords are stored as Argon2 hashes; control plane API keys as SHA-256 digests (keys
   are random and long, shown once).
+- A control plane API key can be limited to the network addresses it works from and to a
+  lifetime of hours or days; a request with it from any other address is refused and
+  recorded in the audit log. A key never creates a key with more permissions, a longer
+  life or a wider address limit than its own.
 - Stored secrets (environment file values, the license key, the root certificate's private
   key) are encrypted with AES-GCM under a key kept outside the database
   (`secrets/config_encryption_key`).
@@ -215,7 +219,8 @@ promises nothing that is not delivered.
 ## Logs and audit
 
 - The audit log records every change made through the control plane, with the account,
-  the control plane API key used and the client address.
+  the control plane API key used (by id and by name), the client address, and whether
+  it came through the MCP endpoint (an agent) or the HTTP API.
 - The database refuses every change and deletion of an audit record: triggers reject
   UPDATE, DELETE and TRUNCATE of the audit table, for every role and code path
   (`planes/control/backend/migrations/versions/0090_audit_log_insert_only.py`). The

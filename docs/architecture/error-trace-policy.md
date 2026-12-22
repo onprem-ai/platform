@@ -17,7 +17,7 @@ in order, and the first rule that matches decides its traces.
 | Field | Matches | Values |
 |---|---|---|
 | `caller` | who sent the request | `ui` (a signed-in browser session), `api` (a control plane API key on `/api/`), `mcp` (a control plane API key on `/mcp` or `/mcp/flat`), `*` |
-| `authentication` | whether the request was authenticated | `authenticated`, `unauthenticated` (no credential), `rejected` (a credential that does not verify: unknown, expired or revoked), `*` |
+| `authentication` | whether the request was authenticated | `authenticated`, `unauthenticated` (no credential), `rejected` (a credential that does not verify: unknown, expired, revoked, or a key presented from an address outside its limit), `*` |
 | `status` | the answer's HTTP status | an exact code (`403`), a comma-separated list of codes (`401,403`), a class (`4xx`, `5xx`), `*` |
 | `path` | the request path; for an MCP tool call the called route's path | a glob in which `*` stands for any characters and `?` for one (`/api/v1/inference-nodes/*`), `*` |
 
@@ -37,7 +37,7 @@ makes. An unauthenticated or rejected request has no caller other than its path,
 `authentication` is decided where the request is authenticated (`control_plane/auth.py`
 marks the request): `unauthenticated` when it carried no credential, `rejected` when it
 carried one that does not verify (an unknown, expired or revoked control plane API key,
-an `Authorization` header that is not a bearer credential, a browser session whose user
+one presented from an address outside its limit, an `Authorization` header that is not a bearer credential, a browser session whose user
 may no longer act, a refused sign-in or recovery link). The MCP endpoint verifies the
 key of every request itself, before its protocol layer answers anything, and marks the
 request the same way. A request that failed before anything authenticated it (a path no

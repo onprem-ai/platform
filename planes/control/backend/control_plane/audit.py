@@ -1,6 +1,6 @@
 """The control plane's audit recorder: every mutating command leaves a record.
 
-One recorder, three trigger kinds (api, grpc, internal), one
+One recorder, four trigger kinds (api, mcp, grpc, internal), one
 closed action vocabulary. The disciplines
 docs/architecture/audit-log.md describes:
 
@@ -29,13 +29,16 @@ docs/architecture/audit-log.md describes:
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from control_plane.models import ControlPlaneAuditLogRow
+from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow
+from control_plane.request_identity import came_through_mcp_endpoint
 from control_plane.smoke_test_failures import (
     OPERATOR_MESSAGE_MAX_CHARACTERS,
     bounded_error_message,
@@ -204,9 +207,13 @@ class AuditTrigger(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    kind: str  # 'api' | 'grpc' | 'internal' (the table's ck_audit_log_trigger_kind)
+    # 'api' | 'mcp' | 'grpc' | 'internal' (the table's ck_audit_log_trigger_kind).
+    # A writer names 'api' for an HTTP request; ``record_audit`` stores 'mcp' in its
+    # place when the request is a tool call an agent made through the MCP endpoint.
+    kind: str
     # The kind's context, shaped per kind:
     #   api: {"method", "route", "request_id"}
+    #   mcp: as api; the route is the one the tool call ran
     #   grpc: {"service", "session_id"}
     #   internal: {"function"}
     context: dict[str, str]
@@ -231,8 +238,18 @@ class AuditRecord(BaseModel):
     actor_kind: str
     actor_user_id: uuid.UUID | None = None
     actor_username: str | None = None
+    # The control plane API key the action was taken with; None for a browser session
+    # and for the control plane acting on its own.
+    actor_control_plane_api_key_id: uuid.UUID | None = None
+    # That key's name, read from the key's own record when the audit log is listed, so
+    # a reader need not look the key up. None exactly when no key is named, and in the
+    # record ``record_audit`` returns, which does not read the key.
+    actor_control_plane_api_key_name: str | None = None
     client_ip: str | None = None
     action: str
+    # 'api' | 'mcp' | 'grpc' | 'internal'. 'mcp' is an action an agent took through the
+    # MCP endpoint (/mcp, /mcp/flat); 'api' is every other HTTP request, a browser
+    # session's and a script's alike.
     trigger_kind: str
     trigger: dict[str, str]
     inference_node_id: uuid.UUID | None = None
@@ -287,6 +304,21 @@ def _redact_value(value: Any) -> Any:
     return value
 
 
+def stored_trigger_kind(trigger: AuditTrigger) -> str:
+    """The trigger kind a record is stored with: ``mcp`` in place of ``api`` when this
+    task runs a tool call an agent made through the MCP endpoint, the trigger's own
+    kind otherwise.
+
+    The route behind a tool is the route a page or a script calls, and it names its
+    trigger ``api``; whether an agent called it through the MCP endpoint is a fact of
+    the request, known here (``request_identity.came_through_mcp_endpoint``). The
+    built-in DevOps agent's tool calls never pass the endpoint and stay ``api``. A
+    ``grpc`` or ``internal`` trigger is never changed."""
+    if trigger.kind == "api" and came_through_mcp_endpoint():
+        return "mcp"
+    return trigger.kind
+
+
 def _bound_targets(targets: list[AuditTarget]) -> list[dict[str, str]]:
     """The targets as the row carries them, bounded to the sanity limit."""
     if len(targets) > _TARGETS_MAXIMUM:
@@ -320,6 +352,12 @@ async def record_audit(
     refusal path calls this with its own short session (the recorder cannot
     know which it is, and must not). An audit write failure fails the
     action loudly: the error propagates, never a silent gap in the trail.
+
+    Every record passes through here, so this is the one place the ``mcp`` trigger
+    kind is decided: a trigger a writer named ``api`` is stored as ``mcp`` when the
+    action is a tool call an agent made through the MCP endpoint
+    (``stored_trigger_kind``). No writer decides it for itself, except the error trace
+    policy for a refusal at the endpoint's own gate, where no tool call runs yet.
     """
     if action not in AUDIT_ACTIONS:
         raise ValueError(
@@ -334,6 +372,10 @@ async def record_audit(
 
     occurred_at = datetime.now(UTC)
     audit_log_id = uuid.uuid4()
+    trigger_kind = stored_trigger_kind(trigger)
+    actor_control_plane_api_key_id = (
+        actor.actor_control_plane_api_key_id if isinstance(actor, UserActor) else None
+    )
 
     trigger_dict = trigger.model_dump()["context"]
     redacted_parameters = _redact_parameters(parameters)
@@ -348,12 +390,10 @@ async def record_audit(
         actor_kind=actor.actor_kind,
         actor_user_id=actor.actor_user_id,
         actor_username=actor.actor_username,
-        actor_control_plane_api_key_id=(
-            actor.actor_control_plane_api_key_id if isinstance(actor, UserActor) else None
-        ),
+        actor_control_plane_api_key_id=actor_control_plane_api_key_id,
         client_ip=client_ip,
         action=action,
-        trigger_kind=trigger.kind,
+        trigger_kind=trigger_kind,
         trigger=trigger_dict,
         inference_node_id=inference_node_id,
         routing_model_id=routing_model_id,
@@ -371,9 +411,10 @@ async def record_audit(
         actor_kind=actor.actor_kind,
         actor_user_id=actor.actor_user_id,
         actor_username=actor.actor_username or "",
+        actor_control_plane_api_key_id=actor_control_plane_api_key_id,
         client_ip=client_ip,
         action=action,
-        trigger_kind=trigger.kind,
+        trigger_kind=trigger_kind,
         trigger=trigger_dict,
         inference_node_id=inference_node_id,
         routing_model_id=routing_model_id,
@@ -413,14 +454,20 @@ def _error_report_absent_reason(row: ControlPlaneAuditLogRow) -> str | None:
     )
 
 
-def audit_record_of_row(row: ControlPlaneAuditLogRow) -> AuditRecord:
-    """The row as the query API answers with it."""
+def audit_record_of_row(
+    row: ControlPlaneAuditLogRow, actor_control_plane_api_key_name: str | None = None
+) -> AuditRecord:
+    """The row as the query API answers with it. ``actor_control_plane_api_key_name``
+    is the name of the key the row names, read by the caller for its whole page of rows
+    at once (``audit_records_of_rows``); the row itself holds the key's id only."""
     return AuditRecord(
         audit_log_id=row.audit_log_id,
         occurred_at=row.occurred_at,
         actor_kind=row.actor_kind,
         actor_user_id=row.actor_user_id,
         actor_username=row.actor_username,
+        actor_control_plane_api_key_id=row.actor_control_plane_api_key_id,
+        actor_control_plane_api_key_name=actor_control_plane_api_key_name,
         client_ip=row.client_ip,
         action=row.action,
         trigger_kind=row.trigger_kind,
@@ -434,3 +481,40 @@ def audit_record_of_row(row: ControlPlaneAuditLogRow) -> AuditRecord:
         error_report_id=row.error_report_id,
         error_report_absent_reason=_error_report_absent_reason(row),
     )
+
+
+async def audit_records_of_rows(
+    database_session: AsyncSession, rows: Sequence[ControlPlaneAuditLogRow]
+) -> list[AuditRecord]:
+    """A page of rows as the query API answers with them, each with the name of the
+    control plane API key it names. The names are read in one query for the whole page:
+    a key's record is revoked, never deleted, so every id a row holds has a name."""
+    control_plane_api_key_ids = {
+        row.actor_control_plane_api_key_id
+        for row in rows
+        if row.actor_control_plane_api_key_id is not None
+    }
+    names_by_id: dict[uuid.UUID, str] = {}
+    if control_plane_api_key_ids:
+        named = await database_session.execute(
+            select(
+                ControlPlaneApiKeyRow.control_plane_api_key_id, ControlPlaneApiKeyRow.name
+            ).where(
+                ControlPlaneApiKeyRow.control_plane_api_key_id.in_(
+                    sorted(control_plane_api_key_ids)
+                )
+            )
+        )
+        names_by_id = {
+            control_plane_api_key_id: name
+            for control_plane_api_key_id, name in named.tuples().all()
+        }
+    return [
+        audit_record_of_row(
+            row,
+            names_by_id.get(row.actor_control_plane_api_key_id)
+            if row.actor_control_plane_api_key_id is not None
+            else None,
+        )
+        for row in rows
+    ]

@@ -58,7 +58,8 @@ class AuthenticationMethod(StrEnum):
 
 class AuthenticationOutcome(StrEnum):
     """Whether a request authenticated: ``unauthenticated`` carried no credential,
-    ``rejected`` carried one that does not verify (unknown, expired, revoked)."""
+    ``rejected`` carried one that does not verify (unknown, expired, revoked, presented
+    from an address outside its limit)."""
 
     AUTHENTICATED = "authenticated"
     UNAUTHENTICATED = "unauthenticated"
@@ -165,7 +166,8 @@ def authenticated_identity(scope: Scope) -> tuple[str, str, str | None] | None:
 
 def mark_rejected(scope: Scope) -> None:
     """The request carried a credential that does not verify: a control plane API key
-    that is unknown, revoked or expired, a session that ended, a refused sign-in."""
+    that is unknown, revoked, expired or presented from an address outside its limit, a
+    session that ended, a refused sign-in."""
     _state_of(scope)[AUTHENTICATION_KEY] = AuthenticationOutcome.REJECTED
 
 

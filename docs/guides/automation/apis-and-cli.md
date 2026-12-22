@@ -33,7 +33,29 @@ The key is shown once, when it is created. Copy it then. Revoke a key on the sam
 
 A key acts as the account that created it, so it stops working when that account is deactivated or loses the role it relies on. For automation that should outlive a person, create the key with an account of its own.
 
-A key that holds *control plane API keys: write* can create keys itself, never with more scopes or a longer life than its own.
+A key that holds *control plane API keys: write* can create keys itself, never with more scopes, a longer life or a wider address limit than its own.
+
+### A key for a few hours, or only from your addresses
+
+A key that leaks is worth less when it ends soon and works only from your own network. Both are chosen when the key is created and cannot be changed afterwards.
+
+- **Only from given addresses.** List the network addresses the key works from: up to 8 entries, each one address (`203.0.113.7`, `2001:db8::7`) or one range (`10.20.0.0/16`). A request with the key from any other address is refused with 401; the answer names the key and the address the request came from. Leave the limit out for a key that works from any address.
+- **For hours.** Give the lifetime in hours, 1 to 168 (seven days), instead of days.
+
+The create dialog offers the address limit. A lifetime in hours is given through the API, with a key that holds *control plane API keys: write*:
+
+```bash
+curl -X POST -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "night-run", "lifetime_hours": 8, "allowed_source_ranges": ["203.0.113.7", "10.20.0.0/16"]}' \
+  https://10.0.4.10:3443/api/v1/control-plane/api-keys/create
+```
+
+- Give `lifetime_hours` or `lifetime_days`, never both.
+- Which address to give: `request_source_address` in the answer of `GET /api/v1/control-plane/api-keys/list` is the address your own request came from, as the control plane sees it. Behind a proxy or a NAT gateway that is the gateway's address, and it is the one to list.
+- The key list shows each key's address limit as `allowed_source_ranges`.
+- When an agent or a script is refused because of its address, create a new key from that address, or run it on a machine the key works from.
+- A key that has an address limit creates only keys that work from the same addresses or fewer.
 
 A deployment that is provisioned with nobody signing in can receive its first key from its configuration, or make one on the machine: see [Secrets](../machine-administration/secrets.md).
 
@@ -62,7 +84,7 @@ It is at `GET /api/v1/openapi.json` at the address of these pages, and it can be
 
 ## The MCP endpoint
 
-An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy. The endpoint answers only a key that works: without a key, or with one that is unknown, revoked or expired, every request is refused with 401 and the reason, before any tool is listed.
+An AI agent connects to `https://<control-plane-address>/mcp` with the key as a bearer token. **Settings → MCP access** shows the exact address and, right after you create a key, a client configuration to copy. The endpoint answers only a key that works: without a key, or with one that is unknown, revoked, expired or used from an address outside its limit, every request is refused with 401 and the reason, before any tool is listed.
 
 - `/mcp` groups the operations by area: each area has one tool for operations that only read and one for operations that change something. `describe_operation` with only `area` lists the area's operations, one line each; with `operation` it answers one operation's exact arguments and the schema of its answer.
 - A collection whose records are long has an `overview` operation beside `list`: one short row per record, and `total`. Agents start there and read one record in full with `get`: inference nodes, inference services, deploy profiles (`deploy_profiles_detail`) and error reports; the deploy profile and error report overviews are paged with `limit` and `cursor`. `list` still answers every record in full, as the pages read it.
@@ -105,4 +127,5 @@ onprem-ai-ctl api POST /api/v1/inference-services/undeploy --data '{"inference_s
 
 - A key never does more than its account's roles allow, whatever its scopes. When an administrator removes a role from the account, its keys lose it on their next request.
 - A key of a deactivated account stops working.
+- A key with an address limit works from no other address, on the HTTP API, the MCP endpoint and the command line alike.
 - A refusal says which permission was missing, and whether the account lacks it or only the key's scopes leave it out.

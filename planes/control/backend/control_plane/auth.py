@@ -72,6 +72,8 @@ from control_plane.request_identity import (
     mark_unauthenticated,
     source_address_of,
 )
+from control_plane.smoke_test_failures import operator_message
+from control_plane.source_ranges import source_address_is_allowed
 from control_plane.recovery import (
     RECOVERY_CREATE_ADMINISTRATOR_COMMAND,
     RECOVERY_SIGN_IN_LINK_COMMAND,
@@ -744,14 +746,55 @@ def _bearer_control_plane_api_key(request: Request) -> str | None:
     return control_plane_api_key
 
 
+def _source_address_refusal(
+    control_plane_api_key_row: ControlPlaneApiKeyRow, source_address: str | None
+) -> HTTPException:
+    """The 401 for a key presented from outside its address limit. It names the key and
+    the address the request came from, which the caller knows already, and never the
+    addresses the key works from: those would tell a thief where to go."""
+    name = control_plane_api_key_row.name
+    if source_address is None:
+        what = f"The control plane API key {name!r} was refused for this request."
+        cause = (
+            "the key works only from the network addresses chosen when it was created, "
+            "and the control plane could not tell which address this request came from"
+        )
+    else:
+        what = f"The control plane API key {name!r} does not work from {source_address}."
+        cause = (
+            "the key works only from the network addresses chosen when it was created, "
+            f"and this request came from {source_address}"
+        )
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=operator_message(
+            what,
+            [cause],
+            [
+                "Create or confirm access again from this address under "
+                "Settings → MCP access.",
+                "Or run the agent or script on a machine the key works from.",
+            ],
+        ),
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 async def _control_plane_api_key_user(
-    control_plane_api_key: str, session: AsyncSession
+    control_plane_api_key: str, session: AsyncSession, source_address: str | None
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
     """The user a control plane API key acts as, or a 401 with the reason it does not.
 
     One refusal text for an unknown and a revoked key alike: telling a caller that
     a guessed key once existed is information for the guesser, and the operator
     who owns a revoked key reads its state in the list.
+
+    ``source_address`` is where the request came from
+    (``request_identity.source_address_of``), None when it is not known. A key with an
+    address limit (``allowed_source_ranges``) is refused from any address outside it,
+    an unknown one included, and a refused request does not count as a use of the key:
+    ``last_used_at`` stays as it was. The address is a parameter so that no way into
+    this check can leave it out.
     """
     refusal = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -781,6 +824,11 @@ async def _control_plane_api_key_user(
             ),
             headers={"WWW-Authenticate": "Bearer"},
         )
+    allowed_source_ranges = control_plane_api_key_row.allowed_source_ranges
+    if allowed_source_ranges is not None and not source_address_is_allowed(
+        source_address, allowed_source_ranges
+    ):
+        raise _source_address_refusal(control_plane_api_key_row, source_address)
     user_row = await session.get(UserRow, control_plane_api_key_row.user_id)
     if user_row is None or not user_row.is_active:
         raise HTTPException(
@@ -873,9 +921,14 @@ async def _verified_control_plane_api_key_user(
     request: Request, control_plane_api_key: str, session: AsyncSession
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
     """The key and the account it acts as, with the request marked for the error trace
-    policy: authenticated, or rejected (the key does not verify)."""
+    policy: authenticated, or rejected (the key does not verify: unknown, revoked,
+    expired, or presented from an address outside its limit). Every caller that
+    verifies a key comes through here, so the address the request came from is read in
+    this one place."""
     try:
-        key_row, row = await _control_plane_api_key_user(control_plane_api_key, session)
+        key_row, row = await _control_plane_api_key_user(
+            control_plane_api_key, session, source_address_of(request)
+        )
     except HTTPException:
         mark_rejected(request.scope)
         raise
@@ -898,7 +951,8 @@ async def verify_bearer_control_plane_api_key(
 
     The same check, the same refusal texts and the same marks for the error trace
     policy as ``require_user`` gives a route: returns when the key verifies (known, not
-    revoked, not expired, its account active and allowed by the single sign-on rule),
+    revoked, not expired, presented from an address inside its limit when it has one,
+    its account active and allowed by the single sign-on rule),
     with the request marked authenticated; raises the 401 with the reason otherwise,
     with the request marked rejected (unauthenticated when it carries no Authorization
     header at all). A browser session is not read: the caller takes keys only. Refreshes

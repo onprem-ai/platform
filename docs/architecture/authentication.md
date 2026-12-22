@@ -35,7 +35,7 @@ setup of common identity providers, is the guide
 | Password | Local accounts | `POST /api/auth/login` | `control_plane/auth.py` |
 | Single sign-on | Accounts of the identity provider | `GET /api/auth/oidc/login` and `/callback` | `control_plane/oidc.py` |
 | Recovery link | An operator with a shell on the machine | `POST /api/auth/recovery/set-password` (a local account while password sign-in is on), `POST /api/auth/recovery/sign-in` (otherwise) | `control_plane/recovery.py` |
-| Control plane API key | Scripts and agents, as their user, until it expires (30 days by default, chosen when it is created, or never) | Every request (`Authorization: Bearer`) | `control_plane/auth.py` |
+| Control plane API key | Scripts and agents, as their user, until it expires (30 days by default; days, hours or never, chosen when it is created), from any address or only from the network addresses it is limited to | Every request (`Authorization: Bearer`) | `control_plane/auth.py` |
 | Control plane API key made on the machine | A provisioning system or an agent, with a shell on the machine and nobody signing in | Every request (`Authorization: Bearer`) | `control_plane/recovery.py` (`api-key create --bypass-sign-in`), run by `onprem-ai-ctl api-key create --bypass-sign-in` |
 | Control plane API key provided as a secret | A provisioning system, from the first start, with nobody signing in | Every request (`Authorization: Bearer`) | `control_plane/provisioned_control_plane_api_key.py` |
 | First setup | The first administrator of a fresh install | `POST /api/auth/setup` | `control_plane/auth.py` |
@@ -65,8 +65,8 @@ The MCP endpoint (`/mcp`, `/mcp/flat`) takes a control plane API key only, never
 session. Its gate (`control_plane/mcp_endpoint.py`) verifies the key of every request
 with the routes' own check (`verify_bearer_control_plane_api_key` in
 `control_plane/auth.py`) before the protocol layer answers anything, the tool list
-included: a missing key, or one that is unknown, revoked, expired or whose account may
-not act, is answered 401 with the `WWW-Authenticate: Bearer` challenge and the same
+included: a missing key, or one that is unknown, revoked, expired, presented from an
+address outside its limit, or whose account may not act, is answered 401 with the `WWW-Authenticate: Bearer` challenge and the same
 reason a route gives. The route call behind a tool verifies the key again.
 
 ## Permissions and roles
@@ -125,7 +125,8 @@ What an account may do is decided by its roles (`control_plane/permissions.py`):
 
 Every route under `/api/v1/control-plane/api-keys/` needs `control-plane-api-keys:write`,
 a privileged permission (see **Scopes**): a key reaches it only when an administrator
-named it on the key, and then makes keys with at most its own scopes. A deployment that
+named it on the key, and then makes keys with at most its own scopes, its own expiry
+and its own address limit (see **Address limit and lifetime of a key**). A deployment that
 is operated with nobody signing in gets its first key from the machine or from its own
 configuration (see "Control plane API keys without a person" below); the trust boundary
 of those paths is the deployment's configuration and the machine, as it is for recovery
@@ -351,7 +352,8 @@ Checked on every request (`_session_user` and `_control_plane_api_key_user` in
 (`control_plane/socketio_server.py`):
 
 - the session is younger than the session length, or the control plane API key is
-  neither revoked nor past its `expires_at`;
+  neither revoked nor past its `expires_at`, and the request comes from an address
+  inside the key's `allowed_source_ranges` when it has them;
 - the account exists, is active, and is a person (a service account acts only through
   its control plane API keys);
 - a browser session started after the account's last password change (see
@@ -509,6 +511,43 @@ roles allow **and** its scopes name (`narrowed_by_key_scopes` in
   longer changes model catalogs; it reads them as before. A script that pushes catalogs
   needs a new key that names `model-catalog:write`.
 
+## Address limit and lifetime of a key
+
+Both are chosen when the key is created (`POST /api/v1/control-plane/api-keys/create`)
+and never change.
+
+- **Lifetime.** `lifetime_days` (1 to 3650, 30 when nothing is given, `null` for a key
+  that never expires) or `lifetime_hours` (1 to 168), never both: a request that names
+  both is refused with 422, `lifetime_days: null` included. The row stores the moment
+  (`expires_at`), whichever unit was given.
+- **Address limit.** `allowed_source_ranges` names the network addresses the key works
+  from: up to 8 entries, each one IPv4 or IPv6 address or a CIDR range
+  (`control_plane/source_ranges.py`). An address is stored as its range (`/32`, `/128`),
+  and an IPv4 address written as IPv6 (`::ffff:203.0.113.7`) as the IPv4 one. No limit is
+  NULL: an empty list and a range that holds every address (`0.0.0.0/0`, `::/0`) are
+  refused, so "no limit" has one spelling. A range with host bits set (`10.0.0.5/24`)
+  and a scope id (`fe80::1%eth0`) are refused with the entry to give instead.
+- **The check** is in the one place that verifies a key (`_control_plane_api_key_user` in
+  `control_plane/auth.py`), so it holds for the API, the MCP endpoint and git alike. The
+  address compared is the one `source_address_of` answers
+  (`control_plane/request_identity.py`): for an MCP tool call the agent's own address,
+  otherwise the peer of the request's connection. A request from outside the limit, or
+  whose address is not known, is refused with 401. The refusal names the key and the
+  address the request came from, never the addresses the key works from, and it does
+  not count as a use of the key (`last_used_at` stays). It is a rejected credential for
+  the error trace policy, like an expired key: no error report, one `request.refused`
+  audit record with the reason and the address.
+- **A key never makes a key that can do more, live longer or work from more addresses
+  than itself.** A request made with a key is held to three rules, each refused with 422
+  and no key made: the new key's scopes are ones the requesting key can use, it expires
+  no later than the requesting key, and, when the requesting key has an address limit,
+  the new key's `allowed_source_ranges` are given and each lies inside one of the
+  requesting key's ranges. A browser session is bounded by the account's roles only.
+- The key list answers each key's `allowed_source_ranges` and, as
+  `request_source_address`, the address the list request itself came from as the control
+  plane sees it, for a form to prefill the limit with.
+- A key made on the machine or provided as a secret has no address limit.
+
 ## API gateway keys
 
 An API gateway key authenticates a client of the inference API at the API gateway, not
@@ -560,7 +599,11 @@ checking (`api_gateway/api_key_auth.py`).
 
 Every audit record of a request names the account that acted and, when a control plane
 API key authenticated the request, the key (`actor_control_plane_api_key_id`, NULL for a
-browser session): the same for a refused request.
+browser session): the same for a refused request. The audit log's list answers the
+key's name beside the id (`actor_control_plane_api_key_name`). A record of an action an
+agent took through the MCP endpoint carries `trigger_kind` `mcp` and, as `client_ip`,
+the agent's address; every other request is `api`
+([Audit log](audit-log.md), Triggers).
 
 | Event | Action | Notes |
 |---|---|---|
@@ -570,7 +613,9 @@ browser session): the same for a refused request.
 | First setup | `auth.login` | |
 | A recovery link made | `auth.recovery-link-issued` | The account; never the token |
 | A password set with a recovery link | `auth.recovery-set-password` | The account; never the token or the password |
+| A control plane API key made by a request | `control-plane-api-key.create` | The account, the key it was made with when one was, and the address the request came from; the parameters hold the new key's name, scopes, lifetime (`lifetime_days` or `lifetime_hours`, as given) and `allowed_source_ranges`; never the key or its digest |
 | A control plane API key made on the machine or provided as a secret | `control-plane-api-key.create` | The system actor; the account and the key's name; never the key or its digest |
+| A key that does not verify: unknown, revoked, expired, or presented from an address outside its limit | `request.refused` | No account (the credential was rejected); `outcome_reason` names the key when it is real, and `client_ip` the address |
 | Single sign-on settings changed | `settings.single-sign-on.update` | Whether the client secret was replaced, never the secret |
 | Account deactivated or reactivated | `user.deactivate`, `user.reactivate` | |
 | A stored API gateway key secret revealed | `api-gateway-key.reveal-secret` | The key; never the secret |

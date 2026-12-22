@@ -207,7 +207,8 @@ which is null for a two-part key. `store_secret_value` is refused
 together with `agent_key_half_digest`: the control plane never has the whole key.
 
 `lifetime_hours` and `allowed_source_ranges` work on their own. A person can give a
-normal key an address limit, or a lifetime in hours, from the existing create dialog.
+normal key an address limit from the existing create dialog, and a lifetime in hours
+through the API.
 
 Because the route is the existing one, the rule "every capability is possible
 programmatically" holds: a caller with a key may make a two-part key, under the

@@ -40,6 +40,7 @@ from control_plane.schemas import User
 from control_plane.permissions import Permission, Role
 from control_plane.victoria_metrics import VictoriaMetricsQueries
 from tests.control_plane.accounts import account_rows
+from tests.control_plane.operator_message_support import assert_is_operator_layout
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 ADMIN_USERNAME = "admin"
@@ -1062,3 +1063,360 @@ async def test_the_agent_acts_with_its_users_stored_key_and_is_refused_any_other
             await control_plane_api_key_for_agent(
                 database_session, stored["control_plane_api_key_id"], admin_id
             )
+
+
+# --- The address limit ----------------------------------------------------------------
+
+
+def _from_address(application: FastAPI, address: str) -> AsyncClient:
+    """A client whose requests reach the control plane from ``address``."""
+    return AsyncClient(
+        transport=ASGITransport(app=application, client=(address, 40000)),
+        base_url="http://test",
+    )
+
+
+async def _create_limited_key(
+    browser: AsyncClient, name: str, allowed_source_ranges: list[str], **more
+) -> dict:
+    response = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": name, "allowed_source_ranges": allowed_source_ranges, **more},
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    return response.json()
+
+
+async def test_a_key_with_an_address_limit_works_only_from_inside_it(harness) -> None:
+    browser, _agent, sessions, application = harness
+    created = await _create_limited_key(browser, "limited", ["203.0.113.0/24"])
+
+    async with _from_address(application, "198.51.100.4") as outside:
+        refused = await outside.get("/probe/user", headers=_bearer(created["key"]))
+
+    assert refused.status_code == status.HTTP_401_UNAUTHORIZED
+    assert refused.headers["www-authenticate"] == "Bearer"
+    detail = refused.json()["detail"]
+    assert_is_operator_layout(detail)
+    # The key by its name, and the address the request came from, which the caller
+    # knows already.
+    assert "The control plane API key 'limited' does not work from 198.51.100.4." in detail
+    assert "this request came from 198.51.100.4" in detail
+    # The next step, and where it lives.
+    assert "Create or confirm access again from this address" in detail
+    assert "Settings → MCP access" in detail
+    # Never the addresses the key works from.
+    assert "203.0.113" not in detail
+    # A refused request is not a use of the key.
+    async with sessions() as database_session:
+        row = await database_session.get(
+            ControlPlaneApiKeyRow, uuid.UUID(created["control_plane_api_key_id"])
+        )
+        assert row is not None
+        assert row.last_used_at is None
+
+    async with _from_address(application, "203.0.113.7") as inside:
+        accepted = await inside.get("/probe/user", headers=_bearer(created["key"]))
+
+    assert accepted.status_code == status.HTTP_200_OK, accepted.text
+    assert accepted.json()["username"] == ADMIN_USERNAME
+    async with sessions() as database_session:
+        row = await database_session.get(
+            ControlPlaneApiKeyRow, uuid.UUID(created["control_plane_api_key_id"])
+        )
+        assert row is not None
+        assert row.last_used_at is not None
+
+
+async def test_an_ipv4_address_written_as_ipv6_matches_the_keys_ipv4_range(harness) -> None:
+    browser, _agent, _sessions, application = harness
+    created = await _create_limited_key(browser, "dual-stack", ["203.0.113.7"])
+
+    async with _from_address(application, "::ffff:203.0.113.7") as mapped:
+        accepted = await mapped.get("/probe/user", headers=_bearer(created["key"]))
+    async with _from_address(application, "::ffff:203.0.113.8") as neighbour:
+        refused = await neighbour.get("/probe/user", headers=_bearer(created["key"]))
+
+    assert accepted.status_code == status.HTTP_200_OK, accepted.text
+    assert refused.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_a_key_with_an_address_limit_is_refused_when_the_address_is_unknown(
+    harness,
+) -> None:
+    """A request whose address the control plane cannot tell is outside every limit;
+    a key without a limit does not need the address."""
+    from fastapi import HTTPException
+
+    from control_plane.auth import _control_plane_api_key_user
+
+    browser, _agent, sessions, _application = harness
+    limited = await _create_limited_key(browser, "limited", ["203.0.113.0/24"])
+    unlimited = await _create_control_plane_api_key(browser, "unlimited")
+
+    async with sessions() as database_session:
+        with pytest.raises(HTTPException) as refused:
+            await _control_plane_api_key_user(limited["key"], database_session, None)
+        key_row, user_row = await _control_plane_api_key_user(
+            unlimited["key"], database_session, None
+        )
+
+    assert refused.value.status_code == status.HTTP_401_UNAUTHORIZED
+    detail = refused.value.detail
+    assert isinstance(detail, str)
+    assert_is_operator_layout(detail)
+    assert "The control plane API key 'limited' was refused for this request." in detail
+    assert "could not tell which address this request came from" in detail
+    assert "Settings → MCP access" in detail
+    assert "203.0.113" not in detail
+    assert key_row.name == "unlimited"
+    assert user_row.username == ADMIN_USERNAME
+
+
+async def test_the_address_limit_is_stored_as_ranges_and_listed(harness) -> None:
+    browser, _agent, sessions, _application = harness
+    created = await _create_limited_key(
+        browser, "limited", ["203.0.113.7", "203.0.113.7/32", "2001:db8::/64"]
+    )
+    await _create_control_plane_api_key(browser, "unlimited")
+
+    assert created["allowed_source_ranges"] == ["203.0.113.7/32", "2001:db8::/64"]
+    async with sessions() as database_session:
+        row = await database_session.get(
+            ControlPlaneApiKeyRow, uuid.UUID(created["control_plane_api_key_id"])
+        )
+    assert row is not None
+    assert row.allowed_source_ranges == ["203.0.113.7/32", "2001:db8::/64"]
+    listed = (await browser.get("/api/v1/control-plane/api-keys/list")).json()
+    assert {
+        key["name"]: key["allowed_source_ranges"] for key in listed["control_plane_api_keys"]
+    } == {"limited": ["203.0.113.7/32", "2001:db8::/64"], "unlimited": None}
+
+
+async def test_the_list_names_the_address_the_request_came_from(harness) -> None:
+    browser, _agent, _sessions, application = harness
+
+    here = await browser.get("/api/v1/control-plane/api-keys/list")
+    async with _from_address(application, "203.0.113.9") as elsewhere:
+        signed_in = await elsewhere.post(
+            "/api/auth/login", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
+        )
+        assert signed_in.status_code == status.HTTP_200_OK, signed_in.text
+        there = await elsewhere.get("/api/v1/control-plane/api-keys/list")
+
+    assert here.json()["request_source_address"] == "127.0.0.1"
+    assert there.status_code == status.HTTP_200_OK, there.text
+    assert there.json()["request_source_address"] == "203.0.113.9"
+
+
+@pytest.mark.parametrize(
+    ("allowed_source_ranges", "expected_words"),
+    [
+        (["0.0.0.0/0"], "holds every address"),
+        (["203.0.113.7", "::/0"], "holds every address"),
+        ([], "empty list"),
+        (["10.0.0.5/24"], "Give 10.0.0.0/24 for the whole range"),
+        (["fe80::1%eth0"], "scope id"),
+        (["not-an-address"], "is not an IPv4 or IPv6 address or a CIDR range"),
+        ([f"203.0.113.{host}" for host in range(9)], "at most 8"),
+    ],
+)
+async def test_an_address_limit_outside_the_rule_is_refused_and_no_key_is_made(
+    harness, allowed_source_ranges: list[str], expected_words: str
+) -> None:
+    browser, _agent, sessions, _application = harness
+
+    refused = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": "refused", "allowed_source_ranges": allowed_source_ranges},
+    )
+
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, refused.text
+    detail = refused.json()["detail"]
+    assert_is_operator_layout(detail)
+    assert expected_words in detail
+    async with sessions() as database_session:
+        names = (await database_session.scalars(select(ControlPlaneApiKeyRow.name))).all()
+    assert "refused" not in names
+
+
+async def test_a_key_with_an_address_limit_makes_keys_only_within_it(harness) -> None:
+    browser, _agent, _sessions, application = harness
+    created = await _create_limited_key(
+        browser,
+        "limited-manager",
+        ["203.0.113.0/24"],
+        scopes=["metrics:read", "control-plane-api-keys:write"],
+    )
+    headers = _bearer(created["key"])
+
+    async with _from_address(application, "203.0.113.7") as agent:
+        unlimited = await agent.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={"name": "unlimited", "scopes": ["metrics:read"]},
+            headers=headers,
+        )
+        wider = await agent.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={
+                "name": "wider",
+                "scopes": ["metrics:read"],
+                "allowed_source_ranges": ["203.0.113.7", "198.51.100.0/24"],
+            },
+            headers=headers,
+        )
+        within = await agent.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={
+                "name": "within",
+                "scopes": ["metrics:read"],
+                "allowed_source_ranges": ["203.0.113.0/25"],
+            },
+            headers=headers,
+        )
+
+    assert unlimited.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, unlimited.text
+    assert_is_operator_layout(unlimited.json()["detail"])
+    assert "works from more addresses than it does" in unlimited.json()["detail"]
+    assert "without an address limit" in unlimited.json()["detail"]
+    assert wider.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, wider.text
+    assert_is_operator_layout(wider.json()["detail"])
+    assert "these ranges lie outside its own: 198.51.100.0/24" in wider.json()["detail"]
+    assert "Settings → MCP access" in wider.json()["detail"]
+    assert within.status_code == status.HTTP_201_CREATED, within.text
+    assert within.json()["allowed_source_ranges"] == ["203.0.113.0/25"]
+
+
+async def test_a_browser_session_and_a_key_without_a_limit_choose_any_address_limit(
+    harness,
+) -> None:
+    browser, agent, _sessions, _application = harness
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": "manager", "scopes": ["metrics:read", "control-plane-api-keys:write"]},
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+
+    limited = await agent.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={
+            "name": "limited-by-a-key",
+            "scopes": ["metrics:read"],
+            "allowed_source_ranges": ["198.51.100.4"],
+        },
+        headers=_bearer(created.json()["key"]),
+    )
+
+    assert limited.status_code == status.HTTP_201_CREATED, limited.text
+    assert limited.json()["allowed_source_ranges"] == ["198.51.100.4/32"]
+
+
+# --- A lifetime in hours ---------------------------------------------------------------
+
+
+async def test_a_key_may_work_for_hours(harness) -> None:
+    browser, _agent, _sessions, _application = harness
+
+    response = await browser.post(
+        "/api/v1/control-plane/api-keys/create", json={"name": "eight-hours", "lifetime_hours": 8}
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    created_at = datetime.fromisoformat(response.json()["created_at"])
+    expires_at = datetime.fromisoformat(response.json()["expires_at"])
+    assert expires_at - created_at == timedelta(hours=8)
+
+
+@pytest.mark.parametrize("lifetime_days", [7, None])
+async def test_days_and_hours_together_are_refused_naming_both(harness, lifetime_days) -> None:
+    browser, _agent, sessions, _application = harness
+
+    refused = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": "both", "lifetime_days": lifetime_days, "lifetime_hours": 8},
+    )
+
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, refused.text
+    detail = refused.json()["detail"]
+    assert_is_operator_layout(detail)
+    assert "lifetime_days and lifetime_hours were both given" in detail
+    assert "Give lifetime_days or lifetime_hours, never both." in detail
+    async with sessions() as database_session:
+        names = (await database_session.scalars(select(ControlPlaneApiKeyRow.name))).all()
+    assert "both" not in names
+
+
+async def test_a_lifetime_in_hours_out_of_range_is_refused(harness) -> None:
+    browser, _agent, _sessions, _application = harness
+    for lifetime_hours in (0, 169):
+        refused = await browser.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={"name": f"bad-{lifetime_hours}", "lifetime_hours": lifetime_hours},
+        )
+        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+async def test_a_key_that_works_for_hours_makes_keys_no_longer_lived_than_itself(
+    harness,
+) -> None:
+    browser, agent, _sessions, _application = harness
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={
+            "name": "two-hour-manager",
+            "scopes": ["metrics:read", "control-plane-api-keys:write"],
+            "lifetime_hours": 2,
+        },
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    headers = _bearer(created.json()["key"])
+
+    for name, lifetime in (
+        ("three-hours", {"lifetime_hours": 3}),
+        ("one-day", {"lifetime_days": 1}),
+        ("the-default", {}),
+    ):
+        refused = await agent.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={"name": name, "scopes": ["metrics:read"], **lifetime},
+            headers=headers,
+        )
+        assert refused.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, refused.text
+        detail = refused.json()["detail"]
+        assert_is_operator_layout(detail)
+        assert "works longer than it does" in detail
+        # Just under two hours are left: one whole hour is the longest it can give,
+        # and no whole day.
+        assert "Ask for lifetime_hours of at most 1." in detail
+        assert "lifetime_days of at most" not in detail
+    within = await agent.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": "one-hour", "scopes": ["metrics:read"], "lifetime_hours": 1},
+        headers=headers,
+    )
+    assert within.status_code == status.HTTP_201_CREATED, within.text
+
+
+async def test_the_audit_record_of_a_new_key_carries_its_lifetime_and_address_limit(
+    harness,
+) -> None:
+    browser, _agent, sessions, _application = harness
+    await _create_limited_key(browser, "limited", ["203.0.113.7"], lifetime_hours=8)
+    await _create_control_plane_api_key(browser, "by-default")
+    forever = await browser.post(
+        "/api/v1/control-plane/api-keys/create", json={"name": "forever", "lifetime_days": None}
+    )
+    assert forever.status_code == status.HTTP_201_CREATED, forever.text
+
+    records = await _audit_records(sessions, "control-plane-api-key.create")
+
+    parameters_by_name = {record.parameters["name"]: record.parameters for record in records}
+    # The lifetime under the field it was given in, never a null beside the other.
+    assert parameters_by_name["limited"]["lifetime_hours"] == 8
+    assert "lifetime_days" not in parameters_by_name["limited"]
+    assert parameters_by_name["limited"]["allowed_source_ranges"] == ["203.0.113.7/32"]
+    assert parameters_by_name["by-default"]["lifetime_days"] == 30
+    assert "lifetime_hours" not in parameters_by_name["by-default"]
+    assert parameters_by_name["by-default"]["allowed_source_ranges"] is None
+    assert parameters_by_name["forever"]["lifetime_days"] is None
+    assert "lifetime_hours" not in parameters_by_name["forever"]

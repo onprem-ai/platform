@@ -331,7 +331,7 @@ async def _apply_once(
         key_prefix=None,
         key_digest=provisioned.key_digest,
         encrypted_secret_value=None,
-        lifetime_days=None,
+        lifetime=None,
         scopes=list(provisioned.scopes),
         trigger=_TRIGGER,
         actor=SystemActor(),

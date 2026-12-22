@@ -172,7 +172,7 @@ async def _apply_once(
             key_prefix=None,
             key_digest=key_digest,
             encrypted_secret_value=None,
-            lifetime_days=None,
+            lifetime=None,
             scopes=list(API_GATEWAY_CONTROL_PLANE_API_KEY_SCOPES),
             trigger=_TRIGGER,
             actor=SystemActor(),

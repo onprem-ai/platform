@@ -784,6 +784,89 @@ async def test_an_audit_record_of_a_tool_call_carries_the_agents_address(harness
     }
 
 
+async def test_an_action_through_the_mcp_endpoint_is_recorded_as_mcp_and_one_over_the_api_as_api(
+    harness,
+) -> None:
+    """The same route, the same key: the record of a tool call an agent made through
+    the MCP endpoint carries the trigger kind ``mcp``, the record of a plain API request
+    ``api``. Both name the user and the key, and the audit log's list answers the key's
+    name and finds the agent's record by its kind."""
+    main, browser = harness
+    import control_plane.database as database_module
+
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={
+            "name": "key-manager",
+            "scopes": ["metrics:read", "control-plane-api-keys:write"],
+        },
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    control_plane_api_key = created.json()["key"]
+    control_plane_api_key_id = created.json()["control_plane_api_key_id"]
+
+    for path, name in (("/mcp", "made-through-mcp"), ("/mcp/flat", "made-through-mcp-flat")):
+        async with _mcp_client(main, control_plane_api_key, path=path) as client:
+            # The requesting key works 30 days, so the key it makes is given less.
+            arguments = {"name": name, "scopes": ["metrics:read"], "lifetime_days": 1}
+            if path == "/mcp":
+                result = await client.call_tool(
+                    "control_plane_change",
+                    {"operation": "api_keys_create", "arguments": arguments},
+                )
+            else:
+                result = await client.call_tool("control_plane_api_keys_create", arguments)
+        assert not result.is_error, _text_of(result)
+    async with AsyncClient(
+        transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
+    ) as script:
+        over_the_api = await script.post(
+            "/api/v1/control-plane/api-keys/create",
+            json={"name": "made-over-the-api", "scopes": ["metrics:read"], "lifetime_days": 1},
+            headers={"Authorization": f"Bearer {control_plane_api_key}"},
+        )
+    assert over_the_api.status_code == status.HTTP_201_CREATED, over_the_api.text
+
+    async with database_module.session_factory() as database_session:
+        records = (
+            await database_session.scalars(
+                select(ControlPlaneAuditLogRow).where(
+                    ControlPlaneAuditLogRow.action == "control-plane-api-key.create"
+                )
+            )
+        ).all()
+    by_key_name = {record.parameters["name"]: record for record in records}
+    assert {name: record.trigger_kind for name, record in by_key_name.items()} == {
+        "key-manager": "api",
+        "made-through-mcp": "mcp",
+        "made-through-mcp-flat": "mcp",
+        "made-over-the-api": "api",
+    }
+    # The trigger of a tool call names the route the tool ran, as an API request's does.
+    assert by_key_name["made-through-mcp"].trigger["route"] == (
+        "/api/v1/control-plane/api-keys/create"
+    )
+    assert by_key_name["key-manager"].actor_control_plane_api_key_id is None
+    for name in ("made-through-mcp", "made-through-mcp-flat", "made-over-the-api"):
+        assert str(by_key_name[name].actor_control_plane_api_key_id) == control_plane_api_key_id
+        assert by_key_name[name].actor_username == ADMIN_USERNAME
+
+    listed = await browser.post(
+        "/api/v1/audit-log/list",
+        json={"trigger_kind": "mcp", "action": "control-plane-api-key.create"},
+    )
+    assert listed.status_code == status.HTTP_200_OK, listed.text
+    listed_records = listed.json()["records"]
+    assert sorted(record["parameters"]["name"] for record in listed_records) == [
+        "made-through-mcp",
+        "made-through-mcp-flat",
+    ]
+    for record in listed_records:
+        assert record["trigger_kind"] == "mcp"
+        assert record["actor_control_plane_api_key_id"] == control_plane_api_key_id
+        assert record["actor_control_plane_api_key_name"] == "key-manager"
+
+
 # ---------------------------------------------------------------------------
 # The flat view, /mcp/flat
 # ---------------------------------------------------------------------------

@@ -160,6 +160,9 @@ class ControlPlaneApiKeyRow(Base):
     ``scopes`` narrows what the key may do: a request with it may do what its account's
     roles allow and its scopes name (``control_plane.permissions.KEY_SCOPE_ALL_OF_ACCOUNT``,
     or permission names). Never empty.
+
+    ``allowed_source_ranges`` narrows where the key works from: the network ranges a
+    request with it may come from. NULL means any address. Never empty.
     """
 
     __tablename__ = "control_plane_api_keys"
@@ -172,6 +175,15 @@ class ControlPlaneApiKeyRow(Base):
         CheckConstraint(
             "cardinality(scopes) >= 1", name="ck_control_plane_api_keys_scopes_not_empty"
         ).ddl_if(dialect="postgresql"),
+        # PostgreSQL only, for the same reason. A NULL passes the check: no limit is
+        # NULL, never an empty list.
+        CheckConstraint(
+            "cardinality(allowed_source_ranges) >= 1",
+            name="ck_control_plane_api_keys_source_ranges_not_empty",
+        ).ddl_if(dialect="postgresql"),
+        # A name is unique per user, revoked included, so the list never shows
+        # two different lifetimes under one name.
+        UniqueConstraint("user_id", "name", name="uq_control_plane_api_keys_user_id_name"),
     )
 
     control_plane_api_key_id: Mapped[uuid.UUID] = mapped_column(
@@ -196,6 +208,14 @@ class ControlPlaneApiKeyRow(Base):
         # parse it, so the model carries only the Python default.
         default=lambda: ["all-of-account"],
     )
+    # The network ranges the key works from, each one a CIDR range; one address is
+    # stored as its range (/32, /128). NULL means the key works from any address.
+    # Never an empty list. On SQLite a missing value is stored as NULL too
+    # (none_as_null), as PostgreSQL stores it.
+    allowed_source_ranges: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite"),
+        nullable=True,
+    )
     # The opt-in encrypted copy of the key, or NULL when none was stored. Written in
     # the same commit as the digest, so a stored copy can never disagree with it.
     encrypted_secret_value: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -211,12 +231,6 @@ class ControlPlaneApiKeyRow(Base):
     # stays, so the list still tells which client it was and when it stopped.
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
-    )
-
-    __table_args__ = (
-        # A name is unique per user, revoked included, so the list never shows
-        # two different lifetimes under one name.
-        UniqueConstraint("user_id", "name", name="uq_control_plane_api_keys_user_id_name"),
     )
 
 
@@ -2437,7 +2451,7 @@ class ControlPlaneAuditLogRow(Base):
     # deliberate code change, because the audited actions correlate to the
     # state machines they drive.
     action: Mapped[str] = mapped_column(String(64), index=True)
-    # 'api' | 'grpc' | 'internal' (ck_audit_log_trigger_kind)
+    # 'api' | 'mcp' | 'grpc' | 'internal' (ck_audit_log_trigger_kind)
     trigger_kind: Mapped[str] = mapped_column(String(16), index=True)
     # The full trigger context, shaped per kind: what fired this action.
     trigger: Mapped[dict] = mapped_column(JSON)

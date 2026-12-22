@@ -577,7 +577,7 @@ browser session): the same for a refused request.
 | Accounts, their kind, their passwords and when they last changed, their link to the identity provider, their last sign-in | `users` |
 | The roles each account holds | `user_roles` |
 | What each role allows | `control_plane/permissions.py` (code, served by `list-roles`) |
-| Control plane API keys | `control_plane_api_keys` (digest only, `expires_at` and `scopes`; `key_prefix` NULL for a key provided as a secret) |
+| Control plane API keys | `control_plane_api_keys` (digest only, `expires_at` and `scopes`; `key_prefix` NULL for a key provided as a secret; `allowed_source_ranges`, the network ranges the key works from, NULL for any address) |
 | A control plane API key provided as a secret | The deployment's `PROVISIONED_CONTROL_PLANE_API_KEY_*` settings and its digest file, until its row is created |
 | The session length | `control_plane_settings.session_max_age_seconds`, or `SESSION_MAX_AGE` |
 | Login methods and identity provider settings | `control_plane_settings`, or the deployment's environment |

@@ -231,11 +231,10 @@ describe('what the agent access confirm page shows', () => {
 
     const worksFrom = byTestId<HTMLTextAreaElement>('control-plane-api-key-allowed-source-ranges')!
     expect(worksFrom.value).toBe(REQUEST_SOURCE_ADDRESS)
-    // One line under the field, its verdict; the rest is behind the info icon, with
-    // the longest time without a limit as the control plane answered it.
-    expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toBe(
-      'Limited: works only from the addresses above.',
-    )
+    // With addresses in the field the line under it says nothing; the explanation is
+    // behind the info icon, with the longest time without a limit as the control
+    // plane answered it.
+    expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toBe('')
     await expectExplanation('control-plane-api-key-allowed-source-ranges-info', 'About Allowed IPs', [
       'Network addresses or ranges, one per line or separated by commas.',
       'A request from any other address is refused.',

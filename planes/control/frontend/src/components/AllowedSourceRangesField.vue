@@ -62,13 +62,15 @@
         Remove the limit
       </Button>
     </div>
-    <!-- The one line under the field: what it means as it stands, in words. An empty
-         field is a choice. The explanation of the field is behind the info icon. -->
+    <!-- The one line under the field, with words only when the field is empty: an
+         empty field is a choice, and the key then works from any address. With
+         addresses in the field the field says it all, and the line is empty (the human
+         directing the UI asked for that). The explanation is behind the info icon. -->
     <span
       :id="`${inputId}-meaning`"
       class="text-xs font-medium"
       data-testid="control-plane-api-key-allowed-source-ranges-meaning"
-    >{{ allowedSourceRangesOfText(modelValue) === null ? 'No limit: works from any address.' : 'Limited: works only from the addresses above.' }}</span>
+    >{{ allowedSourceRangesOfText(modelValue) === null ? 'No limit: works from any address.' : '' }}</span>
   </div>
 </template>
 

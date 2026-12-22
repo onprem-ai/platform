@@ -98,14 +98,14 @@ describe('the Allowed IPs field', () => {
     expect(wrapper.get(INFO).attributes('disabled')).toBeUndefined()
   })
 
-  it('says in words what the text means: no limit when empty, limited otherwise', async () => {
+  it('says no limit in words when the text is empty, and nothing when it holds addresses', async () => {
     const { wrapper, text } = mountField()
     expect(wrapper.get(MEANING).text()).toBe('No limit: works from any address.')
 
     await wrapper.get(FIELD).setValue('10.20.0.0/16')
     await flushPromises()
     expect(text.value).toBe('10.20.0.0/16')
-    expect(wrapper.get(MEANING).text()).toBe('Limited: works only from the addresses above.')
+    expect(wrapper.get(MEANING).text()).toBe('')
   })
 
   it('fills in the address the control plane answered, and removes the limit', async () => {

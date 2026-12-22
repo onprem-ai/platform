@@ -590,10 +590,12 @@ No table, no column and no route open to anyone belongs to it
    key's row.
 6. **The key** is `<first half>.<second half>`. Neither half can contain a dot. The one
    function that digests a key (`hash_control_plane_api_key` in `control_plane/auth.py`)
-   splits a presented value at its dot only when the value has exactly this shape
-   (`onprem-cp-` and url-safe base64 characters, a dot, ten base32 characters), and
+   splits a presented value at its last dot when ten base32 characters follow it, and
    digests every other value whole: the API, the MCP endpoint and git take a two-part
    key wherever they take a key, and a key a provisioning system made keeps its digest.
+   The text the stored digest is made of (`<digest of the first half>.<second half>`)
+   has that shape itself, so presenting it misses: the digest from the agent's link
+   and the code together are not a key.
 
 **What is stored:** `key_digest`, the SHA-256 of `<digest of the first half>.<second
 half>`, with `key_prefix` NULL and no stored copy, as for a key provided as a secret.

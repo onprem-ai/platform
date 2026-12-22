@@ -168,7 +168,7 @@ async def _ticket(client: AsyncClient, **request_arguments) -> str:
     return found.group(1)
 
 
-def _two_part_body(agent_key_half_digest: str, agent_access_ticket: str, **changes) -> dict:
+def _two_part_body(agent_key_half_digest: object, agent_access_ticket: object, **changes) -> dict:
     """What the confirm page sends for a key that works 8 hours from the browser's own
     address; ``changes`` replace fields, and ``_OMIT`` leaves one out."""
     body = {
@@ -223,11 +223,14 @@ def test_the_digest_of_a_two_part_key_has_one_spelling(signing_secret: str) -> N
     assert hash_control_plane_api_key(first_half) == first_half_digest
     # So is a key of any other shape that holds a dot: a key a provisioning system made
     # itself keeps the digest it always had.
-    for whole_key in ("___probe___.provisioned.key", f"{first_half}.short", "a.ABCDEFGHIJ"):
+    for whole_key in ("___probe___.provisioned.key", f"{first_half}.short"):
         assert (
             hash_control_plane_api_key(whole_key)
             == hashlib.sha256(whole_key.encode("utf-8")).hexdigest()
         )
+    # The text the stored digest is made of is no key: it has the two-part shape, so it
+    # is digested the two-part way and misses. Only the first half itself opens the key.
+    assert hash_control_plane_api_key(f"{first_half_digest}.{second_half}") != stored_digest
 
 
 def test_the_second_half_is_ten_base32_characters_and_depends_on_the_signing_secret(
@@ -655,10 +658,10 @@ async def test_a_digest_without_a_ticket_and_a_ticket_without_a_digest_are_refus
     ticket = await _ticket(browser)
 
     without_a_ticket = await browser.post(
-        CREATE, json=_two_part_body(first_half_digest, ticket, agent_access_ticket=_OMIT)
+        CREATE, json=_two_part_body(first_half_digest, _OMIT)
     )
     without_a_digest = await browser.post(
-        CREATE, json=_two_part_body(first_half_digest, ticket, agent_key_half_digest=_OMIT)
+        CREATE, json=_two_part_body(_OMIT, ticket)
     )
 
     assert without_a_ticket.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT

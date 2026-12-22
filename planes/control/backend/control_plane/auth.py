@@ -104,13 +104,17 @@ def control_plane_api_key_has_expired(control_plane_api_key_row: ControlPlaneApi
     return datetime.now(UTC) >= expires_at
 
 
-#: The shape of a two-part key, and of nothing else: ``onprem-cp-`` and url-safe base64
-#: characters, one dot, and the ten base32 characters of the second half
-#: (``control_plane.agent_access.key_second_half``). A key of any other shape is digested
-#: whole, a dot in it included: a key a provisioning system made itself
-#: (``control_plane.provisioned_control_plane_api_key``) is whatever that system chose.
+#: The shape of a two-part key: anything, a dot, and the ten base32 characters of the
+#: second half (``control_plane.agent_access.key_second_half``). The first half is
+#: deliberately not held to a shape. A two-part key's stored digest is the SHA-256 of
+#: ``<digest of the first half>.<second half>``, and that text has this shape itself: so
+#: whoever presents it (the digest travels in the agent's link) is digested the two-part
+#: way and misses, and only the first half itself opens the key. Were the first half held
+#: to ``onprem-cp-...``, that text would be digested whole and would match. A value of
+#: any other shape is digested whole, a dot in it included: a key a provisioning system
+#: made itself (``control_plane.provisioned_control_plane_api_key``) keeps its digest.
 _TWO_PART_CONTROL_PLANE_API_KEY = re.compile(
-    r"(?P<first_half>onprem-cp-[A-Za-z0-9_-]+)\.(?P<second_half>[A-Z2-7]{10})"
+    r"(?P<first_half>.+)\.(?P<second_half>[A-Z2-7]{10})", re.DOTALL
 )
 
 
@@ -123,8 +127,8 @@ def hash_control_plane_api_key(control_plane_api_key: str) -> str:
     so there is nothing a slow hash would protect against that its entropy does not.
 
     A two-part key (``<first half>.<second half>``, ``control_plane.agent_access``) is
-    digested the two-part way: a value of exactly that shape
-    (``_TWO_PART_CONTROL_PLANE_API_KEY``) is split at its dot, and the digest is
+    digested the two-part way: a value that ends in a dot and a second half
+    (``_TWO_PART_CONTROL_PLANE_API_KEY``) is split at that dot, and the digest is
     ``two_part_control_plane_api_key_digest`` of the first half's own digest and the
     second half. Neither half can contain a dot (the first is url-safe base64 after
     ``onprem-cp-``, the second is base32), and a key the control plane generates whole

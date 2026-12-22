@@ -1253,7 +1253,7 @@ async def test_a_key_with_an_address_limit_makes_keys_only_within_it(harness) ->
     async with _from_address(application, "203.0.113.7") as agent:
         unlimited = await agent.post(
             "/api/v1/control-plane/api-keys/create",
-            json={"name": "unlimited", "scopes": ["metrics:read"]},
+            json={"name": "unlimited", "scopes": ["metrics:read"], "lifetime_days": 7},
             headers=headers,
         )
         wider = await agent.post(
@@ -1261,6 +1261,7 @@ async def test_a_key_with_an_address_limit_makes_keys_only_within_it(harness) ->
             json={
                 "name": "wider",
                 "scopes": ["metrics:read"],
+                "lifetime_days": 7,
                 "allowed_source_ranges": ["203.0.113.7", "198.51.100.0/24"],
             },
             headers=headers,
@@ -1270,6 +1271,7 @@ async def test_a_key_with_an_address_limit_makes_keys_only_within_it(harness) ->
             json={
                 "name": "within",
                 "scopes": ["metrics:read"],
+                "lifetime_days": 7,
                 "allowed_source_ranges": ["203.0.113.0/25"],
             },
             headers=headers,
@@ -1302,6 +1304,7 @@ async def test_a_browser_session_and_a_key_without_a_limit_choose_any_address_li
         json={
             "name": "limited-by-a-key",
             "scopes": ["metrics:read"],
+            "lifetime_days": 7,
             "allowed_source_ranges": ["198.51.100.4"],
         },
         headers=_bearer(created.json()["key"]),

@@ -11,8 +11,12 @@
 // - The default slot replaces the dialog's body when the explanation has structure
 //   (labelled facts, several items); `text` then stays the short summary screen
 //   readers announce on the icon.
+// - `label` names the icon for screen readers by what it explains ("About Works
+//   from"), for an explanation too long to be a name itself: the help of a form field,
+//   several lines. Without it the text itself is the name, so a short reason is
+//   announced without opening.
 // Both open at once on a click (or Enter), never after the browser's delay for a
-// native title, and both name the text for screen readers without opening.
+// native title. The popover keeps the text's line breaks, as the dialog does.
 import { computed } from 'vue'
 import { Info, TriangleAlert } from 'lucide-vue-next'
 
@@ -35,9 +39,12 @@ const props = withDefaults(defineProps<{
   tone?: InfoHintTone
   /** The dialog's heading; without one the text opens in a popover. */
   title?: string
+  /** The icon's accessible name, in place of the text itself. */
+  label?: string
 }>(), {
   tone: 'info',
   title: undefined,
+  label: undefined,
 })
 
 const TONES = {
@@ -55,7 +62,7 @@ const tone = computed(() => TONES[props.tone])
         type="button"
         class="inline-flex shrink-0 cursor-pointer"
         :class="tone.class"
-        :aria-label="text"
+        :aria-label="label ?? text"
         :data-tone="props.tone"
         v-bind="$attrs"
       >
@@ -84,14 +91,14 @@ const tone = computed(() => TONES[props.tone])
         type="button"
         class="inline-flex shrink-0 cursor-help"
         :class="tone.class"
-        :aria-label="text"
+        :aria-label="label ?? text"
         :data-tone="props.tone"
         v-bind="$attrs"
       >
         <component :is="tone.icon" class="h-4 w-4" />
       </button>
     </PopoverTrigger>
-    <PopoverContent class="w-80 select-text p-3 text-xs" side="top">
+    <PopoverContent class="w-80 select-text whitespace-pre-line p-3 text-xs" side="top">
       {{ text }}
     </PopoverContent>
   </Popover>

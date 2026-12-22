@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 
@@ -138,11 +138,55 @@ describe('the scope picker', () => {
       'same-as-user', 'all-of-account', 'read-only', 'chosen',
     ])
     expect(new Set(radios.map((radio) => radio.attributes('name'))).size).toBe(1)
+    // The labels alone: no help line under any choice.
     const labels = radios.map((radio) => radio.element.closest('label')!.textContent!.replace(/\s+/g, ' ').trim())
-    expect(labels[0]).toMatch(/^Same scope as you Includes the privileged permissions: creating keys, showing stored secrets, managing accounts\.$/)
-    expect(labels[1]).toBe('Same scope as you, without privileged permissions')
-    expect(labels[2]).toMatch(/^Read only /)
-    expect(labels[3]).toBe('Custom scope')
+    expect(labels).toEqual([
+      'Same scope as you',
+      'Same scope as you, without privileged permissions',
+      'Read only',
+      'Custom scope',
+    ])
+  })
+
+  it('keeps every explanation one click away, on an info icon named by what it explains', async () => {
+    const { wrapper } = mountPicker()
+    const EXPLANATIONS: [string, string, string[]][] = [
+      [
+        'control-plane-api-key-scope-choices-info',
+        'About May do',
+        [
+          'Same scope as you: everything your roles allow, and the privileged permissions you hold (creating keys, showing stored secrets, managing accounts).',
+          'Same scope as you, without privileged permissions: everything your roles allow, nothing privileged.',
+          'Read only: every permission that only reads, nothing privileged.',
+          'Custom scope: only the permissions you tick under Show permissions.',
+          'A key never does more than your roles allow.',
+        ],
+      ],
+      [
+        'control-plane-api-key-scopes-info',
+        'About Permissions',
+        ['A key for a program that only reads is safer with only the reads it needs.'],
+      ],
+      [
+        'control-plane-api-key-privileged-scopes-info',
+        'About Privileged permissions',
+        ['A key that leaks with them can create keys, show stored secrets or change accounts'],
+      ],
+    ]
+    // None of it is drawn in the picker itself.
+    for (const [, , sentences] of EXPLANATIONS) {
+      for (const sentence of sentences) expect(wrapper.text()).not.toContain(sentence)
+    }
+
+    for (const [testId, name, sentences] of EXPLANATIONS) {
+      const icon = byTestId(wrapper, testId)
+      expect(icon.element.tagName).toBe('BUTTON')
+      expect(icon.attributes('aria-label')).toBe(name)
+      await icon.trigger('click')
+      await vi.waitFor(() => {
+        for (const sentence of sentences) expect(document.body.textContent).toContain(sentence)
+      })
+    }
   })
 
   it('groups each list for a screen reader and names every box', async () => {
@@ -459,6 +503,8 @@ describe('the scope picker', () => {
     for (const control of wrapper.findAll('input')) {
       expect((control.element as HTMLInputElement).disabled, control.attributes('data-testid')).toBe(true)
     }
+    // The explanations stay reachable.
+    expect(input(wrapper, 'control-plane-api-key-scope-choices-info').disabled).toBe(false)
     for (const button of [
       'control-plane-api-key-scopes-select-all',
       'control-plane-api-key-scopes-unselect-all',

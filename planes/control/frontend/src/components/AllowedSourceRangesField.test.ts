@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 
 import AllowedSourceRangesField from '@/components/AllowedSourceRangesField.vue'
@@ -14,7 +14,15 @@ interface FieldOptions {
   requestSourceAddress?: string | null
   requestSourceAddressAnswered?: boolean
   disabled?: boolean
+  additionalExplanation?: string
 }
+
+const mounted: VueWrapper[] = []
+
+afterEach(() => {
+  for (const wrapper of mounted.splice(0)) wrapper.unmount()
+  document.body.innerHTML = ''
+})
 
 /** The field in a parent that holds its text, as both pages do. */
 function mountField(options: FieldOptions = {}) {
@@ -32,19 +40,26 @@ function mountField(options: FieldOptions = {}) {
           requestSourceAddress,
           requestSourceAddressAnswered: options.requestSourceAddressAnswered ?? true,
           disabled: options.disabled ?? false,
+          ...(options.additionalExplanation === undefined
+            ? {}
+            : { additionalExplanation: options.additionalExplanation }),
         })
     },
   })
-  return { wrapper: mount(Parent), text }
+  // Attached to the document, so the info icon's explanation can open.
+  const wrapper = mount(Parent, { attachTo: document.body })
+  mounted.push(wrapper)
+  return { wrapper, text }
 }
 
 const FIELD = '[data-testid="control-plane-api-key-allowed-source-ranges"]'
 const USE_OWN_ADDRESS = '[data-testid="control-plane-api-key-use-own-address"]'
 const REMOVE_LIMIT = '[data-testid="control-plane-api-key-remove-address-limit"]'
+const INFO = '[data-testid="control-plane-api-key-allowed-source-ranges-info"]'
 const MEANING = '[data-testid="control-plane-api-key-allowed-source-ranges-meaning"]'
 
 describe('the Works from field', () => {
-  it('is named by its label and described by its help and its meaning', () => {
+  it('is named by its label and described by the one line under it, its meaning', () => {
     const { wrapper } = mountField()
 
     const field = wrapper.get(FIELD)
@@ -52,10 +67,35 @@ describe('the Works from field', () => {
     const id = field.attributes('id')!
     expect(wrapper.get(`label[for="${id}"]`).text()).toBe('Works from')
     const describedBy = field.attributes('aria-describedby')!.split(' ')
-    expect(describedBy).toHaveLength(2)
-    expect(wrapper.get(`[id="${describedBy[0]}"]`).text()).toContain('one per line or separated by commas')
-    expect(wrapper.get(`[id="${describedBy[0]}"]`).text()).toContain('Empty: the key works from any address.')
-    expect(wrapper.get(`[id="${describedBy[1]}"]`).element).toBe(wrapper.get(MEANING).element)
+    expect(describedBy).toHaveLength(1)
+    expect(wrapper.get(`[id="${describedBy[0]}"]`).element).toBe(wrapper.get(MEANING).element)
+  })
+
+  it('keeps how to fill it in one click away, on an info icon beside the label', async () => {
+    const { wrapper } = mountField({
+      additionalExplanation: '___probe___ a rule of the form about this field.',
+    })
+    const SENTENCES = [
+      'Network addresses or ranges, one per line or separated by commas.',
+      'A request from any other address is refused.',
+      'Empty: it works from any address.',
+      '___probe___ a rule of the form about this field.',
+    ]
+    for (const sentence of SENTENCES) expect(wrapper.text()).not.toContain(sentence)
+
+    const icon = wrapper.get(INFO)
+    expect(icon.element.tagName).toBe('BUTTON')
+    expect(icon.attributes('aria-label')).toBe('About Works from')
+    await icon.trigger('click')
+    await vi.waitFor(() => {
+      for (const sentence of SENTENCES) expect(document.body.textContent).toContain(sentence)
+    })
+  })
+
+  it('draws the info icon also when the field is disabled', () => {
+    const { wrapper } = mountField({ disabled: true })
+
+    expect(wrapper.get(INFO).attributes('disabled')).toBeUndefined()
   })
 
   it('says in words what the text means: no limit when empty, limited otherwise', async () => {

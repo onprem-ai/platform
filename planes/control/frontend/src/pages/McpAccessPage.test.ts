@@ -136,6 +136,24 @@ async function openPermissions(): Promise<void> {
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
 }
 
+/** Open the explanation of an info icon: it is named by what it explains, and its
+ * sentences, which `drawnIn` itself does not hold, appear on a click. */
+async function expectExplanation(
+  testId: string,
+  name: string,
+  sentences: string[],
+  drawnIn: Element,
+): Promise<void> {
+  const icon = byTestId(testId)!
+  expect(icon.tagName).toBe('BUTTON')
+  expect(icon.getAttribute('aria-label')).toBe(name)
+  for (const sentence of sentences) expect(drawnIn.textContent).not.toContain(sentence)
+  icon.click()
+  await vi.waitFor(() => {
+    for (const sentence of sentences) expect(document.body.textContent).toContain(sentence)
+  })
+}
+
 /** The create request the dialog sends when only the name was typed. */
 function createRequest(overrides: Record<string, unknown>) {
   return {
@@ -432,7 +450,13 @@ describe('McpAccessPage', () => {
     await settle()
     byTestId('create-control-plane-api-key')!.click()
     await settle()
-    expect(byTestId('control-plane-api-key-name-rule')!.textContent).toContain(NAME_RULE)
+    const createForm = byTestId('control-plane-api-key-name-input')!.closest('form')!
+    await expectExplanation(
+      'control-plane-api-key-name-rule',
+      'About Name',
+      [NAME_RULE, 'Name it after the program or agent that will use it.'],
+      createForm,
+    )
     const nameInput = document.body.querySelector<HTMLInputElement>(
       '[data-testid="control-plane-api-key-name-input"]',
     )!
@@ -764,7 +788,12 @@ describe('copying the instructions for an AI agent', () => {
     const button = byTestId('copy-agent-access-instructions') as HTMLButtonElement
     expect(button.textContent).toContain('Copy instructions for my AI agent')
     expect(button.disabled).toBe(false)
-    expect(byTestId('agent-access-instructions')!.textContent).toContain('no key is copied')
+    await expectExplanation(
+      'agent-access-instructions-info',
+      'About the instructions for your AI agent',
+      ['the instructions hold a ticket for your account and no key is copied.', 'It makes one half of a key itself'],
+      byTestId('agent-access-instructions')!,
+    )
     expect(byTestId('agent-access-instructions-status')!.textContent).toContain('No instructions copied yet.')
     expect(getAgentAccessInstructions).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -943,6 +972,53 @@ describe('where a control plane API key works from', () => {
       'Cause: ___probe___ 0.0.0.0/0 holds every address',
     )
     expect((byTestId('control-plane-api-key-allowed-source-ranges') as HTMLTextAreaElement).value).toBe('0.0.0.0/0')
+    wrapper.unmount()
+  })
+})
+
+describe('the explanations of the create dialog', () => {
+  it('draws labels and controls only, with each explanation on the info icon beside its label', async () => {
+    vi.mocked(listControlPlaneApiKeys).mockResolvedValue(listed([controlPlaneApiKeyFixture()]))
+    const wrapper = mountPage()
+    await settle()
+    await openCreateDialogNamed('reader')
+    const createForm = byTestId('control-plane-api-key-name-input')!.closest('form')!
+
+    // Every field is named by its label.
+    for (const [testId, label] of [
+      ['control-plane-api-key-name-input', 'Name'],
+      ['control-plane-api-key-lifetime', 'Expires after'],
+      ['control-plane-api-key-store-secret-value', 'Store API key value'],
+    ] as const) {
+      const field = byTestId(testId)!
+      expect(document.body.querySelector(`label[for="${field.id}"]`)!.textContent!.trim(), testId).toBe(label)
+    }
+    await expectExplanation(
+      'control-plane-api-key-lifetime-info',
+      'About Expires after',
+      ['The key stops working on that day; a key that never expires works until it is revoked.'],
+      createForm,
+    )
+    await expectExplanation(
+      'control-plane-api-key-allowed-source-ranges-info',
+      'About Works from',
+      ['Network addresses or ranges, one per line or separated by commas.'],
+      createForm,
+    )
+    await expectExplanation(
+      'control-plane-api-key-scope-choices-info',
+      'About May do',
+      ['Custom scope: only the permissions you tick under Show permissions.'],
+      createForm,
+    )
+    await expectExplanation(
+      'control-plane-api-key-store-secret-value-info',
+      'About Store API key value',
+      ['Keep an encrypted copy so a control plane agent can act with this key', 'Revoking the key clears the copy.'],
+      createForm,
+    )
+    // That the key is shown one time stays in view.
+    expect(document.body.textContent).toContain('It is shown once, when it is created')
     wrapper.unmount()
   })
 })

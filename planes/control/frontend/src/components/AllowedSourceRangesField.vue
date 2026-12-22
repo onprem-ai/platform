@@ -1,7 +1,14 @@
 <!-- src/components/AllowedSourceRangesField.vue -->
 <template>
   <div class="flex flex-col gap-1 text-sm">
-    <Label :for="inputId">Works from</Label>
+    <span class="flex items-center gap-1">
+      <Label :for="inputId">Works from</Label>
+      <InfoHint
+        :text="explanation"
+        label="About Works from"
+        data-testid="control-plane-api-key-allowed-source-ranges-info"
+      />
+    </span>
     <Textarea
       :id="inputId"
       :model-value="modelValue"
@@ -12,7 +19,7 @@
       autocomplete="off"
       data-testid="control-plane-api-key-allowed-source-ranges"
       :disabled="disabled"
-      :aria-describedby="`${inputId}-help ${inputId}-meaning`"
+      :aria-describedby="`${inputId}-meaning`"
       @update:model-value="(text: string | number) => emit('update:modelValue', String(text))"
     />
     <div class="flex flex-wrap items-center gap-2">
@@ -55,11 +62,8 @@
         Remove the limit
       </Button>
     </div>
-    <span :id="`${inputId}-help`" class="text-xs text-muted-foreground">
-      Network addresses or ranges, one per line or separated by commas. A request from
-      any other address is refused. Empty: the key works from any address.
-    </span>
-    <!-- What the field means as it stands, in words: an empty field is a choice. -->
+    <!-- The one line under the field: what it means as it stands, in words. An empty
+         field is a choice. The explanation of the field is behind the info icon. -->
     <span
       :id="`${inputId}-meaning`"
       class="text-xs font-medium"
@@ -79,8 +83,12 @@
  * `allowed_source_ranges`, and the control plane validates the entries. The person's
  * own address is `request_source_address` of the key list, the address the control
  * plane saw the browser's request come from.
+ *
+ * Under the field is one line, what the text means as it stands. How to fill the
+ * field in is behind the info icon beside the label, with whatever the parent adds
+ * about its own form (`additionalExplanation`).
  */
-import { useId } from 'vue'
+import { computed, useId } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 
 import InfoHint from '@/components/InfoHint.vue'
@@ -98,14 +106,25 @@ const props = withDefaults(
     /** Whether the control plane has answered `requestSourceAddress`. */
     requestSourceAddressAnswered: boolean
     disabled?: boolean
+    /** A sentence the parent adds to the info icon's explanation: a rule of its own
+     * form about this field. */
+    additionalExplanation?: string
   }>(),
-  { disabled: false },
+  { disabled: false, additionalExplanation: '' },
 )
 
 const emit = defineEmits<{ (event: 'update:modelValue', text: string): void }>()
 
 const OWN_ADDRESS_NOT_KNOWN =
   'The control plane could not tell which address this browser reaches it from. Enter the address yourself.'
+
+/** How to fill the field in: what the info icon beside the label opens. */
+const HOW_TO_FILL_IN =
+  'Network addresses or ranges, one per line or separated by commas. A request from any '
+  + 'other address is refused. Empty: it works from any address.'
+const explanation = computed(() =>
+  props.additionalExplanation === '' ? HOW_TO_FILL_IN : `${HOW_TO_FILL_IN}\n${props.additionalExplanation}`,
+)
 
 const inputId = useId()
 

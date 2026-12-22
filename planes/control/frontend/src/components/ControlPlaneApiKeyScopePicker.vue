@@ -2,9 +2,18 @@
 <template>
   <div class="flex flex-col gap-3">
     <!-- What the key may do: within the account's roles, never more. Three presets
-         and the custom choice; the permissions themselves are one step away, below. -->
+         and the custom choice, by their labels alone: what each gives the key is
+         behind the info icon beside the legend, and the permissions themselves are
+         one step away, below. -->
     <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-scope-choices">
-      <legend class="mb-1">May do</legend>
+      <legend class="mb-1 flex items-center gap-1">
+        May do
+        <InfoHint
+          :text="MAY_DO_EXPLANATION"
+          label="About May do"
+          data-testid="control-plane-api-key-scope-choices-info"
+        />
+      </legend>
       <label class="flex items-start gap-2">
         <input
           type="radio"
@@ -16,13 +25,7 @@
           data-testid="control-plane-api-key-scope-same-as-user"
           @change="chooseSameAsUser"
         />
-        <span>
-          Same scope as you
-          <span class="block text-xs text-muted-foreground">
-            Includes the privileged permissions: creating keys, showing stored secrets,
-            managing accounts.
-          </span>
-        </span>
+        <span>Same scope as you</span>
       </label>
       <label class="flex items-start gap-2">
         <input
@@ -48,12 +51,7 @@
           data-testid="control-plane-api-key-scope-read-only"
           @change="chooseReadOnly"
         />
-        <span>
-          Read only
-          <span class="block text-xs text-muted-foreground">
-            Every permission that only reads; no privileged one.
-          </span>
-        </span>
+        <span>Read only</span>
       </label>
       <label class="flex items-start gap-2">
         <input
@@ -129,7 +127,14 @@
            plane answered them, ordinary and privileged apart. The ticks show what the
            choice above gives the key; changing one makes the choice "Custom scope". -->
       <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-scopes">
-        <legend class="mb-1">Permissions</legend>
+        <legend class="mb-1 flex items-center gap-1">
+          Permissions
+          <InfoHint
+            :text="PERMISSIONS_EXPLANATION"
+            label="About Permissions"
+            data-testid="control-plane-api-key-scopes-info"
+          />
+        </legend>
         <!-- Both always drawn: they tick or clear the permissions the filter shows,
              and one with nothing to do is disabled. -->
         <div class="flex items-center gap-2">
@@ -187,16 +192,19 @@
             >No permission matches "{{ scopeFilter.trim() }}".</span>
           </template>
         </div>
-        <span class="text-xs text-muted-foreground">
-          A key never does more than your roles allow. A key for a program that only
-          reads is safer with only the reads it needs.
-        </span>
       </fieldset>
       <!-- The privileged permissions: part of "Same scope as you" only, otherwise
            ticked one by one. Always drawn; with none to offer, the absence marker
            says why. -->
       <fieldset class="flex flex-col gap-2 text-sm" data-testid="control-plane-api-key-privileged-scopes">
-        <legend class="mb-1">Privileged permissions</legend>
+        <legend class="mb-1 flex items-center gap-1">
+          Privileged permissions
+          <InfoHint
+            :text="PRIVILEGED_PERMISSIONS_EXPLANATION"
+            label="About Privileged permissions"
+            data-testid="control-plane-api-key-privileged-scopes-info"
+          />
+        </legend>
         <!-- Both always drawn: they tick or clear the permissions the filter shows,
              and one with nothing to do is disabled. -->
         <div class="flex items-center gap-2">
@@ -262,11 +270,6 @@
             >No privileged permission matches "{{ scopeFilter.trim() }}".</span>
           </template>
         </div>
-        <span class="text-xs text-muted-foreground">
-          A key reaches these only when they are ticked here. A key that leaks with
-          them can create keys, show stored secrets or change accounts: give them only
-          to a key that needs them.
-        </span>
       </fieldset>
     </div>
   </div>
@@ -301,6 +304,7 @@
 import { computed, ref, useId, watch } from 'vue'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-vue-next'
 
+import InfoHint from '@/components/InfoHint.vue'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type {
@@ -324,6 +328,23 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'update:modelValue', selection: ControlPlaneApiKeyScopeSelection): void
 }>()
+
+/** What the info icons beside the three legends open. */
+const MAY_DO_EXPLANATION =
+  'Same scope as you: everything your roles allow, and the privileged permissions you '
+  + 'hold (creating keys, showing stored secrets, managing accounts).\n'
+  + 'Same scope as you, without privileged permissions: everything your roles allow, '
+  + 'nothing privileged.\n'
+  + 'Read only: every permission that only reads, nothing privileged.\n'
+  + 'Custom scope: only the permissions you tick under Show permissions.\n'
+  + 'A key never does more than your roles allow.'
+const PERMISSIONS_EXPLANATION =
+  'A key never does more than your roles allow. A key for a program that only reads is '
+  + 'safer with only the reads it needs.'
+const PRIVILEGED_PERMISSIONS_EXPLANATION =
+  'A key reaches these only with "Same scope as you", or when they are ticked here. A key '
+  + 'that leaks with them can create keys, show stored secrets or change accounts: give '
+  + 'them only to a key that needs them.'
 
 const CHOICES_FAILED_REASON =
   'The control plane did not answer which permissions your account holds.'

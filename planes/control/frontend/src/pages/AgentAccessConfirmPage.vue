@@ -5,9 +5,8 @@
       <h1 class="text-2xl font-semibold">Allow an AI agent access</h1>
     </header>
     <p class="text-sm">
-      An AI agent asks for access to this control plane as the signed-in account,
+      An AI agent asks for access as
       <span class="font-mono" data-testid="agent-access-account">{{ auth.user?.username ?? 'N/A' }}</span>.
-      Opening this page changes nothing.
     </p>
     <!-- The one sentence that stops a person from confirming a stranger's link: a
          heavy border, bold text and an icon, so it does not rely on color. -->
@@ -44,7 +43,10 @@
 
     <form class="surface flex flex-col gap-4 p-4" data-testid="agent-access-form" @submit.prevent="allowAccess">
       <div class="flex flex-col gap-1 text-sm">
-        <Label for="agent-access-name">Name</Label>
+        <span class="flex items-center gap-1">
+          <Label for="agent-access-name">Name</Label>
+          <InfoHint :text="nameExplanation" label="About Name" data-testid="agent-access-name-info" />
+        </span>
         <Input
           id="agent-access-name"
           v-model="name"
@@ -53,15 +55,8 @@
           autocomplete="off"
           spellcheck="false"
           data-testid="agent-access-name"
-          aria-describedby="agent-access-name-rule"
           :disabled="formDisabledReason !== null"
         />
-        <span id="agent-access-name-rule" class="text-xs text-muted-foreground" data-testid="agent-access-name-rule">
-          <Loader2 v-if="factsState === 'loading'" class="inline h-3 w-3 animate-spin" aria-label="Loading" />
-          <span v-else-if="facts === null || facts.name_rule === null" :title="NOT_ANSWERED_REASON">N/A</span>
-          <template v-else>{{ facts.name_rule }}</template>
-          The access is listed under this name.
-        </span>
       </div>
 
       <!-- "Works from": the address the control plane saw this browser come from,
@@ -80,21 +75,16 @@
           v-model="worksFrom"
           :request-source-address="facts.request_source_address"
           :request-source-address-answered="true"
+          :additional-explanation="withoutLimitExplanation"
           :disabled="formDisabledReason !== null"
         />
-        <span class="text-xs text-muted-foreground" data-testid="agent-access-without-limit">
-          Without a limit, the access can last at most
-          <Loader2 v-if="factsState === 'loading'" class="inline h-3 w-3 animate-spin" aria-label="Loading" />
-          <span
-            v-else-if="facts === null || facts.agent_access_lifetime_hours_without_address_limit === null"
-            :title="NOT_ANSWERED_REASON"
-          >N/A</span>
-          <template v-else>{{ lifetimeLabel(facts.agent_access_lifetime_hours_without_address_limit) }}</template>.
-        </span>
       </div>
 
       <div class="flex flex-col gap-1 text-sm">
-        <Label for="agent-access-lifetime">For</Label>
+        <span class="flex items-center gap-1">
+          <Label for="agent-access-lifetime">For</Label>
+          <InfoHint :text="LIFETIME_EXPLANATION" label="About For" data-testid="agent-access-lifetime-info" />
+        </span>
         <span v-if="factsState === 'loading'" data-testid="agent-access-lifetime-loading">
           <Loader2 class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading" />
         </span>
@@ -106,7 +96,6 @@
           required
           class="h-9 w-full rounded-md border border-input bg-background px-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
           data-testid="agent-access-lifetime"
-          aria-describedby="agent-access-lifetime-help"
           :disabled="formDisabledReason !== null"
         >
           <option
@@ -115,9 +104,6 @@
             :value="hours"
           >{{ lifetimeLabel(hours) }}</option>
         </select>
-        <span id="agent-access-lifetime-help" class="text-xs text-muted-foreground">
-          The access ends by itself after this time. You can revoke it earlier.
-        </span>
       </div>
 
       <ControlPlaneApiKeyScopePicker
@@ -199,10 +185,13 @@
           Give this code to your AI agent; it cannot connect without it. Never give it to
           anyone else, and never enter it on a web page.
         </p>
-        <p data-testid="agent-access-code-once">
-          The code is shown only now. If you leave or reload this page before your agent
-          has it, the code is lost: revoke the access under Settings → MCP access, copy
-          the instructions again, and give them to your agent.
+        <p class="flex items-center gap-1" data-testid="agent-access-code-once">
+          The code is shown only now.
+          <InfoHint
+            :text="CODE_LOST_EXPLANATION"
+            label="About a lost code"
+            data-testid="agent-access-code-once-info"
+          />
         </p>
         <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
           <dt class="text-muted-foreground">Name:</dt>
@@ -213,13 +202,12 @@
           <dd class="font-mono" data-testid="agent-access-allowed-from">{{ allowed.key.allowed_source_ranges === null ? 'any address' : allowed.key.allowed_source_ranges.join(', ') }}</dd>
         </dl>
         <p>
-          The access is listed under
+          Listed under
           <RouterLink
             class="underline underline-offset-2"
             :to="{ name: RouteNames.McpAccess }"
             data-testid="agent-access-allowed-list-link"
-          >Settings → MCP access</RouterLink>,
-          where you can revoke it at any time.
+          >Settings → MCP access</RouterLink>; revoke it there at any time.
         </p>
       </section>
     </form>
@@ -285,6 +273,15 @@ defineOptions({ name: 'AgentAccessConfirmPage' })
 /** Behind the absence marker of a fact the key list did not answer. */
 const NOT_ANSWERED_REASON = 'The control plane did not answer this; see the message above.'
 
+/** What the info icons of the form and of the code open. */
+const NAME_LISTED = 'The access is listed under this name.'
+const LIFETIME_EXPLANATION =
+  'The access ends by itself after this time. You can revoke it earlier under Settings → MCP access.'
+const CODE_LOST_EXPLANATION =
+  'If you leave or reload this page before your AI agent has the code, the code is lost: '
+  + 'revoke the access under Settings → MCP access, copy the instructions again, and give '
+  + 'them to your agent.'
+
 /** The response header of a refusal that asks the signed-in person to confirm that it
  * is them (`auth.confirm_own_identity` on the control plane), and its value when the
  * confirmation is the account's password. */
@@ -339,6 +336,19 @@ const scopeChoices = computed<ControlPlaneApiKeyScopeChoices | null>(() =>
         read_only_scope_choices: facts.value.read_only_scope_choices,
       },
 )
+
+/** The name rule is the control plane's; the icon is drawn before it answered, and
+ * its text then holds only what the page itself knows. */
+const nameExplanation = computed(() => {
+  const nameRule = facts.value?.name_rule ?? null
+  return nameRule === null ? NAME_LISTED : `${nameRule} ${NAME_LISTED}`
+})
+/** The longest lifetime of an access without an address limit, for the "Works from"
+ * explanation; the number is the control plane's. */
+const withoutLimitExplanation = computed(() => {
+  const hours = facts.value?.agent_access_lifetime_hours_without_address_limit ?? null
+  return hours === null ? '' : `Without a limit, the access can last at most ${lifetimeLabel(hours)}.`
+})
 
 const name = ref(link.value?.name ?? '')
 /** The "Works from" field's text; filled with the person's own address once the

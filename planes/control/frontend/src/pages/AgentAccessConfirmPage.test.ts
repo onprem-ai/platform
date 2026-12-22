@@ -140,6 +140,20 @@ function typeInto(testId: string, text: string): void {
   field.dispatchEvent(new Event('input'))
 }
 
+/** Open the explanation of an info icon: it is named by what it explains, and its
+ * sentences, which the page itself does not draw, appear on a click. */
+async function expectExplanation(testId: string, name: string, sentences: string[]): Promise<void> {
+  const icon = byTestId<HTMLButtonElement>(testId)!
+  expect(icon.tagName).toBe('BUTTON')
+  expect(icon.getAttribute('aria-label')).toBe(name)
+  const page = document.body.querySelector('[data-testid="agent-access-form"]')!
+  for (const sentence of sentences) expect(page.textContent).not.toContain(sentence)
+  icon.click()
+  await vi.waitFor(() => {
+    for (const sentence of sentences) expect(document.body.textContent).toContain(sentence)
+  })
+}
+
 async function allow(): Promise<void> {
   byTestId('agent-access-allow')!.click()
   await flushPromises()
@@ -179,7 +193,9 @@ describe('what the agent access confirm page shows', () => {
     await flushPromises()
 
     expect(document.body.querySelector('h1')!.textContent).toContain('Allow an AI agent access')
-    expect(document.body.textContent).toContain('An AI agent asks for access to this control plane')
+    expect(byTestId('agent-access-account')!.parentElement!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'An AI agent asks for access as ___probe___-admin.',
+    )
     expect(byTestId('agent-access-account')!.textContent).toBe('___probe___-admin')
     const warning = byTestId('agent-access-own-agent-warning')!
     expect(warning.textContent!.trim()).toBe('Only continue if your own AI agent sent you this link.')
@@ -201,7 +217,11 @@ describe('what the agent access confirm page shows', () => {
     const name = byTestId<HTMLInputElement>('agent-access-name')!
     expect(name.value).toBe(NAME)
     expect(name.disabled).toBe(false)
-    expect(byTestId('agent-access-name-rule')!.textContent).toContain(NAME_RULE)
+    await expectExplanation('agent-access-name-info', 'About Name', [
+      NAME_RULE,
+      'The access is listed under this name.',
+    ])
+    expect(name.getAttribute('aria-describedby')).toBeNull()
     wrapper.unmount()
   })
 
@@ -211,8 +231,23 @@ describe('what the agent access confirm page shows', () => {
 
     const worksFrom = byTestId<HTMLTextAreaElement>('control-plane-api-key-allowed-source-ranges')!
     expect(worksFrom.value).toBe(REQUEST_SOURCE_ADDRESS)
-    expect(byTestId('agent-access-without-limit')!.textContent).toContain('at most')
-    expect(byTestId('agent-access-without-limit')!.textContent).toContain('1 day')
+    // One line under the field, its verdict; the rest is behind the info icon, with
+    // the longest time without a limit as the control plane answered it.
+    expect(byTestId('control-plane-api-key-allowed-source-ranges-meaning')!.textContent).toBe(
+      'Limited: works only from the addresses above.',
+    )
+    await expectExplanation('control-plane-api-key-allowed-source-ranges-info', 'About Works from', [
+      'Network addresses or ranges, one per line or separated by commas.',
+      'A request from any other address is refused.',
+      'Without a limit, the access can last at most 1 day.',
+    ])
+    await expectExplanation('agent-access-lifetime-info', 'About For', [
+      'The access ends by itself after this time. You can revoke it earlier under Settings → MCP access.',
+    ])
+    await expectExplanation('control-plane-api-key-scope-choices-info', 'About May do', [
+      'Read only: every permission that only reads, nothing privileged.',
+      'A key never does more than your roles allow.',
+    ])
 
     const lifetime = byTestId<HTMLSelectElement>('agent-access-lifetime')!
     expect([...lifetime.options].map((option) => option.textContent)).toEqual([
@@ -245,7 +280,7 @@ describe('what the agent access confirm page shows', () => {
     expect(labelOf('agent-access-name')).toBe('Name')
     expect(labelOf('control-plane-api-key-allowed-source-ranges')).toBe('Works from')
     expect(labelOf('agent-access-lifetime')).toBe('For')
-    expect(byTestId('control-plane-api-key-scope-choices')!.querySelector('legend')!.textContent).toBe('May do')
+    expect(byTestId('control-plane-api-key-scope-choices')!.querySelector('legend')!.textContent!.trim()).toBe('May do')
     expect(byTestId('agent-access-allow')!.textContent!.trim()).toBe('Allow access')
     expect(byTestId('agent-access-allow')!.getAttribute('type')).toBe('submit')
     wrapper.unmount()
@@ -266,8 +301,9 @@ describe('what the agent access confirm page shows', () => {
       expect(byTestId(region)!.querySelector('svg'), region).not.toBeNull()
       expect(byTestId(region)!.textContent!.trim(), region).toBe('')
     }
-    expect(byTestId('agent-access-name-rule')!.querySelector('svg')).not.toBeNull()
-    expect(byTestId('agent-access-without-limit')!.querySelector('svg')).not.toBeNull()
+    // The info icons are drawn from the start.
+    expect(byTestId('agent-access-name-info')).not.toBeNull()
+    expect(byTestId('agent-access-lifetime-info')).not.toBeNull()
     // No field that would state a value the control plane has not given: an empty
     // "Works from" would say "any address", an empty list "no permission".
     expect(byTestId('control-plane-api-key-allowed-source-ranges')).toBeNull()
@@ -637,10 +673,15 @@ describe('after the access was allowed', () => {
     expect(byTestId('agent-access-code-words')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
       'Give this code to your AI agent; it cannot connect without it. Never give it to anyone else, and never enter it on a web page.',
     )
-    const once = byTestId('agent-access-code-once')!.textContent!.replace(/\s+/g, ' ')
-    expect(once).toContain('The code is shown only now.')
-    expect(once).toContain('leave or reload this page')
-    expect(once).toContain('revoke the access under Settings → MCP access, copy the instructions again')
+    // That the code is shown one time stays in view; what to do when it is lost is
+    // behind the info icon beside it.
+    expect(byTestId('agent-access-code-once')!.textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'The code is shown only now.',
+    )
+    await expectExplanation('agent-access-code-once-info', 'About a lost code', [
+      'If you leave or reload this page before your AI agent has the code, the code is lost',
+      'revoke the access under Settings → MCP access, copy the instructions again',
+    ])
 
     expect(byTestId('agent-access-allowed-name')!.textContent).toBe(NAME)
     // The end time as this browser shows it, with its time zone.
@@ -660,7 +701,7 @@ describe('after the access was allowed', () => {
       .find((each) => each.attributes('data-testid') === 'agent-access-allowed-list-link')!
     expect(listLink.props('to')).toEqual({ name: RouteNames.McpAccess })
     expect(listLink.text()).toBe('Settings → MCP access')
-    expect(result.textContent).toContain('revoke it at any time')
+    expect(result.textContent).toContain('revoke it there at any time')
 
     // The link is used: the form stays drawn, disabled.
     expect(byTestId<HTMLInputElement>('agent-access-name')!.disabled).toBe(true)

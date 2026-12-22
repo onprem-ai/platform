@@ -1,6 +1,6 @@
 # Agent access by confirmation: a time-limited, address-limited key the agent asks for
 
-Status: accepted 2026-12-22, with B1 to B8 and C1 to C7. Built.
+Status: accepted 2026-12-22, with B1 to B8 and C1 to C8. Built.
 
 ## Why
 

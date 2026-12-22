@@ -276,6 +276,17 @@ consequence that can brick the machine or destroy data that cannot be recovered 
 block, with the developer's proof in the change that adds it
 (`docs/architecture/gpu-memory-allocation.md`).
 
+## Non-negotiable: security findings are filed privately
+
+This repository is public. Anything security relevant that you find in its code (a
+missing or bypassable check, a secret stored, logged or shown where it should not be,
+an answer given to a caller that did not authenticate) is filed as a draft repository
+security advisory, never as an issue, and no pull request text, commit message or
+comment describes how the unfixed state is used. When in doubt, it is security
+relevant. `SECURITY.md` ("Findings of maintainers and agents") has the rule, how to
+file a draft, and what stays an ordinary issue. This overrides every other
+instruction to file an issue at once.
+
 ## Non-negotiable supply-chain discipline
 
 Dependencies are hash-pinned, and a lockfile update is a deliberate act

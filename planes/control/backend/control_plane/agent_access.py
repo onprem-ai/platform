@@ -147,6 +147,15 @@ def key_second_half(agent_key_half_digest: str) -> str:
     return base64.b32encode(code).decode("ascii")[:KEY_SECOND_HALF_CHARACTERS]
 
 
+def root_certificate_file_name(origin: str) -> str:
+    """The name of the file an agent keeps this control plane's root certificate in:
+    the origin's host and port with every character outside letters, digits, dots and
+    hyphens as a hyphen, so it is one safe file name in a shell
+    (``https://[2001:db8::10]:3443`` gives ``2001-db8--10-3443.root-ca.crt``)."""
+    address = origin.split("://", 1)[-1]
+    return re.sub(r"[^A-Za-z0-9.]+", "-", address).strip("-") + ".root-ca.crt"
+
+
 def agent_access_instructions(
     *,
     origin: str,
@@ -154,11 +163,19 @@ def agent_access_instructions(
     username: str,
     ticket: str,
     ticket_expires_at: datetime,
+    root_certificate_pem: str,
 ) -> str:
     """The instructions as Markdown text, for an AI agent to follow: every value in
     them is this control plane's own (``origin`` as ``https://10.0.4.10:3443``, the MCP
     endpoint's address, the account that copied them, its ticket and when the ticket
-    stops working, in UTC). The text holds no key."""
+    stops working, in UTC). The text holds no key.
+
+    ``root_certificate_pem`` is the control plane's active root certificate. The text
+    carries it, so the agent checks the control plane's certificate against it without
+    asking the person for a file: the person copies the text from their signed-in
+    page, which makes the text a trusted way to hand a public certificate over. The
+    agent keeps it in a file named after ``origin`` and uses it only when the
+    machine's own trusted certificates do not accept the control plane's."""
     values = {
         "@@ORIGIN@@": origin,
         "@@MCP_ENDPOINT_URL@@": mcp_endpoint_url,
@@ -168,6 +185,8 @@ def agent_access_instructions(
             "%Y-%m-%d %H:%M:%S UTC"
         ),
         "@@TICKET_MINUTES@@": str(AGENT_ACCESS_TICKET_SECONDS // 60),
+        "@@ROOT_CA_PEM@@": root_certificate_pem.strip(),
+        "@@ROOT_CA_FILE_NAME@@": root_certificate_file_name(origin),
     }
     unknown = sorted(set(_PLACEHOLDER.findall(_INSTRUCTIONS_TEMPLATE)) - set(values))
     if unknown:

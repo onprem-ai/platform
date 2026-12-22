@@ -83,7 +83,7 @@ To connect your own AI agent, you do not create a key and you do not copy one. Y
 - When the page says the link is incomplete, a chat program cut it or it was opened by hand. Copy the instructions again.
 - A lost code cannot be shown again: leaving or reloading the page loses it. Revoke the access and copy the instructions again.
 - When the agent says its requests are refused because of its address, it tells you the address the control plane sees. Copy the instructions again and enter that address under **Works from**.
-- When the agent's machine does not trust the control plane's certificate, the agent asks you for the root CA file: see **Trusting the certificate** above.
+- The instructions carry the control plane's root certificate, so the agent checks the control plane's certificate by itself and asks you for no file. The agent changes nothing on its machine outside its own folder `~/.config/onprem-ai/`. When the control plane uses its own certificate authority, the agent therefore works with the MCP endpoint directly and does not add it to an MCP client: a client needs the root certificate in its own trust settings, which you change yourself, see **Trusting the certificate** above.
 
 A program can do the same through the API: `GET /api/v1/control-plane/api-keys/agent-access-instructions/get` answers the instructions, and `POST /api/v1/control-plane/api-keys/create` with `agent_key_half_digest` and `agent_access_ticket` answers the code as `key_second_half`. Both need a key that holds *control plane API keys: write*.
 

@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, status
 from httpx import ASGITransport, AsyncClient, Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from starlette.middleware.sessions import SessionMiddleware
 
 import control_plane.control_plane_api_keys as control_plane_api_keys_module
@@ -46,7 +46,11 @@ from control_plane.auth import (
 from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.error_reports.http import _body_as_captured
-from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow
+from control_plane.models import (
+    CertificateAuthorityRow,
+    ControlPlaneApiKeyRow,
+    ControlPlaneAuditLogRow,
+)
 from control_plane.permissions import PRIVILEGED_PERMISSIONS, Permission, Role, permissions_of_roles
 from control_plane.schemas import User
 from control_plane.sessions import SESSION_STARTED_AT_KEY
@@ -114,11 +118,39 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signing_secre
             "/api/auth/setup", json={"username": ADMIN_USERNAME, "password": ADMIN_PASSWORD}
         )
         assert setup.status_code == status.HTTP_201_CREATED, setup.text
+        await _add_active_root(sessions)
         async with AsyncClient(
             transport=ASGITransport(app=application), base_url="http://test"
         ) as agent:
             yield browser, agent, sessions, application
     await engine.dispose()
+
+
+#: A root certificate's text as the instructions carry it; not a certificate, so it can
+#: never be taken for a real one.
+ROOT_CERTIFICATE_PEM = (
+    "-----BEGIN CERTIFICATE-----\nX19fcHJvYmVfX18gcm9vdCBjZXJ0aWZpY2F0ZQ==\n-----END CERTIFICATE-----\n"
+)
+
+
+async def _add_active_root(sessions) -> None:
+    """The active root certificate, which the instructions carry."""
+    now = datetime.now(UTC)
+    async with sessions() as database_session:
+        database_session.add(
+            CertificateAuthorityRow(
+                certificate_authority_id=uuid.uuid4(),
+                common_name="___probe___ root",
+                certificate_pem=ROOT_CERTIFICATE_PEM,
+                sha256_fingerprint="0" * 64,
+                encrypted_private_key="___probe___",
+                state="active",
+                not_valid_before=now,
+                not_valid_after=now + timedelta(days=1),
+                created_at=now,
+            )
+        )
+        await database_session.commit()
 
 
 @asynccontextmanager
@@ -919,8 +951,16 @@ async def test_the_instructions_name_this_control_plane_and_hold_a_ticket_and_no
     assert "Git Bash" in text
     assert "-H 'Accept: application/json, text/event-stream'" in text
     assert '"method":"initialize"' in text
-    assert "--cacert" in text
-    assert "https://10.0.4.10:3443/config/security#certificates" in text
+    # The root certificate comes with the text, in a file named after this control
+    # plane, and the person is never asked for one.
+    assert ROOT_CERTIFICATE_PEM.strip() + "\nROOT_CA\n" in text
+    assert 'CA="$HOME/.config/onprem-ai/10.0.4.10-3443.root-ca.crt"' in text
+    assert 'set --; [ -f "$CA" ] && set -- --cacert "$CA"' in text
+    assert "Never ask the person for a certificate file." in text
+    assert "Download Root CA" not in text
+    # Nothing outside the agent's own folder is changed.
+    assert "Never change anything on this machine outside the folder `~/.config/onprem-ai/`" in text
+    assert "NODE_EXTRA_CA_CERTS" not in text
     assert "Never ask the person for a password." in text
     # Every placeholder was filled, and the text is plain: no emoji, no symbol.
     assert "@@" not in text
@@ -978,6 +1018,20 @@ async def test_the_instructions_need_the_privileged_permission(harness) -> None:
     assert with_the_permission.status_code == status.HTTP_200_OK, with_the_permission.text
 
 
+async def test_the_instructions_are_not_made_without_a_root_certificate(harness) -> None:
+    browser, _agent, sessions, _application = harness
+    async with sessions() as database_session:
+        await database_session.execute(delete(CertificateAuthorityRow))
+        await database_session.commit()
+
+    response = await browser.get(INSTRUCTIONS, headers={"host": "10.0.4.10:3443"})
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    detail = response.json()["detail"]
+    assert "no root certificate yet" in detail
+    assert "Restart the control plane" in detail
+
+
 def test_the_instructions_text_fills_every_value_it_is_given() -> None:
     text = agent_access_instructions(
         origin="https://[2001:db8::10]:3443",
@@ -985,9 +1039,11 @@ def test_the_instructions_text_fills_every_value_it_is_given() -> None:
         username="___probe___account",
         ticket="___probe___.ticket",
         ticket_expires_at=datetime(2026, 12, 22, 17, 30, 0, tzinfo=UTC),
+        root_certificate_pem=ROOT_CERTIFICATE_PEM,
     )
 
-    assert "curl -sS -o /dev/null -w 'HTTP %{http_code}\\n' https://[2001:db8::10]:3443/api/version" in text
+    assert "curl -sS \"$@\" -o /dev/null -w 'HTTP %{http_code}\\n' https://[2001:db8::10]:3443/api/version" in text
+    assert 'CA="$HOME/.config/onprem-ai/2001-db8--10-3443.root-ca.crt"' in text
     assert "-X POST https://[2001:db8::10]:3443/mcp \\\n" in text
     assert '"url": "https://[2001:db8::10]:3443/mcp"' in text
     assert "&ticket=___probe___.ticket&name=$NAME" in text

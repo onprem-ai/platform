@@ -89,8 +89,8 @@ person                         agent                          control plane
 ```
 
 1. **Copy.** Settings → MCP access gets a button "Copy instructions for my AI agent".
-   The text holds the control plane's address, the MCP endpoint, how to trust the
-   control plane's root CA, the commands below, and a ticket (B6): a signed value
+   The text holds the control plane's address, the MCP endpoint, the control plane's
+   root certificate (C8), the commands below, and a ticket (B6): a signed value
    that names the user and the time, valid for 15 minutes. The ticket alone opens
    nothing.
 2. **The agent makes the first half.** It writes `onprem-cp-` and 30 random bytes
@@ -307,6 +307,16 @@ a key that lives hours or days.
   built-in DevOps agent's tool calls set the same in-process marker but never pass
   the endpoint, so the marker says which of the two it is; the DevOps agent's records
   stay as they are.
+- **C8. The instructions carry the root certificate, and the agent changes nothing
+  outside its own folder.** The live test showed that asking the person for the root
+  CA file costs more than pasting a key. The root certificate is public, and the
+  person copies the instructions from their signed-in page, so the text hands it
+  over; the agent keeps it in `~/.config/onprem-ai/` and uses it only when the
+  machine's own trusted certificates do not accept the control plane's. The agent
+  never changes a certificate store, a certificate bundle, an environment variable or
+  another program's setting. With a control plane that uses its own certificate
+  authority it works with the MCP endpoint directly and adds it to no MCP client,
+  because a client would need a trust setting of the machine changed.
 
 ## Decided
 

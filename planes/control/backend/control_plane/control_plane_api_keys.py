@@ -86,6 +86,7 @@ from control_plane.config_encryption import (
     decrypt_under_config_encryption_key,
     encrypt_under_config_encryption_key,
 )
+from control_plane.certificate_authority import active_root
 from control_plane.database import get_session
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.mcp_endpoint import MCP_FLAT_PATH, MCP_PATH
@@ -879,7 +880,7 @@ class AgentAccessInstructions(BaseModel):
     instructions_markdown: str = Field(
         description=(
             "The instructions as Markdown text, written for an AI agent: the control "
-            "plane's address, the MCP endpoint, how to trust the certificate, and the "
+            "plane's address, the MCP endpoint, its root certificate, and the "
             "commands that make the first half of a two-part key and the link the "
             "person confirms. Holds a ticket for the calling account and no key."
         )
@@ -1568,6 +1569,7 @@ async def create_control_plane_api_key(
 async def get_agent_access_instructions(
     http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AgentAccessInstructions:
     """The instructions a person copies and gives to their own AI agent, to connect it
     to the MCP endpoint without creating or copying a key. Calling this changes nothing
@@ -1581,7 +1583,9 @@ async def get_agent_access_instructions(
     ``agent_key_half_digest`` and ``agent_access_ticket``). The text carries a fresh
     ticket for the calling account, which works for 15 minutes
     (``agent_access_ticket_expires_at``) and alone opens nothing; each call answers a
-    new one, and earlier ones keep working until their own 15 minutes end."""
+    new one, and earlier ones keep working until their own 15 minutes end. The text
+    also carries the control plane's root certificate, which is public, so the agent
+    checks the control plane's certificate without asking the person for a file."""
     origin = browser_origin_url(http_request, "")
     mcp_endpoint_url = browser_origin_url(http_request, MCP_PATH)
     if origin is None or mcp_endpoint_url is None:
@@ -1599,6 +1603,22 @@ async def get_agent_access_instructions(
                 ],
             ),
         )
+    root = await active_root(database_session)
+    if root is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=operator_message(
+                "The agent access instructions were not made.",
+                [
+                    "this control plane has no root certificate yet; it makes one when "
+                    "it starts, and the instructions carry it"
+                ],
+                [
+                    "Restart the control plane, then copy the instructions again.",
+                    "If this persists: the control plane's startup log names the reason.",
+                ],
+            ),
+        )
     ticket, ticket_expires_at = issue_agent_access_ticket(user.user_id)
     return AgentAccessInstructions(
         instructions_markdown=agent_access_instructions(
@@ -1607,6 +1627,7 @@ async def get_agent_access_instructions(
             username=user.username,
             ticket=ticket,
             ticket_expires_at=ticket_expires_at,
+            root_certificate_pem=root.certificate_pem,
         ),
         agent_access_ticket_expires_at=ticket_expires_at,
     )

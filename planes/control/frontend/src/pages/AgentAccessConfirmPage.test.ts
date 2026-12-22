@@ -4,6 +4,7 @@ import { reactive } from 'vue'
 import AgentAccessConfirmPage from '@/pages/AgentAccessConfirmPage.vue'
 import { RouteNames } from '@/router/route-names'
 import { buildLoginPathWithRedirect } from '@/utils/authRedirect'
+import { openInfoHint } from '@/testing/infoHint'
 import { copyToClipboard } from '@/utils/clipboard'
 import {
   createControlPlaneApiKey,
@@ -148,10 +149,7 @@ async function expectExplanation(testId: string, name: string, sentences: string
   expect(icon.getAttribute('aria-label')).toBe(name)
   const page = document.body.querySelector('[data-testid="agent-access-form"]')!
   for (const sentence of sentences) expect(page.textContent).not.toContain(sentence)
-  icon.click()
-  await vi.waitFor(() => {
-    for (const sentence of sentences) expect(document.body.textContent).toContain(sentence)
-  })
+  await openInfoHint(icon, sentences)
 }
 
 async function allow(): Promise<void> {

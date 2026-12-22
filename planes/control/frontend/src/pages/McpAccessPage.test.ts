@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount, RouterLinkStub } from '@vue/test-utils'
 import { reactive } from 'vue'
 import McpAccessPage from '@/pages/McpAccessPage.vue'
+import { openInfoHint } from '@/testing/infoHint'
 import { copyToClipboard } from '@/utils/clipboard'
 import {
   createControlPlaneApiKey,
@@ -148,10 +149,7 @@ async function expectExplanation(
   expect(icon.tagName).toBe('BUTTON')
   expect(icon.getAttribute('aria-label')).toBe(name)
   for (const sentence of sentences) expect(drawnIn.textContent).not.toContain(sentence)
-  icon.click()
-  await vi.waitFor(() => {
-    for (const sentence of sentences) expect(document.body.textContent).toContain(sentence)
-  })
+  await openInfoHint(icon, sentences)
 }
 
 /** The create request the dialog sends when only the name was typed. */

@@ -836,13 +836,15 @@ def _too_many_failed_keys(source_address: str | None, retry_after_seconds: int) 
             "The control plane API key was not checked.",
             [
                 f"{FAILED_KEY_LIMIT} different control plane API keys that do not work came "
-                f"{where} in the last {minutes} minutes, so new keys from there are not "
-                "checked for now. Keys that worked in the last day keep working."
+                f"{where} in the last {minutes} minutes. Until that stops, only keys that "
+                "worked in the last day are checked from there, and this one did not. It may "
+                "be a right key."
             ],
             [
-                f"Try again in {retry_after_seconds} seconds.",
-                "If it happens again, find the program that sends the wrong keys: the "
-                "audit log lists its requests as request.refused, with the address.",
+                f"Try again with the same key in {retry_after_seconds} seconds.",
+                "If it happens again, ask an administrator to find the program that sends "
+                "the wrong keys: the control plane's audit log lists its requests as "
+                "request.refused, with the address.",
             ],
         ),
         headers={"Retry-After": str(retry_after_seconds)},

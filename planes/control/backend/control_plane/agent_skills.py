@@ -299,11 +299,12 @@ HOW_TO_FOLLOW_A_SKILL = (
     "content (GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when "
     "the step you are on needs its detail. A pointer without a topic, "
     "docs:<group>/<file>.md, is read without the topic parameter. Every step is done with "
-    "these tools alone. Before you use SSH or a command on a machine, read the document the "
-    "step points to: it names the operation. A step these tools cannot do is a defect of "
-    "the platform: tell the operator, search "
-    f"{IMPROVEMENT_ISSUES_URL} for it, and offer to comment there or to open an issue. Work "
-    "around it only when the operator agrees, and write it down as a workaround."
+    "the control plane's tools alone, never with SSH or a command on a machine: the "
+    "document the step points to names the operation. A step no operation can do is a "
+    "defect of the platform (a permission your key lacks is not): tell the operator, search "
+    f"{IMPROVEMENT_ISSUES_URL} for it, and offer to comment there or to open an issue, "
+    "without names, addresses or data of this installation. Work around it only when the "
+    "operator agrees, and call it a workaround in what you report."
 )
 
 

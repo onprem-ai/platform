@@ -136,7 +136,7 @@ async def test_the_api_and_the_mcp_endpoint_share_one_limit(application) -> None
             assert 0 < int(answer.headers["retry-after"]) <= FAILED_KEY_WINDOW_SECONDS
             assert "www-authenticate" not in answer.headers
             detail = answer.json()["detail"]
-            assert "was not checked" in detail and ADDRESS in detail and "Try again in" in detail
+            assert "was not checked" in detail and ADDRESS in detail and "Try again with the same key in" in detail
         repeated = await ask("/api/v1/logs/list", "wrong-0")
         assert repeated.status_code == 401
         assert "unknown or has been revoked" in repeated.json()["detail"]

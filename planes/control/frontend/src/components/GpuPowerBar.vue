@@ -41,10 +41,9 @@
         </div>
 
         <!-- Tooltip -->
-        <div
+        <SegmentTooltip
           v-if="isLocalHover && hoveredIdx != null && flatSegments[hoveredIdx]"
-          class="absolute bottom-full mb-2 z-10 whitespace-nowrap rounded-md bg-popover border border-border px-3 py-2 text-xs shadow-md pointer-events-none"
-          :style="tooltipPosition"
+          :position="tooltipPosition"
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(flatSegments[hoveredIdx].segIdx) }}</div>
@@ -53,7 +52,7 @@
             <span class="text-muted-foreground">Watt-hours:</span>
             <span class="text-foreground font-medium">{{ formatTokenCount(flatSegments[hoveredIdx].wattHours) }}</span>
           </div>
-        </div>
+        </SegmentTooltip>
       </div>
     </div>
   </div>
@@ -62,6 +61,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { GpuPowerDayData } from '@/composables/useMonitoring'
+import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
   useSegmentBar,

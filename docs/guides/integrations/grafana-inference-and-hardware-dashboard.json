@@ -1126,7 +1126,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) - (sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__range])) or sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) * 0)) / (sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) > 0)",
+          "expr": "(sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", routing_model_id!=\"\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) - (sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", routing_model_id!=\"\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__range])) or sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", routing_model_id!=\"\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) * 0)) / (sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", routing_model_id!=\"\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) > 0)",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -4156,7 +4156,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (routing_model_id) (rate(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (routing_model_id) (rate(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
+          "expr": "sum by (routing_model_id) (increase_pure(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (routing_model_id) (increase_pure(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
           "editorMode": "code",
           "range": true,
           "instant": false,
@@ -4238,7 +4238,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (api_gateway_key_name) (rate(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (api_gateway_key_name) (rate(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
+          "expr": "sum by (api_gateway_key_name) (increase_pure(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (api_gateway_key_name) (increase_pure(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
           "editorMode": "code",
           "range": true,
           "instant": false,

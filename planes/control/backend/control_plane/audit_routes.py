@@ -1,7 +1,6 @@
 """The audit log's query API: the trail, filtered and newest-first."""
 
 import uuid
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field

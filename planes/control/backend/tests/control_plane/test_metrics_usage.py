@@ -102,6 +102,25 @@ def _recent_samples(*values: float) -> list[tuple[datetime, float]]:
     return [(now - timedelta(minutes=index * 5), value) for index, value in enumerate(values)]
 
 
+LLM_OPERATIONS = 'operation!~"passthrough_route|debug"'
+PASSTHROUGH_OPERATIONS = 'operation=~"passthrough_route|debug"'
+
+
+def _total_requests_query(label: str, operations: str) -> str:
+    return (
+        f"sum by ({label}) (increase_pure("
+        '{__name__=~"onprem_ai_api_gateway_(requests|rejections)_total",'
+        f"{operations}}}[30m]))"
+    )
+
+
+def _median_in_flight_query(operations: str, window: str = "30m:15s") -> str:
+    return (
+        f"median_over_time((sum(onprem_ai_api_gateway_in_flight_requests{{{operations}}}) > 0)"
+        f"[{window}])"
+    )
+
+
 def _busiest_minute_query(labels: str) -> str:
     return (
         f"max_over_time(sum by ({labels}) "
@@ -146,6 +165,9 @@ async def test_token_usage_groups_by_the_gateway_label_vocabulary(usage_api) -> 
         _busiest_minute_query("token_type"),
         _busiest_minute_query("routing_model_id, token_type"),
         _busiest_minute_query("api_gateway_key_name, token_type"),
+        _total_requests_query("routing_model_id", LLM_OPERATIONS),
+        _total_requests_query("api_gateway_key_name", LLM_OPERATIONS),
+        _median_in_flight_query(LLM_OPERATIONS),
     ]
 
 
@@ -298,6 +320,71 @@ async def test_token_usage_reports_average_and_maximum_tokens_per_second(usage_a
         assert _summed(series, "maximum_input_tokens_per_second") == pytest.approx(100)
         assert _summed(series, "average_output_tokens_per_second") == 0
         assert _summed(series, "maximum_output_tokens_per_second") == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "operations", "total_field", "model_field"),
+    [
+        ("token-usage", LLM_OPERATIONS, "by_type", "by_model"),
+        (
+            "passthrough-request-usage",
+            PASSTHROUGH_OPERATIONS,
+            "by_status",
+            "by_routing_model_id",
+        ),
+    ],
+)
+async def test_usage_reports_total_requests_and_the_median_in_flight(
+    usage_api, path: str, operations: str, total_field: str, model_field: str
+) -> None:
+    client, application, _sessions = usage_api
+    model = {"routing_model_id": "llama-3.1-8b"}
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
+                _series({**model, "token_type": "input"}, _recent_samples(10)),
+            ],
+            "sum by (routing_model_id, status_class) (increase_pure(onprem_ai_api_gateway_requests_total"
+            '{operation=~"passthrough_route|debug"}[30m]))': [
+                _series({**model, "status_class": "2xx"}, _recent_samples(40)),
+            ],
+            _total_requests_query("routing_model_id", operations): [
+                _series(model, _recent_samples(42)),
+                # Refused before a deployed model was known: in the total only.
+                _series({"routing_model_id": ""}, _recent_samples(3)),
+            ],
+            _median_in_flight_query(operations): [_series({}, _recent_samples(7))],
+        }
+    )
+
+    response = await client.get(f"/api/v1/usage/gateway/{path}", params={"days": 3})
+
+    assert response.status_code == 200
+    total, by_model = response.json()[total_field], response.json()[model_field][0]
+    assert _summed(total, "total_requests") == 45
+    assert _summed(by_model, "total_requests") == 42
+
+    def medians(series: dict[str, Any]) -> set[float | None]:
+        return {
+            segment["median_requests_in_flight"]
+            for day in series["days"]
+            for segment in day["segments"]
+        }
+
+    # The segments without a request in flight have no median, never 0.
+    assert medians(total) == {7, None}
+    # The gateway does not record it per model.
+    assert medians(by_model) == {None}
+
+
+async def test_the_long_view_reads_the_requests_in_flight_once_a_minute(usage_api) -> None:
+    client, application, _sessions = usage_api
+    queries = FakeVictoriaMetrics()
+    application.state.victoria_metrics_queries = queries
+
+    await client.get("/api/v1/usage/gateway/token-usage", params={"days": 30})
+
+    assert _median_in_flight_query(LLM_OPERATIONS, "360m:1m") in queries.queries_seen
 
 
 def test_the_running_segment_is_averaged_over_the_minutes_elapsed() -> None:

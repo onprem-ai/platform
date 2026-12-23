@@ -5,6 +5,10 @@ import { formatApiErrorWithReport } from '@/utils/error'
 const API_BASE = '/api/v1/usage'
 
 export interface TokenSegment {
+  /** Every request, the refused ones included. */
+  total_requests: number
+  /** Over the moments with a request in flight; null without one, and for one model or key. */
+  median_requests_in_flight: number | null
   input_tokens: number
   output_tokens: number
   /** Over the whole segment, idle time included. */
@@ -44,7 +48,11 @@ export interface TokenUsageResponse {
 }
 
 export interface PassthroughRequestSegment {
+  /** The answered requests. */
   request_count: number
+  /** Every request, the refused ones included. */
+  total_requests: number
+  median_requests_in_flight: number | null
 }
 
 export interface PassthroughRequestDayData {

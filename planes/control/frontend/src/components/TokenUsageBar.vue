@@ -89,8 +89,15 @@
             <span class="text-muted-foreground">Total</span>
             <span class="text-right text-foreground font-medium">{{ formatTokenCount(displayInput(flatSegments[hoveredIdx]) + displayOutput(flatSegments[hoveredIdx])) }}</span>
           </div>
+          <SegmentRequestFigures
+            :total-requests="flatSegments[hoveredIdx].speed.total_requests"
+            :median-in-flight="flatSegments[hoveredIdx].speed.median_requests_in_flight"
+            :show-in-flight="showInFlight"
+            class="mt-1 border-t border-border pt-1"
+          />
           <div class="mt-1 border-t border-border pt-1 text-[10px] text-muted-foreground">
-            avg includes idle time, max = busiest minute
+            <div>avg includes idle time, max = busiest minute</div>
+            <div v-if="showInFlight">in flight = median while busy</div>
           </div>
         </SegmentTooltip>
       </div>
@@ -101,6 +108,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { TokenDayData, TokenSegment } from '@/composables/useMonitoring'
+import SegmentRequestFigures from '@/components/SegmentRequestFigures.vue'
 import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
@@ -129,11 +137,15 @@ const props = withDefaults(defineProps<{
   height?: number
   logScale?: boolean
   computeUnits?: boolean
+  /** Only for all models together: the API gateway does not record the requests in
+   * flight per model or API gateway key. */
+  showInFlight?: boolean
 }>(), {
   label: 'Token Usage',
   height: 48,
   logScale: false,
   computeUnits: false,
+  showInFlight: false,
 })
 
 function displayInput(fs: FlatTokenSegment): number {

@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import GpuPowerBar from '@/components/GpuPowerBar.vue'
+import PassthroughRequestBar from '@/components/PassthroughRequestBar.vue'
 import TokenUsageBar from '@/components/TokenUsageBar.vue'
 import type { GpuPowerSegment } from '@/composables/useMonitoring'
 
@@ -28,6 +29,8 @@ describe('TokenUsageBar', () => {
       props: {
         segmentMinutes: 30,
         days: day({
+          total_requests: 698,
+          median_requests_in_flight: null,
           input_tokens: 720_000,
           output_tokens: 36,
           average_input_tokens_per_second: 400,
@@ -45,6 +48,32 @@ describe('TokenUsageBar', () => {
       'Decode', '36', '<0.1', '0.6',
       'Total', '720K',
     ])
+  })
+})
+
+describe('PassthroughRequestBar', () => {
+  async function requests(medianInFlight: number | null, showInFlight: boolean): Promise<string[]> {
+    const wrapper = mount(PassthroughRequestBar, {
+      props: {
+        segmentMinutes: 30,
+        showInFlight,
+        days: day({ request_count: 690, total_requests: 698, median_requests_in_flight: medianInFlight }),
+      },
+    })
+    await wrapper.get('.cursor-default').trigger('mouseenter')
+    return figures('segment-request-figures')
+  }
+
+  it('shows every request and the median in flight', async () => {
+    expect(await requests(123.5, true)).toEqual(['698', 'requests', '124', 'in flight'])
+  })
+
+  it('says when no request in flight was measured', async () => {
+    expect(await requests(null, true)).toEqual(['698', 'requests', 'N/A', 'in flight'])
+  })
+
+  it('leaves it out for one model or key', async () => {
+    expect(await requests(null, false)).toEqual(['698', 'requests'])
   })
 })
 

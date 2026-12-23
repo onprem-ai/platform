@@ -192,10 +192,18 @@ class TokenSegment(BaseModel):
     running: over the minutes elapsed). The maximum is the segment's busiest minute. The
     gateway counts a request's tokens when its answer ends, so a long answer's tokens
     all fall into its last minute.
+
+    ``total_requests`` counts every request, the refused ones included: the number the
+    unsuccessful requests timeline takes its percentage of. For
+    ``median_requests_in_flight`` see ``_median_in_flight_query``; None when no sample
+    found a request in flight, and in the series of one model or key, for which the
+    gateway does not record it.
     """
 
     model_config = _STRICT
 
+    total_requests: float
+    median_requests_in_flight: float | None
     input_tokens: float
     output_tokens: float
     average_input_tokens_per_second: float
@@ -251,6 +259,8 @@ class TokenUsageResponse(BaseModel):
 
 def _create_empty_token_segment() -> TokenSegment:
     return TokenSegment(
+        total_requests=0,
+        median_requests_in_flight=None,
         input_tokens=0,
         output_tokens=0,
         average_input_tokens_per_second=0,
@@ -273,11 +283,15 @@ def _fill_token_series(
     days: list[TokenDayData],
     token_counts: list[dict],
     busiest_minutes: list[dict],
+    request_counts: list[dict],
     window: SegmentQueryWindow,
     local_tz: tzinfo,
 ) -> None:
     """Fill one row's grid: its counts, its busiest minutes, and the averages from the
     counts."""
+    fill_segment_grid(
+        days, request_counts, local_tz, window.segment_minutes, _add_total_requests
+    )
     for token_type in ("input", "output"):
         _fill_token_segments(days, token_counts, token_type, local_tz, window.segment_minutes)
 
@@ -300,6 +314,41 @@ def _fill_token_series(
         seconds = 60 * (_elapsed_minutes(window) if is_running else window.segment_minutes)
         segment.average_input_tokens_per_second = segment.input_tokens / seconds
         segment.average_output_tokens_per_second = segment.output_tokens / seconds
+
+
+def _add_total_requests(segment: "TokenSegment | PassthroughRequestSegment", value: float) -> None:
+    segment.total_requests += value
+
+
+def _set_median_in_flight(
+    segment: "TokenSegment | PassthroughRequestSegment", value: float
+) -> None:
+    segment.median_requests_in_flight = value
+
+
+def _total_requests_query(label: str, operations: str, segment_minutes: int) -> str:
+    """Every request, answered or refused: the gateway counts the two in two series."""
+    return (
+        f"sum by ({label}) (increase_pure("
+        '{__name__=~"onprem_ai_api_gateway_(requests|rejections)_total",'
+        f"{operations}}}[{segment_minutes}m]))"
+    )
+
+
+def _median_in_flight_query(operations: str, segment_minutes: int) -> str:
+    """The median number of requests in flight over the moments that had any.
+
+    Idle moments are left out: with them the median of every segment that was busy for
+    less than half its length is 0, whatever the load was. The gateway pushes the gauge
+    every 15 seconds, so a request shorter than that may be in no sample. The 6-hour
+    segments are read once a minute: at 15 seconds, 30 days are more points than
+    VictoriaMetrics allows in one subquery.
+    """
+    sample_step = "15s" if segment_minutes <= 30 else "1m"
+    return (
+        f"median_over_time((sum(onprem_ai_api_gateway_in_flight_requests{{{operations}}}) > 0)"
+        f"[{segment_minutes}m:{sample_step}])"
+    )
 
 
 def _busiest_minute_query(labels: str, segment_minutes: int) -> str:
@@ -370,6 +419,9 @@ async def get_token_usage(
         busiest_minutes,
         busiest_minutes_by_model,
         busiest_minutes_by_key,
+        requests_by_model,
+        requests_by_key,
+        median_in_flight,
     ) = await _gather_queries(
         queries,
         (
@@ -378,6 +430,9 @@ async def get_token_usage(
             _busiest_minute_query("token_type", segment_minutes),
             _busiest_minute_query("routing_model_id, token_type", segment_minutes),
             _busiest_minute_query("api_gateway_key_name, token_type", segment_minutes),
+            _total_requests_query("routing_model_id", LLM_OPERATION_SELECTOR, segment_minutes),
+            _total_requests_query("api_gateway_key_name", LLM_OPERATION_SELECTOR, segment_minutes),
+            _median_in_flight_query(LLM_OPERATION_SELECTOR, segment_minutes),
         ),
         window,
     )
@@ -395,7 +450,12 @@ async def get_token_usage(
         model_maxima = filter_series_by_label(
             busiest_minutes_by_model, "routing_model_id", routing_model_id
         )
-        _fill_token_series(model_days, model_series, model_maxima, window, local_tz)
+        model_requests = filter_series_by_label(
+            requests_by_model, "routing_model_id", routing_model_id
+        )
+        _fill_token_series(
+            model_days, model_series, model_maxima, model_requests, window, local_tz
+        )
         by_model.append(RoutingModelTokenSeries(routing_model_id=routing_model_id, days=model_days))
 
     by_api_gateway_key_name: list[ApiGatewayKeyTokenSeries] = []
@@ -405,14 +465,20 @@ async def get_token_usage(
         key_maxima = filter_series_by_label(
             busiest_minutes_by_key, "api_gateway_key_name", key_name
         )
-        _fill_token_series(key_days, key_series, key_maxima, window, local_tz)
+        key_requests = filter_series_by_label(requests_by_key, "api_gateway_key_name", key_name)
+        _fill_token_series(key_days, key_series, key_maxima, key_requests, window, local_tz)
         by_api_gateway_key_name.append(
             ApiGatewayKeyTokenSeries(api_gateway_key_name=key_name, days=key_days)
         )
 
     # Aggregate by token type (the page's top bar): input and output summed across every
     # model and key, on the same zeroed grid the per-model copies were built from.
-    _fill_token_series(aggregate_days, vm_result, busiest_minutes, window, local_tz)
+    _fill_token_series(
+        aggregate_days, vm_result, busiest_minutes, requests_by_model, window, local_tz
+    )
+    fill_segment_grid(
+        aggregate_days, median_in_flight, local_tz, segment_minutes, _set_median_in_flight
+    )
 
     return TokenUsageResponse(
         by_model=by_model,
@@ -451,14 +517,21 @@ async def _gather_queries(
 #: other operation is a ``/v1`` one. The two spellings live in the gateway's own
 #: operation vocabulary; the regex is the PromQL spelling of "either of those two".
 PASSTHROUGH_OPERATION_SELECTOR = 'operation=~"passthrough_route|debug"'
+LLM_OPERATION_SELECTOR = 'operation!~"passthrough_route|debug"'
 
 
 class PassthroughRequestSegment(BaseModel):
-    """Request count for one time segment."""
+    """Request counts for one time segment.
+
+    ``request_count`` is the answered requests, ``total_requests`` every request, the
+    refused ones included. ``median_requests_in_flight`` as in ``TokenSegment``.
+    """
 
     model_config = _STRICT
 
     request_count: float
+    total_requests: float
+    median_requests_in_flight: float | None
 
 
 class PassthroughRequestDayData(SegmentGridDay[PassthroughRequestSegment]):
@@ -530,7 +603,9 @@ STATUS_CLASS_FIELD_BY_FIRST_DIGIT: dict[str, str] = {
 
 
 def _create_empty_passthrough_request_segment() -> PassthroughRequestSegment:
-    return PassthroughRequestSegment(request_count=0)
+    return PassthroughRequestSegment(
+        request_count=0, total_requests=0, median_requests_in_flight=None
+    )
 
 
 def _add_request_count(segment: PassthroughRequestSegment, value: float) -> None:
@@ -585,8 +660,26 @@ async def get_passthrough_request_usage(
     query_by_key_status = (
         f"sum by (api_gateway_key_name, status_class) (increase_pure({passthrough_requests}))"
     )
-    vm_model_result, vm_key_result = await _gather_queries(
-        queries, (query_by_model_status, query_by_key_status), window
+    (
+        vm_model_result,
+        vm_key_result,
+        requests_by_model,
+        requests_by_key,
+        median_in_flight,
+    ) = await _gather_queries(
+        queries,
+        (
+            query_by_model_status,
+            query_by_key_status,
+            _total_requests_query(
+                "routing_model_id", PASSTHROUGH_OPERATION_SELECTOR, segment_minutes
+            ),
+            _total_requests_query(
+                "api_gateway_key_name", PASSTHROUGH_OPERATION_SELECTOR, segment_minutes
+            ),
+            _median_in_flight_query(PASSTHROUGH_OPERATION_SELECTOR, segment_minutes),
+        ),
+        window,
     )
 
     aggregate_days = build_usage_grid(
@@ -604,6 +697,13 @@ async def get_passthrough_request_usage(
         fill_segment_grid(
             model_days, model_series, local_tz, segment_minutes, _add_request_count
         )
+        fill_segment_grid(
+            model_days,
+            filter_series_by_label(requests_by_model, "routing_model_id", routing_model_id),
+            local_tz,
+            segment_minutes,
+            _add_total_requests,
+        )
         by_routing_model_id.append(
             RoutingModelPassthroughRequestSeries(
                 routing_model_id=routing_model_id,
@@ -619,6 +719,13 @@ async def get_passthrough_request_usage(
             aggregate_days, _create_empty_passthrough_request_segment
         )
         fill_segment_grid(key_days, key_series, local_tz, segment_minutes, _add_request_count)
+        fill_segment_grid(
+            key_days,
+            filter_series_by_label(requests_by_key, "api_gateway_key_name", key_name),
+            local_tz,
+            segment_minutes,
+            _add_total_requests,
+        )
         by_api_gateway_key_name.append(
             ApiGatewayKeyPassthroughRequestSeries(
                 api_gateway_key_name=key_name,
@@ -634,6 +741,12 @@ async def get_passthrough_request_usage(
     )
     fill_segment_grid(
         aggregate_request_days, vm_model_result, local_tz, segment_minutes, _add_request_count
+    )
+    fill_segment_grid(
+        aggregate_request_days, requests_by_model, local_tz, segment_minutes, _add_total_requests
+    )
+    fill_segment_grid(
+        aggregate_request_days, median_in_flight, local_tz, segment_minutes, _set_median_in_flight
     )
 
     return PassthroughRequestUsageResponse(

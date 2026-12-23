@@ -195,8 +195,8 @@ async def test_tail_after_a_pattern_is_grep_then_tail(harness: Harness) -> None:
         "INFO Application startup complete.",
     ]
     assert answer["matched_line_count"] == 7
-    assert answer["truncated"] is True
-    assert "5 more selected lines were left out by tail_lines" in answer["truncation_reason"]
+    # Two lines were asked for and answered: nothing is missing.
+    assert answer["truncated"] is False and answer["truncation_reason"] is None
 
 
 async def test_head_without_a_pattern_is_head_n(harness: Harness) -> None:

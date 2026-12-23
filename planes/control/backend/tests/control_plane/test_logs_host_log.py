@@ -287,6 +287,17 @@ async def test_a_window_the_node_cropped_says_to_narrow_it(harness: Harness) -> 
     assert "narrower window" in answer["truncation_reason"]
 
 
+async def test_a_full_tail_of_a_cropped_window_misses_nothing(harness: Harness) -> None:
+    """The node leaves out the oldest lines; the last two asked for are all there."""
+    harness.node.answer = answered(KERNEL_LINES, cropped=True)
+
+    full = (await harness.read("kernel", tail_lines=2)).json()
+    short = (await harness.read("kernel", tail_lines=100)).json()
+
+    assert (full["truncated"], full["truncation_reason"], len(full["lines"])) == (False, None, 2)
+    assert short["truncated"] is True
+
+
 async def test_a_secret_in_a_line_never_reaches_the_answer(harness: Harness) -> None:
     secret = "ONPRM-ABCDE-FGHIJ-KLMNO-PQRST-UVWXY"
     harness.node.answer = answered(

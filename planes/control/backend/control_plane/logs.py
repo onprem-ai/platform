@@ -392,7 +392,7 @@ class ReadLogAnswer(BaseModel):
     scanned_line_count: int = Field(
         description="The lines read (after after_line_number): the whole rest of the log."
     )
-    truncated: bool = Field(description="Whether selected lines were left out of the answer.")
+    truncated: bool = Field(description="Whether the answer holds less than was asked for.")
     truncation_reason: str | None = Field(
         description="Which lines were left out and how to read them; null when none were."
     )
@@ -462,7 +462,6 @@ class _Selection(BaseModel):
     matched_line_count: int
     scanned_line_count: int
     #: The selected lines head_lines or tail_lines left out; 0 without either.
-    left_out_by_head_or_tail: int
     #: The line after which the answer was full: the next read starts there.
     cut_after_line_number: int | None
 
@@ -574,15 +573,11 @@ class _Pass:
             self.closed = True
 
     def selection(self) -> _Selection:
-        limited = self.request.head_lines is not None or self.request.tail_lines is not None
         return _Selection(
             kept=[self.kept[number] for number in sorted(self.kept)],
             match_numbers=list(self.matches),
             matched_line_count=self.matched,
             scanned_line_count=self.scanned,
-            left_out_by_head_or_tail=(
-                self.matched - len(self.matches) if limited and self.cut_after is None else 0
-            ),
             cut_after_line_number=self.cut_after,
         )
 
@@ -654,8 +649,14 @@ def _truncation_reason(
     cut_after: int | None,
     host_log_cropped: bool = False,
 ) -> str | None:
+    """Why the answer holds less than was asked for; None when it holds all of it. Lines
+    head_lines or tail_lines leave out were not asked for: matched_line_count counts them."""
     reasons: list[str] = []
-    if host_log_cropped:
+    # The newest lines are the ones the node keeps, so a full tail misses none of them.
+    tail_is_complete = (
+        request.tail_lines is not None and len(selection.match_numbers) >= request.tail_lines
+    )
+    if host_log_cropped and not tail_is_complete:
         reasons.append(
             "The inference node left out the oldest lines of the window: it answers at most "
             f"the newest {HOST_LOG_READ_MAXIMUM_LINES} lines and "
@@ -669,12 +670,6 @@ def _truncation_reason(
             f"The answer reached its limit of {LOG_READ_MAXIMUM_LINES} lines or "
             f"{LOG_READ_MAXIMUM_TEXT_BYTES // 1024} KiB after line {cut_after}: read on "
             f"with after_line_number {cut_after}, or narrow the pattern."
-        )
-    if selection.left_out_by_head_or_tail:
-        which = "head_lines" if request.head_lines is not None else "tail_lines"
-        reasons.append(
-            f"{selection.left_out_by_head_or_tail} more selected lines were left out by "
-            f"{which}."
         )
     return " ".join(reasons) or None
 

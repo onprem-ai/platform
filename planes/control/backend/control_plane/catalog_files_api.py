@@ -246,8 +246,8 @@ class SaveRunningDeployProfileRequest(BaseModel):
 
 class SavedRunningDeployProfile(RepositoryCommitResult):
     #: Whether the service now names the saved profile as the one it runs, so it can be
-    #: redeployed after a change there: a service of no catalog does, once the import
-    #: listed the profile. A service deployed from a catalog keeps naming that one.
+    #: redeployed after a change there: a service of no catalog, or whose catalog was
+    #: removed, does, once the import listed the profile. Any other keeps its catalog.
     inference_service_linked: bool
 
 
@@ -549,13 +549,13 @@ async def save_running_deploy_profile(
     upstream, as a new directory: every file of the service's own copy, byte for byte, in
     one git commit, imported before the answer as commit answers.
 
-    For a service whose profile was sent with its deploy and is in no catalog, or whose
-    files were replaced at deploy. What is saved is the copy stored at the deploy, which
+    For a service whose profile was sent with its deploy and is in no catalog, whose
+    catalog was removed, or whose files were replaced at deploy. What is saved is the copy stored at the deploy, which
     every replica runs; the values of env files are not part of it. The running service is
-    not touched: no replica restarts. A service of no catalog then names the saved profile
-    as the one it runs (``inference_service_linked`` true), so changing the profile there
-    and POST /api/v1/inference-services/redeploy works. A service deployed from a catalog
-    goes on naming that one: deploy the saved profile as a new service to run it from here.
+    not touched: no replica restarts. A service of no catalog, or whose catalog was
+    removed, then names the saved profile as the one it runs (``inference_service_linked``
+    true), so changing the profile there and POST /api/v1/inference-services/redeploy
+    works. A service whose catalog is registered goes on naming that one: deploy the saved profile as a new service to run it from here.
     Refused (422) when the directory exists, lies outside the catalog's subdirectory, or
     the catalog follows an upstream; nothing is committed then."""
     if not holds_permission(authenticated_user, Permission.INFERENCE_SERVICES_READ):
@@ -642,10 +642,14 @@ async def _link_service_to_saved_profile(
     deploy_profile_path: str,
     revision: str,
 ) -> bool:
-    """Name the saved profile on a service of no catalog, once its catalog lists exactly
-    the content the service runs. Never on a service that names a catalog already."""
+    """Name the saved profile on a service of no catalog, or whose catalog was removed,
+    once the target catalog lists exactly the content the service runs. Never on a service
+    whose catalog is registered: that one stays its source."""
     await database_session.refresh(service)
-    if service.model_catalog_id is not None:
+    if (
+        service.model_catalog_id is not None
+        and await database_session.get(ModelCatalogRow, service.model_catalog_id) is not None
+    ):
         return False
     listed = (
         await model_catalog_built_states.deploy_profiles_of(

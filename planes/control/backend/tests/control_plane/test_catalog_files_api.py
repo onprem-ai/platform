@@ -374,9 +374,9 @@ async def test_a_file_without_exactly_one_usable_content_is_refused(files_api, w
     assert imported == []
 
 
-@pytest.mark.parametrize("from_a_catalog", [False, True])
+@pytest.mark.parametrize("source", ["no catalog", "a removed catalog", "a registered catalog"])
 async def test_the_profile_a_service_runs_is_saved_byte_for_byte_and_linked(
-    files_api, monkeypatch: pytest.MonkeyPatch, from_a_catalog: bool
+    files_api, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
     """Issue #83: a profile sent with its deploy gets a home, and the service names it."""
     client, sessions, bares, _imported = files_api
@@ -385,13 +385,15 @@ async def test_the_profile_a_service_runs_is_saved_byte_for_byte_and_linked(
     from control_plane.main import fastapi_app
     from control_plane.models import DesiredInferenceServiceRow
 
+    source_catalog_id = {"no catalog": None, "a removed catalog": "___probe___-removed"}.get(source, OTHER)
+    from_a_catalog = source == "a registered catalog"
     files = {"ai-deploy.yaml": b"display: {}\n", "compose.yaml": b"services: {}\n", "logo.png": b"\x89PNG\xff"}
     digest = await store_deployed_profile_snapshot(fastapi_app.state.document_object_store, files)
     async with sessions() as session:
         session.add(
             DesiredInferenceServiceRow(
                 inference_service_id="___probe___-service",
-                model_catalog_id=OTHER if from_a_catalog else None,
+                model_catalog_id=source_catalog_id,
                 deploy_profile_path="sent/model",
                 deployed_profile_snapshot_digest=digest,
                 deploy_profile_digest=digest,

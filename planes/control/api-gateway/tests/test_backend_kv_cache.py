@@ -181,6 +181,22 @@ _VLLM_CACHE_CONFIG_INFO = (
     ("exposition", "expected"),
     [
         (_VLLM_CACHE_CONFIG_INFO, 2048 * 16),
+        # A model whose layers keep several caches in the same blocks: the size vLLM
+        # states is far below the product, and it is the one that limits requests.
+        (
+            (
+                'vllm:cache_config_info{block_size="16",kv_cache_size_tokens="9596",'
+                'num_gpu_blocks="32768"} 1.0\n'
+            ),
+            9596,
+        ),
+        (
+            (
+                'vllm:cache_config_info{block_size="16",kv_cache_size_tokens="None",'
+                'num_gpu_blocks="2048"} 1.0\n'
+            ),
+            2048 * 16,
+        ),
         ("sglang:max_total_num_tokens 262144.0\n", 262144),
         ('sglang:max_total_num_tokens{model_name="m"} 1.5e5\n', 150000),
         (

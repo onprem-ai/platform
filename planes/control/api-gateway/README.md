@@ -292,7 +292,8 @@ into an inference node. The reading is re-exposed as
 the Usage page's model rows, and kept in an in-process snapshot that the routing decisions
 balancing replicas by cache pressure will read. The same exposition states the size of the
 engine's KV cache pool, re-exposed as `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens` with the
-same labels: vLLM's `num_gpu_blocks` times `block_size` from `vllm:cache_config_info`, or
+same labels: vLLM's `kv_cache_size_tokens` from `vllm:cache_config_info` (`num_gpu_blocks`
+times `block_size` for a vLLM that does not state it), or
 SGLang's `sglang:max_total_num_tokens`.
 
 The same poll re-exposes what the engine states about its requests, with the same labels: the

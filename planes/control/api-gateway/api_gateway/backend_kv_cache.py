@@ -166,9 +166,11 @@ def parse_kv_cache_utilization(exposition: str) -> float | None:
 def parse_kv_cache_capacity_tokens(exposition: str) -> int | None:
     """The KV cache pool size, in tokens, an engine's exposition states.
 
-    vLLM is tried first: its ``vllm:cache_config_info`` line carries the pool's
-    geometry as labels, and the capacity is ``num_gpu_blocks`` times
-    ``block_size``. Before the engine profiled its memory, ``num_gpu_blocks``
+    vLLM is tried first: its ``vllm:cache_config_info`` line states the size as the
+    label ``kv_cache_size_tokens``. A vLLM without that label states the pool's
+    geometry only, and the capacity is ``num_gpu_blocks`` times ``block_size``; that
+    product is too large for a model whose layers keep several caches, which share
+    the blocks, so the stated size always goes first. Before the engine profiled its memory, ``num_gpu_blocks``
     is the string ``None`` -- the engine's own "not sized yet", so there is no
     value. SGLang is tried next: ``sglang:max_total_num_tokens`` states the
     capacity as its value. The first family stated decides; ``None`` when none
@@ -227,13 +229,17 @@ def parse_engine_figure(exposition: str, families: tuple[str, ...]) -> float | N
 
 
 def _vllm_capacity_tokens(line: str, remainder: str) -> int | None:
-    """``num_gpu_blocks`` times ``block_size`` from one ``vllm:cache_config_info`` line."""
+    """The capacity one ``vllm:cache_config_info`` line states: ``kv_cache_size_tokens``,
+    or ``num_gpu_blocks`` times ``block_size`` where the engine has no such label."""
     label_block = remainder[1 : remainder.rfind("}")] if remainder.startswith("{") else ""
     labels = dict(_LABEL_PAIR.findall(label_block))
     num_gpu_blocks = labels.get("num_gpu_blocks")
     if num_gpu_blocks == "None":
         # The engine has not profiled its memory yet: no capacity to state.
         return None
+    size_tokens = labels.get("kv_cache_size_tokens")
+    if size_tokens is not None and size_tokens.isdecimal():
+        return int(size_tokens)
     block_size = labels.get("block_size")
     if (
         num_gpu_blocks is not None

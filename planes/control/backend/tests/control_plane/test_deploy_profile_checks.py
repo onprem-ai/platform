@@ -1424,6 +1424,65 @@ async def test_a_kv_cache_size_fixed_apart_from_the_booking_is_a_warning() -> No
         assert "runtime.engine_memory_booking_bytes_per_device" in (warning.next_step or "")
 
 
+def _with_engine(engine: str, options: str) -> dict[str, bytes]:
+    """The pair as a chat profile of ``engine``, with ``options`` in its command."""
+    marker = PAIR_MARKER.replace("engine: vllm", f"engine: {engine}").replace(
+        "  openai:\n    container: engine\n    port: 8080\n",
+        "  openai:\n    container: engine\n    port: 8080\n"
+        "    endpoints:\n    - POST /v1/chat/completions\n",
+    )
+    compose = PAIR_COMPOSE.replace(
+        "--tensor-parallel-size 2", f"--tensor-parallel-size 2 {options}".rstrip()
+    )
+    return {"ai-deploy.yaml": marker.encode(), "compose.yaml": compose.encode()}
+
+
+@pytest.mark.parametrize(
+    ("engine", "options", "words"),
+    [
+        ("sglang", "", "add --enable-metrics"),
+        ("vllm", "--disable-log-stats", "remove --disable-log-stats"),
+    ],
+)
+async def test_an_engine_started_without_metrics_is_warned_about(
+    engine: str, options: str, words: str
+) -> None:
+    report = await check_profile(_pair(**_with_engine(engine, options)))
+
+    (warning,) = _problems(report, "engine.metrics")
+    assert warning.severity is Severity.WARNING
+    assert "prefix cache" in warning.message
+    assert words in (warning.next_step or "")
+
+
+@pytest.mark.parametrize(("engine", "options"), [("sglang", "--enable-metrics"), ("vllm", "")])
+async def test_an_engine_started_with_metrics_passes(engine: str, options: str) -> None:
+    report = await check_profile(_pair(**_with_engine(engine, options)))
+    assert "engine.metrics" in {result.rule_id for result in report.passed}
+
+
+@pytest.mark.parametrize(
+    ("engine", "flag"),
+    [("sglang", "--enable-cache-report"), ("vllm", "--enable-prompt-tokens-details")],
+)
+async def test_an_engine_whose_answers_state_no_cached_tokens_is_a_hint(
+    engine: str, flag: str
+) -> None:
+    report = await check_profile(_pair(**_with_engine(engine, "")))
+    (hint,) = _problems(report, "engine.cached-tokens-reported")
+    assert hint.severity is Severity.HINT
+    assert f"add {flag}" in (hint.next_step or "")
+
+    report = await check_profile(_pair(**_with_engine(engine, flag)))
+    assert not _problems(report, "engine.cached-tokens-reported")
+
+
+async def test_an_engine_without_these_options_is_not_judged_on_its_metrics() -> None:
+    report = await check_profile(_pair(**_with_engine("llama.cpp", "")))
+    reasons = {result.rule_id: result.reason for result in report.not_checked}
+    assert {"engine.metrics", "engine.cached-tokens-reported"} <= set(reasons)
+
+
 async def test_a_command_without_a_kv_cache_dtype_is_a_hint_naming_the_engines_value() -> None:
     report = await check_profile(_pair())  # the pair's vLLM command names no KV cache type
 

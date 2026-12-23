@@ -7,8 +7,13 @@ dashboard could not trust). Both API families report usage in their responses:
 - OpenAI: a ``usage`` object (``prompt_tokens`` / ``completion_tokens``) on non-streaming
   responses, and on a final stream chunk -- present when the request asked for it, which
   this gateway ensures for every streaming request it forwards on `/v1` paths.
-- Anthropic: ``message_start`` carries the input count and ``message_delta`` the final
-  output count, on both non-streaming responses and streams.
+- Anthropic: a ``usage`` object on non-streaming responses; on a stream,
+  ``message_start`` carries the input count and ``message_delta`` the final output count
+  (and the input counts again, when the engine states them there).
+
+Both also state how much of the prompt the engine's prefix cache answered, when the
+engine is started with the option for it (vLLM ``--enable-prompt-tokens-details``, SGLang
+``--enable-cache-report``).
 
 Scanning happens on the RESPONSE, at the one choke point every path already flows through
 (the request accounting's wrapper), so passthrough, translated, and service-addressed
@@ -35,48 +40,68 @@ MAX_SCANNED_JSON_RESPONSE_BYTES = 4 * 1024 * 1024
 
 
 class ReportedUsage:
-    """The token counts one response reported, as the metrics record them."""
+    """The token counts one response reported, as the metrics record them.
 
-    __slots__ = ("input_tokens", "output_tokens")
+    ``input_tokens`` is the whole prompt, ``cached_input_tokens`` the part of it the
+    engine's prefix cache answered. ``None`` is an engine that states no cached count,
+    which is not a cache that answered nothing.
+    """
 
-    def __init__(self, *, input_tokens: int, output_tokens: int) -> None:
+    __slots__ = ("cached_input_tokens", "input_tokens", "output_tokens")
+
+    def __init__(
+        self, *, input_tokens: int, output_tokens: int, cached_input_tokens: int | None = None
+    ) -> None:
         self.input_tokens = input_tokens
         self.output_tokens = output_tokens
+        self.cached_input_tokens = cached_input_tokens
+
+
+def _count(usage: dict[str, Any], name: str) -> int | None:
+    value = usage.get(name)
+    return value if isinstance(value, int) else None
 
 
 def _usage_from_openai(payload: dict[str, Any]) -> ReportedUsage | None:
     usage = payload.get("usage")
     if not isinstance(usage, dict):
         return None
-    prompt_tokens = usage.get("prompt_tokens")
-    completion_tokens = usage.get("completion_tokens")
-    if not isinstance(prompt_tokens, int) or not isinstance(completion_tokens, int):
+    prompt_tokens = _count(usage, "prompt_tokens")
+    completion_tokens = _count(usage, "completion_tokens")
+    if prompt_tokens is None or completion_tokens is None:
         return None
-    return ReportedUsage(input_tokens=prompt_tokens, output_tokens=completion_tokens)
+    details = usage.get("prompt_tokens_details")
+    return ReportedUsage(
+        input_tokens=prompt_tokens,
+        output_tokens=completion_tokens,
+        cached_input_tokens=(
+            _count(details, "cached_tokens") if isinstance(details, dict) else None
+        ),
+    )
 
 
 def _usage_from_anthropic(payload: dict[str, Any]) -> ReportedUsage | None:
-    # A complete (non-streaming) Messages response carries usage at the top level.
-    top_level = payload.get("usage")
-    if isinstance(top_level, dict):
-        input_tokens = top_level.get("input_tokens")
-        output_tokens = top_level.get("output_tokens")
-        if isinstance(input_tokens, int) and isinstance(output_tokens, int):
-            return ReportedUsage(input_tokens=input_tokens, output_tokens=output_tokens)
+    """The usage of a complete Messages response or of a ``message_delta`` (both at the
+    top level), or of a ``message_start`` (inside its message)."""
+    usage = payload.get("usage")
     if payload.get("type") == "message_start":
         message = payload.get("message")
         usage = message.get("usage") if isinstance(message, dict) else None
-        if isinstance(usage, dict) and isinstance(usage.get("input_tokens"), int):
-            return ReportedUsage(
-                input_tokens=usage["input_tokens"], output_tokens=0
-            )
-    if payload.get("type") == "message_delta":
-        usage = payload.get("usage")
-        if isinstance(usage, dict) and isinstance(usage.get("output_tokens"), int):
-            return ReportedUsage(
-                input_tokens=0, output_tokens=usage["output_tokens"]
-            )
-    return None
+    if not isinstance(usage, dict):
+        return None
+    uncached = _count(usage, "input_tokens")
+    output_tokens = _count(usage, "output_tokens")
+    if uncached is None and output_tokens is None:
+        return None
+    # Anthropic's input_tokens leaves out what its cache read and what it wrote, so the
+    # whole prompt is the sum of the three.
+    cache_read = _count(usage, "cache_read_input_tokens")
+    cache_creation = _count(usage, "cache_creation_input_tokens")
+    return ReportedUsage(
+        input_tokens=(uncached or 0) + (cache_read or 0) + (cache_creation or 0),
+        output_tokens=output_tokens or 0,
+        cached_input_tokens=cache_read,
+    )
 
 
 def usage_from_payload(payload: dict[str, Any]) -> ReportedUsage | None:
@@ -95,6 +120,7 @@ class ResponseUsageScan:
     def __init__(self) -> None:
         self._input_tokens = 0
         self._output_tokens = 0
+        self._cached_input_tokens: int | None = None
         self._seen_any = False
 
     @staticmethod
@@ -120,7 +146,9 @@ class ResponseUsageScan:
         if self._input_tokens == 0 and self._output_tokens == 0:
             return None
         return ReportedUsage(
-            input_tokens=self._input_tokens, output_tokens=self._output_tokens
+            input_tokens=self._input_tokens,
+            output_tokens=self._output_tokens,
+            cached_input_tokens=self._cached_input_tokens,
         )
 
     def _absorb(self, usage: ReportedUsage | None) -> None:
@@ -133,6 +161,10 @@ class ResponseUsageScan:
         # what was already counted.
         self._input_tokens = max(self._input_tokens, usage.input_tokens)
         self._output_tokens = max(self._output_tokens, usage.output_tokens)
+        if usage.cached_input_tokens is not None:
+            self._cached_input_tokens = max(
+                self._cached_input_tokens or 0, usage.cached_input_tokens
+            )
 
 
 class StreamingResponseUsageScan(ResponseUsageScan):

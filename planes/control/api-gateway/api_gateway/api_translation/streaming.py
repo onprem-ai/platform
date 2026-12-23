@@ -302,9 +302,7 @@ class AnthropicTranslatedStream:
             named_frame(name, json.dumps(payload))
             for name, payload in (
                 anthropic_event_wire(event)
-                for event in anthropic_finish_events(
-                    self._state, output_tokens=self._state.pending_output_tokens
-                )
+                for event in anthropic_finish_events(self._state)
             )
         ]
 

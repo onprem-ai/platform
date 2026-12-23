@@ -223,6 +223,12 @@
                       :days="kvCacheUtilizationByModel[model.routing_model_id].days"
                       :segment-minutes="kvCacheUtilization.segment_minutes"
                     />
+                    <PrefixCacheHitRateLine
+                      v-if="showKvCache"
+                      :figures="prefixCacheHitRateByModel[model.routing_model_id]"
+                      :answered="prefixCacheHitRate !== null"
+                      :error="prefixCacheHitRateError"
+                    />
                     <UnsuccessfulRequestsBar
                       v-if="showUnsuccessfulRequests"
                       :series="unsuccessfulByLlmModel[model.routing_model_id] ?? buildEmptySeries(model.days)"
@@ -341,6 +347,7 @@ import TokenUsageBar from '@/components/TokenUsageBar.vue'
 import PassthroughRequestBar from '@/components/PassthroughRequestBar.vue'
 import GpuPowerBar from '@/components/GpuPowerBar.vue'
 import KvCacheUsageBar from '@/components/KvCacheUsageBar.vue'
+import PrefixCacheHitRateLine from '@/components/PrefixCacheHitRateLine.vue'
 import UnsuccessfulRequestsBar from '@/components/UnsuccessfulRequestsBar.vue'
 import { provideHoverSync } from '@/composables/useHoverSync'
 import { useMonitoring, type UnsuccessfulRequestsSeries } from '@/composables/useMonitoring'
@@ -396,6 +403,9 @@ const {
   kvCacheUtilization,
   kvCacheUtilizationError,
   fetchKvCacheUtilization,
+  prefixCacheHitRate,
+  prefixCacheHitRateError,
+  fetchPrefixCacheHitRate,
 } = useMonitoring()
 
 const unsuccessfulByLlmModel = computed(() =>
@@ -418,6 +428,10 @@ const unsuccessfulRequestsState = computed<'loading' | 'failed' | 'ready'>(() =>
 
 const kvCacheUtilizationByModel = computed(() =>
   Object.fromEntries((kvCacheUtilization.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
+)
+
+const prefixCacheHitRateByModel = computed(() =>
+  Object.fromEntries((prefixCacheHitRate.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
 )
 
 // Minimal structural shape shared by TokenDayData and PassthroughRequestDayData;
@@ -485,6 +499,7 @@ watch(viewDays, (v) => {
   fetchGpuPowerUsage(v)
   fetchUnsuccessfulRequestsTimeline(v)
   fetchKvCacheUtilization(v)
+  fetchPrefixCacheHitRate(v)
 }, { immediate: true })
 
 function refresh() {
@@ -493,5 +508,6 @@ function refresh() {
   fetchGpuPowerUsage(viewDays.value)
   fetchUnsuccessfulRequestsTimeline(viewDays.value)
   fetchKvCacheUtilization(viewDays.value)
+  fetchPrefixCacheHitRate(viewDays.value)
 }
 </script>

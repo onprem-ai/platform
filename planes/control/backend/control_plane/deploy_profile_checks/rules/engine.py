@@ -460,3 +460,92 @@ def kv_cache_size_fixed(profile: ProfileFiles, _context: DeployContext) -> list[
     if not problems:
         raise RuleNotApplicable("no setting fixes the KV cache's size")
     return problems
+
+
+#: The engine is started by this compose file with options of its own, and not by a
+#: script or an image that hides them.
+_ENGINE_STARTED_HERE = re.compile(r"\bvllm serve\b|\bsglang serve\b|--model(?:-path)?\b")
+
+
+def _engine_command(profile: ProfileFiles, engines: tuple[str, ...]) -> tuple[str, str]:
+    """The engine's name and its arguments, for a rule about ``engines``' options."""
+    if profile.document is None:
+        raise RuleNotApplicable("the marker did not parse")
+    engine = profile.document.runtime.engine
+    if engine not in engines:
+        raise RuleNotApplicable(f"the engine is {engine!r}; the rule is about {', '.join(engines)}")
+    if profile.compose_profile is None or profile.compose_text is None:
+        raise RuleNotApplicable("the compose file did not parse")
+    arguments = _engine_arguments_text(profile)
+    if _ENGINE_STARTED_HERE.search(arguments) is None:
+        raise RuleNotApplicable("the engine's options are not in the compose file")
+    return engine, arguments
+
+
+@rule("engine.metrics", "The engine states its metrics")
+def engine_metrics(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
+    """SGLang serves metrics only when asked to; vLLM does unless its statistics are
+    switched off."""
+    engine, arguments = _engine_command(profile, ("vllm", "sglang"))
+    assert profile.compose_text is not None
+    if engine == "sglang":
+        if re.search(r"--enable-metrics\b", arguments):
+            return []
+        line = line_of(profile.compose_text, r"^\s*command:")
+        cause, next_step = (
+            "SGLang serves no metrics without --enable-metrics",
+            "add --enable-metrics to the engine command",
+        )
+    else:
+        if not re.search(r"--disable-log-stats\b", arguments):
+            return []
+        line = line_of(profile.compose_text, r"^(?![ \t]*#).*--disable-log-stats")
+        cause, next_step = (
+            "--disable-log-stats switches vLLM's metrics off",
+            "remove --disable-log-stats from the engine command",
+        )
+    return [
+        Problem(
+            rule_id="engine.metrics",
+            severity=Severity.WARNING,
+            file=profile.compose_path,
+            line=line,
+            message=(
+                f"{cause}, so the control plane has no KV cache usage, no prefix cache hit "
+                "rate and no waiting requests for this model"
+            ),
+            next_step=next_step,
+        )
+    ]
+
+
+#: The option that makes each engine state a request's cached prompt tokens in its answer.
+_CACHED_TOKENS_OPTION = {
+    "vllm": "--enable-prompt-tokens-details",
+    "sglang": "--enable-cache-report",
+}
+
+
+@rule("engine.cached-tokens-reported", "The engine's answers state their cached prompt tokens")
+def cached_tokens_reported(profile: ProfileFiles, _context: DeployContext) -> list[Problem]:
+    """A hint: the model works the same, and its hit rate per replica needs only the
+    engine's metrics."""
+    engine, arguments = _engine_command(profile, tuple(_CACHED_TOKENS_OPTION))
+    assert profile.compose_text is not None
+    option = _CACHED_TOKENS_OPTION[engine]
+    if re.search(rf"{option}\b", arguments):
+        return []
+    return [
+        Problem(
+            rule_id="engine.cached-tokens-reported",
+            severity=Severity.HINT,
+            file=profile.compose_path,
+            line=line_of(profile.compose_text, r"^\s*command:"),
+            message=(
+                "the engine's answers do not state how many prompt tokens came from the "
+                "prefix cache, so clients do not see it and the hit rate per API gateway key "
+                "is unknown; the hit rate per replica comes from the engine's metrics instead"
+            ),
+            next_step=f"add {option} to the engine command if you want these figures",
+        )
+    ]

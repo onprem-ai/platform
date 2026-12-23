@@ -370,10 +370,9 @@ class GatewayMetrics:
         self.rejections_total = Counter(
             "onprem_ai_api_gateway_rejections_total",
             "Requests refused or failed before a client got a usable answer, with the reason. "
-            "``routing_model_id`` and ``api_gateway_key_name`` carry the attribution when the "
-            "refusal happened after a route matched and a key authenticated; empty when it "
-            "happened before either was known, because an unmatched name is client input and "
-            "never a label.",
+            "``routing_model_id`` is the deployed model the request asked for and "
+            "``api_gateway_key_name`` the key it authenticated with; each is empty when it was "
+            "not known. A name nobody deployed is client input and never a label.",
             ("reason", "operation", "routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
@@ -586,7 +585,7 @@ class RequestAccounting:
 
     Request bytes are counted when the labels they belong to are known -- a request is
     received before anyone knows which model and key it will be attributed to, so the
-    bytes ride along until the replica is recorded (or the books close unattributed).
+    bytes ride along until the replica is recorded (or the books close without one).
     """
 
     def __init__(
@@ -617,6 +616,16 @@ class RequestAccounting:
         self._outcome = "served"
         metrics.in_flight_requests.labels(operation).inc()
 
+    def record_routing_model(self, routing_model_id: str) -> None:
+        """The deployed model the request asked for, before a replica is chosen, so a
+        request that never reaches one (no replica available, the client left, no first
+        token in time) still counts against its model.
+
+        Only a name the registry knows (``is_known_model_name``): any other name is
+        client input and never a label.
+        """
+        self._routing_model_id = routing_model_id
+
     def record_replica(
         self,
         *,
@@ -641,8 +650,8 @@ class RequestAccounting:
     def routing_model_id(self) -> str:
         """The bounded routing label this request was attributed to.
 
-        Empty until a replica recorded itself (a refusal before any route matched keeps
-        it empty, because an unmatched name is client input and never a label).
+        Empty until the request is known to ask for a deployed model or a replica recorded
+        itself (an unknown name is client input and never a label).
         """
         return self._routing_model_id
 
@@ -654,11 +663,10 @@ class RequestAccounting:
     def rejected(self, reason: RejectionReason) -> None:
         """Refused before or instead of reaching a replica: reason, then done.
 
-        The attribution rides along: the key the request authenticated with, and the model
-        name when a route had already matched (``record_replica`` is the only writer of
-        ``_routing_model_id``, and it stores a name a node advertised -- a refusal before
-        any route matched keeps the empty label, because an unmatched name is client input
-        and never a label).
+        The attribution rides along: the key the request authenticated with, and the name
+        of the deployed model it asked for (``record_routing_model`` and
+        ``record_replica`` are the only writers of ``_routing_model_id``). A name nobody
+        deployed keeps the empty label, because it is client input and never a label.
         """
         self._metrics.rejection(
             reason=reason,
@@ -761,8 +769,8 @@ class RequestAccounting:
         if self._closed:
             return
         self._closed = True
-        # A request refused before routing never learned its labels; its bytes still
-        # count, under the empty labels that mean "unattributed".
+        # A request refused before a replica was chosen still counts its bytes, under
+        # the labels known by then; an empty one means "unattributed".
         self._record_request_bytes()
         self._metrics.in_flight_requests.labels(self.operation).dec()
 

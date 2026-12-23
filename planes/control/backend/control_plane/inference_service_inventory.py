@@ -68,7 +68,10 @@ from control_plane.observed_progress import (
     ReplicaGpuMeasurement,
     TransferProgressSnapshot,
 )
-from control_plane.metrics_rejections import RecentClientTraffic, read_recent_client_traffic
+from control_plane.metrics_unsuccessful_requests import (
+    RecentClientTraffic,
+    read_recent_client_traffic,
+)
 from control_plane.replica_deploy_stages import (
     SERVING_STAGES,
     ModelReplicaStage,

@@ -46,6 +46,9 @@ class _FakeAuth:
 
 
 class _FakeRegistry:
+    def is_known_model_name(self, routing_model_id: str) -> bool:
+        return self.model_unknown_reason(routing_model_id) is None
+
     def model_unknown_reason(self, routing_model_id: str) -> str | None:
         # Every model name these tests send is deployed: they are about other checks.
         return None

@@ -48,6 +48,13 @@ from control_plane.inference_node_requests import (
     UnsupportedInferenceNodeAnswer,
 )
 from control_plane.inference_service_replica_ingest import READY_REPLICA_PHASE
+from control_plane.replica_benchmarks.client_traffic import (
+    CLIENT_TRAFFIC_WINDOW_MINUTES,
+    ClientTrafficUnreadable,
+    recent_client_traffic,
+)
+from control_plane.smoke_test_failures import operator_message
+from control_plane.victoria_metrics import get_victoria_metrics_queries
 from control_plane.model_weights import (
     BENCHMARKS_CONTENT_KIND,
     DEFAULT_RETENTION_POLICY,
@@ -185,8 +192,9 @@ class StartReplicaBenchmarkRequest(BaseModel):
         default=False,
         description=(
             "A benchmark loads the replica to its limit, so clients' requests to it slow "
-            "down, and their requests change the figures. A replica the API gateway routes "
-            "clients to is refused unless this is true."
+            "down, and their requests change the figures. A replica that clients sent requests "
+            f"in the last {CLIENT_TRAFFIC_WINDOW_MINUTES} minutes is refused unless this is true; "
+            "a test service nobody calls is measured with false."
         ),
     )
     concurrency_levels: list[Annotated[int, Field(ge=1, le=MAX_CHOSEN_CONCURRENCY)]] | None = Field(
@@ -284,8 +292,8 @@ async def start_replica_benchmark(
     whose deploy profile does not declare ``model.capabilities.decisions``, or an image
     decision workload for a model without image input, is refused (422) with that reason.
 
-    Refused (409) while the replica is not ready, while it serves clients (see
-    ``measure_while_serving_clients``), while another job of it runs, when its node is
+    Refused (409) while the replica is not ready, while clients use it (they sent it
+    requests in the last 15 minutes; see ``measure_while_serving_clients``), while another job of it runs, when its node is
     not connected, and when its node runs a release too old for the run; 404 for a
     replica that is not deployed; 422 for an unknown workload, for workloads of more than
     one kind in one run, when no named workload can run on the model, and for
@@ -408,17 +416,7 @@ async def start_replica_benchmark(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(problem)) from problem
     file_set = benchmark_file_set_of(workloads)
     if target.routable and not payload.measure_while_serving_clients:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Replica {target.inference_service_replica_id} of model "
-                f"{target.routing_model_id or target.inference_service_id} serves clients, and a "
-                "benchmark loads it to its limit: clients' requests would slow down and change "
-                "the figures. Deploy a second inference service of the same deploy profile to "
-                "measure, or start the benchmark again with measure_while_serving_clients set "
-                "to true."
-            ),
-        )
+        await _refuse_a_replica_clients_use(request, target)
     format_versions = await _deployment_plan_format_versions_of(database_session, target.inference_node_id)
     if JOB_DEPLOYMENT_PLAN_FORMAT_VERSION not in format_versions:
         raise HTTPException(
@@ -585,6 +583,54 @@ async def cancel_replica_benchmark(
     )
     await database_session.commit()
     return view
+
+
+async def _refuse_a_replica_clients_use(request: Request, target: BenchmarkTarget) -> None:
+    """409 when clients sent the replica requests lately, with how many and when, so the
+    operator can judge it; 409 too when that cannot be read, because a benchmark that
+    slows clients down is started knowingly or not at all."""
+    replica = (
+        f"replica {target.inference_service_replica_id} of model "
+        f"{target.routing_model_id or target.inference_service_id}"
+    )
+    measure_anyway = "start the benchmark again with measure_while_serving_clients set to true"
+    try:
+        traffic = await recent_client_traffic(
+            get_victoria_metrics_queries(request), target.inference_service_replica_id
+        )
+    except ClientTrafficUnreadable as unreadable:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=operator_message(
+                "The benchmark was not started.",
+                [f"it is not known whether clients use {replica}: {unreadable}"],
+                [f"If no client uses it, {measure_anyway}."],
+            ),
+        ) from unreadable
+    if traffic.requests == 0:
+        return
+    last = (
+        f", the last one at {traffic.last_request_at.isoformat(timespec='seconds')}"
+        if traffic.last_request_at is not None
+        else ""
+    )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=operator_message(
+            "The benchmark was not started.",
+            [
+                f"clients use {replica}: {traffic.requests} client request"
+                f"{'' if traffic.requests == 1 else 's'} in the last "
+                f"{CLIENT_TRAFFIC_WINDOW_MINUTES} minutes{last}. A benchmark loads the replica "
+                "to its limit, so their requests would slow down and change the figures"
+            ],
+            [
+                "Deploy a second inference service of the same deploy profile under another "
+                "model name, and measure that one.",
+                f"Or accept both, and {measure_anyway}.",
+            ],
+        ),
+    )
 
 
 async def _benchmark_target(

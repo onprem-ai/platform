@@ -409,6 +409,27 @@ found now is a gap that agent would hit later.
   go one step away (a dropdown, a menu, a dialog, a "More filters" popover, a link
   that opens a page already filtered), never as one more control on every page.
 
+## Non-negotiable: agent-first
+
+The first user of every MCP and API capability is an agent; the UI shows people what
+agents do. The reasons and the practice are in `docs/proposals/agent-first.md`.
+
+- **Terse, dense text for agents.** Everything an agent reads (MCP instructions, tool
+  and operation descriptions, argument descriptions, skills, errors, answers) says the
+  most in the fewest characters. Perfect English is not needed: drop articles and
+  filler, use fragments, `=` and `:`. Say a thing once, never on every tool. Keep a
+  full, short sentence where the agent must act on advice or must not do something:
+  agents follow a clear sentence more reliably than a fragment. This overrides the
+  writing style for people ("Replies"); text an operator reads stays plain English.
+- **The schema has one home: `describe_operation`** (`GET /api/v1/openapi.json` for
+  the HTTP API), generated from the code. No tool description, instruction, skill or
+  guide repeats an operation's arguments, types or values: a copy drifts. A skill names
+  the tool and the operation, and the agent looks the schema up before its first call.
+- **Proven by fresh agents before it is called ready.** A change to MCP, the API or a
+  skill runs on a live stack: operator tasks with checkable facts, agents that have only
+  the MCP endpoint, `main` against the change, the answers compared with the truth. Tests
+  and cold reads do not replace it. What could not be run is said in the pull request.
+
 ## Non-negotiable: everything is possible programmatically
 
 Everything a person can do in the browser must also be possible programmatically, via

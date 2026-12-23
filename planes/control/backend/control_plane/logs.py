@@ -4,7 +4,7 @@
 filtered. Both only read. The option names are the tools' own, so an operator or an
 agent who knows ``grep -C 3 -i`` knows the request.
 
-Two kinds of log, each a ``log`` selector of the same read:
+Three kinds of log, each a ``log`` selector of the same read:
 
 - The logs the control plane keeps: the output of every operation an inference node ran
   (a replica's deployment, a node software update, a verification run, a model image
@@ -13,9 +13,10 @@ Two kinds of log, each a ``log`` selector of the same read:
 - The logs of the machine an inference node runs on: the node's own service, the kernel
   and the out-of-memory daemon, read from the machine on request over a time window
   (``since``, ``until``) and never kept (``control_plane.host_log_read``).
+- What a running replica's processes print, read from its inference node on request and
+  never kept: the newest lines, or those of a time window.
 
-A later kind of log (a replica's recent output, the control plane's own services) is one
-more ``log`` selector, never one more operation
+A later kind of log (the control plane's own services) is one more ``log`` selector, never one more operation
 (docs/proposals/gpu-memory-breakdown-and-logs.md).
 
 Every line was redacted on the inference node before it left it, so a pattern never
@@ -46,6 +47,7 @@ from control_plane.host_log_read.domain import (
     HOST_LOG_READ_MAXIMUM_LINES,
     HostLogName,
     HostLogView,
+    ReplicaOutputReadUnsupported,
 )
 from control_plane.inference_node_requests import (
     answer_refusal_of,
@@ -57,7 +59,7 @@ from control_plane.document_object_store import (
     DocumentObjectStoreError,
     document_object_store_of,
 )
-from control_plane.models import ConsoleLogStreamRow
+from control_plane.models import ConsoleLogStreamRow, DesiredInferenceServiceReplicaRow
 from control_plane.permissions import Permission
 from control_plane.schemas import User
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
@@ -112,7 +114,7 @@ _DESCRIPTION_OF_KIND: dict[LogKind, str] = {
         "The output of a replica's containers from their start until the replica was "
         "ready, failed or stopped: the engine's start-up lines (memory, KV cache, "
         "errors) are here. It ends when the replica is ready; what a running replica "
-        "prints after that is not kept."
+        "prints after that is not kept: read it with `log` {inference_service_replica_id}."
     ),
     "node-software-update": "The output of an inference node's software update.",
     "verification-run": "The output of a verification run on an inference node.",
@@ -121,8 +123,9 @@ _DESCRIPTION_OF_KIND: dict[LogKind, str] = {
 
 
 class LogSelector(BaseModel):
-    """Which log to read: either `console_log_stream_id` alone, or `inference_node_id`
-    with `host_log`."""
+    """Which log to read, one of three: `inference_service_replica_id` alone (what a running
+    replica prints), `console_log_stream_id` alone (a kept operation log), or
+    `inference_node_id` with `host_log` (a log of the machine)."""
 
     model_config = _STRICT
 
@@ -134,6 +137,18 @@ class LogSelector(BaseModel):
             "plane: a replica's deployment, a node software update, a verification run, "
             "a model image cleanup. logs/list answers it as `log`; a replica's "
             "console_log_stream_id (inference-services/list) names its deployment log."
+        ),
+    )
+    inference_service_replica_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description=(
+            "What this replica's containers print, live, never kept: newest lines, or since "
+            "to until; each with UTC time. Replaced containers: gone. Mostly health and "
+            "metrics checks; to skip them: pattern 'GET /(health|metrics) ', invert_match "
+            "true. Needs replica running, inference node connected. Its start: deployment "
+            "log (console_log_stream_id)."
         ),
     )
     inference_node_id: uuid.UUID | None = Field(
@@ -162,10 +177,12 @@ class LogSelector(BaseModel):
     def _one_log(self) -> LogSelector:
         kept = self.console_log_stream_id is not None
         host = self.inference_node_id is not None or self.host_log is not None
-        if kept == host:
+        replica = self.inference_service_replica_id is not None
+        if [kept, host, replica].count(True) != 1:
             raise ValueError(
-                "log names one log: either console_log_stream_id, or inference_node_id "
-                "with host_log"
+                "log names one log: inference_service_replica_id (what a running replica "
+                "prints), or console_log_stream_id (a kept operation log), or "
+                "inference_node_id with host_log (a log of the machine)"
             )
         if host and (self.inference_node_id is None or self.host_log is None):
             raise ValueError(
@@ -258,16 +275,17 @@ class ReadLogRequest(BaseModel):
         default=None,
         strict=False,
         description=(
-            "For a host_log only, and required there: the start of the window, RFC 3339 "
-            "with an offset; lines logged at or after it."
+            "The start of the window, RFC 3339 with an offset; lines logged at or after "
+            "it. Required for a host_log; optional for a replica's output, where leaving "
+            "it out reads the newest lines; refused for a kept operation log."
         ),
     )
     until: datetime | None = Field(
         default=None,
         strict=False,
         description=(
-            "For a host_log only: the end of the window, RFC 3339 with an offset; lines "
-            "logged before it. Left out: now. The inference node answers at most the "
+            "For a host_log or a replica's output: the end of the window, RFC 3339 with an "
+            "offset; lines logged before it. Left out: now. The inference node answers at most the "
             f"newest {HOST_LOG_READ_MAXIMUM_LINES} lines and "
             f"{HOST_LOG_READ_MAXIMUM_BYTES // (1024 * 1024)} MiB of the window, and pattern, "
             "head_lines and tail_lines apply to those: a window ending long after an "
@@ -329,10 +347,11 @@ class ReadLogRequest(BaseModel):
                     f"{name} needs a time zone offset, such as 2026-11-08T14:00:00+01:00 or "
                     "2026-11-08T13:00:00Z"
                 )
-        if self.log.host_log is None and (self.since is not None or self.until is not None):
+        if self.log.console_log_stream_id is not None and (self.since is not None or self.until is not None):
             raise ValueError(
-                "since and until apply to a host_log only: a kept operation log carries no "
-                "time per line and is read whole (logs/list says when it started and ended)"
+                "since and until apply to a host_log or a replica's output: a kept operation "
+                "log carries no time per line and is read whole (logs/list says when it "
+                "started and ended)"
             )
         if self.log.host_log is not None and self.since is None:
             raise ValueError(
@@ -357,22 +376,23 @@ class LogLine(BaseModel):
 
     line_number: int = Field(
         description=(
-            "The line's position in the whole log, from 1; for a host_log, in the window "
-            "the inference node answered, so after_line_number pages only with the same "
-            "since and until."
+            "The line's position in the whole log, from 1; for a host_log or a replica's "
+            "output, in the window the inference node answered, so after_line_number pages "
+            "only with the same since and until."
         )
     )
     output_source: str | None = Field(
         description=(
             "The container or process that wrote the line, when the operation ran "
-            "several; for a host_log, the program that logged it (kernel, earlyoom, "
+            "several; for a replica's output, the container's name from the deploy profile "
+            "(engine for a replica that runs as a plain process); for a host_log, the program that logged it (kernel, earlyoom, "
             "systemd, onprem-ai-node); null otherwise."
         )
     )
     text: str = Field(
         description=(
-            "The line as kept, without its process name; a host_log line whole, starting "
-            "with its time (RFC 3339, UTC)."
+            "The line as kept, without its process name; a line of a host_log or of a "
+            "replica's output whole, starting with its time (RFC 3339, UTC)."
         )
     )
     is_match: bool = Field(
@@ -400,13 +420,13 @@ class ReadLogAnswer(BaseModel):
     )
     log_starts_at: datetime | None = Field(
         description=(
-            "When the operation started; null when its start was not seen. For a host_log, "
-            "since."
+            "When the operation started; null when its start was not seen. For a host_log or "
+            "a replica's output, since; null when it was left out."
         )
     )
     log_ends_at: datetime | None = Field(
         description=(
-            "When the operation ended. For a host_log, the end of the window read: until, "
+            "When the operation ended. For a host_log or a replica's output, the end of the window read: until, "
             "or when the inference node read it."
         )
     )
@@ -520,7 +540,7 @@ class _Pass:
 
     def __init__(self, request: ReadLogRequest) -> None:
         self.request = request
-        self.split = _split_host_log_line if request.log.host_log is not None else _split_source
+        self.split = _split_source if request.log.console_log_stream_id is not None else _split_host_log_line
         self.pattern = _compiled(request)
         self.context = request.context_lines
         self.before: deque[_Line] = deque(maxlen=self.context)
@@ -706,8 +726,9 @@ def _unreadable_reason(row: ConsoleLogStreamRow) -> str | None:
     if row.finished_at is None:
         return (
             "The operation is still running: its log is kept once it finishes and the "
-            "inference node has delivered it. Its live output is on the page of the "
-            "operation; read it here once the operation has finished."
+            "inference node has delivered it. For a replica that is being deployed, read "
+            "what it prints now with `log` {inference_service_replica_id}; read this log "
+            "once the operation has finished."
         )
     return (
         "The operation has finished, and the inference node has not delivered its log "
@@ -743,10 +764,10 @@ async def list_logs(
     plane: a replica's deployment (the engine's start-up output), a node software
     update, a verification run, a model image cleanup. A log the control plane did not
     keep is listed with readable false and the reason, so the answer never hides that it
-    existed. The followed live output of a replica is not listed: it is never kept. Nor
-    are the logs of an inference node's machine (its own service, the kernel, the
-    out-of-memory daemon): logs/read reads them with `log` {inference_node_id, host_log}
-    and a since.
+    existed. What a running replica prints is not listed, because it is never kept:
+    logs/read reads it with `log` {inference_service_replica_id}. Nor are the logs of an
+    inference node's machine (its own service, the kernel, the out-of-memory daemon):
+    logs/read reads them with `log` {inference_node_id, host_log} and a since.
     """
     statement = select(ConsoleLogStreamRow).where(
         ConsoleLogStreamRow.console_log_source.in_(list(_KIND_OF_SOURCE))
@@ -807,8 +828,8 @@ async def read_log(
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_NODE_LOGS_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> ReadLogAnswer:
-    """Read one log, filtered the way grep, head and tail filter a file: a kept operation
-    log, or the inference node's own service, kernel or out-of-memory daemon log over a
+    """Read one log, filtered the way grep, head and tail filter a file: what a running
+    replica prints, a kept operation log, or the inference node's own service, kernel or out-of-memory daemon log over a
     time window. Reads only: it changes nothing on the control plane or on an inference
     node, and stores nothing.
 
@@ -821,17 +842,25 @@ async def read_log(
     Secrets were removed on the inference node before a line left it, so a pattern never
     matches a secret.
 
-    `log` names a kept operation log ({console_log_stream_id}, from logs/list), read
+    `log` names what a running replica prints ({inference_service_replica_id}), read
+    from its inference node now: the newest lines, so start with tail_lines or a pattern,
+    or the lines between since and until, as far back as the inference node still holds
+    them. Or it names a kept operation log ({console_log_stream_id}, from logs/list), read
     whole: its lines carry no time of their own, so since and until do not apply. Or it
     names a log of an inference node's machine ({inference_node_id, host_log}), read from
     the machine now over since and until and never kept: a host_log line starts with
-    its time (UTC) and output_source names the program that logged it. The node answers
+    its time (UTC) and output_source names the program that logged it. For a replica's
+    output and a host_log, the node answers
     at most the newest 10000 lines and 2 MiB of the window before the pattern is matched;
     when it left older lines out, truncated is true and truncation_reason says to narrow
-    the window. A host_log needs the inference node connected (409 otherwise), and the
-    node's own refusal (no permission to read the system journal, no out-of-memory
+    the window. Both need the inference node connected (409 otherwise), and the
+    node's own refusal (nothing of the replica runs, no permission to read the system journal, no out-of-memory
     daemon installed) is a 409 with its complete reason.
     """
+    if read_request.log.inference_service_replica_id is not None:
+        return await _read_replica_output(
+            read_request, read_request.log.inference_service_replica_id, request, database_session
+        )
     if read_request.log.host_log is not None:
         return await _read_host_log(read_request, request, database_session)
     row = await _row_of(database_session, read_request.log)
@@ -913,6 +942,79 @@ async def _read_host_log(
         logger.warning(
             "Reading the %s log of inference node %s (%s) did not complete (%s): %s",
             host_log,
+            display_name,
+            inference_node_id,
+            type(error).__name__,
+            error,
+        )
+        raise answer_refusal_of(
+            error, node=display_name, what=what, expected_codes=EXPECTED_REFUSAL_CODES
+        ) from error
+    return await _host_log_answer(read_request, view)
+
+
+async def _read_replica_output(
+    read_request: ReadLogRequest,
+    inference_service_replica_id: str,
+    request: Request,
+    database_session: AsyncSession,
+) -> ReadLogAnswer:
+    """Read what a running replica prints from the inference node it runs on."""
+    inference_node_id = await database_session.scalar(
+        select(DesiredInferenceServiceReplicaRow.inference_node_id).where(
+            DesiredInferenceServiceReplicaRow.inference_service_replica_id
+            == inference_service_replica_id
+        )
+    )
+    if inference_node_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"No replica {inference_service_replica_id} is deployed, so nothing prints "
+                "its output. inference-services/list answers the replicas there are; the "
+                "deployment log of a removed replica is kept: logs/list answers it for this "
+                "inference_service_replica_id."
+            ),
+        )
+    display_name = await require_inference_node(database_session, inference_node_id)
+    # The transaction ends before the read: the node may take its time.
+    await database_session.rollback()
+    what = f"the read of the output of replica {inference_service_replica_id}"
+    sender, broker = require_command_path(
+        request,
+        broker_attribute="host_log_read_broker",
+        broker_type=HostLogReadBroker,
+        what=what,
+    )
+    try:
+        view = await broker.read_replica_output(
+            sender,
+            inference_node_id,
+            inference_service_replica_id=inference_service_replica_id,
+            since=read_request.since,
+            until=read_request.until,
+        )
+    except ReplicaOutputReadUnsupported as unsupported:
+        logger.info(
+            "Inference node %s (%s) cannot read a replica's output: %s",
+            display_name,
+            inference_node_id,
+            unsupported,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"The output of replica {inference_service_replica_id} was not read.\n"
+                f"Cause: inference node {display_name} runs a release that cannot answer "
+                "this read yet.\nFix: update the inference node under Servers. Until then, "
+                "Live logs on the model's card shows the output, and logs/list has the "
+                "deployment log."
+            ),
+        ) from unsupported
+    except Exception as error:
+        logger.warning(
+            "Reading the output of replica %s on inference node %s (%s) did not complete (%s): %s",
+            inference_service_replica_id,
             display_name,
             inference_node_id,
             type(error).__name__,

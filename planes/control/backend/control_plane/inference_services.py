@@ -4925,7 +4925,9 @@ async def follow_inference_service_replica_output(
     follow, and have the inference node start streaming it.
 
     The browser subscribes to the ``console_log_stream`` channel for the answered id and
-    renews the lease every 30 seconds while the logs are open.
+    renews the lease every 30 seconds while the logs are open. To read what the replica
+    printed once, without following it, use POST /api/v1/logs/read with `log`
+    {inference_service_replica_id}.
     """
     replica = await database_session.get(
         DesiredInferenceServiceReplicaRow, follow_request.inference_service_replica_id

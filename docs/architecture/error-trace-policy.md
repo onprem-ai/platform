@@ -17,7 +17,7 @@ in order, and the first rule that matches decides its traces.
 | Field | Matches | Values |
 |---|---|---|
 | `caller` | who sent the request | `ui` (a signed-in browser session), `api` (a control plane API key on `/api/`), `mcp` (a control plane API key on `/mcp` or `/mcp/flat`), `*` |
-| `authentication` | whether the request was authenticated | `authenticated`, `unauthenticated` (no credential), `rejected` (a credential that does not verify: unknown, expired, revoked, or a key presented from an address outside its limit), `*` |
+| `authentication` | whether the request was authenticated | `authenticated`, `unauthenticated` (no credential), `rejected` (a credential that does not verify: unknown, expired, revoked, a key presented from an address outside its limit, or one not checked because its address presented too many wrong keys), `*` |
 | `status` | the answer's HTTP status | an exact code (`403`), a comma-separated list of codes (`401,403`), a class (`4xx`, `5xx`), `*` |
 | `path` | the request path; for an MCP tool call the called route's path | a glob in which `*` stands for any characters and `?` for one (`/api/v1/inference-nodes/*`), `*` |
 

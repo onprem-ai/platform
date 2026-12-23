@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // followLineMaximumBytes bounds one followed line held while its newline has
@@ -43,14 +44,70 @@ const followReadChunkBytes = 32 * 1024
 func (c *EngineClient) FollowContainerLogs(
 	ctx context.Context, containerID string, tail int, onLine func(LogLine),
 ) error {
-	path := "/containers/" + containerID + "/logs"
-	query := url.Values{
+	return c.streamContainerLogs(ctx, containerID, url.Values{
 		"follow":     {"1"},
 		"stdout":     {"1"},
 		"stderr":     {"1"},
 		"tail":       {fmt.Sprintf("%d", max(tail, 0))},
 		"timestamps": {"0"},
+	}, onLine)
+}
+
+// TimedLogLine is one container log line and when the container wrote it, by
+// the container engine's own record.
+type TimedLogLine struct {
+	LogLine
+	At time.Time
+}
+
+// ContainerLogWindow selects the lines one ReadContainerLogs reads. A zero
+// Since or Until leaves that side open; Tail bounds the read to the log's
+// last lines before the times are looked at, and zero reads every line.
+type ContainerLogWindow struct {
+	Since time.Time
+	Until time.Time
+	Tail  int
+}
+
+// ReadContainerLogs is GET /containers/{id}/logs?timestamps=1 without a
+// follow: the lines the log holds now within the window, oldest first, each
+// handed to onLine with its time as it is read, so a log of any length costs
+// no memory here. It answers as FollowContainerLogs does, and the caller's
+// context is its only bound too.
+func (c *EngineClient) ReadContainerLogs(
+	ctx context.Context, containerID string, window ContainerLogWindow, onLine func(TimedLogLine),
+) error {
+	query := url.Values{"stdout": {"1"}, "stderr": {"1"}, "timestamps": {"1"}}
+	if !window.Since.IsZero() {
+		query.Set("since", formatDockerSince(window.Since.UnixNano()))
 	}
+	if !window.Until.IsZero() {
+		query.Set("until", formatDockerSince(window.Until.UnixNano()))
+	}
+	if window.Tail > 0 {
+		query.Set("tail", fmt.Sprintf("%d", window.Tail))
+	}
+	var lastAt time.Time
+	return c.streamContainerLogs(ctx, containerID, query, func(line LogLine) {
+		stamp, text, _ := strings.Cut(line.Text, " ")
+		if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+			lastAt = at
+			line.Text = text
+		}
+		// A piece without a time is the rest of a line longer than
+		// followLineMaximumBytes: it was written when its first piece was.
+		if line.Text != "" {
+			onLine(TimedLogLine{LogLine: line, At: lastAt})
+		}
+	})
+}
+
+// streamContainerLogs is one GET /containers/{id}/logs, its lines handed to
+// onLine as they arrive.
+func (c *EngineClient) streamContainerLogs(
+	ctx context.Context, containerID string, query url.Values, onLine func(LogLine),
+) error {
+	path := "/containers/" + containerID + "/logs"
 	rawURL := "http://docker.invalid" + negotiatedAPIPrefix + path + "?" + query.Encode()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {

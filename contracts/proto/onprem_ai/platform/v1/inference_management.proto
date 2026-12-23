@@ -2576,7 +2576,9 @@ message HostLogReadRequest {
   string request_id = 1;
   HostLog host_log = 2;
   // The window: the lines logged at or after `since` and before `until`. `since` is
-  // required; an unset `until` reads up to the moment the node reads.
+  // required, except for HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT, where an unset one
+  // reads the newest lines whatever their age; an unset `until` reads up to the moment
+  // the node reads.
   google.protobuf.Timestamp since = 3;
   google.protobuf.Timestamp until = 4;
   // The most lines, and the most bytes of line text, the answer holds. Zero asks for the
@@ -2586,6 +2588,9 @@ message HostLogReadRequest {
   // gives the read 30 seconds before it answers host-log-read-failed.
   uint32 max_lines = 5;
   uint32 max_bytes = 6;
+  // The replica whose output is read; set with HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT
+  // and with no other log.
+  string inference_service_replica_id = 7;
 }
 
 // Which log of the machine an inference node runs on a HostLogReadRequest reads.
@@ -2602,6 +2607,13 @@ enum HostLog {
   // systemd-oomd): the processes they stopped before the kernel's own killer did.
   // `HostLogReadResult.units` names the daemons read.
   HOST_LOG_OOM_DAEMON = 3;
+  // What the processes of one running replica printed, read once
+  // (`HostLogReadRequest.inference_service_replica_id` names it): the logs the machine's
+  // container engine keeps of its containers, or the newest 2000 lines of a replica that
+  // runs as a plain process. The identifier of a line is the container's name from the
+  // deploy profile, or "engine" for a plain process. A node of an earlier release does
+  // not know this value and answers host-log-request-invalid.
+  HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT = 4;
 }
 
 message HostLogReadResult {
@@ -2631,7 +2643,11 @@ message HostLogReadResult {
   //                                          service's log holds none of its lines
   //   host-log-unsupported-operating-system  the machine's operating system keeps no
   //                                          such log the node can read
-  //   host-log-read-failed                   the journal reader failed or did not
+  //   host-log-replica-output-unavailable    the replica has no output the node can
+  //                                          read: it does not run here, nothing of it
+  //                                          runs right now, or its process was started
+  //                                          before the node's own last restart
+  //   host-log-read-failed                   the reader of the log failed or did not
   //                                          answer in time
   //   host-log-request-invalid               the request names no log or no `since`,
   //                                          or a window that ends before it starts

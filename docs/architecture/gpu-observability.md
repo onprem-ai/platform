@@ -167,6 +167,12 @@ not from a measurement. It cannot see other tenants or growth beyond the plan. T
 therefore combines the engine's metrics with the NVML values for each replica, and it
 never uses the engine's metrics as the source for device memory.
 
+The API gateway reads the same exposition of every replica through the inference API tunnel
+every 15 seconds and stores the figures only the engine knows as its own series: KV cache
+use and size, running and waiting requests, preemptions, and the tokens speculative decoding
+drafted and had accepted (`onprem_ai_api_gateway_backend_...`, `contracts/metrics.md`). A
+figure an engine does not state has no series: SGLang states no draft token counts.
+
 ## Device health: NVML counters and the DCGM exporter
 
 The node reads two kinds of health data, from two sources.

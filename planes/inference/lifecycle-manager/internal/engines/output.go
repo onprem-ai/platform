@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"sync"
+	"time"
 )
 
 // outputRingLines is how many recent lines of an engine's output are kept:
@@ -36,13 +37,19 @@ const outputSubscriptionBufferLines = 1024
 var ErrOutputNotCaptured = errors.New(
 	"the output of this engine process is not captured: it was not started by this run of the inference node's service")
 
+// OutputLine is one captured line and when the engine wrote it.
+type OutputLine struct {
+	At   time.Time
+	Text string
+}
+
 // OutputCapture is one engine process's output: the ring of recent lines
 // and the followers new lines are fanned out to. Safe for concurrent use;
 // the executor publishes from the process's two reading goroutines
 // (standard output and standard error).
 type OutputCapture struct {
 	mu          sync.Mutex
-	ring        []string
+	ring        []OutputLine
 	next        int
 	full        bool
 	subscribers map[*OutputSubscription]struct{}
@@ -52,7 +59,7 @@ type OutputCapture struct {
 // NewOutputCapture creates an empty capture holding the newest 2000 lines.
 func NewOutputCapture() *OutputCapture {
 	return &OutputCapture{
-		ring:        make([]string, outputRingLines),
+		ring:        make([]OutputLine, outputRingLines),
 		subscribers: map[*OutputSubscription]struct{}{},
 	}
 }
@@ -66,7 +73,7 @@ func (c *OutputCapture) Publish(line string) {
 	if c.ended {
 		return
 	}
-	c.ring[c.next] = line
+	c.ring[c.next] = OutputLine{At: time.Now(), Text: line}
 	c.next = (c.next + 1) % len(c.ring)
 	if c.next == 0 {
 		c.full = true
@@ -82,13 +89,13 @@ func (c *OutputCapture) Publish(line string) {
 
 // recentLocked is the newest lineCount lines of the ring, oldest first.
 // Called with the mutex held.
-func (c *OutputCapture) recentLocked(lineCount int) []string {
+func (c *OutputCapture) recentLocked(lineCount int) []OutputLine {
 	held := c.next
 	if c.full {
 		held = len(c.ring)
 	}
 	lineCount = min(lineCount, held)
-	recent := make([]string, 0, lineCount)
+	recent := make([]OutputLine, 0, lineCount)
 	for index := held - lineCount; index < held; index++ {
 		position := index
 		if c.full {
@@ -97,6 +104,14 @@ func (c *OutputCapture) recentLocked(lineCount int) []string {
 		recent = append(recent, c.ring[position])
 	}
 	return recent
+}
+
+// Recent is every line the ring holds, oldest first: a read of the engine's
+// output that follows nothing. It answers after the output ended too.
+func (c *OutputCapture) Recent() []OutputLine {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recentLocked(len(c.ring))
 }
 
 // Subscribe returns the newest historyLineCount lines and a subscription
@@ -109,7 +124,11 @@ func (c *OutputCapture) Subscribe(historyLineCount int) ([]string, *OutputSubscr
 		capture: c,
 		lines:   make(chan string, outputSubscriptionBufferLines),
 	}
-	history := c.recentLocked(max(historyLineCount, 0))
+	recent := c.recentLocked(max(historyLineCount, 0))
+	history := make([]string, 0, len(recent))
+	for _, line := range recent {
+		history = append(history, line.Text)
+	}
 	if c.ended {
 		close(subscription.lines)
 		return history, subscription

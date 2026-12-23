@@ -1,4 +1,4 @@
-"""The shapes of reading one log of the machine an inference node runs on.
+"""The shapes of reading one log an inference node's machine keeps, a replica's output included.
 
 The node is authoritative: it reads the system journal, keeps the newest lines of the
 window within its bounds and redacts them. These models carry its answer, field for
@@ -41,6 +41,7 @@ NOT_A_SERVICE_CODE = "host-log-not-a-service"
 UNSUPPORTED_OPERATING_SYSTEM_CODE = "host-log-unsupported-operating-system"
 READ_FAILED_CODE = "host-log-read-failed"
 REQUEST_INVALID_CODE = "host-log-request-invalid"
+REPLICA_OUTPUT_UNAVAILABLE_CODE = "host-log-replica-output-unavailable"
 
 #: The refusals an operator resolves on the machine or by reading another log; the
 #: others (a reader that failed, a request the node could not take) are not theirs.
@@ -50,6 +51,7 @@ EXPECTED_REFUSAL_CODES = frozenset(
         OOM_DAEMON_NOT_INSTALLED_CODE,
         NOT_A_SERVICE_CODE,
         UNSUPPORTED_OPERATING_SYSTEM_CODE,
+        REPLICA_OUTPUT_UNAVAILABLE_CODE,
     }
 )
 
@@ -63,6 +65,10 @@ class HostLogView(BaseModel):
     lines: list[str]
     cropped: bool
     units: list[str]
+
+
+class ReplicaOutputReadUnsupported(RuntimeError):
+    """The node's release is older than the read of a replica's output."""
 
 
 class HostLogReadRefused(InferenceNodeReportedFailure):

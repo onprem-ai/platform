@@ -185,6 +185,10 @@ func (e *fakeEngine) FollowOutput(historyLineCount int) ([]string, *engines.Outp
 	return history, subscription, nil
 }
 
+func (e *fakeEngine) RecentOutput() ([]engines.OutputLine, error) {
+	return e.capture.Recent(), nil
+}
+
 func containerSources() reconciliation.ReplicaOutputSources {
 	return reconciliation.ReplicaOutputSources{
 		Tracked: true,

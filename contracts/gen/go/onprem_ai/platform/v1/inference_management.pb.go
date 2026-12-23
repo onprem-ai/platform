@@ -2015,6 +2015,13 @@ const (
 	// systemd-oomd): the processes they stopped before the kernel's own killer did.
 	// `HostLogReadResult.units` names the daemons read.
 	HostLog_HOST_LOG_OOM_DAEMON HostLog = 3
+	// What the processes of one running replica printed, read once
+	// (`HostLogReadRequest.inference_service_replica_id` names it): the logs the machine's
+	// container engine keeps of its containers, or the newest 2000 lines of a replica that
+	// runs as a plain process. The identifier of a line is the container's name from the
+	// deploy profile, or "engine" for a plain process. A node of an earlier release does
+	// not know this value and answers host-log-request-invalid.
+	HostLog_HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT HostLog = 4
 )
 
 // Enum value maps for HostLog.
@@ -2024,12 +2031,14 @@ var (
 		1: "HOST_LOG_INFERENCE_NODE_SERVICE",
 		2: "HOST_LOG_KERNEL",
 		3: "HOST_LOG_OOM_DAEMON",
+		4: "HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT",
 	}
 	HostLog_value = map[string]int32{
-		"HOST_LOG_UNSPECIFIED":            0,
-		"HOST_LOG_INFERENCE_NODE_SERVICE": 1,
-		"HOST_LOG_KERNEL":                 2,
-		"HOST_LOG_OOM_DAEMON":             3,
+		"HOST_LOG_UNSPECIFIED":                      0,
+		"HOST_LOG_INFERENCE_NODE_SERVICE":           1,
+		"HOST_LOG_KERNEL":                           2,
+		"HOST_LOG_OOM_DAEMON":                       3,
+		"HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT": 4,
 	}
 )
 
@@ -13949,7 +13958,9 @@ type HostLogReadRequest struct {
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	HostLog   HostLog                `protobuf:"varint,2,opt,name=host_log,json=hostLog,proto3,enum=onprem_ai.platform.v1.HostLog" json:"host_log,omitempty"`
 	// The window: the lines logged at or after `since` and before `until`. `since` is
-	// required; an unset `until` reads up to the moment the node reads.
+	// required, except for HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT, where an unset one
+	// reads the newest lines whatever their age; an unset `until` reads up to the moment
+	// the node reads.
 	Since *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=since,proto3" json:"since,omitempty"`
 	Until *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=until,proto3" json:"until,omitempty"`
 	// The most lines, and the most bytes of line text, the answer holds. Zero asks for the
@@ -13957,10 +13968,13 @@ type HostLogReadRequest struct {
 	// window holds more, the newest lines are answered and `HostLogReadResult.cropped` is
 	// set: a wide window that ends long after an event can leave the event out. The node
 	// gives the read 30 seconds before it answers host-log-read-failed.
-	MaxLines      uint32 `protobuf:"varint,5,opt,name=max_lines,json=maxLines,proto3" json:"max_lines,omitempty"`
-	MaxBytes      uint32 `protobuf:"varint,6,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MaxLines uint32 `protobuf:"varint,5,opt,name=max_lines,json=maxLines,proto3" json:"max_lines,omitempty"`
+	MaxBytes uint32 `protobuf:"varint,6,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// The replica whose output is read; set with HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT
+	// and with no other log.
+	InferenceServiceReplicaId string `protobuf:"bytes,7,opt,name=inference_service_replica_id,json=inferenceServiceReplicaId,proto3" json:"inference_service_replica_id,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *HostLogReadRequest) Reset() {
@@ -14035,6 +14049,13 @@ func (x *HostLogReadRequest) GetMaxBytes() uint32 {
 	return 0
 }
 
+func (x *HostLogReadRequest) GetInferenceServiceReplicaId() string {
+	if x != nil {
+		return x.InferenceServiceReplicaId
+	}
+	return ""
+}
+
 type HostLogReadResult struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	RequestId  string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -14063,7 +14084,11 @@ type HostLogReadResult struct {
 	//                                          service's log holds none of its lines
 	//   host-log-unsupported-operating-system  the machine's operating system keeps no
 	//                                          such log the node can read
-	//   host-log-read-failed                   the journal reader failed or did not
+	//   host-log-replica-output-unavailable    the replica has no output the node can
+	//                                          read: it does not run here, nothing of it
+	//                                          runs right now, or its process was started
+	//                                          before the node's own last restart
+	//   host-log-read-failed                   the reader of the log failed or did not
 	//                                          answer in time
 	//   host-log-request-invalid               the request names no log or no `since`,
 	//                                          or a window that ends before it starts
@@ -16909,7 +16934,7 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x0eprocess_titles\x18\x04 \x03(\tR\rprocessTitles\x12H\n" +
 	"\tprocesses\x18\x05 \x03(\v2*.onprem_ai.platform.v1.ContainerProcessRowR\tprocesses\x12=\n" +
 	"\x06mounts\x18\x06 \x03(\v2%.onprem_ai.platform.v1.ContainerMountR\x06mounts\x128\n" +
-	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\x8c\x02\n" +
+	"\x05error\x18\a \x01(\v2\".onprem_ai.platform.v1.ErrorDetailR\x05error\"\xcd\x02\n" +
 	"\x12HostLogReadRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x129\n" +
@@ -16917,7 +16942,8 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"\x05since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x120\n" +
 	"\x05until\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05until\x12\x1b\n" +
 	"\tmax_lines\x18\x05 \x01(\rR\bmaxLines\x12\x1b\n" +
-	"\tmax_bytes\x18\x06 \x01(\rR\bmaxBytes\"\xef\x01\n" +
+	"\tmax_bytes\x18\x06 \x01(\rR\bmaxBytes\x12?\n" +
+	"\x1cinference_service_replica_id\x18\a \x01(\tR\x19inferenceServiceReplicaId\"\xef\x01\n" +
 	"\x11HostLogReadResult\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12;\n" +
@@ -17238,12 +17264,13 @@ const file_onprem_ai_platform_v1_inference_management_proto_rawDesc = "" +
 	"!TERMINATION_MECHANISM_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aTERMINATION_MECHANISM_NONE\x10\x01\x12 \n" +
 	"\x1cTERMINATION_MECHANISM_SIGNAL\x10\x02\x12#\n" +
-	"\x1fTERMINATION_MECHANISM_CONTAINER\x10\x03*v\n" +
+	"\x1fTERMINATION_MECHANISM_CONTAINER\x10\x03*\xa5\x01\n" +
 	"\aHostLog\x12\x18\n" +
 	"\x14HOST_LOG_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fHOST_LOG_INFERENCE_NODE_SERVICE\x10\x01\x12\x13\n" +
 	"\x0fHOST_LOG_KERNEL\x10\x02\x12\x17\n" +
-	"\x13HOST_LOG_OOM_DAEMON\x10\x03*\xae\x02\n" +
+	"\x13HOST_LOG_OOM_DAEMON\x10\x03\x12-\n" +
+	")HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT\x10\x04*\xae\x02\n" +
 	"\x10ConsoleLogSource\x12\"\n" +
 	"\x1eCONSOLE_LOG_SOURCE_UNSPECIFIED\x10\x00\x12+\n" +
 	"'CONSOLE_LOG_SOURCE_NODE_SOFTWARE_UPDATE\x10\x01\x12'\n" +

@@ -285,15 +285,24 @@ def read_skill(name: str, skills_dir: Path = SKILLS_DIR) -> Skill | None:
     return _read_skill(skill_dir)
 
 
-#: How a skill points to a document, said once for every reader: the answers below and
+#: Where an agent reports what these tools cannot do, or what would make them cheaper to
+#: use: the platform's public issue tracker.
+IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
+
+#: How to follow a skill, and what to do when a step seems to need more than the control
+#: plane's tools, said once for every reader: the answers below and
 #: the DevOps agent's prompt name it the same way.
 HOW_TO_FOLLOW_A_SKILL = (
-    "A skill names the control plane commands to run as `<area>_read` or "
-    "`<area>_change` with an operation, the tools the MCP endpoint offers. A pointer "
-    "docs:<group>/<topic>/<file>.md is a document: read it with docs_read, operation "
-    "content (GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when "
-    "the step you are on needs its detail. A pointer without a topic, "
-    "docs:<group>/<file>.md, is read without the topic parameter."
+    "`<area>_read`, `<area>_change`: MCP tools, called with an operation. "
+    "docs:<group>/<topic>/<file>.md: a document, read with docs_read, operation content "
+    "(GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when the step "
+    "needs its detail; docs:<group>/<file>.md: same, no topic. Before you first call an "
+    "operation, look up its schema with describe_operation (area, operation): a skill names "
+    "operations, not their arguments. Control plane tools only, no "
+    "SSH: the document names the operation. No operation for a step = platform defect "
+    "(missing permission is not): tell operator, search "
+    f"{IMPROVEMENT_ISSUES_URL}, offer comment or issue, no names, addresses or data of this "
+    "installation. Workaround only if operator agrees; report it as one."
 )
 
 

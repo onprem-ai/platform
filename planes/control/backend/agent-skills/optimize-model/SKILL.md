@@ -96,8 +96,9 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
    until ready. No start: read the replica's log, record why, set the value back, next lever.
 3. Repeat the answer checks the change can affect.
 4. Probe at the agreed levels: 1, a middle and a high one.
-5. Read the engine's figures: KV cache size and use, running and waiting requests,
-   speculative acceptance.
+5. Read the engine's figures for the probe's time (`time_series_read`, operation `query`;
+   the guide's "The engine's figures" has the queries): KV cache size and use, running and
+   waiting requests, preemptions, speculative acceptance.
 6. Keep only a win above the noise where the goal needs it. Stop a direction that loses at
    every level; bracket a numeric winner with one value on each side. Wins at one end, loses at
    the other: look for a load-adaptive option first, and check the engine supports the

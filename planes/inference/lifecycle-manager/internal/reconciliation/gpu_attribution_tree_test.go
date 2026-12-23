@@ -130,6 +130,10 @@ func (e *realTreeEngineExecutor) ExitCode() *int {
 func (e *realTreeEngineExecutor) Stderr() string      { return "" }
 func (e *realTreeEngineExecutor) CommandLine() string { return "engine-tree" }
 
+func (e *realTreeEngineExecutor) RecentOutput() ([]engines.OutputLine, error) {
+	return nil, engines.ErrOutputNotCaptured
+}
+
 func (e *realTreeEngineExecutor) FollowOutput(int) ([]string, *engines.OutputSubscription, error) {
 	return nil, nil, engines.ErrOutputNotCaptured
 }

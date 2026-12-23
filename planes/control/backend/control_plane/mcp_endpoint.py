@@ -73,7 +73,7 @@ one real-time transport stays Socket.IO (CLAUDE.md, transport boundaries).
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
@@ -93,7 +93,12 @@ from starlette.requests import Request
 from starlette.routing import BaseRoute, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from control_plane.agent_skills import SkillPlacement, list_skill_placements, read_skill
+from control_plane.agent_skills import (
+    IMPROVEMENT_ISSUES_URL,
+    SkillPlacement,
+    list_skill_placements,
+    read_skill,
+)
 from control_plane import database
 from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
@@ -696,21 +701,11 @@ _GENERIC_JMESPATH_EXAMPLE = "<list>[?<field>=='<value>'].{a: <field_a>, b: <fiel
 def _jmespath_property(
     example: str | None = None, *, of_operation: str | None = None
 ) -> dict[str, Any]:
-    """The ``jmespath`` argument, described in two sentences: what it does with an example
-    over real field names (this tool's own, or for an area tool one of its operations',
-    when known), and what a wrong path costs. The longer explanation is in the server
-    instructions, once."""
-    if example is None:
-        over = "the answer"
-    elif of_operation is None:
-        over = "this tool's answer"
-    else:
-        over = f"any operation's answer; for `{of_operation}`"
-    description = (
-        f"Optional. A JMESPath expression (jmespath.org, not jq) over {over}, so only what "
-        f"you need is returned, e.g. `{example or _GENERIC_JMESPATH_EXAMPLE}`. A wrong path "
-        "answers the answer's fields; omit it for the whole answer."
-    )
+    """The ``jmespath`` argument, described by one example over real field names (this
+    tool's own, or for an area tool one of its operations', when known). What it does and
+    what a wrong path costs is in the server instructions, once."""
+    where = f" for {of_operation}" if of_operation is not None else ""
+    description = f"JMESPath{where}: {example or _GENERIC_JMESPATH_EXAMPLE}"
     return {
         "type": "string",
         "maxLength": MAXIMUM_EXPRESSION_CHARACTERS,
@@ -1165,23 +1160,14 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             ]
             if not operations:
                 continue
+            # No descriptions here: these properties are the same on every tool, and every
+            # session pays for each copy. The instructions say it once.
             properties: dict[str, Any] = {
                 "operation": {
                     "type": "string",
                     "enum": sorted(each.operation for each in operations),
-                    "description": (
-                        f"The operation to run. {DESCRIBE_OPERATION_TOOL} with only `area` "
-                        "lists them, with what each does and its arguments."
-                    ),
                 },
-                "arguments": {
-                    "type": "object",
-                    "description": (
-                        "The operation's arguments, as its input schema names "
-                        f"them ({DESCRIBE_OPERATION_TOOL} answers it). An "
-                        "operation without arguments takes {}."
-                    ),
-                },
+                "arguments": {"type": "object"},
             }
             if kind == "read":
                 # The example comes from this area's own answers -- its overview's when it
@@ -1504,10 +1490,6 @@ def _procedure(
     return f"{head}\n\n{skill.body}"
 
 
-#: Where an agent reports what would make these tools cheaper to use: the platform's
-#: public issue tracker.
-IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
-
 #: The most characters of the whole ``initialize`` answer, JSON-RPC envelope included
 #: (issue #60): an agent that reads only its first 1500 characters reads all of it.
 MAXIMUM_INITIALIZE_CHARACTERS = 1500
@@ -1526,10 +1508,10 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
         read_skill_call = "agent_skills_read, operation get, argument name"
         docs = "docs_read operation content (group guides, topic automation, file apis-and-cli.md)"
         tools = (
-            "Tools: <area>_read and <area>_change, called with operation and arguments. "
-            "describe_operation with only area lists an area's operations; with operation "
-            "it answers one (arguments, answer schema). Read little: overview first, then "
-            "get; jmespath beside arguments keeps only the fields you need."
+            "Tools: <area>_read, <area>_change; pass operation, arguments. "
+            "describe_operation: area alone = its operations; with operation = arguments, "
+            "answer. Read little: overview, then get; jmespath (not jq) = only fields you "
+            "need, wrong path answers the fields."
         )
     else:
         read_skill_call = "agent_skills_get, argument name"
@@ -1540,13 +1522,12 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
             "<area>_get; every read takes jmespath to keep only the fields you need."
         )
     return (
-        "onprem.ai control plane. Before a task below or any change, read its skill "
-        f"and follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
-        f"{tools} Confirm a destructive operation with the user first. More (live "
-        f"snapshots, HTTP API, OpenAPI): {docs}. If these tools cost you needless calls (a missing "
-        "filter, a misleading answer, a workaround), tell the user and offer an issue at "
-        f"{IMPROVEMENT_ISSUES_URL}: what you tried, what came back, the fix; no names, "
-        "addresses or data of this installation."
+        "onprem.ai control plane. Before a task below or any change: read its skill, "
+        f"follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
+        f"{tools} Destructive operation: user confirms first. Use these tools alone, no SSH. "
+        f"Step impossible or calls wasted: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
+        "(tried, got, fix; no names, addresses or data of this installation). More (live "
+        f"snapshots, HTTP API, OpenAPI): {docs}."
     )
 
 
@@ -2185,7 +2166,8 @@ class _RequireControlPlaneApiKey:
     Every request to the endpoint -- ``initialize``, ``tools/list``, a tool call --
     passes only with a key that verifies: known, not revoked, not expired, its account
     active and allowed by the single sign-on rule (``control_plane.auth``, the check
-    every route makes). Anything else is answered here with HTTP 401, the
+    every route makes). Anything else is answered here with HTTP 401 (429 when the
+    address presented too many wrong keys), the
     ``WWW-Authenticate`` challenge an MCP client expects and the reason, and never
     reaches the protocol layer, so the tool list is answered to nobody without a key
     that works. The route call behind a tool still verifies the key itself.
@@ -2217,20 +2199,31 @@ class _RequireControlPlaneApiKey:
             # The database the routes themselves read, looked up per request.
             await verify_bearer_control_plane_api_key(request, database.session_factory)
         except HTTPException as refused:
-            await self._refuse(send, refused.status_code, refused.detail)
+            await self._refuse(send, refused.status_code, refused.detail, refused.headers)
             return
         await self._app(scope, receive, send)
 
     @staticmethod
-    async def _refuse(send: Send, status_code: int, detail: Any) -> None:
+    async def _refuse(
+        send: Send,
+        status_code: int,
+        detail: Any,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        """Answer the refusal with its own headers (a 429's ``Retry-After``); without
+        any, with the challenge a 401 needs."""
         body = json.dumps({"detail": detail}).encode("utf-8")
+        refusal_headers = headers or {"WWW-Authenticate": "Bearer"}
         await send(
             {
                 "type": "http.response.start",
                 "status": status_code,
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"www-authenticate", b"Bearer"),
+                    *(
+                        (name.lower().encode("ascii"), value.encode("ascii"))
+                        for name, value in refusal_headers.items()
+                    ),
                     (b"content-length", str(len(body)).encode("ascii")),
                 ],
             }

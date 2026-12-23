@@ -40,8 +40,10 @@ metadata:
 - Look for related failures in the same window: `error_reports_read`, operation
   `overview`, and the audit log (`audit_log_read`, operation `list`) for a change just
   before the alert (a deploy, a restart, a settings change).
-- For one model: the replica's log (`logs_read`, operation `list`), its containers
-  (`inference_nodes_containers_read`, operation `inspect`) and the processes on its GPUs
+- For one model: what the replica printed at the alert's time (`logs_read`, operation
+  `read`, with the replica's id), its deployment log (`logs_read`, operation
+  `list`), its containers (`inference_nodes_containers_read`, operation `inspect`) and
+  the processes on its GPUs
   (`inference_nodes_compute_devices_read`, operation `inspect_processes`).
   docs:guides/models-and-deployments/model-logs.md says where each log is.
 

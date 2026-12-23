@@ -2434,6 +2434,10 @@ func (e *scenarioEngineExecutor) Stderr() string {
 // FollowOutput returns the engine's captured output for a console log
 // follow: the newest lines, then every later one. An adopted engine
 // answers ErrOutputNotCaptured: this process holds no pipe to it.
+func (e *scenarioEngineExecutor) RecentOutput() ([]engines.OutputLine, error) {
+	return nil, engines.ErrOutputNotCaptured
+}
+
 func (e *scenarioEngineExecutor) FollowOutput(historyLineCount int) ([]string, *engines.OutputSubscription, error) {
 	if e.adopted {
 		return nil, nil, engines.ErrOutputNotCaptured

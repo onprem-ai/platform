@@ -9,9 +9,11 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // dockerFrame is one multiplexed log frame: the stream type, three zero
@@ -162,5 +164,38 @@ func TestFollowLogDecoderCutsAnEndlessLineAtTheBound(t *testing.T) {
 	decoder.flush()
 	if len(lines) != 2 || len(lines[0].Text) != followLineMaximumBytes || len(lines[1].Text) != 10 {
 		t.Fatalf("got %d lines, want the bound's piece and the rest", len(lines))
+	}
+}
+
+func TestReadContainerLogsAnswersTheWindowsLinesWithTheirTimes(t *testing.T) {
+	queries := make(chan url.Values, 1)
+	client := newEngineTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		queries <- r.URL.Query()
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(dockerFrame(1, "2026-12-01T07:51:43.123456789Z loading weights\n"))
+		_, _ = w.Write(dockerFrame(2, "2026-12-01T07:51:44.000000000Z \n2026-12-01T07:51:45.000000000Z out of memory\n"))
+	})
+	since := time.Date(2026, 12, 1, 7, 45, 0, 0, time.UTC)
+	var lines []TimedLogLine
+	err := client.ReadContainerLogs(context.Background(), "c1",
+		ContainerLogWindow{Since: since, Until: since.Add(time.Hour), Tail: 11},
+		func(line TimedLogLine) { lines = append(lines, line) })
+	if err != nil {
+		t.Fatalf("ReadContainerLogs() = %v", err)
+	}
+	query := <-queries
+	for name, want := range map[string]string{
+		"timestamps": "1", "tail": "11", "since": "1796111100.000000000", "until": "1796114700.000000000", "follow": "",
+	} {
+		if got := query.Get(name); got != want {
+			t.Errorf("query %s = %q, want %q", name, got, want)
+		}
+	}
+	if len(lines) != 2 || lines[0].Text != "loading weights" || lines[1].Text != "out of memory" ||
+		lines[1].Stream != LogStreamStderr {
+		t.Fatalf("lines = %+v", lines)
+	}
+	if want := time.Date(2026, 12, 1, 7, 51, 43, 123456789, time.UTC); !lines[0].At.Equal(want) {
+		t.Fatalf("the first line's time = %s, want %s", lines[0].At, want)
 	}
 }

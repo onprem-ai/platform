@@ -1228,8 +1228,8 @@ async def test_the_area_listing_names_the_overview_first_and_marks_where_to_star
     assert "}], total}." in first_line
     # Each area's jmespath example is over that area's own answers.
     catalog_jmespath = tools["model_catalog_read"].input_schema["properties"]["jmespath"]
-    assert "for `deploy_profiles_list`" in catalog_jmespath["description"]
-    assert "e.g. `deploy_profiles[].{" in catalog_jmespath["description"]
+    assert "for deploy_profiles_list" in catalog_jmespath["description"]
+    assert ": deploy_profiles[].{" in catalog_jmespath["description"]
     list_line = next(line for line in listing.splitlines() if line.startswith("- list:"))
     assert "start with operation `overview`" in list_line
     # Each line names the operation's arguments, so a call needs no lookup either.
@@ -1274,9 +1274,8 @@ async def test_a_flat_read_tool_carries_a_jmespath_example_over_its_own_answer(h
         "description"
     ]
     # The tool's own example over real field names, in two short sentences.
-    assert "over this tool's answer" in jmespath_description
     assert (
-        "e.g. `inference_nodes[].{inference_node_id: inference_node_id, display_name: "
+        "JMESPath: inference_nodes[].{inference_node_id: inference_node_id, display_name: "
         "display_name" in jmespath_description
     )
     assert len(jmespath_description) < 400
@@ -1467,7 +1466,8 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
     initialize answer, as served, fits, and the skills rule stands in its first 500."""
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
-    from control_plane.mcp_endpoint import IMPROVEMENT_ISSUES_URL, MAXIMUM_INITIALIZE_CHARACTERS
+    from control_plane.agent_skills import IMPROVEMENT_ISSUES_URL
+    from control_plane.mcp_endpoint import MAXIMUM_INITIALIZE_CHARACTERS
 
     async with main.run_mcp_session_manager(), AsyncClient(
         transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
@@ -1496,7 +1496,23 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             assert text.index(read_skill) < 500, path
             assert "deploy, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
+            assert "Use these tools alone, no SSH." in text
             assert "no names, addresses or data of this installation" in text
+
+
+#: The budget of one area tool in ``tools/list``, on average.
+MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL = 650
+
+
+async def test_the_tool_list_stays_small(harness) -> None:
+    """Every session of every agent loads the whole tool list, so a text that is the same
+    on each tool is said once, in the instructions."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    async with _mcp_client(main, control_plane_api_key) as client:
+        tools = (await client.list_tools()).tools
+    size = sum(len(tool.model_dump_json(by_alias=True, exclude_none=True)) for tool in tools)
+    assert size / len(tools) <= MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL, size
 
 
 async def test_every_tool_description_is_at_most_100_characters_and_names_its_skill(

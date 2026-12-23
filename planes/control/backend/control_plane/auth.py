@@ -22,6 +22,11 @@ from control_plane.audit import (
     record_refusal,
 )
 from control_plane.database import get_session
+from control_plane.failed_key_limit import (
+    FAILED_KEY_LIMIT,
+    FAILED_KEY_WINDOW_SECONDS,
+    failed_key_limit,
+)
 from control_plane.log_expectations import log_expected_exception
 from control_plane.models import ControlPlaneApiKeyRow, UserRoleRow, UserRow
 from control_plane.permissions import (
@@ -820,6 +825,32 @@ def _source_address_refusal(
     )
 
 
+def _too_many_failed_keys(source_address: str | None, retry_after_seconds: int) -> HTTPException:
+    """The 429 for a new key from an address that presented too many wrong ones. It says
+    that the key was not checked, so a right key is not taken for a wrong one."""
+    where = f"from {source_address}" if source_address is not None else "from this address"
+    minutes = max(1, round(FAILED_KEY_WINDOW_SECONDS / 60))
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=operator_message(
+            "The control plane API key was not checked.",
+            [
+                f"{FAILED_KEY_LIMIT} different control plane API keys that do not work came "
+                f"{where} in the last {minutes} minutes. Until that stops, only keys that "
+                "worked in the last day are checked from there, and this one did not. It may "
+                "be a right key."
+            ],
+            [
+                f"Try again with the same key in {retry_after_seconds} seconds.",
+                "If it happens again, ask an administrator to find the program that sends "
+                "the wrong keys: the control plane's audit log lists its requests as "
+                "request.refused, with the address.",
+            ],
+        ),
+        headers={"Retry-After": str(retry_after_seconds)},
+    )
+
+
 async def _control_plane_api_key_user(
     control_plane_api_key: str, session: AsyncSession, source_address: str | None
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
@@ -950,7 +981,8 @@ async def git_http_user(request: Request, session: AsyncSession, required: Permi
     try:
         user = await _key_user(request, control_plane_api_key, session)
     except HTTPException as exc:
-        exc.headers = {"WWW-Authenticate": 'Basic realm="onprem.ai catalogs"'}
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            exc.headers = {"WWW-Authenticate": 'Basic realm="onprem.ai catalogs"'}
         raise
     if required.value not in user.permissions:
         raise permission_refusal(user, required)
@@ -962,16 +994,27 @@ async def _verified_control_plane_api_key_user(
 ) -> tuple[ControlPlaneApiKeyRow, UserRow]:
     """The key and the account it acts as, with the request marked for the error trace
     policy: authenticated, or rejected (the key does not verify: unknown, revoked,
-    expired, or presented from an address outside its limit). Every caller that
-    verifies a key comes through here, so the address the request came from is read in
-    this one place."""
+    expired, presented from an address outside its limit, or not checked because the
+    address presented too many wrong ones: ``control_plane.failed_key_limit``). Every
+    caller that verifies a key comes through here, so the address the request came from
+    is read, and its failed keys are counted, in this one place."""
+    source_address = source_address_of(request)
+    key_digest = hash_control_plane_api_key(control_plane_api_key)
+    retry_after_seconds = failed_key_limit.seconds_until_checked(source_address, key_digest)
+    if retry_after_seconds is not None:
+        mark_rejected(request.scope)
+        raise _too_many_failed_keys(source_address, retry_after_seconds)
     try:
         key_row, row = await _control_plane_api_key_user(
-            control_plane_api_key, session, source_address_of(request)
+            control_plane_api_key, session, source_address
         )
     except HTTPException:
         mark_rejected(request.scope)
         raise
+    except BaseException:
+        failed_key_limit.not_checked(source_address, key_digest)
+        raise
+    failed_key_limit.verified(source_address, key_digest)
     mark_authenticated(
         request.scope,
         authentication_method=AuthenticationMethod.CONTROL_PLANE_API_KEY,
@@ -995,7 +1038,8 @@ async def verify_bearer_control_plane_api_key(
     its account active and allowed by the single sign-on rule),
     with the request marked authenticated; raises the 401 with the reason otherwise,
     with the request marked rejected (unauthenticated when it carries no Authorization
-    header at all). A browser session is not read: the caller takes keys only. Refreshes
+    header at all), and the 429 with its ``Retry-After`` when the address presented too
+    many wrong keys. A browser session is not read: the caller takes keys only. Refreshes
     the key's ``last_used_at`` as every verification does, at most once a minute.
     """
     control_plane_api_key = _bearer_control_plane_api_key(request)

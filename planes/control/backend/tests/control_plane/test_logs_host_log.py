@@ -1,5 +1,6 @@
 """logs/read of a log of an inference node's machine: the node's own service, the kernel
-and the out-of-memory daemon, read from the node on request over a time window.
+and the out-of-memory daemon, read from the node on request over a time window, and what
+a running replica prints, read from the node the replica runs on.
 
 These tests pin the request's shape, that the node is asked for exactly the window and
 log named, that the grep options apply to its answer, and that every failure reaches the
@@ -28,6 +29,13 @@ from control_plane.host_log_read.domain import (
     OOM_DAEMON_NOT_INSTALLED_CODE,
     PERMISSION_DENIED_CODE,
     READ_FAILED_CODE,
+    REPLICA_OUTPUT_UNAVAILABLE_CODE,
+    REQUEST_INVALID_CODE,
+)
+from control_plane.models import (
+    DeploymentPlanRow,
+    DesiredInferenceServiceReplicaRow,
+    DesiredInferenceServiceRow,
 )
 from control_plane.permissions import Role
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
@@ -44,6 +52,13 @@ KERNEL_LINES = [
     "2026-12-01T07:51:52.000000Z kernel: Out of memory: Killed process 1540464 (systemd)",
     "2026-12-01T07:52:33.000000Z kernel: Out of memory: Killed process 3051524 (VLLM::Worker_TP)",
     "2026-12-01T07:53:00.000000Z kernel: NVRM: Xid 79",
+]
+
+REPLICA_ID = "___probe___-replica"
+REPLICA_LINES = [
+    "2026-12-01T07:51:43.000000Z vllm: INFO: 3 requests running",
+    "2026-12-01T07:51:44.000000Z router: listening",
+    "2026-12-01T07:51:45.000000Z vllm: ERROR: a request was preempted",
 ]
 
 Answer = Callable[[pb.HostLogReadRequest], pb.InferenceNodeMessage]
@@ -115,6 +130,13 @@ class Harness:
         self.inference_node_id = inference_node_id
         self.node = node
 
+    async def read_replica(self, replica_id: str | None = None, **options):
+        body = {
+            "log": {"inference_service_replica_id": replica_id or REPLICA_ID},
+            **options,
+        }
+        return await self.client.post("/api/v1/logs/read", json=body)
+
     async def read(self, host_log: str = "kernel", **options):
         body = {
             "log": {"inference_node_id": str(self.inference_node_id), "host_log": host_log},
@@ -135,6 +157,37 @@ async def harness(tmp_path, monkeypatch):
     engine, sessions = await create_sqlite_sessions(tmp_path / "host-log.sqlite")
     inference_node_id = uuid.uuid4()
     await add_connected_inference_node(sessions, inference_node_id)
+    now = datetime.now(UTC)
+    async with sessions() as session:
+        session.add(
+            DeploymentPlanRow(
+                deployment_plan_digest="tree-___probe___",
+                deployment_plan_format_version=1,
+                stored_at=now,
+            )
+        )
+        session.add(
+            DesiredInferenceServiceRow(
+                deployed_profile_snapshot_digest="tree-" + "0" * 64,
+                deploy_profile_digest="tree-" + "0" * 64,
+                inference_service_id="___probe___-service",
+                model_catalog_id="___probe___-catalog",
+                deploy_profile_path="___probe___-profile",
+                requested_at=now,
+                deploy_request_id=uuid.uuid4(),
+            )
+        )
+        await session.flush()
+        session.add(
+            DesiredInferenceServiceReplicaRow(
+                inference_service_replica_id=REPLICA_ID,
+                inference_service_id="___probe___-service",
+                inference_node_id=inference_node_id,
+                deployment_plan_digest="tree-___probe___",
+                requested_at=now,
+            )
+        )
+        await session.commit()
 
     async def override_get_session():
         async with sessions() as session:
@@ -180,6 +233,7 @@ async def test_the_node_is_asked_for_the_named_log_and_window_at_its_own_bounds(
         "kernel",
     ]
     assert answer["log"] == {
+        "inference_service_replica_id": None,
         "console_log_stream_id": None,
         "inference_node_id": str(harness.inference_node_id),
         "host_log": "kernel",
@@ -327,7 +381,7 @@ async def test_an_unknown_node_is_404_and_nothing_is_sent(harness: Harness) -> N
         ),
         (
             {"log": {"console_log_stream_id": str(uuid.uuid4())}, "since": SINCE},
-            "host_log only",
+            "since and until apply to",
         ),
         (
             {
@@ -338,7 +392,7 @@ async def test_an_unknown_node_is_404_and_nothing_is_sent(harness: Harness) -> N
                 },
                 "since": SINCE,
             },
-            "either console_log_stream_id",
+            "log names one log",
         ),
         ({"log": {"inference_node_id": "NODE", "host_log": "dmesg"}, "since": SINCE}, "kernel"),
     ],
@@ -367,3 +421,85 @@ async def test_an_error_report_submitter_may_not_read_a_host_log(harness: Harnes
     assert response.status_code == 403
     assert "inference-node-logs:read" in response.text
     assert harness.node.requests == []
+
+
+async def test_a_replicas_newest_output_is_read_without_a_window(harness: Harness) -> None:
+    harness.node.answer = answered(REPLICA_LINES)
+
+    response = await harness.read_replica(pattern="error", ignore_case=True, tail_lines=5)
+
+    assert response.status_code == 200, response.text
+    (sent,) = harness.node.requests
+    assert sent.host_log == pb.HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT
+    assert sent.inference_service_replica_id == REPLICA_ID
+    assert not sent.HasField("since") and not sent.HasField("until")
+    answer = response.json()
+    (line,) = answer["lines"]
+    assert (line["line_number"], line["output_source"], line["text"]) == (
+        3,
+        "vllm",
+        REPLICA_LINES[2],
+    )
+    assert answer["log_starts_at"] is None
+    assert datetime.fromisoformat(answer["log_ends_at"]) == OBSERVED_AT
+
+
+async def test_a_replicas_output_is_read_over_a_window(harness: Harness) -> None:
+    harness.node.answer = answered(REPLICA_LINES, cropped=True)
+
+    response = await harness.read_replica(since=SINCE, until=UNTIL)
+
+    assert response.status_code == 200, response.text
+    (sent,) = harness.node.requests
+    assert sent.since.ToDatetime(tzinfo=UTC) == datetime(2026, 12, 1, 7, 45, tzinfo=UTC)
+    assert sent.until.ToDatetime(tzinfo=UTC) == datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
+    assert response.json()["truncated"] is True
+
+
+async def test_a_replica_that_is_not_deployed_is_named_and_nothing_is_sent(
+    harness: Harness,
+) -> None:
+    response = await harness.read_replica("___probe___-gone")
+
+    assert response.status_code == 404
+    assert "___probe___-gone" in response.json()["detail"]
+    assert "logs/list" in response.json()["detail"]
+    assert harness.node.requests == []
+
+
+async def test_the_nodes_reason_for_no_output_reaches_the_caller(harness: Harness) -> None:
+    harness.node.answer = refused(
+        REPLICA_OUTPUT_UNAVAILABLE_CODE,
+        "The replica's output was not read.\nCause: nothing of it runs right now.",
+    )
+
+    response = await harness.read_replica()
+
+    assert response.status_code == 409
+    assert response.headers[REFUSAL_CODE_HEADER] == REPLICA_OUTPUT_UNAVAILABLE_CODE
+    assert "nothing of it runs right now" in response.json()["detail"]
+
+
+async def test_a_node_of_an_earlier_release_is_answered_with_the_update_step(
+    harness: Harness,
+) -> None:
+    harness.node.answer = refused(
+        REQUEST_INVALID_CODE, "No log was read.\nCause: the request names no start of its window."
+    )
+
+    response = await harness.read_replica()
+
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert "Fix: update the inference node under Servers" in detail
+    assert "names no start" not in detail
+
+
+async def test_a_replica_cannot_be_named_together_with_another_log(harness: Harness) -> None:
+    response = await harness.client.post(
+        "/api/v1/logs/read",
+        json={"log": {"inference_service_replica_id": REPLICA_ID, "host_log": "kernel"}},
+    )
+
+    assert response.status_code == 422
+    assert "log names one log" in response.text

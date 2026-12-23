@@ -205,6 +205,9 @@ func recordNodeDockerOperations(t *testing.T) []string {
 		"FollowContainerLogs": func() error {
 			return client.FollowContainerLogs(ctx, "probe___", 10, func(LogLine) {})
 		},
+		"ReadContainerLogs": func() error {
+			return client.ReadContainerLogs(ctx, "probe___", ContainerLogWindow{Tail: 10}, func(TimedLogLine) {})
+		},
 	}
 	// Every exported method of the client that can reach Docker is called
 	// above: a method added later fails here until it is, so the list of the

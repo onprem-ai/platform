@@ -42,11 +42,28 @@ A round is decided with a short probe, not the full benchmark: the full benchmar
 2. Redeploy the test service (`inference_services_change`, operation `redeploy`), and wait until its replica is ready.
 3. Repeat the answer checks the change could affect.
 4. Probe at the agreed levels.
-5. Read the engine's own figures: KV cache size and use, running and waiting requests, preemptions, the speculative acceptance rate.
+5. Read the engine's own figures for the time of the probe ([The engine's figures](#the-engines-figures)): KV cache size and use, running and waiting requests, preemptions, the speculative acceptance rate.
 6. Keep the change only when it wins where the goal needs it. Stop a direction when it loses at every level; when a numeric value wins, try one value on each side. When a setting wins at one end and loses at the other (one user against many), look for an option that adapts to the load, and check that the engine supports the combination.
 7. Write the round in the journal at once: the option, the value, the numbers, the engine's figures, and what you saw.
 
 A round where the engine does not start (out of GPU memory, a refused option) is a result too. Read the replica's log ([Model logs](./model-logs.md)), write down why, set the option back, and continue.
+
+## The engine's figures
+
+The API gateway reads them from each replica's engine every 15 seconds and stores them, so you can read them after the probe. Query them with `time_series_read`, operation `query` (`GET /api/v1/time-series/query`), at the end of the probe; replace the replica's id, and make the window in `[...]` as long as the probe, at least one minute.
+
+| Figure | Query |
+|---|---|
+| KV cache use, highest (0 to 1) | `max_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization{inference_service_replica_id="<id>"}[5m])` |
+| KV cache size in tokens | `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{inference_service_replica_id="<id>"}` |
+| Requests computed at once, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_running{inference_service_replica_id="<id>"}[5m])` |
+| Requests waiting in the engine, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_waiting{inference_service_replica_id="<id>"}[5m])` |
+| Preemptions in the window | `increase(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
+| Speculative acceptance rate (0 to 1) | `increase(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
+
+- Waiting requests with a KV cache near 1 mean that memory limits the replica. Waiting requests with a KV cache far below 1 mean that the engine's limit on parallel requests does.
+- Preemptions cost work twice: the engine drops a request's KV cache and computes it again. More than a few in a probe mean that the KV cache is too small for the load.
+- A figure without an answer is one the engine does not state. SGLang states no count of drafted tokens; the benchmark's `draft_acceptance_unavailable_reason` says the same.
 
 ## Engine options
 

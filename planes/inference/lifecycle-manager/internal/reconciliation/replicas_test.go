@@ -83,6 +83,10 @@ func (f *fakeEngineExecutor) Stderr() string { return "" }
 
 // FollowOutput answers as an adopted engine does: this fake captures no
 // output. The follow's own tests drive a capturing fake.
+func (f *fakeEngineExecutor) RecentOutput() ([]engines.OutputLine, error) {
+	return nil, engines.ErrOutputNotCaptured
+}
+
 func (f *fakeEngineExecutor) FollowOutput(int) ([]string, *engines.OutputSubscription, error) {
 	return nil, nil, engines.ErrOutputNotCaptured
 }

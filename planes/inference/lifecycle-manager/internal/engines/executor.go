@@ -385,6 +385,19 @@ func (e *Executor) FollowOutput(historyLineCount int) ([]string, *OutputSubscrip
 	return history, subscription, nil
 }
 
+// RecentOutput answers the captured lines of the engine's output with their
+// times, following nothing. It answers ErrOutputNotCaptured where
+// FollowOutput does.
+func (e *Executor) RecentOutput() ([]OutputLine, error) {
+	e.mu.Lock()
+	output := e.output
+	e.mu.Unlock()
+	if output == nil {
+		return nil, ErrOutputNotCaptured
+	}
+	return output.Recent(), nil
+}
+
 // CommandLine returns the full command line the engine was launched with.
 func (e *Executor) CommandLine() string {
 	e.mu.Lock()

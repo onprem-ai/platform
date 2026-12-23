@@ -30,6 +30,7 @@ from api_gateway.gateway_metrics import (
     validate_import_url,
 )
 from api_gateway.tunnel import GatewayRoute, InferenceTunnelRegistry, TunnelHttpResponseHead
+from api_gateway.usage_scan import JsonBufferingUsageScan
 
 REPLICA_JSON = b'{"choices": []}'
 
@@ -430,6 +431,53 @@ async def test_the_engines_reported_tokens_are_counted_on_the_passthrough_path(c
     )
 
 
+def _accounting(metrics: GatewayMetrics) -> RequestAccounting:
+    return RequestAccounting(
+        metrics=metrics,
+        operation="chat_completions",
+        api="openai",
+        request_bytes=10,
+        started_at=time.perf_counter(),
+    )
+
+
+async def _serve(metrics: GatewayMetrics, body: bytes) -> None:
+    async def answer() -> AsyncIterator[bytes]:
+        yield body
+
+    async for _chunk in _accounting(metrics).wrapped(answer(), 200, JsonBufferingUsageScan()):
+        pass
+
+
+async def test_the_cache_hit_rate_counts_only_responses_that_state_their_cached_tokens() -> None:
+    """An engine that states no cached count is unknown: it adds to the tokens, and to
+    neither side of the hit rate, or it would read as a cache that never answers."""
+    metrics = GatewayMetrics(registry=CollectorRegistry())
+    labels = 'api="openai",api_gateway_key_name="",operation="chat_completions",routing_model_id=""'
+
+    await _serve(metrics, b'{"usage":{"prompt_tokens":1000,"completion_tokens":1}}')
+    exposition = metrics.render()
+    assert f"onprem_ai_api_gateway_cached_input_tokens_total{{{labels}}}" not in exposition
+    assert f"onprem_ai_api_gateway_cache_reported_input_tokens_total{{{labels}}}" not in exposition
+
+    await _serve(
+        metrics,
+        b'{"usage":{"prompt_tokens":100,"completion_tokens":1,'
+        b'"prompt_tokens_details":{"cached_tokens":0}}}',
+    )
+    await _serve(
+        metrics,
+        b'{"usage":{"prompt_tokens":100,"completion_tokens":1,'
+        b'"prompt_tokens_details":{"cached_tokens":96}}}',
+    )
+    exposition = metrics.render()
+    assert f"onprem_ai_api_gateway_cached_input_tokens_total{{{labels}}} 96.0" in exposition
+    assert (
+        f"onprem_ai_api_gateway_cache_reported_input_tokens_total{{{labels}}} 200.0" in exposition
+    )
+    assert f'onprem_ai_api_gateway_tokens_total{{{labels},token_type="input"}} 1200.0' in exposition
+
+
 async def test_a_streaming_request_is_forwarded_with_usage_asked_for(client) -> None:
     """Every streaming request on the /v1 paths asks the engine to report usage, so the
     counts come from the engine and not from an estimate. The client's other stream
@@ -490,3 +538,42 @@ async def test_a_client_that_never_reads_the_whole_stream_is_counted_as_aborted(
     assert (
         'onprem_ai_api_gateway_in_flight_requests{operation="chat_completions"} 0.0' in exposition
     )
+
+
+def _waited(metrics: GatewayMetrics, seconds: float, reason: RejectionReason) -> None:
+    accounting = RequestAccounting(
+        metrics=metrics,
+        operation="chat_completions",
+        api="openai",
+        request_bytes=10,
+        started_at=time.perf_counter() - seconds,
+        api_gateway_key_name="operator-key",
+    )
+    accounting.record_routing_model("model-a")
+    accounting.rejected(reason)
+
+
+def test_how_long_a_client_waited_before_it_left_is_recorded() -> None:
+    """Many clients that leave after the same time are a client timeout: 300 seconds
+    falls into a bucket of its own, apart from a minute and from ten."""
+    metrics = GatewayMetrics()
+    _waited(metrics, 300.5, RejectionReason.CLIENT_DISCONNECTED)
+
+    labels = {
+        "operation": "chat_completions",
+        "routing_model_id": "model-a",
+        "api_gateway_key_name": "operator-key",
+        "outcome": "client_disconnected",
+    }
+    registry = metrics._registry
+    bucket = "onprem_ai_api_gateway_request_duration_seconds_bucket"
+    assert registry.get_sample_value(bucket, {**labels, "le": "300.0"}) == 0
+    assert registry.get_sample_value(bucket, {**labels, "le": "330.0"}) == 1
+    # Still one refusal and no handled request: it must not be counted twice.
+    assert "onprem_ai_api_gateway_requests_total{" not in metrics.render()
+
+
+def test_a_request_the_gateway_refused_records_no_duration() -> None:
+    metrics = GatewayMetrics()
+    _waited(metrics, 1, RejectionReason.CONCURRENCY_BUDGET)
+    assert "request_duration_seconds_bucket{" not in metrics.render()

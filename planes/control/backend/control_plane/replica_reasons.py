@@ -77,6 +77,8 @@ PROFILE_CHECK_HEADLINES: dict[str, str] = {
     "engine.kv-cache-dtype": "KV cache type",
     "engine.kv-cache-size-fixed": "KV cache size",
     "engine.prefix-caching": "Prefix caching off",
+    "engine.metrics": "No engine metrics",
+    "engine.cached-tokens-reported": "Cached tokens not stated",
     "runtime.measured-gpu-memory-missing": "VRAM not measured",
     "runtime.measured-gpu-memory-sum": "VRAM figures disagree",
     "runtime.engine-memory-booking": "Engine VRAM booking",

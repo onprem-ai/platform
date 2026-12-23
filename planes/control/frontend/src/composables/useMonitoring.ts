@@ -137,6 +137,22 @@ export interface KvCacheUtilizationResponse {
   timezone: string
 }
 
+export interface PrefixCacheFigures {
+  prompt_tokens: number
+  cached_prompt_tokens: number
+  /** 0 to 1; null when the window has no prompt. */
+  hit_rate: number | null
+}
+
+export interface RoutingModelPrefixCacheFigures extends PrefixCacheFigures {
+  routing_model_id: string
+  by_replica: (PrefixCacheFigures & { inference_service_replica_id: string })[]
+}
+
+export interface PrefixCacheHitRateResponse {
+  by_model: RoutingModelPrefixCacheFigures[]
+}
+
 export interface UnsuccessfulRequestsSegment {
   /** All requests of the segment, the successful ones included. */
   total_requests: number
@@ -280,7 +296,29 @@ export function useMonitoring() {
     }
   }
 
+  // Prefix cache hit rate per model and replica, from the engines' own counters. A
+  // model absent from the answer has an engine that states none: unknown, never 0 %.
+  const prefixCacheHitRate: Ref<PrefixCacheHitRateResponse | null> = ref(null)
+  const prefixCacheHitRateError: Ref<string | null> = ref(null)
+
+  const fetchPrefixCacheHitRate = async (days: number = 3): Promise<void> => {
+    prefixCacheHitRateError.value = null
+    try {
+      const response = await axios.get<PrefixCacheHitRateResponse>(
+        `${API_BASE}/prefix-cache-hit-rate`,
+        { params: { days } },
+      )
+      prefixCacheHitRate.value = response.data
+    } catch (err: unknown) {
+      prefixCacheHitRateError.value = formatApiErrorWithReport(err)
+      console.error('Failed to fetch the prefix cache hit rate:', err)
+    }
+  }
+
   return {
+    prefixCacheHitRate,
+    prefixCacheHitRateError,
+    fetchPrefixCacheHitRate,
     tokenUsage,
     loading,
     error,

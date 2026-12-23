@@ -13,6 +13,7 @@ type replicaTelemetryReads struct {
 	gpuUsage             []*platformv1.ReplicaGpuUsage
 	healthCheckDurations []ReplicaHealthCheckDuration
 	containerProcesses   []ReplicaContainerProcess
+	engineAddresses      []ReplicaEngineAddress
 }
 
 // publishTelemetryReadsLocked publishes the telemetry reads of one status
@@ -24,6 +25,7 @@ func (r *ReplicaReconciler) publishTelemetryReadsLocked(join gpuAttributionJoin)
 		gpuUsage:             r.replicaGPUUsageLocked(join),
 		healthCheckDurations: r.healthCheckDurationsLocked(),
 		containerProcesses:   r.containerProcessesLocked(),
+		engineAddresses:      r.engineAddressesLocked(),
 	})
 }
 

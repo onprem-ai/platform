@@ -89,6 +89,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ("GET", "/api/v1/usage/gateway/passthrough-request-usage"),
         ("GET", "/api/v1/usage/gateway/unsuccessful-requests-timeline"),
         ("GET", "/api/v1/usage/gateway/kv-cache-utilization"),
+        ("GET", "/api/v1/usage/prefix-cache-hit-rate"),
         ("GET", "/api/v1/usage/gpu/power-usage"),
     }
     assert expected <= routes

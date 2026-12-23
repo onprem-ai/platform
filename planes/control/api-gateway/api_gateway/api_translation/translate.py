@@ -264,9 +264,22 @@ def openai_response_to_anthropic(
         model=original_model,
         stop_reason=stop_reason,
         usage=AnthropicUsage(
-            input_tokens=usage.prompt_tokens, output_tokens=usage.completion_tokens
+            input_tokens=_uncached_prompt_tokens(usage),
+            output_tokens=usage.completion_tokens,
+            cache_read_input_tokens=_cached_prompt_tokens(usage),
         ),
     )
+
+
+def _cached_prompt_tokens(usage: OpenAiUsage) -> int | None:
+    """What the engine's prefix cache answered, None when the engine does not state it."""
+    return usage.prompt_tokens_details.cached_tokens if usage.prompt_tokens_details else None
+
+
+def _uncached_prompt_tokens(usage: OpenAiUsage) -> int:
+    """Anthropic's ``input_tokens``: the prompt without what the cache answered, where
+    OpenAI's ``prompt_tokens`` is the whole prompt."""
+    return max(usage.prompt_tokens - (_cached_prompt_tokens(usage) or 0), 0)
 
 
 def _tool_call_arguments_as_object(
@@ -329,8 +342,8 @@ class OpenAiToAnthropicStreamState:
     # The deferred finish (see module docstring): stop_reason and the final usage are
     # held until the stream really ends so message_delta can carry real token counts.
     pending_stop_reason: str | None = None
-    #: Exact completion tokens, once the engine reports them; zero until then.
-    pending_output_tokens: int = 0
+    #: The engine's exact usage, once it reports it.
+    pending_usage: OpenAiUsage | None = None
     finish_seen: bool = False
     finished: bool = False
 
@@ -394,7 +407,7 @@ def openai_chunk_to_anthropic_events(
     # Usage may ride on the finish chunk (some engines) or on a later choices-empty chunk
     # (OpenAI's documented include_usage shape). Either way it is remembered, not spent.
     if chunk.usage is not None and state.finish_seen:
-        state.pending_output_tokens = chunk.usage.completion_tokens
+        state.pending_usage = chunk.usage
     return events
 
 
@@ -440,25 +453,34 @@ def _tool_call_events(tool_call: OpenAiToolCallDelta, state: OpenAiToAnthropicSt
     return events
 
 
-def anthropic_finish_events(
-    state: OpenAiToAnthropicStreamState, *, output_tokens: int
-) -> list[AnthropicStreamEvent]:
+def anthropic_finish_events(state: OpenAiToAnthropicStreamState) -> list[AnthropicStreamEvent]:
     """The deferred close of the message: message_delta with the real usage, then stop.
 
-    Called exactly once, when the upstream stream ends. ``output_tokens`` is the exact
-    count when the engine reported one, and zero when it never did -- never an estimate,
-    because a client aggregating usage from a zero it cannot distinguish from a real zero
-    is still better off than one aggregating a guess.
+    Called exactly once, when the upstream stream ends. The usage is the engine's exact
+    one, the input counts included: ``message_start`` went out before the engine stated
+    any. An engine that never reported usage gets zero output tokens (the field is
+    required) and no input count -- never an estimate, because a client aggregating usage
+    from a zero it cannot distinguish from a real zero is still better off than one
+    aggregating a guess.
     """
     if state.finished:
         # A second close would append a second message_delta/message_stop pair to a
         # stream that already ended; the guard lives here, with the state it protects.
         return []
     state.finished = True
+    usage = state.pending_usage
     return [
         AnthropicMessageDeltaEvent(
             delta=AnthropicMessageDeltaData(stop_reason=state.pending_stop_reason),
-            usage=AnthropicDeltaUsage(output_tokens=output_tokens),
+            usage=(
+                AnthropicDeltaUsage(output_tokens=0)
+                if usage is None
+                else AnthropicDeltaUsage(
+                    input_tokens=_uncached_prompt_tokens(usage),
+                    output_tokens=usage.completion_tokens,
+                    cache_read_input_tokens=_cached_prompt_tokens(usage),
+                )
+            ),
         ),
         AnthropicMessageStopEvent(),
     ]

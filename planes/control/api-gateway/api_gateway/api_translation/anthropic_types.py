@@ -358,9 +358,14 @@ class AnthropicMessageDeltaData(BaseModel):
 
 
 class AnthropicDeltaUsage(BaseModel):
+    """The message's final usage. The input counts appear only when the engine stated
+    them."""
+
     model_config = _EXACT
 
+    input_tokens: int | None = None
     output_tokens: int
+    cache_read_input_tokens: int | None = None
 
 
 class AnthropicMessageDeltaEvent(BaseModel):
@@ -464,7 +469,7 @@ def anthropic_event_wire(event: AnthropicStreamEvent) -> tuple[str, dict[str, An
                     "stop_reason": event.delta.stop_reason,
                     "stop_sequence": None,
                 },
-                "usage": {"output_tokens": event.usage.output_tokens},
+                "usage": event.usage.model_dump(exclude_none=True),
             },
         )
     if isinstance(event, AnthropicMessageStopEvent):

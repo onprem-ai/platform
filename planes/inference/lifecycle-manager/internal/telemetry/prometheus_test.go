@@ -17,6 +17,7 @@ import (
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/dcgm"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginetokens"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/reconciliation"
 )
 
@@ -699,6 +700,40 @@ func TestMetricsRenderHealthCheckDurationsPerReplicaContainer(t *testing.T) {
 	want := `onprem_ai_inference_service_replica_health_check_duration_seconds{inference_node_id="node-1",inference_service_id="svc-1",inference_service_replica_id="replica-1",routing_model_id="qwen3.8-flash-next",container_name="inference"} 1.5`
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("exposition lacks %q:\n%s", want, rendered)
+	}
+}
+
+// A count the engine does not state is absent, never a zero.
+func TestMetricsRenderEngineTokensPerReplica(t *testing.T) {
+	computed, cached := 1500.0, 12345678.0
+	engine := reconciliation.ReplicaEngineAddress{
+		InferenceServiceID: "svc-1", InferenceServiceReplicaID: "replica-1", RoutingModelID: "qwen3.8-flash-next",
+	}
+	other := engine
+	other.InferenceServiceReplicaID = "replica-2"
+	metrics := NewMetrics("node-1")
+	metrics.SetEngineTokens(func() []enginetokens.Reading {
+		return []enginetokens.Reading{
+			{Engine: engine, Counts: enginetokens.Counts{PromptComputed: &computed, PromptCached: &cached}},
+			{Engine: other, Counts: enginetokens.Counts{Generated: &computed}},
+		}
+	})
+
+	rendered := string(metrics.Render())
+
+	labels := `inference_node_id="node-1",inference_service_id="svc-1",inference_service_replica_id="replica-1",routing_model_id="qwen3.8-flash-next"`
+	for _, want := range []string{
+		"# TYPE onprem_ai_inference_service_replica_engine_prompt_tokens_total counter\n",
+		`onprem_ai_inference_service_replica_engine_prompt_tokens_total{` + labels + `,prompt_token_source="computed"} 1500` + "\n",
+		`onprem_ai_inference_service_replica_engine_prompt_tokens_total{` + labels + `,prompt_token_source="cached"} 1.2345678e+07` + "\n",
+		`onprem_ai_inference_service_replica_engine_generated_tokens_total{` + strings.Replace(labels, "replica-1", "replica-2", 1) + `} 1500` + "\n",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("exposition lacks %q:\n%s", want, rendered)
+		}
+	}
+	if count := strings.Count(rendered, "engine_prompt_tokens_total{"); count != 2 {
+		t.Fatalf("%d prompt token samples, want none for the replica whose engine states none:\n%s", count, rendered)
 	}
 }
 

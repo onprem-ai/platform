@@ -39,7 +39,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
   (docs:guides/models-and-deployments/model-logs.md says which is which). Find the deployment log with
   `logs_read`, operation `list`, and search it with `logs_read`, operation `read`, which
   filters like grep, head and tail (for example for error, Traceback or out of memory).
-  Never read a long log whole.
+  Never read a long log whole. What the running replica prints now is the same operation,
+  with the log named by the replica's id: its last lines, or those around the time of the
+  failure.
 - Its containers: `inference_nodes_containers_read`, operation `inspect`: state, exit
   code, out of memory, restarts.
 - What runs on its GPUs: `inference_nodes_compute_devices_read`, operation

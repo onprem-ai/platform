@@ -14,11 +14,13 @@ import (
 const EngineOutputSourceName = "engine"
 
 // EngineOutputFollower is a direct-process engine's captured output
-// (implemented by engines.Executor): the newest lines, then every later one.
-// It answers engines.ErrOutputNotCaptured for an engine adopted after a
-// restart of the inference node's service.
+// (implemented by engines.Executor): the newest lines, then every later one
+// (FollowOutput), or the captured lines alone (RecentOutput). Both answer
+// engines.ErrOutputNotCaptured for an engine adopted after a restart of the
+// inference node's service.
 type EngineOutputFollower interface {
 	FollowOutput(historyLineCount int) ([]string, *engines.OutputSubscription, error)
+	RecentOutput() ([]engines.OutputLine, error)
 }
 
 // ReplicaContainerOutput is one container a container replica runs: the

@@ -1,8 +1,8 @@
 // Package hostlog reads the logs of the machine the inference node runs on:
 // the system journal on Linux, the unified log on macOS. It is the node's one
 // journal reader. The control plane's HostLogReadRequest reads one of them
-// (the node's own service, the kernel, or the out-of-memory daemon) through
-// New; the node's error reports read the kernel's lines of a boot that
+// (the node's own service, the kernel, the out-of-memory daemon, or what a
+// running replica printed, which internal/replicaoutput reads) through New; the node's error reports read the kernel's lines of a boot that
 // ended, a dead process's own lines and the out-of-memory killer's lines
 // through ReadJournal, InstalledOutOfMemoryDaemons and ReadMacOSLog. Every
 // read runs as the node's own service account, bounded by its window, a line
@@ -53,6 +53,7 @@ const (
 	notAServiceCode                = "host-log-not-a-service"
 	unsupportedOperatingSystemCode = "host-log-unsupported-operating-system"
 	requestInvalidCode             = "host-log-request-invalid"
+	replicaOutputUnavailableCode   = "host-log-replica-output-unavailable"
 )
 
 // JournalReadGroup is the group whose members may read the system journal
@@ -80,6 +81,9 @@ const (
 	// rawLineMaximumBytes caps one journal entry as read, before it is
 	// decoded, so a pathological entry cannot grow this process's memory.
 	rawLineMaximumBytes = 256 * 1024
+	// lineTimeLayout writes a line's time, in UTC: one width for every line,
+	// so lines compare by time as text.
+	lineTimeLayout = "2006-01-02T15:04:05.000000Z"
 	// stderrMaximumBytes caps the reader's own error text kept for a refusal.
 	stderrMaximumBytes = 16 * 1024
 )
@@ -121,6 +125,9 @@ type Dependencies struct {
 	// JournalReadGroup, for the permission refusal's fix; nil asks this
 	// machine's group database.
 	JournalReadGroupExists func() bool
+	// ReplicaOutput reads what a replica's processes printed; nil on a node
+	// that was built without one refuses that log.
+	ReplicaOutput ReplicaOutputReader
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -268,6 +275,9 @@ func refused(code, what string, cause string, fix ...string) *refusal {
 }
 
 func (r *reader) read(ctx context.Context, request *platformv1.HostLogReadRequest) (*platformv1.HostLogReadResult, *refusal) {
+	if request.GetHostLog() == platformv1.HostLog_HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT {
+		return r.readReplicaOutput(ctx, request)
+	}
 	window, invalid := windowOf(request, r.dependencies.Now())
 	if invalid != nil {
 		return nil, invalid
@@ -538,6 +548,8 @@ func logName(hostLog platformv1.HostLog) string {
 		return "kernel log"
 	case platformv1.HostLog_HOST_LOG_OOM_DAEMON:
 		return "out-of-memory daemon's log"
+	case platformv1.HostLog_HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT:
+		return "replica's output"
 	default:
 		return "log"
 	}
@@ -578,7 +590,7 @@ func formatJournalEntry(raw []byte) (string, bool) {
 	message := messageText(entry.Message)
 	when := "time-not-recorded"
 	if microseconds, err := strconv.ParseInt(entry.RealtimeTimestamp, 10, 64); err == nil {
-		when = time.UnixMicro(microseconds).UTC().Format("2006-01-02T15:04:05.000000Z")
+		when = time.UnixMicro(microseconds).UTC().Format(lineTimeLayout)
 	}
 	identifier := entry.SyslogIdentifier
 	if identifier == "" {

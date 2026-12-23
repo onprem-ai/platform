@@ -55,6 +55,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/publicaddress"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/reconciliation"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/replicajobs"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/replicaoutput"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/state"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/telemetry"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/updater"
@@ -1452,6 +1453,15 @@ func runNode(args []string) error {
 	if layout, layoutErr := installer.LayoutFor(runtime.GOOS); layoutErr == nil {
 		hostLogDependencies.ServiceUnit = layout.ServiceLabel
 	}
+	// What a running replica printed, read once through the same Docker
+	// client a follow uses.
+	replicaOutputDependencies := replicaoutput.Dependencies{
+		ReplicaOutputSources: replicaReconciler.ReplicaOutputSources,
+	}
+	if engineClient != nil {
+		replicaOutputDependencies.Containers = engineClient
+	}
+	hostLogDependencies.ReplicaOutput = replicaoutput.New(replicaOutputDependencies)
 	client.SetHostLogReader(hostlog.New(hostLogDependencies))
 	// The one-off jobs the control plane runs next to a replica: a
 	// deployment plan whose one service runs once on the replica's own

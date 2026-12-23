@@ -63,6 +63,7 @@ type engineExecutor interface {
 	// FollowOutput is the engine's captured output for a console log
 	// follow; ErrOutputNotCaptured for an adopted engine.
 	FollowOutput(historyLineCount int) ([]string, *engines.OutputSubscription, error)
+	RecentOutput() ([]engines.OutputLine, error)
 	CommandLine() string
 	PID() int
 	// StartTicks is the engine process's start identity, persisted with the

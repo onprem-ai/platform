@@ -220,11 +220,13 @@ lines in `docs/guides/models-and-deployments/measuring-gpu-memory.md`:
 1. **This change.** The block, its checks, the three permissions and the rename,
    `logs/list` and `logs/read` over the logs the control plane keeps, the skill and its
    guide.
-2. **A running replica's recent output, read once.** The inference node keeps the last
-   1000 lines of each process; a read asks for them over the management stream, a
-   process that crashed included (like `kubectl logs --previous`, the lines the error
-   report collector already gathers). Lines get their time, so `since` and `until`
-   arrive. A contract addition; extend `ConsoleLogFollowRequest` first.
+2. **A running replica's recent output, read once.** Built: `logs/read` with `log`
+   `{inference_service_replica_id}`, the newest lines or those of a time window, each with
+   its time. It extends `HostLogReadRequest` and not `ConsoleLogFollowRequest`: a live
+   follow drops lines a slow connection cannot take and cuts a line at 500 characters,
+   and an inference node of an earlier release would start a follow instead of refusing.
+   Still to come: the output of a process that crashed and was replaced (like
+   `kubectl logs --previous`).
 3. **The inference node's journals:** the lifecycle manager, root programs, the kernel
    by boot (`journalctl -b -1`), Docker, `nvidia-persistenced`, `nvidia-fabricmanager`,
    time sync. A fixed list of units, read by the inference node, redacted there. Reading

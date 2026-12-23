@@ -1,7 +1,7 @@
 ---
 title: Model logs
 order: 17
-description: Read a model's deployment log, even days later, follow a running model's live output from the Servers page, and read an inference node's own, kernel and out-of-memory daemon logs through the API.
+description: Read a model's deployment log, even days later, follow or search a running model's output, and read an inference node's own, kernel and out-of-memory daemon logs through the API.
 ---
 
 ## Where the logs are
@@ -67,6 +67,15 @@ search a file, which is how the DevOps agent reads them:
   `context_lines` (`-C`), `head_lines` and `tail_lines`. `"pattern": "error",
   "tail_lines": 20` is `grep error | tail -n 20`. An answer holds at most 2000 lines; a
   longer one says so and how to read on with `after_line_number`.
+
+The same `logs/read` reads what a running model prints now, without opening live logs:
+`"log": {"inference_service_replica_id": "..."}`, with the replica's id from
+`inference-services/list`. Start with `tail_lines` or a `pattern`: without `since` the
+inference node answers the newest lines, at most 10000. With `since` and `until` (RFC 3339
+with an offset) it answers the lines of that time, as far back as it still holds them.
+Each line starts with its time in UTC, and `output_source` names the container that
+printed it. The replica must be running and its inference node connected. A model that
+runs as a plain process, not in containers, answers its newest 2000 lines.
 
 The same `logs/read` also reads three logs of the machine an inference node runs on, over
 a time window, from the machine itself: `"log": {"inference_node_id": "...", "host_log":

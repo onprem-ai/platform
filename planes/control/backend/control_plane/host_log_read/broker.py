@@ -22,8 +22,11 @@ from control_plane.host_log_read.domain import (
     HOST_LOG_READ_DEADLINE_SECONDS,
     HOST_LOG_READ_MAXIMUM_BYTES,
     HOST_LOG_READ_MAXIMUM_LINES,
+    REQUEST_INVALID_CODE,
     HostLogName,
+    HostLogReadRefused,
     HostLogView,
+    ReplicaOutputReadUnsupported,
     host_log_from_protobuf,
 )
 from control_plane.inference_node_requests import PendingInferenceNodeAnswers
@@ -90,13 +93,66 @@ class HostLogReadBroker:
         deadline_seconds = (
             HOST_LOG_READ_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds
         )
-        request = pb.HostLogReadRequest(
-            request_id=str(uuid.uuid4()),
-            host_log=HOST_LOG_OF_NAME[host_log],
-            since=_timestamp(since),
-            max_lines=HOST_LOG_READ_MAXIMUM_LINES,
-            max_bytes=HOST_LOG_READ_MAXIMUM_BYTES,
+        return await self._ask(
+            sender,
+            inference_node_id,
+            pb.HostLogReadRequest(host_log=HOST_LOG_OF_NAME[host_log]),
+            log_words=f"its {host_log} log",
+            since=since,
+            until=until,
+            deadline_seconds=deadline_seconds,
         )
+
+    async def read_replica_output(
+        self,
+        sender: HostLogReadRequestSender,
+        inference_node_id: uuid.UUID,
+        *,
+        inference_service_replica_id: str,
+        since: datetime | None,
+        until: datetime | None,
+    ) -> HostLogView:
+        """Ask the node what the processes of one replica printed: the newest lines of the
+        window at the node's own bounds, whatever their age without ``since``.
+
+        Raises as ``read`` does, and ``ReplicaOutputReadUnsupported`` for a node of a
+        release before this read: it does not know the log and says the request is
+        invalid, which a node that knows it never says of this request.
+        """
+        try:
+            return await self._ask(
+                sender,
+                inference_node_id,
+                pb.HostLogReadRequest(
+                    host_log=pb.HOST_LOG_INFERENCE_SERVICE_REPLICA_OUTPUT,
+                    inference_service_replica_id=inference_service_replica_id,
+                ),
+                log_words=f"the output of replica {inference_service_replica_id}",
+                since=since,
+                until=until,
+                deadline_seconds=HOST_LOG_READ_DEADLINE_SECONDS,
+            )
+        except HostLogReadRefused as refusal:
+            if refusal.code == REQUEST_INVALID_CODE:
+                raise ReplicaOutputReadUnsupported(str(refusal)) from refusal
+            raise
+
+    async def _ask(
+        self,
+        sender: HostLogReadRequestSender,
+        inference_node_id: uuid.UUID,
+        request: pb.HostLogReadRequest,
+        *,
+        log_words: str,
+        since: datetime | None,
+        until: datetime | None,
+        deadline_seconds: float,
+    ) -> HostLogView:
+        request.request_id = str(uuid.uuid4())
+        request.max_lines = HOST_LOG_READ_MAXIMUM_LINES
+        request.max_bytes = HOST_LOG_READ_MAXIMUM_BYTES
+        if since is not None:
+            request.since.CopyFrom(_timestamp(since))
         if until is not None:
             request.until.CopyFrom(_timestamp(until))
         message = await self._pending.send_and_await(
@@ -104,14 +160,14 @@ class HostLogReadBroker:
             expected_kind=_ANSWER_KIND,
             send=lambda: sender.send_host_log_read_request(inference_node_id, request),
             not_sent_message=(
-                f"the request to read the {host_log} log of inference node "
-                f"{inference_node_id} was not sent: it holds no management stream on this "
+                f"the request to inference node {inference_node_id} to read {log_words} "
+                "was not sent: it holds no management stream on this "
                 "control-plane backend instance"
             ),
             deadline_seconds=deadline_seconds,
             no_answer_message=(
-                f"inference node {inference_node_id} did not answer the read of its "
-                f"{host_log} log within {deadline_seconds:.0f}s: its management stream may "
+                f"inference node {inference_node_id} did not answer the read of "
+                f"{log_words} within {deadline_seconds:.0f}s: its management stream may "
                 "have ended"
             ),
         )

@@ -558,7 +558,7 @@ wait_for_http() {
 # session runs without a key and the note says why.
 CONTROL_PLANE_API_KEY_FILE="$DEV_RUNTIME_DIRECTORY/tmp/control-plane-api-key"
 ensure_dev_control_plane_api_key() {
-  local existing_key status_output administrator key_name minted_key
+  local existing_key status_output administrator key_name minted_key messages_file
   mkdir -p "$DEV_RUNTIME_DIRECTORY/tmp"
   if [[ -s "$CONTROL_PLANE_API_KEY_FILE" ]]; then
     existing_key="$(<"$CONTROL_PLANE_API_KEY_FILE")"
@@ -581,10 +581,21 @@ ensure_dev_control_plane_api_key() {
     return 0
   fi
   key_name="dev-agent-$(date -u +%Y%m%d-%H%M%S)"
+  # The command prints the key on standard output and everything else on standard
+  # error: the key file holds the key alone.
+  messages_file="$CONTROL_PLANE_API_KEY_FILE.messages"
   if ! minted_key="$(control_compose exec -T backend python -m control_plane.recovery api-key create --bypass-sign-in \
       --username "$administrator" --name "$key_name" \
-      --scope all-of-account --scope model-catalog:write 2>&1)"; then
-    printf 'Note: no control plane API key was made for agents: %s\n' "$minted_key" >&2
+      --scope all-of-account --scope model-catalog:write 2>"$messages_file")"; then
+    printf 'Note: no control plane API key was made for agents: %s\n' "$(<"$messages_file")" >&2
+    rm -f "$messages_file"
+    return 0
+  fi
+  cat "$messages_file" >&2
+  rm -f "$messages_file"
+  if [[ -z "$minted_key" || "$minted_key" == *$'\n'* ]]; then
+    printf 'Note: no control plane API key was written for agents: recovery api-key create printed %s lines on standard output, not the key alone.\n' \
+      "$(printf '%s' "$minted_key" | grep -c '')" >&2
     return 0
   fi
   ( umask 077; printf '%s\n' "$minted_key" >"$CONTROL_PLANE_API_KEY_FILE.tmp" )

@@ -29,7 +29,7 @@ curl -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 onprem-ai-ctl api GET "/api/v1/time-series/list-names?name_filter=gpu"
 ```
 
-The answer lists at most 500 names, sorted, and `total_matching` says how many matched. Over MCP, the same command is `time_series_read`, operation `list_names`.
+The answer lists at most 500 metrics, sorted, with their type and what they measure, and `total_matching` says how many matched. Without `name_filter` it answers names and types only. It holds the platform's own metrics; `include_internal=true` adds those of the metrics store and the alerting programs. A histogram is one entry: query its `_bucket`, `_sum` and `_count` series. Over MCP, the same command is `time_series_read`, operation `list_names`.
 
 ## Which labels a metric carries
 

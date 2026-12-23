@@ -7,10 +7,18 @@ once; each endpoint parametrizes the per-segment Pydantic model (a ``SegmentGrid
 subclass and a segment factory) and how a sample value is accumulated into a segment.
 
 The query window and the grid agree on one convention: a range-query point stamped
-``T`` carries the rollup over the segment that ENDS at ``T`` (``increase(x[10m])`` at
+``T`` carries the rollup over the segment that ENDS at ``T`` (``increase_pure(x[10m])`` at
 ``T`` is the increase over ``(T-10m, T]``). The window therefore asks for points at
 every segment end, including the end of the segment still in progress, and the fill
 files each point into the segment before its timestamp.
+
+The counters are read with ``increase_pure()``, never ``increase()``. A counter's series
+begins with its first event, and the metrics database first sees it with everything
+counted until that push: ``increase()`` takes that first value as the starting point and
+drops it, so the first requests of every new API gateway key, model or refusal reason
+were missing. ``increase_pure()`` counts from zero. Its limit: when no samples arrived at
+the very start of the window (the metrics database was down) and the counter's process
+kept running, the first point after the gap holds the counter's whole value.
 """
 
 from collections.abc import Callable, Sequence

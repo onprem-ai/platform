@@ -18,9 +18,9 @@ const PROFILE: RunningDeployProfileView = {
   deploy_profile_path: 'rtx6k/___probe___',
   deploy_profile_edited: true,
   files: [
-    { relative_path: 'ai-deploy.yaml', size_bytes: 20, sha256: 'a'.repeat(64), content: '___probe___: edited\n', language: 'yaml', differs_from_catalog_profile: true },
-    { relative_path: 'compose.yaml', size_bytes: 20, sha256: 'b'.repeat(64), content: '___probe___: same\n', language: 'yaml', differs_from_catalog_profile: false },
-    { relative_path: 'logo.png', size_bytes: 2048, sha256: 'c'.repeat(64), content: null, language: null, differs_from_catalog_profile: false },
+    { relative_path: 'ai-deploy.yaml', size_bytes: 20, sha256: 'a'.repeat(64), content: '___probe___: edited\n', language: 'yaml', differs_from_catalog_profile: true, diff_from_catalog_profile: null },
+    { relative_path: 'compose.yaml', size_bytes: 20, sha256: 'b'.repeat(64), content: '___probe___: same\n', language: 'yaml', differs_from_catalog_profile: false, diff_from_catalog_profile: null },
+    { relative_path: 'logo.png', size_bytes: 2048, sha256: 'c'.repeat(64), content: null, language: null, differs_from_catalog_profile: false, diff_from_catalog_profile: null },
   ],
 }
 

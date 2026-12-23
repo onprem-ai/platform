@@ -87,7 +87,7 @@ closed its connection before the answer started. The labels `routing_model_id` a
 of the last hour, by reason:
 
 ```promql
-sum by (reason) (increase(onprem_ai_api_gateway_rejections_total[1h]))
+sum by (reason) (increase_pure(onprem_ai_api_gateway_rejections_total[1h]))
 ```
 
 Run it in Grafana or through the control plane's time series query (MCP: `time_series_read`,

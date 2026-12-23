@@ -22,6 +22,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import Request
+from pydantic import BaseModel, ConfigDict
 
 from control_plane.outbound_http import AsyncHttpClient
 
@@ -83,6 +84,15 @@ def _result_of(response: httpx.Response, query: str) -> list[dict[str, Any]]:
         error = payload.get("error", "<no error in the response body>")
         raise RuntimeError(f"VictoriaMetrics query {query!r} failed: {error}")
     return payload.get("data", {}).get("result", [])
+
+
+class MetricMetadata(BaseModel):
+    """What a metric's writer states about it."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: str | None
+    description: str | None
 
 
 class VictoriaMetricsQueries:
@@ -232,6 +242,28 @@ class VictoriaMetricsQueries:
             error = payload.get("error", "<no error in the response body>")
             raise RuntimeError(f"VictoriaMetrics could not list the metric names: {error}")
         return sorted(str(name) for name in payload.get("data", []))
+
+    async def metric_metadata(self, *, timeout: float = 10.0) -> dict[str, MetricMetadata]:
+        """Each metric's type and help text by its name, as its writer states them. A
+        metric whose writer states none is absent. A failed read raises with the status
+        and body it gave."""
+        response = await self._client.get(f"{self._query_url}/api/v1/metadata", timeout=timeout)
+        if not response.is_success:
+            raise RuntimeError(
+                f"VictoriaMetrics answered HTTP {response.status_code} to the metrics' "
+                f"descriptions: {response.text[:500] or '<empty response body>'}"
+            )
+        payload = response.json()
+        if payload.get("status") != "success":
+            error = payload.get("error", "<no error in the response body>")
+            raise RuntimeError(f"VictoriaMetrics could not describe the metrics: {error}")
+        return {
+            str(name): MetricMetadata(
+                type=entries[0].get("type") or None, description=entries[0].get("help") or None
+            )
+            for name, entries in (payload.get("data") or {}).items()
+            if entries
+        }
 
     async def sum_by_key(self, series: str) -> dict[str, int]:
         """The current value of a counter summed per `api_gateway_key_name` label."""

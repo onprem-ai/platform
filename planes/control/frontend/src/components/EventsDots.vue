@@ -52,10 +52,9 @@
         </div>
       </div>
 
-      <div
+      <SegmentTooltip
         v-if="isLocalHover && hoveredIdx != null && flatSegments[hoveredIdx]"
-        class="absolute bottom-full mb-2 z-10 whitespace-nowrap rounded-md bg-popover border border-border px-3 py-2 text-xs shadow-md pointer-events-none"
-        :style="tooltipPosition"
+        :position="tooltipPosition"
       >
         <div class="font-medium text-foreground mb-0.5">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
         <div class="text-muted-foreground">{{ segmentLabel(flatSegments[hoveredIdx].segIdx) }}</div>
@@ -72,7 +71,7 @@
           <span class="inline-block h-1.5 w-1.5 rounded-full" :class="SEVERITY_DOT_CLASSES[entry.severity]" />
           <span class="text-foreground">{{ entry.count }}&times; {{ entry.title }}</span>
         </div>
-      </div>
+      </SegmentTooltip>
     </div>
   </div>
 </template>
@@ -80,6 +79,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { AlertTriangle, Info } from 'lucide-vue-next'
+import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import { useSegmentBar, segmentTimeLabel } from '@/composables/useSegmentBar'
 import type { TimelineDay, TimelineSegment, TimelineSeverity } from '@/composables/useStatus'

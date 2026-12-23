@@ -59,6 +59,12 @@ _KNOWN_OPERATIONS = {
 }
 
 
+#: The buckets of the request histograms: the client library's own, which end at 10
+#: seconds, and four above them. A model with a full queue answers after 30 to 60 seconds,
+#: and without them every percentile of an overload reads "10".
+_REQUEST_SECONDS_BUCKETS = (*Histogram.DEFAULT_BUCKETS[:-1], 30.0, 60.0, 120.0, 300.0)
+
+
 class RejectionReason(Enum):
     """Every way this gateway refuses work, spelled once.
 
@@ -442,15 +448,16 @@ class GatewayMetrics:
             "`outcome` is that of onprem_ai_api_gateway_requests_total, or client_disconnected: "
             "how long a client waited that left before the response started.",
             ("operation", "routing_model_id", "api_gateway_key_name", "outcome"),
-            # A model's answer takes seconds to minutes. 330 and 660 stand just above the
-            # common client timeouts of 5 and 10 minutes, so those stand out.
-            buckets=(1, 5, 10, 30, 60, 120, 300, 330, 600, 660),
+            # 330 and 660 stand just above the common client timeouts of 5 and 10 minutes,
+            # so many clients leaving at one of those stand out.
+            buckets=(*_REQUEST_SECONDS_BUCKETS, 330.0, 600.0, 660.0),
             registry=self._registry,
         )
         self.time_to_first_token_seconds = Histogram(
             "onprem_ai_api_gateway_time_to_first_token_seconds",
             "Time from a fully received request to the first response byte from a replica.",
             ("operation", "routing_model_id", "api_gateway_key_name"),
+            buckets=_REQUEST_SECONDS_BUCKETS,
             registry=self._registry,
         )
         self.rejections_total = Counter(

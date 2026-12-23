@@ -5166,7 +5166,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (le) (increase(onprem_ai_api_gateway_request_duration_seconds_bucket{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=~\"client_disconnected|aborted\"}[$__range]))",
+          "expr": "sum by (le) (increase(onprem_ai_api_gateway_request_duration_seconds_bucket{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=~\"client_disconnected|aborted\", le=~\"(1|5|10|30|60|120|300|330|600|660)([.]0)?|[+]Inf\"}[$__range]))",
           "editorMode": "code",
           "range": false,
           "instant": true,

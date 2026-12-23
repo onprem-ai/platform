@@ -41,7 +41,7 @@ not in place of them.
 ## Anti-goals
 
 - A route that takes a request or changes anything without a credential. The
-  control plane has no request rate limiting, so this design needs none. (Open,
+  control plane limits failed keys only, no other request, so this design needs no more. (Open,
   fixed text such as `/llms.txt` is not meant.)
 - A second kind of credential with its own table, its own check and its own list.
 
@@ -279,11 +279,9 @@ a key that lives hours or days.
   ticked one by one, as in the create dialog today.
 - **B3. No address limit only for a short time.** A two-part key without
   `allowed_source_ranges` is refused when it would work longer than 24 hours.
-- **B4. A limit on failed key attempts** on `/mcp` and the API, per source address.
-  There is none today, which concerns every key. It is its own piece of work and its
-  own issue. This proposal is safe without it only as long as the first half stays
-  on the agent's machine; with the limit, the 40 bits of the second half hold even
-  when the first half leaks.
+- **B4. A limit on failed keys** on `/mcp`, the API and git, per source address
+  (`docs/architecture/authentication.md`, "Limit on failed keys"). With it, the second
+  half of a key holds even when the first half leaks from the agent's machine.
 - **B5. Issue #147 first.** The MCP endpoint must verify the key before it answers
   anything. Until then the agent's check after it got the code proves nothing: the
   endpoint lists its tools for any bearer value.

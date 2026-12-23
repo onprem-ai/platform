@@ -198,6 +198,9 @@ promises nothing that is not delivered.
   lifetime of hours or days; a request with it from any other address is refused and
   recorded in the audit log. A key never creates a key with more permissions, a longer
   life or a wider address limit than its own.
+- Guessing a key is slowed down: after 50 different wrong keys from one address within 10
+  minutes, further new keys from there are not checked for a while. Keys that already
+  worked keep working.
 - An AI agent can be connected without anyone copying a key. The agent makes one half
   of the key and keeps it; the control plane makes the other half and shows it once, as
   a short code, to the signed-in person who allowed the access. The control plane

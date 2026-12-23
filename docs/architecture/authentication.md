@@ -558,6 +558,27 @@ and never change.
   plane sees it, for a form to prefill the limit with.
 - A key made on the machine or provided as a secret has no address limit.
 
+## Limit on failed keys
+
+After 50 different control plane API keys that do not work from one address within 10
+minutes, a key the control plane has not seen work is refused before it is checked: HTTP
+429 with `Retry-After`, on the API, the MCP endpoint and git alike
+(`control_plane/failed_key_limit.py`, applied in the one place that verifies a key).
+
+- **Different keys count, not requests.** Guessing needs a new key each time. A client that
+  repeats one revoked key counts once, keeps its 401 with the reason, and never locks out
+  the other clients behind its address.
+- **A key that worked within the last day is always checked**, so agents and scripts keep
+  working while something else behind their address guesses. A new key from that address
+  waits until the oldest failure is 10 minutes old. The refusal says that the key was not
+  checked, so a right key is not taken for a wrong one.
+- An IPv6 address counts as its /64 network.
+- The refusal is a rejected credential for the error trace policy, like every key that
+  does not verify.
+- **The counts are in each control-plane backend instance's memory.** They start again at
+  a restart, and with several instances each holds its own limit. The control plane keeps
+  no record of guesses in PostgreSQL: a row per guess would hand the caller the database.
+
 ## Agent access by confirmation
 
 A person connects their own AI agent to the MCP endpoint without creating or copying a

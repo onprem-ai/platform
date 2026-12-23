@@ -105,6 +105,17 @@ def model_catalog_built_states_forgotten() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def failed_keys_forgotten() -> Iterator[None]:
+    """Every test starts with no failed control plane API keys: the control plane counts
+    them per address in memory, and every test's requests come from one address."""
+    from control_plane.failed_key_limit import failed_key_limit
+
+    failed_key_limit.clear()
+    yield
+    failed_key_limit.clear()
+
+
+@pytest.fixture(autouse=True)
 def catalog_histories_forgotten() -> Iterator[None]:
     """Every test starts with no kept catalog history: the control plane keeps the last
     few in memory, each a task of the event loop that read it, and a test's loop is gone

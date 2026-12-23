@@ -73,7 +73,7 @@ one real-time transport stays Socket.IO (CLAUDE.md, transport boundaries).
 import json
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Literal
 
@@ -2185,7 +2185,8 @@ class _RequireControlPlaneApiKey:
     Every request to the endpoint -- ``initialize``, ``tools/list``, a tool call --
     passes only with a key that verifies: known, not revoked, not expired, its account
     active and allowed by the single sign-on rule (``control_plane.auth``, the check
-    every route makes). Anything else is answered here with HTTP 401, the
+    every route makes). Anything else is answered here with HTTP 401 (429 when the
+    address presented too many wrong keys), the
     ``WWW-Authenticate`` challenge an MCP client expects and the reason, and never
     reaches the protocol layer, so the tool list is answered to nobody without a key
     that works. The route call behind a tool still verifies the key itself.
@@ -2217,20 +2218,31 @@ class _RequireControlPlaneApiKey:
             # The database the routes themselves read, looked up per request.
             await verify_bearer_control_plane_api_key(request, database.session_factory)
         except HTTPException as refused:
-            await self._refuse(send, refused.status_code, refused.detail)
+            await self._refuse(send, refused.status_code, refused.detail, refused.headers)
             return
         await self._app(scope, receive, send)
 
     @staticmethod
-    async def _refuse(send: Send, status_code: int, detail: Any) -> None:
+    async def _refuse(
+        send: Send,
+        status_code: int,
+        detail: Any,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
+        """Answer the refusal with its own headers (a 429's ``Retry-After``); without
+        any, with the challenge a 401 needs."""
         body = json.dumps({"detail": detail}).encode("utf-8")
+        refusal_headers = headers or {"WWW-Authenticate": "Bearer"}
         await send(
             {
                 "type": "http.response.start",
                 "status": status_code,
                 "headers": [
                     (b"content-type", b"application/json"),
-                    (b"www-authenticate", b"Bearer"),
+                    *(
+                        (name.lower().encode("ascii"), value.encode("ascii"))
+                        for name, value in refusal_headers.items()
+                    ),
                     (b"content-length", str(len(body)).encode("ascii")),
                 ],
             }

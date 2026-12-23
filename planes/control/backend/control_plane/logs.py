@@ -144,12 +144,11 @@ class LogSelector(BaseModel):
         min_length=1,
         max_length=64,
         description=(
-            "What this running replica's current containers print, read from its inference "
-            "node now and never kept: the newest lines, or those between since and until, "
-            "the containers' lines merged by time. Containers a redeploy replaced are gone. "
-            "Each line starts with its time (UTC). Needs the inference node connected and the "
-            "replica running; the output of its start is also kept as its deployment log "
-            "(console_log_stream_id). inference-services/list answers the replicas."
+            "What this replica's containers print, live, never kept: newest lines, or since "
+            "to until; each with UTC time. Replaced containers: gone. Mostly health and "
+            "metrics checks; to skip them: pattern 'GET /(health|metrics) ', invert_match "
+            "true. Needs replica running, inference node connected. Its start: deployment "
+            "log (console_log_stream_id)."
         ),
     )
     inference_node_id: uuid.UUID | None = Field(

@@ -73,6 +73,9 @@ The same `logs/read` reads what a running model prints now, without opening live
 `inference-services/list`. Start with `tail_lines` or a `pattern`: without `since` the
 inference node answers the newest lines, at most 10000. With `since` and `until` (RFC 3339
 with an offset) it answers the lines of that time, as far back as it still holds them.
+Most of the lines are the control plane's own health and metrics checks, several every
+second. To see what the model itself printed, leave them out: `"pattern": "GET
+/(health|metrics) ", "invert_match": true`.
 Each line starts with its time in UTC, and `output_source` names the container that
 printed it. The replica must be running and its inference node connected. A model that
 runs as a plain process, not in containers, answers its newest 2000 lines.

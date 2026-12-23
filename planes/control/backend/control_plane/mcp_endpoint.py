@@ -701,21 +701,11 @@ _GENERIC_JMESPATH_EXAMPLE = "<list>[?<field>=='<value>'].{a: <field_a>, b: <fiel
 def _jmespath_property(
     example: str | None = None, *, of_operation: str | None = None
 ) -> dict[str, Any]:
-    """The ``jmespath`` argument, described in two sentences: what it does with an example
-    over real field names (this tool's own, or for an area tool one of its operations',
-    when known), and what a wrong path costs. The longer explanation is in the server
-    instructions, once."""
-    if example is None:
-        over = "the answer"
-    elif of_operation is None:
-        over = "this tool's answer"
-    else:
-        over = f"any operation's answer; for `{of_operation}`"
-    description = (
-        f"Optional. A JMESPath expression (jmespath.org, not jq) over {over}, so only what "
-        f"you need is returned, e.g. `{example or _GENERIC_JMESPATH_EXAMPLE}`. A wrong path "
-        "answers the answer's fields; omit it for the whole answer."
-    )
+    """The ``jmespath`` argument, described by one example over real field names (this
+    tool's own, or for an area tool one of its operations', when known). What it does and
+    what a wrong path costs is in the server instructions, once."""
+    where = f" for {of_operation}" if of_operation is not None else ""
+    description = f"JMESPath{where}: {example or _GENERIC_JMESPATH_EXAMPLE}"
     return {
         "type": "string",
         "maxLength": MAXIMUM_EXPRESSION_CHARACTERS,
@@ -1170,23 +1160,14 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             ]
             if not operations:
                 continue
+            # No descriptions here: these properties are the same on every tool, and every
+            # session pays for each copy. The instructions say it once.
             properties: dict[str, Any] = {
                 "operation": {
                     "type": "string",
                     "enum": sorted(each.operation for each in operations),
-                    "description": (
-                        f"The operation to run. {DESCRIBE_OPERATION_TOOL} with only `area` "
-                        "lists them, with what each does and its arguments."
-                    ),
                 },
-                "arguments": {
-                    "type": "object",
-                    "description": (
-                        "The operation's arguments, as its input schema names "
-                        f"them ({DESCRIBE_OPERATION_TOOL} answers it). An "
-                        "operation without arguments takes {}."
-                    ),
-                },
+                "arguments": {"type": "object"},
             }
             if kind == "read":
                 # The example comes from this area's own answers -- its overview's when it
@@ -1527,10 +1508,10 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
         read_skill_call = "agent_skills_read, operation get, argument name"
         docs = "docs_read operation content (group guides, topic automation, file apis-and-cli.md)"
         tools = (
-            "Tools: <area>_read and <area>_change, called with operation and arguments. "
-            "describe_operation with only area lists an area's operations; with operation "
-            "it answers one (arguments, answer schema). Read little: overview first, then "
-            "get; jmespath beside arguments keeps only the fields you need."
+            "Tools: <area>_read, <area>_change; pass operation, arguments. "
+            "describe_operation: area alone = its operations; with operation = arguments, "
+            "answer. Read little: overview, then get; jmespath (not jq) = only fields you "
+            "need, wrong path answers the fields."
         )
     else:
         read_skill_call = "agent_skills_get, argument name"
@@ -1541,12 +1522,11 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
             "<area>_get; every read takes jmespath to keep only the fields you need."
         )
     return (
-        "onprem.ai control plane. Before a task below or any change, read its skill "
-        f"and follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
-        f"{tools} Confirm a destructive operation with the user first. Every task is done "
-        "with these tools alone: no SSH. If they cannot do a step or cost you needless calls, "
-        f"tell the user and offer an issue at {IMPROVEMENT_ISSUES_URL}: what you tried, what "
-        "came back, the fix; no names, addresses or data of this installation. More (live "
+        "onprem.ai control plane. Before a task below or any change: read its skill, "
+        f"follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
+        f"{tools} Destructive operation: user confirms first. Use these tools alone, no SSH. "
+        f"Step impossible or calls wasted: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
+        "(tried, got, fix; no names, addresses or data of this installation). More (live "
         f"snapshots, HTTP API, OpenAPI): {docs}."
     )
 

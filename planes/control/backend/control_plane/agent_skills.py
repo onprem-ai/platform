@@ -293,18 +293,14 @@ IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
 #: plane's tools, said once for every reader: the answers below and
 #: the DevOps agent's prompt name it the same way.
 HOW_TO_FOLLOW_A_SKILL = (
-    "A skill names the control plane commands to run as `<area>_read` or "
-    "`<area>_change` with an operation, the tools the MCP endpoint offers. A pointer "
-    "docs:<group>/<topic>/<file>.md is a document: read it with docs_read, operation "
-    "content (GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when "
-    "the step you are on needs its detail. A pointer without a topic, "
-    "docs:<group>/<file>.md, is read without the topic parameter. Every step is done with "
-    "the control plane's tools alone, never with SSH or a command on a machine: the "
-    "document the step points to names the operation. A step no operation can do is a "
-    "defect of the platform (a permission your key lacks is not): tell the operator, search "
-    f"{IMPROVEMENT_ISSUES_URL} for it, and offer to comment there or to open an issue, "
-    "without names, addresses or data of this installation. Work around it only when the "
-    "operator agrees, and call it a workaround in what you report."
+    "`<area>_read`, `<area>_change`: MCP tools, called with an operation. "
+    "docs:<group>/<topic>/<file>.md: a document, read with docs_read, operation content "
+    "(GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when the step "
+    "needs its detail; docs:<group>/<file>.md: same, no topic. Control plane tools only, no "
+    "SSH: the document names the operation. No operation for a step = platform defect "
+    "(missing permission is not): tell operator, search "
+    f"{IMPROVEMENT_ISSUES_URL}, offer comment or issue, no names, addresses or data of this "
+    "installation. Workaround only if operator agrees; report it as one."
 )
 
 

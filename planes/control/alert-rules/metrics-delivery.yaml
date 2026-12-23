@@ -33,22 +33,24 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Inference node {{ $labels.display_name }} stopped sending metrics"
+          summary: "No metrics from inference node {{ $labels.display_name }}"
           description: >-
-            The inference node {{ $labels.display_name }} sent no metric
-            samples for more than 5 minutes, after sending them within the
-            last hour. The node or its metrics connection is down. The
-            Servers page shows the node's connection to the control plane; a
-            node the control plane has not heard from for 15 minutes is
-            marked lost there.
+            The metrics database has no CPU sample of the inference node {{
+            $labels.display_name }} from the last 5 minutes, but has one from
+            the hour before. This alert measures only that samples are missing.
+            It does not measure whether the machine, its GPUs or its models
+            work, or why the samples are missing. Check the node's connections
+            on the Servers page, then the inference node's log. The alert ends
+            about 90 minutes after the last sample, also when samples are still
+            missing.
 
-      # One GPU that vanished while its node keeps sending metrics. A GPU
-      # that falls off the bus or loses its driver disappears from the
-      # node's series entirely: absent, never zero, so no threshold rule can
-      # catch it. The window comparison does: seen within the last hour, not
-      # in the last 5 minutes. Complements GpuHealthMonitorSilent (the
-      # health monitor went silent on a GPU that still exists) and
-      # InferenceNodeMetricsSilent (the whole node went silent).
+      # One GPU without samples. A GPU the node can no longer read disappears
+      # from the node's series entirely: absent, never zero, so no threshold
+      # rule can catch it. The window comparison does: seen within the last
+      # hour, not in the last 5 minutes. The rule does not look at the node's
+      # other series, so it also fires for every GPU of a node that went
+      # silent as a whole (InferenceNodeMetricsSilent then fires too).
+      # GpuHealthMonitorSilent is the health monitor without data for a GPU.
       - alert: GpuMetricsSilent
         expr: >-
           (
@@ -67,12 +69,15 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} stopped sending metrics"
+          summary: "No metrics for GPU {{ $labels.gpu_uuid }}"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} sent no metric samples for more than
-            5 minutes, after sending them within the last hour, while the
-            node itself keeps sending metrics. The GPU fell off the bus, or
-            the driver lost it. Check the node's GPU list on the Servers
-            page; the recovery ladder is in the GPU alert reference
-            (Documentation → Reference).
+            The metrics database has no temperature sample of the GPU {{
+            $labels.gpu_uuid }} on the inference node {{ $labels.display_name }}
+            from the last 5 minutes, but has one from the hour before. This
+            alert measures only that samples are missing. It does not measure
+            whether the GPU works, or whether the node's other samples still
+            arrive. If the alert "No metrics from inference node" fires for the
+            same node, the samples of the whole node are missing: start there.
+            Otherwise check the node's GPU list on the Servers page. The alert
+            ends about 90 minutes after the last sample, also when samples are
+            still missing.

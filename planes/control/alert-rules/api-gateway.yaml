@@ -16,14 +16,15 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Model {{ $labels.routing_model_id }} keeps refusing requests"
+          summary: "The API gateway keeps refusing requests{{ if $labels.routing_model_id }} for model {{ $labels.routing_model_id }}{{ end }}"
           description: >-
-            The API gateway has refused requests for model
-            {{ $labels.routing_model_id }} at a non-zero rate for 15 or
-            more minutes. One refusal is load shedding; a sustained rate
-            means the model's limits are mistuned for real demand, or
-            demand now exceeds what the model can serve. Check the model's
-            readiness and the refusal reasons on the usage page.
+            For 15 minutes, the API gateway has kept counting requests{{ if
+            $labels.routing_model_id }} for model {{ $labels.routing_model_id
+            }}{{ else }} without a known model{{ end }} that ended before the
+            client got a usable answer. The count covers every reason, also a
+            client that disconnected and an API gateway key that is not valid.
+            This alert does not tell the reasons apart. Check the refusal
+            reasons on the Usage page and in the API gateway's log.
 
       - alert: ApiGatewayFirstTokenDeadlinesSustained
         expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="ttft_deadline"}[10m])) > 0
@@ -33,11 +34,11 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }} keeps missing the first-token deadline"
           description: >-
-            Requests for model {{ $labels.routing_model_id }} keep
-            producing no first token within the deadline. The API gateway
-            admits them but the engine does not answer in time. Check for
-            engine degradation or GPU contention on the model's inference
-            node.
+            For 15 minutes, the API gateway has kept ending requests for model
+            {{ $labels.routing_model_id }} because no first token arrived before
+            the deadline. This alert does not measure where the time went. Check
+            the number of open requests, the model's console log and the GPU
+            utilization on the Servers page.
 
       - alert: ApiGatewayMetricsPushFailures
         expr: rate(onprem_ai_api_gateway_metrics_push_failures_total[10m]) > 0
@@ -45,12 +46,13 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway's metric samples are not reaching the metrics database"
+          summary: "The API gateway cannot write its metrics to the metrics database"
           description: >-
-            The API gateway has failed to push its metric samples for 15
-            or more minutes. Usage numbers and charts lose data while this
-            fires. Check the metrics database's availability; the API
-            gateway itself keeps serving requests.
+            For 15 minutes, attempts of the API gateway to write its metrics to
+            the metrics database have kept failing. The charts have no new API
+            gateway values for the failed attempts. The API gateway keeps its
+            counts while it runs, and the next successful write contains them.
+            The API gateway's log names the reason for each failure.
 
       # Any request routed at random because the routing component could not decide
       # (replica_selection="random_fallback"), for 5 minutes. Each streak of such
@@ -61,13 +63,11 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway is spreading requests across replicas at random"
+          summary: "The API gateway picks replicas at random for some requests"
           description: >-
-            The API gateway's routing component could not choose a replica
-            for some requests, so the API gateway sent them to a random
-            replica of the model: models keep answering, but repeated prompts
-            are slower because they no longer land where their earlier part
-            is already cached. An error report names the cause: open Error
-            reports, filter on the API gateway and the domain
+            For 5 minutes, the API gateway has kept sending requests to a random
+            replica of the model because its routing component gave no usable
+            choice for them. The API gateway writes an error report with the
+            reason: open Error reports, filter on the API gateway and the domain
             replica-selection, and send the newest error report there to
             support.

@@ -65,13 +65,12 @@ groups:
         annotations:
           summary: "Test requests to model {{ $labels.routing_model_id }} are failing"
           description: >-
-            Less than 70% of the test requests to model
-            {{ $labels.routing_model_id }} succeeded over 5 minutes. The
-            test request travels the full chain: control plane, API gateway,
-            inference node, engine. A pass means the whole chain serves, so
-            this failure is somewhere on that chain. The model's page and
-            the status page show the complete failure reason of the last
-            checks. A model that is still deploying gets no test request and
-            does not fire this alert; neither does a model whose clients got
-            answers in the same 5 minutes (it is busy, not down); a restart or
-            undeploy suppresses it for 15 minutes.
+            Less than 70% of the test requests to model {{
+            $labels.routing_model_id }} succeeded over 5 minutes. A test request
+            goes through the control plane, the API gateway, the inference node
+            and the engine; this alert does not measure which of them failed.
+            The model's page and the Status page show the complete failure
+            reason of the last checks. The alert does not fire for a model that
+            is still deploying, for a model whose clients got successful answers
+            in the same 5 minutes, or within 15 minutes after a restart or
+            undeploy.

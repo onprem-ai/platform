@@ -45,7 +45,7 @@ class WaitForChangeRequest(BaseModel):
         le=LONGEST_WAIT_SECONDS,
         description=(
             "How long to wait for a change at most. The answer then carries the state "
-            "as it still is; call again with it. 0 answers the state at once. Your "
+            "as it still is. 0 answers the state now, at once. Your "
             "client's own time limit for a call must be longer."
         ),
     )
@@ -74,7 +74,8 @@ class WaitedState(StateNow):
     changed: bool = Field(
         description=(
             "Whether the state is another than known_state (without one: than at the start "
-            "of the call). False when the wait ended first: nothing is wrong, call again."
+            "of the call). False when nothing changed: nothing is wrong, and progress says "
+            "whether to go on waiting."
         )
     )
 

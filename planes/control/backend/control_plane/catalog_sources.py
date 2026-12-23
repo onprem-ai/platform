@@ -79,6 +79,7 @@ from control_plane.catalog_import import (
 from control_plane.catalog_update_checks import (
     CHECK_ALL_UPDATES_MIN_AGE_SECONDS,
     FETCH_UPDATES_WAIT_SECONDS,
+    WAIT_FOR_IMPORT_STEP,
     check_every_model_catalog_for_updates,
     check_model_catalog_for_updates,
     wait_for_model_catalog_import,
@@ -916,11 +917,7 @@ async def fetch_model_catalog_updates(
         response.status_code = HTTPStatus.ACCEPTED
         answer["message"] = (
             f"The import of model catalog {registry_row.model_catalog_id!r} is still "
-            f"running after {FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. Call fetch-updates "
-            "again to wait for it (a running import is joined, never started twice), or "
-            "read GET /api/v1/model-catalog/catalogs/list until the catalog's "
-            "import_started_at is null; last_fetch_status and last_fetch_reason then "
-            "carry the outcome."
+            f"running after {FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. {WAIT_FOR_IMPORT_STEP}"
         )
     return answer
 
@@ -960,8 +957,10 @@ async def wait_for_model_catalog_import_change(
     a git push arrive. It answers as soon as ``state`` is another than ``known_state``, or
     after ``wait_seconds`` with the state as it still is. ``state`` names whether an import
     runs, whether the last one failed, and the catalog's current revision; ``detail`` is
-    why it failed. Reads only: it starts no import and checks no upstream (fetch-updates
-    and check-updates do). 404 for a catalog that is not registered."""
+    why it failed. ``finished`` says that no import runs and the last one succeeded: your
+    own commit is in when ``state`` names its revision, and an import is running from the
+    moment the 202 was answered. Reads only: it starts no import and checks no upstream
+    (fetch-updates and check-updates do). 404 for a catalog that is not registered."""
 
     async def read() -> StateNow:
         try:

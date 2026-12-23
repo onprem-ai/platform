@@ -311,8 +311,9 @@ class DeployInferenceServiceRequest(BaseModel):
             "A whole deploy profile to run instead of a catalog's: its text files by their "
             "path inside the profile directory (ai-deploy.yaml, compose.yaml, "
             "container-files/...), each complete, the same argument "
-            "POST /api/v1/model-catalog/deploy-profiles/check takes. Needs model-catalog:write "
-            "too. No secret belongs in a profile: secrets belong in env files."
+            "POST /api/v1/model-catalog/deploy-profiles/check takes. At most 200 "
+            "files and 8 MiB together with files_base64. Needs model-catalog:write too, a dry "
+            "run included, because it decides what the inference nodes run. No secret belongs in a profile: secrets belong in env files."
         ),
     )
     files_base64: dict[str, str] | None = Field(
@@ -2928,8 +2929,10 @@ async def deploy_inference_service(
     The profile is one of a catalog (``model_catalog_id`` and ``deploy_profile_path``), or a
     whole profile sent in ``files`` and ``files_base64``: one still being written, or one
     from another control plane. A sent profile is stored in no catalog; the service runs
-    its own copy, answers ``model_catalog_id`` null, and cannot be redeployed until
-    POST /api/v1/model-catalog/catalogs/files/save-running-deploy-profile saved it.
+    its own copy, kept as long as the service exists, and answers ``model_catalog_id``
+    null. set-replicas works on it; redeploy, which runs the catalog's current content,
+    does not until POST /api/v1/model-catalog/catalogs/files/save-running-deploy-profile
+    saved the profile into a catalog.
 
     A deploy profile is a template, so any number of services may be deployed from it,
     and one service may run any number of replicas on any inference nodes, each on its

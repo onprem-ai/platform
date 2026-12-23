@@ -1743,7 +1743,10 @@ async def revoke_own_control_plane_api_key(
 ) -> RevokedOwnControlPlaneApiKey:
     """Stop the control plane API key this request is made with from working, for good,
     from the next request on. Needs no permission. Do it as the last step of the work the
-    key was made for: every later call with it is refused, and it cannot be undone.
+    key was made for: every later call with it is refused (401, a repeat of this one
+    too), also for anyone else who uses the same key, and it cannot be undone. What was
+    started with the key goes on. The key stays in the list as revoked, and the audit
+    log records it.
     """
     control_plane_api_key_row = await _own_key_row(database_session, user)
     revoked_at = await revoke_control_plane_api_key_row(

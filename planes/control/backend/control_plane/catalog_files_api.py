@@ -48,6 +48,7 @@ from control_plane.catalog_repository_files import (
 from control_plane.catalog_sources import _current_revision_counts, _view_of
 from control_plane.catalog_update_checks import (
     FETCH_UPDATES_WAIT_SECONDS,
+    WAIT_FOR_IMPORT_STEP,
     wait_for_model_catalog_import,
 )
 from control_plane.database import get_session
@@ -291,9 +292,7 @@ async def _import_after_change(
         response.status_code = HTTPStatus.ACCEPTED
         import_pending_reason = (
             f"The commit {revision} is saved; its import is still running after "
-            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. Read GET "
-            "/api/v1/model-catalog/catalogs/list until the catalog's import_started_at is "
-            "null; last_fetch_status and last_fetch_reason then carry the outcome."
+            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. {WAIT_FOR_IMPORT_STEP}"
         )
     return RepositoryCommitResult(
         model_catalog_revision_id=revision,
@@ -547,10 +546,14 @@ async def save_running_deploy_profile(
     one git commit, imported before the answer as commit answers.
 
     For a service whose profile was sent with its deploy and is in no catalog, or whose
-    files were replaced at deploy. The running service is not touched: no replica
-    restarts. A service of no catalog then names the saved profile as the one it runs
-    (``inference_service_linked``), so changing the profile there and
-    POST /api/v1/inference-services/redeploy works."""
+    files were replaced at deploy. What is saved is the copy stored at the deploy, which
+    every replica runs; the values of env files are not part of it. The running service is
+    not touched: no replica restarts. A service of no catalog then names the saved profile
+    as the one it runs (``inference_service_linked`` true), so changing the profile there
+    and POST /api/v1/inference-services/redeploy works. A service deployed from a catalog
+    goes on naming that one: deploy the saved profile as a new service to run it from here.
+    Refused (422) when the directory exists, lies outside the catalog's subdirectory, or
+    the catalog follows an upstream; nothing is committed then."""
     if not holds_permission(authenticated_user, Permission.INFERENCE_SERVICES_READ):
         raise permission_refusal(authenticated_user, Permission.INFERENCE_SERVICES_READ)
     service = await database_session.get(DesiredInferenceServiceRow, save_request.inference_service_id)

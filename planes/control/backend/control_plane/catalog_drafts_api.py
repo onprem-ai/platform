@@ -39,6 +39,7 @@ from control_plane.catalog_repository_files import _Scratch, current_branch_comm
 from control_plane.catalog_sources import _current_revision_counts, _view_of, unregister_model_catalog
 from control_plane.catalog_update_checks import (
     FETCH_UPDATES_WAIT_SECONDS,
+    WAIT_FOR_IMPORT_STEP,
     wait_for_model_catalog_import,
 )
 from control_plane.database import get_session
@@ -157,8 +158,7 @@ async def _import_and_answer(
         response.status_code = HTTPStatus.ACCEPTED
         reason = (
             f"The import of model catalog {registry_row.model_catalog_id!r} still runs after "
-            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. Read GET "
-            "/api/v1/model-catalog/catalogs/list until its import_started_at is null."
+            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. {WAIT_FOR_IMPORT_STEP}"
         )
     return DraftResult(
         model_catalog=_view_of(registry_row, *counts),

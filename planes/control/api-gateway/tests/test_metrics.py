@@ -30,6 +30,7 @@ from api_gateway.gateway_metrics import (
     validate_import_url,
 )
 from api_gateway.tunnel import GatewayRoute, TunnelHttpResponseHead
+from api_gateway.usage_scan import JsonBufferingUsageScan
 
 REPLICA_JSON = b'{"choices": []}'
 
@@ -395,6 +396,53 @@ async def test_the_engines_reported_tokens_are_counted_on_the_passthrough_path(c
         '"chat_completions",routing_model_id="llama-3.1-8b",token_type="output"} 12.0'
         in exposition
     )
+
+
+def _accounting(metrics: GatewayMetrics) -> RequestAccounting:
+    return RequestAccounting(
+        metrics=metrics,
+        operation="chat_completions",
+        api="openai",
+        request_bytes=10,
+        started_at=time.perf_counter(),
+    )
+
+
+async def _serve(metrics: GatewayMetrics, body: bytes) -> None:
+    async def answer() -> AsyncIterator[bytes]:
+        yield body
+
+    async for _chunk in _accounting(metrics).wrapped(answer(), 200, JsonBufferingUsageScan()):
+        pass
+
+
+async def test_the_cache_hit_rate_counts_only_responses_that_state_their_cached_tokens() -> None:
+    """An engine that states no cached count is unknown: it adds to the tokens, and to
+    neither side of the hit rate, or it would read as a cache that never answers."""
+    metrics = GatewayMetrics(registry=CollectorRegistry())
+    labels = 'api="openai",api_gateway_key_name="",operation="chat_completions",routing_model_id=""'
+
+    await _serve(metrics, b'{"usage":{"prompt_tokens":1000,"completion_tokens":1}}')
+    exposition = metrics.render()
+    assert f"onprem_ai_api_gateway_cached_input_tokens_total{{{labels}}}" not in exposition
+    assert f"onprem_ai_api_gateway_cache_reported_input_tokens_total{{{labels}}}" not in exposition
+
+    await _serve(
+        metrics,
+        b'{"usage":{"prompt_tokens":100,"completion_tokens":1,'
+        b'"prompt_tokens_details":{"cached_tokens":0}}}',
+    )
+    await _serve(
+        metrics,
+        b'{"usage":{"prompt_tokens":100,"completion_tokens":1,'
+        b'"prompt_tokens_details":{"cached_tokens":96}}}',
+    )
+    exposition = metrics.render()
+    assert f"onprem_ai_api_gateway_cached_input_tokens_total{{{labels}}} 96.0" in exposition
+    assert (
+        f"onprem_ai_api_gateway_cache_reported_input_tokens_total{{{labels}}} 200.0" in exposition
+    )
+    assert f'onprem_ai_api_gateway_tokens_total{{{labels},token_type="input"}} 1200.0' in exposition
 
 
 async def test_a_streaming_request_is_forwarded_with_usage_asked_for(client) -> None:

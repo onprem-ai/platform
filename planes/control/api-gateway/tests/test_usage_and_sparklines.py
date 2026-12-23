@@ -44,6 +44,61 @@ class TestUsageShapes:
         assert (start.input_tokens, start.output_tokens) == (5, 0)
         assert (delta.input_tokens, delta.output_tokens) == (0, 6)
 
+    def test_openai_cached_prompt_tokens_are_part_of_the_prompt(self) -> None:
+        usage = usage_from_payload(
+            {
+                "usage": {
+                    "prompt_tokens": 9,
+                    "completion_tokens": 4,
+                    "prompt_tokens_details": {"cached_tokens": 8},
+                }
+            }
+        )
+        assert (usage.input_tokens, usage.cached_input_tokens) == (9, 8)
+
+    def test_anthropic_input_tokens_are_what_the_cache_did_not_answer(self) -> None:
+        """Anthropic's prompt is input_tokens plus both cache counts; the metrics count
+        the whole prompt for either API family."""
+        usage = usage_from_payload(
+            {
+                "type": "message",
+                "usage": {
+                    "input_tokens": 5,
+                    "cache_read_input_tokens": 100,
+                    "cache_creation_input_tokens": 20,
+                    "output_tokens": 6,
+                },
+            }
+        )
+        assert (usage.input_tokens, usage.cached_input_tokens) == (125, 100)
+
+    @pytest.mark.parametrize(
+        "details", [None, {}, {"cached_tokens": None}, {"cached_tokens": "8"}, "8"]
+    )
+    def test_an_engine_that_states_no_cached_count_leaves_it_unknown(self, details: Any) -> None:
+        usage = usage_from_payload(
+            {
+                "usage": {
+                    "prompt_tokens": 9,
+                    "completion_tokens": 4,
+                    "prompt_tokens_details": details,
+                }
+            }
+        )
+        assert usage.cached_input_tokens is None
+
+    def test_a_stated_zero_is_a_count(self) -> None:
+        usage = usage_from_payload(
+            {
+                "usage": {
+                    "prompt_tokens": 9,
+                    "completion_tokens": 4,
+                    "prompt_tokens_details": {"cached_tokens": 0},
+                }
+            }
+        )
+        assert usage.cached_input_tokens == 0
+
     def test_a_response_without_usage_reports_none(self) -> None:
         assert usage_from_payload({"choices": [{"delta": {"content": "hi"}}]}) is None
         assert usage_from_payload({"type": "message", "content": []}) is None
@@ -72,6 +127,19 @@ class TestStreamingScan:
 
         usage = scan.finish()
         assert (usage.input_tokens, usage.output_tokens) == (5, 6)
+
+    def test_the_final_event_carries_the_whole_anthropic_usage(self) -> None:
+        """A translated stream opens before the engine stated any count, so its
+        message_delta carries the prompt's counts too."""
+        scan = StreamingResponseUsageScan()
+        scan.feed(b'data: {"type":"message_start","message":{"usage":{"input_tokens":0,"output_tokens":0}}}\n\n')
+        scan.feed(
+            b'data: {"type":"message_delta","usage":{"input_tokens":5,'
+            b'"cache_read_input_tokens":100,"output_tokens":6}}\n\n'
+        )
+
+        usage = scan.finish()
+        assert (usage.input_tokens, usage.cached_input_tokens, usage.output_tokens) == (105, 100, 6)
 
     def test_a_stream_of_pings_and_done_reports_none(self) -> None:
         scan = StreamingResponseUsageScan()

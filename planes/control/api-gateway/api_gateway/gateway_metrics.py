@@ -295,6 +295,77 @@ class EngineReadings(Collector):
         return [running, waiting, preemptions, drafted, accepted]
 
 
+@dataclass(frozen=True)
+class LlmDRouterReading:
+    """What the llm-d router's metrics stated in the last read, since the router started.
+
+    ``None`` is a figure the router does not state, never a zero.
+    """
+
+    prompt_tokens_total: float | None
+    predicted_cached_tokens_total: float | None
+    best_available_cached_tokens_total: float | None
+    #: By the affinity filter's outcome, in the router's own words.
+    prefix_affinity_decisions_total: dict[str, float]
+
+
+class LlmDRouterReadings(Collector):
+    """The llm-d router's prefix cache figures, written as the router stated them.
+
+    A collector for the same reason as ``EngineReadings``: the counts are the router's
+    and start again at zero with it. The router states them for all models together, so
+    they carry no model and no replica.
+    """
+
+    def __init__(self) -> None:
+        self._reading: LlmDRouterReading | None = None
+
+    def replace(self, reading: LlmDRouterReading | None) -> None:
+        self._reading = reading
+
+    def describe(self) -> Iterable[Metric]:
+        return self._families(None)
+
+    def collect(self) -> Iterable[Metric]:
+        return self._families(self._reading)
+
+    def _families(self, reading: LlmDRouterReading | None) -> list[Metric]:
+        prompt = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_prompt_tokens_total",
+            "Prompt tokens of the requests the llm-d router chose a replica for, as it "
+            "estimated them, since it started.",
+        )
+        predicted = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total",
+            "Prompt tokens the llm-d router expected in the prefix cache of the replica it "
+            "chose, since it started. A prediction: what the engine found is in its own "
+            "counters.",
+        )
+        best_available = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total",
+            "Prompt tokens the llm-d router expected in the prefix cache of the candidate "
+            "replica that held the most of the prompt, since it started. Above the predicted "
+            "ones where it chose another replica.",
+        )
+        decisions = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_prefix_affinity_decisions_total",
+            "Decisions of the llm-d router whether to keep a request on the replicas that "
+            "hold its prompt's prefix, by its own outcome names, since it started.",
+            labels=("outcome",),
+        )
+        if reading is not None:
+            for family, figure in (
+                (prompt, reading.prompt_tokens_total),
+                (predicted, reading.predicted_cached_tokens_total),
+                (best_available, reading.best_available_cached_tokens_total),
+            ):
+                if figure is not None:
+                    family.add_metric([], figure)
+            for outcome, count in reading.prefix_affinity_decisions_total.items():
+                decisions.add_metric([outcome], count)
+        return [prompt, predicted, best_available, decisions]
+
+
 class GatewayMetrics:
     """The gateway's own series, in its own registry, renderable for VictoriaMetrics."""
 
@@ -333,6 +404,24 @@ class GatewayMetrics:
             "output separately. The engine's own counts, never an estimate: a response "
             "that reported no usage counts none.",
             ("operation", "api", "routing_model_id", "api_gateway_key_name", "token_type"),
+            registry=self._registry,
+        )
+        # Two counters and no label on tokens_total: cached tokens are part of its input
+        # tokens, so a third token_type would count them twice in every sum over it.
+        self.cached_input_tokens_total = Counter(
+            "onprem_ai_api_gateway_cached_input_tokens_total",
+            "Input tokens the engine's prefix cache answered, as the engines reported them. "
+            "Part of the input tokens of onprem_ai_api_gateway_tokens_total. Divide by "
+            "onprem_ai_api_gateway_cache_reported_input_tokens_total for the hit rate.",
+            ("operation", "api", "routing_model_id", "api_gateway_key_name"),
+            registry=self._registry,
+        )
+        self.cache_reported_input_tokens_total = Counter(
+            "onprem_ai_api_gateway_cache_reported_input_tokens_total",
+            "Input tokens of the responses whose engine stated how many of them were cached: "
+            "the hit rate's denominator. A response whose engine does not state it counts in "
+            "neither, so an unknown hit rate never reads as zero.",
+            ("operation", "api", "routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
         self.request_bytes_total = Counter(
@@ -400,6 +489,8 @@ class GatewayMetrics:
         )
         self.backend_engine_readings = EngineReadings()
         self._registry.register(self.backend_engine_readings)
+        self.llm_d_router_readings = LlmDRouterReadings()
+        self._registry.register(self.llm_d_router_readings)
         self.backend_kv_cache_poll_failures_total = Counter(
             "onprem_ai_api_gateway_backend_kv_cache_poll_failures_total",
             "Failed polls of an engine's metrics exposition for KV cache utilization: the "
@@ -736,6 +827,15 @@ class RequestAccounting:
             self._api_gateway_key_name,
             "output",
         ).inc(usage.output_tokens)
+        if usage.cached_input_tokens is not None:
+            labels = (
+                self.operation,
+                self._api,
+                self._routing_model_id,
+                self._api_gateway_key_name,
+            )
+            self._metrics.cached_input_tokens_total.labels(*labels).inc(usage.cached_input_tokens)
+            self._metrics.cache_reported_input_tokens_total.labels(*labels).inc(usage.input_tokens)
         self._metrics.sparklines.record_tokens(
             routing_model_id=self._routing_model_id,
             tokens=usage.input_tokens + usage.output_tokens,

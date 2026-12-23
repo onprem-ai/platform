@@ -73,6 +73,7 @@ from api_gateway.gateway_metrics import (
 )
 from api_gateway.grpc_transport import inference_api_tunnel_server_options
 from api_gateway.inference_node_authentication import PostgresInferenceApiTunnelSecurity
+from api_gateway.llm_d_router_metrics import LlmDRouterMetricsReader
 from api_gateway.long_requests import (
     STREAM_OPEN_COMMENT,
     STREAMING_RESPONSE_HEADERS,
@@ -105,7 +106,11 @@ from api_gateway.tunnel import (
     SelectedReplica,
     TunnelHttpResponseHead,
 )
-from api_gateway.usage_scan import ResponseUsageScan, StreamingResponseUsageScan
+from api_gateway.usage_scan import (
+    JsonBufferingUsageScan,
+    ResponseUsageScan,
+    StreamingResponseUsageScan,
+)
 from onprem_ai.platform.v1 import inference_api_tunnel_pb2_grpc as pb_grpc
 
 logger = logging.getLogger("uvicorn.error")
@@ -1194,12 +1199,10 @@ async def _translated_anthropic_request(
     # Through the accounting like every other response: this path used to return a bare
     # JSONResponse and leave the request's books open -- one leaked in-flight entry per
     # non-streaming translated request, and no bytes, tokens, or request counted.
-    # The scan is pre-fed the exact bytes, so the usage it reports is counted once.
-    usage_scan = ResponseUsageScan.for_content_type("application/json")
-    if usage_scan is not None:
-        usage_scan.feed(response_bytes)
+    # The accounting feeds the scan the bytes it delivers; feeding it here as well would
+    # hand it two JSON documents in a row, which read as none.
     return StreamingResponse(
-        accounting.wrapped(translated_body(), 200, usage_scan),
+        accounting.wrapped(translated_body(), 200, JsonBufferingUsageScan()),
         status_code=200,
         media_type="application/json",
         headers={REPLICA_ID_RESPONSE_HEADER: selected.route.inference_service_replica_id},
@@ -1417,6 +1420,13 @@ async def lifespan(application: FastAPI):
         BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS,
     )
 
+    # What the llm-d router expects and finds in the replicas' prefix caches, from its own
+    # metrics on loopback.
+    router_metrics_reader = LlmDRouterMetricsReader(metrics=gateway_metrics)
+    router_metrics_task = asyncio.create_task(
+        router_metrics_reader.run(), name="llm-d-router-metrics"
+    )
+
     picker = EndpointPicker(book=registry.replica_addresses, process=picker_process)
     registry.route_replicas_with(picker)
     logger.info(
@@ -1435,6 +1445,8 @@ async def lifespan(application: FastAPI):
         for task in (picker_task, address_task):
             await stop_background_task(task)
         await stop_background_task(kv_cache_task)
+        await stop_background_task(router_metrics_task)
+        await router_metrics_reader.aclose()
         if sparkline_task is not None and sparkline_publisher is not None:
             await stop_background_task(sparkline_task)
             await sparkline_publisher.aclose()

@@ -54,12 +54,12 @@ DEFAULT_POLL_INTERVAL_SECONDS = 15.0
 #: The engine metric families that carry KV cache utilization, in the order a
 #: poll tries them. These are the engines' own names, not this platform's
 #: vocabulary: vLLM renamed ``kv_cache_usage_perc`` to ``gpu_cache_usage_perc``
-#: and both spellings are in the fleet, and sGLang kept its own. A poll takes
+#: and both spellings are in the fleet, and SGLang calls it ``token_usage``. A poll takes
 #: the first family the exposition states.
 KV_CACHE_METRIC_FAMILIES: tuple[str, ...] = (
     "vllm:kv_cache_usage_perc",
     "vllm:gpu_cache_usage_perc",
-    "sglang:kv_cache_usage_perc",
+    "sglang:token_usage",
 )
 
 #: The vLLM info gauge whose labels state the KV cache pool's geometry:

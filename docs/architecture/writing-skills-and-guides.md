@@ -30,6 +30,8 @@ description: >-
 - Where the detail is: docs:concepts/gpu-alert-reference.md
 ```
 
+- Write tersely, with high information density: an agent pays for every character. Drop articles and filler, use fragments; perfect English is not needed. Keep a full, short sentence for advice the agent must act on and for what it must not do. The reasons: [agent-first](../proposals/agent-first.md) ("Written for agents: terse and dense").
+- Name the tool and the operation, never its arguments, types or values: they drift. The agent looks them up with `describe_operation` before its first call; the text delivered with every skill tells it to.
 - `name` is the directory's name: lowercase letters, digits and single hyphens, at most 64 characters.
 - `description` says what the skill does and when to use it, in at most 1024 characters. The agent chooses a skill by this text alone.
 - The body is numbered steps, the decisions between them, and what to tell the operator at the end. Keep it short: a body longer than 12,000 characters is refused.

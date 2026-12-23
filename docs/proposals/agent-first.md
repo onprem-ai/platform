@@ -61,6 +61,45 @@ The result must not serve agents only. Two principles keep it balanced:
    people who act directly, but a change made by an agent must be as visible
    as one made by a person.
 
+### Written for agents: terse and dense
+
+Use terse language with high information density in everything an agent reads:
+MCP instructions, tool, operation and argument descriptions, skills, errors and
+answers. An agent pays for every character, in every session.
+
+- Drop articles, filler and politeness. Fragments, `=` and `:` are fine; perfect
+  English is not needed.
+- Say it once. Text that repeats on every tool is loaded once per tool.
+- Keep a full, short sentence where the agent must act on advice or must not do
+  something. In our runs terse facts were understood, but terse advice was
+  followed less often than the same advice as a sentence.
+- Check it with fresh agents: the shorter text stays only if they still do the
+  tasks correctly.
+
+First measurement (2026-12-23, https://github.com/onprem-ai/platform/pull/160):
+three argument descriptions, the same on each of 50 tools, were removed and the
+instructions compressed. The tool list went from 51,025 to 31,707 characters,
+and two fresh agents still did 5 of 5 tasks correctly. One model, two runs: a
+smaller model may need more words, which is still to be measured.
+
+### The schema has one home
+
+An operation's arguments, types and values are answered by one place, generated
+from the code: `describe_operation` on MCP, `openapi.json` on the HTTP API.
+Every copy drifts: the operation changes, the copy stays, and the agent believes
+the copy.
+
+- A tool description says what the tool is for and names `describe_operation`.
+  It lists no arguments.
+- A skill may name tools and operations. It never states their arguments, and it
+  tells the agent to look up the operation's schema before its first call. The
+  text delivered with every skill says so.
+  Without that sentence, fresh agents looked the schema up before 5 of 27 first
+  calls; with it, before 12 of 17 (three runs and two runs, 2026-12-23).
+- An example in a tool is generated from the schema, never written by hand.
+- A refused call answers the schema, so an agent that guessed corrects itself in
+  one step.
+
 ## What agent-first adds
 
 Four ideas carry this proposal. We searched for each and found none of them

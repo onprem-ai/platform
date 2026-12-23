@@ -610,7 +610,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max(onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"})",
+          "expr": "max(onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"})",
           "editorMode": "code",
           "range": true,
           "instant": false
@@ -1138,7 +1138,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (routing_model_id) (max_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range]))",
+          "expr": "max by (routing_model_id) (max_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range]))",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -3584,7 +3584,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}, \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "expr": "label_replace(onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}, \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
           "editorMode": "code",
           "range": true,
           "instant": false,
@@ -3674,7 +3674,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (routing_model_id) (onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"} * onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{routing_model_id=~\"$model\", inference_node_id=~\"$node\"})",
+          "expr": "sum by (routing_model_id) (onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"} * onprem_ai_inference_service_replica_engine_kv_cache_capacity_tokens{routing_model_id=~\"$model\", inference_node_id=~\"$node\"})",
           "editorMode": "code",
           "range": true,
           "instant": false,
@@ -3743,7 +3743,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (max_over_time(onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range])), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (max_over_time(onprem_ai_inference_service_replica_engine_kv_cache_capacity_tokens{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range])), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -3755,7 +3755,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (max_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range])), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (max_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__range])), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -3767,7 +3767,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(sum by (routing_model_id, inference_service_replica_id) (count_over_time((onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"} > 0.95)[$__range:1m])) * 60, \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "expr": "label_replace(sum by (routing_model_id, inference_service_replica_id) (count_over_time((onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"} > 0.95)[$__range:1m])) * 60, \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -3779,7 +3779,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (onprem_ai_api_gateway_backend_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "expr": "label_replace(max by (routing_model_id, inference_service_replica_id) (onprem_ai_inference_service_replica_engine_kv_cache_utilization{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -3980,8 +3980,8 @@
     },
     {
       "type": "timeseries",
-      "title": "KV poll failures, by model",
-      "description": "The gateway asks each engine for its cache state. Failures (no usable value) or timeouts (no answer) explain gaps in the panels above; many timeouts mean the path to the engine stalls. Count per bar.",
+      "title": "Failed reads of the engine, by model",
+      "description": "The inference node reads each engine's metrics every 10 seconds. A failed read explains a gap in the panels above; the inference node's log names the reason. Count per bar.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -3994,23 +3994,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (routing_model_id) (increase(onprem_ai_api_gateway_backend_kv_cache_poll_failures_total{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__interval]))",
+          "expr": "sum by (routing_model_id) (increase(onprem_ai_inference_service_replica_engine_metrics_read_failures_total{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__interval]))",
           "editorMode": "code",
           "range": true,
           "instant": false,
-          "legendFormat": "{{routing_model_id}} failed"
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "expr": "sum by (routing_model_id) (increase(onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__interval]))",
-          "editorMode": "code",
-          "range": true,
-          "instant": false,
-          "legendFormat": "{{routing_model_id}} timed out"
+          "legendFormat": "{{routing_model_id}}"
         }
       ],
       "fieldConfig": {

@@ -638,11 +638,11 @@ async def test_kv_cache_utilization_averages_and_skips_nameless_services(usage_a
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            "avg(avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[30m]))": [
+            "avg(avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[30m]))": [
                 _series({}, _recent_samples(0.5)),
             ],
             "avg by (routing_model_id) "
-            "(avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[30m]))": [
+            "(avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[30m]))": [
                 _series({"routing_model_id": "llama-3.1-8b"}, _recent_samples(0.25)),
                 # A replica of a service with no routing model name: utilization is
                 # real, but no model row the page draws can carry it.

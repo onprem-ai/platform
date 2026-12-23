@@ -14,7 +14,7 @@ series through vmagent:
   exposition carries.
 - ``prefix-cache-hit-rate``: the share of prompt tokens the engines' prefix caches
   answered, from the engine counters the inference nodes read.
-- ``gateway/kv-cache-utilization``: the KV cache utilization the API gateway polls from
+- ``gateway/kv-cache-utilization``: the KV cache utilization the inference nodes read from
   each replica's engine, averaged across replicas and per routing model.
 
 All five share the window math: the day range a caller names maps to one segment size
@@ -992,8 +992,8 @@ async def get_kv_cache_utilization(
 ) -> KvCacheUtilizationResponse:
     """KV cache utilization per segment, averaged across replicas and per routing model.
 
-    The readings are the API gateway's own polls of each replica's engine; a replica
-    whose engine states no KV cache family or whose poll failed carries no series, so a
+    The readings are the inference nodes' own reads of each replica's engine; a replica
+    whose engine states no KV cache use or whose read failed carries no series, so a
     model absent from the answer is a model whose caches are unknown, never empty.
     """
     segment_minutes = resolve_usage_segment_minutes_or_raise(days)
@@ -1004,7 +1004,7 @@ async def get_kv_cache_utilization(
     # Each replica's readings averaged over the segment, then across replicas: a single
     # gauge reading at the segment's edge would stand for the whole segment otherwise.
     segment_average = (
-        f"avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[{segment_minutes}m])"
+        f"avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[{segment_minutes}m])"
     )
     aggregate_result, model_result = await _gather_queries(
         queries,

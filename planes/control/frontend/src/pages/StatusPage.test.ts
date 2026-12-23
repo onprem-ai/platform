@@ -170,7 +170,7 @@ describe('the Status page', () => {
   })
 
   it('shows N/A for a null uptime, latency and capacity, with the backend\'s KV cache reason', async () => {
-    const reason = 'The API gateway has not reported the engine\'s KV cache yet.'
+    const reason = 'The inference node has not reported the engine\'s KV cache yet.'
     uptimeResponse = {
       ...uptimeResponse,
       kv_cache_capacity_unavailable_reason: reason,

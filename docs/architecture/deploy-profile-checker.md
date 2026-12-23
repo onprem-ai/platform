@@ -93,9 +93,8 @@ author learns at writing time what a deploy would refuse.
 What each engine can do (which flag limits GPU memory, whether and behind which flag it
 reports KV cache usage) lives in the checker's code, one table per question, keyed by
 `runtime.engine`, beside the rules that read it (`ENGINE_MEMORY_LIMIT_NEXT_STEP` in
-`rules/engine.py`). The API gateway's list of KV cache metric names
-(`KV_CACHE_METRIC_FAMILIES` in `api_gateway/backend_kv_cache.py`) is engine knowledge
-kept the same way. An engine with no table entry gets its engine rules in `not_checked`,
+`rules/engine.py`). The inference node's list of the engines' metric
+names (`internal/enginemetrics`) is engine knowledge kept the same way. An engine with no table entry gets its engine rules in `not_checked`,
 never a guess.
 
 We do not keep this knowledge in a catalog of engines with a format and an import of its

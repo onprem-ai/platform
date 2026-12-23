@@ -167,16 +167,13 @@ not from a measurement. It cannot see other tenants or growth beyond the plan. T
 therefore combines the engine's metrics with the NVML values for each replica, and it
 never uses the engine's metrics as the source for device memory.
 
-The API gateway reads the same exposition of every replica through the inference API tunnel
-every 15 seconds and stores the figures only the engine knows as its own series: KV cache
-use and size, running and waiting requests, preemptions, and the tokens speculative decoding
-drafted and had accepted (`onprem_ai_api_gateway_backend_...`, `contracts/metrics.md`). A
-figure an engine does not state has no series: SGLang states no draft token counts.
-
-The inference node reads the engine's token counts itself, every 10 seconds: prompt tokens
-computed, prompt tokens the prefix cache answered, and generated tokens
-(`onprem_ai_inference_service_replica_engine_...`). They count every request the engine
-worked on, also one whose client gave up, which the API gateway cannot count.
+The inference node reads the engine of every ready replica every 10 seconds and stores the
+figures only the engine knows (`onprem_ai_inference_service_replica_engine_...`,
+`contracts/metrics.md`): KV cache use and size, running and waiting requests, preemptions, the
+tokens speculative decoding drafted and had accepted, prompt tokens computed, prompt tokens the
+prefix cache answered, and generated tokens. A figure an engine does not state has no series:
+SGLang states no draft token counts. The token counts include every request the engine worked
+on, also one whose client gave up, which the API gateway cannot count.
 
 ## Device health: NVML counters and the DCGM exporter
 

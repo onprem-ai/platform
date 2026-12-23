@@ -205,12 +205,12 @@ _OPERATOR_ACTIONS_NO_METRICS_STORE = (
     "set VICTORIA_METRICS_QUERY_URL."
 )
 
-#: The KV cache capacity series the API gateway writes, one per replica.
-KV_CACHE_CAPACITY_SERIES = "onprem_ai_api_gateway_backend_kv_cache_capacity_tokens"
+#: The KV cache capacity series the inference nodes write, one per replica.
+KV_CACHE_CAPACITY_SERIES = "onprem_ai_inference_service_replica_engine_kv_cache_capacity_tokens"
 
 _KV_CACHE_NO_METRICS_STORE = (
-    "This control plane has no metrics store configured, so the KV cache size the API "
-    "gateway reads from each engine cannot be shown. The deployment must set "
+    "This control plane has no metrics store configured, so the KV cache size the "
+    "inference node reads from each engine cannot be shown. The deployment must set "
     "VICTORIA_METRICS_QUERY_URL."
 )
 
@@ -364,8 +364,8 @@ class ServiceUptimeModel(BaseModel):
     ``max_context_tokens`` is the deploy profile's declared context length for the
     model's currently deployed services (the largest, when they differ); NULL when
     none of them declares one or the model is no longer deployed.
-    ``kv_cache_capacity_tokens`` is the KV cache size the API gateway last read from
-    the model's engines (the smallest replica's, the one a request may land on);
+    ``kv_cache_capacity_tokens`` is the KV cache size the inference nodes last read
+    from the model's engines (the smallest replica's, the one a request may land on);
     NULL when no engine reports one."""
 
     model_config = _STRICT
@@ -756,7 +756,7 @@ def _current_status(
 
 
 async def _kv_cache_capacity_by_model(request: Request) -> tuple[dict[str, int], str | None]:
-    """The KV cache size per routing model, as the API gateway last read it.
+    """The KV cache size per routing model, as the inference nodes last read it.
 
     The smallest replica's size is the model's: a request may land on any replica,
     and the smallest cache is the one that bounds it. A missing metrics store or a

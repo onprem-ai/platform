@@ -2,7 +2,7 @@
 
 How one release of the platform is built, published, promoted and handed out. Which
 release a machine installs is in [installation.md](installation.md); how an installed
-machine reaches the next release is in [updates.md](updates.md). The commands that cut
+machine reaches the next release is in [updates.md](updates.md). The commands that open
 and preview a release are in `release/README.md`.
 
 ## One release, both planes
@@ -11,7 +11,7 @@ The control plane and the inference nodes ship as one release with one semantic
 version. The declaration is `VERSION.toml` at the repository root; the
 `StableReleaseVersion` constant compiled into each program is its copy for the
 program's identity, not a second declaration. `release/release.sh` moves the
-declaration and the copy together in one bump commit, and the release script and the
+declaration and the copy together in one version commit, and the release script and the
 build both refuse to go on when the two disagree. Nothing derives a version from git
 history at build time: a build's identity must not change when it is promoted.
 
@@ -98,17 +98,33 @@ the only writer.
 
 ## Candidate, publish, promote
 
-1. **Cut.** `release/release.sh [patch|minor|major]` runs on `main`, clean and in sync
-   with `origin`. It bumps the version in one commit, derives the next candidate number
-   from the existing tags, pushes `main`, then the annotated `vX.Y.Z-rc.N` tag. A failed
-   or abandoned attempt needs no cleanup: the next run cuts `rc.N+1` on the same bump
-   commit.
-2. **Publish.** The tag push runs `.github/workflows/publish.yml`: the quality gates of
+A release has one trigger: the merge of its pull request. `main` takes changes only
+through pull requests, so the version commit reaches it that way too, and nothing in the
+procedure pushes to `main` or needs a tag made by hand.
+
+1. **Open.** `release/release.sh patch|minor|major` runs in a clean checkout at
+   `origin/main`. It makes the version commit on the branch `chore/release-vX.Y.Z`
+   (the declared release, its copies, and the operator notes file
+   `release/notes/X.Y.Z.md` when `--notes-file` gives one), pushes that branch and opens
+   the pull request `chore: release vX.Y.Z`. It pushes nothing to `main` and creates no
+   tag.
+2. **Merge.** A person merges the pull request, with a merge commit or a squash. This
+   is the release decision.
+3. **Cut.** The push to `main` changes `VERSION.toml` and starts
+   `.github/workflows/cut-release-candidate.yml`, which runs
+   `release/release.sh cut-release-candidate` on the pushed commit. The script derives
+   the candidate number from the existing tags, creates the annotated tag
+   `vX.Y.Z-rc.1` on that commit of `main` with the operator notes as its message, and
+   pushes it. A tag pushed with a workflow's own token starts no workflow, so the script
+   then starts the publish workflow on the tag. The token of this one job may write
+   tags and start workflows; it holds nothing else.
+4. **Publish.** `.github/workflows/publish.yml` runs for the tag: the quality gates of
    both planes, the target matrix, the images (each scanned by `release/scan-image.sh`),
    the bills of materials, the manifest and the notes, the upload, and a verification
    that reads the published files back. The machine test runs for the candidate
-   ([updates.md](updates.md), "Release candidates").
-3. **Promote.** The same workflow, dispatched with the exact candidate tag. Promotion
+   ([updates.md](updates.md), "Release candidates"). The run is the same whether the
+   workflow `cut-release-candidate` started it on the tag or a person pushed the tag.
+5. **Promote.** The same workflow, dispatched with the exact candidate tag. Promotion
    only promotes: it builds nothing and tests nothing, because the candidate's publish
    run tested the same commit, and it refuses a candidate whose publish run did not pass
    the update test. It downloads the candidate's files from the public routes, verifies
@@ -124,13 +140,37 @@ the only writer.
 
 A promoted release is byte for byte the candidate that was tested.
 
+**The next candidate of the same release.** A candidate whose publish run failed, or
+that needs a correction merged to `main`, gets a successor. Run the workflow
+`cut-release-candidate` by hand on `main`
+(`gh workflow run cut-release-candidate.yml --ref main`): it cuts `rc.N+1` on the newest
+commit of `main` and starts its publish run. Nothing needs cleanup first. To change
+the operator notes for it, change `release/notes/X.Y.Z.md` with a pull request before
+the run.
+
+What a run of `cut-release-candidate` does with the state it finds:
+
+| State of `main` and the tags | Started by the push | Started by hand |
+|---|---|---|
+| The declared release is ahead of the newest stable tag, and has no candidate | cuts `rc.1` | cuts `rc.1` |
+| The declared release has candidates | cuts nothing, ends green, names the run by hand | cuts `rc.N+1` |
+| The declared release is promoted (its stable tag exists) | cuts nothing, ends green: the push declared no new release | fails: there is no candidate left to cut; open the next release |
+| The declared release is older than the newest stable tag | fails: `VERSION.toml` was edited outside a release | fails, the same |
+| `VERSION.toml` and one of its copies disagree | fails, and names the copy | fails, the same |
+| The operator notes file is refused (an em dash) | fails, and names the file | fails, the same |
+| The run is not on `main` | does not occur | fails before anything is read |
+
+A run that fails cuts nothing, and its message names the next command.
+
 | Never by hand | Why |
 |---|---|
 | creating or pushing a `vX.Y.Z` tag | only the promote mode creates stable tags |
+| creating a `vX.Y.Z-rc.N` tag | the workflow `cut-release-candidate` creates it, with the candidate number and the operator notes from one place. A candidate tag that a person pushes is still published, so the publisher never depends on that workflow; it is not part of the procedure |
+| pushing a version commit to `main` | `main` takes it through the release's pull request, and its merge is the release decision |
 | creating a GitHub release | only the promote mode creates one, for a stable tag, with the notes it published |
 | publishing a version a second time | versioned paths are immutable |
 | rebuilding for the stable release | promotion publishes the tested bytes; digests never change |
-| editing `VERSION.toml` or `StableReleaseVersion` | the release script owns the bump commit |
+| editing `VERSION.toml` or `StableReleaseVersion` | the release script owns the version commit |
 
 ## Release notes
 
@@ -141,10 +181,13 @@ only repeat it.
 `release/release-notes.sh` renders `notes.md` in two sections:
 
 - **Operator notes**: what breaks and what to do after updating, in operator words. It
-  is the one part a person writes, once per release, as the annotated message of the
-  candidate tag (`release.sh --notes-file`). A retry inherits the previous candidate's
-  section, promotion carries it into the stable tag, and a release with nothing to say
-  to an operator has no section.
+  is the one part a person writes, once per release: the file `release/notes/X.Y.Z.md`,
+  which `release.sh --notes-file` adds to the version commit, so the notes are reviewed
+  in the release's pull request. The cut writes the file into the annotated message of
+  the candidate tag, where the publish workflow reads it. A later candidate reads the
+  file again; without a file it inherits the previous candidate's section. Promotion
+  carries the section into the stable tag, and a release with nothing to say to an
+  operator has no file and no section.
 - **Commits**: every commit of the range, grouped by commit type; a merge commit or a
   subject that is not an index line goes under "Other commits". The renderer checks the
   rendered hashes against the range and refuses notes that miss, repeat or add a commit,
@@ -156,7 +199,8 @@ renderer of the workflow's own revision. Both jobs fetch their tag again by its 
 after checkout, because the checkout turns the tag that started the run into a
 lightweight one and would lose the operator section; the renderer refuses a lightweight
 tag. The publish verification compares the published `notes.md` byte for byte with the
-render. The gate is `release/test-release-notes.sh`.
+render. The gate is `release/test-release-notes.sh`; the gate of the opening and the
+cut is `release/test-release.sh`.
 
 ## The control plane's deployment
 

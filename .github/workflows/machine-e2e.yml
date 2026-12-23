@@ -81,6 +81,7 @@ on:
     # commit that changes only these is tested by its parent's run.
     paths-ignore:
       - "docs/**"
+      - "release/notes/*.md"
       - "*.md"
 
 permissions:

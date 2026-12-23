@@ -234,9 +234,10 @@ fails the gate rather than counting as zero.
 | Helper tests (`test-install.sh`) | The bootstrap's helpers, exercised verbatim from the shipped `install.sh` (sed extraction, never a copy): the URL builder, the digest helper, the pointer reader, the manifest entry selector | Local, after any bootstrap change | All pass |
 | The em dash gate | U+2014 in what the release tooling's and the deploy folders' shell scripts render, quoted string literals and here-document bodies, comments exempt; the same rule the panel's ESLint rule, the backend's operator-words test, and the lifecycle manager's em dash gate enforce over their planes | Local (`test-install.sh`, over every `.sh` under `release/`, `planes/inference/deploy/`, `planes/control/deploy/`, `planes/control/update-job/`) | 0 findings |
 | The release notes gate (`test-release-notes.sh`) | The renderer the publish workflow and `release.sh` share, against a scratch repository: the grouping, the operator section, the totality check that refuses notes missing or repeating a commit, the tag and stable-range helpers, the operator notes' em dash refusal | Local, after any change to `release-notes.sh` | All pass |
+| The release gate (`test-release.sh`) | `release.sh` itself, copied unchanged into a scratch repository with a local bare remote and a stub for `gh`: opening a release (the version commit on its branch, the pull request, nothing on `main`, no tag), cutting (`rc.1` on a merge commit and on a squash commit, `rc.2`, the operator notes in the tag message, nothing cut for a push that declares no new release), and every inconsistent state refused with the fix in its message | Local (`dev/gates.sh release`) and CI (`component-tests.yml`, job `release-script`) | All pass |
 
-Run locally: `./release/test-install.sh` and
-`./release/test-release-notes.sh` (from the repo root; unprivileged, and needing nothing beyond the POSIX tools the
+Run locally: `./release/test-install.sh`,
+`./release/test-release-notes.sh` and `./release/test-release.sh` (from the repo root; unprivileged, and needing nothing beyond the POSIX tools the
 bootstrap itself uses, so it runs on a fresh mac or a bare Linux box),
 alongside the compatibility contract in
 `planes/inference/install-compatibility.md`. The install surface itself
@@ -251,7 +252,7 @@ native runner (`go test`, pytest, ESLint/vitest) because those languages
 ship one; sh ships none, and with the bootstrap under 200 lines the ~60
 lines of assert plumbing in `test-install.sh` are the whole test surface.
 Re-evaluate if the shell test surface grows (behavioral tests for
-`run-dev.sh`, `build.sh`, `release.sh`) or if the gate is wired into CI.
+`run-dev.sh`, `build.sh`) or if more of these gates are wired into CI.
 
 ## Commit messages
 
@@ -284,7 +285,7 @@ docs: record the commit-message convention
 | Subject casing | Lowercase after the colon, imperative present tense ("add", "prevent", "require") |
 | Punctuation | No trailing period |
 | Length | Under 72 characters |
-| Breaking changes | No `!` marker and no `BREAKING CHANGE` footer; the body says what breaks, and the release tag's message carries the release note (`release.sh --notes-file`, published in the release's `notes.md`). A breaking change to `contracts/proto/` lands only in a major release (CLAUDE.md, version compatibility); the `contracts-compatibility` gate refuses it otherwise |
+| Breaking changes | No `!` marker and no `BREAKING CHANGE` footer; the body says what breaks, and the release's operator notes carry the release note (`release.sh --notes-file`, kept as `release/notes/X.Y.Z.md`, written into the candidate tag's message and published in the release's `notes.md`). A breaking change to `contracts/proto/` lands only in a major release (CLAUDE.md, version compatibility); the `contracts-compatibility` gate refuses it otherwise |
 | Body | The long-form record, present whenever a change has reasoning to record. |
 | Merge commits | Git's default merge subject; when to merge and when to squash: `CONTRIBUTING.md` (Pull requests) |
 | Releases | `chore: release vX.Y.Z`, scopeless by design |

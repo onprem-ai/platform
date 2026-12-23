@@ -4,11 +4,14 @@
 # The machine e2e test (run-machine-e2e.sh fresh-install) never installs the
 # tree's own version: it copies the tree, writes its test releases' versions
 # (9.9.0-rc.1 to rc.4) into exactly the lines a release bump writes, and builds
-# those. Two commits whose trees differ only in those version lines, in docs/, or
-# in the repository's top-level Markdown files therefore give the test byte for
-# byte the same releases. The release's bump commit is such a commit: a passed
-# run on the commit before it has tested the candidate, and the publish workflow
-# reuses that run instead of spending 20 minutes on the same test again.
+# those. Two commits whose trees differ only in those version lines, in docs/, in
+# the operator notes files (release/notes/), or in the repository's top-level
+# Markdown files therefore give the test byte for byte the same releases. The
+# commit a release's pull request makes on main (a merge commit or a squash) is
+# such a commit: it changes the version lines and at most the release's notes
+# file. A passed run on the commit before it on main has tested the candidate,
+# and the publish workflow reuses that run instead of spending 20 minutes on
+# the same test again.
 #
 # Usage:
 #   machine-e2e-reuse.sh same-test <commit> <commit>
@@ -41,6 +44,9 @@ same_test() {
   while IFS= read -r path; do
     case "$path" in
       docs/*) continue ;;
+      # A release's operator notes: text for the candidate tag's message,
+      # which the test neither builds nor reads.
+      release/notes/*.md) continue ;;
       */*) ;;
       *.md) continue ;;
     esac

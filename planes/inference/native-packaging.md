@@ -9,7 +9,7 @@ follows.
 Package the lifecycle manager as **one Go binary per operating system and
 CPU architecture**, paired with the pinned vmagent binary, a manifest, and
 gzip. The build entry point is `planes/inference/deploy/build.sh`;
-release candidates are cut by `release/release.sh`.
+a release is opened by `release/release.sh`, and its candidates are cut when its pull request is merged.
 
 One artifact serves both execution classes. The operator chooses only their
 operating system and CPU architecture. The lifecycle manager probes the
@@ -241,7 +241,7 @@ A release is valid only if it:
 ## References
 
 - `docs/architecture/release-and-distribution.md` — the release and distribution design this packaging follows.
-- `planes/inference/deploy/build.sh` and `release/release.sh` — the build entry point and the release-candidate cutter.
+- `planes/inference/deploy/build.sh` and `release/release.sh` — the build entry point and the release script.
 - [Apple software distribution](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution)
 - [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 - [Homebrew bottles](https://docs.brew.sh/Bottles)

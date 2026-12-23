@@ -20,9 +20,11 @@
 # `candidate-body` for the operator section it writes into a candidate tag.
 #
 # The notes carry two sections:
-#   - The operator section: the body of the release tag's annotated message
-#     (release.sh --notes-file), where the release cutter says what breaks
-#     and what to do after upgrading, in operator words. A release with
+#   - The operator section: the body of the release tag's annotated message,
+#     which release.sh writes from the release's notes file
+#     (release/notes/X.Y.Z.md, added by release.sh --notes-file), where the
+#     release's author says what breaks and what to do after upgrading, in
+#     operator words. A release with
 #     nothing to say to an operator has no operator section.
 #   - The commit section: every commit in the range, grouped under the
 #     commit table's nine types (DEVELOPMENT.md, Commit messages). A subject
@@ -201,7 +203,7 @@ tag_body() {
   object_type="$(git cat-file -t "refs/tags/$tag" 2>/dev/null)" ||
     fail "the tag $tag does not exist in this clone; fetch it (git fetch origin refs/tags/$tag:refs/tags/$tag) and retry."
   [[ "$object_type" == "tag" ]] ||
-    fail "the tag $tag is a lightweight tag with no message of its own; release tags are annotated (release.sh creates them with git tag -a), so this tag was not made by the release flow."
+    fail "the tag $tag is a lightweight tag with no message of its own; release tags are annotated (release.sh cut-release-candidate creates them with git tag -a), so this tag was not made by the release flow."
   git for-each-ref --format='%(contents:body)' "refs/tags/$tag" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 }
 

@@ -5,7 +5,7 @@ with one version.
 
 | File | What it does |
 |---|---|
-| `release.sh` | Cuts a release candidate: bumps the version everywhere it is written and pushes the tag the publish workflow builds |
+| `release.sh` | Opens a release's pull request (`patch`, `minor`, `major`): the version commit, with the version everywhere it is written, on a branch of its own. Its `cut-release-candidate` command, which the workflow of the same name runs when that pull request is merged, creates and pushes the candidate tag the publish workflow builds |
 | `release-notes.sh` | Renders a release's notes from git |
 | `install.sh` | The one-line installer, published as `platform/install.sh`, for both planes |
 | `scan-image.sh` | Scans one container image for known vulnerabilities with Trivy: the gate the publish workflow applies to every image before the release is assembled. CRITICAL findings with a fixed version fail it, and HIGH ones once their fixed version has been published for 7 days (a younger fix is named as waiting, the supply-chain policy takes none that young), apart from those `.trivyignore.yaml` accepts for one binary with a reason and an expiry date; a scan that did not run fails it too |
@@ -13,7 +13,8 @@ with one version.
 | `built-once-images.txt`, `built-once-images.sh` | The images built once per change of their source, never once per release: catalog-git from a pinned upstream commit, the load generators from their folder. The script names each one's tag (the source's id, then the Dockerfile's hash) for every reader of the list |
 | `install-trivy.sh`, `registry-login.sh` | The pinned trivy for the runner's architecture, and the publisher's one-hour registry login, for the image jobs |
 | `update-paths.json`, `update-steps.json` | Frozen as published on the release server for control planes up to 5.7.0, which read them for their inference nodes; kept here only as the record of what is published. The release server's update API decides every update ([docs/architecture/updates.md](../docs/architecture/updates.md)) |
-| `test-install.sh`, `test-release-notes.sh`, `test-frozen-update-files.sh`, `test-scan-image.sh` | Their gates (`dev/gates.sh release-notes` runs `test-frozen-update-files.sh`, which refuses a change to the frozen files, and `test-scan-image.sh` too) |
+| `notes/` | The operator notes of each release that has some, `X.Y.Z.md`: what `release.sh --notes-file` adds to the version commit and the cut writes into the candidate tag's message |
+| `test-install.sh`, `test-release-notes.sh`, `test-release.sh`, `test-frozen-update-files.sh`, `test-scan-image.sh` | Their gates (`dev/gates.sh release-notes` runs `test-frozen-update-files.sh`, which refuses a change to the frozen files, and `test-scan-image.sh` too; `dev/gates.sh release` runs `test-release.sh`, which opens a release and cuts its candidates in a scratch repository) |
 | `e2e/run-machine-e2e.sh` | Tests a release candidate on a clean Ubuntu machine, the two ways a customer reaches its release ([docs/architecture/updates.md](../docs/architecture/updates.md), "Release candidates"). `fresh-install` (the default) tests the tree before it is published: it builds four releases from the tree, serves them from a scratch release server and registry on the machine, installs the first for both planes with the one-line installer piped into `sudo sh`, and updates between them through the control plane, once to a release whose root programs are byte-identical (they must not be reinstalled), once to one whose container admission control changed (root reinstalls it), and to a broken release that goes back with the database put back. `update-from-promoted-release` tests a candidate that is published and not yet promoted (`E2E_CANDIDATE`): it asks the release server for the newest promoted release, installs it as published (its own install script and programs from `get.onprem.ai`, its images from `platform.registry.onprem.ai` by the digests in its manifest, without credentials), asserts that the control plane is offered exactly the candidate by the real release server (`E2E_CHANNEL`, `rc` by default), takes the update through the control plane's API (or, with `E2E_UPDATE_STARTED_WITH=command` in the stable channel, with `sudo onprem-ai-ctl update`), and checks the machine, the inference node's update and the keeper afterwards; it builds nothing and redirects nothing. `E2E_STARTING_RELEASE` names another published release to start from, only to develop and check the test without a new candidate. It installs into `/opt` and `/etc`: it runs on a disposable GitHub Actions `ubuntu-24.04` runner (`.github/workflows/machine-e2e.yml`). The publish workflow runs `fresh-install` for every candidate beside its upload and `update-from-promoted-release` after the upload; a push to an `e2e/**` branch runs `fresh-install`; a run by hand chooses. `fresh-install` pulls the third-party images (`third-party-images.txt`) that a release already published to `platform.registry.onprem.ai`, without credentials, and builds one itself only when no release has built that pin and Dockerfile yet |
 
 Each plane keeps its own build and install files in its `deploy/` folder:
@@ -52,11 +53,29 @@ on the builder; no NVIDIA userspace is). `linux-arm64` needs a native arm64
 builder, or `CC=aarch64-linux-gnu-gcc` for the documented cross-cgo
 fallback. `darwin-arm64` cross-compiles pure Go from anywhere.
 
-## Cut a release candidate
+## Release: open the pull request, merge it
 
 ```sh
-./release/release.sh minor        # cut vX.Y.Z-rc.N
-./release/release.sh minor --plan # print the plan only
+./release/release.sh minor --plan                          # print the plan only
+./release/release.sh minor --notes-file upgrade-notes.md   # open the pull request "chore: release vX.Y.Z"
+```
+
+Then merge the pull request. The merge is the release decision and the one trigger:
+the workflow `cut-release-candidate` creates the tag `vX.Y.Z-rc.1` on the merged
+commit and starts the publish workflow. `release.sh` itself pushes only the branch
+`chore/release-vX.Y.Z`: nothing to `main`, and no tag.
+
+For the next candidate of the same release (the publish run failed, or a correction
+was merged to `main`):
+
+```sh
+gh workflow run cut-release-candidate.yml --ref main       # cut vX.Y.Z-rc.N+1 on main's newest commit
+```
+
+When the candidate's publish run has passed, promote it:
+
+```sh
+gh workflow run publish.yml --ref main -f rc_tag=vX.Y.Z-rc.N
 ```
 
 A candidate is tested by an update from the newest promoted release and by a
@@ -78,19 +97,21 @@ inference node. The rule and its reasons are in
 [`docs/architecture/inference-mesh-connectivity.md`](../docs/architecture/inference-mesh-connectivity.md)
 (Version compatibility).
 
-The script bumps the declared release (`VERSION.toml`), its compiled-in copy
-(the `StableReleaseVersion` constant), and the control plane's package version in one
-commit on `main`, and pushes the
-annotated `vX.Y.Z-rc.N` tag; the tag push triggers the publish workflow
-(`.github/workflows/publish.yml`), which runs the quality gate, builds the
-target matrix, and publishes the candidate to the license server's download
-service (the publisher API at `https://license.api.onprem.ai`; no stored credentials — a
-single-use GitHub OIDC token per run). A failed or abandoned attempt needs
-no cleanup — run it again for the same version and it produces `rc.N+1`.
-Stable `vX.Y.Z` tags are created only by the publish workflow's promote
-mode, never by hand. Promotion only promotes: it runs no test, because the
-candidate's publish run already tested the same commit, and it takes a few
-minutes.
+The version commit moves the declared release (`VERSION.toml`), its compiled-in
+copies (the `StableReleaseVersion` constants), and the control plane's package
+version together. The candidate tag `vX.Y.Z-rc.N` is annotated and sits on the
+commit the merge made on `main`. The publish workflow
+(`.github/workflows/publish.yml`) runs for it: the quality gate, the target
+matrix, and the upload of the candidate to the license server's download
+service (the publisher API at `https://license.api.onprem.ai`; no stored
+credentials, a single-use GitHub OIDC token per run). A failed or abandoned
+candidate needs no cleanup: the next cut produces `rc.N+1`. Stable `vX.Y.Z`
+tags are created only by the publish workflow's promote mode, never by hand.
+Promotion only promotes: it runs no test, because the candidate's publish run
+already tested the same commit, and it takes a few minutes. What each run of
+`cut-release-candidate` does with the state it finds is in
+[docs/architecture/release-and-distribution.md](../docs/architecture/release-and-distribution.md)
+("Candidate, publish, promote").
 
 ## Software bills of materials
 
@@ -121,12 +142,16 @@ from git. It holds two sections:
   ./release/release.sh minor --notes-file upgrade-notes.md
   ```
 
-  The file becomes the body of the candidate tag's annotated message. A
-  retry without `--notes-file` inherits the previous candidate's section,
-  and promotion carries it into the stable tag and the stable notes. A
-  release with nothing to say to an operator passes no file and has no
+  The version commit adds the file as `release/notes/X.Y.Z.md`, so the
+  notes are reviewed in the release's pull request. The cut writes it into
+  the body of the candidate tag's annotated message, every later candidate
+  of the release reads the file again, and promotion carries the section
+  into the stable tag and the stable notes. To change the notes of an open
+  release, change the file with a pull request and cut the next candidate.
+  A release with nothing to say to an operator passes no file and has no
   operator section. The section may not contain an em dash (the
-  operator-words rule), which `release.sh` checks before cutting.
+  operator-words rule), which `release.sh` checks before it opens the pull
+  request and again before it cuts.
 - **Commits**: every commit in the release's range, grouped by commit
   type (a merge commit or a subject that is not an index line is listed
   under "Other commits", never dropped). A candidate's range starts at the
@@ -135,7 +160,7 @@ from git. It holds two sections:
   write notes that miss or repeat a commit of the range, and the publish
   fails with it.
 
-Preview a candidate's notes locally before cutting:
+Preview a candidate's notes locally before opening the release:
 
 ```sh
 ./release/release-notes.sh render --heading preview \
@@ -143,7 +168,8 @@ Preview a candidate's notes locally before cutting:
   --to HEAD --operator-notes upgrade-notes.md --output /tmp/notes.md
 ```
 
-The renderer's gate is `./release/test-release-notes.sh`.
+The renderer's gate is `./release/test-release-notes.sh`; the gate of
+`release.sh` is `./release/test-release.sh`.
 
 ## Install on a fresh host
 

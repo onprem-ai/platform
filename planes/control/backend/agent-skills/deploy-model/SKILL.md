@@ -52,6 +52,10 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 - A new service: `inference_services_change`, operation `deploy`, with a new deploy
   request id from `inference_services_read`, operation `begin_deploy`. A retry of the
   same deploy sends the same id.
+- A catalog model with a changed setting (context length, engine option), the catalog
+  untouched: name the catalog's profile and send each changed file whole in
+  `deploy_profile_file_replacements`. The dry run shows what would run. It needs no new
+  catalog, draft or copy.
 - A profile that is in no catalog: send its files with the deploy and leave the catalog
   id out. The service then takes no redeploy until you save its profile into a catalog
   (`model_catalog_change`, operation `catalogs_files_save_running_deploy_profile`).

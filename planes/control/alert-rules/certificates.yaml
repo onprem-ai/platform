@@ -33,10 +33,11 @@ groups:
           summary: "The control plane's root certificate expires in less than 30 days"
           description: >-
             The root certificate (SHA-256 {{ $labels.sha256_fingerprint }})
-            expires in {{ $value | humanizeDuration }}. Every inference node and
-            every browser that trusts this control plane relies on it. Rotate it
-            under Configuration → Security → Certificates, Rotate Root CA, then install the
-            new root certificate in your browsers.
+            expires in {{ $value | humanizeDuration }}. The inference nodes and
+            the browsers that trust this control plane check its certificates
+            against it. Rotate it under Configuration → Security → Certificates,
+            Rotate Root CA, then install the new root certificate in your
+            browsers.
 
       - alert: CertificateRootExpiringWithin7Days
         expr: >-
@@ -52,9 +53,10 @@ groups:
           summary: "The control plane's root certificate expires in less than 7 days"
           description: >-
             The root certificate (SHA-256 {{ $labels.sha256_fingerprint }})
-            expires in {{ $value | humanizeDuration }}. When it expires, no
-            inference node can connect and browsers refuse the control plane.
-            Rotate it now under Configuration → Security → Certificates, Rotate Root CA; an
+            expires in {{ $value | humanizeDuration }} (a negative time means
+            that it has expired). Once it has expired, inference nodes and
+            browsers refuse the certificates it signed. Rotate it now under
+            Configuration → Security → Certificates, Rotate Root CA; an
             inference node that is offline until after the expiry needs a new
             install command from Servers, Add Inference Node.
 
@@ -71,11 +73,12 @@ groups:
         annotations:
           summary: "The uploaded certificate for {{ $labels.endpoint }} expires in less than 30 days"
           description: >-
-            The certificate you uploaded for {{ $labels.endpoint }}
-            (SHA-256 {{ $labels.sha256_fingerprint }}) expires in
-            {{ $value | humanizeDuration }}, and the control plane cannot renew
-            it. Get a renewed certificate from your certificate authority and
-            upload it under Configuration → Security → Certificates, or choose Built-in there.
+            The certificate uploaded for {{ $labels.endpoint }} (SHA-256 {{
+            $labels.sha256_fingerprint }}) expires in {{ $value |
+            humanizeDuration }}, and the control plane cannot renew it. Get a
+            renewed certificate from your certificate authority and upload it
+            under Configuration → Security → Certificates, or choose Built-in
+            there.
 
       - alert: CertificateUploadedExpiringWithin7Days
         expr: >-
@@ -90,11 +93,12 @@ groups:
         annotations:
           summary: "The uploaded certificate for {{ $labels.endpoint }} expires in less than 7 days"
           description: >-
-            The certificate you uploaded for {{ $labels.endpoint }}
-            (SHA-256 {{ $labels.sha256_fingerprint }}) expires in
-            {{ $value | humanizeDuration }}; browsers and API clients refuse it
-            after that. Upload a renewed certificate under Configuration →
-            Security → Certificates now, or choose Built-in there.
+            The certificate uploaded for {{ $labels.endpoint }} (SHA-256 {{
+            $labels.sha256_fingerprint }}) expires in {{ $value |
+            humanizeDuration }} (a negative time means that it has expired).
+            Clients that check certificates refuse it once it has expired.
+            Upload a renewed certificate under Configuration → Security →
+            Certificates now, or choose Built-in there.
 
       - alert: CertificateProvisionedExpiringWithin30Days
         expr: >-
@@ -109,15 +113,15 @@ groups:
         annotations:
           summary: "The installer's certificate for {{ $labels.endpoint }} expires in less than 30 days"
           description: >-
-            The certificate the control plane installer handed over
-            (SHA-256 {{ $labels.sha256_fingerprint }}) expires in
-            {{ $value | humanizeDuration }}, and the control plane cannot renew
-            it. Renew the files your provisioner manages, then write them into
-            the control plane's install directory under tls/ (certificate.pem,
-            private-key.pem) or, with TLS_CERTIFICATE_FILE and
+            The certificate that the control plane installer handed over for {{
+            $labels.endpoint }} (SHA-256 {{ $labels.sha256_fingerprint }})
+            expires in {{ $value | humanizeDuration }}, and the control plane
+            cannot renew it. Renew the files your provisioner manages, then
+            write them into the control plane's install directory under tls/
+            (certificate.pem, private-key.pem) or, with TLS_CERTIFICATE_FILE and
             TLS_PRIVATE_KEY_FILE set in /etc/onprem-ai/control-plane/config.env,
-            run sudo onprem-ai-ctl install again. The control plane
-            reads the directory every 30 seconds.
+            run sudo onprem-ai-ctl install again. The control plane reads the
+            directory every 30 seconds.
 
       - alert: CertificateProvisionedExpiringWithin7Days
         expr: >-
@@ -132,12 +136,13 @@ groups:
         annotations:
           summary: "The installer's certificate for {{ $labels.endpoint }} expires in less than 7 days"
           description: >-
-            The certificate the control plane installer handed over
-            (SHA-256 {{ $labels.sha256_fingerprint }}) expires in
-            {{ $value | humanizeDuration }}; browsers and API clients refuse it
-            after that. Renew the files your provisioner manages and write them
-            into the control plane's install directory under tls/, or, with
-            TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE set in
-            /etc/onprem-ai/control-plane/config.env, run sudo onprem-ai-ctl
-            install again; or choose Built-in under Configuration →
-            Security → Certificates.
+            The certificate that the control plane installer handed over for {{
+            $labels.endpoint }} (SHA-256 {{ $labels.sha256_fingerprint }})
+            expires in {{ $value | humanizeDuration }} (a negative time means
+            that it has expired). Clients that check certificates refuse it once
+            it has expired. Renew the files your provisioner manages now, then
+            write them into the control plane's install directory under tls/
+            (certificate.pem, private-key.pem) or, with TLS_CERTIFICATE_FILE and
+            TLS_PRIVATE_KEY_FILE set in /etc/onprem-ai/control-plane/config.env,
+            run sudo onprem-ai-ctl install again. Or choose Built-in under
+            Configuration → Security → Certificates.

@@ -58,12 +58,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} temperature critical ({{ $value }}C)"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} runs at {{ $value }}C core
-            temperature. The critical threshold is 95C, a cross-family
-            default. Check airflow and workload now. The GPU's own
-            throttle state (the sustained-throttle alert) is the
-            model-correct signal when the two disagree.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has had a core temperature of 95C or more
+            for 1 minute. The last measured value is {{ $value }}C. 95C is one
+            threshold for all GPU models, not this model's own limit. Check the
+            airflow, the fans and the workload now.
 
       - alert: GpuTemperatureWarning
         expr: >-
@@ -78,10 +77,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} temperature elevated ({{ $value }}C)"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} runs at {{ $value }}C core
-            temperature. The warning threshold is 90C. Check airflow and
-            fan status.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has had a core temperature of 90C or more
+            for 5 minutes. The last measured value is {{ $value }}C. 90C is one
+            threshold for all GPU models, not this model's own limit. Check the
+            airflow and the fans.
 
       - alert: GpuEccUncorrectable
         expr: >-
@@ -94,13 +94,14 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} has uncorrectable memory errors ({{ $value }})"
+          summary: "GPU {{ $labels.gpu_uuid }} has counted uncorrectable memory errors ({{ $value }})"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} accumulated {{ $value }}
-            double-bit ECC memory errors. Data corruption is possible.
-            Reset the GPU and watch for recurrence. The alert stays until
-            hardware service clears the counter.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has counted {{ $value }} uncorrectable
+            memory (ECC) errors. The GPU keeps this count over restarts, so the
+            errors can be old, and the alert stays while the count is above
+            zero. Look up the steps for uncorrectable memory errors in the GPU
+            alert reference (Documentation → Reference).
 
       - alert: GpuRowRemapFailure
         expr: >-
@@ -113,11 +114,12 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} row remapper failed"
+          summary: "GPU {{ $labels.gpu_uuid }} signals a failed memory row remap"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} ran out of spare rows for
-            remapping failed memory rows. The GPU must be serviced.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} signals that the replacement of a faulty
+            memory row by a spare row failed. Look up the steps for a row remap
+            failure in the GPU alert reference (Documentation → Reference).
 
       - alert: GpuRowRemapPending
         expr: >-
@@ -132,16 +134,19 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} row remap pending for 30 minutes"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has a memory row remap that has
-            stayed pending for 30 minutes: the failed bank has not been
-            rewritten yet. A remap that never clears points at failing
-            memory. Watch for recurrence.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has signalled a pending memory row remap for
+            30 minutes: a faulty memory row is marked for replacement by a spare
+            row, and the replacement is not done yet. Look up the steps for a
+            pending row remap in the GPU alert reference (Documentation →
+            Reference).
 
+      # Bit 0 of the bitmask is "GPU idle", which an idle GPU sets on every
+      # sample and which is no throttling. The mask takes every other bit.
       - alert: GpuThrottleSustained
         expr: >-
           (
-            onprem_ai_gpu_throttle_reasons_bitmask > 0
+            bitmap_and(onprem_ai_gpu_throttle_reasons_bitmask, 4294967294) > 0
           )
           * on (inference_node_id) group_left (display_name)
           (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
@@ -149,12 +154,15 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} throttled for 30 minutes"
+          summary: "GPU {{ $labels.gpu_uuid }} clocks held down for 30 minutes"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has been throttled for 30
-            minutes: thermal, power, or another hold reason stayed active
-            the whole time. Check airflow, power delivery, and workload.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has given at least one reason for holding
+            its clocks down in every sample of the last 30 minutes. An idle GPU
+            does not count. The reason can be a temperature limit, a power limit
+            or a clock setting; this alert does not tell them apart (reason
+            bitmask {{ $value | printf "%.0f" }}). Decode the bitmask in the GPU
+            alert reference (Documentation → Reference).
 
       # The ECC early warning (the GPU alert reference's predictor): a
       # single-bit error rate that STAYS above 5/hour means cell
@@ -175,14 +183,15 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} sustained correctable-memory-error rate"
+          summary: "GPU {{ $labels.gpu_uuid }} counts more than 5 correctable memory errors per hour"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has kept a single-bit memory
-            error rate above 5 per hour for 10 minutes. A burst is normal
-            (cosmic rays); a sustained rate means the memory cells are
-            degrading and predicts an uncorrectable error within days.
-            Plan a reset and watch for recurrence.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has counted correctable memory (ECC) errors
+            at a rate above 5 per hour, measured over the last hour, for 10
+            minutes. The last measured rate is {{ $value | printf "%.1f" }} per
+            hour. The GPU corrected these errors. Look up the steps for
+            correctable memory errors in the GPU alert reference (Documentation
+            → Reference).
 
       # Thermal ramp: the cooling-failure predictor. More than 2C per minute
       # while ALREADY above 70C means the cooling is not keeping up -- a
@@ -205,11 +214,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} temperature rising fast"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} is above 70C and rising more
-            than 2C per minute. Cooling is failing or blocked: check fans
-            and airflow now. At this rate the GPU reaches its critical
-            temperature within minutes and shuts itself down.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} is above 70C (last measured value: {{ $value
+            }}C), and its core temperature rose by more than 10C within 5
+            minutes. This alert does not measure why. Check the fans, the
+            airflow and the workload now.
 
       # Hardware-fault Xids, every family that can produce them:
       # 43, 46    GPU stopped processing (all families)
@@ -255,12 +264,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} Xid error {{ $value }}"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} raised Xid error {{ $value }}.
-            This code means a hardware fault: the GPU needs a reset, and
-            some codes mean service or replacement. Decode the code and the
-            recovery ladder in the GPU alert reference (Documentation →
-            Reference). The node's error reports carry what it last saw.
+            The last Xid error code of the GPU {{ $labels.gpu_uuid }} on the
+            inference node {{ $labels.display_name }} is {{ $value }}. The GPU
+            alert reference lists this code as a hardware fault. Look up the
+            code and its recovery steps there (Documentation → Reference), and
+            open the Error reports page, filtered to this node.
 
       # Watch-tier Xids: real, acted on soon, not a dead card:
       # 63        row remapping event (Ampere+ datacenter; the remap itself,
@@ -291,13 +299,10 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} Xid watch code {{ $value }}"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} raised Xid error {{ $value }},
-            a watch-tier code: not a dead GPU, but a sign to act soon. A
-            sustained Xid 92 rate predicts a double-bit memory error within
-            days; Xid 109 on Blackwell often precedes the firmware-failure
-            cascade. Decode the code in the GPU alert reference
-            (Documentation → Reference).
+            The last Xid error code of the GPU {{ $labels.gpu_uuid }} on the
+            inference node {{ $labels.display_name }} has been {{ $value }} for
+            5 minutes. The GPU alert reference lists this code as one to watch.
+            Look up the code and its steps there (Documentation → Reference).
 
       # The monitor that should run and does not: the exporter container failed
       # to start on this node, so every DCGM-derived rule above (the Xid codes,
@@ -315,16 +320,14 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "GPU health monitoring is not running on inference node {{ $labels.display_name }}"
+          summary: "GPU health monitoring has failed on inference node {{ $labels.display_name }}"
           description: >-
-            The GPU health monitoring on the inference node
-            {{ $labels.display_name }} should run but does not: its exporter
-            container failed to start, and every GPU health signal it collects
-            (the Xid error codes, PCIe replay, NVLink errors, the memory
-            temperature) is unwatched until it runs again. The Servers page
-            shows the reason on the node; the node's error report carries the
-            exporter's own error. Fix what the reason names and restart the
-            inference node.
+            The inference node {{ $labels.display_name }} has given the state of
+            its GPU health monitoring as failed for 2 minutes. While it does not
+            run, the inference node collects no Xid error codes, PCIe replays,
+            NVLink errors or memory temperatures, so the alerts on them cannot
+            fire. The Servers page shows the reason on the node. Fix what the
+            reason names and restart the inference node.
 
       - alert: GpuHealthMonitorSilent
         expr: >-
@@ -337,12 +340,13 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} health monitor silent"
+          summary: "No health data for GPU {{ $labels.gpu_uuid }}"
           description: >-
-            The GPU health monitor on the inference node
-            {{ $labels.display_name }} stopped returning data for GPU
-            {{ $labels.gpu_uuid }}. The GPU may be in a hardware fault
-            state. The node's own error reports carry what it last saw.
+            For 2 minutes, the inference node {{ $labels.display_name }} has got
+            no health data for the GPU {{ $labels.gpu_uuid }} from its GPU
+            health monitor: the reads failed or did not contain this GPU. This
+            alert does not measure the state of the GPU itself. Check the GPU on
+            the Servers page and the error reports of this node.
 
       - alert: GpuPcieReplayRateHigh
         expr: >-
@@ -357,12 +361,12 @@ groups:
         annotations:
           summary: "High PCIe replay rate on GPU {{ $labels.gpu_uuid }}"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has an elevated PCIe replay
-            rate ({{ $value | printf "%.2f" }}/s). This indicates a
-            GPU-to-CPU link problem: reseat the GPU, check the riser or
-            backplane. Integrated products (no PCIe slots) never carry this
-            series, so the rule never fires there.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has counted more than 0.5 PCIe replays per
+            second for 5 minutes (last measured rate: {{ $value | printf "%.2f"
+            }} per second). A replay is a packet sent again over the link
+            between the GPU and the CPU. Look up the steps for PCIe replays in
+            the GPU alert reference (Documentation → Reference).
 
       # NVLink early warning, planned for the fleet's NVLink systems
       # (H100, H200, B200, GB200) before they arrive: any of the four link
@@ -387,12 +391,12 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} NVLink link errors growing"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} is accumulating NVLink errors
-            (replay, CRC, or recovery events on the GPU-to-GPU links). Link
-            degradation precedes a link failure. Check the NVLink cables
-            and the NVSwitch or bridge, and decode any Xid 74 that follows
-            in the GPU alert reference.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has counted new NVLink errors (replay, CRC
+            or recovery) in every 10-minute window for 10 minutes. This alert
+            does not measure the cause. Check the NVLink bridge or cables, and
+            look up the steps for NVLink errors in the GPU alert reference
+            (Documentation → Reference).
 
       # NVLink live state, read by the node's own NVML on every sample (the
       # inventory reads the same facts only once, at the node's start). The
@@ -418,11 +422,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} has {{ $value }} NVLink links active, fewer than before"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has fewer NVLink links active than it
-            had in the last 7 days. Models split over several GPUs run
-            slower or fail. Check the NVLink bridge or the NVSwitch board,
-            and the NVLink errors and any Xid 74 in the GPU alert reference.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has had fewer active NVLink links for 5
+            minutes than its own highest count in the last 7 days. It has {{
+            $value }} now. Check the NVLink bridge or the NVSwitch board, and
+            the NVLink alerts of this GPU.
 
       # The NVLink fabric on NVSwitch systems (HGX, DGX) did not finish:
       # the fabric manager is not running, does not match the driver, or
@@ -441,12 +445,11 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} NVLink fabric {{ $labels.state }}"
           description: >-
-            The NVLink fabric of the GPU {{ $labels.gpu_uuid }} on the
-            inference node {{ $labels.display_name }} has been
-            {{ $labels.state }} for 10 minutes instead of completed. Models
-            cannot start on this GPU. Check that the nvidia-fabricmanager
-            service runs on the machine and that its version matches the
-            GPU driver's, then restart it.
+            The driver has given the NVLink fabric state of the GPU {{
+            $labels.gpu_uuid }} on the inference node {{ $labels.display_name }}
+            as {{ $labels.state }} for 10 minutes. The expected state is
+            completed. Check on the machine that the nvidia-fabricmanager
+            service runs and that its version matches the GPU driver's.
 
       # The fabric finished, but the driver calls it unhealthy or with
       # limited capacity: a route, a link or a switch is degraded.
@@ -463,11 +466,10 @@ groups:
         annotations:
           summary: "GPU {{ $labels.gpu_uuid }} NVLink fabric {{ $labels.health }}"
           description: >-
-            The NVLink fabric of the GPU {{ $labels.gpu_uuid }} on the
-            inference node {{ $labels.display_name }} is
-            {{ $labels.health }}. GPU-to-GPU transfers can be slower or
-            fail. Check the fabric manager's log on the machine and the
-            NVLink errors.
+            The driver has given the NVLink fabric health of the GPU {{
+            $labels.gpu_uuid }} on the inference node {{ $labels.display_name }}
+            as {{ $labels.health }} for 10 minutes. Check the fabric manager's
+            log on the machine and the NVLink alerts of this GPU.
 
       # Memory (HBM) temperature: the memory runs hotter than the core and
       # is the real ceiling on Blackwell-generation cards (the GPU alert
@@ -485,10 +487,9 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "GPU {{ $labels.gpu_uuid }} memory temperature above 95C"
+          summary: "GPU {{ $labels.gpu_uuid }} memory temperature at 95C or more"
           description: >-
-            The GPU {{ $labels.gpu_uuid }} on the inference node
-            {{ $labels.display_name }} has kept its memory temperature
-            above 95C for 15 minutes. Memory runs hotter than the core and
-            this is past its normal band; sustained heat degrades it. Check
-            airflow and workload.
+            The GPU {{ $labels.gpu_uuid }} on the inference node {{
+            $labels.display_name }} has had a memory temperature of 95C or more
+            for 15 minutes. The last measured value is {{ $value }}C. Check the
+            airflow, the fans and the workload.

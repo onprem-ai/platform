@@ -65,16 +65,17 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} is holding events it cannot deliver"
           description: >-
-            The inference node {{ $labels.display_name }} is connected, but
-            its oldest undelivered {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event{{ else if eq $labels.payload_kind "error-report" }}error report{{ else if eq $labels.payload_kind "software-update" }}software update notice{{ else }}{{ $labels.payload_kind }} event{{ end }}
-            has waited {{ $value | humanizeDuration }} to reach the control
-            plane, and the node says that it cannot deliver it. Until it
-            moves, the Error reports page and the node's history are missing
-            what the node saw. The node's log names the reason once when it
-            started (the line "could not deliver this inference node's
-            events"), and again every fifteen minutes while it lasts. An
-            event the node can never send is set aside on its own, with an
-            error report to send to support.
+            The inference node {{ $labels.display_name }} is connected to the
+            control plane, but its attempts to deliver its oldest {{ if eq
+            $labels.payload_kind "inference-service-replica-event" }}model
+            event{{ else if eq $labels.payload_kind "error-report" }}error
+            report{{ else if eq $labels.payload_kind "software-update"
+            }}software update notice{{ else }}{{ $labels.payload_kind }} event{{
+            end }} fail. That event has waited {{ $value | humanizeDuration }}.
+            Events of one kind are delivered in order, so the later ones of this
+            kind wait too and are missing in the control plane. The node's log
+            names the reason (the line "could not deliver this inference node's
+            events").
 
       # The same, for an hour: whatever holds the events is not clearing on
       # its own.
@@ -97,16 +98,17 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} has not delivered its events for over an hour"
           description: >-
-            The inference node {{ $labels.display_name }} has been connected
-            while its oldest undelivered {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event{{ else if eq $labels.payload_kind "error-report" }}error report{{ else if eq $labels.payload_kind "software-update" }}software update notice{{ else }}{{ $labels.payload_kind }} event{{ end }}
-            waited {{ $value | humanizeDuration }}. What happens on this node
-            is not reaching the control plane. This does not clear on its
-            own, and it is a defect rather than something to fix on the
-            node: the node's log names the reason (the line "could not
-            deliver this inference node's events"), and the node wrote an
-            error report about it, which reaches the Error reports page once
-            its events move again. Send support the log line and the node's
-            name.
+            The inference node {{ $labels.display_name }} is connected to the
+            control plane, but its attempts to deliver its oldest {{ if eq
+            $labels.payload_kind "inference-service-replica-event" }}model
+            event{{ else if eq $labels.payload_kind "error-report" }}error
+            report{{ else if eq $labels.payload_kind "software-update"
+            }}software update notice{{ else }}{{ $labels.payload_kind }} event{{
+            end }} fail. That event has waited {{ $value | humanizeDuration }}.
+            Events of one kind are delivered in order, so the later ones of this
+            kind wait too and are missing in the control plane. The node's log
+            names the reason (the line "could not deliver this inference node's
+            events"). Send that log line and the node's name to support.
 
       # An event the node can never send was set aside. The node keeps it
       # for inspection and wrote one error report about it; the events
@@ -126,12 +128,16 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Inference node {{ $labels.display_name }} set aside an event it can never deliver"
+          summary: "Inference node {{ $labels.display_name }} set aside an event it cannot deliver"
           description: >-
-            The inference node {{ $labels.display_name }} found
-            {{ $value | printf "%.0f" }} {{ if eq $labels.payload_kind "inference-service-replica-event" }}model event(s){{ else if eq $labels.payload_kind "error-report" }}error report(s){{ else if eq $labels.payload_kind "software-update" }}software update notice(s){{ else }}{{ $labels.payload_kind }} event(s){{ end }}
-            it can never send to the control plane and set them aside, so
-            the events behind them keep flowing. This is a defect, not
-            something to fix on the node: an error report has been
-            generated for each one; send it to support with its error
-            report id from the Error reports page, filtered to this node.
+            In the last 30 minutes, the inference node {{ $labels.display_name
+            }} set aside {{ $value | printf "%.0f" }} {{ if eq
+            $labels.payload_kind "inference-service-replica-event" }}model
+            event(s){{ else if eq $labels.payload_kind "error-report" }}error
+            report(s){{ else if eq $labels.payload_kind "software-update"
+            }}software update notice(s){{ else }}{{ $labels.payload_kind }}
+            event(s){{ end }} that it classified as impossible to deliver to the
+            control plane. The events after them are no longer held up by them.
+            The node writes an error report for each one: open the Error reports
+            page, filtered to this node, and send it to support with its error
+            report id.

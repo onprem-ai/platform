@@ -37,12 +37,12 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} lost"
           description: >-
-            The control plane has not heard from the inference node
-            {{ $labels.display_name }} for over 15 minutes, so it is marked
-            lost and nothing it serves is reachable. Check the machine
-            (power, network, the node's service), and if it is gone for
-            good, remove its record from the control plane so this alert and
-            its models' records retire with it.
+            The control plane has not heard from the inference node {{
+            $labels.display_name }} for over 15 minutes. This alert does not
+            measure whether the machine runs. Check its power, its network and
+            the inference node's service. If the machine is gone for good,
+            remove the inference node on the Servers page; the alert ends with
+            it.
 
       # The node writing errors at a steady rate for 15 minutes: something
       # is failing in a loop. More than 5 a minute is far above a healthy
@@ -64,11 +64,12 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} keeps logging errors"
           description: >-
-            The inference node {{ $labels.display_name }} has logged about
-            {{ $value | printf "%.0f" }} errors a minute for 15 minutes.
-            Something on it is failing over and over rather than once. The
-            node's log shows which error repeats; the Error reports page,
-            filtered to this node, usually holds one error report for it.
+            The inference node {{ $labels.display_name }} has written more than
+            5 errors a minute to its log, averaged over 15 minutes, for 15
+            minutes. The last measured rate is {{ $value | printf "%.0f" }} a
+            minute. The alert counts the errors and does not read them. See the
+            node's log for what they say, and the Error reports page, filtered
+            to this node.
 
       # The node's service started three times in an hour: it is crashing
       # or being restarted in a loop. A planned software update restarts it
@@ -89,13 +90,13 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} keeps restarting"
           description: >-
-            The inference node {{ $labels.display_name }}'s service has
-            started {{ $value | printf "%.0f" }} times more in the last hour.
-            Each restart interrupts the models it serves. If an update is in
-            progress, check its history on the Servers page; otherwise the
-            Error reports page, filtered to this node, holds an
-            unclean-shutdown error report for each crash -- send the newest to
-            support with its error report id.
+            The start time of the inference node {{ $labels.display_name }}'s
+            service changed {{ $value | printf "%.0f" }} times in one hour, so
+            the service started again that many times. This alert does not
+            measure why. Check the update history on the Servers page, and the
+            Error reports page, filtered to this node: a stop without a shutdown
+            has an unclean-shutdown error report. Send the newest one to support
+            with its error report id.
 
       # The machine restarted without a shutdown. The control plane writes the
       # machine restarts of each node's open streak
@@ -113,12 +114,11 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }}'s machine restarted without a shutdown"
           description: >-
-            The machine of the inference node {{ $labels.display_name }}
-            restarted without a shutdown {{ $value | printf "%.0f" }} times
-            in a row, the last one less than an hour ago. Each restart interrupts the models
-            it serves. If it restarts three times in a row while it starts the
-            same model, the inference node stops starting that model. The
-            Error reports page, filtered to this node, holds the error report
-            of the restarts with the kernel log of each one: check the cause
-            it shows (memory, power, the GPU driver), and send it to support
-            with its error report id.
+            The inference node {{ $labels.display_name }} recorded that its
+            machine restarted without a shutdown {{ $value | printf "%.0f" }}
+            times in a row, the last time less than an hour ago. If that happens
+            three times in a row while the same model starts, the inference node
+            stops starting that model. The Error reports page, filtered to this
+            node, holds the error report of the restarts with the kernel log of
+            each one. Read the kernel log for the cause, and send the error
+            report to support with its error report id.

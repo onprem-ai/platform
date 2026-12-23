@@ -37,15 +37,12 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} keeps losing its connection to the API gateway"
           description: >-
-            The connection between the API gateway and the inference node
-            {{ $labels.display_name }} ended {{ $value | printf "%.0f" }}
-            times in the last 30 minutes. Each time, requests to that node's
-            models failed or hung until the node reconnected. A connection
-            that ends on a fixed rhythm points at a connection setting on the
-            node or the API gateway; one that ends irregularly points at the
-            network between them. The API gateway's log names each end with
-            the reason it saw, and the inference node's log shows the reason
-            from its side.
+            The connection between the API gateway and the inference node {{
+            $labels.display_name }} ended {{ $value | printf "%.0f" }} times
+            within 30 minutes, not counting a shutdown of the API gateway. This
+            alert does not measure why. The API gateway's log names the reason
+            it saw for each end, and the inference node's log the reason from
+            its side.
 
       # A connection that is up but carries nothing. The API gateway reads each
       # engine's metrics page every 15 seconds through this same connection,
@@ -66,16 +63,15 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Inference node {{ $labels.display_name }}'s connection to the API gateway is stalled"
+          summary: "Reads from the models on inference node {{ $labels.display_name }} time out"
           description: >-
-            The API gateway's connection to the inference node
-            {{ $labels.display_name }} is open, but requests over it get no
-            answer: short reads that normally finish in milliseconds timed
-            out {{ $value | printf "%.0f" }} times in 2 minutes. Client
-            requests to this node's models hang while this lasts. If the
-            connection later drops and recovers on its own, the stall was the
-            connection failing; if it persists, check the inference node's
-            log and restart its model from the Servers page.
+            The API gateway reads the metrics page of each model's engine
+            through its connection to the inference node. On the inference node
+            {{ $labels.display_name }}, {{ $value | printf "%.0f" }} of these
+            reads got no answer in time within 2 minutes. This alert does not
+            measure client requests, or whether the connection, the node or the
+            engine did not answer. Check the inference node's log and the
+            model's console log on the Servers page.
 
       # The node is up but has no connection to the API gateway at all:
       # nothing it serves is reachable by clients.
@@ -89,11 +85,11 @@ groups:
           summary: "Inference node {{ $labels.display_name }} has no connection to the API gateway"
           description: >-
             The inference node {{ $labels.display_name }} is connected to the
-            control plane but has had no connection to the API gateway for
-            over 2 minutes, so none of its models can be reached by clients.
-            The Servers page shows the node's connection error. Check that
-            the API gateway is running and that the node can reach the API
-            gateway address set under Configuration.
+            control plane, but its own status has shown no connection to the API
+            gateway for 2 minutes. Clients reach the models on this node only
+            through that connection. The Servers page shows the node's
+            connection error. Check that the API gateway runs and that the node
+            can reach the API gateway address set under Configuration.
 
       # Clients that got a failure because the connection ended under their
       # request -- the damage, where the rules above are the cause.
@@ -111,11 +107,11 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Requests to model {{ $labels.routing_model_id }} failed because a connection dropped"
+          summary: "Requests to model {{ $labels.routing_model_id }} failed because a connection ended"
           description: >-
-            {{ $value | printf "%.0f" }} requests to model
-            {{ $labels.routing_model_id }} failed in the last 15 minutes
-            because the connection between the API gateway and the inference
-            node {{ $labels.display_name }} ended while they were running.
-            Those clients got an error and must retry. Check the connection
-            alerts for the same inference node for the cause.
+            {{ $value | printf "%.0f" }} requests to model {{
+            $labels.routing_model_id }} were running when the connection between
+            the API gateway and the inference node {{ $labels.display_name }}
+            ended, and failed with it, within 15 minutes. This alert does not
+            measure why the connection ended. Check the connection alerts of the
+            same inference node and the API gateway's log.

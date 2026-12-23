@@ -29,12 +29,10 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} memory above 90%"
           description: >-
-            The inference node {{ $labels.display_name }} has kept more than
-            90% of its memory in use for 15 minutes. A container pinned at
-            its limit can cascade into node-wide eviction, and on
-            unified-memory machines the model's memory comes out of this
-            same pool. Check the memory holders on the Servers page and
-            raise the offending container's limit or remove workload.
+            The inference node {{ $labels.display_name }} has had more than 90%
+            of its memory in use for 15 minutes. On a machine with unified
+            memory, this includes the GPU memory. Check on the Servers page what
+            uses the memory, then lower that use or remove workload.
 
       # Sustained saturation, not a burst: a GPU node's CPUs feed the
       # engines, and half an hour at 95%+ means the engines' transport and
@@ -51,10 +49,10 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} CPU above 95% for 30 minutes"
           description: >-
-            The inference node {{ $labels.display_name }} has kept its CPU
-            above 95% for 30 minutes. The CPUs feed the inference engines;
-            sustained saturation starves them even when the GPUs are idle.
-            Check what holds the CPU on the Servers page.
+            The inference node {{ $labels.display_name }} has had a CPU
+            utilization above 95% for 30 minutes. This alert does not measure
+            the effect on the models. Check on the Servers page what uses the
+            CPU.
 
       # Model weights are hundreds of gigabytes; a filesystem that fills up
       # fails the next download and, when the container images share it, the
@@ -74,11 +72,12 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} below 10% free"
           description: >-
-            The disk {{ $labels.device }} of the inference node
-            {{ $labels.display_name }} has had less than 10% of its space
-            free for 15 minutes. New model downloads and deploys can fail
-            once it is full. Delete cached models the node no longer needs
-            on the Servers page (Models tab, Cached models), or add storage.
+            The disk {{ $labels.device }} of the inference node {{
+            $labels.display_name }} has had less than 10% of its space free for
+            15 minutes. Once a disk is full, writing to it fails. If this disk
+            holds the cached models, delete the ones the node no longer needs on
+            the Servers page (Models tab, Cached models). Otherwise free space
+            on it or add storage.
 
       - alert: InferenceNodeDiskSpaceCritical
         expr: >-
@@ -92,13 +91,14 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} almost full"
+          summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} below 5% free"
           description: >-
-            The disk {{ $labels.device }} of the inference node
-            {{ $labels.display_name }} has less than 5% of its space free.
-            Downloads, deploys, and the models' own logs will fail when it
-            fills up. Delete cached models the node no longer needs on the
-            Servers page (Models tab, Cached models) now, or add storage.
+            The disk {{ $labels.device }} of the inference node {{
+            $labels.display_name }} has had less than 5% of its space free for 5
+            minutes. Once a disk is full, writing to it fails. If this disk
+            holds the cached models, delete the ones the node no longer needs on
+            the Servers page (Models tab, Cached models) now. Otherwise free
+            space on it or add storage.
 
       # A disk can run out of room for files before it runs out of bytes:
       # model repositories and container image layers are many small files.
@@ -117,9 +117,10 @@ groups:
         annotations:
           summary: "Inference node {{ $labels.display_name }} disk {{ $labels.device }} can hold almost no more files"
           description: >-
-            The disk {{ $labels.device }} of the inference node
-            {{ $labels.display_name }} has room for less than 5% more files,
-            although it may still have free space. Writing new files fails
-            once it has none, which stops downloads and deploys. Delete
-            cached models the node no longer needs on the Servers page
-            (Models tab, Cached models).
+            The disk {{ $labels.device }} of the inference node {{
+            $labels.display_name }} has had less than 5% of its file entries
+            (inodes) free for 15 minutes. This is separate from its free space.
+            Once none is free, creating a file on it fails. If this disk holds
+            the cached models, delete the ones the node no longer needs on the
+            Servers page (Models tab, Cached models). Otherwise delete files on
+            it.

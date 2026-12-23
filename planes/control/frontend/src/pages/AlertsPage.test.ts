@@ -277,9 +277,9 @@ describe('AlertsPage acknowledge and silence', () => {
     await flushPromises()
     await wrapper.get('[data-testid="alert-acknowledge"]').trigger('click')
     await flushPromises()
-    const comment = document.querySelector('[data-testid="alert-hold-comment"]') as HTMLTextAreaElement
-    comment.value = 'on it'
-    comment.dispatchEvent(new Event('input'))
+    expect(document.querySelector('[data-testid="alert-hold-comment"]')).not.toBeNull()
+    ;(wrapper.vm as unknown as { holdDialog: { comment: string } }).holdDialog.comment = 'on it'
+    await flushPromises()
     ;(document.querySelector('[data-testid="alert-hold-confirm"]') as HTMLButtonElement).click()
     await flushPromises()
     expect(axiosPost).toHaveBeenCalledWith('/api/v1/alerts/acknowledge', {

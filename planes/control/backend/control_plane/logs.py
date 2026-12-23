@@ -61,6 +61,7 @@ from control_plane.document_object_store import (
 )
 from control_plane.models import ConsoleLogStreamRow, DesiredInferenceServiceReplicaRow
 from control_plane.permissions import Permission
+from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
@@ -86,8 +87,6 @@ LOG_LIST_MAXIMUM_LOGS = 200
 
 #: The prefix the inference node writes before a line from a named process.
 _OUTPUT_SOURCE_PREFIX = regex.compile(r"^\[([^\]\n]{1,128})\] ")
-#: A machine log's line: "<time> <identifier>[<process id>]: <message>".
-_HOST_LOG_LINE_SOURCE = regex.compile(r"^\S+ ([^\s\[:]{1,128})(?:\[\d+\])?: ")
 
 #: The kinds of log logs/list answers.
 LogKind = Literal[
@@ -207,7 +206,7 @@ class ListLogsRequest(BaseModel):
     kind: LogKind | None = Field(
         default=None, description="Only the logs of this kind of operation."
     )
-    since: datetime | None = Field(
+    since: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
@@ -271,21 +270,21 @@ class ReadLogRequest(BaseModel):
     model_config = _STRICT
 
     log: LogSelector
-    since: datetime | None = Field(
+    since: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
             "The start of the window, RFC 3339 with an offset; lines logged at or after "
-            "it. Required for a host_log; optional for a replica's output, where leaving "
+            f"it. {RELATIVE_MOMENT_HINT} Required for a host_log; optional for a replica's output, where leaving "
             "it out reads the newest lines; refused for a kept operation log."
         ),
     )
-    until: datetime | None = Field(
+    until: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
             "For a host_log or a replica's output: the end of the window, RFC 3339 with an "
-            "offset; lines logged before it. Left out: now. The inference node answers at most the "
+            f"offset; lines logged before it. {RELATIVE_MOMENT_HINT} Left out: now. The inference node answers at most the "
             f"newest {HOST_LOG_READ_MAXIMUM_LINES} lines and "
             f"{HOST_LOG_READ_MAXIMUM_BYTES // (1024 * 1024)} MiB of the window, and pattern, "
             "head_lines and tail_lines apply to those: a window ending long after an "
@@ -312,8 +311,8 @@ class ReadLogRequest(BaseModel):
         ge=0,
         le=LOG_READ_MAXIMUM_CONTEXT_LINES,
         description=(
-            "Lines added before and after each selected line, like grep -C; they come "
-            "with is_match false, do not count toward head_lines or tail_lines, and do "
+            "Lines added before and after each selected line, like grep -C; they are "
+            "written `12-text`, do not count toward head_lines or tail_lines, and do "
             "count toward the answer's 2000 lines."
         ),
     )
@@ -333,7 +332,7 @@ class ReadLogRequest(BaseModel):
         default=None,
         ge=0,
         description=(
-            "Read only after this line number: pass the last line_number of a cut answer "
+            "Read only after this line number: pass the last line's number of a cut answer "
             "to read on, like paging in less. head_lines and tail_lines then count from "
             "there."
         ),
@@ -371,40 +370,19 @@ class ReadLogRequest(BaseModel):
         return self
 
 
-class LogLine(BaseModel):
-    model_config = _STRICT
-
-    line_number: int = Field(
-        description=(
-            "The line's position in the whole log, from 1; for a host_log or a replica's "
-            "output, in the window the inference node answered, so after_line_number pages "
-            "only with the same since and until."
-        )
-    )
-    output_source: str | None = Field(
-        description=(
-            "The container or process that wrote the line, when the operation ran "
-            "several; for a replica's output, the container's name from the deploy profile "
-            "(engine for a replica that runs as a plain process); for a host_log, the program that logged it (kernel, earlyoom, "
-            "systemd, onprem-ai-node); null otherwise."
-        )
-    )
-    text: str = Field(
-        description=(
-            "The line as kept, without its process name; a line of a host_log or of a "
-            "replica's output whole, starting with its time (RFC 3339, UTC)."
-        )
-    )
-    is_match: bool = Field(
-        description="True for a selected line; false for a context line (context_lines)."
-    )
-
-
 class ReadLogAnswer(BaseModel):
     model_config = _STRICT
 
     log: LogSelector
-    lines: list[LogLine] = Field(description="The kept lines in log order, context included.")
+    lines: list[str] = Field(
+        description=(
+            "The kept lines in log order, written like grep -n: `12:text`, a context line "
+            "`12-text`; `12:[name] text` when an operation ran several programs. The number is the position in the whole log, "
+            "from 1; for a host_log or a replica's output, in the window read, so "
+            "after_line_number pages only with the same since and until. A line of a "
+            "host_log or of a replica's output starts with its time (RFC 3339, UTC) and its program."
+        )
+    )
     matched_line_count: int = Field(
         description=(
             "Every line the pattern selected (after after_line_number), also those "
@@ -522,11 +500,10 @@ def _selects(pattern: regex.Pattern[str] | None, request: ReadLogRequest, text: 
     return found != request.invert_match
 
 
-def _split_host_log_line(raw: str) -> tuple[str | None, str]:
-    """The program that logged a machine log's line, and the line whole: its time and
-    identifier stay in the text, so a pattern can match them."""
-    found = _HOST_LOG_LINE_SOURCE.match(raw)
-    return (found.group(1) if found is not None else None), raw
+def _whole_line(raw: str) -> tuple[None, str]:
+    """A line of a host_log or of a replica's output: whole, because it names its program
+    itself, after its time."""
+    return None, raw
 
 
 class _Pass:
@@ -540,7 +517,7 @@ class _Pass:
 
     def __init__(self, request: ReadLogRequest) -> None:
         self.request = request
-        self.split = _split_source if request.log.console_log_stream_id is not None else _split_host_log_line
+        self.split = _split_source if request.log.console_log_stream_id is not None else _whole_line
         self.pattern = _compiled(request)
         self.context = request.context_lines
         self.before: deque[_Line] = deque(maxlen=self.context)
@@ -654,22 +631,20 @@ def _answer_of(
     )
 
 
-def _bounded(lines: list[_Line], match_numbers: set[int]) -> tuple[list[LogLine], int | None]:
-    """The answer's lines within its size limit, and the last line answered when cut."""
-    answered: list[LogLine] = []
+def _bounded(lines: list[_Line], match_numbers: set[int]) -> tuple[list[str], int | None]:
+    """The answer's lines within its size limit, written like ``grep -n``, and the number
+    of the last line answered when cut."""
+    answered: list[str] = []
+    last_number: int | None = None
     size = 0
     for line in lines:
         size += len(line.text.encode("utf-8")) + len(line.output_source or "") + 32
         if len(answered) >= LOG_READ_MAXIMUM_LINES or size > LOG_READ_MAXIMUM_TEXT_BYTES:
-            return answered, answered[-1].line_number if answered else None
-        answered.append(
-            LogLine(
-                line_number=line.line_number,
-                output_source=line.output_source,
-                text=line.text,
-                is_match=line.line_number in match_numbers,
-            )
-        )
+            return answered, last_number
+        separator = ":" if line.line_number in match_numbers else "-"
+        source = f"[{line.output_source}] " if line.output_source else ""
+        answered.append(f"{line.line_number}{separator}{source}{line.text}")
+        last_number = line.line_number
     return answered, None
 
 
@@ -836,7 +811,7 @@ async def read_log(
     The order is grep's, then head's or tail's: the pattern (with ignore_case and
     invert_match) selects lines, every line without one; head_lines or tail_lines keep
     the first or last N of them; context_lines adds up to N lines around each kept one
-    (is_match false). "pattern": "error", "tail_lines": 20 is grep error | tail -n 20.
+    (written `12-text`). "pattern": "error", "tail_lines": 20 is grep error | tail -n 20.
     An answer holds at most 2000 lines and 256 KiB of text; a longer one is cut,
     truncated is true and truncation_reason says how to read on (after_line_number).
     Secrets were removed on the inference node before a line left it, so a pattern never
@@ -849,7 +824,7 @@ async def read_log(
     whole: its lines carry no time of their own, so since and until do not apply. Or it
     names a log of an inference node's machine ({inference_node_id, host_log}), read from
     the machine now over since and until and never kept: a host_log line starts with
-    its time (UTC) and output_source names the program that logged it. For a replica's
+    its time (UTC) and the program that logged it. For a replica's
     output and a host_log, the node answers
     at most the newest 10000 lines and 2 MiB of the window before the pattern is matched;
     when it left older lines out, truncated is true and truncation_reason says to narrow

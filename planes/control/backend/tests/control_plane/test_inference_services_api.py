@@ -3518,10 +3518,36 @@ async def test_placement_plans_with_the_edited_gpu_memory_booking(api: ServicesH
 async def _running_deploy_profile(api: ServicesHarness, inference_service_id: str) -> dict[str, Any]:
     response = await api.client.post(
         "/api/v1/inference-services/get-running-deploy-profile",
-        json={"inference_service_id": inference_service_id},
+        json={"inference_service_id": inference_service_id, "content_paths": ["*"]},
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.asyncio
+async def test_the_running_deploy_profile_answers_the_edit_and_no_content_by_default(
+    api: ServicesHarness,
+) -> None:
+    """An agent reads what was changed first (issue #109, D43 and D44): the whole profile
+    is tens of thousands of characters."""
+    replacement = _gpu_memory_replacement(12)
+    deployed, _ = await api.deployed(deploy_profile_file_replacements=[replacement])
+    path = "/api/v1/inference-services/get-running-deploy-profile"
+    service = {"inference_service_id": deployed["inference_service_id"]}
+
+    answer = await api.client.post(path, json=service)
+    named = await api.client.post(path, json={**service, "content_paths": ["ai-deploy.yaml"]})
+    unknown = await api.client.post(path, json={**service, "content_paths": ["___probe___.yaml"]})
+
+    files = {each["relative_path"]: each for each in answer.json()["files"]}
+    assert [each["content"] for each in files.values()] == [None, None]
+    changed = files["ai-deploy.yaml"]["diff_from_catalog_profile"]
+    assert any(line.startswith("+") and "12" in line for line in changed.splitlines()), changed
+    assert files["compose.yaml"]["diff_from_catalog_profile"] is None
+    contents = {each["relative_path"]: each["content"] for each in named.json()["files"]}
+    assert contents == {"ai-deploy.yaml": replacement["content"], "compose.yaml": None}
+    assert unknown.status_code == 422
+    assert "Its files: ai-deploy.yaml, compose.yaml." in unknown.text
 
 
 @pytest.mark.asyncio

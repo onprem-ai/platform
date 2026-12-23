@@ -13,6 +13,7 @@ the desired state names them (``control_plane.deployment_plan_transfers``).
 """
 
 import asyncio
+import difflib
 import hashlib
 import posixpath
 import logging
@@ -4376,8 +4377,8 @@ class RunningDeployProfileFileView(BaseModel):
     relative_path: str
     size_bytes: int
     sha256: str
-    # The file's text; None only for a file that is not UTF-8 text, which size_bytes and
-    # sha256 still identify.
+    # The file's text; None for a file content_paths does not name, and for one that is
+    # not UTF-8 text, which size_bytes and sha256 still identify.
     content: str | None
     # The editor language the file is shown in (as the catalog's file views name it, such
     # as yaml or markdown); None for a file the editor shows as plain text.
@@ -4386,6 +4387,48 @@ class RunningDeployProfileFileView(BaseModel):
     # deployed from (an operator replaced it at deploy); None when that catalog revision's
     # content is no longer stored, so there is nothing to compare with.
     differs_from_catalog_profile: bool | None
+    # What the operator changed, as a unified diff from the catalog profile's file, at
+    # most RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS; None when the file does not differ or
+    # one of the two is not text.
+    diff_from_catalog_profile: str | None
+
+
+class GetRunningDeployProfileRequest(BaseModel):
+    model_config = _STRICT
+
+    inference_service_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="The inference service, by its id from inference-services/list.",
+    )
+    content_paths: list[str] = Field(
+        default_factory=list,
+        max_length=200,
+        description=(
+            "Answer the content of these files, by relative_path; ['*'] = every file "
+            "(long: logo, licence, benchmarks). Omitted: no content; paths, sizes and what "
+            "was edited at deploy."
+        ),
+    )
+
+
+#: The most characters of one file's diff; a longer one is cut and says so.
+RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS = 5000
+
+
+def _unified_diff(path: str, catalog: bytes | None, running: bytes) -> str | None:
+    """What the running file changes in the catalog's, like ``diff -u``."""
+    try:
+        before = (catalog or b"").decode("utf-8").splitlines()
+        after = running.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
+    text = "\n".join(
+        difflib.unified_diff(before, after, f"catalog/{path}", f"running/{path}", lineterm="", n=1)
+    )
+    if len(text) <= RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS:
+        return text
+    return text[:RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS] + "\n[diff shortened]"
 
 
 class RunningDeployProfileView(BaseModel):
@@ -4404,12 +4447,13 @@ class RunningDeployProfileView(BaseModel):
 
 @router.post("/get-running-deploy-profile", **admin_ui())
 async def get_running_deploy_profile(
-    get_request: GetInferenceServiceRequest,
+    get_request: GetRunningDeployProfileRequest,
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RunningDeployProfileView:
-    """Read every file of the deploy profile one inference service runs.
+    """The deploy profile one inference service runs: its files, and what was edited at
+    deploy as a diff from the catalog. content_paths adds file contents.
 
     Reads only; changes nothing, and never contacts an inference node: the files are the
     control plane's stored copy of the profile as it was deployed, the operator's file
@@ -4475,7 +4519,20 @@ async def get_running_deploy_profile(
             return None
         return catalog_files.get(path) != content
 
-    def text_of(content: bytes) -> str | None:
+    wanted = set(get_request.content_paths)
+    unknown = sorted(wanted - set(files) - {"*"})
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"The running deploy profile holds no file {', '.join(unknown)}. Its files: "
+                f"{', '.join(sorted(files))}."
+            ),
+        )
+
+    def text_of(path: str, content: bytes) -> str | None:
+        if "*" not in wanted and path not in wanted:
+            return None
         try:
             return content.decode("utf-8")
         except UnicodeDecodeError:
@@ -4492,9 +4549,14 @@ async def get_running_deploy_profile(
                 relative_path=path,
                 size_bytes=len(content),
                 sha256=hashlib.sha256(content).hexdigest(),
-                content=text_of(content),
+                content=text_of(path, content),
                 language=deploy_profile_file_language(path),
                 differs_from_catalog_profile=differs(path, content),
+                diff_from_catalog_profile=(
+                    _unified_diff(path, catalog_files.get(path), content)
+                    if catalog_files is not None and differs(path, content)
+                    else None
+                ),
             )
             for path, content in sorted(files.items())
         ],

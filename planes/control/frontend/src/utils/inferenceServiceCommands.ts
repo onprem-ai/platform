@@ -325,6 +325,8 @@ export interface RunningDeployProfileFileView {
   /** Whether an operator replaced the file at deploy; null when the catalog revision it
    * was deployed from is no longer stored, so nothing can be compared. */
   differs_from_catalog_profile: boolean | null
+  /** The operator's change as a unified diff; null when the file does not differ. */
+  diff_from_catalog_profile: string | null
 }
 
 /** Mirrors `RunningDeployProfileView`: the control plane's stored copy of the profile
@@ -342,7 +344,7 @@ export interface RunningDeployProfileView {
 export async function getRunningDeployProfile(inferenceServiceId: string): Promise<RunningDeployProfileView> {
   const response = await axios.post<RunningDeployProfileView>(
     `${INFERENCE_SERVICES_COMMAND_PATH}/get-running-deploy-profile`,
-    { inference_service_id: inferenceServiceId },
+    { inference_service_id: inferenceServiceId, content_paths: ['*'] },
   )
   return response.data
 }

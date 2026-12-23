@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.audit import AUDIT_ACTIONS, AuditRecord, audit_records_of_rows
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
+from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.database import get_session
 from control_plane.models import ControlPlaneAuditLogRow
 from control_plane.schemas import User
@@ -19,9 +20,13 @@ from control_plane.admin_ui import admin_ui
 router = APIRouter(prefix="/api/v1/audit-log", tags=["audit log"])
 
 #: The page's default and maximum page size: the trail is one row per
-#: command, and a page that answers "what happened" needs the newest
-#: hundred, not the whole history in one response.
-_DEFAULT_LIMIT = 100
+#: command, and an answer to "what happened" needs the newest few, not the
+#: whole history in one response.
+_DEFAULT_LIMIT = 25
+
+#: The fields of a record only its investigation needs, most of a page's size: a short
+#: row leaves them out (absent, never null).
+_DETAIL_FIELDS = frozenset({"trigger", "parameters", "error_report_absent_reason"})
 _MAXIMUM_LIMIT = 500
 
 
@@ -71,6 +76,21 @@ class AuditLogListRequest(BaseModel):
             "/api/v1/audit-log/list-actions. Omit for every action."
         ),
     )
+    exclude_actions: list[str] = Field(
+        default_factory=list,
+        max_length=50,
+        description=(
+            "Leave out records of these actions. Pass ['request.refused'] to find what "
+            "people and agents changed: refused requests can fill whole pages."
+        ),
+    )
+    include_details: bool = Field(
+        default=False,
+        description=(
+            "true: each record also carries trigger, parameters and "
+            "error_report_absent_reason (long). false: these fields are absent."
+        ),
+    )
     inference_node_id: uuid.UUID | None = Field(
         default=None,
         strict=False,
@@ -79,20 +99,20 @@ class AuditLogListRequest(BaseModel):
             "/api/v1/inference-nodes/list. Omit for every inference node."
         ),
     )
-    occurred_from: datetime | None = Field(
+    occurred_from: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
             "Only records that occurred at or after this moment (ISO 8601 date-time, "
-            "include the time zone). Omit for no lower bound."
+            f"include the time zone). {RELATIVE_MOMENT_HINT} Omit for no lower bound."
         ),
     )
-    occurred_until: datetime | None = Field(
+    occurred_until: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
             "Only records that occurred at or before this moment (ISO 8601 date-time, "
-            "include the time zone). Omit for no upper bound."
+            f"include the time zone). {RELATIVE_MOMENT_HINT} Omit for no upper bound."
         ),
     )
     #: Any trigger kind's pointer value (a request id, a session id, a
@@ -142,14 +162,20 @@ class AuditLogListResponse(BaseModel):
     next_cursor: uuid.UUID | None = None
 
 
-@router.post("/list", response_model=AuditLogListResponse, **admin_ui())
+@router.post(
+    "/list",
+    response_model=AuditLogListResponse,
+    response_model_exclude_unset=True,
+    **admin_ui(),
+)
 async def list_audit_log(
     list_request: AuditLogListRequest,
     request: Request,
     _administrator: User = Depends(require_permission(Permission.AUDIT_LOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> AuditLogListResponse:
-    """The audit trail, filtered, newest first.
+    """The audit trail, filtered, newest first: short rows; one record in full with its
+    audit_log_id and include_details.
 
     Admin-only: the trail names users; reading it is an admin capability.
     The filters compose (actor + node + time window + action + trigger
@@ -179,6 +205,10 @@ async def list_audit_log(
         )
     if list_request.action is not None:
         query = query.where(ControlPlaneAuditLogRow.action == list_request.action)
+    if list_request.exclude_actions:
+        query = query.where(
+            ControlPlaneAuditLogRow.action.not_in(list_request.exclude_actions)
+        )
     if list_request.inference_node_id is not None:
         query = query.where(
             ControlPlaneAuditLogRow.inference_node_id
@@ -231,8 +261,21 @@ async def list_audit_log(
         rows = rows[: list_request.limit]
         next_cursor = rows[-1].audit_log_id
 
+    records = await audit_records_of_rows(database_session, rows)
+    if not list_request.include_details:
+        # Built without the detail fields, so they are unset and the answer omits them.
+        records = [
+            AuditRecord(
+                **{
+                    name: getattr(record, name)
+                    for name in AuditRecord.model_fields
+                    if name not in _DETAIL_FIELDS
+                }
+            )
+            for record in records
+        ]
     return AuditLogListResponse(
-        records=await audit_records_of_rows(database_session, rows),
+        records=records,
         next_cursor=next_cursor,
     )
 

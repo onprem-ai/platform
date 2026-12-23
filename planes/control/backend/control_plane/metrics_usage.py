@@ -271,11 +271,11 @@ async def get_token_usage(
     queries = victoria_metrics_or_503(request)
     query_by_model_type = (
         f"sum by (routing_model_id, token_type) "
-        f"(increase(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
+        f"(increase_pure(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
     )
     query_by_key_type = (
         f"sum by (api_gateway_key_name, token_type) "
-        f"(increase(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
+        f"(increase_pure(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
     )
     vm_result, vm_key_result = await _gather_queries(
         queries, (query_by_model_type, query_by_key_type), window
@@ -476,10 +476,10 @@ async def get_passthrough_request_usage(
         f"onprem_ai_api_gateway_requests_total{{{PASSTHROUGH_OPERATION_SELECTOR}}}{rollup_range}"
     )
     query_by_model_status = (
-        f"sum by (routing_model_id, status_class) (increase({passthrough_requests}))"
+        f"sum by (routing_model_id, status_class) (increase_pure({passthrough_requests}))"
     )
     query_by_key_status = (
-        f"sum by (api_gateway_key_name, status_class) (increase({passthrough_requests}))"
+        f"sum by (api_gateway_key_name, status_class) (increase_pure({passthrough_requests}))"
     )
     vm_model_result, vm_key_result = await _gather_queries(
         queries, (query_by_model_status, query_by_key_status), window

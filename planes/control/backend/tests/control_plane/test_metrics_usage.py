@@ -127,8 +127,8 @@ async def test_token_usage_groups_by_the_gateway_label_vocabulary(usage_api) -> 
     await client.get("/api/v1/usage/gateway/token-usage", params={"days": 3})
 
     assert queries.queries_seen == [
-        "sum by (routing_model_id, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))",
-        "sum by (api_gateway_key_name, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))",
+        "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))",
+        "sum by (api_gateway_key_name, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))",
     ]
 
 
@@ -208,7 +208,7 @@ async def test_token_usage_fills_model_key_and_aggregate_grids(usage_api) -> Non
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            "sum by (routing_model_id, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))": [
+            "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
                 _series(
                     {"routing_model_id": "llama-3.1-8b", "token_type": "input"},
                     _recent_samples(60, 40),
@@ -222,7 +222,7 @@ async def test_token_usage_fills_model_key_and_aggregate_grids(usage_api) -> Non
                     _recent_samples(10),
                 ),
             ],
-            "sum by (api_gateway_key_name, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))": [
+            "sum by (api_gateway_key_name, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
                 _series(
                     {"api_gateway_key_name": "ops-key", "token_type": "input"},
                     _recent_samples(100),
@@ -285,7 +285,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            'sum by (routing_model_id, status_class) (increase(onprem_ai_api_gateway_requests_total'
+            'sum by (routing_model_id, status_class) (increase_pure(onprem_ai_api_gateway_requests_total'
             '{operation=~"passthrough_route|debug"}[30m]))': [
                 _series(
                     {"routing_model_id": "paddleocr", "status_class": "2xx"},
@@ -301,7 +301,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
                     _recent_samples(99),
                 ),
             ],
-            'sum by (api_gateway_key_name, status_class) (increase(onprem_ai_api_gateway_requests_total'
+            'sum by (api_gateway_key_name, status_class) (increase_pure(onprem_ai_api_gateway_requests_total'
             '{operation=~"passthrough_route|debug"}[30m]))': [
                 _series(
                     {"api_gateway_key_name": "ops-key", "status_class": "2xx"},

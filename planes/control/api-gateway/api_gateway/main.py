@@ -41,12 +41,6 @@ from api_gateway.api_translation.translate import (
     inject_stream_usage,
     openai_response_to_anthropic,
 )
-from api_gateway.backend_kv_cache import (
-    DEFAULT_POLL_INTERVAL_SECONDS as BACKEND_KV_CACHE_POLL_INTERVAL_DEFAULT,
-)
-from api_gateway.backend_kv_cache import (
-    BackendKvCacheCollector,
-)
 from api_gateway.background_tasks import stop_background_task
 from api_gateway.endpoint_picker import (
     EndpointPicker,
@@ -199,13 +193,6 @@ def _anthropic_request_translation_mode() -> str:
     return mode
 
 
-def _positive_float_env(name: str, default: float) -> float:
-    value = float(os.getenv(name, str(default)))
-    if value <= 0:
-        raise RuntimeError(f"{name} must be more than zero, not {value!r}")
-    return value
-
-
 #: How much of an engine's rejection text reaches the client verbatim. The whole reason
 #: travels in the log line; this bounds what a client renders.
 _ENGINE_DETAIL_CHARACTERS = 400
@@ -237,14 +224,6 @@ def _control_plane_node_id() -> uuid.UUID | None:
 
 
 CONTROL_PLANE_NODE_ID = _control_plane_node_id()
-#: How often the gateway polls each routable replica's engine for KV cache
-#: utilization. The reading feeds the Usage page's KV cache series and, later,
-#: the routing decisions that balance replicas by how full their caches are.
-BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS = _positive_float_env(
-    "BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS",
-    BACKEND_KV_CACHE_POLL_INTERVAL_DEFAULT,
-)
-
 #: The largest engine response the non-streaming translation will read before answering.
 #: The tunnel enforces its own byte cap on every response; this bounds how much a single
 #: translated JSON answer may occupy here while it is being parsed.
@@ -1406,24 +1385,6 @@ async def lifespan(application: FastAPI):
             METRICS_PUSH_INTERVAL_SECONDS,
         )
 
-    # The engines' own KV cache utilization, read through the same tunnel inference
-    # requests travel. Started unconditionally: the reading has a consumer even when
-    # the metrics backend is not configured (the in-process snapshot routing will read),
-    # and a replica that states no KV cache family simply contributes no series.
-    kv_cache_collector = BackendKvCacheCollector(
-        registry=registry,
-        metrics=gateway_metrics,
-        interval_seconds=BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS,
-    )
-    application.state.backend_kv_cache_collector = kv_cache_collector
-    kv_cache_task = asyncio.create_task(
-        kv_cache_collector.run(), name="backend-kv-cache-poll"
-    )
-    logger.info(
-        "Polling every routable replica's engine for KV cache utilization every %.0f seconds",
-        BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS,
-    )
-
     # What the llm-d router expects and finds in the replicas' prefix caches, from its own
     # metrics on loopback.
     router_metrics_reader = LlmDRouterMetricsReader(metrics=gateway_metrics)
@@ -1448,7 +1409,6 @@ async def lifespan(application: FastAPI):
             task.cancel()
         for task in (picker_task, address_task):
             await stop_background_task(task)
-        await stop_background_task(kv_cache_task)
         await stop_background_task(router_metrics_task)
         await router_metrics_reader.aclose()
         if sparkline_task is not None and sparkline_publisher is not None:

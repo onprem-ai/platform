@@ -634,15 +634,25 @@ async def test_an_unknown_gpu_power_limit_gives_no_percentage(usage_api) -> None
     assert response.json()["gpu_power_limit_watts"] is None
 
 
+def _readings(series: dict[str, Any]) -> list[float]:
+    """The KV cache utilizations of the segments that have a reading."""
+    return [
+        segment["utilization"]
+        for day in series["days"]
+        for segment in day["segments"]
+        if segment["utilization"] is not None
+    ]
+
+
 async def test_kv_cache_utilization_averages_and_skips_nameless_services(usage_api) -> None:
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            "avg(avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[30m]))": [
+            "avg(avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[30m]))": [
                 _series({}, _recent_samples(0.5)),
             ],
             "avg by (routing_model_id) "
-            "(avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[30m]))": [
+            "(avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[30m]))": [
                 _series({"routing_model_id": "llama-3.1-8b"}, _recent_samples(0.25)),
                 # A replica of a service with no routing model name: utilization is
                 # real, but no model row the page draws can carry it.
@@ -657,9 +667,11 @@ async def test_kv_cache_utilization_averages_and_skips_nameless_services(usage_a
     body = response.json()
     assert set(body) == {"days", "by_model", "segment_minutes", "timezone"}
     assert [series["routing_model_id"] for series in body["by_model"]] == ["llama-3.1-8b"]
-    assert _summed(body["by_model"][0], "utilization") > 0
+    # A segment without a reading is null, never an empty cache: only the one
+    # segment with a reading has a value.
+    assert _readings(body["by_model"][0]) == [pytest.approx(0.25)]
     # The aggregate is the average across every replica, the nameless one included.
-    assert _summed(body, "utilization") == pytest.approx(0.5)
+    assert _readings(body) == [pytest.approx(0.5)]
 
 
 async def test_prefix_cache_hit_rate_adds_up_tokens_never_averages_rates(usage_api) -> None:

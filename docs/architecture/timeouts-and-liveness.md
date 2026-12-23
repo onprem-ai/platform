@@ -238,14 +238,13 @@ The wait is bounded by 2 minutes (`internal/updater/root_programs.go`
 | Symptom | Alert | Reads |
 |---|---|---|
 | Tunnel sessions keep ending | `InferenceNodeApiGatewayConnectionUnstable` | `onprem_ai_api_gateway_inference_api_tunnel_sessions_ended_total` |
-| Tunnel up but nothing answers | `InferenceNodeApiGatewayConnectionStalled` | `onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total` |
 | Node has no tunnel at all | `InferenceNodeApiGatewayDisconnected` | `onprem_ai_control_plane_inference_node_gateway_connected` |
 | Requests failed because a session ended | `ModelRequestsInterrupted` | `onprem_ai_api_gateway_inference_api_tunnel_requests_interrupted_total` |
 | Replica running but not routable | `ModelNotRoutable` | `onprem_ai_control_plane_inference_service_replica_running`, `…_routable` |
 | Node's status of a replica is stale | `ModelStatusStale` | `onprem_ai_control_plane_inference_service_replica_report_age_seconds` |
 | Engine health check slow | `ModelHealthCheckSlow` | `onprem_ai_inference_service_replica_health_check_duration_seconds` |
 | Client traffic keeps failing | `ModelRequestErrorsSustained` | `onprem_ai_api_gateway_requests_total` |
-| Whole chain fails for a model | `ModelTestRequestsFailing` | `onprem_ai_control_plane_smoke_test_ok` |
+| Whole chain fails for a model, also when the tunnel is up but nothing answers through it | `ModelTestRequestsFailing` | `onprem_ai_control_plane_smoke_test_ok` |
 | Control plane stops hearing from a node | `InferenceNodeLost` | `onprem_ai_control_plane_inference_node_connected` |
 
 The rules are in `planes/control/alert-rules/api-gateway-connection.yaml`,

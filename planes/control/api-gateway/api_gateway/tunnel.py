@@ -474,7 +474,7 @@ class TunnelResponseBody:
 
     A class rather than an async generator because a generator's ``finally`` never runs
     when it is closed before its first iteration: a caller that reads the status, refuses
-    the response and closes it unread (the KV cache poll on an HTTP 404) would leave the
+    the response and closes it unread would leave the
     request pending and its slot held for good. ``aclose`` here always releases, iterated
     or not, exactly once; so does reaching the end, or failing, while iterating. Closing
     it before the end closes the HTTP/2 stream, which the inference node reads as the
@@ -1126,8 +1126,8 @@ class InferenceTunnelRegistry:
         upstream: GatewayUpstream | None = None,
     ) -> tuple[TunnelHttpResponseHead, AsyncIterator[bytes]]:
         """Send one request over an already-selected route, to ``upstream`` (the
-        engine's OpenAI port when None: the port this gateway's own reads -- the KV cache
-        poll, the llm-d router's requests -- go to; refused with the reason for a replica
+        engine's OpenAI port when None: the port the llm-d router's own requests go to;
+        refused with the reason for a replica
         that serves no OpenAI API).
 
         Split from selection so the translated paths can choose the engine path and the
@@ -1235,22 +1235,6 @@ class InferenceTunnelRegistry:
         asked for, and a name served by three replicas of two services is one name.
         """
         return tuple(sorted(self._routes_by_routing_model_id))
-
-    async def routable_replicas(self) -> list[tuple[GatewayRoute, ConnectedInferenceNode]]:
-        """Every routable replica with the connection that reaches it.
-
-        A snapshot under the registry lock, taken once per poll by the backend KV cache
-        collector: the route table changes when a node reconnects, and a poller holding a
-        stale route list would either miss new replicas or forward to a connection that is
-        gone. The pairs are safe to use after the lock: ``forward`` re-acquires it for its
-        own request, and a connection that died in between fails its poll honestly.
-        """
-        async with self._lock:
-            return [
-                (route, connection)
-                for connection in self._connections.values()
-                for route in connection.routes.values()
-            ]
 
     def metrics_snapshot(self) -> tuple[int, int, int, int]:
         """Open sessions, routable replicas, routable routing models, requests in flight.

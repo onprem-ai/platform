@@ -472,12 +472,6 @@ class TestApiGatewayConnectionRules:
         # The gateway's own shutdown and a replacement session are not disruptions.
         assert 'reason=~"connection_lost|inference_node_closed"' in expression
 
-    def test_the_stall_rule_reads_timeouts_not_refusals(self) -> None:
-        expression = self._rules()["InferenceNodeApiGatewayConnectionStalled"]["expr"]
-        assert "onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total" in expression
-        assert "poll_failures_total" not in expression
-
-
 
 class TestApiGatewayRules:
     """A refusal rule names one cause, so it selects the reasons that have that cause."""
@@ -509,11 +503,11 @@ class TestModelServingRules:
     def _rules(self) -> dict[str, dict]:
         return _rules_of("model-serving.yaml")
 
-    def test_the_kv_cache_rule_reads_refusals_and_skips_models_with_a_reading(self) -> None:
+    def test_the_kv_cache_rule_reads_failed_reads_and_skips_models_with_a_reading(self) -> None:
         expression = self._rules()["ModelKvCacheUsageMissing"]["expr"]
-        assert "onprem_ai_api_gateway_backend_kv_cache_poll_failures_total" in expression
+        assert "onprem_ai_inference_service_replica_engine_metrics_read_failures_total" in expression
         assert "unless on (routing_model_id)" in expression
-        assert "onprem_ai_api_gateway_backend_kv_cache_utilization" in expression
+        assert "onprem_ai_inference_service_replica_engine_kv_cache_utilization" in expression
 
     def test_the_stale_status_rule_reads_the_report_age_series(self) -> None:
         expression = self._rules()["ModelStatusStale"]["expr"]

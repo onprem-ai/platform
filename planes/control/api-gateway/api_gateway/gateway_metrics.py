@@ -36,7 +36,7 @@ from enum import Enum
 
 import httpx
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, Metric
-from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+from prometheus_client.core import CounterMetricFamily
 from prometheus_client.registry import Collector
 
 from api_gateway.error_reports import FailureStreak
@@ -203,113 +203,6 @@ def routed_model_label(routing_model_id: str | None, matched_a_route: bool) -> s
 
 
 @dataclass(frozen=True)
-class EngineReading:
-    """What one replica's engine stated about its requests in the last poll that answered.
-
-    ``None`` is a figure the engine does not state, never a zero. The three ``_total``
-    figures are the engine's own counters: they start again at zero when the engine
-    restarts, as any counter's process does.
-    """
-
-    inference_node_id: str
-    routing_model_id: str
-    inference_service_id: str
-    inference_service_replica_id: str
-    requests_running: float | None
-    requests_waiting: float | None
-    preemptions_total: float | None
-    draft_tokens_total: float | None
-    accepted_draft_tokens_total: float | None
-
-    def states_a_figure(self) -> bool:
-        return any(
-            figure is not None
-            for figure in (
-                self.requests_running,
-                self.requests_waiting,
-                self.preemptions_total,
-                self.draft_tokens_total,
-                self.accepted_draft_tokens_total,
-            )
-        )
-
-
-class EngineReadings(Collector):
-    """The engines' own request figures, written as the engines stated them.
-
-    A collector and not ``Counter`` children: the counts are the engine's, and a
-    ``Counter`` can only be added to, so it could carry neither the engine's value nor
-    its restart at zero. ``replace`` takes the whole of one poll, so a replica that left
-    or did not answer has no series: absent never means zero.
-    """
-
-    _LABELS = (
-        "inference_node_id",
-        "routing_model_id",
-        "inference_service_id",
-        "inference_service_replica_id",
-    )
-
-    def __init__(self) -> None:
-        self._readings: tuple[EngineReading, ...] = ()
-
-    def replace(self, readings: Iterable[EngineReading]) -> None:
-        self._readings = tuple(readings)
-
-    def describe(self) -> Iterable[Metric]:
-        return self._families(())
-
-    def collect(self) -> Iterable[Metric]:
-        return self._families(self._readings)
-
-    def _families(self, readings: tuple[EngineReading, ...]) -> list[Metric]:
-        running = GaugeMetricFamily(
-            "onprem_ai_api_gateway_backend_requests_running",
-            "Requests one replica's engine is computing, as the engine states it.",
-            labels=self._LABELS,
-        )
-        waiting = GaugeMetricFamily(
-            "onprem_ai_api_gateway_backend_requests_waiting",
-            "Requests in one replica's engine queue, not computed yet, as the engine states it.",
-            labels=self._LABELS,
-        )
-        preemptions = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_preemptions_total",
-            "Requests one replica's engine stopped and put back into its queue because its KV "
-            "cache was full, since the engine started.",
-            labels=self._LABELS,
-        )
-        drafted = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_draft_tokens_total",
-            "Tokens one replica's speculative decoding proposed, since the engine started.",
-            labels=self._LABELS,
-        )
-        accepted = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_accepted_draft_tokens_total",
-            "Tokens one replica's speculative decoding proposed and the model accepted, since "
-            "the engine started.",
-            labels=self._LABELS,
-        )
-        for reading in readings:
-            labels = [
-                reading.inference_node_id,
-                reading.routing_model_id,
-                reading.inference_service_id,
-                reading.inference_service_replica_id,
-            ]
-            for family, figure in (
-                (running, reading.requests_running),
-                (waiting, reading.requests_waiting),
-                (preemptions, reading.preemptions_total),
-                (drafted, reading.draft_tokens_total),
-                (accepted, reading.accepted_draft_tokens_total),
-            ):
-                if figure is not None:
-                    family.add_metric(labels, figure)
-        return [running, waiting, preemptions, drafted, accepted]
-
-
-@dataclass(frozen=True)
 class LlmDRouterReading:
     """What the llm-d router's metrics stated in the last read, since the router started.
 
@@ -326,8 +219,9 @@ class LlmDRouterReading:
 class LlmDRouterReadings(Collector):
     """The llm-d router's prefix cache figures, written as the router stated them.
 
-    A collector for the same reason as ``EngineReadings``: the counts are the router's
-    and start again at zero with it. The router states them for all models together, so
+    A collector and not ``Counter`` children: the counts are the router's, and a
+    ``Counter`` can only be added to, so it could carry neither the router's value nor its
+    restart at zero. The router states them for all models together, so
     they carry no model and no replica.
     """
 
@@ -477,66 +371,8 @@ class GatewayMetrics:
             ("reason", "operation", "routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
-        self.backend_kv_cache_utilization = Gauge(
-            "onprem_ai_api_gateway_backend_kv_cache_utilization",
-            "KV cache utilization (0..1) of one inference service replica's engine, as this "
-            "gateway's own poll of the engine's metrics exposition read it. Absent for a "
-            "replica whose engine states no such family or whose poll failed: absent never "
-            "means zero here, the way the engine's own exposition behaves.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_kv_cache_capacity_tokens = Gauge(
-            "onprem_ai_api_gateway_backend_kv_cache_capacity_tokens",
-            "KV cache capacity in tokens (the size of the engine's KV cache pool) of one "
-            "inference service replica's engine, as this gateway's own poll of the engine's "
-            "metrics exposition read it. Absent for a replica whose engine states no capacity "
-            "(for example before it sized its cache) or whose poll failed: absent never means "
-            "zero here, the way the engine's own exposition behaves.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_engine_readings = EngineReadings()
-        self._registry.register(self.backend_engine_readings)
         self.llm_d_router_readings = LlmDRouterReadings()
         self._registry.register(self.llm_d_router_readings)
-        self.backend_kv_cache_poll_failures_total = Counter(
-            "onprem_ai_api_gateway_backend_kv_cache_poll_failures_total",
-            "Failed polls of an engine's metrics exposition for KV cache utilization: the "
-            "engine answered, but not with a usable reading (for example HTTP 404 from an "
-            "engine started without metrics). The replica's utilization series is absent "
-            "until a poll succeeds again; this counter is why.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_kv_cache_poll_timeouts_total = Counter(
-            "onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total",
-            "Polls of an engine's metrics exposition that got no answer within the poll "
-            "deadline. An engine answers this read in milliseconds, so a timeout means the "
-            "path to the engine -- the inference API tunnel, the node, the engine -- stalled.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
         self.in_flight_requests = Gauge(
             "onprem_ai_api_gateway_in_flight_requests",
             "Requests being handled right now.",

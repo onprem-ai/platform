@@ -2,11 +2,11 @@
 # measurable, freshly reported, healthy, and answering client traffic.
 #
 # The replica states come from the control plane's liveness cycle
-# (control_plane/node_liveness_series.py, every 60 seconds); the KV cache and
-# client request series from the API gateway (api_gateway/gateway_metrics.py);
-# the health check duration and the per-container resource series
-# (onprem_ai_inference_service_replica_container_*, the kernel's counters for
-# each running replica's container) from the inference node's own exposition.
+# (control_plane/node_liveness_series.py, every 60 seconds); the client request
+# series from the API gateway (api_gateway/gateway_metrics.py); the health check
+# duration, the engines' own figures (..._engine_*) and the per-container resource
+# series (onprem_ai_inference_service_replica_container_*, the kernel's counters
+# for each running replica's container) from the inference node's own exposition.
 #
 # Series that carry only the inference node's id join the display name from
 # onprem_ai_control_plane_inference_node_connected so the alert names the machine the
@@ -37,19 +37,19 @@ groups:
             sends no client requests to this replica in that state. The
             replica's API gateway state on the Servers page carries the reason.
 
-      # An LLM replica the API gateway routes but cannot read KV cache usage
-      # from: the engine answers the read (so the connection is fine), but
-      # without a reading -- most often an engine started without metrics.
+      # A ready replica whose engine's metrics the inference node cannot read,
+      # so its KV cache usage is unknown -- most often an engine started
+      # without metrics.
       - alert: ModelKvCacheUsageMissing
         expr: >-
           (
             (
               sum by (routing_model_id, inference_node_id) (
-                increase(onprem_ai_api_gateway_backend_kv_cache_poll_failures_total{routing_model_id!=""}[5m])
+                increase(onprem_ai_inference_service_replica_engine_metrics_read_failures_total{routing_model_id!=""}[5m])
               ) > 0
             )
             unless on (routing_model_id)
-            max by (routing_model_id) (onprem_ai_api_gateway_backend_kv_cache_utilization)
+            max by (routing_model_id) (onprem_ai_inference_service_replica_engine_kv_cache_utilization)
           )
           * on (inference_node_id) group_left (display_name)
           (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
@@ -59,13 +59,15 @@ groups:
         annotations:
           summary: "The KV cache usage of model {{ $labels.routing_model_id }} cannot be read"
           description: >-
-            For 10 minutes, the API gateway's reads of the KV cache usage of
-            model {{ $labels.routing_model_id }} on the inference node {{
-            $labels.display_name }} have failed, and it has no value for this
-            model. The KV cache charts have no values for the model during that
-            time. The API gateway's log names the reason for each failed read.
-            If it is HTTP 404, check that the deploy profile starts the engine
-            with metrics (for SGLang: --enable-metrics).
+            For 10 minutes, the inference node {{ $labels.display_name }} has
+            failed to read the metrics of the engine of model {{
+            $labels.routing_model_id }}, and there is no KV cache usage of this
+            model. The charts have no KV cache values for the model during that
+            time, and the engine's other figures (running and waiting requests,
+            tokens) can be missing too. This alert does not measure client
+            requests. The inference node's log names the reason. If it is HTTP 404,
+            check that the deploy profile starts the engine with metrics (for
+            SGLang: --enable-metrics).
 
       # The node is connected, but its status of a replica is old: the node
       # lives and its status updates stopped, so every page showing the

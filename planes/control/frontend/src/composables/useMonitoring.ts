@@ -116,7 +116,8 @@ export interface GpuPowerUsageResponse {
 }
 
 export interface KvCacheSegment {
-  utilization: number
+  /** null: no engine's KV cache was read in this segment. */
+  utilization: number | null
 }
 
 export interface KvCacheDayData {

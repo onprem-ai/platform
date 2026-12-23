@@ -171,8 +171,6 @@ var productionUsageExceptions = map[string]string{
 // decision (the register's over-export entry); a blanket whose package no
 // longer has an in-package-only finding fails the gate, and no blanket
 // ever covers an unwired symbol.
-//
-//nolint:gosec // G101 reads the package name "enginetokens" as credentials; the map holds package names and reasons
 var inPackageOnlyPackageExceptions = map[string]string{
 	"internal/machineroots":                        "Roots is the exported Machine's product, read field by field (Pool, Folder) without spelling the type; Read is what Machine reads the fixed folder with, and the outboundproxy, nodeidentity and doctor tests read a folder of their own with it, the one path from a folder to the roots every connection trusts",
 	"internal/nodeidentity":                        "Directory.CredentialsPath names the file the node's TLS key lives in, which the membership tests read to assert its 0600 mode; the package's own Load and Store methods are its production readers and writers; EnrollResult and LeaveResult are the exported Enroll and Leave calls' products, read field by field by the CLI without spelling the type names",
@@ -186,7 +184,7 @@ var inPackageOnlyPackageExceptions = map[string]string{
 	"internal/containers":                          "the engine-client seam and the tests' vocabulary: EngineClient and DockerClient (with their method sets) are the dial-and-probe seam the gpuhost suite dials and fakes and the wired Dial constructor's product; ContainerStatus is the wired Executor.Inspect's product; DiscoverSockets, SocketTrace, and SocketCandidate are the gpuhost suite's socket inventory; CheckResult, CheckStatusPassed, ExecutionClassDirectProcess, NodeStatusMisconfigured, and ReasonDaemonNotRunning are the node doctor and capabilities tests' assertion vocabulary; PortAllocation is constructed by the reconciliation adapter test",
 	"internal/deploymentplans":                     "Readiness is the exported Store.Promote's product, read field by field by the replica reconciler without spelling the type; TreeDigest is the one digest rule, which the file transfer tests build their plan references with",
 	"internal/diagnostics":                         "Server is the exported New constructor's product — the composition root builds it without spelling the type name",
-	"internal/enginetokens":                        "Reader is the exported NewReader constructor's product and Counts the field of the Reading its Readings answers -- the composition root builds the one and reads the other field by field, without spelling either type name",
+	"internal/enginemetrics":                       "Reader is the exported NewReader constructor's product and Figures the field of the Reading its Readings answers -- the composition root builds the one and the exposition reads the other field by field, without spelling the constructor's product",
 	"internal/publicaddress":                       "Observer is the exported New constructor's product -- the composition root builds it without spelling the type name",
 	"internal/replicajobs":                         "Runner is the exported New constructor's product -- the composition root builds it and binds its Handle and EndForReplica methods without spelling the type name",
 	"internal/telemetry":                           "MetricsRelay is the exported NewMetricsRelay constructor's product -- the composition root builds it, serves it with RunMetricsRelay and hands it to NewVmagentReconciler without spelling the type name",

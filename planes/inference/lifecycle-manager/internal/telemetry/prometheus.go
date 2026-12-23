@@ -17,7 +17,7 @@ import (
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containerstats"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/dcgm"
-	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginetokens"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginemetrics"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/reconciliation"
 )
 
@@ -180,17 +180,33 @@ const (
 	helpReplicaHealthCheckDuration   = "How long the last health check of one running inference service replica's container took, in seconds."
 )
 
-// The running replicas' engine token counts, by the engine's own counters.
-// The prompt tokens' two sources add up to every prompt token, so the prefix
-// cache hit rate is cached / (cached + computed) over any set of replicas.
+// What the running replicas' engines state about themselves. The prompt
+// tokens' two sources add up to every prompt token, so the prefix cache hit
+// rate is cached / (cached + computed) over any set of replicas.
 //
 //nolint:gosec // G101 reads "tokens" as credentials; these are metric names and help texts about a language model's tokens
 const (
-	metricReplicaEnginePromptTokens    = "onprem_ai_inference_service_replica_engine_prompt_tokens_total"
-	metricReplicaEngineGeneratedTokens = "onprem_ai_inference_service_replica_engine_generated_tokens_total"
+	metricReplicaEnginePromptTokens        = "onprem_ai_inference_service_replica_engine_prompt_tokens_total"
+	metricReplicaEngineGeneratedTokens     = "onprem_ai_inference_service_replica_engine_generated_tokens_total"
+	metricReplicaEngineKVCacheUtilization  = "onprem_ai_inference_service_replica_engine_kv_cache_utilization"
+	metricReplicaEngineKVCacheCapacity     = "onprem_ai_inference_service_replica_engine_kv_cache_capacity_tokens"
+	metricReplicaEngineRequestsRunning     = "onprem_ai_inference_service_replica_engine_requests_running"
+	metricReplicaEngineRequestsWaiting     = "onprem_ai_inference_service_replica_engine_requests_waiting"
+	metricReplicaEnginePreemptions         = "onprem_ai_inference_service_replica_engine_preemptions_total"
+	metricReplicaEngineDraftTokens         = "onprem_ai_inference_service_replica_engine_draft_tokens_total"
+	metricReplicaEngineAcceptedDraftTokens = "onprem_ai_inference_service_replica_engine_accepted_draft_tokens_total"
+	metricReplicaEngineReadFailures        = "onprem_ai_inference_service_replica_engine_metrics_read_failures_total"
 
-	helpReplicaEnginePromptTokens    = "Prompt tokens one inference service replica's engine took in since it started, by where they came from: computed, or cached (answered by the prefix cache). Counts requests whose client gave up too. Absent when the engine does not state it."
-	helpReplicaEngineGeneratedTokens = "Tokens one inference service replica's engine generated since it started, also for requests whose client gave up. Absent when the engine does not state it."
+	helpReplicaEnginePromptTokens        = "Prompt tokens one inference service replica's engine took in since it started, by where they came from: computed, or cached (answered by the prefix cache). Counts requests whose client gave up too. Absent when the engine does not state it."
+	helpReplicaEngineGeneratedTokens     = "Tokens one inference service replica's engine generated since it started, also for requests whose client gave up. Absent when the engine does not state it."
+	helpReplicaEngineKVCacheUtilization  = "Share (0..1) of its KV cache one inference service replica's engine uses. Absent when the engine does not state it."
+	helpReplicaEngineKVCacheCapacity     = "Tokens the KV cache of one inference service replica's engine holds. Absent when the engine does not state it, for example before it sized its cache."
+	helpReplicaEngineRequestsRunning     = "Requests one inference service replica's engine is computing. Absent when the engine does not state it."
+	helpReplicaEngineRequestsWaiting     = "Requests in the queue of one inference service replica's engine, not computed yet. Absent when the engine does not state it."
+	helpReplicaEnginePreemptions         = "Requests one inference service replica's engine stopped and put back into its queue because its KV cache was full, since it started. Absent when the engine does not state it."
+	helpReplicaEngineDraftTokens         = "Tokens the speculative decoding of one inference service replica's engine proposed since it started. Absent when the engine does not state it."
+	helpReplicaEngineAcceptedDraftTokens = "Tokens the speculative decoding of one inference service replica's engine proposed and the model accepted, since the engine started. Absent when the engine does not state it."
+	helpReplicaEngineReadFailures        = "This inference node's failed reads of the metrics of one inference service replica's engine. The engine's figures are absent until a read succeeds."
 )
 
 // The node's event streams: how many events wait for the control plane,
@@ -253,10 +269,13 @@ type containerStatsReader func(processID int) (containerstats.Sample, error)
 // replicas' last health check durations through.
 type healthCheckDurationsSource func() []reconciliation.ReplicaHealthCheckDuration
 
-// engineTokensSource is the seam the exposition reads the running replicas'
-// engine token counts through: the engine token reader's last readings, which
-// it answers without asking an engine.
-type engineTokensSource func() []enginetokens.Reading
+// engineReadingsSource is the seam the exposition reads the running replicas'
+// engine figures through: the engine metrics reader's last readings, which it
+// answers without asking an engine.
+type engineReadingsSource func() []enginemetrics.Reading
+
+// engineReadFailuresSource is the same reader's count of failed reads.
+type engineReadFailuresSource func() []enginemetrics.ReadFailures
 
 // inferenceAPITunnelSessionEndsSource is the seam the exposition reads the
 // inference API tunnel's session-end counts through: the tunnel client's
@@ -300,9 +319,10 @@ type Metrics struct {
 	// (unwired) emits no family.
 	healthCheckDurations healthCheckDurationsSource
 
-	// engineTokens is the engine token reader's getter. nil (unwired) emits
-	// no family.
-	engineTokens engineTokensSource
+	// engineReadings and engineReadFailures are the engine metrics reader's
+	// getters. nil (unwired) emits no family.
+	engineReadings     engineReadingsSource
+	engineReadFailures engineReadFailuresSource
 
 	// containerProcesses and readContainerStats are the per-container
 	// resource seams. nil (unwired) emits no per-container family.
@@ -379,11 +399,12 @@ func (m *Metrics) SetHealthCheckDurations(source healthCheckDurationsSource) {
 	m.healthCheckDurations = source
 }
 
-// SetEngineTokens attaches the engine token reader's getter.
-func (m *Metrics) SetEngineTokens(source engineTokensSource) {
+// SetEngineMetrics attaches the engine metrics reader's getters.
+func (m *Metrics) SetEngineMetrics(readings engineReadingsSource, readFailures engineReadFailuresSource) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.engineTokens = source
+	m.engineReadings = readings
+	m.engineReadFailures = readFailures
 }
 
 // SetEventStreamStates attaches the outbox's reader the event stream
@@ -435,7 +456,8 @@ func (m *Metrics) Render() []byte {
 	dcgmHealthSnapshot := m.dcgmHealthSnapshot
 	inferenceAPITunnelSessionEnds := m.inferenceAPITunnelSessionEnds
 	healthCheckDurations := m.healthCheckDurations
-	engineTokens := m.engineTokens
+	engineReadings := m.engineReadings
+	engineReadFailures := m.engineReadFailures
 	containerProcesses := m.containerProcesses
 	readContainerStats := m.readContainerStats
 	eventStreamStates := m.eventStreamStates
@@ -555,8 +577,9 @@ func (m *Metrics) Render() []byte {
 	if healthCheckDurations != nil {
 		writeHealthCheckDurations(&builder, healthCheckDurations(), m.inferenceNodeID)
 	}
-	if engineTokens != nil {
-		writeEngineTokens(&builder, engineTokens(), m.inferenceNodeID)
+	if engineReadings != nil {
+		writeEngineReadings(&builder, engineReadings(), m.inferenceNodeID)
+		writeEngineReadFailures(&builder, engineReadFailures(), m.inferenceNodeID)
 	}
 	if containerProcesses != nil && readContainerStats != nil {
 		writeContainerStats(&builder, containerProcesses(), readContainerStats, m.inferenceNodeID, renderFailures)
@@ -638,28 +661,54 @@ func writeHealthCheckDurations(builder *strings.Builder, durations []reconciliat
 	}
 }
 
-// writeEngineTokens renders the engine token counters in the getter's order. A
-// count the engine does not state writes no sample: a zero would read as a
-// cache that never answers.
-func writeEngineTokens(builder *strings.Builder, readings []enginetokens.Reading, inferenceNodeID string) {
-	write := func(name string, reading enginetokens.Reading, extraLabels string, count *float64) {
-		if count == nil {
-			return
-		}
-		fmt.Fprintf(builder,
-			"%s{inference_node_id=%q,inference_service_id=%q,inference_service_replica_id=%q,routing_model_id=%q%s} %s\n",
-			name, inferenceNodeID, reading.Engine.InferenceServiceID, reading.Engine.InferenceServiceReplicaID,
-			reading.Engine.RoutingModelID, extraLabels, formatGaugeValue(*count))
-	}
+// writeEngineReadings renders the engines' figures in the getter's order. A
+// figure the engine does not state writes no sample: a zero would read as an
+// empty cache, or as one that never answers.
+func writeEngineReadings(builder *strings.Builder, readings []enginemetrics.Reading, inferenceNodeID string) {
 	writeMetricHelp(builder, metricReplicaEnginePromptTokens, helpReplicaEnginePromptTokens, gpuCounterKind)
 	for _, reading := range readings {
-		write(metricReplicaEnginePromptTokens, reading, `,prompt_token_source="computed"`, reading.Counts.PromptComputed)
-		write(metricReplicaEnginePromptTokens, reading, `,prompt_token_source="cached"`, reading.Counts.PromptCached)
+		writeEngineSample(builder, metricReplicaEnginePromptTokens, reading.Engine, inferenceNodeID, `,prompt_token_source="computed"`, reading.Figures.PromptComputed)
+		writeEngineSample(builder, metricReplicaEnginePromptTokens, reading.Engine, inferenceNodeID, `,prompt_token_source="cached"`, reading.Figures.PromptCached)
 	}
-	writeMetricHelp(builder, metricReplicaEngineGeneratedTokens, helpReplicaEngineGeneratedTokens, gpuCounterKind)
-	for _, reading := range readings {
-		write(metricReplicaEngineGeneratedTokens, reading, "", reading.Counts.Generated)
+	for _, family := range []struct {
+		name, help, kind string
+		figure           func(enginemetrics.Figures) *float64
+	}{
+		{metricReplicaEngineGeneratedTokens, helpReplicaEngineGeneratedTokens, gpuCounterKind, func(f enginemetrics.Figures) *float64 { return f.Generated }},
+		{metricReplicaEngineKVCacheUtilization, helpReplicaEngineKVCacheUtilization, gaugeKind, func(f enginemetrics.Figures) *float64 { return f.KVCacheUtilization }},
+		{metricReplicaEngineKVCacheCapacity, helpReplicaEngineKVCacheCapacity, gaugeKind, func(f enginemetrics.Figures) *float64 { return f.KVCacheCapacityTokens }},
+		{metricReplicaEngineRequestsRunning, helpReplicaEngineRequestsRunning, gaugeKind, func(f enginemetrics.Figures) *float64 { return f.RequestsRunning }},
+		{metricReplicaEngineRequestsWaiting, helpReplicaEngineRequestsWaiting, gaugeKind, func(f enginemetrics.Figures) *float64 { return f.RequestsWaiting }},
+		{metricReplicaEnginePreemptions, helpReplicaEnginePreemptions, gpuCounterKind, func(f enginemetrics.Figures) *float64 { return f.Preemptions }},
+		{metricReplicaEngineDraftTokens, helpReplicaEngineDraftTokens, gpuCounterKind, func(f enginemetrics.Figures) *float64 { return f.DraftTokens }},
+		{metricReplicaEngineAcceptedDraftTokens, helpReplicaEngineAcceptedDraftTokens, gpuCounterKind, func(f enginemetrics.Figures) *float64 { return f.AcceptedDraftTokens }},
+	} {
+		writeMetricHelp(builder, family.name, family.help, family.kind)
+		for _, reading := range readings {
+			writeEngineSample(builder, family.name, reading.Engine, inferenceNodeID, "", family.figure(reading.Figures))
+		}
 	}
+}
+
+// writeEngineReadFailures renders the failed reads, a zero for an engine whose
+// reads never failed.
+func writeEngineReadFailures(builder *strings.Builder, failures []enginemetrics.ReadFailures, inferenceNodeID string) {
+	writeMetricHelp(builder, metricReplicaEngineReadFailures, helpReplicaEngineReadFailures, gpuCounterKind)
+	for _, replica := range failures {
+		total := float64(replica.Total)
+		writeEngineSample(builder, metricReplicaEngineReadFailures, replica.Engine, inferenceNodeID, "", &total)
+	}
+}
+
+// writeEngineSample renders one replica's sample, none for a nil value.
+func writeEngineSample(builder *strings.Builder, name string, engine reconciliation.ReplicaEngineAddress, inferenceNodeID, extraLabels string, value *float64) {
+	if value == nil {
+		return
+	}
+	fmt.Fprintf(builder,
+		"%s{inference_node_id=%q,inference_service_id=%q,inference_service_replica_id=%q,routing_model_id=%q%s} %s\n",
+		name, inferenceNodeID, engine.InferenceServiceID, engine.InferenceServiceReplicaID,
+		engine.RoutingModelID, extraLabels, formatGaugeValue(*value))
 }
 
 // writeInferenceAPITunnelSessionEnds renders the session-end counter, one

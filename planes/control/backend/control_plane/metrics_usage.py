@@ -14,7 +14,7 @@ series through vmagent:
   exposition carries.
 - ``prefix-cache-hit-rate``: the share of prompt tokens the engines' prefix caches
   answered, from the engine counters the inference nodes read.
-- ``gateway/kv-cache-utilization``: the KV cache utilization the API gateway polls from
+- ``gateway/kv-cache-utilization``: the KV cache utilization the inference nodes read from
   each replica's engine, averaged across replicas and per routing model.
 
 All five share the window math: the day range a caller names maps to one segment size
@@ -949,7 +949,9 @@ class KvCacheSegment(BaseModel):
 
     model_config = _STRICT
 
-    utilization: float
+    utilization: float | None = Field(
+        description="NULL when no engine's KV cache was read in this segment, never 0."
+    )
 
 
 class KvCacheDayData(SegmentGridDay[KvCacheSegment]):
@@ -992,8 +994,8 @@ async def get_kv_cache_utilization(
 ) -> KvCacheUtilizationResponse:
     """KV cache utilization per segment, averaged across replicas and per routing model.
 
-    The readings are the API gateway's own polls of each replica's engine; a replica
-    whose engine states no KV cache family or whose poll failed carries no series, so a
+    The readings are the inference nodes' own reads of each replica's engine; a replica
+    whose engine states no KV cache use or whose read failed carries no series, so a
     model absent from the answer is a model whose caches are unknown, never empty.
     """
     segment_minutes = resolve_usage_segment_minutes_or_raise(days)
@@ -1004,7 +1006,7 @@ async def get_kv_cache_utilization(
     # Each replica's readings averaged over the segment, then across replicas: a single
     # gauge reading at the segment's edge would stand for the whole segment otherwise.
     segment_average = (
-        f"avg_over_time(onprem_ai_api_gateway_backend_kv_cache_utilization[{segment_minutes}m])"
+        f"avg_over_time(onprem_ai_inference_service_replica_engine_kv_cache_utilization[{segment_minutes}m])"
     )
     aggregate_result, model_result = await _gather_queries(
         queries,
@@ -1016,7 +1018,7 @@ async def get_kv_cache_utilization(
     )
 
     days_grid = build_usage_grid(
-        window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=0)
+        window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=None)
     )
 
     def set_utilization(segment: KvCacheSegment, value: float) -> None:
@@ -1032,7 +1034,7 @@ async def get_kv_cache_utilization(
             # utilization is real but belongs to no model row the page can draw.
             continue
         model_days = build_usage_grid(
-            window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=0)
+            window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=None)
         )
         fill_segment_grid(model_days, [series], local_tz, segment_minutes, set_utilization)
         by_model.append(RoutingModelKvCacheSeries(routing_model_id=routing_model_id, days=model_days))

@@ -6,10 +6,10 @@
 # (onprem_ai_api_gateway_inference_api_tunnel_sessions_open) is sampled every
 # 15 seconds, so a connection that drops and reconnects between two samples
 # never shows in it. These rules read counters the API gateway increments at
-# the moment a session ends or a read times out
-# (api_gateway/gateway_metrics.py), so a drop cannot fall between samples;
-# the connection and replica states come from the control plane's liveness
-# cycle (control_plane/node_liveness_series.py, every 60 seconds).
+# the moment a session ends (api_gateway/gateway_metrics.py), so a drop cannot
+# fall between samples; the connection and replica states come from the control
+# plane's liveness cycle (control_plane/node_liveness_series.py, every 60
+# seconds).
 #
 # The API gateway's series carry only the inference node's id. Every rule joins
 # the display name from onprem_ai_control_plane_inference_node_connected so the
@@ -43,35 +43,6 @@ groups:
             alert does not measure why. The API gateway's log names the reason
             it saw for each end, and the inference node's log the reason from
             its side.
-
-      # A connection that is up but carries nothing. The API gateway reads each
-      # engine's metrics page every 15 seconds through this same connection,
-      # and an engine answers that read in milliseconds -- even with an
-      # HTTP 404 -- so a read that times out means nothing on the path is
-      # answering. Two timed-out reads is about 30 seconds of silence.
-      - alert: InferenceNodeApiGatewayConnectionStalled
-        expr: >-
-          (
-            sum by (inference_node_id) (
-              increase(onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total[2m])
-            ) >= 2
-          )
-          * on (inference_node_id) group_left (display_name)
-          (max by (inference_node_id, display_name) (onprem_ai_control_plane_inference_node_connected) * 0 + 1)
-        for: 0m
-        keep_firing_for: 10m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Reads from the models on inference node {{ $labels.display_name }} time out"
-          description: >-
-            The API gateway reads the metrics page of each model's engine
-            through its connection to the inference node. On the inference node
-            {{ $labels.display_name }}, {{ $value | printf "%.0f" }} of these
-            reads got no answer in time within 2 minutes. This alert does not
-            measure client requests, or whether the connection, the node or the
-            engine did not answer. Check the inference node's log and the
-            model's console log on the Servers page.
 
       # The node is up but has no connection to the API gateway at all:
       # nothing it serves is reachable by clients.

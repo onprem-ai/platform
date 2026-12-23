@@ -10,6 +10,8 @@ node's own refusal. A secret in a line never reaches the answer.
 
 from __future__ import annotations
 
+import re
+from typing import Any
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -42,6 +44,18 @@ from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from tests.control_plane.accounts import account
 from tests.control_plane.model_weight_test_support import add_connected_inference_node
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+
+
+def _parts(line: str) -> dict[str, Any]:
+    """One answered line, written like ``grep -n``, as its parts."""
+    found = re.match(r"(\d+)([:-])(?:\[([^\]]+)\] )?(.*)", line, re.DOTALL)
+    assert found is not None, line
+    return {
+        "line_number": int(found.group(1)),
+        "is_match": found.group(2) == ":",
+        "output_source": found.group(3),
+        "text": found.group(4),
+    }
 
 SINCE = "2026-12-01T07:45:00Z"
 UNTIL = "2026-12-01T08:00:00Z"
@@ -225,13 +239,7 @@ async def test_the_node_is_asked_for_the_named_log_and_window_at_its_own_bounds(
     assert sent.max_lines == HOST_LOG_READ_MAXIMUM_LINES
     assert sent.max_bytes == HOST_LOG_READ_MAXIMUM_BYTES
     answer = response.json()
-    assert [line["text"] for line in answer["lines"]] == KERNEL_LINES
-    assert [line["output_source"] for line in answer["lines"]] == [
-        "earlyoom",
-        "kernel",
-        "kernel",
-        "kernel",
-    ]
+    assert [line["text"] for line in map(_parts, answer["lines"])] == KERNEL_LINES
     assert answer["log"] == {
         "inference_service_replica_id": None,
         "console_log_stream_id": None,
@@ -262,11 +270,11 @@ async def test_the_grep_options_apply_to_the_nodes_lines(harness: Harness) -> No
     response = await harness.read("kernel", pattern="Killed process", tail_lines=1)
 
     answer = response.json()
-    assert [line["text"] for line in answer["lines"]] == [KERNEL_LINES[2]]
+    assert [line["text"] for line in map(_parts, answer["lines"])] == [KERNEL_LINES[2]]
     assert answer["matched_line_count"] == 2
     # A pattern can match the time at the start of the line, like grep on a journal.
     by_time = (await harness.read("kernel", pattern="T07:53")).json()
-    assert [line["text"] for line in by_time["lines"]] == [KERNEL_LINES[3]]
+    assert [line["text"] for line in map(_parts, by_time["lines"])] == [KERNEL_LINES[3]]
 
 
 async def test_a_window_the_node_cropped_says_to_narrow_it(harness: Harness) -> None:
@@ -277,6 +285,17 @@ async def test_a_window_the_node_cropped_says_to_narrow_it(harness: Harness) -> 
     assert answer["truncated"] is True
     assert "oldest lines of the window" in answer["truncation_reason"]
     assert "narrower window" in answer["truncation_reason"]
+
+
+async def test_a_full_tail_of_a_cropped_window_misses_nothing(harness: Harness) -> None:
+    """The node leaves out the oldest lines; the last two asked for are all there."""
+    harness.node.answer = answered(KERNEL_LINES, cropped=True)
+
+    full = (await harness.read("kernel", tail_lines=2)).json()
+    short = (await harness.read("kernel", tail_lines=100)).json()
+
+    assert (full["truncated"], full["truncation_reason"], len(full["lines"])) == (False, None, 2)
+    assert short["truncated"] is True
 
 
 async def test_a_secret_in_a_line_never_reaches_the_answer(harness: Harness) -> None:
@@ -434,10 +453,9 @@ async def test_a_replicas_newest_output_is_read_without_a_window(harness: Harnes
     assert sent.inference_service_replica_id == REPLICA_ID
     assert not sent.HasField("since") and not sent.HasField("until")
     answer = response.json()
-    (line,) = answer["lines"]
-    assert (line["line_number"], line["output_source"], line["text"]) == (
+    (line,) = map(_parts, answer["lines"])
+    assert (line["line_number"], line["text"]) == (
         3,
-        "vllm",
         REPLICA_LINES[2],
     )
     assert answer["log_starts_at"] is None

@@ -258,7 +258,8 @@ class AuditRecord(BaseModel):
     # MCP endpoint (/mcp, /mcp/flat); 'api' is every other HTTP request, a browser
     # session's and a script's alike.
     trigger_kind: str
-    trigger: dict[str, str]
+    # Left out of the short rows ``audit-log/list`` answers by default.
+    trigger: dict[str, str] | None = None
     inference_node_id: uuid.UUID | None = None
     # The routing model a deploy, restart, or undeploy touched; None for other actions.
     routing_model_id: str | None = None

@@ -95,7 +95,9 @@ the copy.
   tells the agent to look up the operation's schema before its first call. The
   text delivered with every skill says so.
   Without that sentence, fresh agents looked the schema up before 5 of 27 first
-  calls; with it, before 12 of 17 (three runs and two runs, 2026-12-23).
+  calls; with it, before 16 of 34, between 1 of 8 and 6 of 8 per run (three and
+  four runs, 2026-12-23). It helps, and it is not reliable: names and errors must
+  work for an agent that guesses.
 - An example in a tool is generated from the schema, never written by hand.
 - A refused call answers the schema, so an agent that guessed corrects itself in
   one step.

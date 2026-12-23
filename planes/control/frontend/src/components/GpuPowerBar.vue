@@ -52,7 +52,7 @@
             <span class="text-foreground font-medium">{{ formatKilowattHours(flatSegments[hoveredIdx].wattHours) }}</span>
             <span class="text-muted-foreground">energy</span>
           </div>
-          <div class="mt-1 grid grid-cols-[auto_auto_auto] gap-x-3 border-t border-border pt-1" data-testid="gpu-power-draw">
+          <div class="mt-1 grid grid-cols-[auto_auto_auto] justify-start gap-x-3 border-t border-border pt-1" data-testid="gpu-power-draw">
             <template v-for="draw in drawRows(flatSegments[hoveredIdx])" :key="draw.label">
               <span class="text-muted-foreground">{{ draw.label }}</span>
               <span class="text-right text-foreground">{{ draw.power }}</span>
@@ -60,7 +60,8 @@
             </template>
           </div>
           <div class="mt-1 text-[10px] text-muted-foreground">
-            max = highest minute, % of the GPUs' current power limit
+            <div>max = highest minute</div>
+            <div>% of current power limit</div>
           </div>
         </SegmentTooltip>
       </div>

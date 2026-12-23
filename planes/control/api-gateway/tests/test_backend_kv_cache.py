@@ -16,7 +16,9 @@ from prometheus_client import CollectorRegistry
 from tunnel_support import TunnelNode, TunnelReply, openai_upstreams
 
 from api_gateway.backend_kv_cache import (
+    REQUESTS_WAITING_FAMILIES,
     BackendKvCacheCollector,
+    parse_engine_figure,
     parse_kv_cache_capacity_tokens,
     parse_kv_cache_utilization,
 )
@@ -566,3 +568,122 @@ async def test_a_capacity_the_engine_stops_stating_is_removed_not_frozen() -> No
     assert "onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{" not in exposition
     assert 'routing_model_id="llama-3.1-8b"} 0.42' in exposition
     assert collector.utilization_snapshot()["replica-a"].utilization == 0.42
+
+
+_ENGINE_LABELS_A = (
+    '{inference_node_id="node-a",inference_service_id="service-a",'
+    'inference_service_replica_id="replica-a",routing_model_id="llama-3.1-8b"}'
+)
+_VLLM_REQUEST_FIGURES = """\
+vllm:num_requests_running{engine="0",model_name="x"} 6.0
+vllm:num_requests_running{engine="1",model_name="x"} 5.0
+vllm:num_requests_waiting{engine="0",model_name="x"} 3.0
+vllm:num_requests_waiting_by_reason{engine="0",model_name="x",reason="capacity"} 99.0
+vllm:num_preemptions_total{engine="0",model_name="x"} 2.0
+vllm:num_preemptions_created{engine="0",model_name="x"} 1.79e+09
+vllm:spec_decode_num_draft_tokens_total{engine="0",model_name="x"} 1000.0
+vllm:spec_decode_num_accepted_tokens_total{engine="0",model_name="x"} 640.0
+"""
+
+
+def _engine_series(metrics: GatewayMetrics) -> dict[str, float]:
+    """The engine's request figures the gateway writes for replica-a, by short name."""
+    written: dict[str, float] = {}
+    for line in metrics.render().splitlines():
+        name, _, value = line.rpartition(" ")
+        for figure in (
+            "requests_running",
+            "requests_waiting",
+            "preemptions_total",
+            "draft_tokens_total",
+            "accepted_draft_tokens_total",
+        ):
+            if name == f"onprem_ai_api_gateway_backend_{figure}{_ENGINE_LABELS_A}":
+                written[figure] = float(value)
+    return written
+
+
+async def test_a_vllm_replica_carries_its_engines_request_figures() -> None:
+    registry = _FakeRegistry(
+        _FakeReplica(replica_id="replica-a", exposition=_VLLM_REQUEST_FIGURES)
+    )
+    collector, metrics = _collector(registry)
+
+    await collector.poll_once()
+
+    assert _engine_series(metrics) == {
+        "requests_running": 11.0,  # both data parallel ranks
+        "requests_waiting": 3.0,
+        "preemptions_total": 2.0,
+        "draft_tokens_total": 1000.0,
+        "accepted_draft_tokens_total": 640.0,
+    }
+
+
+async def test_an_sglang_replica_carries_only_the_figures_its_engine_states() -> None:
+    registry = _FakeRegistry(
+        _FakeReplica(
+            replica_id="replica-a",
+            exposition=(
+                "sglang:num_running_reqs 4.0\n"
+                "sglang:num_queue_reqs 0.0\n"
+                "sglang:num_retracted_requests_total 7.0\n"
+                "sglang:spec_accept_rate 0.61\n"
+            ),
+        )
+    )
+    collector, metrics = _collector(registry)
+
+    await collector.poll_once()
+
+    assert _engine_series(metrics) == {
+        "requests_running": 4.0,
+        "requests_waiting": 0.0,
+        "preemptions_total": 7.0,
+    }
+
+
+async def test_the_engines_count_is_written_as_stated_after_the_engine_restarted() -> None:
+    registry = _FakeRegistry(
+        _FakeReplica(replica_id="replica-a", exposition="vllm:num_preemptions_total 40.0\n")
+    )
+    collector, metrics = _collector(registry)
+    await collector.poll_once()
+    registry.set_replicas(
+        _FakeReplica(replica_id="replica-a", exposition="vllm:num_preemptions_total 1.0\n")
+    )
+
+    await collector.poll_once()
+
+    assert _engine_series(metrics) == {"preemptions_total": 1.0}
+
+
+async def test_a_replica_that_stops_answering_loses_its_engine_figures() -> None:
+    replica = _FakeReplica(replica_id="replica-a", exposition=_VLLM_REQUEST_FIGURES)
+    collector, metrics = _collector(_FakeRegistry(replica))
+    await collector.poll_once()
+    assert _engine_series(metrics)
+
+    replica.fail_with(RuntimeError("engine closed the stream"))
+    await collector.poll_once()
+
+    assert _engine_series(metrics) == {}
+
+
+def test_a_figure_with_one_unreadable_line_is_none_and_the_line_is_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    exposition = (
+        'vllm:num_requests_waiting{engine="0"} 3.0\nvllm:num_requests_waiting{engine="1"} NaN\n'
+    )
+    assert parse_engine_figure(exposition, REQUESTS_WAITING_FAMILIES) is None
+    assert "vllm:num_requests_waiting line carries a value that is not a number" in caplog.text
+
+
+def test_a_timestamp_after_the_value_is_not_the_value() -> None:
+    assert (
+        parse_engine_figure(
+            'vllm:num_requests_waiting{engine="0"} 3.0 1790000000000\n', REQUESTS_WAITING_FAMILIES
+        )
+        == 3.0
+    )

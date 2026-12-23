@@ -11,13 +11,16 @@ and for the routing decisions that will read the in-process snapshot. The same
 exposition states the size of the engine's KV cache pool, which the poll
 re-exposes as ``onprem_ai_api_gateway_backend_kv_cache_capacity_tokens``: vLLM states it
 as ``num_gpu_blocks`` times ``block_size`` on its ``vllm:cache_config_info``
-info gauge, SGLang as its ``sglang:max_total_num_tokens`` gauge.
+info gauge, SGLang as its ``sglang:max_total_num_tokens`` gauge. The poll also
+re-exposes the engine's own request figures, which only the engine knows: the
+requests it runs and queues, its preemptions, and the tokens its speculative
+decoding drafted and accepted (the ``..._FAMILIES`` below).
 
 What a poll refuses to do is invent a value. Each series is set only for a
 value the engine actually stated: an engine that states no KV cache family (a
 passthrough-only service, a non-LLM engine) gets no utilization series, an engine
 that states no capacity (a vLLM engine that has not sized its cache yet) gets
-no capacity series, and a failed poll removes both of the replica's series
+no capacity series, and a failed poll removes all of the replica's series
 rather than freezing or zeroing them: absent means unknown, and the
 poll-failure counter says why. This is the same absent-never-means-zero rule
 the inference nodes' own exposition follows.
@@ -34,7 +37,7 @@ from dataclasses import dataclass
 
 from prometheus_client import Gauge
 
-from api_gateway.gateway_metrics import GatewayMetrics
+from api_gateway.gateway_metrics import EngineReading, GatewayMetrics
 from api_gateway.tunnel import (
     ConnectedInferenceNode,
     GatewayRoute,
@@ -65,6 +68,15 @@ VLLM_CACHE_CONFIG_INFO_FAMILY = "vllm:cache_config_info"
 
 #: The SGLang gauge whose value is the KV cache pool's size in tokens.
 SGLANG_MAX_TOTAL_NUM_TOKENS_FAMILY = "sglang:max_total_num_tokens"
+
+#: The engines' own names of the request figures, in the order a poll tries them. SGLang
+#: calls a preemption a retraction, and states no count of drafted or accepted tokens
+#: (only a ratio over its last few steps), so its replicas carry no such series.
+REQUESTS_RUNNING_FAMILIES = ("vllm:num_requests_running", "sglang:num_running_reqs")
+REQUESTS_WAITING_FAMILIES = ("vllm:num_requests_waiting", "sglang:num_queue_reqs")
+PREEMPTIONS_FAMILIES = ("vllm:num_preemptions_total", "sglang:num_retracted_requests_total")
+DRAFT_TOKENS_FAMILIES = ("vllm:spec_decode_num_draft_tokens_total",)
+ACCEPTED_DRAFT_TOKENS_FAMILIES = ("vllm:spec_decode_num_accepted_tokens_total",)
 
 #: One ``name="value"`` pair of a Prometheus label block; the value keeps its
 #: exposition escaping, which no label this parser reads carries.
@@ -184,6 +196,36 @@ def parse_kv_cache_capacity_tokens(exposition: str) -> int | None:
     return None
 
 
+def parse_engine_figure(exposition: str, families: tuple[str, ...]) -> float | None:
+    """One request figure of an engine: the sum of the first family it states.
+
+    An engine that runs several schedulers (vLLM's data parallel ranks, SGLang's) states
+    one line for each, and the replica's figure is all of them together. ``None`` when no
+    family is stated, or when a line's value is not a number (logged with the line): a
+    sum that leaves one out would be a wrong number, not a smaller one.
+    """
+    for family in families:
+        lines = _stated_family_lines(exposition, family)
+        if not lines:
+            continue
+        total = 0.0
+        for line, remainder in lines:
+            # The value is the first field after the labels; a timestamp may follow it.
+            fields = remainder[remainder.rfind("}") + 1 :].split()
+            try:
+                value = float(fields[0]) if fields else math.nan
+            except ValueError:
+                value = math.nan
+            if not math.isfinite(value):
+                logger.warning(
+                    "An engine's %s line carries a value that is not a number: %r", family, line
+                )
+                return None
+            total += value
+        return total
+    return None
+
+
 def _vllm_capacity_tokens(line: str, remainder: str) -> int | None:
     """``num_gpu_blocks`` times ``block_size`` from one ``vllm:cache_config_info`` line."""
     label_block = remainder[1 : remainder.rfind("}")] if remainder.startswith("{") else ""
@@ -207,6 +249,11 @@ def _vllm_capacity_tokens(line: str, remainder: str) -> int | None:
         line,
     )
     return None
+
+
+type _ReplicaReadings = tuple[
+    ReplicaKvCacheUtilization | None, ReplicaKvCacheCapacity | None, EngineReading
+]
 
 
 class BackendKvCacheCollector:
@@ -247,7 +294,7 @@ class BackendKvCacheCollector:
         """
         pairs = await self._registry.routable_replicas()
         if not pairs:
-            self._reconcile({}, {})
+            self._reconcile({}, {}, [])
             return
         results = await asyncio.gather(
             *(self._poll_replica(route, connection) for route, connection in pairs),
@@ -255,6 +302,7 @@ class BackendKvCacheCollector:
         )
         current: dict[str, ReplicaKvCacheUtilization] = {}
         current_capacity: dict[str, ReplicaKvCacheCapacity] = {}
+        current_engine_readings: list[EngineReading] = []
         for (route, _connection), result in zip(pairs, results, strict=True):
             if isinstance(result, BaseException):
                 # A poll that raised is a defect in this collector's own loop,
@@ -271,13 +319,15 @@ class BackendKvCacheCollector:
                     result,
                 )
             elif result is not None:
-                utilization, capacity = result
+                utilization, capacity, engine_reading = result
                 replica_id = route.inference_service_replica_id
                 if utilization is not None:
                     current[replica_id] = utilization
                 if capacity is not None:
                     current_capacity[replica_id] = capacity
-        self._reconcile(current, current_capacity)
+                if engine_reading.states_a_figure():
+                    current_engine_readings.append(engine_reading)
+        self._reconcile(current, current_capacity, current_engine_readings)
 
     async def run(self) -> None:
         """Poll every interval until cancelled."""
@@ -287,7 +337,7 @@ class BackendKvCacheCollector:
 
     async def _poll_replica(
         self, route: GatewayRoute, connection: ConnectedInferenceNode
-    ) -> tuple[ReplicaKvCacheUtilization | None, ReplicaKvCacheCapacity | None] | None:
+    ) -> _ReplicaReadings | None:
         """One replica's poll: read its engine's exposition, return its readings.
 
         ``None`` means the poll failed (the reason was counted and logged here)
@@ -323,7 +373,7 @@ class BackendKvCacheCollector:
 
     async def _read_utilization(
         self, route: GatewayRoute, connection: ConnectedInferenceNode
-    ) -> tuple[ReplicaKvCacheUtilization | None, ReplicaKvCacheCapacity | None]:
+    ) -> _ReplicaReadings:
         """The poll's own steps, separated from its error handling for a clear stack."""
         # The engine's metrics answer on any of its ports, so the poll goes to the
         # replica's main API: OpenAI's, else Anthropic's, else its passthrough API's.
@@ -383,12 +433,26 @@ class BackendKvCacheCollector:
                 inference_service_replica_id=route.inference_service_replica_id,
                 kv_cache_capacity_tokens=capacity_tokens,
             ),
+            EngineReading(
+                inference_node_id=route.inference_node_id,
+                routing_model_id=route.routing_model_id,
+                inference_service_id=route.inference_service_id,
+                inference_service_replica_id=route.inference_service_replica_id,
+                requests_running=parse_engine_figure(exposition, REQUESTS_RUNNING_FAMILIES),
+                requests_waiting=parse_engine_figure(exposition, REQUESTS_WAITING_FAMILIES),
+                preemptions_total=parse_engine_figure(exposition, PREEMPTIONS_FAMILIES),
+                draft_tokens_total=parse_engine_figure(exposition, DRAFT_TOKENS_FAMILIES),
+                accepted_draft_tokens_total=parse_engine_figure(
+                    exposition, ACCEPTED_DRAFT_TOKENS_FAMILIES
+                ),
+            ),
         )
 
     def _reconcile(
         self,
         current: dict[str, ReplicaKvCacheUtilization],
         current_capacity: dict[str, ReplicaKvCacheCapacity],
+        current_engine_readings: list[EngineReading],
     ) -> None:
         """Make the gauges and the snapshots hold exactly the replicas that answered.
 
@@ -420,6 +484,7 @@ class BackendKvCacheCollector:
             ).set(capacity.kv_cache_capacity_tokens)
         _remove_departed(capacity_gauge, self._latest_capacity, current_capacity)
         self._latest_capacity = current_capacity
+        self._metrics.backend_engine_readings.replace(current_engine_readings)
 
     def _count_poll_failure(self, route: GatewayRoute) -> None:
         self._metrics.backend_kv_cache_poll_failures_total.labels(
@@ -466,6 +531,7 @@ __all__ = [
     "BackendKvCacheCollector",
     "ReplicaKvCacheCapacity",
     "ReplicaKvCacheUtilization",
+    "parse_engine_figure",
     "parse_kv_cache_capacity_tokens",
     "parse_kv_cache_utilization",
 ]

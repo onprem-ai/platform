@@ -115,6 +115,11 @@ The inference API tunnel's session ends are counted on both sides, in families o
 | `onprem_ai_api_gateway_rejections_total` | counter | `reason`, `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_backend_kv_cache_utilization` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_backend_requests_running` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_backend_requests_waiting` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_backend_preemptions_total` | counter (the engine's own: it starts again at zero with the engine) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_backend_draft_tokens_total` | counter (the engine's own; vLLM only) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_backend_accepted_draft_tokens_total` | counter (the engine's own; vLLM only) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_backend_kv_cache_poll_failures_total` | counter | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total` | counter | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_in_flight_requests` | gauge | `operation` |

@@ -282,7 +282,7 @@ log line, and never as a time series, so one client inventing model names cannot
 metrics backend. `onprem_ai_api_gateway_rejections_total{reason=...}` and the client-facing
 `error.code` come from the same definition in `gateway_metrics.py`.
 
-## Backend KV cache utilization
+## Backend engine figures
 
 The gateway polls every routable replica's engine for its KV cache utilization, every
 `BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS` (default 15), by sending `GET /metrics` through the
@@ -295,9 +295,18 @@ engine's KV cache pool, re-exposed as `onprem_ai_api_gateway_backend_kv_cache_ca
 same labels: vLLM's `num_gpu_blocks` times `block_size` from `vllm:cache_config_info`, or
 SGLang's `sglang:max_total_num_tokens`.
 
+The same poll re-exposes what the engine states about its requests, with the same labels: the
+requests it runs (`onprem_ai_api_gateway_backend_requests_running`) and queues
+(`..._backend_requests_waiting`), its preemptions (`..._backend_preemptions_total`), and the tokens its
+speculative decoding proposed (`..._backend_draft_tokens_total`) and had accepted
+(`..._backend_accepted_draft_tokens_total`; vLLM only, SGLang states no such counts). An engine
+with several schedulers states a line for each, and the replica's figure is their sum. The three
+counts are the engine's own and start again at zero when the engine restarts, which `rate()` and
+`increase()` handle.
+
 Each series is set only for a value the engine stated. An engine that states no KV cache
 family (a passthrough-only service, a non-LLM engine) gets no utilization series, an engine that
-has not sized its cache yet gets no capacity series, and a failed poll removes both of the
+has not sized its cache yet gets no capacity series, and a failed poll removes all of the
 replica's series rather than freezing or zeroing them: absent means unknown, and
 `onprem_ai_api_gateway_backend_kv_cache_poll_failures_total` says why. This is the same
 absent-never-means-zero rule the inference nodes' own exposition follows.

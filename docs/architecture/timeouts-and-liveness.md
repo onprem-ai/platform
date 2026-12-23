@@ -158,6 +158,7 @@ connection lost (the API gateway withdraws the node's routes at once).
 | Node restarts for a software update the operator requested | control plane (update window) | shows updating at once; update failed after 900 s away | `config.py` `inference_node_lost_after_seconds`, read through `software_updates/connection_status.py` `update_window_seconds` |
 | Node connected but its reports stop | control plane (report freshness) | 3 × the 30 s snapshot pull | `config.py` `snapshot_request_interval_seconds`; `inference_service_inventory.py` `_report_freshness_bound` |
 | A replica stops serving through the whole chain | smoke test (a real request through the gateway) | one check per minute; a result counts for 5 minutes | `config.py` `smoke_test_interval_seconds`; `service_uptime.py` `SMOKE_VERDICT_FRESHNESS_SECONDS` |
+| A `READY` engine does not answer its health check | inference node | 12 failed checks in a row (about 80 s) in the first 20 minutes after the container started, 6 (about 40 s) later, then the replica fails and is started again; a container that exited fails at once | `reconciliation/deployment_plan.go` `planHealthCheck*`; `reconciliation/probes.go` `readyHealthCheckRetries` |
 | An engine answers its health check slowly | node's health check, published as a metric | every probe | `reconciliation/probes.go`; exposition in `telemetry/prometheus.go` |
 | The gateway's key database is unreachable | gateway | refreshes every 1 s, refuses after 30 s stale | `api_gateway/api_key_auth.py` |
 

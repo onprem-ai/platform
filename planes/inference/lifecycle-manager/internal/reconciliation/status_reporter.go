@@ -830,7 +830,8 @@ func portAllocationBoundaryOf(boundaries []PortAllocationBoundary, containerPort
 // once — nothing is going to answer on that port — and one that keeps
 // failing its host probe, or that Docker keeps restarting, fails it after
 // as many consecutive observations as the container's health check allows
-// retries, so one blip is not a failure and a crash loop does not sit at
+// retries (more of them inside its start period, readyHealthCheckRetries), so
+// one blip is not a failure and a crash loop does not sit at
 // READY and HEALTHY for ever. A healthy observation starts the count over.
 func (r *ReplicaReconciler) failWhenNoLongerServing(
 	tracked *trackedReplica,
@@ -880,7 +881,7 @@ func (r *ReplicaReconciler) failWhenNoLongerServing(
 		}
 		failures := tracked.consecutiveProbeFailures[status.Name] + 1
 		tracked.consecutiveProbeFailures[status.Name] = failures
-		if failures < effectiveHealthCheckRetries(container.healthCheck) {
+		if failures < readyHealthCheckRetries(container.healthCheck, status, r.clock().Now()) {
 			continue
 		}
 		return &replicaDemotion{

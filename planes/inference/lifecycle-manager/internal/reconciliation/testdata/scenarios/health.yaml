@@ -104,7 +104,7 @@ scenarios:
           revision: 1
           replicas:
             - {id: r1, service: svc, plan: checked-engine}
-      - advance: 960
+      - advance: 1290
       - observe:
           replicas:
             - id: r1
@@ -112,7 +112,7 @@ scenarios:
               error:
                 code: inference-service-replica-health-check-timeout
                 retryable: true
-                message_contains: ["failed its health check 3 times in a row", "HTTP 503"]
+                message_contains: ["failed its health check 6 times in a row", "HTTP 503"]
                 context: {container_name: engine}
                 report: true
       - expect:
@@ -127,7 +127,7 @@ scenarios:
           store:
             r1: {phase: FAILED, network: true}
 
-  - name: a-ready-replica-that-fails-three-observed-checks-is-demoted
+  - name: a-ready-replica-that-fails-six-observed-checks-is-demoted
     steps:
       - apply:
           revision: 1
@@ -144,13 +144,19 @@ scenarios:
               containers:
                 - {name: engine, state: RUNNING, health: UNHEALTHY}
       - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
           replicas:
             - {id: r1, phase: READY}
       - observe:
           replicas:
             - id: r1
               phase: FAILED
-              message_contains: ["has now failed 3 checks in a row", "HTTP 500"]
+              message_contains: ["has now failed 6 checks in a row", "HTTP 500"]
       - observe:
           replicas:
             - id: r1
@@ -181,10 +187,22 @@ scenarios:
           replicas: [{id: r1, phase: READY}]
       - observe:
           replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
       - set_probe: {replica: r1, container: engine, healthy: true, detail: "GET /health returned HTTP 200"}
       - observe:
           replicas: [{id: r1, phase: READY}]
       - set_probe: {replica: r1, container: engine, healthy: false, detail: "GET /health returned HTTP 500"}
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
       - observe:
           replicas: [{id: r1, phase: READY}]
       - observe:
@@ -419,7 +437,13 @@ scenarios:
           replicas: [{id: r1, phase: READY}]
       - observe:
           replicas: [{id: r1, phase: READY}]
-      # The third failing observation decides the demotion and its FAILED
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      # The sixth failing observation decides the demotion and its FAILED
       # record is caught mid-write; the observation overlapping that record
       # neither re-derives the demotion nor recounts the failure.
       - hold: {operation: update_phase, replica: r1}
@@ -427,7 +451,7 @@ scenarios:
           replicas:
             - id: r1
               phase: FAILED
-              message_contains: ["has now failed 3 checks in a row", "HTTP 500"]
+              message_contains: ["has now failed 6 checks in a row", "HTTP 500"]
       - start_observe: overlapping
       - await_observe:
           name: overlapping

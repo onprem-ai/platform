@@ -8,6 +8,7 @@ Without the variable they are skipped with that reason. The advisory lock is pin
 the statements it issues, on any machine.
 """
 
+import asyncio
 import logging
 import os
 from collections.abc import AsyncIterator
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -316,7 +318,9 @@ def test_the_migrations_run_inside_the_advisory_lock_and_release_it_on_failure(
 ) -> None:
     connection = _RecordingPostgresConnection()
 
-    def failing_migrate(migrating_connection: object, config: object) -> None:
+    def failing_migrate(
+        migrating_connection: object, config: object, lock_timeout_milliseconds: int | None
+    ) -> None:
         connection.events.append("migrate")
         raise RuntimeError("___probe___ the migration failed")
 
@@ -332,6 +336,131 @@ def test_the_migrations_run_inside_the_advisory_lock_and_release_it_on_failure(
         "SELECT pg_advisory_unlock(:key)",
         "commit",
     ]
+
+
+# -- a database in use while it is migrated (issue 171) --------------------------------
+
+
+async def _migrate_to(engine: AsyncEngine, revision: str) -> None:
+    def upgrade(connection: sa.Connection) -> None:
+        config = initialize.alembic_config()
+        config.attributes["connection"] = connection
+        command.upgrade(config, revision)
+        connection.commit()
+
+    async with engine.connect() as connection:
+        await connection.run_sync(upgrade)
+
+
+async def _revision(engine: AsyncEngine) -> str | None:
+    async with engine.connect() as connection:
+        return await connection.run_sync(initialize.current_revision)
+
+
+def _busy_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.getMessage().startswith("The database is busy: ")
+    ]
+
+
+async def _until_busy(caplog: pytest.LogCaptureFixture, migration: asyncio.Task[None]) -> None:
+    """Until the migration gave way once; its own failure ends the wait."""
+    async with asyncio.timeout(20):
+        while not _busy_lines(caplog):
+            if migration.done():
+                migration.result()
+                raise AssertionError("the migration ended without giving way")
+            await asyncio.sleep(0.02)
+
+
+@needs_postgresql
+async def test_a_deadlock_with_a_serving_backend_is_given_way_to_and_the_update_succeeds(
+    empty_database: AsyncEngine, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The failed update of 5.7.0 to 5.7.1: 0129 locks control_plane_backend_instances,
+    then 0130 waits for control_plane_settings, which a request has read; the request
+    then reads control_plane_backend_instances."""
+    caplog.set_level(logging.INFO, logger="control_plane.initialize")
+    await _migrate_to(empty_database, "0128_deploy_profile_digest")
+
+    async with empty_database.connect() as request, empty_database.connect() as observer:
+        await request.execute(sa.text("SELECT count(*) FROM control_plane_settings"))
+        migration = asyncio.create_task(initialize.run(empty_database))
+        async with asyncio.timeout(20):
+            while not await observer.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted "
+                    "AND relation = 'control_plane_settings'::regclass"
+                )
+            ):
+                await asyncio.sleep(0.02)
+        await observer.rollback()
+        # The other half of the deadlock. The request is not the side that is ended.
+        await request.execute(sa.text("SELECT count(*) FROM control_plane_backend_instances"))
+        await _until_busy(caplog, migration)
+        await request.rollback()
+        await migration
+
+    assert await _revision(empty_database) == _script().get_current_head()
+    first = _busy_lines(caplog)[0]
+    assert first.startswith("The database is busy: attempt 2 of 20 follows in ")
+    assert "idle in transaction" in first or "active" in first
+    assert "FROM control_plane_" in first
+
+
+@needs_postgresql
+async def test_a_database_that_stays_busy_is_left_as_it_was_and_the_message_names_the_session(
+    empty_database: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(initialize, "MIGRATION_LOCK_TIMEOUTS_MILLISECONDS", (300, 300))
+    monkeypatch.setattr(initialize, "retry_pause_seconds", lambda attempt: 0.0)
+    await _migrate_to(empty_database, "0128_deploy_profile_digest")
+
+    async with empty_database.connect() as request:
+        await request.execute(sa.text("SELECT count(*) AS ___probe___ FROM control_plane_settings"))
+        with pytest.raises(SystemExit) as failure:
+            await initialize.run(empty_database)
+
+    message = str(failure.value)
+    # planes/control/ctl/internal/controlplane/update.go finds the message by its start.
+    assert message.startswith("The database stayed busy, so its update was not applied.")
+    assert "2 attempts" in message
+    assert "idle in transaction" in message and "___probe___" in message
+    assert "Fix: 1. Start the update again." in message
+    assert len(message) <= 1000
+    assert await _revision(empty_database) == "0128_deploy_profile_digest"
+
+    await initialize.run(empty_database)
+    assert await _revision(empty_database) == _script().get_current_head()
+
+
+class _DriverError(Exception):
+    def __init__(self, sqlstate: str) -> None:
+        super().__init__(f"___probe___ {sqlstate}")
+        self.sqlstate = sqlstate
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "retried"),
+    [("55P03", True), ("40P01", True), ("42601", False), ("23505", False), ("57014", False)],
+)
+def test_only_a_lock_that_is_taken_is_tried_again(sqlstate: str, retried: bool) -> None:
+    error = sa.exc.DBAPIError("ALTER TABLE ___probe___", None, _DriverError(sqlstate))
+    assert initialize.is_lock_contention(error) is retried
+
+
+def test_the_attempts_wait_briefly_for_a_lock_and_end_after_about_three_minutes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(initialize.random, "uniform", lambda low, high: (low + high) / 2)
+    timeouts = initialize.MIGRATION_LOCK_TIMEOUTS_MILLISECONDS
+    pauses = [initialize.retry_pause_seconds(attempt) for attempt in range(1, len(timeouts))]
+
+    assert timeouts == (500,) * 15 + (2000,) * 5
+    assert pauses == [1, 2, 4, 8] + [10] * 15
+    assert 150 < sum(pauses) + sum(timeouts) / 1000 < 200
 
 
 def test_nothing_in_the_init_step_can_write_a_secret() -> None:

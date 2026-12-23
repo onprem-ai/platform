@@ -7,6 +7,7 @@ records what reached it.
 
 import base64
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,7 +25,7 @@ from control_plane.control_plane_api_keys import router as control_plane_api_key
 from control_plane.database import get_session
 from control_plane.models import ModelCatalogRow
 from tests.control_plane.catalog_test_support import patch_catalog_modules
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 
 SECRET_KEY = "___probe___-object-storage-secret-key"
 #: What start-catalog-git.sh derives from the same key: sha256 of "<key>:catalog-git".
@@ -40,9 +41,14 @@ class FakeCatalogGitServer:
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
         self.bodies: list[bytes] = []
+        #: The database connections in use while a request is forwarded and while its
+        #: answer streams, one number each time.
+        self.connections_in_use: list[int] = []
+        self.count_connections: Callable[[], int] = lambda: 0
 
     async def handle(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        self.connections_in_use.append(self.count_connections())
         self.bodies.append(await request.aread())
         if request.method == "PUT":
             # walgit's answer to making a repository.
@@ -51,16 +57,21 @@ class FakeCatalogGitServer:
         return httpx.Response(
             200,
             headers={"content-type": "application/x-git-upload-pack-advertisement"},
-            stream=_Stream([b"___probe___ ", b"advertisement"]),
+            stream=_Stream(
+                [b"___probe___ ", b"advertisement"],
+                lambda: self.connections_in_use.append(self.count_connections()),
+            ),
         )
 
 
 class _Stream(httpx.AsyncByteStream):
-    def __init__(self, chunks: list[bytes]) -> None:
+    def __init__(self, chunks: list[bytes], before_each: Callable[[], None]) -> None:
         self._chunks = chunks
+        self._before_each = before_each
 
     async def __aiter__(self):
         for chunk in self._chunks:
+            self._before_each()
             yield chunk
 
 
@@ -75,6 +86,7 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "object_storage_secret_key_file", str(secret_key_file))
     monkeypatch.setattr(settings, "catalog_git_url", "http://catalog-git.invalid:8080")
     fake = FakeCatalogGitServer()
+    fake.count_connections = lambda: connections_in_use(engine)
     monkeypatch.setattr(
         catalog_git_server, "catalog_git_transport", lambda: httpx.MockTransport(fake.handle)
     )
@@ -167,6 +179,18 @@ async def test_a_clone_is_forwarded_with_the_control_planes_token_and_the_person
     assert forwarded.headers["x-walgit-principal"] == "admin"
     assert forwarded.headers["git-protocol"] == "version=2"
     assert key not in str(forwarded.headers)
+
+
+async def test_no_database_transaction_is_open_while_git_transfers(harness) -> None:
+    """A transfer can take hours; a transaction open for it holds a lock on every table
+    the permission check read, and a database update waits for it."""
+    browser, git, fake = harness
+    key = await _key(browser, "cloner")
+
+    answer = await git.get(REFS, params={"service": "git-upload-pack"}, headers=_basic(key))
+
+    assert answer.status_code == status.HTTP_200_OK, answer.text
+    assert fake.connections_in_use == [0, 0, 0]
 
 
 async def test_a_push_without_model_catalog_write_is_refused_naming_it(harness) -> None:

@@ -16,6 +16,7 @@ asks ``installed_build_version`` reads the same release.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -69,8 +70,11 @@ class FakeReleaseServer:
         self.failure: httpx.Response | None = None
         #: Every update API request body, in order.
         self.requests: list[dict[str, Any]] = []
+        #: Called at the start of every request, of either route.
+        self.on_request: Callable[[], None] = lambda: None
 
     def handler(self, request: httpx.Request) -> httpx.Response:
+        self.on_request()
         path = request.url.path
         if path == GET_NEXT_UPDATE and request.method == "POST":
             body = json.loads(request.content)

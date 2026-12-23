@@ -395,16 +395,17 @@ func (u *Updater) carryOut(ctx context.Context) error {
 			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
 			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release"))))
 	}
-	output, err := u.Stack.RunOnce(ctx, next, "init", nil, nil)
 	// The init step's own lines name the schema revisions it applied and the
 	// one it ended at, so the update's log says what changed in the database.
-	for line := range strings.Lines(output) {
-		u.log("%s", line)
-	}
+	// They are read while it runs: it can wait minutes for a busy database, and
+	// the status says so.
+	lines := &lineWriter{line: func(line string) { u.databaseUpdateLine(release, line) }}
+	_, err = u.Stack.RunOnce(ctx, next, "init", nil, lines)
+	lines.flush()
 	if err != nil {
 		return u.stopBefore(Unexpected("migration-failed", fmt.Sprintf(
-			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %v",
-			release.Name, u.previousOr("the running release"), err)))
+			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %s",
+			release.Name, u.previousOr("the running release"), databaseUpdateReason(err))))
 	}
 
 	u.composeSHA256 = fmt.Sprintf("%x", sha256.Sum256(composeFile))
@@ -665,6 +666,63 @@ func (u *Updater) logWriter() io.Writer {
 		}
 		return len(text), nil
 	})
+}
+
+// databaseBusyPattern is the init step's line before it tries the database
+// update again (migrate_giving_way in
+// planes/control/backend/control_plane/initialize.py).
+var databaseBusyPattern = regexp.MustCompile(`The database is busy: attempt (\d+) of (\d+)`)
+
+// databaseStayedBusy begins the init step's message after its last attempt
+// (database_busy_message, same file).
+const databaseStayedBusy = "The database stayed busy"
+
+// databaseUpdateLine logs one line of the init step, and shows on the Updates
+// page when it waits for a busy database.
+func (u *Updater) databaseUpdateLine(release Release, line string) {
+	u.log("%s", line)
+	if attempt := databaseBusyPattern.FindStringSubmatch(line); attempt != nil {
+		u.status(PhaseMigrating, "", fmt.Sprintf(
+			"Updating the database for %s: the database is busy, attempt %s of %s; the control plane keeps serving.", release.Name, attempt[1], attempt[2]))
+	}
+}
+
+// databaseUpdateReason is why the init step failed. When the database stayed
+// busy its message says everything; the lines of the attempts before it are in
+// the update's log.
+func databaseUpdateReason(err error) string {
+	reason := err.Error()
+	if start := strings.Index(reason, databaseStayedBusy); start >= 0 {
+		return reason[start:]
+	}
+	return reason
+}
+
+// lineWriter hands a program's output on in whole lines, whatever pieces it
+// arrives in.
+type lineWriter struct {
+	line    func(string)
+	pending string
+}
+
+func (w *lineWriter) Write(text []byte) (int, error) {
+	w.pending += string(text)
+	for {
+		line, rest, complete := strings.Cut(w.pending, "\n")
+		if !complete {
+			return len(text), nil
+		}
+		w.pending = rest
+		w.line(line)
+	}
+}
+
+// flush hands on a last line that did not end.
+func (w *lineWriter) flush() {
+	if w.pending != "" {
+		w.line(w.pending)
+		w.pending = ""
+	}
 }
 
 type writerFunc func([]byte) (int, error)

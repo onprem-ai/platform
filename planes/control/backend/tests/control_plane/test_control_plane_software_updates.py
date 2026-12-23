@@ -42,7 +42,7 @@ from tests.control_plane.release_server_fake import (
     manifest_bytes,
     reason,
 )
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 from tests.control_plane.accounts import account, store_account
 from control_plane.permissions import Role
 
@@ -157,6 +157,29 @@ async def test_the_offer_is_the_release_servers_next_release(api, fake_release_s
     }
     # The control plane asked on the channel the operator chose.
     assert [request["channel"] for request in fake_release_server.requests] == ["rc"]
+
+
+async def test_no_database_transaction_is_open_while_the_release_server_is_asked(
+    api, fake_release_server
+) -> None:
+    """Issue 171: the page that shows the update held the settings table against the
+    update's own database step."""
+    client, session_factory, _, _ = api
+    in_use: list[int] = []
+    fake_release_server.on_request = lambda: in_use.append(
+        connections_in_use(session_factory.kw["bind"])
+    )
+
+    offer = await client.get("/api/v1/control-plane/software-updates/available")
+    started = await client.post(
+        "/api/v1/control-plane/request-software-update",
+        json={"version": TARGET, "manifest_sha256": TARGET_SHA256},
+    )
+
+    assert offer.status_code == 200, offer.text
+    assert started.status_code < 300, started.text
+    # The next release and its manifest, then both again and the manifest to install.
+    assert in_use == [0, 0, 0, 0, 0]
 
 
 async def test_the_status_says_whether_the_offered_update_can_start(api, fake_release_server) -> None:

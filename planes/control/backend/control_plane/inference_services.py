@@ -178,6 +178,7 @@ from control_plane.post_commit import run_post_commit_steps
 from control_plane.request_identity import mark_route_audited, source_address_of
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
+from control_plane.conditional_permission import conditional_permission
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -2812,7 +2813,14 @@ async def _announce_replicas_placed(
             "description": "A dry run: the rendered plans and warnings; nothing was written.",
         }
     },
-    **admin_ui(audited("inference-service.deploy")),
+    **admin_ui(
+        audited("inference-service.deploy"),
+        conditional_permission(
+            Permission.MODEL_CATALOG_WRITE,
+            "changed profile files (deploy_profile_file_replacements that change more than "
+            "the GPU memory bookings)",
+        ),
+    ),
 )
 async def deploy_inference_service(
     deploy_request: DeployInferenceServiceRequest,

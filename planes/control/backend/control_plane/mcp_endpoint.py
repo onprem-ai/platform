@@ -97,6 +97,7 @@ from control_plane.agent_skills import SkillPlacement, list_skill_placements, re
 from control_plane import database
 from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
+from control_plane.conditional_permission import CONDITIONAL_PERMISSION_KEY
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports.domain import (
     REFUSAL_CODE_HEADER,
@@ -114,6 +115,7 @@ from control_plane.jmespath_selection import (
 )
 from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
+from control_plane.permissions import Permission
 from control_plane.request_identity import mark_unauthenticated, mcp_tool_call
 from control_plane.short_rows import SHORT_ROWS_KEY
 from control_plane.text_sections import (
@@ -218,6 +220,11 @@ class McpOperation(BaseModel):
     #: Query parameter names, for routes that read their input from the query
     #: string; a route with a request body sends the arguments as JSON instead.
     query_parameter_names: list[str]
+    #: The permission every call needs; None for a route any signed-in caller may use.
+    required_permission: str | None = None
+    #: A second permission some calls need, with what they need it for
+    #: (``control_plane.conditional_permission``).
+    conditional_permission: dict[str, str] | None = None
     #: A list that answers one short row per record (``control_plane.short_rows``):
     #: where an agent starts, as with an overview.
     short_rows: bool = False
@@ -238,6 +245,15 @@ def _dependency_calls(dependant: Dependant) -> set[Callable[..., Any]]:
             calls.add(dependency.call)
         calls |= _dependency_calls(dependency)
     return calls
+
+
+def _required_permission(calls: set[Callable[..., Any]]) -> str | None:
+    """The permission a route's dependencies ask for (``auth.require_permission``)."""
+    for call in calls:
+        required = getattr(call, "required_permission", None)
+        if required is not None:
+            return str(required.value)
+    return None
 
 
 def _snake(text: str) -> str:
@@ -441,6 +457,10 @@ def _route_operations(application: FastAPI) -> list[McpOperation]:
                         if parameter.get("in") == "query"
                     ],
                     has_body="requestBody" in specification_operation,
+                    required_permission=_required_permission(calls),
+                    conditional_permission=(route.openapi_extra or {}).get(
+                        CONDITIONAL_PERMISSION_KEY
+                    ),
                     short_rows=bool((route.openapi_extra or {}).get(SHORT_ROWS_KEY)),
                 )
             )
@@ -490,6 +510,7 @@ def _snapshot_operations() -> list[McpOperation]:
             channel=entry.name,
             query_parameter_names=[],
             has_body=False,
+            required_permission=Permission.LIVE_CHANNELS_READ.value,
         )
         for entry in SNAPSHOT_CHANNELS.values()
     ]
@@ -624,6 +645,7 @@ def _how_to_operations(
                 channel=None,
                 query_parameter_names=[],
                 has_body=True,
+                required_permission=Permission.DOCUMENTATION_READ.value,
                 default_arguments={"name": names[0]} if len(names) == 1 else {},
                 alias_of="agent_skills_get",
             )
@@ -1239,8 +1261,28 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
     return tools
 
 
+def _permission_facts(operation: McpOperation, held: frozenset[str] | None) -> dict[str, Any]:
+    """The permission an operation needs and, with the caller's permissions, whether the
+    caller has it, so a missing one shows before the work and not at its last step."""
+    facts: dict[str, Any] = {"needs_permission": operation.required_permission}
+    if held is not None:
+        facts["you_have_it"] = (
+            operation.required_permission is None or operation.required_permission in held
+        )
+    if operation.conditional_permission is not None:
+        also = dict(operation.conditional_permission)
+        facts["some_calls_also_need"] = (
+            also if held is None else {**also, "you_have_it": also["permission"] in held}
+        )
+    return facts
+
+
 def _description_of(
-    operation: McpOperation, *, hierarchical: bool, with_output_schema: bool = False
+    operation: McpOperation,
+    *,
+    hierarchical: bool,
+    with_output_schema: bool = False,
+    held_permissions: frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """What ``describe_operation`` and a refused call answer about one operation. The
     output schema only on ``describe_operation`` itself: a refused call is about the
@@ -1255,6 +1297,7 @@ def _description_of(
         "only_reads": operation.kind == "read",
         "destructive": operation.destructive,
         "route": f"{operation.method} {operation.path}" if operation.method else None,
+        **_permission_facts(operation, held_permissions),
         "description": operation.summary,
         "input_schema": operation.input_schema,
     }
@@ -1649,7 +1692,9 @@ class ControlPlaneMcpServer:
         (``mcp_tool_call``)."""
         if not self._hierarchical:
             if name == DESCRIBE_OPERATION_TOOL:
-                return self._describe_flat(tool_arguments)
+                return self._describe_flat(
+                    tool_arguments, await self._held_permissions(credential_headers)
+                )
             operation = self.catalog().by_flat_name.get(name)
             if operation is None:
                 return _text_result(
@@ -1663,10 +1708,22 @@ class ControlPlaneMcpServer:
             )
             return await self._run(operation, arguments, credential_headers, expression)
         if name == DESCRIBE_OPERATION_TOOL:
-            return self._describe(tool_arguments)
+            return self._describe(tool_arguments, await self._held_permissions(credential_headers))
         return await self._call_area_tool(name, tool_arguments, credential_headers)
 
-    def _describe_flat(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
+    async def _held_permissions(self, credential_headers: dict[str, str]) -> frozenset[str]:
+        """What the caller may do, as its account and its key's scopes give it."""
+        response = await self._client.get("/api/auth/me", headers=dict(credential_headers))
+        if not response.is_success:
+            raise RuntimeError(
+                f"the caller's permissions could not be read: HTTP {response.status_code} "
+                f"{response.text[:500]}"
+            )
+        return frozenset(response.json()["permissions"])
+
+    def _describe_flat(
+        self, tool_arguments: dict[str, Any], held: frozenset[str]
+    ) -> types.CallToolResult:
         """The flat view's describe_operation: one tool, named as tools/list names it, or
         by area and operation as the hierarchical view names it."""
         section = tool_arguments.get("section")
@@ -1677,7 +1734,7 @@ class ControlPlaneMcpServer:
                 str(tool_arguments["operation"])
             )
             if named is not None:
-                return self._described(named, section)
+                return self._described(named, section, held)
         unknown = sorted(set(tool_arguments) - {"tool"})
         name = tool_arguments.get("tool")
         operation = self.catalog().by_flat_name.get(str(name)) if name is not None else None
@@ -1699,14 +1756,19 @@ class ControlPlaneMcpServer:
                 },
                 is_error=True,
             )
-        return self._described(operation, section)
+        return self._described(operation, section, held)
 
-    def _described(self, operation: McpOperation, section: Any) -> types.CallToolResult:
+    def _described(
+        self, operation: McpOperation, section: Any, held: frozenset[str]
+    ) -> types.CallToolResult:
         """describe_operation's answer for one operation: the procedure first when the
         operation has a skill, then the description as JSON, which starts with its table
         of contents when it is long; with ``section``, one key of that JSON."""
         payload = _description_of(
-            operation, hierarchical=self._hierarchical, with_output_schema=True
+            operation,
+            hierarchical=self._hierarchical,
+            with_output_schema=True,
+            held_permissions=held,
         )
         if section is not None:
             part = _json_section(payload, section) if isinstance(section, int) else None
@@ -1760,7 +1822,9 @@ class ControlPlaneMcpServer:
                 return text.removesuffix(suffix)
         return name
 
-    def _describe(self, tool_arguments: dict[str, Any]) -> types.CallToolResult:
+    def _describe(
+        self, tool_arguments: dict[str, Any], held: frozenset[str]
+    ) -> types.CallToolResult:
         section = tool_arguments.get("section")
         tool_arguments = {key: value for key, value in tool_arguments.items() if key != "section"}
         if "area" in tool_arguments:
@@ -1770,7 +1834,7 @@ class ControlPlaneMcpServer:
         if set(tool_arguments) == {"tool"}:
             named = self.catalog().by_flat_name.get(str(tool_arguments["tool"]))
             if named is not None:
-                return self._described(named, section)
+                return self._described(named, section, held)
         if set(tool_arguments) == {"area"} and str(tool_arguments["area"]) in self.catalog().by_area:
             return self._described_area(str(tool_arguments["area"]), section)
         expected = ("area", "operation")
@@ -1814,7 +1878,7 @@ class ControlPlaneMcpServer:
                 },
                 is_error=True,
             )
-        return self._described(operation, section)
+        return self._described(operation, section, held)
 
     async def _call_area_tool(
         self, tool_name: str, tool_arguments: dict[str, Any], credential_headers: dict[str, str]

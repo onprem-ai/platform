@@ -29,6 +29,7 @@ These commands work on the control plane installed on this machine. They work al
 | `sudo onprem-ai-ctl recovery sign-in-link --username NAME` | A recovery link for a lost password or when nobody can sign in: it sets a new password, or signs in once (see **Single sign-on**, Getting back in) |
 | `sudo onprem-ai-ctl recovery show-sign-in` | Shows the sign-in settings in effect, where each one comes from, and the administrators (see [Single sign-on](../authentication/single-sign-on.md)) |
 | `sudo onprem-ai-ctl api-key create --bypass-sign-in (--username NAME \| --create-administrator NAME) --name KEY_NAME` | Makes a control plane API key without signing in, for a deployment that is provisioned with nobody at the browser (see [Secrets](../machine-administration/secrets.md)) |
+| `sudo onprem-ai-ctl api-key revoke (--username NAME --name KEY_NAME \| --id ID)` | Stops a control plane API key from working, for good |
 
 The pages of the control plane update it too (the **Updates** page). Use the commands when the pages cannot be reached, or to install.
 

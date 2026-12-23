@@ -25,7 +25,7 @@ go build -o onprem-ai-ctl ./cmd/onprem-ai-ctl
   install or repair it, update it with a rollback (the update job's image runs the same
   update as `update-job`), remove it keeping or removing its data, check it, and make a
   join token for an inference node on the same machine.
-- `recovery show-sign-in | sign-in-link` and `api-key create --bypass-sign-in`: on the
+- `recovery show-sign-in | sign-in-link`, `api-key create --bypass-sign-in` and `api-key revoke`: on the
   control plane's machine, as root, the way back in when nobody can sign in and a control
   plane API key made there with nobody signing in. It runs the control plane's own `python -m control_plane.recovery`
   in the backend container of the installed stack (compose project

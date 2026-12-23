@@ -21,6 +21,9 @@ grid: one lever per round, a short probe each, one full benchmark at the end.
 
 ## 0. Plan and clock
 
+- What your key may do: `control_plane_read`, operation `api_keys_get_own`. This work
+  needs inference-services:write and model-catalog:write. When one is missing, ask the
+  operator for a new key before you start.
 - Find the service, its profile, catalog and GPUs (`inference_services_read`, operation
   `get`). Read `compose.yaml`, `ai-deploy.yaml` and the latest journal entries
   (`model_catalog_read`, operation `catalogs_files_read`): what was tried before.

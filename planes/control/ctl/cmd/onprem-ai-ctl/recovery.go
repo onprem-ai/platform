@@ -1,4 +1,5 @@
-// `onprem-ai-ctl recovery` and `onprem-ai-ctl api-key create --bypass-sign-in`:
+// `onprem-ai-ctl recovery`, `onprem-ai-ctl api-key create --bypass-sign-in` and
+// `onprem-ai-ctl api-key revoke`:
 // the control plane machine's own way in when nobody can sign in, and its way
 // to a control plane API key with nobody signing in.
 //
@@ -68,8 +69,11 @@ const apiKeyUsage = `Usage:
   onprem-ai-ctl api-key create --bypass-sign-in (--username NAME | --create-administrator NAME)
                                --name KEY_NAME [--scope SCOPE]...
                                [--lifetime-days N | --never-expires]
+  onprem-ai-ctl api-key revoke (--username NAME --name KEY_NAME | --id ID)
 
-  Make a control plane API key on the control plane's machine, as root, without
+  'create' and 'revoke' both run on the control plane's machine, as root.
+
+  'create': make a control plane API key on the control plane's machine, as root, without
   signing in, and print it once, alone on standard output, so a script captures
   it with $(...). --bypass-sign-in is required: it says that this command skips
   signing in, which is why only root on this machine can run it (or a user
@@ -82,10 +86,14 @@ const apiKeyUsage = `Usage:
   access with the default scope; --scope names the privileged ones it needs as
   well. It works from any machine that reaches the control plane's admin
   address, for example with onprem-ai-ctl login. The control plane's audit log
-  records the key's creation and names the key for everything it does. Revoke
-  it under Settings → MCP access, where every key of the account is listed.
+  records the key's creation and names the key for everything it does. The
+  command that revokes the key is printed on standard error beside it.
 
-Options:
+  'revoke': stop a key from working, from its next request on. This cannot be
+  undone; the key stays listed as revoked, and the audit log records it. It
+  revokes any account's key, however it was made.
+
+Options of create:
   --username NAME             the account the key acts as, an existing one
   --create-administrator NAME first create a local administrator named NAME;
                               the key acts as it. A name an account already
@@ -109,6 +117,11 @@ Options:
 
   Treat the printed key as a password: it lands in the terminal's scrollback
   unless a script captures it.
+
+Options of revoke:
+  --username NAME --name KEY_NAME
+                              the key, by its account and its name
+  --id ID                     the key, by its id
 `
 
 // runRecoveryCommand runs `onprem-ai-ctl recovery …`.
@@ -137,20 +150,23 @@ func runRecoveryCommand(ctx context.Context, args []string, environment controlP
 	return runInControlPlane(ctx, "onprem-ai-ctl recovery", args, environment, stdin, stdout, stderr)
 }
 
-// runAPIKeyCommand runs `onprem-ai-ctl api-key create --bypass-sign-in …`. It
-// is the only api-key command: keys are listed and revoked under Settings →
-// MCP access, or with onprem-ai-ctl api.
+// runAPIKeyCommand runs `onprem-ai-ctl api-key create --bypass-sign-in …` and
+// `onprem-ai-ctl api-key revoke …`. Keys are listed under Settings → MCP access,
+// or with onprem-ai-ctl api.
 func runAPIKeyCommand(ctx context.Context, args []string, environment controlPlaneEnvironmentValues, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprint(stderr, apiKeyUsage)
 		return 2
 	}
-	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" || (args[0] == "create" && wantsHelp(args[1:])) {
+	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" || wantsHelp(args[1:]) {
 		_, _ = fmt.Fprint(stdout, apiKeyUsage)
 		return 0
 	}
+	if args[0] == "revoke" {
+		return runInControlPlane(ctx, "onprem-ai-ctl api-key revoke", append([]string{"api-key"}, args...), environment, stdin, stdout, stderr)
+	}
 	if args[0] != "create" {
-		_, _ = fmt.Fprintf(stderr, "Unknown api-key command %q: the one command is api-key create --bypass-sign-in.\n\n%s", args[0], apiKeyUsage)
+		_, _ = fmt.Fprintf(stderr, "Unknown api-key command %q: the commands are api-key create --bypass-sign-in and api-key revoke.\n\n%s", args[0], apiKeyUsage)
 		return 2
 	}
 	if !slices.Contains(args[1:], "--bypass-sign-in") {

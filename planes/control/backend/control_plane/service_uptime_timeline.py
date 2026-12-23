@@ -138,6 +138,11 @@ _AUDIT_ACTION_TITLES: dict[str, dict[str, str]] = {
         "refused": "Restart refused",
         "failed": "Restart failed",
     },
+    "inference-service-replica.undeploy": {
+        "succeeded": "Replica undeployed",
+        "refused": "Replica undeploy refused",
+        "failed": "Replica undeploy failed",
+    },
     "inference-service.undeploy": {
         "succeeded": "Undeployed",
         "refused": "Undeploy refused",
@@ -413,8 +418,8 @@ def _replica_placements(
 ) -> list[TimelineReplicaPlacement]:
     """Where the action's replicas run, as the audit record states it.
 
-    A deploy lists every replica with its node and GPUs in its parameters; a restart
-    names its one replica and node in the record's targets; an undeploy names none.
+    A deploy lists every replica with its node and GPUs in its parameters; a restart or
+    an undeploy of one replica names it and its node in the record's targets.
     The record is displayed as written: a value it lacks stays NULL.
     """
     parameters = row.parameters if isinstance(row.parameters, dict) else {}

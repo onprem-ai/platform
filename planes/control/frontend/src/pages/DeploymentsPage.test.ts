@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, RouterLinkStub, type VueWrapper } from '@vue/test-utils'
 import { reactive } from 'vue'
 import DeploymentsPage from '@/pages/DeploymentsPage.vue'
-import { setInferenceServiceReplicas, undeployInferenceService } from '@/utils/inferenceServiceCommands'
+import {
+  restartInferenceServiceReplicas,
+  retryInferenceServiceReplicas,
+  undeployInferenceService,
+  undeployInferenceServiceReplicas,
+} from '@/utils/inferenceServiceCommands'
 
 // The Deployments page draws the control plane's live inventory: a spinner until it
 // answers, the deployments with their replicas once it has, and the reason when the
@@ -20,14 +25,27 @@ vi.mock('@/stores/liveStats', async (importOriginal) => ({
 
 vi.mock('@/utils/inferenceServiceCommands', () => ({
   undeployInferenceService: vi.fn(async () => undefined),
-  setInferenceServiceReplicas: vi.fn(async () => ({})),
+  undeployInferenceServiceReplicas: vi.fn(async () => undefined),
+  restartInferenceServiceReplicas: vi.fn(async () => undefined),
+  retryInferenceServiceReplicas: vi.fn(async () => undefined),
   redeployInferenceService: vi.fn(async () => ({ warnings: [] })),
 }))
 
 let wrapper: VueWrapper | null = null
 
 function mountPage(): VueWrapper {
-  wrapper = mount(DeploymentsPage, { global: { stubs: { RouterLink: RouterLinkStub } }, attachTo: document.body })
+  wrapper = mount(DeploymentsPage, {
+    global: {
+      stubs: {
+        RouterLink: RouterLinkStub,
+        // The app mounts the tooltip's provider once at its root; inline here.
+        Tooltip: { template: '<span><slot /></span>' },
+        TooltipTrigger: { template: '<span><slot /></span>' },
+        TooltipContent: { template: '<span><slot /></span>' },
+      },
+    },
+    attachTo: document.body,
+  })
   return wrapper
 }
 
@@ -35,7 +53,9 @@ beforeEach(() => {
   liveStats.inferenceServiceInventory = null
   liveStats.subscriptionRefusals = {}
   vi.mocked(undeployInferenceService).mockClear()
-  vi.mocked(setInferenceServiceReplicas).mockClear()
+  vi.mocked(undeployInferenceServiceReplicas).mockClear()
+  vi.mocked(restartInferenceServiceReplicas).mockClear()
+  vi.mocked(retryInferenceServiceReplicas).mockClear()
 })
 
 /** One deployment with two replicas, on two servers. */
@@ -67,10 +87,19 @@ function twoReplicaSnapshot(removalRequestedAt: string | null = null) {
 }
 
 async function confirmInDialog(): Promise<void> {
-  const confirm = document.body.querySelector<HTMLButtonElement>('[data-testid="undeploy-dialog-confirm"]')
+  const confirm = document.body.querySelector<HTMLButtonElement>('[data-testid="action-dialog-confirm"]')
   expect(confirm).not.toBeNull()
   confirm!.click()
   await flushPromises()
+}
+
+/** Opens a menu from the keyboard (jsdom has no PointerEvent) and answers one item. */
+async function menuItem(page: VueWrapper, trigger: string, item: string): Promise<HTMLElement> {
+  await page.get(`[data-testid="${trigger}"]`).trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+  const element = document.body.querySelector<HTMLElement>(`[data-testid="${item}"]`)
+  expect(element).not.toBeNull()
+  return element!
 }
 
 afterEach(() => {
@@ -249,36 +278,99 @@ describe('DeploymentsPage', () => {
     await confirmInDialog()
 
     expect(undeployInferenceService).toHaveBeenCalledWith('service-1')
-    expect(setInferenceServiceReplicas).not.toHaveBeenCalled()
+    expect(undeployInferenceServiceReplicas).not.toHaveBeenCalled()
   })
 
-  it('undeploys one replica by keeping every other one', async () => {
+  it.each([
+    ['undeploy', undeployInferenceServiceReplicas],
+    ['restart', restartInferenceServiceReplicas],
+  ] as const)('%ss one replica after the confirmation, and says what stays', async (action, command) => {
     const page = mountPage()
     liveStats.inferenceServiceInventory = twoReplicaSnapshot()
     await flushPromises()
 
-    await page.get('[data-testid="deployment-replica-undeploy-replica-1"]').trigger('click')
+    const item = await menuItem(page, 'deployment-replica-actions-replica-1', `deployment-replica-${action}-replica-1`)
+    item.click()
     await flushPromises()
-    expect(document.body.textContent).toContain('The other replicas keep running')
+    expect(document.body.querySelector('[data-testid="action-dialog-scope"]')!.textContent)
+      .toContain('The deployment keeps 1 replica')
+    expect(command).not.toHaveBeenCalled()
     await confirmInDialog()
 
-    expect(setInferenceServiceReplicas).toHaveBeenCalledWith({
-      inference_service_id: 'service-1',
-      replicas: [{ inference_node_id: 'node-b', gpu_uuids: ['GPU-3333'] }],
-    })
+    expect(command).toHaveBeenCalledExactlyOnceWith(['replica-1'])
     expect(undeployInferenceService).not.toHaveBeenCalled()
   })
 
-  it('draws Undeploy disabled, with the reason, on a replica being removed', async () => {
+  it('acts on the ticked replicas together, and clears the selection', async () => {
+    const page = mountPage()
+    liveStats.inferenceServiceInventory = twoReplicaSnapshot()
+    await flushPromises()
+
+    const selection = () => page.get('[data-testid="deployments-selection-actions"]')
+    expect(selection().attributes('disabled')).toBeDefined()
+    expect(page.find('[data-testid="deployments-selection-unavailable"]').exists()).toBe(true)
+    await page.get('[data-testid="deployment-replica-select-replica-1"]').setValue(true)
+    await page.get('[data-testid="deployment-replica-select-replica-2"]').setValue(true)
+    expect(selection().text()).toContain('(2)')
+
+    const item = await menuItem(page, 'deployments-selection-actions', 'deployment-replica-undeploy-selected')
+    item.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="action-dialog-scope"]')!.textContent)
+      .toContain('the whole deployment is undeployed')
+    await confirmInDialog()
+
+    const [named] = vi.mocked(undeployInferenceServiceReplicas).mock.calls[0]
+    expect([...named].sort()).toEqual(['replica-1', 'replica-2'])
+    expect(selection().text()).toContain('(0)')
+  })
+
+  it('offers Retry only on a failed replica, with the reason otherwise', async () => {
+    const page = mountPage()
+    const snapshot = twoReplicaSnapshot()
+    const failed = snapshot.inference_nodes_by_id['node-b'].inference_service_replicas_by_id['replica-2']
+    failed.deploy_stage = 'FAILED'
+    liveStats.inferenceServiceInventory = snapshot
+    await flushPromises()
+
+    const unavailable = await menuItem(page, 'deployment-replica-actions-replica-1', 'deployment-replica-retry-replica-1')
+    expect(unavailable.hasAttribute('data-disabled')).toBe(true)
+    expect(document.body.querySelector('[data-testid="deployment-replica-retry-unavailable-replica-1"]')!.getAttribute('aria-label'))
+      .toContain('has not failed')
+    wrapper?.unmount()
+
+    const again = mountPage()
+    await flushPromises()
+    const retry = await menuItem(again, 'deployment-replica-actions-replica-2', 'deployment-replica-retry-replica-2')
+    retry.click()
+    await flushPromises()
+    expect(retryInferenceServiceReplicas).toHaveBeenCalledExactlyOnceWith(['replica-2'])
+  })
+
+  it('keeps the dialog open with the control plane\'s reason when it refuses', async () => {
+    const detail = 'Inference service replica replica-1 is not deployed on any inference node.\nNothing was changed.'
+    vi.mocked(restartInferenceServiceReplicas).mockRejectedValueOnce({ response: { status: 404, data: { detail } } })
+    const page = mountPage()
+    liveStats.inferenceServiceInventory = twoReplicaSnapshot()
+    await flushPromises()
+    const item = await menuItem(page, 'deployment-replica-actions-replica-1', 'deployment-replica-restart-replica-1')
+    item.click()
+    await flushPromises()
+    await confirmInDialog()
+    expect(document.body.querySelector('[data-testid="action-dialog-error"]')!.textContent).toBe(detail)
+  })
+
+  it('draws the actions disabled, with the reason, on a replica being removed', async () => {
     const page = mountPage()
     liveStats.inferenceServiceInventory = twoReplicaSnapshot('2026-10-26T10:00:00Z')
     await flushPromises()
 
-    const button = page.get('[data-testid="deployment-replica-undeploy-replica-1"]')
-    expect(button.attributes('disabled')).toBeDefined()
-    expect(page.find('[data-testid="deployment-replica-undeploy-unavailable-replica-1"]').exists()).toBe(true)
-    // The replica still wanted stays undeployable, and the deployment too.
-    expect(page.get('[data-testid="deployment-replica-undeploy-replica-2"]').attributes('disabled')).toBeUndefined()
+    expect(page.get('[data-testid="deployment-replica-select-replica-1"]').attributes('disabled')).toBeDefined()
+    const undeploy = await menuItem(page, 'deployment-replica-actions-replica-1', 'deployment-replica-undeploy-replica-1')
+    expect(undeploy.hasAttribute('data-disabled')).toBe(true)
+    expect(document.body.querySelector('[data-testid="deployment-replica-undeploy-unavailable-replica-1"]')).not.toBeNull()
+    // The replica still wanted stays selectable, and the deployment undeployable.
+    expect(page.get('[data-testid="deployment-replica-select-replica-2"]').attributes('disabled')).toBeUndefined()
     expect(page.get('[data-testid="deployment-undeploy-service-1"]').attributes('disabled')).toBeUndefined()
   })
 

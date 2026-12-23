@@ -7,9 +7,9 @@ import { deployProfileKey } from '@/utils/modelCatalogDeployProfiles'
 import { markErrorReportToastShown } from '@/utils/errorReportToast'
 import { copyToClipboard } from '@/utils/clipboard'
 import {
-  restartInferenceServiceReplica,
-  retryInferenceServiceReplica,
-  undeployInferenceService,
+  restartInferenceServiceReplicas,
+  retryInferenceServiceReplicas,
+  undeployInferenceServiceReplicas,
 } from '@/utils/inferenceServiceCommands'
 import { inspectContainer, type ContainerInspectView } from '@/utils/containerInspectCommands'
 import {
@@ -69,9 +69,9 @@ vi.mock('@/components/ReplicaLiveLogPanel.vue', () => ({
   },
 }))
 vi.mock('@/utils/inferenceServiceCommands', () => ({
-  undeployInferenceService: vi.fn(),
-  restartInferenceServiceReplica: vi.fn(),
-  retryInferenceServiceReplica: vi.fn(),
+  undeployInferenceServiceReplicas: vi.fn(),
+  restartInferenceServiceReplicas: vi.fn(),
+  retryInferenceServiceReplicas: vi.fn(),
 }))
 // The container details dialog reads the container from the inference node when it
 // opens; the tests answer that read.
@@ -200,9 +200,9 @@ beforeEach(() => {
   liveStats.inferenceNodeInventory = {
     inference_nodes_by_id: { 'node-1': inferenceNodeInventoryEntryFixture() },
   }
-  vi.mocked(undeployInferenceService).mockReset().mockResolvedValue(undefined)
-  vi.mocked(restartInferenceServiceReplica).mockReset()
-  vi.mocked(retryInferenceServiceReplica).mockReset()
+  vi.mocked(undeployInferenceServiceReplicas).mockReset().mockResolvedValue(undefined)
+  vi.mocked(restartInferenceServiceReplicas).mockReset()
+  vi.mocked(retryInferenceServiceReplicas).mockReset()
   vi.mocked(inspectContainer).mockReset().mockResolvedValue(containerInspectFixture())
 })
 
@@ -936,18 +936,11 @@ describe('InferenceServiceReplicaList', () => {
       phase: 'INFERENCE_SERVICE_REPLICA_PHASE_FAILED',
       error: { code: 'c', message: 'the previous reason', retryable: true, context: {} },
     })
-    vi.mocked(retryInferenceServiceReplica).mockResolvedValue({
-      inference_service_id: 'service-1',
-      model_catalog_id: 'default',
-      deploy_profile_path: 'apertus-8b-instruct',
-      routing_model_id: 'apertus-8b-instruct',
-      requested_at: '2026-09-06T09:00:00Z',
-      replicas: [],
-    })
+    vi.mocked(retryInferenceServiceReplicas).mockResolvedValue(undefined)
     const wrapper = mountList()
     await wrapper.get('[data-testid="replica-retry-replica-1"]').trigger('click')
     await settle()
-    expect(retryInferenceServiceReplica).toHaveBeenCalledWith('replica-1')
+    expect(retryInferenceServiceReplicas).toHaveBeenCalledWith(['replica-1'])
     // The phase and the reason are still the old ones; the affordance is keyed on the
     // request, not on a phase change.
     expect(wrapper.text()).toContain('Retrying...')
@@ -962,15 +955,35 @@ describe('InferenceServiceReplicaList', () => {
     wrapper.unmount()
   })
 
-  it('confirms before undeploying, then removes the service and keeps the weights', async () => {
+  it('confirms before undeploying, then removes that replica and keeps the weights', async () => {
     const wrapper = mountList()
     await chooseReplicaAction(wrapper, 'replica-1', 'undeploy')
     await settle()
     expect(document.body.textContent).toContain('Downloaded model weights are kept')
     document.body.querySelector<HTMLElement>('[data-testid="replica-action-confirm"]')!.click()
     await settle()
-    expect(undeployInferenceService).toHaveBeenCalledWith('service-1')
+    expect(undeployInferenceServiceReplicas).toHaveBeenCalledWith(['replica-1'])
     wrapper.unmount()
+  })
+
+  it('undeploys only the clicked replica of a service with several, and says what stays', async () => {
+    liveStats.inferenceServiceInventory = inferenceServiceInventoryFixture([
+      inferenceNodeReplicaInventoryFixture({
+        inference_service_replicas_by_id: Object.fromEntries(
+          ['replica-1', 'replica-2', 'replica-3', 'replica-4'].map((id) => [
+            id, replicaViewFixture({ inference_service_replica_id: id }),
+          ]),
+        ),
+      }),
+    ])
+    const wrapper = mountList()
+    await chooseReplicaAction(wrapper, 'replica-2', 'undeploy')
+    await settle()
+    expect(document.body.querySelector('[data-testid="replica-action-scope"]')!.textContent)
+      .toContain('The deployment keeps 3 replicas')
+    document.body.querySelector<HTMLElement>('[data-testid="replica-action-confirm"]')!.click()
+    await settle()
+    expect(undeployInferenceServiceReplicas).toHaveBeenCalledExactlyOnceWith(['replica-2'])
   })
 
   it('shows a running model with its pill alone: no repeated status line, no progress bar', async () => {
@@ -1035,25 +1048,18 @@ describe('InferenceServiceReplicaList', () => {
       .toContain(secondServiceId)
     document.body.querySelector<HTMLElement>('[data-testid="replica-action-confirm"]')!.click()
     await settle()
-    expect(undeployInferenceService).toHaveBeenCalledWith(secondServiceId)
+    expect(undeployInferenceServiceReplicas).toHaveBeenCalledWith(['replica-2'])
     wrapper.unmount()
   })
 
   it('confirms before restarting, and says nothing runs when the node has no replicas', async () => {
-    vi.mocked(restartInferenceServiceReplica).mockResolvedValue({
-      inference_service_id: 'service-1',
-      model_catalog_id: 'default',
-      deploy_profile_path: 'apertus-8b-instruct',
-      routing_model_id: 'apertus-8b-instruct',
-      requested_at: '2026-09-06T09:00:00Z',
-      replicas: [],
-    })
+    vi.mocked(restartInferenceServiceReplicas).mockResolvedValue(undefined)
     const wrapper = mountList()
     await chooseReplicaAction(wrapper, 'replica-1', 'restart')
     await settle()
     document.body.querySelector<HTMLElement>('[data-testid="replica-action-confirm"]')!.click()
     await settle()
-    expect(restartInferenceServiceReplica).toHaveBeenCalledWith('replica-1')
+    expect(restartInferenceServiceReplicas).toHaveBeenCalledWith(['replica-1'])
     wrapper.unmount()
 
     liveStats.inferenceServiceInventory = inferenceServiceInventoryFixture([
@@ -1069,7 +1075,7 @@ describe('InferenceServiceReplicaList', () => {
     const detail =
       'gpu-host-01 is disconnected; undeploy needs the inference node to acknowledge the '
       + 'request before the control plane can remove the service.'
-    vi.mocked(undeployInferenceService).mockRejectedValue({
+    vi.mocked(undeployInferenceServiceReplicas).mockRejectedValue({
       response: { status: 409, data: { detail } },
     })
     const wrapper = mountList()
@@ -1088,7 +1094,7 @@ describe('InferenceServiceReplicaList', () => {
     const detail =
       'The container runtime rejected the restart: image vllm/vllm-openai:v0.19.1-cu130 is '
       + 'missing on gpu-host-01; download it again before restarting.'
-    vi.mocked(restartInferenceServiceReplica).mockRejectedValue({
+    vi.mocked(restartInferenceServiceReplicas).mockRejectedValue({
       response: { status: 422, data: { detail } },
     })
     const wrapper = mountList()
@@ -1114,7 +1120,7 @@ describe('InferenceServiceReplicaList', () => {
     const detail =
       'The inference node has not finished stopping the previous container; retry once its '
       + 'server card no longer shows Stopping.'
-    vi.mocked(retryInferenceServiceReplica).mockRejectedValue({
+    vi.mocked(retryInferenceServiceReplicas).mockRejectedValue({
       response: { status: 409, data: { detail } },
     })
     const wrapper = mountList()
@@ -1134,7 +1140,7 @@ describe('InferenceServiceReplicaList', () => {
     const detail = 'unexpected-exception: the retry crashed on the control plane'
     const error = { response: { status: 500, data: { detail } } }
     markErrorReportToastShown(error)
-    vi.mocked(retryInferenceServiceReplica).mockRejectedValue(error)
+    vi.mocked(retryInferenceServiceReplicas).mockRejectedValue(error)
     vi.mocked(toast.error).mockClear()
     const wrapper = mountList()
     await wrapper.get('[data-testid="replica-retry-replica-1"]').trigger('click')

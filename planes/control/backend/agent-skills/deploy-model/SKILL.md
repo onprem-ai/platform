@@ -7,7 +7,7 @@ description: >-
   serve. Use when the operator asks to deploy, run, scale, move or redeploy a model.
 metadata:
   task: deploy, scale or redeploy a model
-  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy
+  operations: inference_services.deploy inference_services.set_replicas inference_services.redeploy inference_services.replicas_undeploy
   next.inference_services.deploy.dry_run: >-
     Show the operator the model, the inference nodes and GPUs, the replicas and every
     warning. Deploy only after the operator confirms.
@@ -17,6 +17,9 @@ metadata:
   next.inference_services.set_replicas: >-
     Follow each replica (inference_services_read, operation replicas_wait_for_change)
     until it serves, and report each replica's stage (skill deploy-model, step 4).
+  next.inference_services.replicas_undeploy: >-
+    Report which replicas were removed and what each service keeps. A removed replica
+    stays listed as stopping until its inference node confirms the stop.
   next.inference_services.redeploy: >-
     Follow each replica (inference_services_read, operation replicas_wait_for_change)
     until it serves, and report each replica's stage (skill deploy-model, step 4).
@@ -62,6 +65,13 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 - More or fewer replicas of a running service: `inference_services_change`, operation
   `set_replicas`. A replica the list leaves out is undeployed: say which ones before you
   run it.
+- Remove, restart or retry one or several replicas, the others untouched:
+  `inference_services_change`, operation `replicas_undeploy`;
+  `inference_services_change`, operation `replicas_restart`; or
+  `inference_services_change`, operation `replicas_retry`. Before undeploy or restart,
+  tell the operator which replicas, and what each model keeps serving; act only after
+  the operator confirms. Naming a service's last replica undeploys the service.
+  Restarted replicas stop together: to keep the model answering, restart them in turns.
 - The profile's newest version for a running service: `inference_services_change`,
   operation `redeploy`.
 - Another revision of the profile (an older one, to go back): `model_catalog_read`,

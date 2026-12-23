@@ -3,9 +3,10 @@ import axios from 'axios'
 import {
   INFERENCE_SERVICES_COMMAND_PATH,
   deployInferenceService,
-  restartInferenceServiceReplica,
-  retryInferenceServiceReplica,
+  restartInferenceServiceReplicas,
+  retryInferenceServiceReplicas,
   undeployInferenceService,
+  undeployInferenceServiceReplicas,
 } from '@/utils/inferenceServiceCommands'
 import { formatApiError } from '@/utils/error'
 import { GPU_UUID_A, replicaViewFixture } from '@/testing/inferenceServiceInventoryFixture'
@@ -50,13 +51,17 @@ describe('the inference service commands', () => {
       inference_service_id: 'service-1',
     })
     post.mockResolvedValue({ data: { inference_service_id: 's', deploy_profile_path: 'c', requested_at: 't', replicas: [] } })
-    await restartInferenceServiceReplica('replica-1')
-    expect(post).toHaveBeenLastCalledWith(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/restart`, {
-      inference_service_replica_id: 'replica-1',
+    await undeployInferenceServiceReplicas(['replica-1'])
+    expect(post).toHaveBeenLastCalledWith(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/undeploy`, {
+      inference_service_replica_ids: ['replica-1'],
     })
-    await retryInferenceServiceReplica('replica-1')
+    await restartInferenceServiceReplicas(['replica-1', 'replica-2'])
+    expect(post).toHaveBeenLastCalledWith(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/restart`, {
+      inference_service_replica_ids: ['replica-1', 'replica-2'],
+    })
+    await retryInferenceServiceReplicas(['replica-1', 'replica-2'])
     expect(post).toHaveBeenLastCalledWith(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/retry`, {
-      inference_service_replica_id: 'replica-1',
+      inference_service_replica_ids: ['replica-1', 'replica-2'],
     })
   })
 

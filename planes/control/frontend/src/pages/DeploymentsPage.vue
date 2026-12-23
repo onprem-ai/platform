@@ -4,6 +4,31 @@
       <Rocket class="h-[22px] w-[22px] text-muted-foreground" />
       <h1 class="text-2xl font-semibold">Deployments</h1>
       <InfoHint :text="DEPLOYMENTS_INFO" data-testid="deployments-info" />
+      <!-- The actions on the replicas ticked below, of one deployment or several. Always
+           drawn; disabled with the reason while none is ticked. -->
+      <span class="ml-auto inline-flex items-center gap-1.5">
+        <InfoHint
+          v-if="selectedReplicas.length === 0"
+          text="Tick one or more replicas in the list to restart, retry or undeploy them together."
+          data-testid="deployments-selection-unavailable"
+        />
+        <DeploymentReplicaActions
+          :replicas="selectedReplicas"
+          name="selected"
+          :busy="busy"
+          @act="(kind) => act(kind, selectedReplicas)"
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            :disabled="busy || selectedReplicas.length === 0"
+            data-testid="deployments-selection-actions"
+          >
+            Selected replicas ({{ selectedReplicas.length }})
+            <ChevronDown class="h-4 w-4" />
+          </Button>
+        </DeploymentReplicaActions>
+      </span>
     </div>
 
     <!-- A table on the page by itself: the card look (style.css `.surface`). -->
@@ -188,7 +213,7 @@
                     aria-label="Undeploy every replica"
                     :disabled="busy || isBeingRemoved(deployment)"
                     :data-testid="`deployment-undeploy-${deployment.inferenceServiceId}`"
-                    @click="askUndeploy(deployment, null)"
+                    @click="ask({ kind: 'undeploy-deployment', deployment })"
                   >
                     <Trash2 class="h-4 w-4" />
                   </Button>
@@ -204,6 +229,15 @@
               <td colspan="6" class="px-3 pb-2 pt-0">
                 <div class="ml-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-md bg-muted/40 px-3 py-2 text-xs">
                   <span class="inline-flex items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      class="h-4 w-4 shrink-0 accent-primary"
+                      :checked="selectedReplicaIds.includes(replica.inferenceServiceReplicaId) && replica.removalRequestedAt === null"
+                      :disabled="busy || replica.removalRequestedAt !== null"
+                      :aria-label="`Select the replica of ${deploymentName(deployment)} on ${replica.inferenceNodeDisplayName}, ${replica.inferenceServiceReplicaId}`"
+                      :data-testid="`deployment-replica-select-${replica.inferenceServiceReplicaId}`"
+                      @change="select(replica, ($event.target as HTMLInputElement).checked)"
+                    />
                     <span class="text-muted-foreground">Replica</span>
                     <ShortUuid :uuid="replica.inferenceServiceReplicaId" />
                   </span>
@@ -234,26 +268,23 @@
                       :data-testid="`deployment-replica-reason-${replica.inferenceServiceReplicaId}`"
                     />
                   </span>
-                  <!-- Always drawn; disabled with the reason once the replica is being removed. -->
-                  <span class="ml-auto inline-flex items-center gap-1.5">
-                    <InfoHint
-                      v-if="replica.removalRequestedAt !== null"
-                      :text="REPLICA_BEING_REMOVED_REASON"
-                      :data-testid="`deployment-replica-undeploy-unavailable-${replica.inferenceServiceReplicaId}`"
-                    />
+                  <DeploymentReplicaActions
+                    :replicas="[replica]"
+                    :name="replica.inferenceServiceReplicaId"
+                    :busy="busy"
+                    @act="(kind) => act(kind, [replica])"
+                  >
                     <Button
                       variant="ghost"
                       size="icon"
-                      class="h-6 w-6"
-                      title="Undeploy this replica"
-                      aria-label="Undeploy this replica"
-                      :disabled="busy || replica.removalRequestedAt !== null"
-                      :data-testid="`deployment-replica-undeploy-${replica.inferenceServiceReplicaId}`"
-                      @click="askUndeploy(deployment, replica)"
+                      class="ml-auto h-6 w-6"
+                      title="Actions for this replica"
+                      aria-label="Actions for this replica"
+                      :data-testid="`deployment-replica-actions-${replica.inferenceServiceReplicaId}`"
                     >
-                      <Trash2 class="h-3.5 w-3.5" />
+                      <MoreHorizontal class="h-4 w-4" />
                     </Button>
-                  </span>
+                  </DeploymentReplicaActions>
                 </div>
               </td>
             </tr>
@@ -262,27 +293,36 @@
       </table>
     </div>
 
-    <Dialog :open="pendingUndeploy !== null" @update:open="(open: boolean) => { if (!open) closeDialog() }">
-      <DialogContent v-if="pendingUndeploy !== null" class="max-w-md">
+    <Dialog :open="pendingAction !== null" @update:open="(open: boolean) => { if (!open) closeDialog() }">
+      <DialogContent v-if="pendingAction !== null" class="max-w-md">
         <DialogHeader>
-          <DialogTitle>
-            {{ pendingUndeploy.replica === null ? 'Undeploy' : 'Undeploy one replica of' }}
-            {{ deploymentName(pendingUndeploy.deployment) }}
-          </DialogTitle>
-          <DialogDescription data-testid="undeploy-dialog-scope">{{ undeployScope }}</DialogDescription>
-          <DialogDescription>Downloaded model weights stay on the server.</DialogDescription>
+          <DialogTitle>{{ pendingActionTitle }}</DialogTitle>
+          <DialogDescription
+            v-for="scope in pendingActionScope"
+            :key="scope"
+            data-testid="action-dialog-scope"
+          >{{ scope }}</DialogDescription>
+          <DialogDescription v-if="pendingAction.kind === 'restart'">
+            A replica that restarts loads its weights into GPU memory again and answers no request until then.
+          </DialogDescription>
+          <DialogDescription v-else>Its GPUs are freed. Downloaded model weights stay on the server.</DialogDescription>
         </DialogHeader>
         <!-- The control plane's refusal, whole and selectable; the dialog stays open behind it. -->
         <p
           v-if="dialogErrorMessage !== null"
-          data-testid="undeploy-dialog-error"
+          data-testid="action-dialog-error"
           class="select-text whitespace-pre-wrap break-words rounded-md border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive"
         >{{ dialogErrorMessage }}</p>
         <DialogFooter>
           <Button variant="outline" :disabled="busy" @click="closeDialog">Cancel</Button>
-          <Button variant="destructive" :disabled="busy" data-testid="undeploy-dialog-confirm" @click="confirmUndeploy">
+          <Button
+            :variant="pendingAction.kind === 'restart' ? 'default' : 'destructive'"
+            :disabled="busy"
+            data-testid="action-dialog-confirm"
+            @click="confirmAction"
+          >
             <Loader2 v-if="busy" class="h-4 w-4 animate-spin" />
-            Undeploy
+            {{ pendingAction.kind === 'restart' ? 'Restart' : 'Undeploy' }}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -330,23 +370,24 @@
  * control plane decides every state and its reason, and this page draws them.
  *
  * A reason is shown only behind the icon of a row that has one: the conditional icon
- * the human directing the UI asked for (2026-10-26). Restarting stays on each server's
- * card.
+ * the human directing the UI asked for (2026-10-26).
  *
- * Undeploy removes a whole deployment (`undeploy`) or one replica of it: for a replica the
- * page sends `set-replicas` with every other replica still wanted, so the control plane
- * keeps those and removes this one; the last replica's empty list undeploys the deployment.
+ * Undeploy on a deployment's own row removes all of it (`undeploy`). Restart, Retry and
+ * Undeploy on a replica's row, and on the replicas ticked in the list, name exactly those
+ * replicas (`replicas/restart`, `replicas/retry`, `replicas/undeploy`); every other one is
+ * left as it is.
  */
 import { computed, ref } from 'vue'
 import { RouterLink, type RouteLocationRaw } from 'vue-router'
 import { formatDistanceToNowStrict } from 'date-fns'
 import { toast } from 'vue-sonner'
-import { FileText, Loader2, Plus, RefreshCw, Rocket, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, FileText, Loader2, MoreHorizontal, Plus, RefreshCw, Rocket, Trash2 } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import InfoHint from '@/components/InfoHint.vue'
+import DeploymentReplicaActions, { type ReplicaActionKind } from '@/components/DeploymentReplicaActions.vue'
 import DeployProfileMention from '@/components/DeployProfileMention.vue'
 import RunningDeployProfileDialog from '@/components/RunningDeployProfileDialog.vue'
 import ShortUuid from '@/components/ShortUuid.vue'
@@ -356,9 +397,15 @@ import { useLiveStream } from '@/stores/liveStats'
 import { deployProfileRevisionsRoute } from '@/router/deploy-profile-routes'
 import { shortRevision } from '@/utils/deployProfileRevisions'
 import {
-  deploymentsOf, replicasKeptWithout, type Deployment, type DeploymentReplica,
+  deploymentName, deploymentsOf, describeReplicaAction, type Deployment, type DeploymentReplica,
 } from '@/utils/deployments'
-import { redeployInferenceService, setInferenceServiceReplicas, undeployInferenceService } from '@/utils/inferenceServiceCommands'
+import {
+  redeployInferenceService,
+  restartInferenceServiceReplicas,
+  retryInferenceServiceReplicas,
+  undeployInferenceService,
+  undeployInferenceServiceReplicas,
+} from '@/utils/inferenceServiceCommands'
 import { showFailureToast } from '@/utils/error'
 import { describeAvailability, describeDeployStage } from '@/utils/deployStages'
 import { formatMemorySize } from '@/utils/formatSize'
@@ -367,13 +414,9 @@ import { formatMemorySize } from '@/utils/formatSize'
 const DEPLOYMENTS_INFO =
   'Every model you deployed, with each replica: the server and GPUs it runs on, and how '
   + 'far it is. A replica is one running copy of the model on one server. Add replicas '
-  + 'to a deployment with +, which opens the Deploy page on it. Undeploy a '
-  + "whole deployment or one replica here; restart a replica from its server's card on "
-  + 'the Servers page.'
-
-/** Why Undeploy is disabled on a replica already on its way out. */
-const REPLICA_BEING_REMOVED_REASON =
-  'This replica was undeployed and its server is stopping it. It leaves this list when the stop is done.'
+  + 'to a deployment with +, which opens the Deploy page on it. Undeploy a whole '
+  + 'deployment with the bin on its row. Restart, retry or undeploy one replica from the '
+  + 'menu on its row, or tick several and use Selected replicas.'
 
 /** Why Undeploy is disabled on a deployment whose every replica is on its way out. */
 const DEPLOYMENT_BEING_REMOVED_REASON =
@@ -410,31 +453,49 @@ function deployPageLinkFor(deployment: Deployment): RouteLocationRaw {
   }
 }
 
-function deploymentName(deployment: Deployment): string {
-  return deployment.routingModelId ?? `service ${deployment.inferenceServiceId}`
+/** The replicas ticked in the list, by id. One that is being removed or has left the list
+ * is no longer selected, whatever this still holds. */
+const selectedReplicaIds = ref<string[]>([])
+const selectedReplicas = computed(() =>
+  (deployments.value ?? [])
+    .flatMap((deployment) => deployment.replicas)
+    .filter((replica) => replica.removalRequestedAt === null
+      && selectedReplicaIds.value.includes(replica.inferenceServiceReplicaId)))
+
+function select(replica: DeploymentReplica, selected: boolean): void {
+  const others = selectedReplicaIds.value.filter((id) => id !== replica.inferenceServiceReplicaId)
+  selectedReplicaIds.value = selected ? [...others, replica.inferenceServiceReplicaId] : others
 }
 
-/** The undeploy waiting for the operator's confirmation: a whole deployment
- * (`replica` null) or one replica of it. */
-const pendingUndeploy = ref<{ deployment: Deployment; replica: DeploymentReplica | null } | null>(null)
+/** The action waiting for the operator's confirmation: on a whole deployment, or on the
+ * replicas it names. */
+type PendingAction =
+  | { kind: 'undeploy-deployment'; deployment: Deployment }
+  | { kind: 'undeploy' | 'restart'; replicaIds: string[] }
+const pendingAction = ref<PendingAction | null>(null)
 const busy = ref(false)
 const dialogErrorMessage = ref<string | null>(null)
 
-/** What the confirmation undeploys, in one sentence. */
-const undeployScope = computed(() => {
-  const pending = pendingUndeploy.value
+function countOfReplicas(count: number): string {
+  return count === 1 ? 'one replica' : `${count} replicas`
+}
+
+const pendingActionTitle = computed(() => {
+  const pending = pendingAction.value
   if (pending === null) return ''
-  if (pending.replica === null) {
-    const count = pending.deployment.replicas.length
-    return `Every replica of this deployment (${count}) is stopped and its GPUs are freed. `
-      + 'Clients can no longer reach the model through it.'
+  if (pending.kind === 'undeploy-deployment') return `Undeploy ${deploymentName(pending.deployment)}`
+  return `${pending.kind === 'restart' ? 'Restart' : 'Undeploy'} ${countOfReplicas(pending.replicaIds.length)}`
+})
+
+/** What the confirmation does, one entry per deployment it touches. */
+const pendingActionScope = computed(() => {
+  const pending = pendingAction.value
+  if (pending === null) return []
+  if (pending.kind === 'undeploy-deployment') {
+    return [`Every replica of this deployment (${pending.deployment.replicas.length}) is stopped and removed. `
+      + 'Clients can no longer reach the model through it.']
   }
-  if (replicasKeptWithout(pending.deployment, pending.replica.inferenceServiceReplicaId).length === 0) {
-    return 'This is the last replica of the deployment: undeploying it undeploys the whole '
-      + 'deployment, and clients can no longer reach the model through it.'
-  }
-  return `The replica on ${pending.replica.inferenceNodeDisplayName} is stopped and its GPUs `
-    + 'are freed. The other replicas keep running.'
+  return describeReplicaAction(pending.kind, deployments.value ?? [], pending.replicaIds)
 })
 
 const redeployingId = ref<string | null>(null)
@@ -474,41 +535,64 @@ async function confirmRedeploy(): Promise<void> {
   }
 }
 
-function askUndeploy(deployment: Deployment, replica: DeploymentReplica | null): void {
-  pendingUndeploy.value = { deployment, replica }
+function ask(action: PendingAction): void {
+  pendingAction.value = action
   dialogErrorMessage.value = null
 }
 
 function closeDialog(): void {
   if (busy.value) return
-  pendingUndeploy.value = null
+  pendingAction.value = null
   dialogErrorMessage.value = null
 }
 
-async function confirmUndeploy(): Promise<void> {
-  const pending = pendingUndeploy.value
+/** Restart and Undeploy stop something, so they ask first; Retry only starts what failed. */
+async function act(kind: ReplicaActionKind, replicas: DeploymentReplica[]): Promise<void> {
+  const replicaIds = replicas.map((replica) => replica.inferenceServiceReplicaId)
+  if (kind !== 'retry') {
+    ask({ kind, replicaIds })
+    return
+  }
+  busy.value = true
+  try {
+    await retryInferenceServiceReplicas(replicaIds)
+    deselect(replicaIds)
+    toast.success(`Retrying ${countOfReplicas(replicaIds.length)}`)
+  } catch (error: unknown) {
+    showFailureToast('Retry failed', error, 'The control plane did not accept the retry request')
+  } finally {
+    busy.value = false
+  }
+}
+
+function deselect(replicaIds: string[]): void {
+  selectedReplicaIds.value = selectedReplicaIds.value.filter((id) => !replicaIds.includes(id))
+}
+
+async function confirmAction(): Promise<void> {
+  const pending = pendingAction.value
   if (pending === null) return
-  const { deployment, replica } = pending
-  const name = deploymentName(deployment)
+  const restarting = pending.kind === 'restart'
   busy.value = true
   dialogErrorMessage.value = null
   try {
-    if (replica === null) {
-      await undeployInferenceService(deployment.inferenceServiceId)
-      toast.success(`Undeploying ${name}`, { description: 'The downloaded model weights stay on the server.' })
-    } else {
-      await setInferenceServiceReplicas({
-        inference_service_id: deployment.inferenceServiceId,
-        replicas: replicasKeptWithout(deployment, replica.inferenceServiceReplicaId),
+    if (pending.kind === 'undeploy-deployment') {
+      await undeployInferenceService(pending.deployment.inferenceServiceId)
+      toast.success(`Undeploying ${deploymentName(pending.deployment)}`, {
+        description: 'The downloaded model weights stay on the server.',
       })
-      toast.success(`Undeploying the replica of ${name} on ${replica.inferenceNodeDisplayName}`)
+    } else {
+      if (restarting) await restartInferenceServiceReplicas(pending.replicaIds)
+      else await undeployInferenceServiceReplicas(pending.replicaIds)
+      deselect(pending.replicaIds)
+      toast.success(`${restarting ? 'Restarting' : 'Undeploying'} ${countOfReplicas(pending.replicaIds.length)}`)
     }
-    pendingUndeploy.value = null
+    pendingAction.value = null
   } catch (error: unknown) {
     dialogErrorMessage.value = showFailureToast(
-      `Undeploy failed for ${name}`,
+      restarting ? 'Restart failed' : 'Undeploy failed',
       error,
-      'The control plane did not accept the undeploy request',
+      `The control plane did not accept the ${restarting ? 'restart' : 'undeploy'} request`,
     )
   } finally {
     busy.value = false

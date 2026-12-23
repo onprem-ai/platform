@@ -64,6 +64,7 @@ AUDIT_ACTIONS = frozenset({
     "deploy-profile.duplicate",
     "deploy-profile.save-running",
     "inference-service-replica.restart",
+    "inference-service-replica.undeploy",
     "inference-service-replica.start-benchmark",
     "inference-service-replica.cancel-benchmark",
     "model-weight.request-download",

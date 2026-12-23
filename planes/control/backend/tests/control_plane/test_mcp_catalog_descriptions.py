@@ -8,6 +8,8 @@ agent can call to that bar. A new route or a new argument without its words fail
 here, naming it.
 """
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,10 @@ from control_plane.config import settings
 
 #: A description shorter than this says what the route is called, not what it does.
 _MINIMUM_DESCRIPTION_CHARACTERS = 60
+
+#: A replacement field left as text: a constant's name or a call inside braces.
+#: ``{NAME}`` alone is not one: the alert notification secrets are written that way.
+_UNFILLED_PYTHON = re.compile(r"\{(?:[A-Z]+_[A-Z0-9_]+|[^{}]*\.join\([^{}]*)\}")
 
 
 @pytest.fixture
@@ -57,3 +63,15 @@ def test_every_argument_describes_what_it_is(catalog) -> None:
         "(what it is, where its value comes from, what each allowed value means):\n"
         + "\n".join(undescribed)
     )
+
+
+def test_no_text_an_agent_reads_holds_unfilled_python(catalog) -> None:
+    """Issue #46: a string that lost its ``f`` shows ``{', '.join(...)}`` to the agent."""
+    unfilled = [
+        f"{operation.flat_name}: {found}"
+        for operation in catalog.operations
+        for found in _UNFILLED_PYTHON.findall(
+            json.dumps([operation.summary, operation.input_schema, operation.output_schema])
+        )
+    ]
+    assert unfilled == [], "These texts miss their f prefix:\n" + "\n".join(unfilled)

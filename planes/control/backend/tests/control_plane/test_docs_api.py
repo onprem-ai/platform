@@ -27,6 +27,8 @@ from control_plane.docs_content import (
     list_docs_groups,
     read_document,
     read_download,
+    search_documents,
+    topics_holding,
 )
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
@@ -123,6 +125,51 @@ class TestContent:
             params={"group": "concepts", "file": ".env"},
         )
         assert response.status_code == 400
+
+
+class TestSearch:
+    async def test_a_match_names_the_section_that_content_reads(self, harness) -> None:
+        response = await harness.get("/api/docs/search", params={"words": "Realm KEYCLOAK"})
+        assert response.status_code == 200, response.text
+        found = response.json()
+        assert 1 <= len(found["matches"]) <= found["total"]
+        match = next(each for each in found["matches"] if each["file"] == "keycloak.md")
+        assert (match["group"], match["topic"]) == ("guides", "authentication")
+        read = await harness.get(
+            "/api/docs/content",
+            params={key: match[key] for key in ("group", "topic", "file", "section")},
+        )
+        assert read.status_code == 200, read.text
+        assert match["line"].strip("…") in " ".join(read.json()["content"].split("\n"))
+
+    async def test_no_match_is_an_empty_answer_and_blank_words_are_refused(self, harness) -> None:
+        nothing = await harness.get("/api/docs/search", params={"words": "___probe___"})
+        assert nothing.json() == {"matches": [], "total": 0}
+        blank = await harness.get("/api/docs/search", params={"words": "   "})
+        assert blank.status_code == 422
+        assert "at least one word" in blank.json()["detail"]
+
+    async def test_a_page_of_matches_is_a_short_answer(self, harness) -> None:
+        answer = await harness.get("/api/docs/search", params={"words": "the"})
+        found = answer.json()
+        assert len(found["matches"]) == 10 and found["total"] > 50
+        assert len(answer.text) < 10 * 700
+
+    def test_a_phrase_comes_before_a_heading_before_scattered_words(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, None), ("b.md", 2, None)])
+        head = "---\ntitle: ___probe___\norder: 1\n---\n"
+        (tmp_path / "guides" / "a.md").write_text(
+            head + "## First\nqueue, and later the limit\n## Queue\nthe limit\n", encoding="utf-8"
+        )
+        (tmp_path / "guides" / "b.md").write_text(
+            head + "## Second\nThe Queue Limit is 5.\n", encoding="utf-8"
+        )
+        found = search_documents(tmp_path, "queue limit", limit=2)
+        assert [(match.file, match.heading) for match in found.matches] == [
+            ("b.md", "Second"), ("a.md", "Queue"),
+        ]
+        assert found.total == 3
+        assert found.matches[0].line == "The Queue Limit is 5."
 
 
 class TestDownload:
@@ -354,15 +401,23 @@ class TestTopics:
         with pytest.raises(ValueError, match="docs topic 'guides/installation' is missing"):
             list_docs_groups(tmp_path)
 
-    def test_a_document_in_a_topic_is_read_with_its_topic_only(self, tmp_path) -> None:
+    def test_a_document_in_a_topic_is_read_with_its_topic_or_by_its_name_alone(self, tmp_path) -> None:
         _write_group(tmp_path, [("a.md", 1, "installation"), ("own.md", 2, None)])
         document = read_document(tmp_path, "guides", "a.md", topic="installation")
         assert document is not None and document.topic == "installation"
-        assert read_document(tmp_path, "guides", "a.md") is None
+        # The one document of its name is found without its topic; a name two topics
+        # hold is not guessed.
+        found = read_document(tmp_path, "guides", "a.md")
+        assert found is not None and found.topic == "installation"
         assert read_document(tmp_path, "guides", "own.md", topic="installation") is None
         assert read_document(tmp_path, "guides", "README.md", topic="installation") is None
         with pytest.raises(ValueError, match="topic must be a plain name"):
             read_document(tmp_path, "guides", "a.md", topic="../guides")
+
+    def test_a_name_two_topics_hold_is_not_guessed(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, "installation"), ("a.md", 2, "integrations")])
+        assert read_document(tmp_path, "guides", "a.md") is None
+        assert topics_holding(tmp_path, "guides", "a.md") == ["installation", "integrations"]
 
     async def test_the_api_reads_a_guide_by_group_topic_and_file(self, harness) -> None:
         response = await harness.get(
@@ -375,8 +430,15 @@ class TestTopics:
         without_topic = await harness.get(
             "/api/docs/content", params={"group": "guides", "file": "keycloak.md"}
         )
-        assert without_topic.status_code == 404
-        assert "/api/docs/index" in without_topic.json()["detail"]
+        assert without_topic.status_code == 200
+        assert without_topic.json() == response.json()
+
+        wrong_topic = await harness.get(
+            "/api/docs/content",
+            params={"group": "guides", "topic": "integrations", "file": "keycloak.md"},
+        )
+        assert wrong_topic.status_code == 404
+        assert "It stands in the topic authentication" in wrong_topic.json()["detail"]
 
         traversal = await harness.get(
             "/api/docs/content",

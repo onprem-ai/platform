@@ -5,13 +5,16 @@ documentation, and ``docs_content.py`` is its pure reader (frontmatter,
 groups, documents) -- the secrets-documentation test reads the same module,
 so the page and the test can never disagree about what ships. This module
 adds only the HTTP surface: the index the page lists, one document's
-content, fetched lazily on first view, and the files a document offers for
+content, fetched lazily on first view, the search for the sections that hold some
+words, and the files a document offers for
 download, which a document links to by this API's own path.
 
 The page renders the markdown and resolves cross-page links itself; the
 backend serves text, never rendered HTML. The path stays ``/api/docs`` --
 the Documentation page's existing contract, unchanged by this module.
 """
+
+import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
@@ -20,10 +23,13 @@ from control_plane.permissions import Permission
 from control_plane.docs_content import (
     DOCUMENTATION_DIRECTORY,
     DocsGroup,
+    DocumentationSearch,
     DocumentContent,
     list_docs_groups,
     read_document,
     read_download,
+    search_documents,
+    topics_holding,
 )
 from control_plane.admin_ui import admin_ui
 from control_plane.text_sections import section_numbers, section_text
@@ -49,14 +55,55 @@ async def get_documentation_index(
         raise HTTPException(status_code=500, detail=str(error)) from error
 
 
+@router.get("/search")
+async def search_documentation(
+    words: str = Query(
+        min_length=1,
+        max_length=200,
+        description="The words to find, for example 'maximum queue'. A section matches when it "
+        "holds every word, in any order; case does not count, and a word also matches inside "
+        "a longer one",
+    ),
+    limit: int = Query(
+        default=10, ge=1, le=50, description="How many sections to answer at most; `total` counts all"
+    ),
+    _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
+) -> DocumentationSearch:
+    """The sections of the operator documentation that hold every one of the words, best
+    match first: sections with the words as a phrase, then sections with a word in the
+    heading. Each match names its document and its section number, which `content` reads,
+    and shows the line that matches. No match answers an empty list: search with fewer or
+    other words, or read the index.
+    """
+    try:
+        # Reads every published document from disk.
+        return await asyncio.to_thread(
+            search_documents, DOCUMENTATION_DIRECTORY, words, limit=limit
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+def _where_to_look(group: str, file: str) -> str:
+    """The next step after a document that was not found: the topics that hold its name,
+    else the search and the index."""
+    topics = topics_holding(DOCUMENTATION_DIRECTORY, group, file)
+    if topics:
+        return f". It stands in the topic{'s' if len(topics) > 1 else ''} {', '.join(topics)}: name one in `topic`"
+    return (
+        "; /api/docs/search finds a document by the words in it, and /api/docs/index lists "
+        "every document with its topic"
+    )
+
+
 @router.get("/content", **admin_ui())
 async def get_documentation_content(
     group: str = Query(description="The documentation group's directory name"),
     file: str = Query(description="The document's file name, including .md"),
     topic: str | None = Query(
         default=None,
-        description="The directory name of the document's topic, as the index answers it in the "
-        "document's `topic`; leave it out for a document whose `topic` is null",
+        description="Optional. The directory name of the document's topic, as the index and the "
+        "search answer it; needed only when two topics of the group hold a document of this name",
     ),
     section: int | None = Query(
         default=None,
@@ -74,8 +121,8 @@ async def get_documentation_content(
 
     README.md is group metadata, never a document. A name carrying path
     separators is refused as a bad request; a well-formed name that names
-    no document is a plain 404, and so is a document that stands in a topic
-    when it is asked for without its topic.
+    no document is a plain 404. A file name that two topics of the group hold is a
+    404 that names the topics.
     """
     try:
         document = read_document(DOCUMENTATION_DIRECTORY, group, file, topic)
@@ -86,7 +133,7 @@ async def get_documentation_content(
             status_code=404,
             detail=f"No documentation document {file!r} in group {group!r}"
             + (f", topic {topic!r}" if topic is not None else "")
-            + "; the index (/api/docs/index) lists every document with its topic",
+            + _where_to_look(group, file),
         )
     if section is not None:
         text = section_text(document.content, section)

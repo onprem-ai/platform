@@ -160,7 +160,7 @@ class StartReplicaBenchmarkRequest(BaseModel):
             "send real coding prompts answered to their natural end, for choosing speculative "
             "decoding settings, run only when named, and need a context of at least 12,288 "
             "tokens; their prompts are downloaded to the replica's inference node once, before "
-            "the first run), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
+            f"the first run), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
             f"{', '.join(EARLIER_EMBEDDING_WORKLOAD_IDS)} sends chunks of 512 tokens, longer than a "
             "512-token context once the model's special tokens count), or OCR "
             f"({', '.join(OCR_WORKLOAD_IDS)}: one page image per request, then every page once with "

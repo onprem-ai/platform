@@ -97,7 +97,13 @@ from control_plane.agent_skills import SkillPlacement, list_skill_placements, re
 from control_plane import database
 from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
-from control_plane.error_reports.domain import REFUSAL_CODE_HEADER
+from control_plane.error_detail import ErrorDetailView
+from control_plane.error_reports.domain import (
+    REFUSAL_CODE_HEADER,
+    UNEXPECTED_EXCEPTION_CODE,
+    redacted_error_message,
+)
+from control_plane.error_reports.seed import record_error_report
 from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
@@ -1548,8 +1554,63 @@ class ControlPlaneMcpServer:
     ) -> types.CallToolResult:
         tool_arguments = params.arguments or {}
         client = getattr(context.request, "client", None)
-        with mcp_tool_call(getattr(client, "host", None), through_mcp_endpoint=True):
-            return await self._call_tool_as(context, params, tool_arguments)
+        client_ip = getattr(client, "host", None)
+        with mcp_tool_call(client_ip, through_mcp_endpoint=True):
+            try:
+                return await self._call_tool_as(context, params, tool_arguments)
+            except Exception as error:  # noqa: BLE001 -- the endpoint's boundary: reported and answered
+                # The MCP SDK would answer this with the exception's own text and the
+                # code 0. A tool result reaches the agent's model, a protocol error
+                # mostly does not, so the agent reads what happened and what to do.
+                return await self._failed_call(params.name, tool_arguments, error, client_ip)
+
+    async def _failed_call(
+        self, tool_name: str, tool_arguments: dict[str, Any], error: Exception, client_ip: str | None
+    ) -> types.CallToolResult:
+        """A tool call this control plane failed to answer, through a defect of its own:
+        an error report for the developers, and for the agent whether it may repeat it."""
+        operation = tool_arguments.get("operation") if self._hierarchical else None
+        called = f"{tool_name} {operation}" if isinstance(operation, str) else tool_name
+        logger.exception("The MCP tool call %s failed (%s): %s", called, type(error).__name__, error)
+        error_report_id = await record_error_report(
+            domain="mcp",
+            operation=f"mcp tool call: {called}",
+            error=ErrorDetailView(
+                code=UNEXPECTED_EXCEPTION_CODE,
+                message=redacted_error_message(str(error)) or type(error).__name__,
+                retryable=self._only_reads(tool_name),
+                context={},
+            ),
+            exception=error,
+            involved_object_ids={},
+            request_capture=None,
+            authenticated_user_id=None,
+            client_ip=client_ip,
+        )
+        next_step = (
+            "The call only reads, so nothing was changed: repeat it."
+            if self._only_reads(tool_name)
+            else "The change may or may not have been made: read the state before you repeat it."
+        )
+        return _text_result(
+            {
+                "error": (
+                    f"The control plane failed to answer {called}. This is a defect of the "
+                    f"control plane, not of your call. {next_step} If it fails again, give "
+                    "the operator the error report id."
+                ),
+                "error_report_id": error_report_id,
+            },
+            is_error=True,
+        )
+
+    def _only_reads(self, tool_name: str) -> bool:
+        if tool_name == DESCRIBE_OPERATION_TOOL:
+            return True
+        if self._hierarchical:
+            return tool_name.endswith("_read")
+        operation = self.catalog().by_flat_name.get(tool_name)
+        return operation is not None and operation.kind == "read"
 
     async def _call_tool_as(
         self,

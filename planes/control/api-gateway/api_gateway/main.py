@@ -626,7 +626,12 @@ async def _forward_long_request(
             # The engine refused after the response was committed: its status cannot be
             # sent any more, so its own words travel inside the stream.
             detail = await _drain_bounded(response_body)
-            _count_in_band(accounting, path, RejectionReason.UPSTREAM_FAILURE)
+            accounting.engine_refused_in_stream(response_head.status_code)
+            logger.warning(
+                "The engine answered a committed stream on %s with HTTP %d",
+                path,
+                response_head.status_code,
+            )
             yield stream_error_frame(
                 path,
                 f"The inference engine answered HTTP {response_head.status_code}: "
@@ -637,7 +642,9 @@ async def _forward_long_request(
         kept = KeptAliveStream(
             response_body,
             first_data_deadline=first_data_deadline,
-            on_stall=lambda reason: _stall_frame(accounting, path, reason),
+            on_stall=lambda reason, answer_started: _stall_frame(
+                accounting, path, reason, answer_started
+            ),
         )
         async for frame in kept.frames():
             yield frame
@@ -656,22 +663,25 @@ def _record(accounting: RequestAccounting, selected: SelectedReplica) -> None:
 
 
 def _count_in_band(accounting: RequestAccounting, path: str, reason: RejectionReason) -> None:
-    """Count a failure that happened after the response was committed; the books close
-    as a served request when the stream ends, so the reason is counted here."""
-    gateway_metrics.rejection(
-        reason=reason,
-        operation=operation_label(path),
-        routing_model_id=accounting.routing_model_id,
-        api_gateway_key_name=accounting.api_gateway_key_name,
-    )
+    """Count a request no replica answered, after its response was committed."""
+    accounting.refused_in_stream(reason)
     logger.warning("A committed stream on %s failed in-band (%s)", path, reason.metrics_label)
 
 
-def _stall_frame(accounting: RequestAccounting, path: str, reason: str) -> bytes:
-    _count_in_band(accounting, path, RejectionReason.UPSTREAM_FAILURE)
-    return stream_error_frame(
-        path, f"The stream was stopped: {reason}.", RejectionReason.UPSTREAM_FAILURE.error_code
-    )
+def _stall_frame(
+    accounting: RequestAccounting, path: str, reason: str, answer_started: bool
+) -> bytes:
+    """The error event of a silent engine: no first token in time is the first-token
+    deadline, whether or not the engine sent its response head; silence after that is an
+    answer that broke off."""
+    if answer_started:
+        accounting.answer_broke_off()
+        logger.warning("A stream on %s broke off: %s", path, reason)
+        code = RejectionReason.UPSTREAM_FAILURE.error_code
+    else:
+        _count_in_band(accounting, path, RejectionReason.TTFT_DEADLINE)
+        code = RejectionReason.TTFT_DEADLINE.error_code
+    return stream_error_frame(path, f"The stream was stopped: {reason}.", code)
 
 
 async def _drain_bounded(response_body: AsyncIterator[bytes]) -> bytes:
@@ -775,7 +785,9 @@ def _kept_alive_stream_response(
     kept = KeptAliveStream(
         response_body,
         first_data_deadline=first_data_deadline,
-        on_stall=lambda reason: _stall_frame(accounting, path, reason),
+        on_stall=lambda reason, answer_started: _stall_frame(
+                accounting, path, reason, answer_started
+            ),
     )
     response = _streaming_response((selected, response_head, kept.frames()), accounting)
     response.raw_headers = [
@@ -1127,15 +1139,7 @@ async def _translated_anthropic_request(
             first_event_deadline_seconds=first_token_deadline_seconds(len(engine_body)),
             chunk_idle_timeout_seconds=STREAM_CHUNK_IDLE_TIMEOUT_SECONDS,
             ping_interval_seconds=STREAM_KEEPALIVE_INTERVAL_SECONDS,
-            on_in_band_failure=lambda message: gateway_metrics.rejection(
-                reason=RejectionReason.UPSTREAM_FAILURE,
-                operation=operation_label(path),
-                # The books close when the stream finishes draining; this failure is
-                # counted the moment the engine said so, with the attribution the
-                # accounting already holds for that close.
-                routing_model_id=accounting.routing_model_id,
-                api_gateway_key_name=accounting.api_gateway_key_name,
-            ),
+            on_in_band_failure=accounting.answer_broke_off,
         )
         try:
             first_frame = await unless_client_disconnects(stream.first_frame(), request.receive)

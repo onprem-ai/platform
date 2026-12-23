@@ -31,6 +31,8 @@ metadata:
   early-warning thresholds and the recovery ladder. Read only the section of this alert.
 - For a slow or failing request (time to first token, timeouts, refusals):
   docs:concepts/long-requests-and-timeouts.md and docs:concepts/concurrency-and-overload.md.
+  Which reason it is, and for which model or API gateway key: `usage_read`, operation
+  `gateway_unsuccessful_requests_timeline`.
 
 ## 3. Collect the evidence
 

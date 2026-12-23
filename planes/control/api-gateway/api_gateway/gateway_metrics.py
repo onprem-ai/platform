@@ -59,6 +59,14 @@ _KNOWN_OPERATIONS = {
 }
 
 
+class ResponseLimitExceeded(RuntimeError):
+    """An answer passed the API gateway's byte limit and was cut off.
+
+    Its own type so the request's accounting, which knows the model and the API gateway
+    key, counts it. Defined here because the tunnel, which raises it, imports this module.
+    """
+
+
 class RejectionReason(Enum):
     """Every way this gateway refuses work, spelled once.
 
@@ -518,7 +526,9 @@ class GatewayMetrics:
         )
         self.response_limit_trips_total = Counter(
             "onprem_ai_api_gateway_response_limit_trips_total",
-            "Responses cut off by the per-response byte limit.",
+            "Responses cut off by the per-response byte limit. Each is also a request with "
+            "outcome=failed in onprem_ai_api_gateway_requests_total.",
+            ("routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
         self.push_failures_total = Counter(
@@ -572,6 +582,12 @@ class RequestAccounting:
     ``finally`` -- a completed stream, an abandoned one, and a failed upstream all produce
     exactly one counted request, and the in-flight gauge cannot leak.
 
+    A request is counted in one of two counters, never in both, so their sum is all
+    requests: ``requests_total`` when a replica answered, however that answer ended;
+    ``rejections_total`` when none did. That holds after a stream was committed with a
+    ``200`` too, where the status the client read no longer says how the request ended:
+    ``refused_in_stream``, ``engine_refused_in_stream`` and ``answer_broke_off`` do.
+
     The ``finally`` is deliberately free of awaits: it also runs while the async generator
     is being closed after a client disconnect, where awaiting would raise.
 
@@ -606,6 +622,8 @@ class RequestAccounting:
         self._closed = False
         self._request_bytes_pending = request_bytes
         self._outcome = "served"
+        self._refused_in_stream = False
+        self._engine_status_code: int | None = None
         metrics.in_flight_requests.labels(operation).inc()
 
     def record_routing_model(self, routing_model_id: str) -> None:
@@ -668,6 +686,31 @@ class RequestAccounting:
         )
         self._close()
 
+    def refused_in_stream(self, reason: RejectionReason) -> None:
+        """No replica answered, and the stream was already committed: counted as a refusal
+        now, and not as an answered request when the stream ends."""
+        self._refused_in_stream = True
+        self._metrics.rejection(
+            reason=reason,
+            operation=self.operation,
+            routing_model_id=self._routing_model_id,
+            api_gateway_key_name=self._api_gateway_key_name,
+        )
+
+    def engine_refused_in_stream(self, status_code: int) -> None:
+        """The engine answered with an error status after the stream was committed: the
+        request counts under the engine's status, as it does when the client reads it."""
+        self._engine_status_code = status_code
+
+    def answer_broke_off(self, error: Exception | None = None) -> None:
+        """A replica's answer ended before it was complete. ``error`` is what ended it;
+        None for an engine that fell silent or said itself that it failed."""
+        self._outcome = "failed"
+        if isinstance(error, ResponseLimitExceeded):
+            self._metrics.response_limit_trips_total.labels(
+                self._routing_model_id, self._api_gateway_key_name
+            ).inc()
+
     def wrapped(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         """The replica's body iterator, timed, counted, token-read, and outcome-classified
         as it drains."""
@@ -689,13 +732,15 @@ class RequestAccounting:
                 yield chunk
         except (GeneratorExit, asyncio.CancelledError):
             # The client stopped reading, or this response's task is being torn down.
-            # Re-raised, as both must be; the finally records the outcome.
-            self._outcome = "aborted"
+            # Re-raised, as both must be; the finally records the outcome. An answer that
+            # had already broken off stays that: the client closes the stream because of it.
+            if self._outcome == "served":
+                self._outcome = "aborted"
             raise
-        except Exception:
+        except Exception as error:
             # The upstream stream broke mid-response. Re-raised so the client sees the
             # break, as before; the finally records the outcome.
-            self._outcome = "failed"
+            self.answer_broke_off(error)
             raise
         finally:
             if usage_scan is not None:
@@ -706,25 +751,29 @@ class RequestAccounting:
             self._metrics.sparklines.record_bytes(
                 routing_model_id=self._routing_model_id, byte_count=delivered
             )
-            self._metrics.requests_total.labels(
-                self.operation,
-                self._api,
-                self._routing_model_id,
-                self._inference_service_id,
-                self._inference_service_replica_id,
-                self._api_gateway_key_name,
-                f"{status_code // 100}xx",
-                self._outcome,
-                self._replica_selection,
-            ).inc()
-            self._metrics.sparklines.record_request(routing_model_id=self._routing_model_id)
-            self._metrics.request_duration_seconds.labels(
-                self.operation,
-                self._routing_model_id,
-                self._api_gateway_key_name,
-                self._outcome,
-            ).observe(time.perf_counter() - self._started_at)
+            if not self._refused_in_stream:
+                self._record_answered_request(self._engine_status_code or status_code)
             self._close()
+
+    def _record_answered_request(self, status_code: int) -> None:
+        self._metrics.requests_total.labels(
+            self.operation,
+            self._api,
+            self._routing_model_id,
+            self._inference_service_id,
+            self._inference_service_replica_id,
+            self._api_gateway_key_name,
+            f"{status_code // 100}xx",
+            self._outcome,
+            self._replica_selection,
+        ).inc()
+        self._metrics.sparklines.record_request(routing_model_id=self._routing_model_id)
+        self._metrics.request_duration_seconds.labels(
+            self.operation,
+            self._routing_model_id,
+            self._api_gateway_key_name,
+            self._outcome,
+        ).observe(time.perf_counter() - self._started_at)
 
     def _record_reported_usage(self, usage) -> None:  # type: ignore[no-untyped-def]
         """The engine's own token counts for this response, as it reported them."""

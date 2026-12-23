@@ -91,6 +91,28 @@ sum by (reason) (increase_pure(onprem_ai_api_gateway_rejections_total[1h]))
 ```
 
 Run it in Grafana or through the control plane's time series query (MCP: `time_series_read`,
-operation `query`). An empty answer means the gateway refused nothing in that hour. A request
-that never reached the API gateway (a wrong address, a client that does not trust the
-platform's certificate) is counted nowhere on the platform: ask the client for its own error.
+operation `query`). An empty answer means the gateway refused nothing in that hour.
+
+## Every request without a usable answer
+
+A request can also fail after a model took it. The **Usage** page shows both kinds in its
+"unsuccessful" lanes, by reason, by model and by API gateway key (MCP: `usage_read`, operation
+`gateway_unsuccessful_requests_timeline`; HTTP:
+`GET /api/v1/usage/gateway/unsuccessful-requests-timeline`):
+
+| Reason | What happened | Who acts |
+|---|---|---|
+| `missing_api_key`, `invalid_api_key`, `revoked_api_key` | The request carried no valid key | The client |
+| `no_such_route` | Nobody deployed a model with that name, or the path does not exist | The client |
+| `invalid_request`, `request_too_large` | The request's body is not valid, or is above the limit | The client |
+| `engine_answered_4xx` | The engine refused the request, for example because the prompt is too long | The client |
+| `client_disconnected` | The client left before the answer started, often because of its own time limit | The client. When it happens often, check how long the model takes to its first token |
+| `client_disconnected_during_answer` | The client left during the answer. Normal when a person stops a chat | Nobody, or the client |
+| `concurrency_budget`, `ttft_deadline` | Too many requests at once, or no first token in time | The operator: the model is at its capacity, or its engine hangs |
+| `model_not_available` | The model is deployed, but no replica could take the request | The operator |
+| `upstream_failure`, `engine_answered_5xx`, `answer_broke_off` | The engine or the connection to it failed, before or during the answer | The operator: read the replica's log at that time |
+| `auth_unavailable` | The API gateway could not check the key | The operator |
+
+A request that never reached the API gateway (a wrong address, a client that does not trust
+the platform's certificate) is counted nowhere on the platform: ask the client for its own
+error.

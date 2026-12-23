@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
-from api_gateway.gateway_metrics import ReplicaSelectionMethod
+from api_gateway.gateway_metrics import GatewayMetrics, ReplicaSelectionMethod
 from api_gateway.tunnel import (
     GatewayRoute,
     GatewayUpstream,
@@ -116,3 +116,13 @@ def selected(route: GatewayRoute) -> SelectedReplica:
         connection=None,  # type: ignore[arg-type]
         replica_selection=ReplicaSelectionMethod.RANDOM,
     )
+
+
+def samples_of(metrics: GatewayMetrics, counter: str) -> list[tuple[dict[str, str], float]]:
+    """Every sample of one counter: its labels and its value."""
+    return [
+        (sample.labels, sample.value)
+        for family in metrics._registry.collect()
+        for sample in family.samples
+        if sample.name == counter
+    ]

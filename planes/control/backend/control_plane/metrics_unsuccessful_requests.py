@@ -10,9 +10,7 @@ request counters. They count different requests, so neither is enough alone:
   engine answered with an error status.
 
 A request is in one of the two, so all requests are their sum: that sum is what the
-percentage divides by. The one exception is a stream that fails after its response
-started (a missed first-token deadline or an engine failure sent inside the stream): the
-API gateway counts it in both, so it is one request too many in the total.
+percentage divides by.
 
 The answer is split by traffic family: the ``/v1`` inference APIs on one side, the
 passthrough paths (a model's passthrough APIs, routed by their path prefix) and the debug

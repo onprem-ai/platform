@@ -274,7 +274,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/usage/gpu/power-usage",
         "/api/v1/usage/gateway/kv-cache-utilization",
         "/api/v1/usage/prefix-cache-hit-rate",
-        "/api/v1/usage/gateway/rejections-timeline",
+        "/api/v1/usage/gateway/unsuccessful-requests-timeline",
         "/api/v1/time-series/inference-nodes/list-latest-sample-times",
         # Added with the DevOps agent: an Operator reads metrics and chats with it.
         "/api/v1/time-series/query",

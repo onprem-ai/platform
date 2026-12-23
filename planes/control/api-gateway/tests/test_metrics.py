@@ -29,7 +29,7 @@ from api_gateway.gateway_metrics import (
     routed_model_label,
     validate_import_url,
 )
-from api_gateway.tunnel import GatewayRoute, TunnelHttpResponseHead
+from api_gateway.tunnel import GatewayRoute, InferenceTunnelRegistry, TunnelHttpResponseHead
 from api_gateway.usage_scan import JsonBufferingUsageScan
 
 REPLICA_JSON = b'{"choices": []}'
@@ -39,6 +39,11 @@ class _StubRegistry:
     def __init__(self, *, routable: tuple[str, ...] = ()) -> None:
         self.routable = routable
         self.advertised = routable
+        #: Deployed names no replica serves at the moment.
+        self.deployed: tuple[str, ...] = ()
+
+    def is_known_model_name(self, routing_model_id: str) -> bool:
+        return routing_model_id in self.routable or routing_model_id in self.deployed
 
     def model_unknown_reason(self, routing_model_id: str) -> str | None:
         # The metrics tests count the 503 of a deployed model with no ready replica; every
@@ -236,6 +241,34 @@ async def test_a_refusal_after_a_route_matched_is_attributed_to_it(client) -> No
         'operation="messages",reason="ttft_deadline",'
         'routing_model_id="llama-3.1-8b"} 1.0' in metrics.render()
     )
+
+
+async def test_a_deployed_model_without_a_replica_is_named_on_its_refusals(client) -> None:
+    """No replica ever took the request, but the name is a deployed model's: the refusal
+    counts against it, or an operator could not see which model clients ask for in vain."""
+    http_client, metrics = client
+    main.registry.deployed = ("qwen3.8-27b",)
+
+    response = await http_client.post("/v1/chat/completions", json={"model": "qwen3.8-27b"})
+
+    assert response.status_code == 503
+    assert (
+        'onprem_ai_api_gateway_rejections_total{api_gateway_key_name="",'
+        'operation="chat_completions",reason="model_not_available",'
+        'routing_model_id="qwen3.8-27b"} 1.0' in metrics.render()
+    )
+
+
+def test_a_name_is_known_only_when_it_is_certainly_a_deployed_models() -> None:
+    """While the gateway cannot tell which models are deployed, a requested name is client
+    input: it is routed and refused as before, but never becomes a label."""
+    registry = InferenceTunnelRegistry()
+    assert registry.model_unknown_reason("qwen3.8-27b") is None
+    assert registry.is_known_model_name("qwen3.8-27b") is False
+
+    registry.know_deployed_models_by(lambda: frozenset({"qwen3.8-27b"}))
+    assert registry.is_known_model_name("qwen3.8-27b") is True
+    assert registry.is_known_model_name("invented-model") is False
 
 
 async def test_the_push_sends_gzipped_exposition_text() -> None:

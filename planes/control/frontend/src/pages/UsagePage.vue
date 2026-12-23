@@ -32,11 +32,11 @@
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     class="text-xs cursor-pointer"
-                    @click="showRejections = !showRejections"
+                    @click="showUnsuccessfulRequests = !showUnsuccessfulRequests"
                   >
-                    <Check v-if="showRejections" class="mr-2 h-3.5 w-3.5" />
+                    <Check v-if="showUnsuccessfulRequests" class="mr-2 h-3.5 w-3.5" />
                     <span v-else class="mr-2 h-3.5 w-3.5 inline-block" />
-                    Rejections
+                    Unsuccessful requests
                   </DropdownMenuItem>
                   <DropdownMenuSeparator class="my-1" />
                   <DropdownMenuItem
@@ -128,10 +128,10 @@
     </div>
 
     <div class="space-y-6" :class="{ 'opacity-40 pointer-events-none transition-opacity duration-200': loading && tokenUsage }">
-      <!-- Rejection data feeds the breakdown rows of both sections, so the
+      <!-- The unsuccessful requests feed the breakdown rows of both sections, so the
            fetch error is reported once here, above them. -->
-      <div v-if="rejectionsTimelineError" class="text-xs text-destructive">
-        Failed to load rejection data: {{ rejectionsTimelineError }}
+      <div v-if="unsuccessfulRequestsTimelineError" class="text-xs text-destructive">
+        Failed to load unsuccessful requests: {{ unsuccessfulRequestsTimelineError }}
       </div>
 
       <div v-if="tokenUsage || passthroughRequestUsage || gpuPowerUsage" class="space-y-4">
@@ -151,13 +151,12 @@
             <div v-else-if="kvCacheUtilizationError" class="text-xs text-destructive">
               Failed to load KV cache data: {{ kvCacheUtilizationError }}
             </div>
-            <RejectionsBar v-if="showRejections"
-              :days="rejectionsTimeline?.llm_total.days ?? buildZeroRejectionGrid(tokenUsage.by_type.days)"
-              :segment-minutes="rejectionsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+            <UnsuccessfulRequestsBar
+              v-if="showUnsuccessfulRequests"
+              :series="unsuccessfulRequestsTimeline?.llm.total ?? buildEmptySeries(tokenUsage.by_type.days)"
+              :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+              :state="unsuccessfulRequestsState"
               :log-scale="logScale"
-              :gate-total="rejectionsTimeline?.llm_total.gate_total ?? 0"
-              :kv-guard-total="rejectionsTimeline?.llm_total.kv_guard_total ?? 0"
-              :deadline-total="rejectionsTimeline?.llm_total.deadline_total ?? 0"
             />
           </div>
 
@@ -171,12 +170,12 @@
               :status4xx="passthroughRequestUsage.by_status.status_4xx"
               :status5xx="passthroughRequestUsage.by_status.status_5xx"
             />
-            <RejectionsBar v-if="showRejections"
-              :days="rejectionsTimeline?.passthrough_total.days ?? buildZeroRejectionGrid(passthroughRequestUsage.by_status.days)"
-              :segment-minutes="rejectionsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+            <UnsuccessfulRequestsBar
+              v-if="showUnsuccessfulRequests"
+              :series="unsuccessfulRequestsTimeline?.passthrough.total ?? buildEmptySeries(passthroughRequestUsage.by_status.days)"
+              :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+              :state="unsuccessfulRequestsState"
               :log-scale="logScale"
-              :gate-total="rejectionsTimeline?.passthrough_total.gate_total ?? 0"
-              :kv-guard-total="rejectionsTimeline?.passthrough_total.kv_guard_total ?? 0"
             />
           </div>
 
@@ -228,13 +227,12 @@
                       :answered="prefixCacheHitRate !== null"
                       :error="prefixCacheHitRateError"
                     />
-                    <RejectionsBar v-if="showRejections"
-                      :days="rejectionDaysByModel[model.routing_model_id]?.days ?? buildZeroRejectionGrid(model.days)"
-                      :segment-minutes="rejectionsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+                    <UnsuccessfulRequestsBar
+                      v-if="showUnsuccessfulRequests"
+                      :series="unsuccessfulByLlmModel[model.routing_model_id] ?? buildEmptySeries(model.days)"
+                      :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+                      :state="unsuccessfulRequestsState"
                       :log-scale="logScale"
-                      :gate-total="rejectionDaysByModel[model.routing_model_id]?.gate_total ?? 0"
-                      :kv-guard-total="rejectionDaysByModel[model.routing_model_id]?.kv_guard_total ?? 0"
-                      :deadline-total="rejectionDaysByModel[model.routing_model_id]?.deadline_total ?? 0"
                     />
                   </div>
                 </template>
@@ -247,13 +245,12 @@
                       :log-scale="logScale"
                       :compute-units="computeUnits"
                     />
-                    <RejectionsBar v-if="showRejections"
-                      :days="rejectionDaysByApiGatewayKeyName[entry.api_gateway_key_name]?.days ?? buildZeroRejectionGrid(entry.days)"
-                      :segment-minutes="rejectionsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+                    <UnsuccessfulRequestsBar
+                      v-if="showUnsuccessfulRequests"
+                      :series="unsuccessfulByLlmKey[entry.api_gateway_key_name] ?? buildEmptySeries(entry.days)"
+                      :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
+                      :state="unsuccessfulRequestsState"
                       :log-scale="logScale"
-                      :gate-total="rejectionDaysByApiGatewayKeyName[entry.api_gateway_key_name]?.gate_total ?? 0"
-                      :kv-guard-total="rejectionDaysByApiGatewayKeyName[entry.api_gateway_key_name]?.kv_guard_total ?? 0"
-                      :deadline-total="rejectionDaysByApiGatewayKeyName[entry.api_gateway_key_name]?.deadline_total ?? 0"
                     />
                   </div>
                 </template>
@@ -274,12 +271,12 @@
                       :status4xx="entry.status_4xx"
                       :status5xx="entry.status_5xx"
                     />
-                    <RejectionsBar v-if="showRejections"
-                      :days="rejectionDaysByRoutingModelId[entry.routing_model_id]?.days ?? buildZeroRejectionGrid(entry.days)"
-                      :segment-minutes="rejectionsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+                    <UnsuccessfulRequestsBar
+                      v-if="showUnsuccessfulRequests"
+                      :series="unsuccessfulByPassthroughModel[entry.routing_model_id] ?? buildEmptySeries(entry.days)"
+                      :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+                      :state="unsuccessfulRequestsState"
                       :log-scale="logScale"
-                      :gate-total="rejectionDaysByRoutingModelId[entry.routing_model_id]?.gate_total ?? 0"
-                      :kv-guard-total="rejectionDaysByRoutingModelId[entry.routing_model_id]?.kv_guard_total ?? 0"
                     />
                   </div>
                 </template>
@@ -294,12 +291,12 @@
                       :status4xx="entry.status_4xx"
                       :status5xx="entry.status_5xx"
                     />
-                    <RejectionsBar v-if="showRejections"
-                      :days="rejectionDaysByPassthroughApiGatewayKeyName[entry.api_gateway_key_name]?.days ?? buildZeroRejectionGrid(entry.days)"
-                      :segment-minutes="rejectionsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+                    <UnsuccessfulRequestsBar
+                      v-if="showUnsuccessfulRequests"
+                      :series="unsuccessfulByPassthroughKey[entry.api_gateway_key_name] ?? buildEmptySeries(entry.days)"
+                      :segment-minutes="unsuccessfulRequestsTimeline?.segment_minutes ?? passthroughRequestUsage.segment_minutes"
+                      :state="unsuccessfulRequestsState"
                       :log-scale="logScale"
-                      :gate-total="rejectionDaysByPassthroughApiGatewayKeyName[entry.api_gateway_key_name]?.gate_total ?? 0"
-                      :kv-guard-total="rejectionDaysByPassthroughApiGatewayKeyName[entry.api_gateway_key_name]?.kv_guard_total ?? 0"
                     />
                   </div>
                 </template>
@@ -349,9 +346,9 @@ import PassthroughRequestBar from '@/components/PassthroughRequestBar.vue'
 import GpuPowerBar from '@/components/GpuPowerBar.vue'
 import KvCacheUsageBar from '@/components/KvCacheUsageBar.vue'
 import PrefixCacheHitRateLine from '@/components/PrefixCacheHitRateLine.vue'
-import RejectionsBar from '@/components/RejectionsBar.vue'
+import UnsuccessfulRequestsBar from '@/components/UnsuccessfulRequestsBar.vue'
 import { provideHoverSync } from '@/composables/useHoverSync'
-import { useMonitoring, type RejectionDayData } from '@/composables/useMonitoring'
+import { useMonitoring, type UnsuccessfulRequestsSeries } from '@/composables/useMonitoring'
 import { useViewDays } from '@/composables/useViewDays'
 import { useUsageBreakdownView, type UsageBreakdownView } from '@/composables/useUsageBreakdownView'
 import { useLiveStream } from '@/stores/liveStats'
@@ -382,7 +379,7 @@ const unitsSubOpen = ref(false)
 const yAxisSubOpen = ref(false)
 const showSubOpen = ref(false)
 const showKvCache = ref(true)
-const showRejections = ref(true)
+const showUnsuccessfulRequests = ref(true)
 // System keys (the 'service-' names the control plane gives the keys it creates
 // for its own smoke test and playground) are hidden by default; the Show >
 // System Keys menu item reveals them, mirroring the /apis page behavior.
@@ -398,9 +395,9 @@ const {
   gpuPowerUsage,
   gpuPowerUsageError,
   fetchGpuPowerUsage,
-  rejectionsTimeline,
-  rejectionsTimelineError,
-  fetchRejectionsTimeline,
+  unsuccessfulRequestsTimeline,
+  unsuccessfulRequestsTimelineError,
+  fetchUnsuccessfulRequestsTimeline,
   kvCacheUtilization,
   kvCacheUtilizationError,
   fetchKvCacheUtilization,
@@ -409,9 +406,23 @@ const {
   fetchPrefixCacheHitRate,
 } = useMonitoring()
 
-const rejectionDaysByModel = computed(() =>
-  Object.fromEntries((rejectionsTimeline.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
+const unsuccessfulByLlmModel = computed(() =>
+  Object.fromEntries((unsuccessfulRequestsTimeline.value?.llm.by_routing_model_id ?? []).map(e => [e.routing_model_id, e])),
 )
+const unsuccessfulByLlmKey = computed(() =>
+  Object.fromEntries((unsuccessfulRequestsTimeline.value?.llm.by_api_gateway_key_name ?? []).map(e => [e.api_gateway_key_name, e])),
+)
+const unsuccessfulByPassthroughModel = computed(() =>
+  Object.fromEntries((unsuccessfulRequestsTimeline.value?.passthrough.by_routing_model_id ?? []).map(e => [e.routing_model_id, e])),
+)
+const unsuccessfulByPassthroughKey = computed(() =>
+  Object.fromEntries((unsuccessfulRequestsTimeline.value?.passthrough.by_api_gateway_key_name ?? []).map(e => [e.api_gateway_key_name, e])),
+)
+
+const unsuccessfulRequestsState = computed<'loading' | 'failed' | 'ready'>(() => {
+  if (unsuccessfulRequestsTimeline.value) return 'ready'
+  return unsuccessfulRequestsTimelineError.value ? 'failed' : 'loading'
+})
 
 const kvCacheUtilizationByModel = computed(() =>
   Object.fromEntries((kvCacheUtilization.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
@@ -419,18 +430,6 @@ const kvCacheUtilizationByModel = computed(() =>
 
 const prefixCacheHitRateByModel = computed(() =>
   Object.fromEntries((prefixCacheHitRate.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
-)
-
-const rejectionDaysByApiGatewayKeyName = computed(() =>
-  Object.fromEntries((rejectionsTimeline.value?.by_api_gateway_key_name ?? []).map(e => [e.api_gateway_key_name, e])),
-)
-
-const rejectionDaysByRoutingModelId = computed(() =>
-  Object.fromEntries((rejectionsTimeline.value?.by_routing_model_id ?? []).map(e => [e.routing_model_id, e])),
-)
-
-const rejectionDaysByPassthroughApiGatewayKeyName = computed(() =>
-  Object.fromEntries((rejectionsTimeline.value?.passthrough_by_api_gateway_key_name ?? []).map(e => [e.api_gateway_key_name, e])),
 )
 
 // Minimal structural shape shared by TokenDayData and PassthroughRequestDayData;
@@ -441,15 +440,25 @@ interface SegmentDayGrid {
   segments: unknown[]
 }
 
-// Rendering glue: a model/key/path can have traffic but no rejections at
-// all, in which case the timeline endpoint has no entry for it. The chart is
-// always shown, so clone the source day/segment grid with zero counts.
-function buildZeroRejectionGrid(sourceDays: SegmentDayGrid[]): RejectionDayData[] {
-  return sourceDays.map(day => ({
-    date: day.date,
-    start_segment: day.start_segment,
-    segments: day.segments.map(() => ({ gate_rejections: 0, deadline_rejections: 0, kv_guard_rejections: 0, total_requests: 0 })),
-  }))
+// The grid without counts: drawn while the lane loads, and for a model or key the two
+// reads do not both know (each covers its own moment).
+function buildEmptySeries(sourceDays: SegmentDayGrid[]): UnsuccessfulRequestsSeries {
+  return {
+    total_requests: 0,
+    unsuccessful_requests: 0,
+    unsuccessful_percent: null,
+    unsuccessful_requests_by_reason: [],
+    days: sourceDays.map(day => ({
+      date: day.date,
+      start_segment: day.start_segment,
+      segments: day.segments.map(() => ({
+        total_requests: 0,
+        unsuccessful_requests: 0,
+        unsuccessful_percent: null,
+        unsuccessful_requests_by_reason: {},
+      })),
+    })),
+  }
 }
 
 // Row ordering: model view lists LLMs alphabetically, then non-LLM models
@@ -486,7 +495,7 @@ watch(viewDays, (v) => {
   fetchTokenUsage(v)
   fetchPassthroughRequestUsage(v)
   fetchGpuPowerUsage(v)
-  fetchRejectionsTimeline(v)
+  fetchUnsuccessfulRequestsTimeline(v)
   fetchKvCacheUtilization(v)
   fetchPrefixCacheHitRate(v)
 }, { immediate: true })
@@ -495,7 +504,7 @@ function refresh() {
   fetchTokenUsage(viewDays.value)
   fetchPassthroughRequestUsage(viewDays.value)
   fetchGpuPowerUsage(viewDays.value)
-  fetchRejectionsTimeline(viewDays.value)
+  fetchUnsuccessfulRequestsTimeline(viewDays.value)
   fetchKvCacheUtilization(viewDays.value)
   fetchPrefixCacheHitRate(viewDays.value)
 }

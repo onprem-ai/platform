@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import require_user
 from control_plane.database import get_session
-from control_plane.metrics_rejections import router as metrics_rejections_router
+from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
 from control_plane.metrics_usage import router as metrics_usage_router
 from control_plane.models import ControlPlaneSettingsRow
 
@@ -63,7 +63,7 @@ async def usage_api(tmp_path: Path):
 
     application = FastAPI()
     application.include_router(metrics_usage_router)
-    application.include_router(metrics_rejections_router)
+    application.include_router(metrics_unsuccessful_requests_router)
 
     async def override_session() -> AsyncSession:
         async with session_factory() as session:
@@ -196,7 +196,7 @@ async def test_a_control_plane_without_a_metrics_store_says_so(usage_api) -> Non
         "/api/v1/usage/gateway/token-usage",
         "/api/v1/usage/gateway/passthrough-request-usage",
         "/api/v1/usage/gpu/power-usage",
-        "/api/v1/usage/gateway/rejections-timeline",
+        "/api/v1/usage/gateway/unsuccessful-requests-timeline",
         "/api/v1/usage/gateway/kv-cache-utilization",
         "/api/v1/usage/prefix-cache-hit-rate",
     ):

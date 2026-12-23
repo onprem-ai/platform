@@ -132,60 +132,39 @@ export interface PrefixCacheHitRateResponse {
   by_model: RoutingModelPrefixCacheFigures[]
 }
 
-export interface RejectionSegment {
-  gate_rejections: number
-  deadline_rejections: number
-  kv_guard_rejections: number
+export interface UnsuccessfulRequestsSegment {
+  /** All requests of the segment, the successful ones included. */
   total_requests: number
+  unsuccessful_requests: number
+  /** Null when the segment has no requests. */
+  unsuccessful_percent: number | null
+  unsuccessful_requests_by_reason: Record<string, number>
 }
 
-export interface RejectionDayData {
+export interface UnsuccessfulRequestsDayData {
   date: string
   start_segment: number
-  segments: RejectionSegment[]
+  segments: UnsuccessfulRequestsSegment[]
 }
 
-export interface RoutingModelRejectionSeries {
-  routing_model_id: string
-  days: RejectionDayData[]
-  gate_total: number
-  deadline_total: number
-  kv_guard_total: number
+export interface UnsuccessfulRequestsSeries {
+  total_requests: number
+  unsuccessful_requests: number
+  unsuccessful_percent: number | null
+  /** The most frequent reason first. */
+  unsuccessful_requests_by_reason: { reason: string; total: number }[]
+  days: UnsuccessfulRequestsDayData[]
 }
 
-export interface ApiGatewayKeyRejectionSeries {
-  api_gateway_key_name: string
-  days: RejectionDayData[]
-  gate_total: number
-  deadline_total: number
-  kv_guard_total: number
+export interface TrafficFamilyUnsuccessfulRequests {
+  total: UnsuccessfulRequestsSeries
+  by_routing_model_id: (UnsuccessfulRequestsSeries & { routing_model_id: string })[]
+  by_api_gateway_key_name: (UnsuccessfulRequestsSeries & { api_gateway_key_name: string })[]
 }
 
-// No deadline_total: the first-token deadline exists only in the translated-Messages
-// path, so the non-/v1 ingresses structurally never record one.
-export interface RoutingModelPassthroughRejectionSeries {
-  routing_model_id: string
-  days: RejectionDayData[]
-  gate_total: number
-  kv_guard_total: number
-}
-
-export interface AggregateRejectionSeries {
-  days: RejectionDayData[]
-  gate_total: number
-  deadline_total: number
-  kv_guard_total: number
-}
-
-export interface RejectionsTimelineResponse {
-  /** Every refusal in the window by its reason, the most refused first. */
-  rejections_by_reason: { reason: string; total: number }[]
-  by_model: RoutingModelRejectionSeries[]
-  by_api_gateway_key_name: ApiGatewayKeyRejectionSeries[]
-  by_routing_model_id: RoutingModelPassthroughRejectionSeries[]
-  passthrough_by_api_gateway_key_name: ApiGatewayKeyRejectionSeries[]
-  llm_total: AggregateRejectionSeries
-  passthrough_total: AggregateRejectionSeries
+export interface UnsuccessfulRequestsTimelineResponse {
+  llm: TrafficFamilyUnsuccessfulRequests
+  passthrough: TrafficFamilyUnsuccessfulRequests
   segment_minutes: number
   timezone: string
 }
@@ -256,23 +235,23 @@ export function useMonitoring() {
     }
   }
 
-  // Rejections timeline (per-segment gate/deadline bars). Same independent
+  // Unsuccessful requests timeline (per segment, by reason). Same independent
   // error convention as passthrough-request-usage above: a failure here must not
   // clobber the token-usage card's error state.
-  const rejectionsTimeline: Ref<RejectionsTimelineResponse | null> = ref(null)
-  const rejectionsTimelineError: Ref<string | null> = ref(null)
+  const unsuccessfulRequestsTimeline: Ref<UnsuccessfulRequestsTimelineResponse | null> = ref(null)
+  const unsuccessfulRequestsTimelineError: Ref<string | null> = ref(null)
 
-  const fetchRejectionsTimeline = async (days: number = 3): Promise<void> => {
-    rejectionsTimelineError.value = null
+  const fetchUnsuccessfulRequestsTimeline = async (days: number = 3): Promise<void> => {
+    unsuccessfulRequestsTimelineError.value = null
     try {
-      const response = await axios.get<RejectionsTimelineResponse>(
-        `${API_BASE}/gateway/rejections-timeline`,
+      const response = await axios.get<UnsuccessfulRequestsTimelineResponse>(
+        `${API_BASE}/gateway/unsuccessful-requests-timeline`,
         { params: { days, include_segments: true } },
       )
-      rejectionsTimeline.value = response.data
+      unsuccessfulRequestsTimeline.value = response.data
     } catch (err: unknown) {
-      rejectionsTimelineError.value = formatApiErrorWithReport(err)
-      console.error('Failed to fetch rejections timeline:', err)
+      unsuccessfulRequestsTimelineError.value = formatApiErrorWithReport(err)
+      console.error('Failed to fetch unsuccessful requests timeline:', err)
     }
   }
 
@@ -330,9 +309,9 @@ export function useMonitoring() {
     gpuPowerUsage,
     gpuPowerUsageError,
     fetchGpuPowerUsage,
-    rejectionsTimeline,
-    rejectionsTimelineError,
-    fetchRejectionsTimeline,
+    unsuccessfulRequestsTimeline,
+    unsuccessfulRequestsTimelineError,
+    fetchUnsuccessfulRequestsTimeline,
     kvCacheUtilization,
     kvCacheUtilizationError,
     fetchKvCacheUtilization,

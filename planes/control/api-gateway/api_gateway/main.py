@@ -1589,7 +1589,11 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
     try:
         body = await _request_body(request)
     except RequestTooLarge as error:
-        gateway_metrics.rejection(reason=RejectionReason.REQUEST_TOO_LARGE, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.REQUEST_TOO_LARGE,
+            operation=operation,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(path, 413, str(error), RejectionReason.REQUEST_TOO_LARGE)
 
     accounting = RequestAccounting(
@@ -1625,6 +1629,8 @@ async def route_request_by_model_name(operation_path: str, request: Request) -> 
         # unlike a deployed model with no replica ready right now (503, retry).
         accounting.rejected(RejectionReason.NO_SUCH_ROUTE)
         return _refusal(path, 404, unknown, RejectionReason.NO_SUCH_ROUTE)
+    if registry.is_known_model_name(routing_model_id):
+        accounting.record_routing_model(routing_model_id)
 
     if path.split("?", 1)[0] == "/v1/messages":
         # The Messages API is the one protocol the gateway may have to translate, because
@@ -1783,7 +1789,11 @@ async def _debug_request(
     # One fixed operation label: the remaining path is client-controlled and unbounded.
     operation = "debug"
     if not (port.isdigit() and port[0] != "0" and 1 <= int(port) <= 65535):
-        gateway_metrics.rejection(reason=RejectionReason.INVALID_REQUEST, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.INVALID_REQUEST,
+            operation=operation,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(
             path,
             400,
@@ -1796,7 +1806,11 @@ async def _debug_request(
     try:
         body = await _request_body(request)
     except RequestTooLarge as error:
-        gateway_metrics.rejection(reason=RejectionReason.REQUEST_TOO_LARGE, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.REQUEST_TOO_LARGE,
+            operation=operation,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(path, 413, str(error), RejectionReason.REQUEST_TOO_LARGE)
     accounting = RequestAccounting(
         metrics=gateway_metrics,
@@ -1871,7 +1885,11 @@ async def route_by_model_path_prefix(
     if declared is None and routing_model_id in GATEWAY_OWN_PATH_SEGMENTS:
         # The gateway's own first segment with a method or a shape none of its routes
         # takes (GET /v1/chat/completions): the gateway has no such route.
-        gateway_metrics.rejection(reason=RejectionReason.NO_SUCH_ROUTE, operation="unrouted")
+        gateway_metrics.rejection(
+            reason=RejectionReason.NO_SUCH_ROUTE,
+            operation="unrouted",
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(
             path,
             404,
@@ -1882,13 +1900,24 @@ async def route_by_model_path_prefix(
     if declared is None and registry.model_unknown_reason(routing_model_id) is not None:
         # No declared path matches and no deployed model has this first segment as its
         # name: this gateway has no route for the path at all.
-        gateway_metrics.rejection(reason=RejectionReason.NO_SUCH_ROUTE, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.NO_SUCH_ROUTE,
+            operation=operation,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(
             path, 404, _no_such_path_message(request.url.path), RejectionReason.NO_SUCH_ROUTE
         )
+    known_model = registry.is_known_model_name(routing_model_id)
+    model_label = routed_model_label(routing_model_id, matched_a_route=known_model)
     unroutable = registry.model_not_routable_reason(routing_model_id)
     if unroutable is not None:
-        gateway_metrics.rejection(reason=RejectionReason.MODEL_NOT_AVAILABLE, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.MODEL_NOT_AVAILABLE,
+            operation=operation,
+            routing_model_id=model_label,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         logger.info(
             "No routable replica for path prefix %r requested on %s: %s",
             routing_model_id,
@@ -1899,7 +1928,12 @@ async def route_by_model_path_prefix(
     try:
         body = await _request_body(request)
     except RequestTooLarge as error:
-        gateway_metrics.rejection(reason=RejectionReason.REQUEST_TOO_LARGE, operation=operation)
+        gateway_metrics.rejection(
+            reason=RejectionReason.REQUEST_TOO_LARGE,
+            operation=operation,
+            routing_model_id=model_label,
+            api_gateway_key_name=api_gateway_key_name,
+        )
         return _refusal(path, 413, str(error), RejectionReason.REQUEST_TOO_LARGE)
     accounting = RequestAccounting(
         metrics=gateway_metrics,
@@ -1909,6 +1943,7 @@ async def route_by_model_path_prefix(
         started_at=started_at,
         api_gateway_key_name=api_gateway_key_name,
     )
+    accounting.record_routing_model(model_label)
     # The prefix is stripped and the remainder is the engine's path: "/{prefix}" alone
     # forwards "/", and "/{prefix}/v1/audio" forwards "/v1/audio". A remainder the
     # endpoint picker reads (an OpenAI completions path) is routed by it like the same

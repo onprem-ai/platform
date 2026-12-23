@@ -53,6 +53,9 @@ _SHAPE_KEYS_SHOWN = 40
 #: optional fields are null, few enough to stay cheap.
 _SHAPE_ITEMS_MERGED = 20
 
+#: The missing fields one answer names; an expression rarely has more.
+_MISSING_FIELDS_NAMED = 10
+
 #: How often one search is started: a child that ended before it read the answer said
 #: nothing about the expression, so it is started once more.
 _CHILD_STARTS = 2
@@ -61,8 +64,12 @@ _CHILD_STARTS = 2
 _CONCURRENT_SEARCHES = asyncio.Semaphore(4)
 
 #: The child: reads {"expression", "answer", "limit"} as JSON on standard input and
-#: writes one JSON object: {"selected": ...}, {"too_large": n} or {"problem": "..."}.
-#: It imports nothing but the standard library and jmespath.
+#: writes one JSON object: {"missing_fields": [...], "selected": ...}, {"too_large": n}
+#: or {"problem": "..."}. It imports nothing but the standard library and jmespath.
+#:
+#: JMESPath answers null both for a field that is null and for one that does not exist.
+#: The interpreter below also notes each field of the expression that was looked up in
+#: at least one object and was a key of none of them.
 #:
 #: The child caps its own CPU time and address space as its first act. We do not set
 #: the limits with ``preexec_fn``: that runs Python in the forked copy of the control
@@ -77,9 +84,20 @@ resource.setrlimit(
 import json, sys
 import jmespath
 from jmespath.exceptions import JMESPathError
+from jmespath.visitor import TreeInterpreter
 request = json.load(sys.stdin)
+found, missed = set(), {{}}
+class NotingInterpreter(TreeInterpreter):
+    def visit_field(self, node, value):
+        if isinstance(value, dict):
+            if node["value"] in value:
+                found.add(id(node))
+            elif value and id(node) not in missed:
+                missed[id(node)] = (node["value"], list(value)[:{_SHAPE_KEYS_SHOWN}])
+        return super().visit_field(node, value)
 try:
-    selected = jmespath.search(request["expression"], request["answer"])
+    parsed = jmespath.compile(request["expression"]).parsed
+    selected = NotingInterpreter().visit(parsed, request["answer"])
     text = json.dumps(selected, separators=(",", ":"))
 except JMESPathError as error:
     sys.stdout.write(json.dumps({{"problem": str(error)}}))
@@ -91,8 +109,47 @@ else:
     if len(text) > request["limit"]:
         sys.stdout.write(json.dumps({{"too_large": len(text)}}))
     else:
-        sys.stdout.write('{{"selected":' + text + "}}")
+        missing = {{}}
+        for node_id, (name, fields_there) in missed.items():
+            if node_id not in found:
+                missing.setdefault(name, fields_there)
+        named = [
+            {{"name": name, "fields_there": fields_there}}
+            for name, fields_there in list(missing.items())[:{_MISSING_FIELDS_NAMED}]
+        ]
+        sys.stdout.write('{{"missing_fields":' + json.dumps(named) + ',"selected":' + text + "}}")
 """
+
+
+class MissingField(BaseModel):
+    """A field the expression names that no object it was looked up in has."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    name: str
+    #: The keys of the first object it was looked up in.
+    fields_there: list[str]
+
+
+class Selection(BaseModel):
+    """What an expression selected, and the fields it names that are not there."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    selected: Any
+    missing_fields: list[MissingField]
+
+
+def missing_fields_words(missing_fields: list[MissingField]) -> str:
+    """The missing fields as one sentence each, naming what is there instead."""
+    by_fields_there: dict[tuple[str, ...], list[str]] = {}
+    for field in missing_fields:
+        by_fields_there.setdefault(tuple(field.fields_there), []).append(field.name)
+    return " ".join(
+        f"No such field here: {', '.join(f'`{name}`' for name in names)}. "
+        f"Fields there: {', '.join(fields_there)}."
+        for fields_there, names in by_fields_there.items()
+    )
 
 
 class JmespathSelectionError(Exception):
@@ -202,8 +259,8 @@ async def _search_in_child(request: bytes) -> _EndedSearch:
     )
 
 
-async def select(answer: Any, expression: str, *, maximum_characters: int) -> Any:
-    """The part of ``answer`` that ``expression`` selects.
+async def select(answer: Any, expression: str, *, maximum_characters: int) -> Selection:
+    """The part of ``answer`` that ``expression`` selects, with the fields it misses.
 
     Raises `JmespathSelectionError` when the expression fails on this answer, its
     selection is larger than ``maximum_characters`` of compact JSON, or it uses more
@@ -238,7 +295,7 @@ async def select(answer: Any, expression: str, *, maximum_characters: int) -> An
             f"the selection is {outcome['too_large']} characters, more than the "
             f"{maximum_characters} one tool result carries; select fewer fields or items"
         )
-    return outcome["selected"]
+    return Selection.model_validate(outcome)
 
 
 #: A comparison with a bare word: in JMESPath a bare word is a field, so

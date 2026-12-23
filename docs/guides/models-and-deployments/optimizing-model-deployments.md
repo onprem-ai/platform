@@ -58,8 +58,8 @@ The API gateway reads them from each replica's engine every 15 seconds and store
 | KV cache size in tokens | `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{inference_service_replica_id="<id>"}` |
 | Requests computed at once, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_running{inference_service_replica_id="<id>"}[5m])` |
 | Requests waiting in the engine, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_waiting{inference_service_replica_id="<id>"}[5m])` |
-| Preemptions in the window | `increase(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
-| Speculative acceptance rate (0 to 1) | `increase(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
+| Preemptions in the window | `increase_pure(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
+| Speculative acceptance rate (0 to 1) | `increase_pure(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase_pure(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
 
 - Waiting requests with a KV cache near 1 mean that memory limits the replica. Waiting requests with a KV cache far below 1 mean that the engine's limit on parallel requests does.
 - Preemptions cost work twice: the engine drops a request's KV cache and computes it again. More than a few in a probe mean that the KV cache is too small for the load.

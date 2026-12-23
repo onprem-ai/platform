@@ -144,9 +144,9 @@ class LogSelector(BaseModel):
         max_length=64,
         description=(
             "What this replica's containers print, live, never kept: newest lines, or since "
-            "to until; each with UTC time. Replaced containers: gone. Mostly health and "
-            "metrics checks; to skip them: pattern 'GET /(health|metrics) ', invert_match "
-            "true. Needs replica running, inference node connected. Its start: deployment "
+            "to until; each with UTC time. Replaced containers: gone. Without a pattern, "
+            "answered health and metrics checks are left out and counted "
+            "(health_check_lines_left_out); pattern '.' keeps them. Needs replica running, inference node connected. Its start: deployment "
             "log (console_log_stream_id)."
         ),
     )
@@ -387,9 +387,17 @@ class ReadLogAnswer(BaseModel):
     matched_line_count: int = Field(
         description=(
             "Every line the pattern selected, without a pattern every line (after "
-            "after_line_number), also those "
+            "after_line_number) but health_check_lines_left_out, also those "
             "head_lines, tail_lines or the answer's limit left out, like grep -c."
         )
+    )
+    health_check_lines_left_out: int = Field(
+        default=0,
+        description=(
+            "A replica's output read without a pattern: how many lines of health and "
+            "metrics checks answered with 200 are not in lines. A failed check is never "
+            "left out. pattern '.' reads every line. 0 for every other log."
+        ),
     )
     scanned_line_count: int = Field(
         description="The lines read (after after_line_number): the whole rest of the log."
@@ -466,6 +474,7 @@ class _Selection(BaseModel):
     kept: list[_Line]
     match_numbers: list[int]
     matched_line_count: int
+    health_check_lines_left_out: int
     scanned_line_count: int
     #: The selected lines head_lines or tail_lines left out; 0 without either.
     #: The line after which the answer was full: the next read starts there.
@@ -505,6 +514,13 @@ def _selects(pattern: regex.Pattern[str] | None, request: ReadLogRequest, text: 
     return found != request.invert_match
 
 
+#: An engine's access log line of a health or metrics check answered with 200: the status
+#: ends the line, after the path, the protocol and, in some engines, the caller's address.
+_ANSWERED_HEALTH_CHECK = regex.compile(
+    r"\bGET /(?:health|metrics)(?: HTTP/[\d.]+)?\"? (?:\S+ )?200(?: OK)?\s*$"
+)
+
+
 def _whole_line(raw: str) -> tuple[None, str]:
     """A line of a host_log or of a replica's output: whole, because it names its program
     itself, after its time."""
@@ -530,6 +546,12 @@ class _Pass:
         self.matches: deque[int] = deque()
         #: For each kept match still collecting, how many lines after it are wanted.
         self.after_wanted: dict[int, int] = {}
+        #: Answered health checks are most of a replica's output and say nothing about a
+        #: failure. A caller with a pattern said what it wants, so nothing is left out.
+        self.leaves_health_checks_out = (
+            request.log.inference_service_replica_id is not None and request.pattern is None
+        )
+        self.health_checks_left_out = 0
         self.matched = 0
         self.scanned = 0
         #: No more matches are kept: head_lines is reached, or the answer is full.
@@ -541,6 +563,9 @@ class _Pass:
 
     def take(self, number: int, raw: str) -> None:
         self.scanned += 1
+        if self.leaves_health_checks_out and _ANSWERED_HEALTH_CHECK.search(raw) is not None:
+            self.health_checks_left_out += 1
+            return
         source, text = self.split(raw)
         line = _Line(line_number=number, output_source=source, text=text)
         is_match = _selects(self.pattern, self.request, text)
@@ -583,6 +608,7 @@ class _Pass:
             kept=[self.kept[number] for number in sorted(self.kept)],
             match_numbers=list(self.matches),
             matched_line_count=self.matched,
+            health_check_lines_left_out=self.health_checks_left_out,
             scanned_line_count=self.scanned,
             cut_after_line_number=self.cut_after,
         )
@@ -623,6 +649,7 @@ def _answer_of(
         log=read_request.log,
         lines=answered,
         matched_line_count=selection.matched_line_count,
+        health_check_lines_left_out=selection.health_check_lines_left_out,
         scanned_line_count=selection.scanned_line_count,
         truncated=reason is not None,
         truncation_reason=reason,
@@ -813,6 +840,8 @@ async def read_log(
     invert_match) selects lines, every line without one; head_lines or tail_lines keep
     the first or last N of them; context_lines adds up to N lines around each kept one
     (written `12-text`). "pattern": "error", "tail_lines": 20 is grep error | tail -n 20.
+    A replica's output read without a pattern leaves out its answered health and metrics
+    checks and counts them (health_check_lines_left_out).
     An answer holds at most 2000 lines and 256 KiB of text; a longer one is cut,
     truncated is true and truncation_reason says how to read on (after_line_number).
     Secrets were removed on the inference node before a line left it, so a pattern never

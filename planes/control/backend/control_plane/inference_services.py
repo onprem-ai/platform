@@ -98,6 +98,7 @@ from control_plane.gpu_memory_allocation import (
     GpuVramLedgerEntry,
     read_gpu_vram_ledgers,
     engine_usable_vram_bytes_by_gpu_uuid,
+    gib_words,
     vram_drafted_by_leaving_replicas,
 )
 from control_plane.catalog_checksums import CatalogChecksumsError, require_safe_catalog_path
@@ -1372,6 +1373,13 @@ class ProposeReplicaPlacementResponse(BaseModel):
     # How many more replicas fit on eligible GPUs once the list and the proposed
     # replicas are counted: the most the operator can still add automatically.
     replicas_that_still_fit: int
+    nothing_fits_reason: str | None = Field(
+        description=(
+            "Why no replica (or not as many as replica_count_to_add) can be placed "
+            "automatically, over all inference nodes; null when they can. A deploy that "
+            "names its GPUs stays possible, with warnings."
+        )
+    )
     # Every running inference service of this deploy profile, oldest first: the ones
     # whose replicas the list can set instead of deploying a new service. Empty when
     # none runs.
@@ -1382,6 +1390,10 @@ class ProposeReplicaPlacementResponse(BaseModel):
     # Why the ticked GPUs cannot be added as replicas, in operator words; None when
     # ``selected_replicas`` can be added.
     selection_unusable_reason: str | None
+
+
+#: How many inference nodes the one reason for "nothing fits" names; the rest are counted.
+_NOTHING_FITS_NODES_NAMED = 5
 
 
 def _inference_node_unusable_reasons(
@@ -1898,9 +1910,62 @@ async def propose_replica_placement(
         draft_replicas=draft_views,
         proposed_replicas=proposed,
         replicas_that_still_fit=replicas_that_still_fit,
+        nothing_fits_reason=(
+            _nothing_fits_reason(
+                node_views,
+                gpu_count_per_replica=gpu_count_per_replica,
+                vram_allocated_bytes_per_gpu=booking,
+            )
+            if replicas_that_still_fit == 0
+            and (not proposed or len(proposed) < placement_request.replica_count_to_add)
+            else None
+        ),
         existing_inference_services=existing_services,
         selected_replicas=selected_replicas,
         selection_unusable_reason=selection_unusable_reason,
+    )
+
+
+def _nothing_fits_reason(
+    node_views: list[PlacementInferenceNodeView],
+    *,
+    gpu_count_per_replica: int,
+    vram_allocated_bytes_per_gpu: int,
+) -> str:
+    """Why automatic placement finds no room for one more replica, in operator words:
+    what a replica needs, then each inference node's own reason."""
+    if gpu_count_per_replica <= 0:
+        return (
+            "This model runs on no GPU, and automatic placement places models on GPUs only. "
+            "Name the inference node in the deploy."
+        )
+    if not node_views:
+        return "No inference node is registered. Add one under Servers."
+    reasons: list[str] = []
+    for node in node_views[:_NOTHING_FITS_NODES_NAMED]:
+        if node.unusable_reasons:
+            reasons.append("; ".join(node.unusable_reasons))
+            continue
+        if not node.gpus:
+            reasons.append(f"{node.display_name} has no GPU")
+            continue
+        if node.maintenance_note is not None:
+            reasons.append(f"{node.display_name} is in maintenance")
+            continue
+        usable = sum(1 for gpu in node.gpus if gpu.suitable)
+        why = list(
+            dict.fromkeys(reason for gpu in node.gpus for reason in gpu.ineligibility_reasons)
+        )
+        reasons.append(
+            f"{node.display_name}: {usable} of {len(node.gpus)} GPUs can take it"
+            + (f" ({'; '.join(why)})" if why else "")
+        )
+    more = len(node_views) - _NOTHING_FITS_NODES_NAMED
+    if more > 0:
+        reasons.append(f"{more} more inference nodes have no room either")
+    return (
+        f"No replica fits: each needs {gpu_count_per_replica} GPU(s) of one inference node "
+        f"with {gib_words(vram_allocated_bytes_per_gpu)} free on each. {'. '.join(reasons)}."
     )
 
 

@@ -40,6 +40,15 @@ from control_plane.victoria_metrics import (
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 
+#: What a caller writing its own query is told. A counter's series begins with its first
+#: event, and increase() takes that first value as the starting point
+#: (metrics_segment_grid.py).
+QUERY_DESCRIPTION = (
+    "A PromQL/MetricsQL expression. Growth of a counter: increase_pure(m[1h]), not "
+    "increase(): that one drops the first value of a new series, so the first event of "
+    "a new replica, key or reason is missing."
+)
+
 #: The most metrics one list answers; ``total_matching`` says how many matched.
 METRICS_LIMIT = 500
 
@@ -200,7 +209,7 @@ def _time_of(name: str, value: float | str) -> datetime:
 @router.get("/query", **admin_ui())
 async def query_metrics(
     request: Request,
-    query: Annotated[str, Query(min_length=1, description="A PromQL/MetricsQL expression.")],
+    query: Annotated[str, Query(min_length=1, description=QUERY_DESCRIPTION)],
     _user: None = Depends(require_permission(Permission.METRICS_READ)),
 ) -> MetricQueryResponse:
     """Run one instant PromQL/MetricsQL query against the metrics store, evaluated now.
@@ -220,7 +229,7 @@ async def query_metrics(
 @router.get("/query-range", **admin_ui())
 async def query_metrics_range(
     request: Request,
-    query: Annotated[str, Query(min_length=1, description="A PromQL/MetricsQL expression.")],
+    query: Annotated[str, Query(min_length=1, description=QUERY_DESCRIPTION)],
     start: Annotated[
         float | str,
         Query(

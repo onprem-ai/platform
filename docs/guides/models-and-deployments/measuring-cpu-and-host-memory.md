@@ -103,8 +103,8 @@ quantile_over_time(0.5, rate(onprem_ai_inference_service_replica_container_cpu_u
 Throttled share of the run, the time held back by the limit against the CPU time used:
 
 ```
-increase(onprem_ai_inference_service_replica_container_cpu_throttled_seconds_total{inference_service_replica_id="<id>"}[2h])
-  / increase(onprem_ai_inference_service_replica_container_cpu_usage_seconds_total{inference_service_replica_id="<id>"}[2h])
+increase_pure(onprem_ai_inference_service_replica_container_cpu_throttled_seconds_total{inference_service_replica_id="<id>"}[2h])
+  / increase_pure(onprem_ai_inference_service_replica_container_cpu_usage_seconds_total{inference_service_replica_id="<id>"}[2h])
 ```
 
 Host memory, the peak:
@@ -116,8 +116,8 @@ max_over_time(onprem_ai_inference_service_replica_container_memory_used_bytes{in
 Memory limit hits and out-of-memory kills, both must be 0:
 
 ```
-increase(onprem_ai_inference_service_replica_container_memory_limit_hits_total{inference_service_replica_id="<id>"}[2h])
-increase(onprem_ai_inference_service_replica_container_oom_kills_total{inference_service_replica_id="<id>"}[2h])
+increase_pure(onprem_ai_inference_service_replica_container_memory_limit_hits_total{inference_service_replica_id="<id>"}[2h])
+increase_pure(onprem_ai_inference_service_replica_container_oom_kills_total{inference_service_replica_id="<id>"}[2h])
 ```
 
 Run each query once for the start-up window and once for the benchmark's window. When a

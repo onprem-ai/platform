@@ -65,7 +65,7 @@ describe('a source-mapped stack', () => {
     const { fetchFile } = fetching(servedFiles())
     const translated = await withSourceStack(report, (stack) => sourceMappedStack(stack, fetchFile))
     expect([translated.source_file, translated.source_line]).toEqual(['src/components/NodeCards.vue', 212])
-    const stackFile = translated.files.find((file) => file.name === 'stack-trace.txt')!
+    const stackFile = translated.files.find((file) => file.name === 'stack_trace.txt')!
     expect(stackFile.text).toContain('src/components/NodeCards.vue:212:9')
     expect(stackFile.text).toContain('As the browser gave it:')
     expect(stackFile.text).toContain(`${SCRIPT}:1:48213`)

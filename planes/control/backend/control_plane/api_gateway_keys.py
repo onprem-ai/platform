@@ -461,6 +461,8 @@ async def create_api_gateway_key(
     through the API gateway. The key's creator is the account the control plane API key
     acts as, and the audit record also names the control plane API key itself. An API
     gateway key reaches only the API gateway; it never reaches the control plane's API.
+    The API gateway reads new keys once a second: for about 2 seconds after this answer
+    it can refuse the key with HTTP 401, so wait or retry before calling the key wrong.
     A name is taken once and forever, so a retried create is refused with 409 naming
     the key that holds it."""
     existing = await database_session.scalar(
@@ -554,7 +556,7 @@ async def revoke_api_gateway_key(
     _administrator: Annotated[User, Depends(require_permission(Permission.API_GATEWAY_KEYS_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ApiGatewayKeyView:
-    """Stop a key from working, everywhere, on the next request.
+    """Stop a key from working at every API gateway, within about 2 seconds.
 
     Idempotent: revoking a revoked key returns the key as it is, because the state the
     caller asked for is already the truth.

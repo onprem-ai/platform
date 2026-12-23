@@ -110,7 +110,7 @@ def test_the_report_carries_the_frame_and_no_key() -> None:
     assert report.source_function == "_raised"
     dumped = report.model_dump_json()
     assert CLIENT_KEY not in dumped
-    assert [package_file.name for package_file in report.files] == ["stack-trace.txt"]
+    assert [package_file.name for package_file in report.files] == ["stack_trace.txt"]
 
 
 @pytest.mark.parametrize(

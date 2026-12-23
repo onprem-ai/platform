@@ -40,3 +40,11 @@ A request may take up to 10 minutes, and the gateway keeps it alive while the mo
 ## Where the Numbers Appear
 
 The gateway counts every refusal in its metrics, one series per reason: `onprem_ai_api_gateway_rejections_total`. The **Usage** page and the APIs page show request and token usage per model and per API gateway key.
+
+The **Usage** page also shows every request without a usable answer, in total, per model and per API gateway key. The bar has three colors:
+
+- **Red, engine failure**: the engine or the connection to it failed, or the answer broke off.
+- **Orange, limit reached**: the platform was over capacity, the first token came too late, or the request was too large.
+- **Gray, other**: for example an unknown model name, a model that is not available, a wrong API gateway key, or a client that left.
+
+Point at a bar to see each reason with its count. The percentage is the share of all requests. A request for an unknown model name, or without a valid key, counts in the total only.

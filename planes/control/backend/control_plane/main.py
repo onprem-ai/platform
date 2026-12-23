@@ -44,7 +44,7 @@ from control_plane.metrics_inference_node_samples import (
     router as metrics_inference_node_samples_router,
 )
 from control_plane.metrics_queries import router as metrics_queries_router
-from control_plane.metrics_rejections import router as metrics_rejections_router
+from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
 from control_plane.metrics_usage import router as metrics_usage_router
 from control_plane.log_expectations import log_expected_exception
 from control_plane.outbound_http import external_http_client, internal_service_http_client
@@ -1352,7 +1352,7 @@ fastapi_app.include_router(env_files_router)
 fastapi_app.include_router(service_uptime_router)
 fastapi_app.include_router(service_uptime_timeline_router)
 fastapi_app.include_router(metrics_usage_router)
-fastapi_app.include_router(metrics_rejections_router)
+fastapi_app.include_router(metrics_unsuccessful_requests_router)
 fastapi_app.include_router(metrics_queries_router)
 fastapi_app.include_router(prometheus_api_router)
 fastapi_app.include_router(devops_agent_router)

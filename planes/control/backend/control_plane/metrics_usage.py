@@ -17,8 +17,8 @@ series through vmagent:
 All four share the window math: the day range a caller names maps to one segment size
 (a range outside the map is refused, never silently re-segmented), days align to the
 operator-configured timezone, and each segment carries the rollup over exactly its own
-span, the still-running newest segment included (``metrics_segment_grid``). The rejections timeline reads the same store and joins these in
-``metrics_rejections.py``.
+span, the still-running newest segment included (``metrics_segment_grid``). The unsuccessful requests timeline reads the same store and joins these in
+``metrics_unsuccessful_requests.py``.
 """
 
 import asyncio

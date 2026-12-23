@@ -79,7 +79,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
-from control_plane.metrics_rejections import RECENT_TRAFFIC_WINDOW_MINUTES
+from control_plane.metrics_unsuccessful_requests import RECENT_TRAFFIC_WINDOW_MINUTES
 from control_plane.models import (
     DesiredInferenceServiceRow,
     SmokeTestFailureRow,

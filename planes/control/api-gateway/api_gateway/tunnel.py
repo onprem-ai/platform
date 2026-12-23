@@ -1084,6 +1084,14 @@ class InferenceTunnelRegistry:
             + self._served_models_phrase()
         )
 
+    def is_known_model_name(self, routing_model_id: str) -> bool:
+        """Whether the name is certainly a deployed model's, so a metric may carry it as a
+        label: a replica serves it, or the control plane wants one. False when the gateway
+        cannot tell: the name is then client input, of any size and variety."""
+        return bool(self._routes_by_routing_model_id.get(routing_model_id)) or (
+            self.is_deployed(routing_model_id) is True
+        )
+
     def model_unknown_reason(self, routing_model_id: str) -> str | None:
         """Why this API gateway has no route at all for the model name (nobody deployed
         a model with it), or None when the name is deployed or the gateway cannot tell."""

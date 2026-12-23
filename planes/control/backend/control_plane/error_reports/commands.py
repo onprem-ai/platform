@@ -159,6 +159,7 @@ class ListErrorReportsRequest(ErrorReportFilters):
         default=None,
         strict=False,
         description=(
+            f"{RELATIVE_MOMENT_HINT} "
             "Only reports that occurred strictly after this moment (ISO 8601 date-time, "
             "with its UTC offset). Combine with occurred_before for a time window; pass "
             "the occurred_at of the newest report already seen to fetch only newer "
@@ -277,6 +278,7 @@ class OverviewErrorReportsRequest(ErrorReportFilters):
         default=None,
         strict=False,
         description=(
+            f"{RELATIVE_MOMENT_HINT} "
             "Only reports that occurred strictly after this moment (ISO 8601 date-time, "
             "with its UTC offset). Combine with occurred_before for a time window. Omit "
             "for no lower bound."

@@ -368,9 +368,6 @@ class Settings(BaseSettings):
         alias="INFERENCE_NODE_SESSION_LEASE_RENEWAL_SECONDS_LEFT",
         gt=0,
     )
-    inference_node_reconnecting_after_seconds: float = Field(
-        default=5, alias="INFERENCE_NODE_RECONNECTING_AFTER_SECONDS", gt=0
-    )
     inference_node_lost_after_seconds: int = Field(
         default=900, alias="INFERENCE_NODE_LOST_AFTER_SECONDS"
     )

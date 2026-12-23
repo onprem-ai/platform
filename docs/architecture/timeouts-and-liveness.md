@@ -153,7 +153,7 @@ connection lost (the API gateway withdraws the node's routes at once).
 |---|---|---|---|
 | Path between node and control-plane machine dies silently (management stream or inference API tunnel) | both ends' heartbeat | about 9 to 10 s (3 missed 3 s heartbeats) | `HEARTBEAT_INTERVAL_SECONDS`, `HEARTBEAT_MISSES_BEFORE_DEAD`; `heartbeatInterval`, `heartbeatMisses` |
 | Tunnel session ends | gateway (counts the end, withdraws routes) and node (reconnects) | at once | `tunnel.py`, `inferenceapitunnel/run.go` |
-| Node stops talking to the control plane | control plane (session lease) | reconnecting after 5 s, lease 60 s, lost after 900 s | `config.py` `inference_node_session_lease_duration_seconds`, `inference_node_reconnecting_after_seconds`, `inference_node_lost_after_seconds` |
+| Node stops talking to the control plane | control plane (session lease) | silent for about 9 to 10 s ends the session (heartbeat); reconnecting for 60 s after the end, then disconnected, lost after 900 s | `HEARTBEAT_INTERVAL_SECONDS`, `HEARTBEAT_MISSES_BEFORE_DEAD`; `config.py` `inference_node_session_lease_duration_seconds`, `inference_node_lost_after_seconds`; `software_updates/connection_status.py` `reconnecting_window_seconds` |
 | Control-plane backend instance cannot renew its own lease (database full or unreachable) | the instance itself (renewal retried at every heartbeat, one error report per streak); every node it holds reads disconnected, with the control plane named as the cause | heartbeat 10 s, lease 30 s | `config.py` `cp_backend_instance_heartbeat_seconds`, `cp_backend_instance_lease_seconds`; `control_plane_instances.py` `maintain_cp_backend_instance_lease` |
 | Node restarts for a software update the operator requested | control plane (update window) | shows updating at once; update failed after 900 s away | `config.py` `inference_node_lost_after_seconds`, read through `software_updates/connection_status.py` `update_window_seconds` |
 | Node connected but its reports stop | control plane (report freshness) | 3 × the 30 s snapshot pull | `config.py` `snapshot_request_interval_seconds`; `inference_service_inventory.py` `_report_freshness_bound` |
@@ -163,6 +163,16 @@ connection lost (the API gateway withdraws the node's routes at once).
 | The gateway's key database is unreachable | gateway | refreshes every 1 s, refuses after 30 s stale | `api_gateway/api_key_auth.py` |
 
 Alerts are evaluated every 30 s (`compose.yaml`, vmalert `-evaluationInterval`).
+
+### Reconnecting
+
+**Reconnecting** states a recorded fact: the node's session ended less than one session
+lease ago, and no new one is open. The session's own end decides it, never the age of a
+telemetry sample. Telemetry shares the node with everything else it does, so a sample can
+be late on a connection that works; a late sample leaves the live numbers old and the
+status **Connected**. A silent node is found by the heartbeat, which ends the session.
+A session the control plane refused or failed reads **Disconnected** at once, with its
+reason on the node's card, because connecting again does not resolve it.
 
 ### The software update window
 

@@ -10,7 +10,7 @@ import type { OperatorConnectionStatus } from '@/types'
 
 export function inferenceNodeStatePriority(node: InferenceNodeOverview): number {
   if (node.connection_status === 'connected') return 0
-  if (node.connection_status === 'reconnecting') return 1
+  if (node.operator_connection_status.status === 'reconnecting') return 1
   if (node.connection_status === 'disconnected') return 2
   return 3
 }

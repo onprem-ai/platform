@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -231,28 +231,25 @@ async def test_inventory_snapshot_is_keyed_by_domain_ids(
 
 
 @pytest.mark.asyncio
-async def test_inventory_marks_connected_session_reconnecting_when_telemetry_is_stale(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("sample_age_seconds", [6, 12, 60])
+async def test_a_late_telemetry_sample_leaves_an_open_session_connected(
+    monkeypatch: pytest.MonkeyPatch, sample_age_seconds: int
 ) -> None:
-    overview = socketio_overview(latest_snapshot_at=datetime(2026, 9, 3, 8, tzinfo=UTC))
-    stale_at = datetime.fromtimestamp(
-        datetime.now(UTC).timestamp()
-        - socketio_module.settings.inference_node_reconnecting_after_seconds
-        - 1,
-        tz=UTC,
-    )
-    monkeypatch.setattr(socketio_module, "_telemetry_cache", FakeTelemetryCache(stale_at))
+    """The session decides the connection status. A node busy with its health checks sent
+    its samples 6 to 12 seconds apart, and the Servers page showed it as reconnecting on
+    a connection that never dropped."""
+    late = datetime.now(UTC) - timedelta(seconds=sample_age_seconds)
+    monkeypatch.setattr(socketio_module, "_telemetry_cache", FakeTelemetryCache(late))
     monkeypatch.setattr(
-        socketio_module,
-        "read_inference_nodes",
-        AsyncMock(return_value=[overview]),
+        socketio_module, "read_inference_nodes", AsyncMock(return_value=[socketio_overview()])
     )
 
     inventory = await socketio_module._build_inference_node_inventory()
 
     entry = inventory.inference_nodes_by_id[str(INFERENCE_NODE_ID)]
-    assert entry.overview.connection_status == "reconnecting"
-    assert entry.overview.scheduling_eligible is False
+    assert entry.overview.connection_status == "connected"
+    assert entry.overview.operator_connection_status.status == "connected"
+    assert entry.overview.scheduling_eligible is True
 
 
 @pytest.mark.asyncio

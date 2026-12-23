@@ -21,7 +21,9 @@ from control_plane.auth import require_user
 from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.inference_nodes import read_inference_nodes, router as inference_nodes_router
+from control_plane.inference_node_liveness import INFERENCE_NODE_CONNECTION_LOST_CODE
 from control_plane.models import (
+    ControlPlaneBackendInstanceRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     ErrorReportRow,
     InferenceNodeRow,
@@ -32,6 +34,7 @@ from control_plane.node_liveness_series import SERIES, counts_as_heard_from, liv
 from control_plane.software_updates.connection_status import (
     LatestUpdateNotice,
     derive_operator_connection_status,
+    reconnecting_window_seconds,
     update_window_seconds,
 )
 
@@ -58,6 +61,7 @@ def _derive(**overrides: Any):
             phase="switching", message="Switching to 3.3.0", occurred_at=REQUESTED_AT
         ),
         "connection_ended_at": NOW - timedelta(seconds=20),
+        "connection_refused": False,
         "update_error_report_id": None,
         "now": NOW,
     }
@@ -89,14 +93,30 @@ class TestTheDerivation:
 
     def test_a_node_reporting_the_pinned_version_is_not_updating(self) -> None:
         # It came back with the new release and dropped again later: no longer the update.
-        assert _derive(reported_version=PINNED).status == "disconnected"
+        assert _derive(reported_version=PINNED).status == "reconnecting"
 
     def test_a_reported_healthy_update_explains_no_drop(self) -> None:
         healthy = LatestUpdateNotice(phase="healthy", message="done", occurred_at=REQUESTED_AT)
-        assert _derive(latest_update_notice=healthy).status == "disconnected"
+        assert _derive(latest_update_notice=healthy).status == "reconnecting"
 
-    def test_no_pin_is_disconnected(self) -> None:
-        assert _derive(pinned_version=None, update_requested_at=None).status == "disconnected"
+    def test_a_drop_without_an_update_is_reconnecting(self) -> None:
+        status = _derive(pinned_version=None, update_requested_at=None)
+        assert status.status == "reconnecting"
+        assert status.label == "Reconnecting"
+        assert "ended less than 60 seconds ago" in status.message
+
+    def test_reconnecting_lasts_one_session_lease(self) -> None:
+        window = timedelta(seconds=reconnecting_window_seconds())
+        no_update = {"pinned_version": None, "update_requested_at": None}
+        just_inside = NOW - window + timedelta(seconds=1)
+        assert _derive(**no_update, connection_ended_at=just_inside).status == "reconnecting"
+        assert _derive(**no_update, connection_ended_at=NOW - window).status == "disconnected"
+
+    def test_a_refused_connection_is_disconnected_at_once(self) -> None:
+        status = _derive(
+            pinned_version=None, update_requested_at=None, connection_refused=True
+        )
+        assert status.status == "disconnected"
 
     def test_a_node_that_never_connected_is_not_updating(self) -> None:
         assert _derive(connection_ended_at=None).status == "disconnected"
@@ -166,7 +186,7 @@ class TestTheDerivation:
         status = _derive(
             latest_update_notice=notice, connection_ended_at=NOW - timedelta(seconds=5)
         )
-        assert status.status == "disconnected"
+        assert status.status == "reconnecting"
 
     def test_no_operator_text_names_an_internal_component(self) -> None:
         window = timedelta(seconds=update_window_seconds())
@@ -374,6 +394,87 @@ async def test_a_node_back_with_the_new_version_lists_as_connected(api) -> None:
     assert node["connection_status"] == "connected"
     assert node["operator_connection_status"]["status"] == "connected"
     assert node["lifecycle_manager_version"] == PINNED
+
+
+async def _node_with_session(sessions: Any, **session_values: Any) -> uuid.UUID:
+    inference_node_id = uuid.uuid4()
+    await add_connected_inference_node(sessions, inference_node_id, display_name="gpu-2")
+    async with sessions() as session:
+        await session.execute(
+            update(InferenceNodeSessionRow)
+            .where(InferenceNodeSessionRow.inference_node_id == inference_node_id)
+            .values(**session_values)
+        )
+        await session.commit()
+    return inference_node_id
+
+
+@pytest.mark.parametrize("end_error_code", [None, INFERENCE_NODE_CONNECTION_LOST_CODE])
+async def test_a_session_that_just_ended_lists_as_reconnecting(
+    api, end_error_code: str | None
+) -> None:
+    """The raw status stays disconnected, so nothing is scheduled on the node."""
+    client, sessions = api
+    inference_node_id = await _node_with_session(
+        sessions,
+        ended_at=datetime.now(UTC) - timedelta(seconds=5),
+        end_reason="connection_lost",
+        end_error_code=end_error_code,
+    )
+    node = await _listed(client, inference_node_id)
+    assert node["operator_connection_status"]["status"] == "reconnecting"
+    assert node["connection_status"] == "disconnected"
+    assert node["scheduling_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    ("end_reason", "end_error_code"),
+    [
+        ("stream_failed", "___probe___-defect"),
+        ("control_plane_update_required", "control-plane-update-required"),
+        ("inference_node_removed", None),
+    ],
+)
+async def test_a_session_the_control_plane_ended_lists_as_disconnected(
+    api, end_reason: str, end_error_code: str | None
+) -> None:
+    client, sessions = api
+    inference_node_id = await _node_with_session(
+        sessions,
+        ended_at=datetime.now(UTC) - timedelta(seconds=5),
+        end_reason=end_reason,
+        end_error_code=end_error_code,
+    )
+    node = await _listed(client, inference_node_id)
+    assert node["operator_connection_status"]["status"] == "disconnected"
+
+
+async def test_a_lease_that_ran_out_without_a_close_lists_as_disconnected(api) -> None:
+    client, sessions = api
+    now = datetime.now(UTC)
+    lease = timedelta(seconds=settings.inference_node_session_lease_duration_seconds)
+    inference_node_id = await _node_with_session(
+        sessions,
+        lease_renewed_at=now - lease - timedelta(seconds=1),
+        lease_expires_at=now - timedelta(seconds=1),
+    )
+    node = await _listed(client, inference_node_id)
+    assert node["connection_status"] == "disconnected"
+    assert node["operator_connection_status"]["status"] == "disconnected"
+
+
+async def test_a_session_whose_backend_instance_stopped_lists_as_reconnecting(api) -> None:
+    """The instance that held the stream stopped before it closed the session."""
+    client, sessions = api
+    inference_node_id = await _node_with_session(sessions, ended_at=None)
+    async with sessions() as session:
+        await session.execute(
+            update(ControlPlaneBackendInstanceRow).values(process_ended_at=datetime.now(UTC))
+        )
+        await session.commit()
+    node = await _listed(client, inference_node_id)
+    assert node["connection_status"] == "disconnected"
+    assert node["operator_connection_status"]["status"] == "reconnecting"
 
 
 async def test_the_liveness_series_counts_an_updating_node_as_heard_from(api) -> None:

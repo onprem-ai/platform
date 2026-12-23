@@ -41,7 +41,7 @@ curl -G -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
   --data-urlencode 'query=onprem_ai_gpu_temperature_celsius'
 ```
 
-Each entry of `series` has `labels` and its latest point. To see the label values without the samples, group by the label: `count by (inference_node_id) (onprem_ai_gpu_temperature_celsius)`. Over MCP, the command is `time_series_read`, operation `query`; `query_range` answers a window (`start`, `end`, `step`).
+Each entry of `series` has `labels` and its latest point, or its point at `time` when the query names one (`2026-12-20T09:00:00Z`, `-15m`). To see the label values without the samples, group by the label: `count by (inference_node_id) (onprem_ai_gpu_temperature_celsius)`. Over MCP, the command is `time_series_read`, operation `query`; `query_range` answers a window (`start`, `end`, `step`).
 
 The commands need the permission `metrics:read`. A query the metrics store refuses answers with the store's reason.
 

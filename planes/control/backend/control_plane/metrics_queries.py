@@ -3,7 +3,7 @@
 Three reads under ``/api/v1/time-series``, for a caller that writes its own query -- the
 DevOps agent, its chart cards on the agent page, a script, an agent on MCP:
 
-- ``query``: one instant query, one sample per series, evaluated now.
+- ``query``: one instant query, one sample per series, evaluated now or at ``time``.
 - ``query-range``: one range query over ``start``..``end`` at ``step``.
 - ``list-names``: the metric names the store holds, filtered by a substring, so a
   caller looks a name up instead of guessing it.
@@ -46,7 +46,8 @@ _STRICT = ConfigDict(extra="forbid", strict=True)
 QUERY_DESCRIPTION = (
     "A PromQL/MetricsQL expression. Growth of a counter: increase_pure(m[1h]), not "
     "increase(): that one drops the first value of a new series, so the first event of "
-    "a new replica, key or reason is missing."
+    "a new replica, key or reason is missing. After a gap in the data the first point "
+    "holds all events since the last one: check m itself when the time matters."
 )
 
 #: The most metrics one list answers; ``total_matching`` says how many matched.
@@ -210,17 +211,31 @@ def _time_of(name: str, value: float | str) -> datetime:
 async def query_metrics(
     request: Request,
     query: Annotated[str, Query(min_length=1, description=QUERY_DESCRIPTION)],
+    time: Annotated[
+        float | str | None,
+        Query(
+            description=(
+                "The moment the query is evaluated at; m[2m] then reads the 2 minutes before "
+                "it. Unix seconds, or an ISO 8601 time with its timezone "
+                f"('2026-12-20T09:00:00Z'). {RELATIVE_MOMENT_HINT} Omitted: now."
+            )
+        ),
+    ] = None,
     _user: None = Depends(require_permission(Permission.METRICS_READ)),
 ) -> MetricQueryResponse:
-    """Run one instant PromQL/MetricsQL query against the metrics store, evaluated now.
+    """Run one instant PromQL/MetricsQL query against the metrics store, evaluated now or
+    at time.
 
-    Reads only; changes nothing. Answers one point per series. A query the store
+    Reads only; changes nothing. Answers one point per series, stamped with that moment. A query the store
     refuses answers 422 with the store's reason; list-names answers which metric
     names exist.
     """
+    evaluated_at = _time_of("time", time) if time is not None else None
     queries = victoria_metrics_or_503(request)
     try:
-        result = await queries.instant_query(query, timeout=USAGE_QUERY_TIMEOUT_SECONDS)
+        result = await queries.instant_query(
+            query, at=evaluated_at, timeout=USAGE_QUERY_TIMEOUT_SECONDS
+        )
     except (RuntimeError, httpx.HTTPError) as error:
         raise _translated(error) from error
     return MetricQueryResponse(series=labeled_series(result))

@@ -46,7 +46,6 @@ import contextlib
 import logging
 import random
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -54,6 +53,8 @@ from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from control_plane.api_gateway_database_role import (
@@ -221,7 +222,7 @@ def migrate_under_lock(
         connection.commit()
 
 
-def is_lock_contention(error: sa.exc.DBAPIError) -> bool:
+def is_lock_contention(error: DBAPIError) -> bool:
     return sqlstate_of(error.orig) in LOCK_CONTENTION_SQLSTATES
 
 
@@ -232,11 +233,11 @@ def retry_pause_seconds(attempt: int) -> float:
     return pause * random.uniform(0.5, 1.5)
 
 
-@dataclass
 class Blockers:
     """The sessions last seen in the way of the migration, one line; None when none was."""
 
-    seen: str | None = None
+    def __init__(self) -> None:
+        self.seen: str | None = None
 
     def __str__(self) -> str:
         return self.seen or "a database session that was gone before it could be read"
@@ -261,14 +262,15 @@ async def _watch_blockers(
         # Each read is its own transaction: pg_stat_activity is a snapshot per transaction.
         connection = await connection.execution_options(isolation_level="AUTOCOMMIT")
         while True:
-            rows = (await connection.execute(statement, parameters)).all()
-            if rows:
-                blockers.seen = "; ".join(
-                    f"database process {row.pid} ({row.state}, transaction open for "
-                    f"{row.open_seconds or 0.0:.1f} s), last statement: "
-                    f"{' '.join((row.statement or '').split())}"
-                    for row in rows
-                )
+            sessions = [
+                f"database process {process_id} ({state}, transaction open for "
+                f"{open_seconds or 0.0:.1f} s), last statement: {' '.join((query or '').split())}"
+                for process_id, state, open_seconds, query in (
+                    await connection.execute(statement, parameters)
+                ).tuples()
+            ]
+            if sessions:
+                blockers.seen = "; ".join(sessions)
             await asyncio.sleep(BLOCKER_POLL_SECONDS)
 
 
@@ -295,9 +297,10 @@ async def _watching_blockers(
             )
 
 
-@dataclass(frozen=True)
-class LockContention:
+class LockContention(BaseModel):
     """Why an attempt gave way: PostgreSQL's reason and the sessions in the way."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
 
     reason: str
     blockers: str
@@ -315,7 +318,7 @@ async def _attempt_migration(
         async with _watching_blockers(database_engine, process_id, blockers):
             try:
                 await connection.run_sync(migrate_under_lock, config, lock_timeout_milliseconds)
-            except sa.exc.DBAPIError as error:
+            except DBAPIError as error:
                 if not is_lock_contention(error):
                     raise
                 return LockContention(

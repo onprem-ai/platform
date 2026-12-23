@@ -603,7 +603,7 @@
       <DialogContent v-if="pendingAction !== null">
         <DialogHeader>
           <DialogTitle>
-            {{ pendingAction.kind === 'undeploy' ? 'Undeploy' : 'Restart' }}
+            {{ pendingAction.kind === 'undeploy' ? 'Undeploy' : 'Restart' }} one replica of
             {{ deployProfileName(pendingAction.replica) }}
           </DialogTitle>
           <!-- Always drawn: which service this acts on, whatever else was made from
@@ -612,12 +612,12 @@
             This is inference service {{ pendingAction.replica.inference_service_id }}. Other
             services made from the same deploy profile are not touched.
           </DialogDescription>
+          <DialogDescription data-testid="replica-action-scope">{{ pendingActionScope }}</DialogDescription>
           <DialogDescription v-if="pendingAction.kind === 'undeploy'">
-            The inference node stops the model and frees its GPUs. Downloaded model weights are kept.
+            Its GPUs are freed. Downloaded model weights are kept.
           </DialogDescription>
           <DialogDescription v-else>
-            The inference node stops and starts the model's containers again. It loads the
-            weights into GPU memory once more, so requests fail until it is running.
+            It loads the weights into GPU memory once more and answers no request until then.
           </DialogDescription>
         </DialogHeader>
 
@@ -662,9 +662,10 @@ import DeployProfileMention from '@/components/DeployProfileMention.vue'
  *
  * Everything rendered here comes from the `inference_service_inventory` channel, which
  * the hosting page subscribes to; this component reads the store and never fetches.
- * The three actions are the command endpoints: Undeploy removes the service and leaves
- * the model weights, Restart asks the node to start the containers again, Retry
- * attempts a failed replica once more.
+ * The three actions are the command endpoints, and each acts on the card's replica alone:
+ * Undeploy removes it and leaves the model weights, Restart asks the node to start its
+ * containers again, Retry attempts a failed replica once more. The service's other
+ * replicas, on this server or another, are not touched.
  *
  * Retry needs its own affordance because the reported phase and error stay as they
  * were until the node reports back: the request is remembered per replica together
@@ -698,6 +699,7 @@ import {
   type PinnedEnvFileView,
 } from '@/stores/liveStats'
 import { errorReportDetailPath, errorReportsListPath } from '@/utils/errorReports'
+import { deploymentsOf, describeReplicaAction } from '@/utils/deployments'
 import { describeDeployStage } from '@/utils/deployStages'
 import { RouteNames } from '@/router/route-names'
 import { showFailureToast } from '@/utils/error'
@@ -715,9 +717,9 @@ import {
 import ComputeDeviceProcessesDialog from '@/components/ComputeDeviceProcessesDialog.vue'
 import { deployProfileKey, type DeployProfileDisplay } from '@/utils/modelCatalogDeployProfiles'
 import {
-  restartInferenceServiceReplica,
-  retryInferenceServiceReplica,
-  undeployInferenceService,
+  restartInferenceServiceReplicas,
+  retryInferenceServiceReplicas,
+  undeployInferenceServiceReplicas,
 } from '@/utils/inferenceServiceCommands'
 
 const props = defineProps<{
@@ -928,6 +930,15 @@ function openLiveLogs(replica: InferenceServiceReplicaView): void {
 
 const busyReplicaId = ref<string | null>(null)
 const pendingAction = ref<{ kind: 'undeploy' | 'restart'; replica: InferenceServiceReplicaView } | null>(null)
+/** What the confirmation does to this replica and what its service keeps, on every server. */
+const pendingActionScope = computed(() => {
+  const action = pendingAction.value
+  const snapshot = liveStats.inferenceServiceInventory
+  if (action === null || snapshot === null) return ''
+  return describeReplicaAction(
+    action.kind, deploymentsOf(snapshot), [action.replica.inference_service_replica_id],
+  ).join(' ')
+})
 // The control plane's refusal of the open dialog's last confirm, shown inline; a
 // toast alone does not stay around long enough to read and copy at leisure.
 const dialogErrorMessage = ref<string | null>(null)
@@ -963,7 +974,7 @@ async function retry(replica: InferenceServiceReplicaView): Promise<void> {
   const { [replicaId]: _removed, ...rest } = retryErrorsByReplicaId.value
   retryErrorsByReplicaId.value = rest
   try {
-    await retryInferenceServiceReplica(replicaId)
+    await retryInferenceServiceReplicas([replicaId])
     pendingRetries.value = {
       ...pendingRetries.value,
       [replicaId]: {
@@ -994,14 +1005,13 @@ async function confirm(): Promise<void> {
   busyReplicaId.value = replica.inference_service_replica_id
   try {
     if (kind === 'undeploy') {
-      // Undeploy removes the whole inference service, which today has exactly one replica.
-      await undeployInferenceService(replica.inference_service_id)
-      toast.success(`Undeploying ${deployProfileName(replica)}`, {
+      await undeployInferenceServiceReplicas([replica.inference_service_replica_id])
+      toast.success(`Undeploying one replica of ${deployProfileName(replica)}`, {
         description: 'The downloaded model weights stay on the inference node.',
       })
     } else {
-      await restartInferenceServiceReplica(replica.inference_service_replica_id)
-      toast.success(`Restarting ${deployProfileName(replica)}`)
+      await restartInferenceServiceReplicas([replica.inference_service_replica_id])
+      toast.success(`Restarting one replica of ${deployProfileName(replica)}`)
     }
     pendingAction.value = null
   } catch (error: unknown) {

@@ -229,6 +229,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # what happened to its replicas.
         "/api/v1/inference-services/replica-events/list",
         "/api/v1/inference-services/undeploy",
+        "/api/v1/inference-services/replicas/undeploy",
         "/api/v1/inference-services/replicas/restart",
         "/api/v1/inference-services/replicas/retry",
         # The replica benchmark: an Operator who deploys a model measures it.

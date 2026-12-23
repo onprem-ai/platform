@@ -1058,7 +1058,7 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
 
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert restarted.status_code == 202, restarted.text
     async with api.sessions() as session:
@@ -1076,7 +1076,7 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
     # Every call restarts: a new stamp changes the fingerprint again.
     again = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert again.status_code == 202
     async with api.sessions() as session:
@@ -1086,14 +1086,14 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
     api.service.push_desired_state.reset_mock()
     retried = await api.client.post(
         "/api/v1/inference-services/replicas/retry",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert retried.status_code == 202, retried.text
     assert api.service.push_desired_state.await_args.kwargs["force_new_revision"] is True
 
     unknown = await api.client.post(
         "/api/v1/inference-services/replicas/retry",
-        json={"inference_service_replica_id": str(uuid.uuid4())},
+        json={"inference_service_replica_ids": [str(uuid.uuid4())]},
     )
     assert unknown.status_code == 404
     assert "is not deployed" in unknown.json()["detail"]
@@ -1963,7 +1963,7 @@ async def test_a_restart_is_audited_with_the_replica_the_model_and_who_asked(
     replica_id = deployed["replicas"][0]["inference_service_replica_id"]
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert restarted.status_code == 202, restarted.text
     async with api.sessions() as session:
@@ -2594,16 +2594,16 @@ async def test_a_refused_restart_or_undeploy_is_audited_with_its_routing_model(
     replica_id = deployed["replicas"][0]["inference_service_replica_id"]
     async with api.sessions() as session:
         assert (
-            await _routing_model_of(session, {"inference_service_replica_id": replica_id})
+            await _routing_model_of(session, {"inference_service_replica_id": [replica_id]})
             == deployed["routing_model_id"]
         )
         assert (
             await _routing_model_of(
-                session, {"inference_service_id": deployed["inference_service_id"]}
+                session, {"inference_service_id": [deployed["inference_service_id"]]}
             )
             == deployed["routing_model_id"]
         )
-        assert await _routing_model_of(session, {"inference_service_id": "svc-gone"}) is None
+        assert await _routing_model_of(session, {"inference_service_id": ["svc-gone"]}) is None
         assert await _routing_model_of(session, {}) is None
 
 
@@ -2998,7 +2998,7 @@ async def test_a_removed_replica_cannot_be_restarted_or_retried(api: ServicesHar
     for route in ("restart", "retry"):
         response = await api.client.post(
             f"/api/v1/inference-services/replicas/{route}",
-            json={"inference_service_replica_id": replica_id},
+            json={"inference_service_replica_ids": [replica_id]},
         )
         assert response.status_code == 409, response.text
         assert "its inference node is stopping it" in response.json()["detail"]

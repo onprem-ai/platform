@@ -190,7 +190,7 @@ async def test_a_restart_pins_the_newest_version_and_changes_the_fingerprint(
 
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert restarted.status_code == 202, restarted.text
     (spec,) = await _replica_specs(api)
@@ -436,7 +436,7 @@ async def test_a_deploy_mounts_an_env_file_at_its_container_path(
     assert saved.status_code == 200, saved.text
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica["inference_service_replica_id"]},
+        json={"inference_service_replica_ids": [replica["inference_service_replica_id"]]},
     )
     assert restarted.status_code == 202, restarted.text
     (spec,) = await _replica_specs(api)

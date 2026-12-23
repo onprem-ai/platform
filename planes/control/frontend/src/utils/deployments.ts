@@ -63,21 +63,43 @@ export interface Deployment {
   deployedAt: string
 }
 
-/** The replicas a deployment keeps when the operator undeploys one of them: every
- * other replica still wanted, on its own server and GPUs. This is the list
- * `set-replicas` takes; a replica already being removed is not in it, because naming
- * it would deploy it again. */
-export function replicasKeptWithout(
-  deployment: Deployment,
-  inferenceServiceReplicaId: string,
-): Array<{ inference_node_id: string; gpu_uuids: string[] }> {
-  return deployment.replicas
-    .filter((replica) => replica.inferenceServiceReplicaId !== inferenceServiceReplicaId
-      && replica.removalRequestedAt === null)
-    .map((replica) => ({
-      inference_node_id: replica.inferenceNodeId,
-      gpu_uuids: replica.gpus.map((gpu) => gpu.gpuUuid),
-    }))
+/** The deployment's name for an operator: its model name, or its id without one. */
+export function deploymentName(deployment: Deployment): string {
+  return deployment.routingModelId ?? `service ${deployment.inferenceServiceId}`
+}
+
+function replicaCount(count: number): string {
+  return count === 1 ? '1 replica' : `${count} replicas`
+}
+
+/** What undeploying or restarting the named replicas does, one sentence or two per
+ * deployment they belong to: what happens to them, and what the deployment keeps. A
+ * replica already being removed is not counted as kept. */
+export function describeReplicaAction(
+  kind: 'undeploy' | 'restart',
+  deployments: Deployment[],
+  inferenceServiceReplicaIds: string[],
+): string[] {
+  const named = new Set(inferenceServiceReplicaIds)
+  return deployments.flatMap((deployment) => {
+    const wanted = deployment.replicas.filter((replica) => replica.removalRequestedAt === null)
+    const acted = wanted.filter((replica) => named.has(replica.inferenceServiceReplicaId))
+    if (acted.length === 0) return []
+    const kept = wanted.filter((replica) => !named.has(replica.inferenceServiceReplicaId))
+    const name = deploymentName(deployment)
+    const servers = [...new Set(acted.map((replica) => replica.inferenceNodeDisplayName))].join(', ')
+    const what = `${name}: ${replicaCount(acted.length)} on ${servers} ${acted.length === 1 ? 'is' : 'are'} `
+      + (kind === 'undeploy' ? 'stopped and removed.' : 'stopped and started again.')
+    if (kept.length > 0) {
+      const serving = kept.filter((replica) => replica.serving).length
+      return [`${what} The deployment keeps ${replicaCount(kept.length)}, ${serving} serving now.`]
+    }
+    return [
+      kind === 'undeploy'
+        ? `${what} No replica is left: the whole deployment is undeployed, and clients can no longer reach the model through it.`
+        : `${what} No other replica is left to answer: requests fail until one has loaded the model again.`,
+    ]
+  })
 }
 
 /** Every deployment in the snapshot: named models first, by name, then services without

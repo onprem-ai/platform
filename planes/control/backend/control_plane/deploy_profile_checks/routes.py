@@ -10,8 +10,6 @@ route, it is also the MCP tool an agent writing a profile calls
 
 from __future__ import annotations
 
-import base64
-import binascii
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -29,13 +27,9 @@ from control_plane.document_object_store import (
     model_catalog_object_key,
 )
 from control_plane.models import ModelCatalogRow
+from control_plane.sent_deploy_profile_files import sent_profile_files
 
 router = APIRouter(prefix="/api/v1/model-catalog/deploy-profiles", tags=["model-catalog"])
-
-#: The bounds on files sent to be checked: a deploy profile is a marker, a compose
-#: file, a few OpenAPI documents and small container files.
-MAX_CHECKED_FILE_COUNT = 200
-MAX_CHECKED_TOTAL_BYTES = 8 * (1 << 20)
 
 
 class CheckDeployProfileRequest(BaseModel):
@@ -85,31 +79,6 @@ class CheckDeployProfileRequest(BaseModel):
         if names_catalog and self.deploy_profile_path is None:
             raise ValueError("a catalog profile needs its deploy_profile_path")
         return self
-
-
-def _sent_files(check_request: CheckDeployProfileRequest) -> dict[str, bytes]:
-    files: dict[str, bytes] = {
-        path: text.encode("utf-8") for path, text in (check_request.files or {}).items()
-    }
-    for path, encoded in (check_request.files_base64 or {}).items():
-        try:
-            files[path] = base64.b64decode(encoded, validate=True)
-        except binascii.Error as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=f"files_base64[{path!r}] is not base64 ({error}); encode the file's bytes",
-            ) from error
-    total = sum(len(data) for data in files.values())
-    if len(files) > MAX_CHECKED_FILE_COUNT or total > MAX_CHECKED_TOTAL_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-            detail=(
-                f"The files sent to be checked are {len(files)} files and {total} bytes; "
-                f"a deploy profile is checked up to {MAX_CHECKED_FILE_COUNT} files and "
-                f"{MAX_CHECKED_TOTAL_BYTES} bytes. Send the profile's own directory only."
-            ),
-        )
-    return files
 
 
 async def _catalog_profile_files(
@@ -191,7 +160,7 @@ async def check_deploy_profile(
             check_request.deploy_profile_path,
         )
     else:
-        files = _sent_files(check_request)
+        files = sent_profile_files(check_request.files, check_request.files_base64)
     from control_plane.hardware_catalog import read_hardware_catalog
 
     report = await check_profile(

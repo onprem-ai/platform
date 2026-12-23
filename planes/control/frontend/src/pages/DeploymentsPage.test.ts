@@ -151,6 +151,28 @@ describe('DeploymentsPage', () => {
     expect(revision.get('[title]').attributes('title')).toContain('before revisions were recorded')
   })
 
+  it('says a deployment of a sent profile is in no catalog, and why it takes no replicas here', async () => {
+    const page = mountPage()
+    const replica = SNAPSHOT.inference_nodes_by_id['node-a'].inference_service_replicas_by_id['replica-1']
+    liveStats.inferenceServiceInventory = {
+      ...SNAPSHOT,
+      inference_nodes_by_id: {
+        'node-a': {
+          ...SNAPSHOT.inference_nodes_by_id['node-a'],
+          inference_service_replicas_by_id: {
+            'replica-1': { ...replica, model_catalog_id: null, model_catalog_revision_id: null },
+          },
+        },
+      },
+    }
+    await flushPromises()
+
+    const revision = page.get('[data-testid="deployment-revision-service-1"]')
+    expect(revision.text()).toContain('N/A (in no catalog)')
+    expect(page.get('[data-testid="deployment-add-replicas-service-1"]').attributes('disabled')).toBeDefined()
+    expect(page.find('[data-testid="deployment-add-replicas-unavailable-service-1"]').exists()).toBe(true)
+  })
+
   it('lists each deployment with its replicas, server, GPUs and stage', async () => {
     const page = mountPage()
     liveStats.inferenceServiceInventory = SNAPSHOT

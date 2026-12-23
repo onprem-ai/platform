@@ -1325,7 +1325,11 @@ async def _record_weight_requests(
     requested_at: datetime,
     requested_by_user_id: uuid.UUID | None,
 ) -> None:
-    """Record that this deploy profile requested each weight; a repeat moves it forward."""
+    """Record that this deploy profile requested each weight; a repeat moves it forward.
+    A profile in no catalog has no identity to record: the service that runs it says
+    what it needs."""
+    if reference.model_catalog_id is None:
+        return
     for provider, model_weights_cache_key in weight_keys:
         request_row = await database_session.get(
             DesiredInferenceNodeCachedFileSetProfileRequestRow,
@@ -1372,7 +1376,10 @@ async def _record_image_requests(
     requested_at: datetime,
     requested_by_user_id: uuid.UUID | None,
 ) -> None:
-    """Record that this deploy profile requested each image; a repeat moves it forward."""
+    """Record that this deploy profile requested each image; a repeat moves it forward.
+    A profile in no catalog records nothing, as with the weights."""
+    if reference.model_catalog_id is None:
+        return
     for model_image_id in model_image_ids:
         request_row = await database_session.get(
             DesiredInferenceNodeModelImageRequestRow,

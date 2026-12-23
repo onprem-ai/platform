@@ -486,7 +486,7 @@ export interface DeployProfileKey {
 export interface ArtifactInferenceService {
   inference_service_id: string
   /** The deploy profile the service was deployed from. */
-  model_catalog_id: string
+  model_catalog_id: string | null
   deploy_profile_path: string
   /** The model name clients reach it by; null when the service has none. */
   routing_model_id: string | null
@@ -921,7 +921,7 @@ export interface InferenceServiceReplicaView {
   /** The model catalog the replica's deploy profile was read from: with
    * `deploy_profile_path`, the pair that names the profile (an id is unique only within its
    * catalog), whatever the catalog's source -- built in, pushed, or git. */
-  model_catalog_id: string
+  model_catalog_id: string | null
   deploy_profile_path: string
   /** The catalog commit this replica's profile was read at. Answered per replica: never
    * assume every replica of a service runs the same one. Null for a replica deployed

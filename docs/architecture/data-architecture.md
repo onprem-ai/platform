@@ -72,7 +72,9 @@ commit, or a built-in or pushed catalog's tree digest), the same pin an inferenc
 records. It stays when an inference service deployed from the profile is undeployed and
 goes when the artifact is removed. An artifact with no request row, for example a model
 image requested before these rows existed whose catalog could not be determined, is shown
-as not linked to a deploy profile; no catalog is guessed for it.
+as not linked to a deploy profile; no catalog is guessed for it. The artifacts of a profile
+that was sent with its deploy and is in no catalog have no request row either; the inference
+service that uses them is shown.
 
 The model artifact inventory the control plane sends derives everything the pages show
 from these records and the node's reports: every artifact once by kind (the list the

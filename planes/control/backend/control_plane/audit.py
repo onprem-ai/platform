@@ -62,6 +62,7 @@ AUDIT_ACTIONS = frozenset({
     "model-catalog.publish-draft",
     "model-catalog.discard-draft",
     "deploy-profile.duplicate",
+    "deploy-profile.save-running",
     "inference-service-replica.restart",
     "inference-service-replica.start-benchmark",
     "inference-service-replica.cancel-benchmark",

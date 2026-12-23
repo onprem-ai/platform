@@ -24,7 +24,7 @@ export interface InferenceServiceView {
   inference_service_id: string
   /** The model catalog this service's deploy profile was read from; a deploy profile
    * id is unique only within its catalog, so the origin is the pair. */
-  model_catalog_id: string
+  model_catalog_id: string | null
   deploy_profile_path: string
   /** The model name clients send as `model` to reach this service; null when the deploy
    * profile declares none, which leaves the service reachable only by its inference
@@ -331,7 +331,7 @@ export interface RunningDeployProfileFileView {
  * one service runs. */
 export interface RunningDeployProfileView {
   inference_service_id: string
-  model_catalog_id: string
+  model_catalog_id: string | null
   model_catalog_revision_id: string | null
   deploy_profile_path: string
   deploy_profile_edited: boolean

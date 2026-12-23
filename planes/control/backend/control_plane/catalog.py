@@ -413,12 +413,13 @@ class DeployProfileReference(BaseModel):
     revision is the catalog commit it was read at, the digest its own content (the
     tree digest of its directory), and the display name and subtitle are what the
     catalog listed then, kept so the profile can still be named after an update
-    removes it.
+    removes it. A profile sent with its deploy is in no catalog: ``model_catalog_id`` is
+    None, and the path is the name the deploy gave it.
     """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    model_catalog_id: str
+    model_catalog_id: str | None
     deploy_profile_path: str
     model_catalog_revision_id: str | None
     deploy_profile_digest: str

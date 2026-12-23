@@ -370,3 +370,71 @@ async def test_a_file_without_exactly_one_usable_content_is_refused(files_api, w
     assert refused.status_code == 422
     assert reason in refused.text
     assert imported == []
+
+
+@pytest.mark.parametrize("from_a_catalog", [False, True])
+async def test_the_profile_a_service_runs_is_saved_byte_for_byte_and_linked(
+    files_api, monkeypatch: pytest.MonkeyPatch, from_a_catalog: bool
+) -> None:
+    """Issue #83: a profile sent with its deploy gets a home, and the service names it."""
+    client, sessions, bares, _imported = files_api
+    from control_plane import catalog_files_api
+    from control_plane.deployed_profile_snapshots import store_deployed_profile_snapshot
+    from control_plane.main import fastapi_app
+    from control_plane.models import DesiredInferenceServiceRow
+
+    files = {"ai-deploy.yaml": b"display: {}\n", "compose.yaml": b"services: {}\n", "logo.png": b"\x89PNG\xff"}
+    digest = await store_deployed_profile_snapshot(fastapi_app.state.document_object_store, files)
+    async with sessions() as session:
+        session.add(
+            DesiredInferenceServiceRow(
+                inference_service_id="___probe___-service",
+                model_catalog_id=OTHER if from_a_catalog else None,
+                deploy_profile_path="sent/model",
+                deployed_profile_snapshot_digest=digest,
+                deploy_profile_digest=digest,
+                requested_at=datetime.now(UTC),
+                deploy_request_id=uuid.uuid4(),
+            )
+        )
+        await session.commit()
+
+    class Listed:
+        deploy_profile_digest = digest
+
+    async def deploy_profiles_of(*_arguments, **_options):
+        return {(DRAFTS, "profiles/saved"): Listed()}
+
+    monkeypatch.setattr(catalog_files_api.model_catalog_built_states, "deploy_profiles_of", deploy_profiles_of)
+    body = {
+        "inference_service_id": "___probe___-service",
+        "target_model_catalog_id": DRAFTS,
+        "target_directory": "profiles/saved",
+        "target_base_model_catalog_revision_id": None,
+    }
+    saved = await client.post(f"{FILES}/save-running-deploy-profile", json=body)
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()["model_catalog_revision_id"]
+    assert saved.json()["inference_service_linked"] is not from_a_catalog
+    for path, content in files.items():
+        stored = subprocess.run(
+            ["git", "--git-dir", str(bares[DRAFTS]), "cat-file", "blob", f"main:profiles/saved/{path}"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        assert stored == content
+    async with sessions() as session:
+        service = await session.get(DesiredInferenceServiceRow, "___probe___-service")
+        named = (service.model_catalog_id, service.deploy_profile_path, service.model_catalog_revision_id)
+    assert named == ((OTHER, "sent/model", None) if from_a_catalog else (DRAFTS, "profiles/saved", revision))
+
+    again = await client.post(
+        f"{FILES}/save-running-deploy-profile", json={**body, "target_base_model_catalog_revision_id": revision}
+    )
+    assert again.status_code == 422 and "already holds" in again.json()["detail"]
+    outside = await client.post(
+        f"{FILES}/save-running-deploy-profile", json={**body, "target_directory": "elsewhere/saved"}
+    )
+    assert outside.status_code == 422 and "outside the target catalog" in outside.json()["detail"]
+    absent = await client.post(f"{FILES}/save-running-deploy-profile", json={**body, "inference_service_id": "no"})
+    assert absent.status_code == 404

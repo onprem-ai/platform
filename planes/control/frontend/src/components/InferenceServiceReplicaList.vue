@@ -733,6 +733,7 @@ const props = defineProps<{
 function profileDisplayOf(
   replica: InferenceServiceReplicaView,
 ): Pick<DeployProfileDisplay, 'name' | 'subtitle' | 'logo_url'> | undefined {
+  if (replica.model_catalog_id === null) return undefined
   return props.deployProfilesById[deployProfileKey(replica.model_catalog_id, replica.deploy_profile_path)]
 }
 

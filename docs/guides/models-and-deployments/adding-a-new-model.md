@@ -55,7 +55,7 @@ Then read the profile check: **Check results** in the model's menu, or `POST /ap
 
 ## The first start
 
-1. See what the deploy would run: deploy the profile from the draft with `dry_run` set to `true` (`inference_services_change`, operation `deploy`). Nothing is deployed, booked or downloaded.
+1. See what the deploy would run: deploy the profile from the draft with `dry_run` set to `true` (`inference_services_change`, operation `deploy`). Nothing is deployed, booked or downloaded. A profile that is in no catalog yet can be sent with the deploy instead ([Deploying models](./deploying-models.md), "Deploy a profile that is in no catalog").
 2. Deploy it as a test service on the agreed GPUs, and wait until its replica is ready ([Deploying models](./deploying-models.md)). The first deploy downloads the weights and the image.
 3. Read the start-up log ([Model logs](./model-logs.md)): the memory the weights took, the KV cache size in tokens, the kernels and backends chosen, and every warning.
 4. A new model often does not start at the first try. Read the replica's log, write down why in the journal, change one thing in the draft, commit, and redeploy (`inference_services_change`, operation `redeploy`).

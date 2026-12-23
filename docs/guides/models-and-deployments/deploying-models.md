@@ -35,6 +35,14 @@ Choose **Edit** next to what one replica needs. The dialog changes the deploy pr
 
 On the **Deployments** page, **Redeploy** is disabled for a model whose profile was edited at deploy, and its info icon says why: a redeploy would replace the edit with the catalog's version. To run the catalog's version, deploy it as a new service, then undeploy the edited one.
 
+### Deploy a profile that is in no catalog
+
+Over the API and MCP, a deploy can carry a whole profile instead of naming one of a catalog: a profile you are still writing, or one from another control plane. Send its text files in `files` and its binary files in `files_base64`, without a `model_catalog_id`, and choose its `deploy_profile_path`, the name the service is listed under (`POST /api/v1/inference-services/deploy`; `inference_services_change`, operation `deploy`). This needs the right to change model catalogs. Check the files first with `POST /api/v1/model-catalog/deploy-profiles/check`, which takes the same `files` and `files_base64`.
+
+The service runs its own copy of the files, and no catalog changes. On the **Deployments** page its revision reads **N/A (in no catalog)**, and **Add replicas** and **Redeploy** are disabled, because both read a catalog. To keep the profile, save what the service runs into a catalog without an upstream with `POST /api/v1/model-catalog/catalogs/files/save-running-deploy-profile` (`model_catalog_change`, operation `catalogs_files_save_running_deploy_profile`). No replica restarts. The service then names the saved profile, so you can change the profile in the catalog and redeploy.
+
+### Change a running service
+
 For a running service, the replicas it runs now are in the list like any other, marked **running**. Remove them, add others, or both, then choose **Apply**: the control plane compares the list with what runs. A replica on the same inference node and GPUs keeps running untouched, every other running replica is undeployed, and every new one is deployed. On each inference node, what leaves stops before what comes starts, so a GPU moving from one replica to another serves nothing for that moment. Removing every replica and choosing **Undeploy the service** removes the service.
 
 **Show suitable only**, on by default, hides every GPU a replica of this model does not belong on: another product than the model is qualified on or below its minimums, not enough free memory (by what is allocated or what is measured in use, whichever is tighter), already used by a replica of this service, or on an inference node that cannot take replicas. A ticked GPU stays shown. Clear the box to see every GPU with the reason it is passed by; you can still tick such a GPU, and the deploy goes ahead and says what deserves a second look.

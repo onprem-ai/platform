@@ -285,7 +285,12 @@ def read_skill(name: str, skills_dir: Path = SKILLS_DIR) -> Skill | None:
     return _read_skill(skill_dir)
 
 
-#: How a skill points to a document, said once for every reader: the answers below and
+#: Where an agent reports what these tools cannot do, or what would make them cheaper to
+#: use: the platform's public issue tracker.
+IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
+
+#: How to follow a skill, and what to do when a step seems to need more than the control
+#: plane's tools, said once for every reader: the answers below and
 #: the DevOps agent's prompt name it the same way.
 HOW_TO_FOLLOW_A_SKILL = (
     "A skill names the control plane commands to run as `<area>_read` or "
@@ -293,7 +298,12 @@ HOW_TO_FOLLOW_A_SKILL = (
     "docs:<group>/<topic>/<file>.md is a document: read it with docs_read, operation "
     "content (GET /api/docs/content?group=<group>&topic=<topic>&file=<file>), only when "
     "the step you are on needs its detail. A pointer without a topic, "
-    "docs:<group>/<file>.md, is read without the topic parameter."
+    "docs:<group>/<file>.md, is read without the topic parameter. Every step is done with "
+    "these tools alone. Before you use SSH or a command on a machine, read the document the "
+    "step points to: it names the operation. A step these tools cannot do is a defect of "
+    "the platform: tell the operator, search "
+    f"{IMPROVEMENT_ISSUES_URL} for it, and offer to comment there or to open an issue. Work "
+    "around it only when the operator agrees, and write it down as a workaround."
 )
 
 

@@ -1467,7 +1467,8 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
     initialize answer, as served, fits, and the skills rule stands in its first 500."""
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
-    from control_plane.mcp_endpoint import IMPROVEMENT_ISSUES_URL, MAXIMUM_INITIALIZE_CHARACTERS
+    from control_plane.agent_skills import IMPROVEMENT_ISSUES_URL
+    from control_plane.mcp_endpoint import MAXIMUM_INITIALIZE_CHARACTERS
 
     async with main.run_mcp_session_manager(), AsyncClient(
         transport=ASGITransport(app=main.fastapi_app), base_url="http://test"
@@ -1496,6 +1497,7 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             assert text.index(read_skill) < 500, path
             assert "deploy, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
+            assert "Every task is done with these tools alone: no SSH." in text
             assert "no names, addresses or data of this installation" in text
 
 

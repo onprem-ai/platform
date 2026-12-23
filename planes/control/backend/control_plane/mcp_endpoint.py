@@ -93,7 +93,12 @@ from starlette.requests import Request
 from starlette.routing import BaseRoute, Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from control_plane.agent_skills import SkillPlacement, list_skill_placements, read_skill
+from control_plane.agent_skills import (
+    IMPROVEMENT_ISSUES_URL,
+    SkillPlacement,
+    list_skill_placements,
+    read_skill,
+)
 from control_plane import database
 from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
@@ -1504,10 +1509,6 @@ def _procedure(
     return f"{head}\n\n{skill.body}"
 
 
-#: Where an agent reports what would make these tools cheaper to use: the platform's
-#: public issue tracker.
-IMPROVEMENT_ISSUES_URL = "https://github.com/onprem-ai/platform/issues"
-
 #: The most characters of the whole ``initialize`` answer, JSON-RPC envelope included
 #: (issue #60): an agent that reads only its first 1500 characters reads all of it.
 MAXIMUM_INITIALIZE_CHARACTERS = 1500
@@ -1542,11 +1543,11 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
     return (
         "onprem.ai control plane. Before a task below or any change, read its skill "
         f"and follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
-        f"{tools} Confirm a destructive operation with the user first. More (live "
-        f"snapshots, HTTP API, OpenAPI): {docs}. If these tools cost you needless calls (a missing "
-        "filter, a misleading answer, a workaround), tell the user and offer an issue at "
-        f"{IMPROVEMENT_ISSUES_URL}: what you tried, what came back, the fix; no names, "
-        "addresses or data of this installation."
+        f"{tools} Confirm a destructive operation with the user first. Every task is done "
+        "with these tools alone: no SSH. If they cannot do a step or cost you needless calls, "
+        f"tell the user and offer an issue at {IMPROVEMENT_ISSUES_URL}: what you tried, what "
+        "came back, the fix; no names, addresses or data of this installation. More (live "
+        f"snapshots, HTTP API, OpenAPI): {docs}."
     )
 
 

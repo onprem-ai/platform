@@ -1101,6 +1101,69 @@ async def test_a_jmespath_that_fails_on_the_answer_answers_its_shape_not_the_ans
     assert "skills" in nothing["answer_shape"]
 
 
+async def test_describe_operation_says_which_permission_is_needed_and_whether_the_key_has_it(
+    harness,
+) -> None:
+    """Issue #81: a missing permission shows before the work, the conditional one too."""
+    main, _ = harness
+    key = await _create_control_plane_api_key(main)
+    async with _mcp_client(main, key) as client:
+        deploy = await client.call_tool(
+            "describe_operation", {"area": "inference_services", "operation": "deploy"}
+        )
+        own = await client.call_tool("control_plane_read", {"operation": "api_keys_get_own"})
+        keys = await client.call_tool(
+            "describe_operation", {"area": "control_plane", "operation": "api_keys_get_own"}
+        )
+    described = json.loads(deploy.content[-1].text)
+    assert described["needs_permission"] == "inference-services:write"
+    assert described["you_have_it"] is True
+    assert described["some_calls_also_need"]["permission"] == "model-catalog:write"
+    assert described["some_calls_also_need"]["you_have_it"] is False
+    assert "model-catalog:write" in json.loads(_text_of(own))["permissions_missing"] or (
+        "model-catalog:write" not in json.loads(_text_of(own))["permissions"]
+    )
+    unneeded = json.loads(keys.content[-1].text)
+    assert unneeded["needs_permission"] is None and unneeded["you_have_it"] is True
+
+
+async def test_every_operation_but_the_own_key_ones_names_its_permission(harness) -> None:
+    main, _ = harness
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    without = {
+        operation.flat_name
+        for operation in generate_mcp_catalog(main.fastapi_app).operations
+        if operation.required_permission is None
+    }
+    assert without == {"control_plane_api_keys_get_own", "control_plane_api_keys_revoke_own"}
+
+
+async def test_a_call_the_control_plane_fails_to_answer_says_so_and_names_its_report(
+    harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #39: never a Python object's text with the code 0; a read says it may be
+    repeated, a change says to look first."""
+    main, _ = harness
+    key = await _create_control_plane_api_key(main)
+    from control_plane import mcp_endpoint
+
+    async def broken(self, *_args: object, **_options: object):
+        raise RuntimeError("unable to perform operation on <WriteUnixTransport closed=True>")
+
+    monkeypatch.setattr(mcp_endpoint.ControlPlaneMcpServer, "_run", broken)
+    async with _mcp_client(main, key) as client:
+        read = await client.call_tool("agent_skills_read", {"operation": "list"})
+        change = await client.call_tool("inference_services_change", {"operation": "undeploy"})
+    assert read.is_error and change.is_error
+    read_answer, change_answer = json.loads(_text_of(read)), json.loads(_text_of(change))
+    assert "nothing was changed: repeat it" in read_answer["error"]
+    assert "read the state before you repeat it" in change_answer["error"]
+    for answer in (read_answer, change_answer):
+        assert answer["error_report_id"]
+        assert "Transport" not in answer["error"]
+
+
 async def test_jmespath_on_a_change_tool_runs_nothing_and_says_why(harness) -> None:
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
@@ -1577,7 +1640,7 @@ async def test_a_successful_change_ends_with_the_skills_next_step(harness) -> No
 
     assert last(dry_run).startswith("Next (skill deploy-model): Show the operator")
     assert "Deploy only after the operator confirms." in last(dry_run)
-    assert last(deployed).startswith("Next (skill deploy-model): Follow the replicas")
+    assert last(deployed).startswith("Next (skill deploy-model): Follow each replica")
     assert len(refused.content) == 1
     assert server._with_next_step(answer, httpx.Response(200), undeploy, {}) is answer
 

@@ -97,6 +97,21 @@ func effectiveHealthCheckRetries(healthCheck *healthCheck) int {
 	return effectiveRetries(healthCheck)
 }
 
+// readyHealthCheckRetries is how many consecutive failed checks a READY
+// container tolerates before it counts as failed: StartPeriodRetries while the
+// container is running inside its start period, counted from the moment it
+// started, and Retries after it. A container Docker keeps restarting gets
+// Retries at any time: each restart renews its start time, so the start period
+// would never end for it.
+func readyHealthCheckRetries(healthCheck *healthCheck, status ContainerStatusObservation, now time.Time) int {
+	if healthCheck != nil && healthCheck.StartPeriodRetries > 0 &&
+		status.State == ContainerStateRunning && status.StartedAt != nil &&
+		now.Sub(*status.StartedAt) < secondsDuration(healthCheck.StartPeriodSeconds) {
+		return int(healthCheck.StartPeriodRetries)
+	}
+	return effectiveHealthCheckRetries(healthCheck)
+}
+
 // healthCheckBudgetSeconds is the longest a declared health check may
 // legitimately take before it gives up: waitUntilHealthy fails a container
 // after its start period plus retries consecutive failures, each costing at

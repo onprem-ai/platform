@@ -267,8 +267,8 @@ class InferenceNodeResponse(BaseModel):
     # The raw connection status from the session lease (connected, disconnected, lost),
     # kept for diagnosis; what an operator reads is operator_connection_status.
     connection_status: str
-    # The node's connection as the operator reads it: the raw status, or updating /
-    # update_failed while a software update the operator requested explains a drop,
+    # The node's connection as the operator reads it: the raw status, reconnecting for
+    # a connection that ended a moment ago, or updating / update_failed while a software update the operator requested explains a drop,
     # with the control plane's sentence (software_updates/connection_status.py).
     operator_connection_status: OperatorConnectionStatus
     scheduling_eligible: bool

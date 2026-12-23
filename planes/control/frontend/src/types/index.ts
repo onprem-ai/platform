@@ -467,7 +467,7 @@ export interface InferenceNodeResponse {
   maintenance_display: InferenceNodeMaintenanceDisplay
   /** The raw connection status from the session lease, kept for diagnosis; what the
    * pages show is `operator_connection_status`. */
-  connection_status: 'connected' | 'reconnecting' | 'disconnected' | 'lost'
+  connection_status: 'connected' | 'disconnected' | 'lost'
   /** The connection as the operator reads it, decided by the control plane. */
   operator_connection_status: OperatorConnectionStatus
   scheduling_eligible: boolean
@@ -564,7 +564,9 @@ export interface InferenceNodeResponse {
 
 /** The control plane's `OperatorConnectionStatus`: a node's connection as the operator
  * reads it. `degraded` is a connected node whose other connections (API gateway,
- * metrics, file transfers) do not all work; `updating` and `update_failed` are the raw
+ * metrics, file transfers) do not all work; `reconnecting` is a node whose connection
+ * ended 10 seconds to a minute ago and that is not back yet (before that it still reads
+ * `connected`); `updating` and `update_failed` are the raw
  * status explained by a software update the operator requested. The page shows `label`
  * and `message` as they are. */
 export interface OperatorConnectionStatus {

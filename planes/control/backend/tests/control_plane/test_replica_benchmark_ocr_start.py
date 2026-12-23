@@ -66,6 +66,7 @@ class StartHarness:
         self.inference_node_id = inference_node_id
         self.image_input = True
         self.decisions = False
+        self.routable = False
         #: The files of the replica's deployed profile, as the route reads them.
         self.profile_files: dict[str, bytes] = {"ai-deploy.yaml": b"display: {}"}
         self.sent: list[pb.InferenceServiceReplicaJobRequest] = []
@@ -134,7 +135,7 @@ async def _harness(tmp_path, monkeypatch, format_versions: tuple[int, ...]):
             routing_model_id="___probe___-ocr-model",
             container_name="inference",
             port=8080,
-            routable=False,
+            routable=harness.routable,
             gpu_product="nvidia-rtx-pro-6000-blackwell",
             gpu_count=1,
             max_context_length=16384,

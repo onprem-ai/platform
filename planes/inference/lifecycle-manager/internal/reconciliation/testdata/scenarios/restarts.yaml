@@ -332,7 +332,13 @@ scenarios:
           replicas: [{id: r1, phase: READY}]
       - observe:
           replicas: [{id: r1, phase: READY}]
-      # The third failing observation decides the demotion; its FAILED
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      - observe:
+          replicas: [{id: r1, phase: READY}]
+      # The sixth failing observation decides the demotion; its FAILED
       # record is caught mid-write and the process ends while the writer
       # still holds it: what the writer held does not reach the store, so
       # the row keeps the phase the node had reached.
@@ -341,7 +347,7 @@ scenarios:
           replicas:
             - id: r1
               phase: FAILED
-              message_contains: ["has now failed 3 checks in a row"]
+              message_contains: ["has now failed 6 checks in a row"]
       - restart:
           store:
             r1: {phase: READY, network: true, containers: [engine]}

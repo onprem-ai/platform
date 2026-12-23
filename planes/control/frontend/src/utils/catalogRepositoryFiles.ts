@@ -35,10 +35,16 @@ export interface RepositoryCommitResult {
   import_pending_reason: string | null
 }
 
+/** A file to create or replace: a text file in `content`, a binary one in
+ * `content_base64`. */
+export type RepositoryFileWrite =
+  | { path: string; content: string }
+  | { path: string; content_base64: string }
+
 export interface RepositoryCommit {
   model_catalog_id: string
   base_model_catalog_revision_id: string | null
-  write_files?: { path: string; content: string }[]
+  write_files?: RepositoryFileWrite[]
   delete_paths?: string[]
   message: string
 }
@@ -50,6 +56,16 @@ export interface DuplicateDeployProfile {
   target_directory: string
   target_base_model_catalog_revision_id: string | null
   message?: string
+}
+
+/** A chosen file's bytes, base64-encoded as `content_base64` takes them. */
+export function fileAsBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ''))
+    reader.onerror = () => reject(new Error(`The file ${file.name} could not be read: ${reader.error?.message}`))
+    reader.readAsDataURL(file)
+  })
 }
 
 export async function listRepositoryFiles(modelCatalogId: string): Promise<RepositoryFileList> {

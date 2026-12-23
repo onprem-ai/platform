@@ -52,22 +52,22 @@ Every rule, by the group name the Alerts page shows. Each group is named for wha
 |---|---|---|---|
 | GpuTemperatureCritical | critical | Core temperature at or above 95C | Every GPU measuring temperature |
 | GpuTemperatureWarning | warning | Core temperature at or above 90C | Every GPU measuring temperature |
-| GpuEccUncorrectable | critical | Uncorrectable double-bit memory errors accumulated; the GPU must be serviced | GPUs with ECC |
-| GpuEccCorrectableRateHigh | warning | Single-bit error rate sustained above 5/hour: cell degradation, predicts a double-bit error within days | GPUs with ECC |
-| GpuRowRemapFailure | critical | The row remapper failed: no spare rows left, the GPU must be serviced | Ampere+ datacenter GPUs |
+| GpuEccUncorrectable | critical | The GPU has counted uncorrectable memory errors. The GPU keeps the count over restarts | GPUs with ECC |
+| GpuEccCorrectableRateHigh | warning | More than 5 correctable memory errors per hour, measured over the last hour, for 10 minutes | GPUs with ECC |
+| GpuRowRemapFailure | critical | The GPU signals that the replacement of a faulty memory row failed | Ampere+ datacenter GPUs |
 | GpuRowRemapPending | warning | A memory row remap pending for 30 minutes | Ampere+ datacenter GPUs |
-| GpuThrottleSustained | warning | The GPU has been throttled for 30 minutes: thermal, power, or another hold reason | Every NVIDIA GPU |
-| GpuThermalRampRateHigh | critical | Above 70C and rising more than 2C/minute: cooling failing or blocked | Every GPU measuring temperature |
-| GpuXidCritical | critical | A hardware-fault Xid error code: the GPU needs a reset, some codes mean service or replacement | Every NVIDIA GPU |
-| GpuXidWarning | warning | A watch-tier Xid code: not a dead GPU, a sign to act soon (a sustained single-bit rate predicts a double-bit error within days) | Every NVIDIA GPU |
-| GpuHealthMonitorSilent | critical | The GPU health monitor stopped returning data for a GPU that still exists | NVIDIA, where the health monitor runs |
-| GpuHealthMonitoringDown | warning | The GPU health monitoring should run on this node but does not: its exporter failed to start, and every signal it collects (Xid codes, PCIe replay, NVLink, memory temperature) is unwatched. The Servers page shows the reason; the node's error report carries the exporter's own error. Fix what the reason names and restart the node | NVIDIA, where the health monitor should run |
-| GpuPcieReplayRateHigh | warning | The GPU-to-CPU link is retransmitting: reseat the GPU, check riser or backplane | GPUs on a PCIe slot |
-| GpuNvlinkErrorRateHigh | warning | GPU-to-GPU link errors are growing — degradation before a link failure | GPUs with NVLink |
+| GpuThrottleSustained | warning | The GPU has given a reason for holding its clocks down for 30 minutes: a temperature limit, a power limit or a clock setting. An idle GPU does not count | Every NVIDIA GPU |
+| GpuThermalRampRateHigh | critical | Above 70C, and more than 10C warmer within 5 minutes | Every GPU measuring temperature |
+| GpuXidCritical | critical | The GPU's last Xid error code is one the GPU alert reference lists as a hardware fault | Every NVIDIA GPU |
+| GpuXidWarning | warning | The GPU's last Xid error code is one the GPU alert reference lists as one to watch | Every NVIDIA GPU |
+| GpuHealthMonitorSilent | critical | The inference node has got no health data for a GPU for 2 minutes. The state of the GPU itself is not measured | NVIDIA, where the health monitor runs |
+| GpuHealthMonitoringDown | warning | The node gives the state of its GPU health monitoring as failed. While it does not run, Xid codes, PCIe replays, NVLink errors and memory temperatures are not collected. The Servers page shows the reason | NVIDIA, where the health monitor should run |
+| GpuPcieReplayRateHigh | warning | More than 0.5 PCIe replays per second for 5 minutes | GPUs on a PCIe slot |
+| GpuNvlinkErrorRateHigh | warning | New NVLink errors in every 10-minute window for 10 minutes | GPUs with NVLink |
 | GpuNvlinkLinkDown | warning | Fewer NVLink links are active than the GPU had in the last 7 days | GPUs with NVLink |
-| GpuNvlinkFabricNotReady | critical | The NVLink fabric did not finish for 10 minutes: the fabric manager is not running or does not match the driver, and models cannot start on the GPU | NVSwitch systems (HGX, DGX) |
-| GpuNvlinkFabricDegraded | warning | The NVLink fabric is unhealthy or has limited capacity | NVSwitch systems (HGX, DGX) |
-| GpuMemoryTemperatureSustained | warning | Memory temperature held above 95C for 15 minutes | GPUs measuring memory temperature |
+| GpuNvlinkFabricNotReady | critical | The driver gives an NVLink fabric state other than completed for 10 minutes | NVSwitch systems (HGX, DGX) |
+| GpuNvlinkFabricDegraded | warning | The driver gives the NVLink fabric health as unhealthy or limited capacity | NVSwitch systems (HGX, DGX) |
+| GpuMemoryTemperatureSustained | warning | Memory temperature at 95C or more for 15 minutes | GPUs measuring memory temperature |
 
 ### inference-node-resources
 
@@ -77,15 +77,15 @@ Every rule, by the group name the Alerts page shows. Each group is named for wha
 | InferenceNodeCpuSaturated | warning | CPU above 95% for 30 minutes | Every inference node |
 | InferenceNodeDiskSpaceLow | warning | A disk of the node has had less than 10% free for 15 minutes | Every inference node |
 | InferenceNodeDiskSpaceCritical | critical | A disk of the node has less than 5% free | Every inference node |
-| InferenceNodeDiskFilesExhausted | warning | A disk of the node has room for less than 5% more files for 15 minutes | Filesystems that count their files |
+| InferenceNodeDiskFilesExhausted | warning | A disk of the node has had less than 5% of its file entries (inodes) free for 15 minutes | Filesystems that count their files |
 
 ### inference-node-service
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
 | InferenceNodeLost | critical | The control plane has not heard from the node for 15 minutes. A restart for a software update you requested does not count until the node shows Update failed | Every node |
-| InferenceNodeErrorLogRateHigh | warning | The node has logged more than 5 errors a minute for 15 minutes: something fails in a loop | Every node |
-| InferenceNodeServiceRestartLoop | critical | The node's service started three or more times in an hour | Every node |
+| InferenceNodeErrorLogRateHigh | warning | The node has logged more than 5 errors a minute for 15 minutes | Every node |
+| InferenceNodeServiceRestartLoop | critical | The start time of the node's service changed three or more times in an hour | Every node |
 | InferenceNodeMachineRestarted | critical | The machine of an inference node restarted without a shutdown, from the first restart of a streak. It fires until an hour passes without another restart. The Status page shows "Machine restarted ×N while loading <model>" on the inference nodes lane, linked to the error report of the restarts | Every node |
 
 ### inference-node-events
@@ -94,29 +94,29 @@ An inference node keeps what happens on it as events on its own disk until the c
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| InferenceNodeEventsDelayed | warning | A connected node says that it cannot deliver its events of one kind, and the oldest has waited 10 minutes to reach the control plane | Every node |
-| InferenceNodeEventsStuck | critical | The same for over an hour: what happens on that node is not reaching the control plane, and it will not clear on its own | Every node |
-| InferenceNodeEventSetAside | warning | The node found an event it can never send and set it aside so the rest keep flowing; an error report was generated for support | Every node |
+| InferenceNodeEventsDelayed | warning | A connected node's attempts to deliver its events of one kind fail, and the oldest has waited 10 minutes | Every node |
+| InferenceNodeEventsStuck | critical | The same, and the oldest has waited over an hour | Every node |
+| InferenceNodeEventSetAside | warning | The node set aside an event it classified as impossible to deliver and wrote an error report for it | Every node |
 
 ### api-gateway-connection
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
 | InferenceNodeApiGatewayConnectionUnstable | warning | The connection between the API gateway and a node ended twice or more in 30 minutes | Every node |
-| InferenceNodeApiGatewayConnectionStalled | critical | The connection is open but nothing answers over it | Every node |
-| InferenceNodeApiGatewayDisconnected | critical | The node has had no connection to the API gateway for 2 minutes | Every node |
-| ModelRequestsInterrupted | warning | Client requests failed because the connection ended under them | Every node |
+| InferenceNodeApiGatewayConnectionStalled | critical | Two or more reads of an engine's metrics page through the node's connection got no answer in time within 2 minutes | Every node |
+| InferenceNodeApiGatewayDisconnected | critical | A connected node's own status has shown no connection to the API gateway for 2 minutes | Every node |
+| ModelRequestsInterrupted | warning | Client requests were running when the connection ended, and failed with it | Every node |
 
 ### api-gateway
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| ApiGatewayConcurrentRequestLimitReached | warning | The API gateway has refused requests for 15+ minutes because an inference node already carries 2000 at once | Every node |
-| ApiGatewayModelNotAvailable | warning | Clients have asked for a deployed model that no running replica can serve for 15+ minutes | Every node |
-| ApiGatewayApiKeyChecksFailing | critical | The API gateway refuses requests because it cannot check their API gateway keys | Every node |
+| ApiGatewayConcurrentRequestLimitReached | warning | The API gateway has kept refusing requests for 15 minutes because an inference node already carried 2000 at once | Every node |
+| ApiGatewayModelNotAvailable | warning | The API gateway has kept refusing requests for a deployed model for 15 minutes because no running replica could take them | Every node |
+| ApiGatewayApiKeyChecksFailing | critical | The API gateway has kept refusing requests for 5 minutes because it could not check their API gateway keys | Every node |
 | ApiGatewayFirstTokenDeadlinesSustained | warning | Requests keep producing no first token within the deadline | Every node |
-| ApiGatewayMetricsPushFailures | warning | The API gateway's metric samples are not reaching the metrics database | Every node |
-| ApiGatewayReplicaSelectionFallback | warning | The API gateway is choosing replicas at random because its routing component cannot decide; an error report names the cause | Every node |
+| ApiGatewayMetricsPushFailures | warning | The API gateway's attempts to write its metrics to the metrics database have kept failing for 15 minutes | Every node |
+| ApiGatewayReplicaSelectionFallback | warning | The API gateway has picked replicas at random for 5 minutes because its routing component gave no usable choice; an error report has the reason | Every node |
 
 ### model-serving
 
@@ -124,11 +124,11 @@ An inference node keeps what happens on it as events on its own disk until the c
 |---|---|---|---|
 | ModelNotRoutable | warning | A model has been running for 5 minutes but the API gateway does not route to it | Every node |
 | ModelKvCacheUsageMissing | warning | The API gateway cannot read the model's KV cache usage | Every node |
-| ModelStatusStale | warning | The node has not sent the model's status for 3 minutes | Every node |
+| ModelStatusStale | warning | The newest status of a model from a connected node is more than 3 minutes old | Every node |
 | ModelHealthCheckSlow | warning | The model's health check has taken over 5 seconds for 3 minutes | Every node |
-| ModelRequestErrorsSustained | warning | Over 10% of client requests to a model failed for 10 minutes | Every node |
+| ModelRequestErrorsSustained | warning | More than 10% of the requests to a model, test requests included, ended with an HTTP 5xx status or broke off, for 10 minutes | Every node |
 | ModelVramAboveAllocated | warning | A model has used more GPU memory on a GPU than it was allocated there for 10 minutes | Every node |
-| ModelContainerOutOfMemory | warning | A process of the model's container was killed for running out of memory in the last 15 minutes | Every node running models in containers |
+| ModelContainerOutOfMemory | warning | The kernel killed a process of the model's container because memory ran out, in the last 15 minutes | Every node running models in containers |
 | ModelContainerMemoryNearLimit | warning | The model's container has used more than 90% of its memory limit for 10 minutes | Containers with a memory limit |
 | ModelContainerRestarting | warning | The model's container restarted at least 3 times in the last hour | Every node running models in containers |
 | ModelStoppedAfterMachineRestarts | critical | The machine restarted three times in a row while one model was in the same step of its start, so the inference node no longer starts it. The model shows the headline "Stopped: machine restarts" and the alert fires until you restart the model or deploy it again | Every node |
@@ -137,24 +137,24 @@ An inference node keeps what happens on it as events on its own disk until the c
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| ModelTestRequestsFailing | critical | Under 70% of the test requests to a model succeeded over 5 minutes, outside the 15 minutes after a restart or undeploy. A model that is still deploying gets no test request and stays quiet, however long its download takes. A model whose clients got answers in the same 5 minutes is busy, not down, and stays quiet too | Every node — the test request walks the full serving path |
+| ModelTestRequestsFailing | critical | Under 70% of the test requests to a model succeeded over 5 minutes. It does not fire within 15 minutes after a restart or undeploy, for a model that is still deploying, or for a model whose clients got successful answers in the same 5 minutes | Every node — the test request walks the full serving path |
 
 ### metrics-delivery
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| InferenceNodeMetricsSilent | critical | A node that sent metrics within the last hour has sent nothing for 5 minutes | Every node |
-| GpuMetricsSilent | critical | One GPU stopped sending metrics while its node keeps sending them: the GPU fell off the bus or the driver lost it | Every node |
+| InferenceNodeMetricsSilent | critical | The metrics database has no CPU sample of a node from the last 5 minutes, but has one from the hour before. The cause is not measured | Every node |
+| GpuMetricsSilent | critical | The metrics database has no temperature sample of a GPU from the last 5 minutes, but has one from the hour before. The cause is not measured, and neither is whether the node's other samples arrive | Every node |
 
 ### alerting
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| Watchdog | info (expected) | Fires always, by design: the alerting heartbeat. Route it to a dead-man's-switch service that alarms when it stops | Alerting itself |
-| MetricSamplesDropped | warning | The metrics database refused samples: alerts over the dropped metrics are blind | Alerting itself |
-| AlertEvaluationErrors | warning | A rule failed to evaluate and can never fire until fixed | Alerting itself |
-| AlertDeliveryFailures | warning | Firing alerts are not being sent as notifications | Alerting itself |
-| AlertHistoryWriteFailures | warning | The alert history is losing entries | Alerting itself |
+| Watchdog | info (expected) | Fires always, by design: it shows that alert rules are evaluated. Route it to a dead-man's-switch service that alarms when it stops | Alerting itself |
+| MetricSamplesDropped | warning | The metrics database refused samples. They are missing in charts and in the alerts that read them | Alerting itself |
+| AlertEvaluationErrors | warning | The evaluation of a rule failed. A failed evaluation gives no result | Alerting itself |
+| AlertDeliveryFailures | warning | Attempts to hand firing alerts on for notification failed | Alerting itself |
+| AlertHistoryWriteFailures | warning | Entries of the alert history could not be written and were dropped | Alerting itself |
 
 ### control-plane-requests
 
@@ -162,16 +162,16 @@ Requests the control plane itself refused or failed, counted by who sent them (t
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| ControlPlaneRequestsRefusedForApiKey | warning | 5 or more requests with a control plane API key were refused on one command in 15 minutes: an integration keeps sending a request the control plane does not accept. Check the client that uses the key; each refusal has an error report | The control plane |
-| ControlPlaneRequestsFailing | warning | The control plane failed a request from its own pages or from a control plane API key in the last 10 minutes. A defect: send the newest error report for that command to support | The control plane |
-| ControlPlaneRequestsFailingSustained | critical | The same, without a break for 30 minutes: whatever depends on that command does not work | The control plane |
-| ControlPlaneRequestsRefusedForAgent | info | 30 or more of an agent's calls were refused on one command in 15 minutes. Agents correct their calls from the refusal, so this is information, not a problem | The control plane |
-| ControlPlaneRequestsRefusedForAgentSustained | warning | 100 or more of an agent's calls refused on one command in 15 minutes, for 15 minutes: an agent is stuck repeating a refused call. Stop it and read the refusal reasons in the audit log | The control plane |
-| ControlPlaneRequestsFailingForAgent | warning | The control plane failed an agent's call in the last 10 minutes. A defect, not the agent's mistake: send the newest error report to support | The control plane |
-| ControlPlaneRequestsAnonymous | info | 50 or more requests without a credential in 15 minutes: someone on the network is trying the control plane's addresses. The audit log names each source address | The control plane |
-| ControlPlaneRequestsAnonymousHigh | warning | 500 or more in 15 minutes: the control plane is being scanned. Block the source addresses, or limit who can reach the control plane | The control plane |
-| ControlPlaneRequestsRejectedCredentials | warning | 10 or more requests with a revoked, expired or unknown control plane API key, a wrong password or an ended session in 15 minutes: a client still uses an old key, or someone is guessing. The audit log names each source address | The control plane |
-| ControlPlaneRequestsRejectedCredentialsHigh | critical | 200 or more in 15 minutes: someone may be guessing keys or passwords. Block the source addresses now | The control plane |
+| ControlPlaneRequestsRefusedForApiKey | warning | 5 or more requests with a control plane API key were refused on one command in 15 minutes. Each answer contains the reason | The control plane |
+| ControlPlaneRequestsFailing | warning | A request from the control plane's own pages or with a control plane API key ended with an HTTP 5xx status in the last 10 minutes. Send the newest error report for that command to support | The control plane |
+| ControlPlaneRequestsFailingSustained | critical | The same in every 10-minute window for 30 minutes | The control plane |
+| ControlPlaneRequestsRefusedForAgent | info | 30 or more calls through the MCP endpoint were refused on one command in 15 minutes. This is information | The control plane |
+| ControlPlaneRequestsRefusedForAgentSustained | warning | 100 or more calls through the MCP endpoint refused on one command in 15 minutes, for 15 minutes. The audit log has the refusal reasons | The control plane |
+| ControlPlaneRequestsFailingForAgent | warning | A call through the MCP endpoint ended with an HTTP 5xx status in the last 10 minutes. Send the newest error report to support | The control plane |
+| ControlPlaneRequestsAnonymous | info | 50 or more requests without a credential in 15 minutes. The audit log names each source address | The control plane |
+| ControlPlaneRequestsAnonymousHigh | warning | 500 or more in 15 minutes. If you do not know a source address, block it, or limit who can reach the control plane | The control plane |
+| ControlPlaneRequestsRejectedCredentials | warning | 10 or more requests with a revoked, expired or unknown control plane API key, a wrong password or an ended session in 15 minutes. The audit log names each source address | The control plane |
+| ControlPlaneRequestsRejectedCredentialsHigh | critical | 200 or more in 15 minutes. Look up the source addresses in the audit log now | The control plane |
 
 ## What is not covered yet
 

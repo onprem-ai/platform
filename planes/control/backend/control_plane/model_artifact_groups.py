@@ -66,7 +66,7 @@ class ArtifactInferenceService(BaseModel):
 
     inference_service_id: str
     # The deploy profile the service was deployed from.
-    model_catalog_id: str
+    model_catalog_id: str | None
     deploy_profile_path: str
     # The model name clients reach the service by; None when the service has none.
     routing_model_id: str | None
@@ -341,8 +341,12 @@ async def read_model_artifact_groupings(
             ),
         )
         service.inference_service_replica_ids.append(replica_id)
-        entry = facts[inference_node_id].setdefault(
-            (model_catalog_id, deploy_profile_path), _ProfileFacts()
+        # A profile in no catalog makes no group: its artifacts are listed without one,
+        # each still naming the service that uses it.
+        entry = (
+            facts[inference_node_id].setdefault((model_catalog_id, deploy_profile_path), _ProfileFacts())
+            if model_catalog_id is not None
+            else _ProfileFacts()
         )
         entry.inference_service_ids.add(inference_service_id)
         for directory in weight_directories_by_replica_id.get(replica_id, []):

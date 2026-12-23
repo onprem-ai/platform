@@ -9,6 +9,8 @@ write a journal entry. Each change is one commit on the catalog's own repository
 carries the new revision and the catalog's import outcome.
 """
 
+import base64
+import hashlib
 import logging
 import posixpath
 from http import HTTPStatus
@@ -20,9 +22,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.admin_ui import admin_ui
+from control_plane.conditional_permission import conditional_permission
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
-from control_plane.auth import require_permission
+from control_plane.auth import holds_permission, permission_refusal, require_permission
 from control_plane.catalog_git import GitCatalogError, repository_catalog_id
 from control_plane.catalog_import import (
     ModelCatalogNotFoundError,
@@ -46,11 +49,18 @@ from control_plane.catalog_repository_files import (
 from control_plane.catalog_sources import _current_revision_counts, _view_of
 from control_plane.catalog_update_checks import (
     FETCH_UPDATES_WAIT_SECONDS,
+    WAIT_FOR_IMPORT_STEP,
     wait_for_model_catalog_import,
 )
 from control_plane.database import get_session
+from control_plane.deployed_profile_snapshots import (
+    DeployedProfileSnapshotError,
+    read_deployed_profile_snapshot,
+)
 from control_plane.document_object_store import document_object_store_of
-from control_plane.models import ModelCatalogRow
+from control_plane.file_media_types import media_type_of_bytes
+from control_plane.model_catalog_built_state import model_catalog_built_states
+from control_plane.models import DesiredInferenceServiceRow, ModelCatalogRow
 from control_plane.permissions import Permission
 from control_plane.request_identity import source_address_of
 from control_plane.schemas import User
@@ -87,7 +97,16 @@ class RepositoryFileContent(BaseModel):
     model_catalog_id: str
     model_catalog_revision_id: str
     path: str
-    content: str
+    size_bytes: int
+    #: SHA-256 of the file's bytes, hexadecimal: compares two files without their content.
+    sha256: str
+    #: The file as text; null for a file that is not UTF-8 text.
+    content: str | None
+    #: The bytes of a file that is not UTF-8 text, base64-encoded; null for a text file.
+    content_base64: str | None
+    #: What a file that is not text is, read from its bytes (image/webp, audio/wav); null
+    #: for a text file, and when the bytes identify no format the control plane knows.
+    media_type: str | None
 
 
 class RepositoryCommitRequest(BaseModel):
@@ -185,6 +204,53 @@ class DuplicateDeployProfileRequest(BaseModel):
     )
 
 
+class SaveRunningDeployProfileRequest(BaseModel):
+    """Save the deploy profile an inference service runs as a new directory of a catalog."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    inference_service_id: str = Field(
+        min_length=1,
+        description="The inference service whose own copy of its profile is saved, from GET /api/v1/inference-services/overview.",
+    )
+    target_model_catalog_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description=(
+            "Id of the catalog the profile is saved to. It must have no upstream, since a "
+            "catalog that follows one takes no changes."
+        ),
+    )
+    target_directory: str = Field(
+        min_length=1,
+        max_length=1024,
+        description=(
+            "The profile's directory from the target repository's root, such as "
+            "'nvidia-rtx-pro-6000-blackwell/my-model'. It must not exist yet, and it must be "
+            "inside the target catalog's subdirectory; it becomes the deploy_profile_path."
+        ),
+    )
+    target_base_model_catalog_revision_id: str | None = Field(
+        description=(
+            "The head of the target catalog's branch the commit builds on, as list answers "
+            "it for the target; null only for a target nothing was committed to. Refused "
+            "(409) when the branch moved."
+        ),
+    )
+    message: str | None = Field(
+        default=None,
+        max_length=MAX_COMMIT_MESSAGE_LENGTH,
+        description="The commit message; without one, it names the inference service.",
+    )
+
+
+class SavedRunningDeployProfile(RepositoryCommitResult):
+    #: Whether the service now names the saved profile as the one it runs, so it can be
+    #: redeployed after a change there: a service of no catalog, or whose catalog was
+    #: removed, does, once the import listed the profile. Any other keeps its catalog.
+    inference_service_linked: bool
+
+
 def _author(user: User) -> tuple[str, str]:
     """Who a commit is by: the account, and the control plane API key when one was used."""
     name = user.username
@@ -229,9 +295,7 @@ async def _import_after_change(
         response.status_code = HTTPStatus.ACCEPTED
         import_pending_reason = (
             f"The commit {revision} is saved; its import is still running after "
-            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. Read GET "
-            "/api/v1/model-catalog/catalogs/list until the catalog's import_started_at is "
-            "null; last_fetch_status and last_fetch_reason then carry the outcome."
+            f"{FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. {WAIT_FOR_IMPORT_STEP}"
         )
     return RepositoryCommitResult(
         model_catalog_revision_id=revision,
@@ -281,9 +345,10 @@ async def read_catalog_file(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RepositoryFileContent:
-    """One file of the catalog's own repository, as UTF-8 text, with the commit it was
-    read at. A file that is not UTF-8 text, or larger than 1 MiB, is refused (422)
-    naming why; clone the repository with git for those."""
+    """One file of the catalog's own repository, with the commit it was read at: a text file
+    in ``content``, any other file (a logo, a sample audio file) in ``content_base64`` with
+    its ``media_type``. A file larger than 1 MiB is refused (422); clone the repository
+    with git for that one."""
     registry_row = await _registry_row(database_session, model_catalog_id)
     try:
         commit = model_catalog_revision_id or await current_branch_commit(registry_row)
@@ -292,8 +357,19 @@ async def read_catalog_file(
         content = await read_repository_file(registry_row, commit, path)
     except (GitCatalogError, RepositoryFileChangeError) as error:
         raise _http_error(error) from error
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None  # Not a failure: the file is binary, and answered as one.
     return RepositoryFileContent(
-        model_catalog_id=model_catalog_id, model_catalog_revision_id=commit, path=path, content=content
+        model_catalog_id=model_catalog_id,
+        model_catalog_revision_id=commit,
+        path=path,
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        content=text,
+        content_base64=base64.b64encode(content).decode("ascii") if text is None else None,
+        media_type=media_type_of_bytes(content) if text is None else None,
     )
 
 
@@ -347,6 +423,23 @@ async def commit_catalog_files(
     return await _import_after_change(request, response, database_session, registry_row, revision)
 
 
+def _new_profile_directory(target_row: ModelCatalogRow, target_directory: str) -> str:
+    """The directory a new profile goes to; refused outside the catalog's subdirectory,
+    where nothing would list it."""
+    target_directory = target_directory.strip("/")
+    validate_repository_path(target_directory)
+    if target_row.git_subdirectory and not (
+        target_directory == target_row.git_subdirectory
+        or target_directory.startswith(f"{target_row.git_subdirectory}/")
+    ):
+        raise RepositoryFileChangeError(
+            f"The directory {target_directory!r} is outside the target catalog's "
+            f"subdirectory {target_row.git_subdirectory!r}, so the copy would not be "
+            f"listed as a deploy profile. Put it under {target_row.git_subdirectory}/."
+        )
+    return target_directory
+
+
 @router.post("/duplicate-deploy-profile", **admin_ui(audited("deploy-profile.duplicate")))
 async def duplicate_deploy_profile(
     duplicate_request: DuplicateDeployProfileRequest,
@@ -378,19 +471,10 @@ async def duplicate_deploy_profile(
                 "/api/v1/model-catalog/deploy-profiles/list."
             ),
         )
-    target_directory = duplicate_request.target_directory.strip("/")
+    target_directory = duplicate_request.target_directory
     source_directory = profile_directory_of(index_row.marker_path, source_row.git_subdirectory)
     try:
-        validate_repository_path(target_directory)
-        if target_row.git_subdirectory and not (
-            target_directory == target_row.git_subdirectory
-            or target_directory.startswith(f"{target_row.git_subdirectory}/")
-        ):
-            raise RepositoryFileChangeError(
-                f"The directory {target_directory!r} is outside the target catalog's "
-                f"subdirectory {target_row.git_subdirectory!r}, so the copy would not be "
-                f"listed as a deploy profile. Put it under {target_row.git_subdirectory}/."
-            )
+        target_directory = _new_profile_directory(target_row, target_directory)
         source_revision = index_row.model_catalog_revision_id
         if target_row.model_catalog_id == source_row.model_catalog_id and (
             target_directory == source_directory or target_directory.startswith(f"{source_directory}/")
@@ -445,3 +529,141 @@ async def duplicate_deploy_profile(
         outcome="succeeded",
     )
     return await _import_after_change(request, response, database_session, target_row, revision)
+
+
+@router.post(
+    "/save-running-deploy-profile",
+    # No admin_ui(): no page calls it.
+    openapi_extra={
+        **audited("deploy-profile.save-running")["openapi_extra"],
+        **conditional_permission(
+            Permission.INFERENCE_SERVICES_READ, "every call: it reads what the service runs"
+        )["openapi_extra"],
+    },
+)
+async def save_running_deploy_profile(
+    save_request: SaveRunningDeployProfileRequest,
+    request: Request,
+    response: Response,
+    authenticated_user: User = Depends(require_permission(Permission.MODEL_CATALOG_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> SavedRunningDeployProfile:
+    """Save the deploy profile an inference service runs into a catalog without an
+    upstream, as a new directory: every file of the service's own copy, byte for byte, in
+    one git commit, imported before the answer as commit answers.
+
+    For a service whose profile was sent with its deploy and is in no catalog, whose
+    catalog was removed, or whose files were replaced at deploy. What is saved is the copy stored at the deploy, which
+    every replica runs; the values of env files are not part of it. The running service is
+    not touched: no replica restarts. A service of no catalog, or whose catalog was
+    removed, then names the saved profile as the one it runs (``inference_service_linked``
+    true), so changing the profile there and POST /api/v1/inference-services/redeploy
+    works. A service whose catalog is registered goes on naming that one: deploy the saved profile as a new service to run it from here.
+    Refused (422) when the directory exists, lies outside the catalog's subdirectory, or
+    the catalog follows an upstream; nothing is committed then."""
+    if not holds_permission(authenticated_user, Permission.INFERENCE_SERVICES_READ):
+        raise permission_refusal(authenticated_user, Permission.INFERENCE_SERVICES_READ)
+    service = await database_session.get(DesiredInferenceServiceRow, save_request.inference_service_id)
+    if service is None:
+        raise HTTPException(
+            status_code=HTTPStatus.NOT_FOUND,
+            detail=(
+                f"Inference service {save_request.inference_service_id} is not deployed. List "
+                "the services with GET /api/v1/inference-services/overview."
+            ),
+        )
+    target_row = await _registry_row(database_session, save_request.target_model_catalog_id)
+    snapshot_digest = service.deployed_profile_snapshot_digest
+    try:
+        files = await read_deployed_profile_snapshot(document_object_store_of(request), snapshot_digest)
+    except DeployedProfileSnapshotError as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"The deploy profile inference service {service.inference_service_id} runs cannot be read. {error}",
+        ) from error
+    try:
+        target_directory = _new_profile_directory(target_row, save_request.target_directory)
+        head = await current_branch_commit(target_row)
+        if head is not None and any(
+            entry.path == target_directory or entry.path.startswith(f"{target_directory}/")
+            for entry in await list_repository_files(target_row, head)
+        ):
+            raise RepositoryFileChangeError(
+                f"The catalog already holds {target_directory!r}; name a directory that does "
+                "not exist yet."
+            )
+        author_name, author_email = _author(authenticated_user)
+        revision = await commit_repository_change(
+            target_row,
+            base_revision=save_request.target_base_model_catalog_revision_id,
+            writes=[
+                RepositoryFileWrite(
+                    path=f"{target_directory}/{path}",
+                    content_base64=base64.b64encode(content).decode("ascii"),
+                )
+                for path, content in sorted(files.items())
+            ],
+            deletes=[],
+            message=save_request.message
+            or f"Save the deploy profile inference service {service.inference_service_id} runs",
+            author_name=author_name,
+            author_email=author_email,
+        )
+    except (GitCatalogError, RepositoryFileChangeError) as error:
+        raise _http_error(error) from error
+    await record_audit(
+        database_session,
+        action="deploy-profile.save-running",
+        trigger=AuditTrigger(
+            kind="api",
+            context={"method": "POST", "route": "/api/v1/model-catalog/catalogs/files/save-running-deploy-profile"},
+        ),
+        actor=UserActor.of(authenticated_user),
+        client_ip=source_address_of(request),
+        targets=[
+            AuditTarget(kind="inference-service", id=service.inference_service_id),
+            AuditTarget(kind="model-catalog", id=target_row.model_catalog_id),
+        ],
+        parameters={
+            "deployed_profile_snapshot_digest": snapshot_digest,
+            "target_directory": target_directory,
+            "revision": revision,
+        },
+        outcome="succeeded",
+    )
+    saved = await _import_after_change(request, response, database_session, target_row, revision)
+    linked = await _link_service_to_saved_profile(
+        database_session, service, target_row.model_catalog_id, target_directory, revision
+    )
+    return SavedRunningDeployProfile(**dict(saved), inference_service_linked=linked)
+
+
+async def _link_service_to_saved_profile(
+    database_session: AsyncSession,
+    service: DesiredInferenceServiceRow,
+    model_catalog_id: str,
+    deploy_profile_path: str,
+    revision: str,
+) -> bool:
+    """Name the saved profile on a service of no catalog, or whose catalog was removed,
+    once the target catalog lists exactly the content the service runs. Never on a service
+    whose catalog is registered: that one stays its source."""
+    await database_session.refresh(service)
+    if (
+        service.model_catalog_id is not None
+        and await database_session.get(ModelCatalogRow, service.model_catalog_id) is not None
+    ):
+        return False
+    listed = (
+        await model_catalog_built_states.deploy_profiles_of(
+            database_session, {model_catalog_id}, skip_failed=True, wait_for_current=True
+        )
+    ).get((model_catalog_id, deploy_profile_path))
+    if listed is None or listed.deploy_profile_digest != service.deployed_profile_snapshot_digest:
+        return False
+    service.model_catalog_id = model_catalog_id
+    service.model_catalog_revision_id = revision
+    service.deploy_profile_path = deploy_profile_path
+    service.deploy_profile_digest = listed.deploy_profile_digest
+    await database_session.commit()
+    return True

@@ -54,6 +54,12 @@ from control_plane.models import (
     UserRow,
 )
 from control_plane.schemas import User
+from control_plane.wait_for_change import (
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.admin_ui import admin_ui
 
 from control_plane.catalog_import import (
@@ -73,6 +79,7 @@ from control_plane.catalog_import import (
 from control_plane.catalog_update_checks import (
     CHECK_ALL_UPDATES_MIN_AGE_SECONDS,
     FETCH_UPDATES_WAIT_SECONDS,
+    WAIT_FOR_IMPORT_STEP,
     check_every_model_catalog_for_updates,
     check_model_catalog_for_updates,
     wait_for_model_catalog_import,
@@ -910,13 +917,64 @@ async def fetch_model_catalog_updates(
         response.status_code = HTTPStatus.ACCEPTED
         answer["message"] = (
             f"The import of model catalog {registry_row.model_catalog_id!r} is still "
-            f"running after {FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. Call fetch-updates "
-            "again to wait for it (a running import is joined, never started twice), or "
-            "read GET /api/v1/model-catalog/catalogs/list until the catalog's "
-            "import_started_at is null; last_fetch_status and last_fetch_reason then "
-            "carry the outcome."
+            f"running after {FETCH_UPDATES_WAIT_SECONDS:.0f} seconds. {WAIT_FOR_IMPORT_STEP}"
         )
     return answer
+
+
+class WaitForCatalogImportChangeRequest(WaitForChangeRequest):
+    model_catalog_id: str = Field(
+        description="The model catalog, from GET /api/v1/model-catalog/catalogs/list."
+    )
+
+
+_CATALOG_WAIT_POLL_SECONDS = 1.0
+
+
+def _import_state(registry_row: ModelCatalogRow) -> StateNow:
+    """Where the catalog's import is: running, or how the last one ended and which
+    revision is current."""
+    revision = registry_row.current_model_catalog_revision_id
+    current = f"at revision {revision}" if revision is not None else "with no revision imported yet"
+    if model_catalog_import_in_progress(registry_row, datetime.now(UTC)):
+        return StateNow(progress="running", state=f"importing, {current}", detail=None)
+    if registry_row.last_fetch_status == "failed":
+        return StateNow(
+            progress="failed", state=f"import failed, {current}", detail=registry_row.last_fetch_reason
+        )
+    return StateNow(progress="finished", state=f"no import running, {current}", detail=None)
+
+
+@router.post("/wait-for-change")
+async def wait_for_model_catalog_import_change(
+    wait_request: WaitForCatalogImportChangeRequest,
+    _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> WaitedState:
+    """Wait until a catalog's import starts or ends, and answer where it is in short.
+
+    For an import that still ran when fetch-updates or a commit answered 202, and to see
+    a git push arrive. It answers as soon as ``state`` is another than ``known_state``, or
+    after ``wait_seconds`` with the state as it still is. ``state`` names whether an import
+    runs, whether the last one failed, and the catalog's current revision; ``detail`` is
+    why it failed. ``finished`` says that no import runs and the last one succeeded: your
+    own commit is in when ``state`` names its revision, and an import is running from the
+    moment the 202 was answered. Reads only: it starts no import and checks no upstream
+    (fetch-updates and check-updates do). 404 for a catalog that is not registered."""
+
+    async def read() -> StateNow:
+        try:
+            registry_row = await _require_registry_row(database_session, wait_request.model_catalog_id)
+        except ModelCatalogNotFoundError as error:
+            raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail=str(error)) from error
+        now = _import_state(registry_row)
+        # Ends the transaction: the wait holds no connection.
+        await database_session.rollback()
+        return now
+
+    return await wait_for_change(
+        read, wait_request.known_state, wait_request.wait_seconds, poll_seconds=_CATALOG_WAIT_POLL_SECONDS
+    )
 
 
 @router.post("/check-updates", **admin_ui())

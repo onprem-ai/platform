@@ -1534,8 +1534,9 @@ class DesiredInferenceServiceRow(Base):
     # The model catalog this service's deploy profile was read from. A deploy profile
     # path is unique only within its catalog, so the origin is this pair, never a
     # concatenated id. Pre-catalog services were deployed from the built-in catalog,
-    # which migration 0027 backfilled as the default catalog id.
-    model_catalog_id: Mapped[str] = mapped_column(String(64))
+    # which migration 0027 backfilled as the default catalog id. NULL for a service whose
+    # profile was sent with its deploy and is in no catalog.
+    model_catalog_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Indexed, not unique: the same profile is expected to back several services.
     deploy_profile_path: Mapped[str] = mapped_column(String(DEPLOY_PROFILE_PATH_MAX_LENGTH), index=True)
     # Indexed because resolving "which services answer to this model name" is the API

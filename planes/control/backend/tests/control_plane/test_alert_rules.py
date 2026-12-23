@@ -193,6 +193,54 @@ class TestAlertNaming:
                 assert "{{ $labels.display_name }}" in description, (file_name, rule["alert"])
 
 
+class TestAnnotationsStateWhatWasMeasured:
+    """An alert says what its expression observed, never a cause, an effect or a
+    verdict it did not measure (docs/architecture/metrics-and-observability.md,
+    Alert naming)."""
+
+    #: Wordings that turned an observation into an unmeasured claim in shipped alerts.
+    UNMEASURED_CLAIMS = (
+        r"fell off",
+        r"the driver lost",
+        r"\bis down\b",
+        r"\b(is|are) (failing or blocked|degrading|blind)\b",
+        r"\bis a defect\b",
+        r"\bpoints? at\b",
+        r"\bpredicts?\b",
+        r"\bprecedes?\b",
+        r"\bindicates?\b",
+        r"\b(usual|likely|probably|usually|often because)\b",
+        r"\bmay be\b",
+        r"\bsomeone\b",
+        r"\bbeing scanned\b",
+        r"\bstuck in a loop\b",
+        r"\bstarves?\b",
+        r"\bnobody received\b",
+        r"\breal client traffic\b",
+    )
+
+    def test_no_annotation_claims_what_the_rule_did_not_measure(self) -> None:
+        for file_name, rule in _load_rules():
+            text = _operator_text(rule).lower()
+            for pattern in self.UNMEASURED_CLAIMS:
+                assert not re.search(pattern, text), (file_name, rule["alert"], pattern)
+
+    def test_the_silent_rules_say_that_only_missing_samples_were_measured(self) -> None:
+        rules = _rules_of("metrics-delivery.yaml")
+        for name in ("InferenceNodeMetricsSilent", "GpuMetricsSilent"):
+            description = rules[name]["annotations"]["description"]
+            assert "measures only that samples are missing" in description, name
+
+    def test_an_idle_gpu_is_not_throttled(self) -> None:
+        """Bit 0 of the throttle reasons is "GPU idle": the rule masks it out."""
+        expression = _rules_of("gpu-health.yaml")["GpuThrottleSustained"]["expr"]
+        mask = re.search(
+            r"bitmap_and\(onprem_ai_gpu_throttle_reasons_bitmask, (\d+)\) > 0", expression
+        )
+        assert mask is not None
+        assert int(mask.group(1)) == 0xFFFFFFFF & ~1
+
+
 class TestEveryRule:
     def test_has_a_nonempty_expression(self) -> None:
         for file_name, rule in _load_rules():

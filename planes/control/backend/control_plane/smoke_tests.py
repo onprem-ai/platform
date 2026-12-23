@@ -198,7 +198,7 @@ class _ServiceTarget(BaseModel):
 
     inference_service_id: str
     routing_model_id: str
-    model_catalog_id: str
+    model_catalog_id: str | None
     deploy_profile_path: str
     # The profile's APIs in the fixed order (``AiDeployApis.entries``): the first is
     # the main API.
@@ -951,7 +951,7 @@ class SmokeTestRunner:
         self,
         inference_service_id: str,
         routing_model_id: str,
-        model_catalog_id: str,
+        model_catalog_id: str | None,
         deploy_profile_path: str,
         error: Exception,
     ) -> SmokeTestFileReadFailure:
@@ -1001,7 +1001,7 @@ class SmokeTestRunner:
                 exception=error,
                 involved_object_ids={
                     "inference_service_id": inference_service_id,
-                    "model_catalog_id": model_catalog_id,
+                    **({"model_catalog_id": model_catalog_id} if model_catalog_id is not None else {}),
                 },
                 request_capture=None,
                 authenticated_user_id=None,

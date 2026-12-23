@@ -13,7 +13,7 @@ from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
 def test_default_telemetry_liveness_and_durable_lease_intervals() -> None:
     configured_settings = Settings()
-    assert configured_settings.inference_node_reconnecting_after_seconds == 5
+    assert configured_settings.inference_node_reconnecting_after_seconds == 10
     assert configured_settings.inference_node_session_lease_renewal_seconds_left == 30
     assert configured_settings.inference_node_session_lease_duration_seconds == 60
 

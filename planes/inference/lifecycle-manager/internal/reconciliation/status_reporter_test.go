@@ -139,10 +139,10 @@ func TestReadyReplicaIsDemotedAfterConsecutiveProbeFailures(t *testing.T) {
 		return len(observation.Replicas) == 1 && observation.Replicas[0].Phase == PhaseReady
 	}, "the replica to reach READY")
 
-	// The probe starts failing: the health check allows 3 retries, so the
-	// third consecutive failing observation demotes the replica.
+	// The probe starts failing: the observed container names no start time, so
+	// no start period applies and the plan's 6 retries do.
 	flipProbe(probe, false, "connection refused")
-	for round := 0; round < 3; round++ {
+	for round := 0; round < planHealthCheckRetries; round++ {
 		_ = reconciler.ObserveDetailed()
 	}
 	// The demotion is applied outside the observer's lock: wait for the
@@ -152,7 +152,7 @@ func TestReadyReplicaIsDemotedAfterConsecutiveProbeFailures(t *testing.T) {
 		return len(observation.Replicas) == 1 &&
 			observation.Replicas[0].Phase == phaseFailed &&
 			observation.Replicas[0].Error != nil
-	}, "the FAILED demotion after three failed checks")
+	}, "the FAILED demotion after six failed checks")
 	statuses := reconciler.ObserveDetailed().Replicas
 	if statuses[0].Error.Code != observationHealthCheckTimeoutCode {
 		t.Fatalf("code = %q, want the health-check-timeout code", statuses[0].Error.Code)
@@ -586,10 +586,10 @@ func TestWaitForDemotionsAwaitsTheFailedRowLanding(t *testing.T) {
 		return len(observation.Replicas) == 1 && observation.Replicas[0].Phase == PhaseReady
 	}, "the replica to reach READY")
 
-	// The probe fails three checks in a row: each observation queues the
+	// The probe fails six checks in a row: the last observation queues the
 	// demotion, and the join awaits its application.
 	flipProbe(probe, false, "connection refused")
-	for round := 0; round < 3; round++ {
+	for round := 0; round < planHealthCheckRetries; round++ {
 		_ = reconciler.ObserveDetailed()
 	}
 	waitCtx, cancelWait := context.WithTimeout(context.Background(), 30*time.Second)

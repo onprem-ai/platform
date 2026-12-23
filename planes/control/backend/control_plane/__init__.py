@@ -4,10 +4,21 @@ This ``__init__`` runs before any module of the package, in every entry point:
 uvicorn imports ``control_plane.main``, and ``python -m control_plane.recovery``
 and the migrations import the package before their own module. Its first act is
 the process-wide ssl trust backstop, so no module of the control plane can build
-an ``ssl.SSLContext`` ahead of it.
+an ``ssl.SSLContext`` ahead of it. Beside it, it switches gRPC's fork support off
+before anything imports gRPC.
 """
 
+import os
+
 import truststore
+
+# gRPC's fork support restarts gRPC's threads in every forked copy of the process. The
+# backend never goes on in a copy: each child (git, a jmespath search, an alert channel
+# check, an error report's collector) starts another program at once. With the support
+# on, about 1 child in 150 died in those threads before its program started (exit status
+# -6 or -11, no output), because uvicorn's event loop, uvloop, starts children with
+# fork(), which runs the fork handlers. gRPC reads this variable when it is imported.
+os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "0"
 
 # Issue #350: a backstop for the libraries that build their own SSL context
 # (requests, urllib3, aiohttp, botocore, authlib, openai) and so ignore

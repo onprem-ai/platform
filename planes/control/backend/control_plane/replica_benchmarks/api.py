@@ -48,6 +48,20 @@ from control_plane.inference_node_requests import (
     UnsupportedInferenceNodeAnswer,
 )
 from control_plane.inference_service_replica_ingest import READY_REPLICA_PHASE
+from control_plane.replica_benchmarks.client_traffic import (
+    CLIENT_TRAFFIC_WINDOW_MINUTES,
+    ClientTrafficUnreadable,
+    recent_client_traffic,
+)
+from control_plane.smoke_test_failures import operator_message
+from control_plane.victoria_metrics import get_victoria_metrics_queries
+from control_plane.wait_for_change import (
+    Progress,
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.model_weights import (
     BENCHMARKS_CONTENT_KIND,
     DEFAULT_RETENTION_POLICY,
@@ -160,7 +174,7 @@ class StartReplicaBenchmarkRequest(BaseModel):
             "send real coding prompts answered to their natural end, for choosing speculative "
             "decoding settings, run only when named, and need a context of at least 12,288 "
             "tokens; their prompts are downloaded to the replica's inference node once, before "
-            "the first run), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
+            f"the first run), embeddings ({', '.join(EMBEDDING_WORKLOAD_IDS)}; the earlier "
             f"{', '.join(EARLIER_EMBEDDING_WORKLOAD_IDS)} sends chunks of 512 tokens, longer than a "
             "512-token context once the model's special tokens count), or OCR "
             f"({', '.join(OCR_WORKLOAD_IDS)}: one page image per request, then every page once with "
@@ -185,8 +199,9 @@ class StartReplicaBenchmarkRequest(BaseModel):
         default=False,
         description=(
             "A benchmark loads the replica to its limit, so clients' requests to it slow "
-            "down, and their requests change the figures. A replica the API gateway routes "
-            "clients to is refused unless this is true."
+            "down, and their requests change the figures. A replica that clients sent requests "
+            f"in the last {CLIENT_TRAFFIC_WINDOW_MINUTES} minutes is refused unless this is true; "
+            "a test service nobody calls is measured with false."
         ),
     )
     concurrency_levels: list[Annotated[int, Field(ge=1, le=MAX_CHOSEN_CONCURRENCY)]] | None = Field(
@@ -284,8 +299,8 @@ async def start_replica_benchmark(
     whose deploy profile does not declare ``model.capabilities.decisions``, or an image
     decision workload for a model without image input, is refused (422) with that reason.
 
-    Refused (409) while the replica is not ready, while it serves clients (see
-    ``measure_while_serving_clients``), while another job of it runs, when its node is
+    Refused (409) while the replica is not ready, while clients use it (they sent it
+    requests in the last 15 minutes; see ``measure_while_serving_clients``), while another job of it runs, when its node is
     not connected, and when its node runs a release too old for the run; 404 for a
     replica that is not deployed; 422 for an unknown workload, for workloads of more than
     one kind in one run, when no named workload can run on the model, and for
@@ -408,17 +423,7 @@ async def start_replica_benchmark(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(problem)) from problem
     file_set = benchmark_file_set_of(workloads)
     if target.routable and not payload.measure_while_serving_clients:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Replica {target.inference_service_replica_id} of model "
-                f"{target.routing_model_id or target.inference_service_id} serves clients, and a "
-                "benchmark loads it to its limit: clients' requests would slow down and change "
-                "the figures. Deploy a second inference service of the same deploy profile to "
-                "measure, or start the benchmark again with measure_while_serving_clients set "
-                "to true."
-            ),
-        )
+        await _refuse_a_replica_clients_use(request, target)
     format_versions = await _deployment_plan_format_versions_of(database_session, target.inference_node_id)
     if JOB_DEPLOYMENT_PLAN_FORMAT_VERSION not in format_versions:
         raise HTTPException(
@@ -540,6 +545,56 @@ async def get_replica_benchmark(
     return benchmark_run_from_job(job, target)
 
 
+class WaitForBenchmarkChangeRequest(WaitForChangeRequest):
+    inference_service_replica_id: str = _REPLICA_ID_FIELD
+
+
+_PROGRESS_OF_RUN: dict[str, Progress] = {
+    "running": "running",
+    "succeeded": "finished",
+    "failed": "failed",
+    "cancelled": "failed",
+}
+#: Every read asks the inference node, so a wait asks it less often than it reads a row.
+_BENCHMARK_WAIT_POLL_SECONDS = 3.0
+
+
+@router.post("/wait-for-change")
+async def wait_for_replica_benchmark_change(
+    payload: WaitForBenchmarkChangeRequest,
+    request: Request,
+    _authenticated_user: Annotated[User, Depends(require_permission(Permission.INFERENCE_SERVICES_READ))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> WaitedState:
+    """Wait until the replica's benchmark ends or measures its next workload, and answer
+    its state in short.
+
+    A run takes minutes to an hour. This answers as soon as ``state`` is another than
+    ``known_state``, or after ``wait_seconds`` with the state as it still is. ``state`` is
+    the run's (running, succeeded, failed, cancelled) with the number of workloads it has
+    results of; ``detail`` is why it failed or was stopped. Reads only. The figures and the
+    benchmark file are POST .../benchmark/get. 404 when the node holds no benchmark of
+    the replica."""
+    target = await _benchmark_target(
+        database_session, document_object_store_of(request), payload.inference_service_replica_id, require_ready=False
+    )
+    # The wait asks the inference node, not the database: it holds no connection.
+    await database_session.rollback()
+
+    async def read() -> StateNow:
+        run = benchmark_run_from_job(await _read_whole_job(request, target), target)
+        workloads = len(run.results)
+        return StateNow(
+            progress=_PROGRESS_OF_RUN[run.state],
+            state=f"{run.state}, results of {workloads} workload{'' if workloads == 1 else 's'}",
+            detail=run.failure or (run.cancellation.message if run.cancellation is not None else None),
+        )
+
+    return await wait_for_change(
+        read, payload.known_state, payload.wait_seconds, poll_seconds=_BENCHMARK_WAIT_POLL_SECONDS
+    )
+
+
 @router.post("/cancel", **audited(CANCEL_ACTION))
 async def cancel_replica_benchmark(
     payload: ReplicaBenchmarkCommand,
@@ -585,6 +640,54 @@ async def cancel_replica_benchmark(
     )
     await database_session.commit()
     return view
+
+
+async def _refuse_a_replica_clients_use(request: Request, target: BenchmarkTarget) -> None:
+    """409 when clients sent the replica requests lately, with how many and when, so the
+    operator can judge it; 409 too when that cannot be read, because a benchmark that
+    slows clients down is started knowingly or not at all."""
+    replica = (
+        f"replica {target.inference_service_replica_id} of model "
+        f"{target.routing_model_id or target.inference_service_id}"
+    )
+    measure_anyway = "start the benchmark again with measure_while_serving_clients set to true"
+    try:
+        traffic = await recent_client_traffic(
+            get_victoria_metrics_queries(request), target.inference_service_replica_id
+        )
+    except ClientTrafficUnreadable as unreadable:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=operator_message(
+                "The benchmark was not started.",
+                [f"it is not known whether clients use {replica}: {unreadable}"],
+                [f"If no client uses it, {measure_anyway}."],
+            ),
+        ) from unreadable
+    if traffic.requests == 0:
+        return
+    last = (
+        f", the last one at {traffic.last_request_at.isoformat(timespec='seconds')}"
+        if traffic.last_request_at is not None
+        else ""
+    )
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=operator_message(
+            "The benchmark was not started.",
+            [
+                f"clients use {replica}: {traffic.requests} client request"
+                f"{'' if traffic.requests == 1 else 's'} in the last "
+                f"{CLIENT_TRAFFIC_WINDOW_MINUTES} minutes{last}. A benchmark loads the replica "
+                "to its limit, so their requests would slow down and change the figures"
+            ],
+            [
+                "Deploy a second inference service of the same deploy profile under another "
+                "model name, and measure that one.",
+                f"Or accept both, and {measure_anyway}.",
+            ],
+        ),
+    )
 
 
 async def _benchmark_target(

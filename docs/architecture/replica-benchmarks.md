@@ -143,8 +143,10 @@ same name), then `.../benchmark/get` and `.../benchmark/cancel`.
   `decide-image/1.0.0`: release 5.10.0 shipped them pinned to case files that were never
   published, so nothing can run them; the refusal names the 1.0.1 workload, which sends
   the same requests.
-- **Refused (409)** while the replica is not ready, while it serves clients (unless the
-  start allows it), while another job of it runs, while its node is not connected, and
+- **Refused (409)** while the replica is not ready, while clients use it (unless the
+  start allows it): the API gateway's request counter shows requests to this replica in
+  the last 15 minutes, the control plane's own service keys left out. The refusal names
+  how many and when; a counter that cannot be read refuses too, with the reason. Also while another job of it runs, while its node is not connected, and
   when its node runs a release too old for the run.
 
 ## The answer

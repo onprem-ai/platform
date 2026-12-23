@@ -31,13 +31,11 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }} is running but the API gateway does not route to it"
           description: >-
-            A replica of model {{ $labels.routing_model_id }} on the
-            inference node {{ $labels.display_name }} has been running for
-            over 5 minutes, but the API gateway has not accepted it, so
-            clients cannot reach it. The replica's API gateway state on the
-            Servers page carries the reason. Check the node's connection to
-            the API gateway; restarting the model from the Servers page
-            registers it again.
+            A replica of model {{ $labels.routing_model_id }} on the inference
+            node {{ $labels.display_name }} has had the status running for 5
+            minutes, but its API gateway state is not routable. The API gateway
+            sends no client requests to this replica in that state. The
+            replica's API gateway state on the Servers page carries the reason.
 
       # An LLM replica the API gateway routes but cannot read KV cache usage
       # from: the engine answers the read (so the connection is fine), but
@@ -61,14 +59,13 @@ groups:
         annotations:
           summary: "The KV cache usage of model {{ $labels.routing_model_id }} cannot be read"
           description: >-
-            The API gateway cannot read KV cache usage from model
-            {{ $labels.routing_model_id }} on the inference node
-            {{ $labels.display_name }}: the engine answers, but without the
-            usage reading. The KV cache charts stay empty for this model and
-            overload protection cannot see how full it is. The usual cause is
-            a deploy profile that starts the engine without metrics (for
-            SGLang, add --enable-metrics to its start command) and redeploy
-            the model.
+            For 10 minutes, the API gateway's reads of the KV cache usage of
+            model {{ $labels.routing_model_id }} on the inference node {{
+            $labels.display_name }} have failed, and it has no value for this
+            model. The KV cache charts have no values for the model during that
+            time. The API gateway's log names the reason for each failed read.
+            If it is HTTP 404, check that the deploy profile starts the engine
+            with metrics (for SGLang: --enable-metrics).
 
       # The node is connected, but its status of a replica is old: the node
       # lives and its status updates stopped, so every page showing the
@@ -82,15 +79,14 @@ groups:
         annotations:
           summary: "The status of model {{ $labels.routing_model_id }} is out of date"
           description: >-
-            The inference node {{ $labels.display_name }} is connected, but
-            it has not sent the status of model
-            {{ $labels.routing_model_id }} for
-            {{ $value | printf "%.0f" }} seconds. The control plane asks for
-            a fresh status every 30 seconds, so the Servers and API gateway
-            pages may show a state that is no longer true. This is a defect
-            on the inference node, not something a setting fixes; restart
-            the inference node's service, and if it recurs, create an error
-            report under Error reports and contact support.
+            The inference node {{ $labels.display_name }} is connected, but the
+            newest status the control plane has of a replica of model {{
+            $labels.routing_model_id }} is {{ $value | printf "%.0f" }} seconds
+            old. The control plane asks for a new status every 30 seconds. The
+            Servers and API gateway pages show the old status. This alert does
+            not measure why no new one arrived. Check the inference node's log;
+            if this stays, create an error report under Error reports and send
+            it to support.
 
       # The engine's health check still passes, but slowly: on engines
       # whose health endpoint runs a one-token generation (SGLang), it
@@ -108,13 +104,12 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }}'s engine answers its health check slowly"
           description: >-
-            The health check of model {{ $labels.routing_model_id }} on the
-            inference node {{ $labels.display_name }} has taken over 5
-            seconds for 3 minutes (last: {{ $value | printf "%.1f" }} s).
-            It still passes, but requests to this model are likely slow or
-            stalling. Check the model's console log on the Servers page for
-            a stuck request or a GPU error; restarting the model clears a
-            hung engine.
+            The health checks of a replica of model {{ $labels.routing_model_id
+            }} on the inference node {{ $labels.display_name }} have taken more
+            than 5 seconds each for 3 minutes (last: {{ $value | printf "%.1f"
+            }} s). This alert measures the health check, not client requests.
+            Check the model's open requests and its console log on the Servers
+            page.
 
       # Real client traffic keeps failing: the model test request is one
       # request a minute, this reads every request clients sent.
@@ -140,13 +135,13 @@ groups:
         annotations:
           summary: "Requests to model {{ $labels.routing_model_id }} keep failing"
           description: >-
-            {{ $value | humanizePercentage }} of client requests to model
-            {{ $labels.routing_model_id }} failed over the last 10 minutes,
-            either with a server error from the model or with a response
-            that broke off mid-stream. This is real client traffic, not the
-            test request. Check the model's console log on the Servers page
-            for the engine's errors, and the connection alerts for its
-            inference node.
+            For 10 minutes, more than 10% of the requests to model {{
+            $labels.routing_model_id }} have ended with an HTTP 5xx status or
+            with a response that broke off (last measured share: {{ $value |
+            humanizePercentage }}, over 10 minutes). The count includes the
+            control plane's own test requests. Check the model's console log on
+            the Servers page, the API gateway's log, and the connection alerts
+            of the inference nodes that run it.
 
       # The kernel killed a process of a model's container for running out of
       # memory: the engine restarts (or the replica fails) and in-flight
@@ -160,15 +155,16 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Model {{ $labels.routing_model_id }} ran out of memory"
+          summary: "A process of model {{ $labels.routing_model_id }} was killed for lack of memory"
           description: >-
-            A process of model {{ $labels.routing_model_id }}'s container
-            {{ $labels.container_name }} on the inference node
-            {{ $labels.display_name }} was killed for running out of memory
-            in the last 15 minutes; its requests in flight were lost. Check
-            the container's memory on the Servers page (Models tab); lower
-            the model's context length or batch size, or raise its memory
-            limit.
+            Within 15 minutes, the kernel killed at least one process in the
+            container {{ $labels.container_name }} of model {{
+            $labels.routing_model_id }} on the inference node {{
+            $labels.display_name }} because memory ran out. This alert does not
+            measure whether the model still answers. Check the replica's status
+            and the container's memory on the Servers page (Models tab). If the
+            container is at its memory limit, raise the limit, or lower the
+            model's context length or batch size.
 
       # Close to a memory limit for a sustained time: the next spike is an
       # out-of-memory kill. Only containers with a limit have the series. The
@@ -190,12 +186,12 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }} is close to its memory limit"
           description: >-
-            Model {{ $labels.routing_model_id }}'s container
-            {{ $labels.container_name }} on the inference node
-            {{ $labels.display_name }} has used more than 90% of its memory
-            limit for 10 minutes. The next spike ends in an out-of-memory
-            kill. Raise its memory limit or lower its context length or
-            batch size.
+            The container {{ $labels.container_name }} of model {{
+            $labels.routing_model_id }} on the inference node {{
+            $labels.display_name }} has used more than 90% of its memory limit
+            for 10 minutes. If a container needs more memory than its limit, the
+            kernel kills a process in it. Raise the memory limit, or lower the
+            model's context length or batch size.
 
       # A replica that uses more VRAM on a GPU than it booked there at deploy:
       # it takes memory its neighbours on the GPU were promised, and the next
@@ -223,15 +219,13 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }} uses more GPU memory than it was allocated"
           description: >-
-            A replica of model {{ $labels.routing_model_id }} on the
-            inference node {{ $labels.display_name }} has used
-            {{ $value | humanize1024 }}B more GPU memory than it was
-            allocated on GPU {{ $labels.gpu_uuid }} for 10 minutes. It takes
-            memory that other models on that GPU were promised, so they can
-            fail to start or run out of memory. The Servers page (Models tab)
-            shows its use beside its allocation. Lower the engine's memory
-            setting in the model's deploy profile, or allocate more GPU
-            memory to it, and deploy the model again.
+            A replica of model {{ $labels.routing_model_id }} on the inference
+            node {{ $labels.display_name }} has used more GPU memory on the GPU
+            {{ $labels.gpu_uuid }} than it was allocated there for 10 minutes.
+            The last measured difference is {{ $value | humanize1024 }}B. The
+            Servers page (Models tab) shows its use beside its allocation. Lower
+            the engine's memory setting in the model's deploy profile, or
+            allocate more GPU memory to it, and deploy the model again.
 
       # A container that keeps restarting: Docker brings it back, so the
       # model may look running between restarts while requests fail. A restart
@@ -247,11 +241,12 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }}'s container keeps restarting"
           description: >-
-            Model {{ $labels.routing_model_id }}'s container
-            {{ $labels.container_name }} on the inference node
-            {{ $labels.display_name }} restarted at least 3 times in the
-            last hour. Requests fail while it restarts. Open the model's
-            console log on the Servers page for the reason it stops.
+            The CPU time counter of the container {{ $labels.container_name }}
+            of model {{ $labels.routing_model_id }} on the inference node {{
+            $labels.display_name }} started again from zero {{ $value | printf
+            "%.0f" }} times within one hour. It does so each time the container
+            starts. This alert does not measure why. Open the model's console
+            log on the Servers page.
 
       # The inference node stopped a replica after its machine restarted three
       # times in a row while that replica was in the same step of its start
@@ -270,11 +265,10 @@ groups:
           summary: "Model {{ $labels.routing_model_id }} stopped after repeated machine restarts"
           description: >-
             The machine of the inference node {{ $labels.display_name }}
-            restarted three times in a row while a replica of model
-            {{ $labels.routing_model_id }} was starting, so the inference
-            node no longer starts that replica. Its other models keep
-            serving. The replica's failure on the Servers page names the
-            error report of the restarts, with the kernel log of each one:
-            fix the cause it shows (often the machine running out of memory
-            while it loads the model), then restart the model or deploy it
-            again from the Servers page.
+            restarted three times in a row while a replica of model {{
+            $labels.routing_model_id }} was starting, so the inference node no
+            longer starts that replica. This alert does not measure why the
+            machine restarted. The replica's failure on the Servers page names
+            the error report of the restarts, with the kernel log of each one.
+            Read it for the cause and fix that, then restart the model or deploy
+            it again from the Servers page.

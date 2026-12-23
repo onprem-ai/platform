@@ -62,7 +62,7 @@ A catalog that follows an upstream changes where its upstream changes: commit th
 A catalog without an upstream is changed on the control plane, three ways, all of them git commits by the person or key that made them:
 
 - **In the browser**: open a model's page and edit its files. **Save** makes one commit and imports it at once; the check results follow. The menu adds a file, deletes the open file, duplicates the profile to a new directory, or deletes the whole profile.
-- **Over the API or MCP**: `catalogs/files/list`, `catalogs/files/read` and `catalogs/files/commit` read and change any file of the catalog's repository, and `catalogs/files/duplicate-deploy-profile` copies a profile. A commit names the revision it was made against and is refused when someone committed in between.
+- **Over the API or MCP**: `catalogs/files/list`, `catalogs/files/read` and `catalogs/files/commit` read and change any file of the catalog's repository, and `catalogs/files/duplicate-deploy-profile` copies a profile. `catalogs/files/save-running-deploy-profile` saves the profile a deployed model runs, for a model whose profile was edited at deploy or is in no catalog. A binary file (a logo, a sample audio file) is sent and answered base64-encoded, in `content_base64`. A commit names the revision it was made against and is refused when someone committed in between.
 - **With git**: the catalog's page shows the clone command; push with a control plane API key that may change catalogs (`model-catalog:write`) as the password.
 
 ## Try changes in a draft

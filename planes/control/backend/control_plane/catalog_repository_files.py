@@ -17,12 +17,14 @@ every outcome; nothing stays on the control-plane backend instance.
 """
 
 import asyncio
+import base64
+import binascii
 import posixpath
 import shutil
 import tempfile
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from control_plane.catalog_checksums import CatalogChecksumsError, require_safe_catalog_path
 from control_plane.catalog_git import (
@@ -38,7 +40,7 @@ from control_plane.catalog_repositories import imported_branch
 from control_plane.config import settings
 from control_plane.models import ModelCatalogRow
 
-#: The largest file the API reads or writes as text in one request; a profile's files
+#: The largest file the API reads or writes in one request; a profile's files
 #: are compose files, markers, notes and small container files.
 MAX_REPOSITORY_FILE_BYTES = 1 << 20
 #: The most files one change may set or delete.
@@ -97,9 +99,41 @@ class RepositoryFileWrite(BaseModel):
             "'nvidia-rtx-pro-6000-blackwell/my-model/compose.yaml'. Directories are made as needed."
         ),
     )
-    content: str = Field(
-        description=f"The file's whole new content, UTF-8 text, at most {MAX_REPOSITORY_FILE_BYTES} bytes."
+    content: str | None = Field(
+        default=None,
+        description=(
+            f"The file's whole new content as UTF-8 text, at most {MAX_REPOSITORY_FILE_BYTES} "
+            "bytes. A binary file is sent in content_base64 instead: exactly one of the two."
+        ),
     )
+    content_base64: str | None = Field(
+        default=None,
+        description=(
+            "The whole new content of a binary file (a logo, a sample audio file), its bytes "
+            f"base64-encoded, at most {MAX_REPOSITORY_FILE_BYTES} bytes before the encoding."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _one_content(self) -> "RepositoryFileWrite":
+        if (self.content is None) == (self.content_base64 is None):
+            raise ValueError(
+                f"send the content of {self.path!r} once: a text file in content, a binary file "
+                "in content_base64"
+            )
+        return self
+
+    def content_bytes(self) -> bytes:
+        """The bytes to write, or a ``RepositoryFileChangeError`` when they are not base64."""
+        if self.content is not None:
+            return self.content.encode("utf-8")
+        try:
+            return base64.b64decode(self.content_base64 or "", validate=True)
+        except binascii.Error as error:
+            raise RepositoryFileChangeError(
+                f"The content_base64 of {self.path!r} is not base64 ({error}); encode the "
+                "file's bytes, without line breaks."
+            ) from error
 
 
 def validate_repository_path(path: str) -> str:
@@ -198,8 +232,8 @@ async def list_repository_files(registry_row: ModelCatalogRow, commit: str) -> l
     return sorted(entries, key=lambda entry: entry.path)
 
 
-async def read_repository_file(registry_row: ModelCatalogRow, commit: str, path: str) -> str:
-    """One file of the repository at ``commit``, as UTF-8 text."""
+async def read_repository_file(registry_row: ModelCatalogRow, commit: str, path: str) -> bytes:
+    """One file of the repository at ``commit``, byte for byte."""
     validate_repository_path(path)
     async with _Scratch(registry_row) as scratch:
         await scratch.fetch(commit)
@@ -215,13 +249,7 @@ async def read_repository_file(registry_row: ModelCatalogRow, commit: str, path:
                 f"The file {path!r} has {size} bytes, more than the {MAX_REPOSITORY_FILE_BYTES} "
                 "bytes read-file answers. Clone the repository with git to read it."
             )
-        content = await scratch.git(["cat-file", "blob", f"{commit}:{path}"], f"reading {path!r}")
-    try:
-        return content.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise RepositoryFileChangeError(
-            f"The file {path!r} is not UTF-8 text ({error}). Clone the repository with git to read it."
-        ) from error
+        return await scratch.git(["cat-file", "blob", f"{commit}:{path}"], f"reading {path!r}")
 
 
 async def read_repository_directory(
@@ -301,9 +329,11 @@ async def commit_repository_change(
         raise RepositoryFileChangeError(
             f"The commit message must say what the change does, in 1 to {MAX_COMMIT_MESSAGE_LENGTH} characters."
         )
+    contents: dict[str, bytes] = {}
     for write in writes:
         validate_repository_path(write.path)
-        if len(write.content.encode("utf-8")) > MAX_REPOSITORY_FILE_BYTES:
+        contents[write.path] = write.content_bytes()
+        if len(contents[write.path]) > MAX_REPOSITORY_FILE_BYTES:
             raise RepositoryFileChangeError(
                 f"The file {write.path!r} would have more than {MAX_REPOSITORY_FILE_BYTES} bytes; "
                 "keep large files out of the catalog, or push them with git."
@@ -365,7 +395,7 @@ async def commit_repository_change(
             await scratch.git(["rm", "-r", "--quiet", "--", target], f"deleting {target!r}")
         for write in writes:
             target = scratch.work / write.path
-            await asyncio.to_thread(_write_text, target, write.content)
+            await asyncio.to_thread(_write_file, target, contents[write.path])
             await scratch.git(["add", "--", write.path], f"adding {write.path!r}")
         status = await scratch.git(["diff", "--cached", "--name-only"], "comparing the change")
         if not status.strip():
@@ -396,9 +426,9 @@ async def commit_repository_change(
     return new_commit
 
 
-def _write_text(target: Path, content: str) -> None:
+def _write_file(target: Path, content: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.write_bytes(content)
 
 
 def profile_directory_of(marker_path: str, git_subdirectory: str | None) -> str:

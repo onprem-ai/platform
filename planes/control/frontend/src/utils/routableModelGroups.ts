@@ -36,7 +36,8 @@ export interface RoutableModelReplica {
   inferenceNodeDisplayName: string
   /** The deploy profile it was deployed from, by its pair: a catalog and its draft
    * share paths. */
-  modelCatalogId: string
+  /** null when the profile was sent with the deploy and is in no catalog. */
+  modelCatalogId: string | null
   deployProfilePath: string
   /** Operator phase label, the one the observation table already uses. */
   phaseLabel: string
@@ -77,7 +78,8 @@ export interface RoutableModelGroup {
 export interface ServiceAddressedInferenceService {
   inferenceServiceId: string
   /** The deploy profile it was deployed from, by its pair. */
-  modelCatalogId: string
+  /** null when the profile was sent with the deploy and is in no catalog. */
+  modelCatalogId: string | null
   deployProfilePath: string
   replicas: RoutableModelReplica[]
   inferenceNodes: { inferenceNodeId: string; displayName: string }[]
@@ -179,13 +181,15 @@ export function routableModelsView(snapshot: InferenceServiceInventorySnapshot |
       if (!group.deployProfilePaths.includes(view.deployProfilePath)) {
         group.deployProfilePaths.push(view.deployProfilePath)
       }
+      const modelCatalogId = view.modelCatalogId
       if (
-        !group.deployProfiles.some(
+        modelCatalogId !== null
+        && !group.deployProfiles.some(
           (profile) =>
-            profile.modelCatalogId === view.modelCatalogId && profile.deployProfilePath === view.deployProfilePath,
+            profile.modelCatalogId === modelCatalogId && profile.deployProfilePath === view.deployProfilePath,
         )
       ) {
-        group.deployProfiles.push({ modelCatalogId: view.modelCatalogId, deployProfilePath: view.deployProfilePath })
+        group.deployProfiles.push({ modelCatalogId, deployProfilePath: view.deployProfilePath })
       }
       if (!group.inferenceNodes.some((entry) => entry.inferenceNodeId === view.inferenceNodeId)) {
         group.inferenceNodes.push({

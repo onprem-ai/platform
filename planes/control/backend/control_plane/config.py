@@ -368,8 +368,12 @@ class Settings(BaseSettings):
         alias="INFERENCE_NODE_SESSION_LEASE_RENEWAL_SECONDS_LEFT",
         gt=0,
     )
+    # How long a node whose session ended still reads connected before it reads
+    # reconnecting. Smaller, and every short reconnect changes the badge; larger, and a
+    # real drop shows later. Counted from the session's end, never from the age of a
+    # telemetry sample.
     inference_node_reconnecting_after_seconds: float = Field(
-        default=5, alias="INFERENCE_NODE_RECONNECTING_AFTER_SECONDS", gt=0
+        default=10, alias="INFERENCE_NODE_RECONNECTING_AFTER_SECONDS", gt=0
     )
     inference_node_lost_after_seconds: int = Field(
         default=900, alias="INFERENCE_NODE_LOST_AFTER_SECONDS"

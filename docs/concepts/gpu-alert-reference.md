@@ -192,7 +192,8 @@ nvidia-smi -q -d PERFORMANCE
 
 Bits 0x08, 0x40, 0x80 are the ones that indicate hardware problems. The node's
 `onprem_ai_gpu_throttle_reasons_bitmask` series carries this raw bitmask; the
-throttle-reason names render beside it in the panel.
+throttle-reason names render beside it in the panel. The
+`GpuThrottleSustained` alert leaves out bit 0x01 (GPU idle).
 
 ### PSU Sizing for GPUs
 

@@ -20,12 +20,13 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway refuses requests because an inference node has too many at once"
+          summary: "The API gateway keeps refusing requests because an inference node has too many at once"
           description: >-
-            For 15 minutes or more, the API gateway has refused requests
-            because an inference node already carries 2000 requests at once,
-            the most the API gateway sends to one inference node. Clients get
-            HTTP 503 (concurrency_budget_exceeded) and can retry. Send fewer
+            For 15 minutes, the API gateway has kept refusing requests because an
+            inference node already carried 2000 requests at once, the most the API
+            gateway sends to one inference node. Clients got HTTP 503
+            (concurrency_budget_exceeded) and can retry. This alert does not name
+            the inference node or the model. To stay below the limit, send fewer
             requests at once, or run the model on more inference nodes.
 
       # The control plane's own test requests are left out: a model they cannot reach
@@ -36,13 +37,13 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Clients ask for a deployed model that cannot answer"
+          summary: "Clients keep asking for a deployed model that no replica can serve"
           description: >-
-            For 15 minutes or more, clients have asked for a deployed model
-            that no running replica can serve. They get HTTP 503
-            (model_not_available). Find the model that is not serving on the
-            Status page, then start it again, or point the clients to
-            another model.
+            For 15 minutes, the API gateway has kept refusing requests for a
+            deployed model because no running replica could take them. Clients got
+            HTTP 503 (model_not_available). This alert does not name the model or
+            measure why no replica could. Look for a model that is not available on
+            the Status page; its replicas on the Servers page show the reason.
 
       - alert: ApiGatewayApiKeyChecksFailing
         expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="auth_unavailable"}[5m])) > 0
@@ -50,13 +51,13 @@ groups:
         labels:
           severity: critical
         annotations:
-          summary: "The API gateway refuses requests because it cannot check API gateway keys"
+          summary: "The API gateway keeps refusing requests because it cannot check API gateway keys"
           description: >-
-            For 5 minutes or more, the API gateway has refused requests
-            because it cannot reach the control plane's database to check
-            their API gateway keys. Clients get HTTP 503 (auth_unavailable),
-            also with a valid key. Check that the control plane's database
-            runs and that the API gateway can reach it.
+            For 5 minutes, the API gateway has kept refusing requests because it
+            could not read the control plane's database to check their API gateway
+            key. Clients got HTTP 503 (auth_unavailable), also with a valid key.
+            This alert does not measure why. The API gateway's log names the reason
+            for each refusal.
 
       - alert: ApiGatewayFirstTokenDeadlinesSustained
         expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="ttft_deadline"}[10m])) > 0
@@ -66,11 +67,11 @@ groups:
         annotations:
           summary: "Model {{ $labels.routing_model_id }} keeps missing the first-token deadline"
           description: >-
-            Requests for model {{ $labels.routing_model_id }} keep
-            producing no first token within the deadline. The API gateway
-            admits them but the engine does not answer in time. Check for
-            engine degradation or GPU contention on the model's inference
-            node.
+            For 15 minutes, the API gateway has kept ending requests for model
+            {{ $labels.routing_model_id }} because no first token arrived before
+            the deadline. This alert does not measure where the time went. Check
+            the number of open requests, the model's console log and the GPU
+            utilization on the Servers page.
 
       - alert: ApiGatewayMetricsPushFailures
         expr: rate(onprem_ai_api_gateway_metrics_push_failures_total[10m]) > 0
@@ -78,12 +79,13 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway's metric samples are not reaching the metrics database"
+          summary: "The API gateway cannot write its metrics to the metrics database"
           description: >-
-            The API gateway has failed to push its metric samples for 15
-            or more minutes. Usage numbers and charts lose data while this
-            fires. Check the metrics database's availability; the API
-            gateway itself keeps serving requests.
+            For 15 minutes, attempts of the API gateway to write its metrics to
+            the metrics database have kept failing. The charts have no new API
+            gateway values for the failed attempts. The API gateway keeps its
+            counts while it runs, and the next successful write contains them.
+            The API gateway's log names the reason for each failure.
 
       # Any request routed at random because the routing component could not decide
       # (replica_selection="random_fallback"), for 5 minutes. Each streak of such
@@ -94,13 +96,11 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway is spreading requests across replicas at random"
+          summary: "The API gateway picks replicas at random for some requests"
           description: >-
-            The API gateway's routing component could not choose a replica
-            for some requests, so the API gateway sent them to a random
-            replica of the model: models keep answering, but repeated prompts
-            are slower because they no longer land where their earlier part
-            is already cached. An error report names the cause: open Error
-            reports, filter on the API gateway and the domain
+            For 5 minutes, the API gateway has kept sending requests to a random
+            replica of the model because its routing component gave no usable
+            choice for them. The API gateway writes an error report with the
+            reason: open Error reports, filter on the API gateway and the domain
             replica-selection, and send the newest error report there to
             support.

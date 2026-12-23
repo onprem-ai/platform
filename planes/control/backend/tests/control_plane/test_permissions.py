@@ -13,6 +13,7 @@ from fastapi.routing import APIRoute
 
 from control_plane.auth import require_permission, user_from_roles
 from control_plane.models import UserRow
+from control_plane.auth import require_user
 from control_plane.permissions import (
     PRIVILEGED_PERMISSIONS,
     ROLE_DESCRIPTIONS,
@@ -40,6 +41,13 @@ _OPEN_ROUTES = {
     "/api/version",
     "/health",
     "/llms.txt",
+}
+
+#: The routes any signed-in caller may use, which need a caller and no permission: a
+#: control plane API key reads what it may do, and gives up its access.
+_ANY_CALLER_ROUTES = {
+    "/api/v1/control-plane/api-keys/get-own",
+    "/api/v1/control-plane/api-keys/revoke-own",
 }
 
 
@@ -88,7 +96,7 @@ def test_every_route_asks_for_exactly_one_permission(routes: list[APIRoute]) -> 
     """A route cannot be added without deciding who may call it."""
     missing, several = [], []
     for route in routes:
-        if route.path in _OPEN_ROUTES:
+        if route.path in _OPEN_ROUTES | _ANY_CALLER_ROUTES:
             continue
         asked = _permissions_asked(route.dependant)
         if not asked:
@@ -106,6 +114,18 @@ def test_the_open_routes_ask_for_none(routes: list[APIRoute]) -> None:
     for route in routes:
         if route.path in _OPEN_ROUTES:
             assert not _permissions_asked(route.dependant), route.path
+
+
+def test_the_routes_of_any_caller_still_need_a_caller(routes: list[APIRoute]) -> None:
+    def calls(dependant) -> set[object]:
+        return {each.call for each in dependant.dependencies}.union(
+            *(calls(each) for each in dependant.dependencies)
+        )
+
+    found = {route.path: route for route in routes if route.path in _ANY_CALLER_ROUTES}
+    assert set(found) == _ANY_CALLER_ROUTES
+    for path, route in found.items():
+        assert require_user in calls(route.dependant), path
 
 
 def test_every_permission_is_asked_for_by_some_route(routes: list[APIRoute]) -> None:
@@ -226,7 +246,14 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/settings/model-weight-providers/model-signing-trust",
         "/api/v1/live-channels/list",
         "/api/v1/live-channels/get",
+        # The bounded waits on what an Operator reads already (control_plane.wait_for_change).
+        "/api/v1/inference-services/replicas/wait-for-change",
+        "/api/v1/inference-services/replicas/benchmark/wait-for-change",
+        "/api/v1/inference-nodes/model-artifacts/wait-for-change",
+        "/api/v1/model-catalog/catalogs/wait-for-change",
         "/api/v1/operator-surfaces/list",
+        # Reading the documentation finds a section by its words.
+        "/api/docs/search",
         "/api/v1/inference-nodes/compute-devices/inspect-processes",
         "/api/v1/inference-nodes/containers/inspect",
         "/api/v1/api-gateway/keys/list",
@@ -302,7 +329,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
     }
     seen = set()
     for route in routes:
-        if route.path in _OPEN_ROUTES:
+        if route.path in _OPEN_ROUTES | _ANY_CALLER_ROUTES:
             continue
         for method in route.methods:
             name = f"{route.path} {method}"

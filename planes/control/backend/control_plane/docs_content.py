@@ -39,7 +39,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from control_plane.text_sections import table_of_contents
+from control_plane.text_sections import sections_of, table_of_contents
 
 #: The groups that are documentation for operators, by folder name: the complete
 #: list of what the Documentation page, the docs API and the agents read. A folder
@@ -161,6 +161,34 @@ class DocumentContent(BaseModel):
     description: str
     content: str
     live: str | None = None
+
+
+#: The most characters of a matching line that a search answers.
+SEARCH_LINE_CHARACTERS = 200
+
+
+class DocumentationSearchMatch(BaseModel):
+    """One section that holds the searched words, with what reads it."""
+
+    group: str
+    topic: str | None = Field(description="Null for a document of the group itself.")
+    file: str
+    title: str = Field(description="The document's title.")
+    section: int = Field(
+        description="The section's number: the `section` to read it with (operation content)."
+    )
+    heading: str = Field(description="The section's heading; 'intro' for the text before the first.")
+    line: str = Field(description="The line of the section that matches best, shortened.")
+    missing_words: list[str] = Field(
+        description="The searched words the section does not hold: empty when it holds every one."
+    )
+
+
+class DocumentationSearch(BaseModel):
+    """The sections a search found, best match first."""
+
+    matches: list[DocumentationSearchMatch]
+    total: int = Field(description="How many sections match, with those past `limit`.")
 
 
 class DocumentationDownload(BaseModel):
@@ -308,13 +336,95 @@ def _directory_of(docs_dir: Path, group: str, topic: str | None) -> Path | None:
     return docs_dir / group if topic is None else docs_dir / group / topic
 
 
+def topics_holding(docs_dir: Path, group: str, file: str) -> list[str]:
+    """The topics of a published group that hold a document of this name, by name."""
+    directory = _directory_of(docs_dir, group, None)
+    _validate_plain_name(file, "file")
+    if directory is None or not directory.is_dir() or file == GROUP_README_NAME:
+        return []
+    return sorted(
+        path.name for path in directory.iterdir() if path.is_dir() and (path / file).is_file()
+    )
+
+
+def _matching_line(text: str, phrase: str, words: list[str]) -> str:
+    """The line of a section that shows best why it matched: the one with the phrase,
+    else the one with the most of the words."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    best = max(
+        lines,
+        key=lambda line: (
+            phrase in line.casefold(),
+            sum(word in line.casefold() for word in words),
+        ),
+    )
+    if len(best) <= SEARCH_LINE_CHARACTERS:
+        return best
+    folded = best.casefold()
+    found = [folded.find(needle) for needle in (phrase, *words) if needle in folded]
+    start = max(min(found, default=0) - SEARCH_LINE_CHARACTERS // 4, 0)
+    end = start + SEARCH_LINE_CHARACTERS
+    return ("…" if start else "") + best[start:end].strip() + ("…" if end < len(best) else "")
+
+
+def search_documents(docs_dir: Path, query: str, *, limit: int) -> DocumentationSearch:
+    """The sections of the published documents that hold every word of ``query``, or, when
+    none does, those that hold the most of them, each naming the words it lacks.
+
+    Case does not count, and a word matches inside a longer one ("restart" finds
+    "restarts"). The document's title and the section's heading count as part of the
+    section. Sections with the words as one phrase come first, then those with a word in
+    their heading, then the order of the index.
+    """
+    words = query.casefold().split()
+    if not words:
+        raise ValueError("the search text is empty; give at least one word")
+    phrase = " ".join(words)
+    found: list[tuple[tuple[int, bool, bool], DocumentationSearchMatch]] = []
+    for group in list_docs_groups(docs_dir):
+        for summary in group.documents:
+            document = read_document(docs_dir, group.name, summary.file, summary.topic)
+            if document is None:
+                raise RuntimeError(
+                    f"the documentation index lists {group.name}/{summary.file}, which cannot be read"
+                )
+            for section in sections_of(document.content):
+                text = document.content[section.start : section.end]
+                folded = f"{document.title}\n{text}".casefold()
+                missing = [word for word in dict.fromkeys(words) if word not in folded]
+                if len(missing) == len(set(words)):
+                    continue
+                in_phrase = phrase in " ".join(folded.split())
+                in_heading = any(word in section.title.casefold() for word in words)
+                found.append(
+                    (
+                        (len(missing), not in_phrase, not in_heading),
+                        DocumentationSearchMatch(
+                            group=group.name,
+                            topic=summary.topic,
+                            file=summary.file,
+                            title=document.title,
+                            section=section.number,
+                            heading=section.title,
+                            line=_matching_line(text, phrase, words),
+                            missing_words=missing,
+                        ),
+                    )
+                )
+    found.sort(key=lambda each: each[0])
+    # Only the best there is: sections with fewer of the words are noise beside them.
+    found = [each for each in found if each[0][0] == found[0][0][0]]
+    return DocumentationSearch(matches=[match for _, match in found[:limit]], total=len(found))
+
+
 def read_document(
     docs_dir: Path, group: str, file: str, topic: str | None = None
 ) -> DocumentContent | None:
     """Read one document; None when it does not exist.
 
-    ``topic`` is the document's topic directory, None for a document of the group
-    itself: a document that stands in a topic is not found without it. Raises
+    ``topic`` is the document's topic directory. Without it, the document of the group
+    itself is read, else the one document of that name in the group's topics; when
+    several topics hold the name, none is chosen (``topics_holding`` names them). Raises
     ValueError on path-traversal attempts (separators, dot-prefix). README.md is
     metadata and not readable as a document, and a folder that is not a published
     group holds no document.
@@ -324,6 +434,11 @@ def read_document(
     if directory is None or file == GROUP_README_NAME:
         return None
     document_path = directory / file
+    if not document_path.is_file() and topic is None:
+        holding = topics_holding(docs_dir, group, file)
+        if len(holding) == 1:
+            topic = holding[0]
+            document_path = directory / topic / file
     if not document_path.is_file():
         return None
     fields, body = parse_frontmatter(document_path.read_text(encoding="utf-8"))

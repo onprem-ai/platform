@@ -41,6 +41,11 @@ logger = logging.getLogger("uvicorn.error")
 #: still running: below the edge proxy's 300-second read timeout for /api/, so the
 #: caller always reads the control plane's own answer.
 FETCH_UPDATES_WAIT_SECONDS = 240.0
+#: What a caller does about an import that outlasts that wait, in every answer that says so.
+WAIT_FOR_IMPORT_STEP = (
+    "Wait for it with POST /api/v1/model-catalog/catalogs/wait-for-change, until progress "
+    "is finished or failed; detail then says why it failed. Do not send the change again."
+)
 
 
 #: How often the wait reads the catalog's row.

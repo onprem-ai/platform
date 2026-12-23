@@ -379,20 +379,26 @@ class ReadLogAnswer(BaseModel):
             "The kept lines in log order, written like grep -n: `12:text`, a context line "
             "`12-text`; `12:[name] text` when an operation ran several programs. The number is the position in the whole log, "
             "from 1; for a host_log or a replica's output, in the window read, so "
-            "after_line_number pages only with the same since and until. A line of a "
+            "after_line_number pages only with the same since and until, as fixed times: "
+            "-15m moves between calls. A line of a "
             "host_log or of a replica's output starts with its time (RFC 3339, UTC) and its program."
         )
     )
     matched_line_count: int = Field(
         description=(
-            "Every line the pattern selected (after after_line_number), also those "
+            "Every line the pattern selected, without a pattern every line (after "
+            "after_line_number), also those "
             "head_lines, tail_lines or the answer's limit left out, like grep -c."
         )
     )
     scanned_line_count: int = Field(
         description="The lines read (after after_line_number): the whole rest of the log."
     )
-    truncated: bool = Field(description="Whether the answer holds less than was asked for.")
+    truncated: bool = Field(description=(
+            "Whether the answer holds less than was asked for. false with head_lines or "
+            "tail_lines does not mean the whole log: matched_line_count says how many "
+            "lines there are."
+        ))
     truncation_reason: str | None = Field(
         description="Which lines were left out and how to read them; null when none were."
     )

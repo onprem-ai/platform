@@ -964,7 +964,7 @@ async def service_uptime_timeline(
     days: int = Query(
         default=3,
         description=(
-            "Length of the timeline window, in days, ending now. Allowed values and the "
+            "Length of the timeline window, in days, ending now (1 = the last 24 hours). Allowed values and the "
             "segment the lanes are split into: 1 (10-minute segments), 3 (30-minute "
             "segments, the default), 30 (6-hour segments); any other value is refused "
             "with 422."
@@ -974,7 +974,8 @@ async def service_uptime_timeline(
         default=False,
         description=(
             "true: every lane also answers its segments, the grid the Status page draws "
-            "(long). false: lanes with days empty, and every event."
+            "(long). false: only the grid is left out (each lane's days is []), never an "
+            "event."
         ),
     ),
     database_session: AsyncSession = Depends(get_session),

@@ -287,8 +287,8 @@ async def list_time_series_names(
     name_filter: Annotated[
         str | None,
         Query(
-            description="A case-insensitive part of the name, like 'gpu'. Answers type and "
-            "description too. Omitted: names and types only."
+            description="A case-insensitive part of the name, like 'gpu' (descriptions are not "
+            "searched). Answers type and description too. Omitted: names and types only."
         ),
     ] = None,
     include_internal: Annotated[
@@ -302,7 +302,7 @@ async def list_time_series_names(
 ) -> MetricNamesResponse:
     """List the platform's metrics; with name_filter, also what each one measures.
 
-    Reads only; changes nothing. Use name_filter: gpu, replica, backend (a model's
+    Reads only; changes nothing. name_filter is any part of a name, for example gpu, replica, backend (a model's
     engine: waiting and running requests, KV cache, preemptions), api_gateway. Answers at
     most 500, sorted; total_matching says how many matched. A metric's labels: query it.
     """

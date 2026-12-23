@@ -4406,8 +4406,8 @@ class GetRunningDeployProfileRequest(BaseModel):
         max_length=200,
         description=(
             "Answer the content of these files, by relative_path; ['*'] = every file "
-            "(long: logo, licence, benchmarks). Omitted: no content; paths, sizes and what "
-            "was edited at deploy."
+            "(long: logo, licence, benchmarks). Omitted: no content; the diffs of edited "
+            "files are answered either way."
         ),
     )
 
@@ -4452,8 +4452,9 @@ async def get_running_deploy_profile(
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RunningDeployProfileView:
-    """The deploy profile one inference service runs: its files, and what was edited at
-    deploy as a diff from the catalog. content_paths adds file contents.
+    """The deploy profile one inference service runs: every file's path and size, and for
+    each file edited at deploy a diff from the catalog revision it was deployed from.
+    content_paths adds contents.
 
     Reads only; changes nothing, and never contacts an inference node: the files are the
     control plane's stored copy of the profile as it was deployed, the operator's file

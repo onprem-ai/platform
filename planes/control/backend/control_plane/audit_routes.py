@@ -174,8 +174,9 @@ async def list_audit_log(
     _administrator: User = Depends(require_permission(Permission.AUDIT_LOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> AuditLogListResponse:
-    """The audit trail, filtered, newest first: short rows; one record in full with its
-    audit_log_id and include_details.
+    """The audit trail, filtered, newest first: short rows, 25 a page; next_cursor is set
+    when older ones exist. For one record in full, pass its audit_log_id together with
+    include_details true.
 
     Admin-only: the trail names users; reading it is an admin capability.
     The filters compose (actor + node + time window + action + trigger

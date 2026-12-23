@@ -456,7 +456,7 @@
     {
       "type": "stat",
       "title": "Error rate",
-      "description": "Share of requests in the last minutes that got no usable answer (refused, or broken off). 0% with no traffic.",
+      "description": "Share of requests in the last minutes without a usable answer, whatever the reason: refused, answered with an error, broken off, or the client left. The same requests as the Usage page counts. 0% with no traffic.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -468,7 +468,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "((sum (rate(onprem_ai_api_gateway_rejections_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) or sum (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__rate_interval])) * 0) / ((sum (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__rate_interval])) + (sum (rate(onprem_ai_api_gateway_rejections_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) or sum (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__rate_interval])) * 0)) > 0)) or vector(0)",
+          "expr": "(sum (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) - (sum (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__rate_interval])) or sum (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) * 0)) / (sum (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) > 0) or vector(0)",
           "editorMode": "code",
           "range": true,
           "instant": false
@@ -1042,7 +1042,7 @@
     {
       "type": "table",
       "title": "Model overview",
-      "description": "One line per model. Columns without * are current values; columns with * are over the selected time range. Replicas = running copies of the model; Smoke test = the last small test request the control plane sent; TTFT ≤ 2.5 s = share of requests whose answer began within 2.5 seconds (TTFT = time to first token); Error rate = share of requests that got no usable answer; KV peak = fullest working memory; GPUs busy = GPUs' worth of compute in use. A model is under pressure when its KV cache peak is near 100%, its fast-answer share drops, or its GPU time is close to the number of GPUs it holds.",
+      "description": "One line per model. Columns without * are current values; columns with * are over the selected time range. Replicas = running copies of the model; Smoke test = the last small test request the control plane sent; TTFT ≤ 2.5 s = share of requests whose answer began within 2.5 seconds (TTFT = time to first token); Error rate = share of requests without a usable answer, clients that left included; KV peak = fullest working memory; GPUs busy = GPUs' worth of compute in use. A model is under pressure when its KV cache peak is near 100%, its fast-answer share drops, or its GPU time is close to the number of GPUs it holds.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -1126,7 +1126,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "(sum by (routing_model_id) (increase(onprem_ai_api_gateway_rejections_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) or sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__range])) * 0) / ((sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__range])) + (sum by (routing_model_id) (increase(onprem_ai_api_gateway_rejections_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) or sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", status_class=\"2xx\"}[$__range])) * 0)) > 0)",
+          "expr": "(sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) - (sum by (routing_model_id) (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__range])) or sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) * 0)) / (sum by (routing_model_id) (increase({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__range])) > 0)",
           "editorMode": "code",
           "range": false,
           "instant": true,
@@ -4136,7 +4136,7 @@
       "id": 80,
       "gridPos": {
         "h": 9,
-        "w": 8,
+        "w": 6,
         "x": 0,
         "y": 154
       }
@@ -4218,8 +4218,8 @@
       "id": 81,
       "gridPos": {
         "h": 9,
-        "w": 8,
-        "x": 8,
+        "w": 6,
+        "x": 6,
         "y": 154
       }
     },
@@ -4300,8 +4300,102 @@
       "id": 82,
       "gridPos": {
         "h": 9,
-        "w": 8,
-        "x": 16,
+        "w": 6,
+        "x": 12,
+        "y": 154
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Prefix cache, as the router expected it",
+      "description": "All models together; the filters at the top do not apply. For each request the API gateway's router estimates how much of the prompt each model copy already holds. Chosen copy = the share it expected on the copy it chose; best copy = the share on the copy that held the most. A gap between the lines means the router chose another copy, for example because the best one was busy. These are estimates: the panels beside show what the engines found.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(rate(onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total[$__rate_interval])) / (sum(rate(onprem_ai_api_gateway_llm_d_router_prompt_tokens_total[$__rate_interval])) > 0)",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "chosen copy"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum(rate(onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total[$__rate_interval])) / (sum(rate(onprem_ai_api_gateway_llm_d_router_prompt_tokens_total[$__rate_interval])) > 0)",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "best copy"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 86,
+      "gridPos": {
+        "h": 9,
+        "w": 6,
+        "x": 18,
         "y": 154
       }
     },
@@ -4320,8 +4414,8 @@
     },
     {
       "type": "timeseries",
-      "title": "Rejected requests, by reason",
-      "description": "Requests that got no usable answer, counted per bar; the legend total is the count in the time range. missing_api_key = no or wrong key; no_such_route = unknown model name or address; model_not_available = the model is not running; upstream_failure = the platform failed behind the gateway.",
+      "title": "Unsuccessful requests, by reason",
+      "description": "Requests without a usable answer, counted per bar; the legend total is the count in the time range. The names are those of the Usage page. client_disconnected = the client left before the answer started; client_disconnected_during_answer = it stopped reading; missing_api_key = no or wrong key; no_such_route = unknown model name or address; model_not_available = the model is not running; upstream_failure = the platform failed behind the gateway; answer_broke_off = the answer ended early; engine_answered_4xx / 5xx = the model's engine refused or failed.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -4339,6 +4433,54 @@
           "range": true,
           "instant": false,
           "legendFormat": "{{reason}}"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"aborted\"}[$__interval])) > 0",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "client_disconnected_during_answer"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"failed\"}[$__interval])) > 0",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "answer_broke_off"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class=\"4xx\"}[$__interval])) > 0",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "engine_answered_4xx"
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum (increase(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class=\"5xx\"}[$__interval])) > 0",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "engine_answered_5xx"
         }
       ],
       "fieldConfig": {
@@ -4843,6 +4985,225 @@
         "w": 7,
         "x": 17,
         "y": 175
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Unsuccessful requests, share by model",
+      "description": "Share of each model's requests without a usable answer, whatever the reason. (no model recorded) = the API gateway recorded no deployed model for the request. A missing line means no requests.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace((sum by (routing_model_id) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) - (sum by (routing_model_id) (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__rate_interval])) or sum by (routing_model_id) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) * 0)) / (sum by (routing_model_id) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) > 0), \"routing_model_id\", \"(no model recorded)\", \"routing_model_id\", \"\")",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{routing_model_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Max",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 83,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 184
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Unsuccessful requests, share by API key",
+      "description": "The same share for each API key: a high line is one application with a problem of its own, for example a short timeout or a wrong model name. (no key recorded) = the API gateway recorded no key, for example because it was missing or wrong.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace((sum by (api_gateway_key_name) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) - (sum by (api_gateway_key_name) (rate(onprem_ai_api_gateway_requests_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=\"served\", status_class!~\"4xx|5xx\"}[$__rate_interval])) or sum by (api_gateway_key_name) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) * 0)) / (sum by (api_gateway_key_name) (rate({__name__=~\"onprem_ai_api_gateway_requests_total|onprem_ai_api_gateway_rejections_total\", routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) > 0), \"api_gateway_key_name\", \"(no key recorded)\", \"api_gateway_key_name\", \"\")",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{api_gateway_key_name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Max",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 84,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 184
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "How long clients waited before they left",
+      "description": "Requests in the time range whose client left, before or during the answer, by how long it had waited, in seconds: the bar 330 counts waits of 300 to 330 seconds. One bar that stands out is a timeout set in the client; 330 and 660 stand for timeouts of 5 and 10 minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (le) (increase(onprem_ai_api_gateway_request_duration_seconds_bucket{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\", outcome=~\"client_disconnected|aborted\"}[$__range]))",
+          "editorMode": "code",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{le}}",
+          "format": "heatmap"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "id": 85,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 184
       }
     },
     {

@@ -119,10 +119,10 @@ The inference API tunnel's session ends are counted on both sides, in families o
 | `onprem_ai_api_gateway_request_duration_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name`, `outcome` (that of `onprem_ai_api_gateway_requests_total`, or `client_disconnected`: how long a client waited that left before the response started) |
 | `onprem_ai_api_gateway_time_to_first_token_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_rejections_total` | counter | `reason`, `operation`, `routing_model_id`, `api_gateway_key_name` |
-| `onprem_ai_api_gateway_llm_d_router_prompt_tokens_total` | counter (the llm-d router's own: it starts again at zero with the router) | none |
-| `onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total` | counter (the llm-d router's own) | none |
-| `onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total` | counter (the llm-d router's own) | none |
-| `onprem_ai_api_gateway_llm_d_router_prefix_affinity_decisions_total` | counter (the llm-d router's own) | `outcome` (the router's own names) |
+| `onprem_ai_api_gateway_llm_d_router_prompt_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_prefix_affinity_decisions_total` | counter | `outcome` (the router's own names) |
 | `onprem_ai_api_gateway_backend_kv_cache_utilization` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
 | `onprem_ai_api_gateway_backend_requests_running` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
@@ -155,7 +155,7 @@ Each layer writes what it sees itself, as counts, so every rate is computed from
 
 - **The engine**, per replica, written by the inference node. It counts every request, also those whose client gave up, and those that did not come through the API gateway.
 - **The API gateway**, per model and API gateway key: `onprem_ai_api_gateway_cached_input_tokens_total` over `onprem_ai_api_gateway_cache_reported_input_tokens_total`, from the usage each answer states. An answer without a cached count is in neither, so a model whose engine does not state it has no hit rate. A request whose client gave up before the usage arrived is in neither. SGLang 0.5.17 leaves a cached count of 0 out of its answers, so an answer without any hit is missing there and the rate is too high; the engine's own rate is exact.
-- **The llm-d router**, one figure for all models: how much of the prompts it expected in the cache of the replica it chose (`predicted`), and in that of the candidate holding the most (`best_available`). These are its predictions, not what the engine found.
+- **The llm-d router**, one figure for all models: how much of the prompts it expected in the cache of the replica it chose (`predicted`), and in that of the candidate holding the most (`best_available`). These are its predictions, not what the engine found. The counts are the router's own and start again at zero with it.
 
 ### Control plane
 

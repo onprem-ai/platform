@@ -50,7 +50,7 @@ The dashboard has these sections, from "does anything need attention" at the top
 | Throughput | Output and input tokens per second, requests per minute, tokens per request |
 | Concurrency and latency | How many requests run at once (concurrency), the time to first token (TTFT), how fast one request is answered |
 | KV cache | How full each model copy's working memory is, when it was full, and how much of the prompts came from the prefix cache (hit rate) by model copy, by model and by API key |
-| Errors and availability | Rejected requests by reason, the smoke tests (the control plane's own test requests), interrupted answers |
+| Errors and availability | Requests without a usable answer by reason, model and API key, how long clients waited before they left, the smoke tests (the control plane's own test requests), interrupted answers |
 | GPUs | Utilization, memory, temperature and power of every GPU |
 | GPU health | Hardware faults, throttled GPUs and NVLink errors. Everything here should be empty or zero |
 | Machines | CPU, RAM, disk space and log errors of the GPU servers, and events that wait to reach the control plane |

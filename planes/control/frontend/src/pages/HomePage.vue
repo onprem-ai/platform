@@ -331,7 +331,7 @@ const nodes = computed(() => {
       inference_node_id: overview.inference_node_id,
       displayName: overview.display_name,
       hostname: overview.hostname,
-      connected: overview.connection_status === 'connected',
+      connected: ['connected', 'degraded'].includes(overview.operator_connection_status.status),
       statusLabel: inferenceNodeStatusLabel(overview),
       statusClass: inferenceNodeStatusClass(overview),
       statusTitle: inferenceNodeStatusTitle(overview),

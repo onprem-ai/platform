@@ -565,7 +565,8 @@ export interface InferenceNodeResponse {
 /** The control plane's `OperatorConnectionStatus`: a node's connection as the operator
  * reads it. `degraded` is a connected node whose other connections (API gateway,
  * metrics, file transfers) do not all work; `reconnecting` is a node whose connection
- * ended less than a minute ago and that is not back yet; `updating` and `update_failed` are the raw
+ * ended 10 seconds to a minute ago and that is not back yet (before that it still reads
+ * `connected`); `updating` and `update_failed` are the raw
  * status explained by a software update the operator requested. The page shows `label`
  * and `message` as they are. */
 export interface OperatorConnectionStatus {

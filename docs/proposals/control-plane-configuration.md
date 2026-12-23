@@ -1847,6 +1847,7 @@ Open (D28): `ANTHROPIC_REQUEST_TRANSLATION`, `API_GATEWAY_ALLOW_BROWSER_REQUESTS
 | `INFERENCE_NODE_INVENTORY_INTERVAL_SECONDS` | internal wiring (fixed by the release) | backend_schema |  |
 | `INFERENCE_NODE_LOST_AFTER_SECONDS` | internal wiring (fixed by the release) | backend_schema |  |
 | `INFERENCE_NODE_NOTIFICATIONS_CHANNEL` | internal wiring (fixed by the release) | backend_schema |  |
+| `INFERENCE_NODE_RECONNECTING_AFTER_SECONDS` | internal wiring (fixed by the release) | backend_schema |  |
 | `INFERENCE_NODE_SESSION_LEASE_DURATION_SECONDS` | internal wiring (fixed by the release) | backend_schema |  |
 | `INFERENCE_NODE_SESSION_LEASE_RENEWAL_SECONDS_LEFT` | internal wiring (fixed by the release) | backend_schema |  |
 | `INFERENCE_NODE_TELEMETRY_TTL_SECONDS` | internal wiring (fixed by the release) | backend_schema |  |

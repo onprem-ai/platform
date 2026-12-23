@@ -12,11 +12,13 @@ since then, the version the node last reported, when its connection ended,
 and the error report the update wrote -- and answers the status the operator
 reads, with the sentence every surface shows:
 
-- ``connected``: the raw status, unchanged. Only the node's session decides it: a
+- ``connected``: the node's session is open, or it ended less than
+  ``inference_node_reconnecting_after_seconds`` (10 seconds) ago: a node that is back
+  at once never changes its badge, and the message says that the connection ended. A
   late telemetry sample on an open session is no sign of a lost connection.
-- ``reconnecting``: the raw status is ``disconnected`` and the connection ended less
-  than one session lease ago (``reconnecting_window_seconds``), by the session's own
-  record. A session the control plane refused or failed, or ended because the node was
+- ``reconnecting``: the raw status is ``disconnected`` and the connection ended longer
+  ago than that, but less than one session lease ago (``reconnecting_window_seconds``),
+  by the session's own record. A session the control plane refused or failed, or ended because the node was
   removed, reads ``disconnected`` at once: connecting again does not resolve it.
 - ``degraded``: connected, but one of the node's other connections to the control
   plane does not work: it cannot reach the API gateway (its models answer no
@@ -59,6 +61,7 @@ from control_plane.inference_node_liveness import (
     held_by_stale_cp_backend_instance,
 )
 from control_plane.models import (
+    ControlPlaneBackendInstanceRow,
     DesiredInferenceNodeLifecycleManagerReleaseRow,
     ErrorReportRow,
     InferenceNodeSessionRow,
@@ -278,6 +281,16 @@ def control_plane_not_recording_operator_connection_status(
     )
 
 
+def just_ended_operator_connection_status(display_name: str) -> OperatorConnectionStatus:
+    """A node whose connection ended so recently that it still reads connected."""
+    return _status(
+        "connected",
+        f"The connection of inference node {display_name} to the control plane ended less "
+        f"than {settings.inference_node_reconnecting_after_seconds:g} seconds ago. If the "
+        "node does not connect again, this shows Reconnecting.",
+    )
+
+
 def reconnecting_operator_connection_status(display_name: str) -> OperatorConnectionStatus:
     """A node whose connection ended a moment ago and that has not connected again yet."""
     return _status(
@@ -316,9 +329,12 @@ def derive_operator_connection_status(
         connection_status == "disconnected"
         and connection_ended_at is not None
         and not connection_refused
-        and now - connection_ended_at < timedelta(seconds=reconnecting_window_seconds())
     ):
-        plain = reconnecting_operator_connection_status(display_name)
+        away = now - connection_ended_at
+        if away < timedelta(seconds=settings.inference_node_reconnecting_after_seconds):
+            plain = just_ended_operator_connection_status(display_name)
+        elif away < timedelta(seconds=reconnecting_window_seconds()):
+            plain = reconnecting_operator_connection_status(display_name)
     if (
         pinned_version is None
         or update_requested_at is None
@@ -418,6 +434,12 @@ async def operator_connection_status_of_inference_node(
                 InferenceNodeSessionRow.lease_renewed_at,
                 InferenceNodeSessionRow.end_reason,
                 InferenceNodeSessionRow.end_error_code,
+                ControlPlaneBackendInstanceRow.process_ended_at,
+            )
+            .join(
+                ControlPlaneBackendInstanceRow,
+                ControlPlaneBackendInstanceRow.cp_backend_instance_id
+                == InferenceNodeSessionRow.cp_backend_instance_id,
             )
             .where(InferenceNodeSessionRow.inference_node_id == inference_node_id)
             .order_by(InferenceNodeSessionRow.connected_at.desc())
@@ -425,13 +447,15 @@ async def operator_connection_status_of_inference_node(
         )
     ).tuples().first()
     # When the connection ended: the moment the session was closed, or -- for a session
-    # nobody closed (its control-plane backend instance ended first, or its lease ran
-    # out) -- the last moment it was renewed.
+    # nobody closed -- the moment its control-plane backend instance ended, or else the
+    # last moment its lease was renewed.
     connection_ended_at = None
     connection_refused = False
     if newest_session is not None:
-        ended_at, lease_renewed_at, end_reason, end_error_code = newest_session
-        connection_ended_at = as_utc(ended_at or lease_renewed_at)
+        ended_at, lease_renewed_at, end_reason, end_error_code, process_ended_at = (
+            newest_session
+        )
+        connection_ended_at = as_utc(ended_at or process_ended_at or lease_renewed_at)
         connection_refused = end_reason == _INFERENCE_NODE_REMOVED_END_REASON or (
             end_error_code is not None
             and end_error_code != INFERENCE_NODE_CONNECTION_LOST_CODE

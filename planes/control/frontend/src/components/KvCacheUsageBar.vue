@@ -7,7 +7,7 @@
       </div>
       <span class="ml-auto flex items-center gap-2 text-xs font-mono text-muted-foreground">
         <span>KV cache:</span>
-        <span class="flex items-center gap-1">
+        <span class="flex items-center gap-1" data-testid="kv-cache-average">
           <span class="inline-block w-1.5 h-1.5 rounded-sm mr-0.5 bg-teal-500/80" />
           {{ formatKvCache(avgUtilization) }}
         </span>
@@ -40,7 +40,7 @@
             <div class="absolute bottom-0 left-0 right-0 bg-muted-foreground/10" style="height: 100%" />
             <!-- KV cache utilization bar (teal) -->
             <div
-              v-if="fs.utilization > 0"
+              v-if="fs.utilization !== null && fs.utilization > 0"
               class="absolute bottom-0 left-0 right-0 rounded-t-[1px] transition-opacity"
               :class="hoveredIdx === idx ? 'bg-teal-500/70' : 'bg-teal-500/50'"
               :style="{ height: barHeight(fs.utilization) }"
@@ -55,7 +55,7 @@
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(flatSegments[hoveredIdx].segIdx) }}</div>
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1.5" data-testid="segment-kv-cache">
             <span class="inline-block w-1.5 h-1.5 rounded-sm bg-teal-500/80" />
             <span class="text-muted-foreground">KV cache:</span>
             <span class="text-foreground font-medium">{{ formatKvCache(flatSegments[hoveredIdx].utilization) }}</span>
@@ -81,7 +81,7 @@ import { formatDate } from '@/utils/formatDate'
 interface FlatKvCacheSegment {
   date: string
   segIdx: number
-  utilization: number
+  utilization: number | null
   isGroupStart: boolean
 }
 
@@ -115,7 +115,7 @@ const flatSegments = computed<FlatKvCacheSegment[]>(() => {
       result.push({
         date: day.date,
         segIdx: actualIdx,
-        utilization: seg.utilization ?? 0,
+        utilization: seg.utilization,
         isGroupStart,
       })
     }
@@ -123,18 +123,17 @@ const flatSegments = computed<FlatKvCacheSegment[]>(() => {
   return result
 })
 
+const readings = computed(() =>
+  flatSegments.value.map(fs => fs.utilization).filter(value => value !== null),
+)
+
 const avgUtilization = computed(() => {
-  const vals = flatSegments.value.map(fs => fs.utilization).filter(v => v > 0)
+  if (readings.value.length === 0) return null
+  const vals = readings.value.filter(v => v > 0)
   return vals.length > 0 ? vals.reduce((a, b) => a + b, 0) / vals.length : 0
 })
 
-const maxUtilization = computed(() => {
-  let max = 0
-  for (const fs of flatSegments.value) {
-    if (fs.utilization > max) max = fs.utilization
-  }
-  return max
-})
+const maxUtilization = computed(() => Math.max(0, ...readings.value))
 
 function barHeight(value: number): string {
   return segmentBarHeight(value, {
@@ -143,7 +142,8 @@ function barHeight(value: number): string {
   })
 }
 
-function formatKvCache(value: number): string {
+function formatKvCache(value: number | null): string {
+  if (value === null) return 'N/A'
   return `${(value * 100).toFixed(0)}%`
 }
 

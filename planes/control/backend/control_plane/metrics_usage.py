@@ -949,7 +949,9 @@ class KvCacheSegment(BaseModel):
 
     model_config = _STRICT
 
-    utilization: float
+    utilization: float | None = Field(
+        description="NULL when no engine's KV cache was read in this segment, never 0."
+    )
 
 
 class KvCacheDayData(SegmentGridDay[KvCacheSegment]):
@@ -1016,7 +1018,7 @@ async def get_kv_cache_utilization(
     )
 
     days_grid = build_usage_grid(
-        window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=0)
+        window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=None)
     )
 
     def set_utilization(segment: KvCacheSegment, value: float) -> None:
@@ -1032,7 +1034,7 @@ async def get_kv_cache_utilization(
             # utilization is real but belongs to no model row the page can draw.
             continue
         model_days = build_usage_grid(
-            window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=0)
+            window, local_tz, KvCacheDayData, lambda: KvCacheSegment(utilization=None)
         )
         fill_segment_grid(model_days, [series], local_tz, segment_minutes, set_utilization)
         by_model.append(RoutingModelKvCacheSeries(routing_model_id=routing_model_id, days=model_days))

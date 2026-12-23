@@ -1,9 +1,10 @@
 /**
- * The figures in the tooltips of the Usage page's token and energy charts.
+ * The figures in the tooltips of the Usage page's token, KV cache and energy charts.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import GpuPowerBar from '@/components/GpuPowerBar.vue'
+import KvCacheUsageBar from '@/components/KvCacheUsageBar.vue'
 import PassthroughRequestBar from '@/components/PassthroughRequestBar.vue'
 import TokenUsageBar from '@/components/TokenUsageBar.vue'
 import type { GpuPowerSegment } from '@/composables/useMonitoring'
@@ -48,6 +49,27 @@ describe('TokenUsageBar', () => {
       'Decode', '36', '<0.1', '0.6',
       'Total', '720K',
     ])
+  })
+})
+
+describe('KvCacheUsageBar', () => {
+  async function kvCache(utilization: number | null): Promise<{ average: string; tooltip: string[] }> {
+    const wrapper = mount(KvCacheUsageBar, { props: { segmentMinutes: 30, days: day({ utilization }) } })
+    const average = wrapper.get('[data-testid="kv-cache-average"]').text()
+    await wrapper.get('.cursor-default').trigger('mouseenter')
+    return { average, tooltip: await figures('segment-kv-cache') }
+  }
+
+  it('shows the use', async () => {
+    expect(await kvCache(0.38)).toEqual({ average: '38%', tooltip: ['', 'KV cache:', '38%'] })
+  })
+
+  it('shows an empty cache as 0%', async () => {
+    expect(await kvCache(0)).toEqual({ average: '0%', tooltip: ['', 'KV cache:', '0%'] })
+  })
+
+  it('never shows a time without a reading as an empty cache', async () => {
+    expect(await kvCache(null)).toEqual({ average: 'N/A', tooltip: ['', 'KV cache:', 'N/A'] })
   })
 })
 

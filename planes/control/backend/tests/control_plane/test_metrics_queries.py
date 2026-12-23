@@ -218,3 +218,21 @@ async def test_a_range_query_time_without_a_timezone_is_refused_with_the_spellin
 
     assert response.status_code == 422
     assert "names no timezone" in response.json()["detail"]
+
+
+async def test_an_instant_query_is_evaluated_at_the_moment_asked_for() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "success", "data": {"result": []}})
+
+    application = _application(handler)
+    at_a_time = {"query": "up", "time": "2026-12-20T09:00:00Z"}
+    for params in (at_a_time, {"query": "up"}, {"query": "up", "time": "2026-12-20T09:00:00"}):
+        last = await _get(application, "/api/v1/time-series/query", params)
+
+    assert float(seen[0].url.params["time"]) == 1797757200.0
+    assert "time" not in seen[1].url.params
+    assert last.status_code == 422, last.text
+    assert len(seen) == 2

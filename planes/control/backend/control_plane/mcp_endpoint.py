@@ -113,7 +113,9 @@ from control_plane.error_reports.seed import record_error_report
 from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
+    compared_values_words,
     expression_problem,
+    missing_fields_words,
     select,
     shape_of,
     unquoted_value_hint,
@@ -2083,7 +2085,9 @@ class ControlPlaneMcpServer:
         fails on the answer is a tool error naming why, with the answer's shape to write
         the next expression from -- never the unfiltered answer, which is what the agent
         asked not to receive. A selection that is empty says so, with the shape too,
-        so a wrong path is not mistaken for an empty result. A long read answered whole
+        so a wrong path is not mistaken for an empty result; a field of the expression
+        that no object has is named beside the selection, because its null reads as a
+        fact. A long read answered whole
         says how to read less next time."""
         if not response.is_success:
             return self._result_of(response)
@@ -2105,7 +2109,7 @@ class ControlPlaneMcpServer:
                 is_error=True,
             )
         try:
-            selected = await select(
+            selection = await select(
                 payload, expression, maximum_characters=_MAXIMUM_RESULT_CHARACTERS
             )
         except JmespathSelectionError as error:
@@ -2119,14 +2123,18 @@ class ControlPlaneMcpServer:
                 },
                 is_error=True,
             )
+        selected = selection.selected
+        missing = missing_fields_words(selection.missing_fields)
         if selected is None or selected == [] or selected == {}:
             nothing: dict[str, Any] = {
                 "selected": selected,
                 "note": (
-                    f"`{JMESPATH_ARGUMENT}` selected nothing: no item matched, or the "
-                    "expression names a field the answer does not have. The answer's "
-                    "shape is below."
-                ),
+                    f"`{JMESPATH_ARGUMENT}` selected nothing. "
+                    + (missing or "Every field it looked up exists: no item matched.")
+                    + " "
+                    + compared_values_words(selection.compared_values)
+                ).strip()
+                + " The answer's shape is below.",
             }
             # The most common slip, named when the expression shows it.
             hint = unquoted_value_hint(expression)
@@ -2134,7 +2142,15 @@ class ControlPlaneMcpServer:
                 nothing["likely_cause"] = hint
             nothing["answer_shape"] = shape_of(payload)
             return _text_result(nothing)
-        return _text_result(selected)
+        result = _text_result(selected)
+        if not missing:
+            return result
+        # The selection's own block stays exactly the selected JSON.
+        note = f"{missing} Its null above = absent, not empty."
+        return types.CallToolResult(
+            content=[*result.content, types.TextContent(type="text", text=note)],
+            is_error=result.is_error,
+        )
 
     @staticmethod
     def _result_of(response: httpx.Response) -> types.CallToolResult:

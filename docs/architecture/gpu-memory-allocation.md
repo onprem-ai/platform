@@ -377,7 +377,8 @@ and books nothing:
 - every GPU with its ledger, its free VRAM once the list is counted, every reason
   automatic placement passes it by, and which list entry already holds it;
 - each list entry's warnings, judged as the deploy judges them;
-- how many more replicas fit;
+- how many more replicas fit, and in `automatic_placement_shortfall_reason` the one reason over all
+  inference nodes when none does or fewer than asked for do;
 - with `replica_count_to_add`, that many replicas placed automatically;
 - with `selected_gpus`, the GPUs the operator ticked cut into replicas, or why they
   cannot be;

@@ -841,7 +841,9 @@ async def test_the_gpu_count_is_judged_only_on_gpus_a_deploy_chose() -> None:
         scopes=frozenset({RuleScope.REPLICA}),
     )
     (finding,) = _problems(no_gpu, "replica.gpu-count")
-    assert "but no GPU was selected" in finding.message
+    assert "no GPU was selected" in finding.message
+    assert "compose file has no GPU reservation" in finding.message
+    assert finding.next_step == "select 2 GPU(s) for this replica"
 
 
 async def test_on_chosen_gpus_the_engine_share_is_taken_of_each_gpu_s_own_memory() -> None:

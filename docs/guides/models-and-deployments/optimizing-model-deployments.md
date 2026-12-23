@@ -58,12 +58,12 @@ The platform reads them from each replica's engine every 10 to 15 seconds and st
 | KV cache size in tokens | `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens{inference_service_replica_id="<id>"}` |
 | Requests computed at once, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_running{inference_service_replica_id="<id>"}[5m])` |
 | Requests waiting in the engine, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_waiting{inference_service_replica_id="<id>"}[5m])` |
-| Preemptions in the window | `increase(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
-| Speculative acceptance rate (0 to 1) | `increase(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
-| Prefix cache hit rate (0 to 1) | `sum(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>",prompt_token_source="cached"}[5m])) / sum(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>"}[5m]))` |
+| Preemptions in the window | `increase_pure(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
+| Speculative acceptance rate (0 to 1) | `increase_pure(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase_pure(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
+| Prefix cache hit rate (0 to 1) | `sum(increase_pure(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>",prompt_token_source="cached"}[5m])) / sum(increase_pure(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>"}[5m]))` |
 
 - For the hit rate of a model over all its replicas, select `routing_model_id="<model>"` instead of the replica. Never average the replicas' rates: a replica with little work would count as much as a busy one.
-- For the hit rate per API gateway key, divide `sum by (api_gateway_key_name) (increase(onprem_ai_api_gateway_cached_input_tokens_total[1h]))` by the same sum of `onprem_ai_api_gateway_cache_reported_input_tokens_total`. It counts only answers that state their cached tokens, so the engine needs the second option below. SGLang 0.5.17 leaves out a count of 0, so with it this rate is too high; the rate per replica is exact.
+- For the hit rate per API gateway key, divide `sum by (api_gateway_key_name) (increase_pure(onprem_ai_api_gateway_cached_input_tokens_total[1h]))` by the same sum of `onprem_ai_api_gateway_cache_reported_input_tokens_total`. It counts only answers that state their cached tokens, so the engine needs the second option below. SGLang 0.5.17 leaves out a count of 0, so with it this rate is too high; the rate per replica is exact.
 - The figures need these engine options:
 
   | Engine | For all figures of this section | For cached tokens in each answer |

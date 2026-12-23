@@ -116,11 +116,18 @@ def replica_gpu_count(profile: ProfileFiles, context: DeployContext) -> list[Pro
         )
     elif chosen == gpu.count:
         return []
+    elif chosen == 0:
+        message = (
+            f"no GPU was selected, but the model is qualified on {gpu.count} {gpu.product} "
+            f"GPU(s) with {gib_words(gpu.memory_bytes_per_device)} of memory each; "
+            "without one, the replica's compose file has no GPU reservation, so the service "
+            "most likely fails to start"
+        )
+        next_step = f"select {gpu.count} GPU(s) for this replica"
     else:
-        selected = "no GPU was selected" if chosen == 0 else f"{chosen} were selected"
         message = (
             f"the model is qualified on {gpu.count} {gpu.product} GPU(s) with "
-            f"{gib_words(gpu.memory_bytes_per_device)} of memory each, but {selected}; the "
+            f"{gib_words(gpu.memory_bytes_per_device)} of memory each, but {chosen} were selected; the "
             "service may fail to start or run slower than qualified"
         )
         next_step = (

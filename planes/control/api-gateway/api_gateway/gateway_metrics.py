@@ -67,6 +67,12 @@ class ResponseLimitExceeded(RuntimeError):
     """
 
 
+#: The buckets of the request histograms: the client library's own, which end at 10
+#: seconds, and four above them. A model with a full queue answers after 30 to 60 seconds,
+#: and without them every percentile of an overload reads "10".
+_REQUEST_SECONDS_BUCKETS = (*Histogram.DEFAULT_BUCKETS[:-1], 30.0, 60.0, 120.0, 300.0)
+
+
 class RejectionReason(Enum):
     """Every way this gateway refuses work, spelled once.
 
@@ -359,12 +365,14 @@ class GatewayMetrics:
             "onprem_ai_api_gateway_request_duration_seconds",
             "Whole request duration, including the time a client spent streaming a response.",
             ("operation", "routing_model_id", "api_gateway_key_name", "outcome"),
+            buckets=_REQUEST_SECONDS_BUCKETS,
             registry=self._registry,
         )
         self.time_to_first_token_seconds = Histogram(
             "onprem_ai_api_gateway_time_to_first_token_seconds",
             "Time from a fully received request to the first response byte from a replica.",
             ("operation", "routing_model_id", "api_gateway_key_name"),
+            buckets=_REQUEST_SECONDS_BUCKETS,
             registry=self._registry,
         )
         self.rejections_total = Counter(

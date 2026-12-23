@@ -325,7 +325,7 @@ git push -q origin main
 release_refused cut-release-candidate --first-only
 check_contains 'a copy that disagrees with VERSION.toml fails' "onprem-ai-ctl's copy of it" "$out"
 check_contains 'and it names the fix' 'Open a pull request that sets the copy to the declaration in VERSION.toml' "$out"
-git revert -q --no-edit HEAD
+git revert --no-edit HEAD >/dev/null
 git push -q origin main
 
 mkdir -p release/notes

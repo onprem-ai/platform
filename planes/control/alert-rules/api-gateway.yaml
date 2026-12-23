@@ -5,8 +5,7 @@
 # Every refusal rule selects the reasons its text explains, never the whole
 # onprem_ai_api_gateway_rejections_total: the counter also holds what only the client
 # can correct (client_disconnected, a wrong or missing API key, an unknown name), and a
-# text that names one cause for all of them sends the operator the wrong way. The
-# refusal rules carry no model name: the API gateway counts these reasons without one.
+# text that names one cause for all of them sends the operator the wrong way.
 #
 # A single refusal is no alert. The rules fire on a rate that stays above zero.
 groups:
@@ -30,20 +29,21 @@ groups:
             requests at once, or run the model on more inference nodes.
 
       # The control plane's own test requests are left out: a model they cannot reach
-      # raises the alerts on test requests.
+      # raises the alerts on test requests. So are requests without a model name: the API
+      # gateway did not know yet whether anyone deployed the model they asked for.
       - alert: ApiGatewayModelNotAvailable
-        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="model_not_available",api_gateway_key_name!="service-smoke-test"}[10m])) > 0
+        expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="model_not_available",routing_model_id!="",api_gateway_key_name!="service-smoke-test"}[10m])) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Clients keep asking for a deployed model that no replica can serve"
+          summary: "Clients keep asking for model {{ $labels.routing_model_id }}, which no replica can serve"
           description: >-
-            For 15 minutes, the API gateway has kept refusing requests for a
-            deployed model because no running replica could take them. Clients got
-            HTTP 503 (model_not_available). This alert does not name the model or
-            measure why no replica could. Look for a model that is not available on
-            the Status page; its replicas on the Servers page show the reason.
+            For 15 minutes, the API gateway has kept refusing requests for model
+            {{ $labels.routing_model_id }} because no running replica could take
+            them. Clients got HTTP 503 (model_not_available). This alert does not
+            measure why no replica could. The model's replicas on the Servers page
+            show the reason.
 
       - alert: ApiGatewayApiKeyChecksFailing
         expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="auth_unavailable"}[5m])) > 0

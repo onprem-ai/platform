@@ -41,6 +41,9 @@ class FakeSelection:
     ) -> tuple[TunnelHttpResponseHead, AsyncIterator[bytes]]:  # pragma: no cover
         raise NotImplementedError
 
+    def is_known_model_name(self, routing_model_id: str) -> bool:
+        return self.model_unknown_reason(routing_model_id) is None
+
     def model_unknown_reason(self, routing_model_id: str) -> str | None:
         """Like the registry: a name with no route that nobody deployed has no route at
         all. These fakes deploy exactly what they route, plus ``deployed_but_down``."""

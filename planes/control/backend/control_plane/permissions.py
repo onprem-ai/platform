@@ -34,6 +34,8 @@ class Permission(StrEnum):
     """Every permission a route can declare, one per API domain and verb."""
 
     ALERTS_READ = "alerts:read"
+    #: Acknowledging and silencing an active alert, and ending either.
+    ALERTS_WRITE = "alerts:write"
     #: Showing the values of the secrets alert notifications use (webhook URLs,
     #: passwords, API keys): credentials, so not a read. Replacing them needs it too,
     #: because the editor shows them and a write without them would erase what the
@@ -147,12 +149,13 @@ _OPERATOR_WITHHELD_READS = frozenset(
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
     Role.ADMINISTRATOR: frozenset(Permission),
     # Exactly what an account without the administrator flag could do: every
-    # read except the four above; deploying, scaling, restarting and undeploying
+    # read except the four above; acknowledging and silencing alerts; deploying, scaling, restarting and undeploying
     # inference services, following their output; downloading and removing model
     # artifacts on inference nodes; its own control plane API keys; submitting
     # error reports.
     Role.OPERATOR: (_EVERY_READ - _OPERATOR_WITHHELD_READS)
     | {
+        Permission.ALERTS_WRITE,
         Permission.DEVOPS_AGENT_WRITE,
         Permission.INFERENCE_SERVICES_WRITE,
         Permission.MODEL_ARTIFACTS_WRITE,
@@ -177,7 +180,7 @@ ROLE_DESCRIPTIONS: dict[Role, str] = {
     Role.ADMINISTRATOR: "Can do everything, including managing accounts, settings and certificates.",
     Role.OPERATOR: (
         "Can deploy, scale, restart and remove models, download and remove model files on "
-        "inference nodes, and read everything except the audit log, error reports, software "
+        "inference nodes, acknowledge and silence alerts, and read everything except the audit log, error reports, software "
         "updates and accounts."
     ),
     Role.VIEWER: (

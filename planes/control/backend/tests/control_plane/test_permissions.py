@@ -268,6 +268,11 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/devops-agent/threads/compact",
         "/api/v1/alerts/rules",
         "/api/v1/alerts/active",
+        # Added with acknowledging and silencing alerts: the Operator who answers an
+        # alert marks it as known.
+        "/api/v1/alerts/acknowledge",
+        "/api/v1/alerts/silence",
+        "/api/v1/alerts/end-silence",
         # Added with alert notifications: an Operator reads settings, so it reads the
         # notification configuration and templates (never the secrets).
         "/api/v1/alert-notifications/config/get",

@@ -32,7 +32,13 @@
               data-testid="alerts-count-other"
               title="Show only the active alerts with another severity, or none declared"
               @click="alertListFilter = 'other'"
-            >{{ alertStateCounts.other }} Other</button></template>
+            >{{ alertStateCounts.other }} Other</button></template><template v-if="alertStateCounts.held > 0">, <button
+              type="button"
+              class="font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              data-testid="alerts-count-held"
+              title="Show only the acknowledged and silenced alerts"
+              @click="alertListFilter = 'held'"
+            >{{ alertStateCounts.held }} Acknowledged or silenced</button></template>
         </span>
       </div>
       <div class="flex items-center gap-2">
@@ -45,6 +51,7 @@
             <SelectItem value="critical">Critical</SelectItem>
             <SelectItem value="warning">Warning</SelectItem>
             <SelectItem value="other">Other</SelectItem>
+            <SelectItem value="held">Acknowledged or silenced</SelectItem>
           </SelectContent>
         </Select>
         <!-- Node filter, always drawn (DEVELOPMENT.md, UI): it lists every
@@ -115,6 +122,20 @@
     </div>
 
     <template v-else>
+      <div
+        v-if="silenceStateError"
+        class="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 text-sm"
+        data-testid="alerts-silence-state-error"
+      >
+        <AlertCircle class="h-4 w-4 mt-0.5 shrink-0 text-amber-500" />
+        <div>
+          <div class="font-medium">Acknowledged and silenced alerts are not shown as such</div>
+          <div class="text-muted-foreground">
+            Cause: {{ silenceStateError }}. Every active alert is shown as open until the
+            alerting services answer again; check them on the Status page.
+          </div>
+        </div>
+      </div>
       <div v-if="groups.length === 0" class="text-center py-8 text-muted-foreground">
         No alert rules found. The alert service may be unreachable, or no alert rules are configured.
       </div>
@@ -279,6 +300,57 @@
                         </a>
                         <span v-else> {{ annotationValue }}</span>
                       </div>
+                      <!-- Acknowledge and silence: Alertmanager silences on this
+                           instance's labels (control_plane/alert_silences.py). -->
+                      <div
+                        v-if="!rule.is_expected"
+                        class="flex flex-wrap items-center gap-2 pt-0.5"
+                        :data-testid="`alert-hold-${rule.name}-${idx}`"
+                      >
+                        <template v-if="alert.silence">
+                          <span class="font-medium" data-testid="alert-hold-state">
+                            {{ holdText(alert.silence) }}
+                          </span>
+                          <span v-if="alert.silence.comment" class="text-muted-foreground">
+                            "{{ alert.silence.comment }}"
+                          </span>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            :disabled="!canHold || holdBusy"
+                            :title="canHold ? undefined : ALERTS_WRITE_NEEDED"
+                            data-testid="alert-end-hold"
+                            @click="endHold(alert.silence)"
+                          >
+                            <Undo2 class="h-3 w-3 mr-1" />
+                            {{ alert.silence.kind === 'acknowledged' ? 'Unacknowledge' : 'End silence' }}
+                          </Button>
+                        </template>
+                        <template v-else>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            :disabled="!canHold || holdBusy"
+                            :title="canHold ? 'Mark as known: no notifications while it is active' : ALERTS_WRITE_NEEDED"
+                            data-testid="alert-acknowledge"
+                            @click="openHoldDialog('acknowledged', rule, alert)"
+                          >
+                            <Check class="h-3 w-3 mr-1" />
+                            Acknowledge
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="xs"
+                            :disabled="!canHold || holdBusy"
+                            :title="canHold ? 'No notifications for a fixed time' : ALERTS_WRITE_NEEDED"
+                            data-testid="alert-silence"
+                            @click="openHoldDialog('silenced', rule, alert)"
+                          >
+                            <BellOff class="h-3 w-3 mr-1" />
+                            Silence
+                          </Button>
+                        </template>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -299,6 +371,61 @@
         </div>
       </div>
     </template>
+
+    <Dialog :open="holdDialog !== null" @update:open="open => { if (!open) holdDialog = null }">
+      <DialogContent v-if="holdDialog" class="max-w-md" data-testid="alert-hold-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            {{ holdDialog.kind === 'acknowledged' ? 'Acknowledge' : 'Silence' }} {{ holdDialog.ruleName }}
+          </DialogTitle>
+          <DialogDescription>
+            <template v-if="holdDialog.kind === 'acknowledged'">
+              Marks this alert as known. It sends no notifications and leaves the alert count
+              while it is active, and ends about 15 minutes after the alert resolves, so a new
+              occurrence shows as new.
+            </template>
+            <template v-else>
+              This alert sends no notifications and leaves the alert count for the time you
+              choose, also when it resolves and fires again meanwhile.
+            </template>
+          </DialogDescription>
+        </DialogHeader>
+        <div class="space-y-3">
+          <div v-if="holdDialog.kind === 'silenced'" class="space-y-1">
+            <label class="text-sm font-medium">For</label>
+            <Select v-model="holdDialog.durationMinutes">
+              <SelectTrigger class="h-8 text-xs" data-testid="alert-silence-duration">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem
+                  v-for="option in SILENCE_DURATIONS"
+                  :key="option.minutes"
+                  :value="String(option.minutes)"
+                >
+                  {{ option.label }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div class="space-y-1">
+            <label class="text-sm font-medium">Note (optional)</label>
+            <Textarea
+              v-model="holdDialog.comment"
+              rows="3"
+              placeholder="What is known, who works on it"
+              data-testid="alert-hold-comment"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" @click="holdDialog = null">Cancel</Button>
+          <Button :disabled="holdBusy" data-testid="alert-hold-confirm" @click="confirmHold">
+            {{ holdDialog.kind === 'acknowledged' ? 'Acknowledge' : 'Silence' }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </div>
 </template>
 
@@ -309,15 +436,31 @@ const NO_SEVERITY = 'N/A'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
-import { Bell, BellRing, Bot, RefreshCw, AlertCircle, Info } from 'lucide-vue-next'
+import { Bell, BellOff, BellRing, Bot, Check, RefreshCw, AlertCircle, Info, Undo2 } from 'lucide-vue-next'
+import { toast } from 'vue-sonner'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Textarea } from '@/components/ui/textarea'
+import { useAuthStore } from '@/stores/auth'
+import { showFailureToast } from '@/utils/error'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import {
+  acknowledgeAlert,
+  endAlertSilence,
+  silenceAlert,
   useAlerts,
   type ActiveAlert,
   type AlertRule,
   type AlertRuleGroup,
+  type AlertSilence,
 } from '@/composables/useAlerts'
 import { RouteNames } from '@/router/route-names'
 import { useLiveStream } from '@/stores/liveStats'
@@ -327,7 +470,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 const router = useRouter()
 /** The DevOps Agent is a development checkout feature (feature flag devops_agent). */
 const { featureEnabled } = useControlPlaneFacts()
-const { groups, loading, error, fetchAlertRules } = useAlerts()
+const { groups, loading, error, silenceStateError, fetchAlertRules } = useAlerts()
+const auth = useAuthStore()
 // Every inference node, for the node filter: the page owns the subscription.
 const nodeInventory = useLiveStream('inference_node_inventory')
 
@@ -340,7 +484,8 @@ const nodeInventory = useLiveStream('inference_node_inventory')
 const alertStateCounts = computed(() => {
   const rules = groups.value.flatMap(group => group.rules)
   return {
-    ok: rules.filter(rule => !ruleIsActiveError(rule)).length,
+    ok: rules.filter(rule => !ruleIsActiveError(rule) && !ruleIsHeld(rule)).length,
+    held: rules.filter(ruleIsHeld).length,
     ...activeErrorCountsBySeverity(rules),
   }
 })
@@ -398,17 +543,34 @@ function activeErrorCountsBySeverity(rules: AlertRule[]): Record<SeverityBucket,
 // --- List filter (upper-right dropdown) ---
 // The same words as the title counts: each count selects its own value.
 
-type AlertListFilter = 'all' | SeverityBucket
+type AlertListFilter = 'all' | 'held' | SeverityBucket
 const alertListFilter = ref<AlertListFilter>('all')
-const alertListFilterLabel = computed(() =>
-  alertListFilter.value === 'other' ? 'other-severity' : alertListFilter.value,
-)
+const alertListFilterLabel = computed(() => {
+  if (alertListFilter.value === 'other') return 'other-severity'
+  if (alertListFilter.value === 'held') return 'acknowledged or silenced'
+  return alertListFilter.value
+})
 
 // A rule counts as an error when it is actively in trouble (firing or
 // pending) AND is not an expected-to-fire rule (e.g. the Watchdog heartbeat,
 // backend-classified via is_expected).
-function ruleIsActiveError(rule: AlertRule): boolean {
+function ruleIsActive(rule: AlertRule): boolean {
   return (rule.state === 'firing' || rule.state === 'pending') && !rule.is_expected
+}
+
+/** Every active instance of the rule is acknowledged or silenced: known, so it is
+ * not counted as an open error. */
+function ruleIsHeld(rule: AlertRule): boolean {
+  return (
+    ruleIsActive(rule) &&
+    rule.active_alerts.length > 0 &&
+    rule.active_alerts.every(alert => Boolean(alert.silence))
+  )
+}
+
+/** An active error that nobody has acknowledged or silenced yet. */
+function ruleIsActiveError(rule: AlertRule): boolean {
+  return ruleIsActive(rule) && !ruleIsHeld(rule)
 }
 
 // A severity filter keeps the active-error rules of that severity and drops
@@ -422,8 +584,10 @@ const filteredGroups = computed<AlertRuleGroup[]>(() => {
       : groups.value
           .map(group => ({
             ...group,
-            rules: group.rules.filter(
-              rule => ruleIsActiveError(rule) && severityBucket(rule.severity) === alertListFilter.value,
+            rules: group.rules.filter(rule =>
+              alertListFilter.value === 'held'
+                ? ruleIsHeld(rule)
+                : ruleIsActiveError(rule) && severityBucket(rule.severity) === alertListFilter.value,
             ),
           }))
           .filter(group => group.rules.length > 0)
@@ -489,7 +653,8 @@ const nodeOptions = computed<NodeOption[]>(() => {
     const activeError =
       (alert.state === 'firing' || alert.state === 'pending') &&
       severity !== 'info' &&
-      severity !== 'none'
+      severity !== 'none' &&
+      !alert.silence
     if (activeError && severity === 'critical') option.critical++
     if (activeError && severity === 'warning') option.warning++
   }
@@ -653,6 +818,7 @@ function stateIndicatorClass(rule: AlertRule): string {
   if (rule.is_expected && rule.state !== 'inactive') {
     return 'bg-sky-500/70'
   }
+  if (ruleIsHeld(rule)) return 'bg-muted-foreground/50'
   if (ruleIsActiveError(rule)) return SEVERITY_DOT_CLASS[severityBucket(rule.severity)]
   // VMAlert 'inactive' = evaluated and currently healthy. Green, not gray:
   // a gray dot reads as "disabled", but every listed rule is being watched.
@@ -672,12 +838,18 @@ function stateBadgeText(rule: AlertRule): string {
   // like the rule is disabled. Display mapping only; the backend keeps
   // VMAlert's raw state value.
   if (rule.state === 'inactive') return 'NORMAL'
+  if (ruleIsHeld(rule)) {
+    return rule.active_alerts.every(alert => alert.silence?.kind === 'acknowledged')
+      ? 'ACKNOWLEDGED'
+      : 'SILENCED'
+  }
   return rule.state.toUpperCase()
 }
 
 // An instance carries its own severity label; the rule's severity is the
 // fallback when the instance has none.
 function instanceBoxClass(alert: ActiveAlert, rule: AlertRule): string {
+  if (alert.silence) return 'bg-muted text-muted-foreground'
   if (rule.is_expected) return 'bg-muted text-muted-foreground'
   return SEVERITY_BOX_CLASS[severityBucket(alert.labels['severity'] ?? rule.severity)]
 }
@@ -761,6 +933,84 @@ function investigateAlertWithAgent(groupName: string, rule: AlertRule) {
     name: RouteNames.DevopsAgent,
     query: { investigatePrompt: buildAlertInvestigationPrompt(groupName, rule) },
   })
+}
+
+// --- Acknowledge and silence ---------------------------------------------------------
+
+const ALERTS_WRITE_NEEDED =
+  'Acknowledging and silencing alerts needs the permission alerts:write (the Operator or Administrator role).'
+
+const SILENCE_DURATIONS: { minutes: number; label: string }[] = [
+  { minutes: 60, label: '1 hour' },
+  { minutes: 4 * 60, label: '4 hours' },
+  { minutes: 24 * 60, label: '1 day' },
+  { minutes: 7 * 24 * 60, label: '1 week' },
+]
+
+const canHold = computed(() => auth.can('alerts:write'))
+const holdBusy = ref(false)
+
+interface HoldDialog {
+  kind: 'acknowledged' | 'silenced'
+  ruleName: string
+  labels: Record<string, string>
+  comment: string
+  // A string: the select's value; sent as a number
+  durationMinutes: string
+}
+
+const holdDialog = ref<HoldDialog | null>(null)
+
+function openHoldDialog(kind: HoldDialog['kind'], rule: AlertRule, alert: ActiveAlert): void {
+  holdDialog.value = {
+    kind,
+    ruleName: rule.name,
+    labels: { ...alert.labels },
+    comment: '',
+    durationMinutes: String(SILENCE_DURATIONS[1].minutes),
+  }
+}
+
+async function confirmHold(): Promise<void> {
+  const dialog = holdDialog.value
+  if (dialog === null) return
+  holdBusy.value = true
+  try {
+    if (dialog.kind === 'acknowledged') {
+      await acknowledgeAlert(dialog.labels, dialog.comment)
+      toast.success(`${dialog.ruleName} acknowledged`)
+    } else {
+      await silenceAlert(dialog.labels, Number(dialog.durationMinutes), dialog.comment)
+      toast.success(`${dialog.ruleName} silenced`)
+    }
+    holdDialog.value = null
+    await fetchAlertRules()
+  } catch (err) {
+    showFailureToast(
+      dialog.kind === 'acknowledged' ? 'The alert was not acknowledged' : 'The alert was not silenced',
+      err,
+    )
+  } finally {
+    holdBusy.value = false
+  }
+}
+
+async function endHold(silence: AlertSilence): Promise<void> {
+  holdBusy.value = true
+  try {
+    await endAlertSilence(silence.silence_id)
+    toast.success(silence.kind === 'acknowledged' ? 'Acknowledgement taken back' : 'Silence ended')
+    await fetchAlertRules()
+  } catch (err) {
+    showFailureToast('The silence was not ended', err)
+  } finally {
+    holdBusy.value = false
+  }
+}
+
+function holdText(silence: AlertSilence): string {
+  if (silence.kind === 'acknowledged') return `Acknowledged by ${silence.created_by}`
+  return `Silenced by ${silence.created_by} until ${formatTimestamp(silence.ends_at)}`
 }
 
 function formatTimestamp(ts: string): string {

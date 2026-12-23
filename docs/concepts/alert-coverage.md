@@ -13,6 +13,15 @@ Two consequences worth knowing:
 - **Absent never means zero.** A signal that does not exist for a GPU is missing entirely, not sent as zero. So "not supported" and "measured as healthy" can never be confused.
 - **Service-level alerts apply to every node**, whatever its GPUs: a test request walks the full serving path (control plane, API gateway, inference node, engine) for every deployed model, once per minute.
 
+## Acknowledging and silencing an alert
+
+An alert that is known and being handled need not keep showing as open. On the Alerts page, each active instance has two buttons (permission `alerts:write`, the Operator and Administrator roles):
+
+- **Acknowledge**: "known, someone is on it". The instance sends no notifications and leaves the alert count while it is active. It ends by itself about 15 minutes after the alert resolves, so a new occurrence shows as new.
+- **Silence**: no notifications for a fixed time (1 hour to 1 week), also when the alert resolves and fires again meanwhile.
+
+Both carry the account and an optional note, show on the instance, and can be taken back at once. The expected alerts (the Watchdog) cannot be silenced: their notifications prove that alerting works. Agents do the same through MCP, `alerts_change` with the operations `acknowledge`, `silence` and `end_silence`.
+
 ## The matrix
 
 | Alert family | GeForce 30xx / 40xx / 50xx | RTX 6000 Ada / RTX PRO 6000 | Datacenter (H100, H200, GH200, B200, B300, GB200, GB300) | DGX Spark | AMD / Apple today |

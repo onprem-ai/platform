@@ -85,7 +85,8 @@ const commitRepositoryFiles = vi.fn(async (change: { model_catalog_id: string })
   },
   import_pending_reason: null,
 }))
-vi.mock('@/utils/catalogRepositoryFiles', () => ({
+vi.mock('@/utils/catalogRepositoryFiles', async (original) => ({
+  ...(await original<typeof import('@/utils/catalogRepositoryFiles')>()),
   commitRepositoryFiles: (change: { model_catalog_id: string }) => commitRepositoryFiles(change),
   listRepositoryFiles: vi.fn(),
   duplicateDeployProfile: vi.fn(),
@@ -432,6 +433,34 @@ describe('the deploy profile manifest page', () => {
         delete_paths: [],
         message: '___probe___ tune',
       })
+      wrapper.unmount()
+    } finally {
+      catalogUpstream.value = 'https://github.com/onprem-ai/deployment-catalog'
+    }
+  })
+
+  it('uploads a chosen file as its bytes, under its own name unless a path is typed', async () => {
+    catalogUpstream.value = null
+    try {
+      const wrapper = await mountPage()
+      await wrapper.get('[data-testid="deploy-profile-actions"]').trigger('click')
+      await flushPromises()
+      document.body.querySelector<HTMLElement>('[data-testid="deploy-profile-new-file"]')!.click()
+      await flushPromises()
+      const chooser = document.body.querySelector<HTMLInputElement>('[data-testid="new-file-upload"]')!
+      const logo = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff])], 'logo.png')
+      Object.defineProperty(chooser, 'files', { value: [logo] })
+      chooser.dispatchEvent(new Event('change'))
+      await flushPromises()
+      commitRepositoryFiles.mockClear()
+      document.body.querySelector<HTMLButtonElement>('[data-testid="new-file-create"]')!.click()
+      await vi.waitFor(() => expect(commitRepositoryFiles).toHaveBeenCalledWith({
+        model_catalog_id: 'builtin',
+        base_model_catalog_revision_id: 'a'.repeat(40),
+        write_files: [{ path: 'rtx6k/converted/logo.png', content_base64: 'iVBOR/8=' }],
+        delete_paths: [],
+        message: 'Add logo.png',
+      }))
       wrapper.unmount()
     } finally {
       catalogUpstream.value = 'https://github.com/onprem-ai/deployment-catalog'

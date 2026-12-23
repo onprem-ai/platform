@@ -438,7 +438,7 @@ import InfoHint from '@/components/InfoHint.vue'
 import NewProfileFileDialog from '@/components/NewProfileFileDialog.vue'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { commitRepositoryFiles, type RepositoryCommitResult } from '@/utils/catalogRepositoryFiles'
+import { commitRepositoryFiles, fileAsBase64, type RepositoryCommitResult, type RepositoryFileWrite } from '@/utils/catalogRepositoryFiles'
 import { formatApiErrorWithReport } from '@/utils/error'
 import ButtonGroup from '@/components/ButtonGroup.vue'
 import CodeEditor from '@/components/CodeEditor.vue'
@@ -737,7 +737,7 @@ async function afterChange(result: RepositoryCommitResult, openAfter: string | n
   }
 }
 
-async function commit(change: { write?: { path: string; content: string }[]; remove?: string[]; message: string }, openAfter: string | null): Promise<boolean> {
+async function commit(change: { write?: RepositoryFileWrite[]; remove?: string[]; message: string }, openAfter: string | null): Promise<boolean> {
   if (listing.value === null) return false
   saving.value = true
   saveFailure.value = null
@@ -745,7 +745,7 @@ async function commit(change: { write?: { path: string; content: string }[]; rem
     const result = await commitRepositoryFiles({
       model_catalog_id: props.modelCatalogId,
       base_model_catalog_revision_id: listing.value.model_catalog_revision_id,
-      write_files: (change.write ?? []).map((file) => ({ path: inRepository(file.path), content: file.content })),
+      write_files: (change.write ?? []).map((file) => ({ ...file, path: inRepository(file.path) })),
       delete_paths: (change.remove ?? []).map(inRepository),
       message: change.message,
     })
@@ -769,8 +769,18 @@ async function saveOpenFile(): Promise<void> {
   )
 }
 
-async function createFile(path: string): Promise<void> {
-  if (await commit({ write: [{ path, content: '' }], message: `Add ${path}` }, path)) {
+async function createFile(path: string, upload: File | null): Promise<void> {
+  let write: RepositoryFileWrite = { path, content: '' }
+  if (upload !== null) {
+    try {
+      write = { path, content_base64: await fileAsBase64(upload) }
+    } catch (error: unknown) {
+      toast.error('The file could not be read', { description: failureText(error, `The file ${upload.name} could not be read`) })
+      return
+    }
+  }
+  // An uploaded file is not opened: the view shows text files only, and lists the others.
+  if (await commit({ write: [write], message: `Add ${path}` }, upload === null ? path : null)) {
     newFileDialogOpen.value = false
   }
 }

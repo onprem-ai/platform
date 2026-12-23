@@ -6,6 +6,7 @@ duplicate copies a real directory, and a change against an old revision is refus
 The import that follows a change is recorded, not run: it is tested on its own.
 """
 
+import base64
 import subprocess
 import uuid
 from datetime import UTC, datetime
@@ -302,3 +303,70 @@ async def test_every_change_is_audited_with_its_paths(files_api) -> None:
         ).one()
     assert record.parameters["written_paths"] == ["a.txt"]
     assert record.outcome == "succeeded"
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "media_type"),
+    [
+        ("profiles/a/logo.webp", b"RIFF\x04\x00\x00\x00WEBPVP8 \xff\xfe", "image/webp"),
+        ("profiles/a/smoke-test/hello.wav", b"RIFF\x04\x00\x00\x00WAVEfmt \xff\xfe", "audio/wav"),
+        ("profiles/a/direction.npz", b"\x00\x01\xff\xfe___probe___", None),
+    ],
+)
+async def test_a_binary_file_is_committed_and_read_back_byte_for_byte(
+    files_api, path: str, content: bytes, media_type: str | None
+) -> None:
+    """Issue #100."""
+    client, _sessions, bares, _imported = files_api
+    encoded = base64.b64encode(content).decode("ascii")
+    committed = await client.post(
+        f"{FILES}/commit",
+        json={
+            "model_catalog_id": DRAFTS,
+            "base_model_catalog_revision_id": None,
+            "write_files": [{"path": path, "content_base64": encoded}],
+            "message": "___probe___ binary",
+        },
+    )
+    assert committed.status_code == 200, committed.text
+    stored = subprocess.run(
+        ["git", "--git-dir", str(bares[DRAFTS]), "cat-file", "blob", f"main:{path}"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    assert stored == content
+
+    read = await client.get(f"{FILES}/read", params={"model_catalog_id": DRAFTS, "path": path})
+    assert read.status_code == 200, read.text
+    answer = read.json()
+    assert answer["content"] is None
+    assert answer["content_base64"] == encoded
+    assert (answer["size_bytes"], answer["media_type"]) == (len(content), media_type)
+
+
+@pytest.mark.parametrize(
+    ("write", "reason"),
+    [
+        ({"path": "a.bin"}, "once: a text file in content"),
+        ({"path": "a.bin", "content": "x", "content_base64": "eA=="}, "once: a text file in content"),
+        ({"path": "a.bin", "content_base64": "not base64"}, "content_base64 of 'a.bin' is not base64"),
+        (
+            {"path": "a.bin", "content_base64": base64.b64encode(b"\xff" * ((1 << 20) + 1)).decode()},
+            "more than 1048576 bytes",
+        ),
+    ],
+)
+async def test_a_file_without_exactly_one_usable_content_is_refused(files_api, write, reason) -> None:
+    client, _sessions, _bares, imported = files_api
+    refused = await client.post(
+        f"{FILES}/commit",
+        json={
+            "model_catalog_id": DRAFTS,
+            "base_model_catalog_revision_id": None,
+            "write_files": [write],
+            "message": "___probe___",
+        },
+    )
+    assert refused.status_code == 422
+    assert reason in refused.text
+    assert imported == []

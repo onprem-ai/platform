@@ -43,7 +43,7 @@ When no profile is close, write the files from the format's specification: [the 
 
 ## Make it the new model's profile
 
-Change the copy's files in the browser (open the model's page and edit them), or with `POST /api/v1/model-catalog/catalogs/files/commit` (`model_catalog_change`, operation `catalogs_files_commit`): one commit sets files with `write_files` and removes files or directories with `delete_paths`. The format's specification says what every field means.
+Change the copy's files in the browser (open the model's page and edit them), or with `POST /api/v1/model-catalog/catalogs/files/commit` (`model_catalog_change`, operation `catalogs_files_commit`): one commit sets files with `write_files` and removes files or directories with `delete_paths`. Send a binary file, such as a logo, in `content_base64`; in the browser, choose it under **More actions → New file**. The format's specification says what every field means.
 
 - **Remove what belongs to the template's model**: its `journal/` entries, its `benchmarks/` files and the measured memory values in `ai-deploy.yaml`. A model's page shows the newest benchmark file of its profile, so a copied file would show another model's speed. The profile check hints that the measurement is missing until you write your own.
 - **`ai-deploy.yaml`**: the name, subtitle and description people see (written by [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md)); the model's facts (release date, parameters, license, capabilities, context length); the weights, pinned by revision with the list of their files; the hardware the profile is qualified on; `api.routing_model_id`, a model name no running service uses.

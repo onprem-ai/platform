@@ -9,6 +9,7 @@ write a journal entry. Each change is one commit on the catalog's own repository
 carries the new revision and the catalog's import outcome.
 """
 
+import base64
 import logging
 import posixpath
 from http import HTTPStatus
@@ -50,6 +51,7 @@ from control_plane.catalog_update_checks import (
 )
 from control_plane.database import get_session
 from control_plane.document_object_store import document_object_store_of
+from control_plane.file_media_types import media_type_of_bytes
 from control_plane.models import ModelCatalogRow
 from control_plane.permissions import Permission
 from control_plane.request_identity import source_address_of
@@ -87,7 +89,14 @@ class RepositoryFileContent(BaseModel):
     model_catalog_id: str
     model_catalog_revision_id: str
     path: str
-    content: str
+    size_bytes: int
+    #: The file as text; null for a file that is not UTF-8 text.
+    content: str | None
+    #: The bytes of a file that is not UTF-8 text, base64-encoded; null for a text file.
+    content_base64: str | None
+    #: What a file that is not text is, read from its bytes (image/webp, audio/wav); null
+    #: for a text file, and when the bytes identify no format the control plane knows.
+    media_type: str | None
 
 
 class RepositoryCommitRequest(BaseModel):
@@ -281,9 +290,10 @@ async def read_catalog_file(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RepositoryFileContent:
-    """One file of the catalog's own repository, as UTF-8 text, with the commit it was
-    read at. A file that is not UTF-8 text, or larger than 1 MiB, is refused (422)
-    naming why; clone the repository with git for those."""
+    """One file of the catalog's own repository, with the commit it was read at: a text file
+    in ``content``, any other file (a logo, a sample audio file) in ``content_base64`` with
+    its ``media_type``. A file larger than 1 MiB is refused (422); clone the repository
+    with git for that one."""
     registry_row = await _registry_row(database_session, model_catalog_id)
     try:
         commit = model_catalog_revision_id or await current_branch_commit(registry_row)
@@ -292,8 +302,18 @@ async def read_catalog_file(
         content = await read_repository_file(registry_row, commit, path)
     except (GitCatalogError, RepositoryFileChangeError) as error:
         raise _http_error(error) from error
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None  # Not a failure: the file is binary, and answered as one.
     return RepositoryFileContent(
-        model_catalog_id=model_catalog_id, model_catalog_revision_id=commit, path=path, content=content
+        model_catalog_id=model_catalog_id,
+        model_catalog_revision_id=commit,
+        path=path,
+        size_bytes=len(content),
+        content=text,
+        content_base64=base64.b64encode(content).decode("ascii") if text is None else None,
+        media_type=media_type_of_bytes(content) if text is None else None,
     )
 
 

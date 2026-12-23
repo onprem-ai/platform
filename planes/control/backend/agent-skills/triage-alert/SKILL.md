@@ -19,6 +19,8 @@ metadata:
   service, replica) and since when it fires. The group name says what to check.
 - The Watchdog alert always fires (the answer marks it as expected): it is the alerting
   heartbeat, never a problem.
+- An instance that carries a silence is acknowledged or silenced: someone knows it. Say
+  so, by whom, and with the note it carries.
 
 ## 2. Look up what the rule means
 
@@ -52,3 +54,6 @@ metadata:
   a cable) is the operator's: give it as the reference document writes it, and never
   pretend you can run it. A step in the control plane (restart a replica, move a model
   to another GPU) is yours only after the operator confirms it.
+- When the operator agrees the alert is known and handled, acknowledge it:
+  `alerts_change`, operation `acknowledge`, with the instance's labels as the read answered
+  them and a note that names the cause and the next step. Only after the operator confirms.

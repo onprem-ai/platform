@@ -8,10 +8,20 @@ description: Which alert rules exist, which hardware each applies to, and how co
 
 A rule fires only on a signal the hardware actually produces. There is no per-model configuration: a GPU without a capability never produces that signal, and its alerts simply never fire. No false alarms, nothing to turn off.
 
-Two consequences worth knowing:
+Three consequences worth knowing:
 
 - **Absent never means zero.** A signal that does not exist for a GPU is missing entirely, not sent as zero. So "not supported" and "measured as healthy" can never be confused.
+- **What only a client can correct raises no alert.** A client that closes its connection before the answer, or sends a wrong API gateway key, is counted (`onprem_ai_api_gateway_rejections_total`, by `reason`), but it is no fault of the platform.
 - **Service-level alerts apply to every node**, whatever its GPUs: a test request walks the full serving path (control plane, API gateway, inference node, engine) for every deployed model, once per minute.
+
+## Acknowledging and silencing an alert
+
+An alert that is known and being handled need not keep showing as open. On the Alerts page, each active instance has two buttons (permission `alerts:write`, the Operator and Administrator roles):
+
+- **Acknowledge**: "known, someone is on it". The instance sends no notifications and leaves the alert count while it is active. It ends by itself about 15 minutes after the alert resolves, so a new occurrence shows as new.
+- **Silence**: no notifications for a fixed time (1 hour to 1 week), also when the alert resolves and fires again meanwhile.
+
+Both carry the account and an optional note, show on the instance, and can be taken back at once. The expected alerts (the Watchdog) cannot be silenced: their notifications prove that alerting works. Agents do the same through MCP, `alerts_change` with the operations `acknowledge`, `silence` and `end_silence`.
 
 ## The matrix
 
@@ -101,7 +111,9 @@ An inference node keeps what happens on it as events on its own disk until the c
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| ApiGatewayRejectionsSustained | warning | Requests have kept ending before the client got a usable answer for 15 minutes, whatever the reason, also when the client disconnected | Every node |
+| ApiGatewayConcurrentRequestLimitReached | warning | The API gateway has kept refusing requests for 15 minutes because an inference node already carried 2000 at once | Every node |
+| ApiGatewayModelNotAvailable | warning | The API gateway has kept refusing requests for a deployed model for 15 minutes because no running replica could take them | Every node |
+| ApiGatewayApiKeyChecksFailing | critical | The API gateway has kept refusing requests for 5 minutes because it could not check their API gateway keys | Every node |
 | ApiGatewayFirstTokenDeadlinesSustained | warning | Requests keep producing no first token within the deadline | Every node |
 | ApiGatewayMetricsPushFailures | warning | The API gateway's attempts to write its metrics to the metrics database have kept failing for 15 minutes | Every node |
 | ApiGatewayReplicaSelectionFallback | warning | The API gateway has picked replicas at random for 5 minutes because its routing component gave no usable choice; an error report has the reason | Every node |

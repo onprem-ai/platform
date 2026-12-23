@@ -17,9 +17,21 @@ vi.mock('@/stores/liveStats', async (importOriginal) => ({
   useLiveStatsStore: () => liveStats,
 }))
 
+const auth = reactive({
+  permissions: ['alerts:read', 'alerts:write'] as string[],
+  can(permission: string): boolean {
+    return this.permissions.includes(permission)
+  },
+})
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => auth }))
+
 const alertGroups = vi.hoisted(() => ({ value: [] as unknown[] }))
+const axiosPost = vi.hoisted(() => vi.fn(async () => ({ data: {} })))
 vi.mock('axios', () => ({
-  default: { get: vi.fn(async () => ({ data: { groups: alertGroups.value, notification_configured: true } })) },
+  default: {
+    get: vi.fn(async () => ({ data: { groups: alertGroups.value, notification_configured: true } })),
+    post: axiosPost,
+  },
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 
@@ -46,6 +58,8 @@ function mountPage() {
 beforeEach(() => {
   liveStats.inferenceNodeInventory = null
   alertGroups.value = []
+  auth.permissions = ['alerts:read', 'alerts:write']
+  axiosPost.mockClear()
   document.body.innerHTML = ''
 })
 
@@ -210,6 +224,79 @@ describe('AlertsPage severity colors and filter', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="alerts-state-filter"]').text()).toBe('Other')
     expect(wrapper.text()).toContain('NoSeverityRule')
+    wrapper.unmount()
+  })
+})
+
+describe('AlertsPage acknowledge and silence', () => {
+  function acknowledgedRule(name: string) {
+    const rule = firingRule(name, 'critical')
+    rule.active_alerts[0] = {
+      ...rule.active_alerts[0],
+      silence: {
+        silence_id: '7d1f0c1e-0000-4000-8000-000000000001',
+        kind: 'acknowledged',
+        created_by: 'dana',
+        comment: 'fan swap booked',
+        starts_at: '2026-11-02T16:50:00Z',
+        ends_at: '2026-11-02T17:05:00Z',
+      },
+    } as (typeof rule.active_alerts)[0]
+    return rule
+  }
+
+  it('leaves an acknowledged rule out of the error counts and says who acknowledged it', async () => {
+    alertGroups.value = [
+      { name: 'gpu-health', rules: [acknowledgedRule('GpuHot'), firingRule('GpuSlow', 'warning')] },
+    ]
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="alerts-count-critical"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="alerts-count-held"]').text()).toBe('1 Acknowledged or silenced')
+    expect(wrapper.get('[data-testid="alert-hold-state"]').text()).toBe('Acknowledged by dana')
+    expect(wrapper.text()).toContain('ACKNOWLEDGED')
+    expect(wrapper.text()).toContain('fan swap booked')
+    wrapper.unmount()
+  })
+
+  it('ends an acknowledgement through end-silence', async () => {
+    alertGroups.value = [{ name: 'gpu-health', rules: [acknowledgedRule('GpuHot')] }]
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="alert-end-hold"]').trigger('click')
+    await flushPromises()
+    expect(axiosPost).toHaveBeenCalledWith('/api/v1/alerts/end-silence', {
+      silence_id: '7d1f0c1e-0000-4000-8000-000000000001',
+    })
+    wrapper.unmount()
+  })
+
+  it('acknowledges an instance with its labels and the note', async () => {
+    alertGroups.value = [{ name: 'gpu-health', rules: [firingRule('GpuHot', 'critical')] }]
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="alert-acknowledge"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="alert-hold-comment"]')).not.toBeNull()
+    ;(wrapper.vm as unknown as { holdDialog: { comment: string } }).holdDialog.comment = 'on it'
+    await flushPromises()
+    ;(document.querySelector('[data-testid="alert-hold-confirm"]') as HTMLButtonElement).click()
+    await flushPromises()
+    expect(axiosPost).toHaveBeenCalledWith('/api/v1/alerts/acknowledge', {
+      labels: { severity: 'critical' },
+      comment: 'on it',
+    })
+    wrapper.unmount()
+  })
+
+  it('draws the buttons disabled, with the reason, without alerts:write', async () => {
+    auth.permissions = ['alerts:read']
+    alertGroups.value = [{ name: 'gpu-health', rules: [firingRule('GpuHot', 'critical')] }]
+    const wrapper = mountPage()
+    await flushPromises()
+    const acknowledge = wrapper.get('[data-testid="alert-acknowledge"]')
+    expect(acknowledge.attributes('disabled')).toBeDefined()
+    expect(acknowledge.attributes('title')).toContain('alerts:write')
     wrapper.unmount()
   })
 })

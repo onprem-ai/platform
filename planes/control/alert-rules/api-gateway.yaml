@@ -2,29 +2,62 @@
 # (api_gateway/gateway_metrics.py, pushed to VictoriaMetrics by the API
 # gateway).
 #
-# A single refusal is the API gateway working as designed: it shed load
-# instead of letting an engine degrade. These rules deliberately fire only
-# on a SUSTAINED nonzero rate -- a refusal rate that stays above zero for 15
-# minutes means limits are mistuned for real demand or demand now exceeds
-# capacity, not a brief self-resolving burst.
+# Every refusal rule selects the reasons its text explains, never the whole
+# onprem_ai_api_gateway_rejections_total: the counter also holds what only the client
+# can correct (client_disconnected, a wrong or missing API key, an unknown name), and a
+# text that names one cause for all of them sends the operator the wrong way. The
+# refusal rules carry no model name: the API gateway counts these reasons without one.
+#
+# A single refusal is no alert. The rules fire on a rate that stays above zero.
 groups:
   - name: api-gateway
     rules:
-      - alert: ApiGatewayRejectionsSustained
-        expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total[10m])) > 0
+      # The limit is per inference node (api_gateway/tunnel.py, MAX_CONCURRENT_REQUESTS),
+      # not per model, and is no setting.
+      - alert: ApiGatewayConcurrentRequestLimitReached
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="concurrency_budget"}[10m])) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "The API gateway keeps refusing requests{{ if $labels.routing_model_id }} for model {{ $labels.routing_model_id }}{{ end }}"
+          summary: "The API gateway keeps refusing requests because an inference node has too many at once"
           description: >-
-            For 15 minutes, the API gateway has kept counting requests{{ if
-            $labels.routing_model_id }} for model {{ $labels.routing_model_id
-            }}{{ else }} without a known model{{ end }} that ended before the
-            client got a usable answer. The count covers every reason, also a
-            client that disconnected and an API gateway key that is not valid.
-            This alert does not tell the reasons apart. Check the refusal
-            reasons on the Usage page and in the API gateway's log.
+            For 15 minutes, the API gateway has kept refusing requests because an
+            inference node already carried 2000 requests at once, the most the API
+            gateway sends to one inference node. Clients got HTTP 503
+            (concurrency_budget_exceeded) and can retry. This alert does not name
+            the inference node or the model. To stay below the limit, send fewer
+            requests at once, or run the model on more inference nodes.
+
+      # The control plane's own test requests are left out: a model they cannot reach
+      # raises the alerts on test requests.
+      - alert: ApiGatewayModelNotAvailable
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="model_not_available",api_gateway_key_name!="service-smoke-test"}[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Clients keep asking for a deployed model that no replica can serve"
+          description: >-
+            For 15 minutes, the API gateway has kept refusing requests for a
+            deployed model because no running replica could take them. Clients got
+            HTTP 503 (model_not_available). This alert does not name the model or
+            measure why no replica could. Look for a model that is not available on
+            the Status page; its replicas on the Servers page show the reason.
+
+      - alert: ApiGatewayApiKeyChecksFailing
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="auth_unavailable"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API gateway keeps refusing requests because it cannot check API gateway keys"
+          description: >-
+            For 5 minutes, the API gateway has kept refusing requests because it
+            could not read the control plane's database to check their API gateway
+            key. Clients got HTTP 503 (auth_unavailable), also with a valid key.
+            This alert does not measure why. The API gateway's log names the reason
+            for each refusal.
 
       - alert: ApiGatewayFirstTokenDeadlinesSustained
         expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="ttft_deadline"}[10m])) > 0

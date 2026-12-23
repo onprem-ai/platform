@@ -8,6 +8,11 @@ relays vmalert's rule catalog and active-alert state, and reports whether
 notification receivers are configured. It stores nothing. vmalert writes the
 ALERTS series into VictoriaMetrics, which is the durable alert history.
 
+The write side is acknowledging and silencing an active alert instance, through
+Alertmanager's silences (control_plane.alert_silences): the reads join the active
+silences into the instances, so the page shows which are held, and the navigation
+count leaves a held instance out.
+
 Fail-loudly is the contract for both reads: an unreachable evaluation service
 raises 502 with the complete reason, because an empty answer must never read
 as "no open alerts" (the previous platform's 2026-07-07 incident: partial
@@ -17,23 +22,39 @@ can tell a missing deployment setting from a broken one.
 """
 
 import logging
-from datetime import UTC, datetime
-from typing import Annotated, Literal
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any, Literal
 
 import httpx
 import yaml
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.alert_silences import (
+    ACKNOWLEDGEMENT_WINDOW,
+    MAXIMUM_SILENCE_MINUTES,
+    AlertSilence,
+    acknowledgements_to_extend,
+    alert_silence_of,
+    comment_of,
+    is_active,
+    isoformat_z,
+    matchers_of,
+    silence_holding,
+)
+from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
+from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.database import get_session
 from control_plane.models import InferenceNodeRow
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.admin_ui import admin_ui
+from control_plane.request_identity import source_address_of
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -81,6 +102,9 @@ class ActiveAlert(BaseModel):
     # Template-rendered per instance ({{ $labels.x }} substituted), unlike the
     # rule-level description which is the raw template
     annotations: dict[str, str]
+    # The silence that holds this instance's notifications (acknowledged or
+    # silenced); None when none does.
+    silence: AlertSilence | None = None
 
 
 class AlertRule(BaseModel):
@@ -123,6 +147,9 @@ class AlertRulesResponse(BaseModel):
 
     groups: list[AlertRuleGroup]
     notification_configured: bool
+    # Why the silences could not be read; None when they could. The instances are
+    # then shown as not held, the side that hides nothing.
+    silence_state_error: str | None = None
 
 
 class ActiveAlertInstance(BaseModel):
@@ -140,6 +167,8 @@ class ActiveAlertInstance(BaseModel):
     labels: dict[str, str]
     active_at: str
     value: str
+    # See ActiveAlert.silence.
+    silence: AlertSilence | None = None
 
 
 class ActiveAlertsResponse(BaseModel):
@@ -148,6 +177,8 @@ class ActiveAlertsResponse(BaseModel):
     model_config = _STRICT
 
     alerts: list[ActiveAlertInstance]
+    # See AlertRulesResponse.silence_state_error.
+    silence_state_error: str | None = None
 
 
 class AlertCountSummary(BaseModel):
@@ -155,7 +186,8 @@ class AlertCountSummary(BaseModel):
 
     Counts are alert RULES with at least one active error instance -- firing
     or pending, with the expected severities (info/none, the Watchdog
-    heartbeat) excluded, so a healthy pipeline never shows a number. A rule
+    heartbeat) and the acknowledged or silenced instances excluded, so a
+    healthy pipeline never shows a number. A rule
     firing for three inference nodes counts once, as the Alerts page counts
     it: the badge and the page say the same number. ``evaluation_reachable`` false
     means the evaluation service could not be asked: the counts are the last
@@ -195,7 +227,11 @@ def count_active_error_alerts(
             evaluation_reachable=False,
         )
     # One entry per rule: a rule's instances share its name and its severity.
-    error_rules = {alert.name: alert.severity for alert in alerts if not alert.is_expected}
+    error_rules = {
+        alert.name: alert.severity
+        for alert in alerts
+        if not alert.is_expected and alert.silence is None
+    }
     critical = sum(1 for severity in error_rules.values() if severity == "critical")
     warning = sum(1 for severity in error_rules.values() if severity == "warning")
     return AlertCountSummary(
@@ -227,6 +263,13 @@ def _format_duration(value: int | float | str) -> str:
     return "".join(parts)
 
 
+class _NotificationServiceError(RuntimeError):
+    """Alertmanager could not be asked for, or refused, a silence read or write.
+
+    Carries the status and bounded body verbatim, as _EvaluationServiceError does.
+    """
+
+
 class _EvaluationServiceError(RuntimeError):
     """vmalert answered an error status, or the request itself failed.
 
@@ -252,6 +295,95 @@ class AlertsRelay:
         self._vmalert_url = vmalert_url.rstrip("/")
         self._alertmanager_url = alertmanager_url.rstrip("/")
         self._client = client
+        # The navigation count's last silence-read failure, so the stream logs the
+        # transition and not every tick.
+        self._count_silence_failure: str | None = None
+
+    @property
+    def silences_available(self) -> bool:
+        """Whether the deployment named a notification service to hold silences."""
+        return bool(self._alertmanager_url)
+
+    async def _alertmanager_call(
+        self, method: str, path: str, *, json_body: dict[str, Any] | None = None
+    ) -> httpx.Response:
+        if not self._alertmanager_url:
+            raise _NotificationServiceError(
+                "the deployment names no notification service (ALERTMANAGER_URL is empty)"
+            )
+        try:
+            response = await self._client.request(
+                method, f"{self._alertmanager_url}{path}", json=json_body
+            )
+        except httpx.HTTPError as exc:
+            raise _NotificationServiceError(
+                f"the notification service is unreachable ({type(exc).__name__}): {exc}"
+            ) from exc
+        if not response.is_success:
+            detail = response.text[:500]
+            raise _NotificationServiceError(
+                f"the notification service answered HTTP {response.status_code} to "
+                f"{method} {path}: {detail or '<empty response body>'}"
+            )
+        return response
+
+    async def fetch_active_silences(self) -> list[dict[str, Any]]:
+        """Alertmanager's silences that hold now (state active)."""
+        response = await self._alertmanager_call("GET", "/api/v2/silences")
+        body = response.json()
+        if not isinstance(body, list):
+            raise _NotificationServiceError(
+                f"the notification service answered its silence list with a "
+                f"{type(body).__name__}, not a list"
+            )
+        return [silence for silence in body if isinstance(silence, dict) and is_active(silence)]
+
+    async def put_silence(self, silence: dict[str, Any]) -> str:
+        """Create a silence, or update the one its id names; answers its id."""
+        response = await self._alertmanager_call("POST", "/api/v2/silences", json_body=silence)
+        silence_id = response.json().get("silenceID")
+        if not silence_id:
+            raise _NotificationServiceError(
+                f"the notification service answered a silence write without its id: "
+                f"{response.text[:500]}"
+            )
+        return str(silence_id)
+
+    async def fetch_silence(self, silence_id: str) -> dict[str, Any]:
+        response = await self._alertmanager_call("GET", f"/api/v2/silence/{silence_id}")
+        return response.json()
+
+    async def expire_silence(self, silence_id: str) -> None:
+        await self._alertmanager_call("DELETE", f"/api/v2/silence/{silence_id}")
+
+    async def silence_state_of(
+        self, label_sets: list[dict[str, str]]
+    ) -> tuple[list[AlertSilence | None], str | None]:
+        """The silence holding each label set, and why the silences could not be read
+        (None when they could; every entry is then None too)."""
+        if not self._alertmanager_url:
+            return [None] * len(label_sets), None
+        try:
+            silences = await self.fetch_active_silences()
+        except _NotificationServiceError as exc:
+            return [None] * len(label_sets), str(exc)
+        return [silence_holding(labels, silences) for labels in label_sets], None
+
+    async def extend_acknowledgements(self) -> int:
+        """One keep-alive round: extend the acknowledgements whose alert is still
+        active (control_plane.alert_silences). Answers how many it extended."""
+        if not self._alertmanager_url:
+            return 0
+        silences = await self.fetch_active_silences()
+        if not silences:
+            return 0
+        alerts = await self.fetch_active_alerts()
+        extensions = acknowledgements_to_extend(
+            silences, [alert.labels for alert in alerts], datetime.now(UTC)
+        )
+        for extension in extensions:
+            await self.put_silence(extension)
+        return len(extensions)
 
     async def _vmalert_get(self, path: str) -> dict:
         try:
@@ -410,6 +542,19 @@ class AlertsRelay:
                 ),
                 str(exc),
             )
+        silences, silence_failure = await self.silence_state_of([alert.labels for alert in alerts])
+        if silence_failure != self._count_silence_failure:
+            if silence_failure is not None:
+                logger.warning(
+                    "The alert silences could not be read for the navigation count: %s; "
+                    "acknowledged and silenced alerts are counted until they can",
+                    silence_failure,
+                )
+            else:
+                logger.info("The alert silences can be read again for the navigation count")
+            self._count_silence_failure = silence_failure
+        for alert, silence in zip(alerts, silences, strict=True):
+            alert.silence = silence
         return (
             count_active_error_alerts(
                 alerts, updated_at=datetime.now(UTC), evaluation_reachable=True
@@ -517,14 +662,18 @@ async def get_alert_rules(
         groups = await relay.fetch_rule_groups(include_definitions=include_definitions)
     except _EvaluationServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    await attach_inference_node_labels(
-        database_session,
-        [alert.labels for group in groups for rule in group.rules for alert in rule.active_alerts],
+    instances = [alert for group in groups for rule in group.rules for alert in rule.active_alerts]
+    silences, silence_state_error = await relay.silence_state_of(
+        [alert.labels for alert in instances]
     )
+    for alert, silence in zip(instances, silences, strict=True):
+        alert.silence = silence
+    await attach_inference_node_labels(database_session, [alert.labels for alert in instances])
     notification_configured = await relay.notification_configured()
     return AlertRulesResponse(
         groups=filter_rule_groups_by_state(groups, state),
         notification_configured=notification_configured,
+        silence_state_error=silence_state_error,
     )
 
 
@@ -548,5 +697,285 @@ async def get_active_alerts(
         alerts = await relay.fetch_active_alerts()
     except _EvaluationServiceError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    silences, silence_state_error = await relay.silence_state_of([alert.labels for alert in alerts])
+    for alert, silence in zip(alerts, silences, strict=True):
+        alert.silence = silence
     await attach_inference_node_labels(database_session, [alert.labels for alert in alerts])
-    return ActiveAlertsResponse(alerts=alerts)
+    return ActiveAlertsResponse(alerts=alerts, silence_state_error=silence_state_error)
+
+
+# --- Acknowledging and silencing (control_plane.alert_silences) -------------------------
+
+#: The longest note kept with an acknowledgement or a silence; a longer one is cropped.
+_MAXIMUM_NOTE_CHARACTERS = 1000
+
+_ROUTE_PREFIX = "/api/v1/alerts"
+
+
+class _AlertInstanceRequest(BaseModel):
+    model_config = _STRICT
+
+    labels: dict[str, str] = Field(
+        min_length=1,
+        description="The complete label set of one active alert instance, exactly as the "
+        "alerts reads answer it (the inference_node name label they add may stay in). "
+        "Names that one instance only: a part of its labels is refused with 404.",
+    )
+    comment: str = Field(
+        default="",
+        description="A note for the others: what is known, who works on it. Cropped at "
+        f"{_MAXIMUM_NOTE_CHARACTERS} characters.",
+    )
+
+
+class AcknowledgeAlertRequest(_AlertInstanceRequest):
+    """Acknowledge one active alert instance."""
+
+
+class SilenceAlertRequest(_AlertInstanceRequest):
+    """Silence one active alert instance for a fixed time."""
+
+    duration_minutes: int = Field(
+        ge=1,
+        le=MAXIMUM_SILENCE_MINUTES,
+        description="How long the silence holds, in minutes (at most one week), whatever "
+        "the alert does meanwhile.",
+    )
+
+
+class EndSilenceRequest(BaseModel):
+    """End an acknowledgement or a silence now."""
+
+    model_config = _STRICT
+
+    silence_id: uuid.UUID = Field(
+        description="The silence_id of the alert instance's silence, as the alerts reads "
+        "answer it."
+    )
+
+
+def _api_trigger(route: str) -> AuditTrigger:
+    return AuditTrigger(
+        kind="api",
+        context={"method": "POST", "route": route, "request_id": str(uuid.uuid4())},
+    )
+
+
+def _cropped_note(comment: str) -> str:
+    comment = comment.strip()
+    if len(comment) <= _MAXIMUM_NOTE_CHARACTERS:
+        return comment
+    return comment[: _MAXIMUM_NOTE_CHARACTERS - 12] + " [shortened]"
+
+
+def _relay_for_silences(request: Request, what: str) -> AlertsRelay:
+    relay = alerts_relay_of(request)
+    if relay is None:
+        raise HTTPException(status_code=503, detail=_NOT_CONFIGURED_DETAIL)
+    if not relay.silences_available:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"The alert was not {what}.\n"
+                "Cause: no notification service runs with this control plane, and it "
+                "holds the acknowledgements and silences.\n"
+                "Fix: 1. Deploy the control plane with its alerting services."
+            ),
+        )
+    return relay
+
+
+def _notification_service_failed(what: str, exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=502,
+        detail=(
+            f"The alert was not {what}.\n"
+            f"Cause: {exc}.\n"
+            "Fix: 1. Check the alerting services on the Status page. 2. Try again."
+        ),
+    )
+
+
+def _is_the_instance(raw_labels: dict[str, str], given: dict[str, str]) -> bool:
+    """The given labels name this instance: every label it has, with the same value,
+    and nothing more than the name label the reads add."""
+    if any(given.get(name) != value for name, value in raw_labels.items()):
+        return False
+    return set(given) - set(raw_labels) <= {INFERENCE_NODE_LABEL}
+
+
+async def _active_instance(
+    relay: AlertsRelay, labels: dict[str, str], what: str
+) -> ActiveAlertInstance:
+    """The active instance the labels name; refused when none is active or it is an
+    expected alert, whose notifications prove the alerting works."""
+    try:
+        alerts = await relay.fetch_active_alerts()
+    except _EvaluationServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    instance = next((alert for alert in alerts if _is_the_instance(alert.labels, labels)), None)
+    if instance is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"The alert was not {what}.\n"
+                "Cause: no firing or pending alert has these labels; it resolved, or its "
+                "labels changed.\n"
+                "Fix: 1. Reload the Alerts page and pick the alert again."
+            ),
+        )
+    if instance.is_expected:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"The alert was not {what}.\n"
+                f"Cause: {instance.name} is an expected alert (severity "
+                f"{instance.severity}); it fires on purpose, and its notifications show "
+                "that alerting works.\n"
+                "Fix: 1. Leave it as it is."
+            ),
+        )
+    return instance
+
+
+async def _hold_instance(
+    *,
+    http_request: Request,
+    user: User,
+    database_session: AsyncSession,
+    body: _AlertInstanceRequest,
+    kind: Literal["acknowledged", "silenced"],
+    duration: timedelta,
+    action: str,
+    route: str,
+    parameters: dict[str, Any],
+) -> AlertSilence:
+    relay = _relay_for_silences(http_request, kind)
+    instance = await _active_instance(relay, body.labels, kind)
+    now = datetime.now(UTC)
+    silence = {
+        "matchers": matchers_of(instance.labels),
+        "startsAt": isoformat_z(now),
+        "endsAt": isoformat_z(now + duration),
+        "createdBy": user.username,
+        "comment": comment_of(kind, _cropped_note(body.comment)),
+    }
+    try:
+        silence_id = await relay.put_silence(silence)
+    except _NotificationServiceError as exc:
+        raise _notification_service_failed(kind, exc) from exc
+    await record_audit(
+        database_session,
+        action=action,
+        trigger=_api_trigger(f"{_ROUTE_PREFIX}/{route}"),
+        actor=UserActor.of(user),
+        client_ip=source_address_of(http_request),
+        targets=[AuditTarget(kind="alert-silence", id=silence_id)],
+        parameters={"alert_name": instance.name, "labels": instance.labels, **parameters},
+        outcome="succeeded",
+    )
+    await database_session.commit()
+    return alert_silence_of({**silence, "id": silence_id})
+
+
+@router.post("/acknowledge", **admin_ui(audited("alerts.acknowledge")))
+async def acknowledge_alert(
+    body: AcknowledgeAlertRequest,
+    http_request: Request,
+    user: Annotated[User, Depends(require_permission(Permission.ALERTS_WRITE))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> AlertSilence:
+    """Acknowledge one active alert instance: "known, someone is on it".
+
+    Holds the instance's notifications and marks it acknowledged on the Alerts page,
+    with the account and the note; the navigation count leaves it out. It lasts while
+    the instance is active and ends about 15 minutes after it resolves, so a new
+    occurrence after that shows as new. Refused with 404 when no active instance has
+    these labels, 422 for an expected alert (the Watchdog). end-silence takes it back.
+    """
+    return await _hold_instance(
+        http_request=http_request,
+        user=user,
+        database_session=database_session,
+        body=body,
+        kind="acknowledged",
+        duration=ACKNOWLEDGEMENT_WINDOW,
+        action="alerts.acknowledge",
+        route="acknowledge",
+        parameters={"comment": _cropped_note(body.comment)},
+    )
+
+
+@router.post("/silence", **admin_ui(audited("alerts.silence")))
+async def silence_alert(
+    body: SilenceAlertRequest,
+    http_request: Request,
+    user: Annotated[User, Depends(require_permission(Permission.ALERTS_WRITE))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> AlertSilence:
+    """Silence one active alert instance for a fixed time (at most one week).
+
+    Holds the instance's notifications until the time ends, also when it resolves and
+    fires again meanwhile, and marks it silenced on the Alerts page; the navigation
+    count leaves it out. Refused with 404 when no active instance has these labels,
+    422 for an expected alert (the Watchdog). end-silence takes it back.
+    """
+    return await _hold_instance(
+        http_request=http_request,
+        user=user,
+        database_session=database_session,
+        body=body,
+        kind="silenced",
+        duration=timedelta(minutes=body.duration_minutes),
+        action="alerts.silence",
+        route="silence",
+        parameters={
+            "comment": _cropped_note(body.comment),
+            "duration_minutes": body.duration_minutes,
+        },
+    )
+
+
+@router.post("/end-silence", **admin_ui(audited("alerts.end-silence")))
+async def end_alert_silence(
+    body: EndSilenceRequest,
+    http_request: Request,
+    user: Annotated[User, Depends(require_permission(Permission.ALERTS_WRITE))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> AlertSilence:
+    """End an acknowledgement or a silence now: the alert shows and notifies again.
+
+    Answers the silence as it was. Refused with 404 when no silence has this id.
+    """
+    relay = _relay_for_silences(http_request, "taken back")
+    silence_id = str(body.silence_id)
+    try:
+        silence = await relay.fetch_silence(silence_id)
+    except _NotificationServiceError as exc:
+        if "HTTP 404" in str(exc):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    "The silence was not ended.\n"
+                    f"Cause: no silence has the id {silence_id}.\n"
+                    "Fix: 1. Reload the Alerts page and pick the alert again."
+                ),
+            ) from exc
+        raise _notification_service_failed("taken back", exc) from exc
+    if is_active(silence):
+        try:
+            await relay.expire_silence(silence_id)
+        except _NotificationServiceError as exc:
+            raise _notification_service_failed("taken back", exc) from exc
+    await record_audit(
+        database_session,
+        action="alerts.end-silence",
+        trigger=_api_trigger(f"{_ROUTE_PREFIX}/end-silence"),
+        actor=UserActor.of(user),
+        client_ip=source_address_of(http_request),
+        targets=[AuditTarget(kind="alert-silence", id=silence_id)],
+        parameters={"comment": str(silence.get("comment", ""))},
+        outcome="succeeded",
+    )
+    await database_session.commit()
+    return alert_silence_of(silence)

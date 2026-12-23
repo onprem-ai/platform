@@ -25,6 +25,7 @@ from control_plane.single_sign_on_settings import (
 )
 from control_plane.single_sign_on_settings_api import router as single_sign_on_settings_router
 from control_plane.api_gateway_keys import router as api_gateway_keys_router
+from control_plane.alert_silences import keep_acknowledgements_alive
 from control_plane.alerts import AlertsRelay, router as alerts_router
 from control_plane.alert_notifications_api import router as alert_notifications_router
 from control_plane.audit_routes import router as audit_log_router
@@ -528,6 +529,7 @@ async def lifespan(application: FastAPI):
     image_registry_client = await image_registry_http_client()
     application.state.image_registry_client = image_registry_client
     alerts_relay: AlertsRelay | None = None
+    alert_acknowledgement_task: asyncio.Task | None = None
     alertmanager_delivery: AlertmanagerDelivery | None = None
     operator_action_series_writer: OperatorActionSeriesWriter | None = None
     cp_backend_instance_lease_task: asyncio.Task | None = None
@@ -654,6 +656,13 @@ async def lifespan(application: FastAPI):
                 client=await internal_service_http_client(timeout=httpx.Timeout(10.0)),
             )
             application.state.alerts_relay = alerts_relay
+            # Acknowledged alerts stay acknowledged while they fire
+            # (control_plane.alert_silences): every instance extends them; an
+            # extension is idempotent.
+            if alerts_relay.silences_available:
+                alert_acknowledgement_task = asyncio.create_task(
+                    keep_acknowledgements_alive(alerts_relay)
+                )
         # The alert notification configuration's way to Alertmanager: written on the
         # machine that runs it, announced on the notification bus elsewhere
         # (control_plane.alertmanager_delivery).
@@ -1027,6 +1036,9 @@ async def lifespan(application: FastAPI):
             # digest, so the next instance to start redoes it for free.
             model_catalog_seeding_task.cancel()
             await asyncio.gather(model_catalog_seeding_task, return_exceptions=True)
+        if alert_acknowledgement_task is not None:
+            alert_acknowledgement_task.cancel()
+            await asyncio.gather(alert_acknowledgement_task, return_exceptions=True)
         if model_catalog_update_check_task is not None:
             model_catalog_update_check_task.cancel()
             await asyncio.gather(model_catalog_update_check_task, return_exceptions=True)

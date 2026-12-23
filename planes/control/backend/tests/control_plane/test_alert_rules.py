@@ -479,6 +479,32 @@ class TestApiGatewayConnectionRules:
 
 
 
+class TestApiGatewayRules:
+    """A refusal rule names one cause, so it selects the reasons that have that cause."""
+
+    def test_every_refusal_rule_selects_its_reason(self) -> None:
+        reasons = {
+            name: re.findall(r'reason="(\w+)"', rule["expr"])
+            for name, rule in _rules_of("api-gateway.yaml").items()
+            if "onprem_ai_api_gateway_rejections_total" in rule["expr"]
+        }
+        assert reasons == {
+            "ApiGatewayConcurrentRequestLimitReached": ["concurrency_budget"],
+            "ApiGatewayModelNotAvailable": ["model_not_available"],
+            "ApiGatewayApiKeyChecksFailing": ["auth_unavailable"],
+            "ApiGatewayFirstTokenDeadlinesSustained": ["ttft_deadline"],
+        }
+
+    def test_the_limit_in_the_text_is_the_api_gateways_own(self) -> None:
+        source = (RULES_DIRECTORY.parent / "api-gateway" / "api_gateway" / "tunnel.py").read_text(
+            encoding="utf-8"
+        )
+        limit = re.search(r"^MAX_CONCURRENT_REQUESTS\b[^=]*= *([\d_]+)", source, re.MULTILINE)
+        assert limit is not None
+        rule = _rules_of("api-gateway.yaml")["ApiGatewayConcurrentRequestLimitReached"]
+        assert f"{int(limit.group(1))} requests at once" in rule["annotations"]["description"]
+
+
 class TestModelServingRules:
     def _rules(self) -> dict[str, dict]:
         return _rules_of("model-serving.yaml")

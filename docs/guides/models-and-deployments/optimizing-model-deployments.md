@@ -50,7 +50,7 @@ A round where the engine does not start (out of GPU memory, a refused option) is
 
 ## The engine's figures
 
-The API gateway reads them from each replica's engine every 15 seconds and stores them, so you can read them after the probe. Query them with `time_series_read`, operation `query` (`GET /api/v1/time-series/query`), at the end of the probe; replace the replica's id, and make the window in `[...]` as long as the probe, at least one minute.
+The platform reads them from each replica's engine every 10 to 15 seconds and stores them, so you can read them after the probe. Query them with `time_series_read`, operation `query` (`GET /api/v1/time-series/query`), at the end of the probe; replace the replica's id, and make the window in `[...]` as long as the probe, at least one minute.
 
 | Figure | Query |
 |---|---|
@@ -60,6 +60,16 @@ The API gateway reads them from each replica's engine every 15 seconds and store
 | Requests waiting in the engine, highest | `max_over_time(onprem_ai_api_gateway_backend_requests_waiting{inference_service_replica_id="<id>"}[5m])` |
 | Preemptions in the window | `increase(onprem_ai_api_gateway_backend_preemptions_total{inference_service_replica_id="<id>"}[5m])` |
 | Speculative acceptance rate (0 to 1) | `increase(onprem_ai_api_gateway_backend_accepted_draft_tokens_total{inference_service_replica_id="<id>"}[5m]) / increase(onprem_ai_api_gateway_backend_draft_tokens_total{inference_service_replica_id="<id>"}[5m])` |
+| Prefix cache hit rate (0 to 1) | `sum(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>",prompt_token_source="cached"}[5m])) / sum(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total{inference_service_replica_id="<id>"}[5m]))` |
+
+- For the hit rate of a model over all its replicas, select `routing_model_id="<model>"` instead of the replica. Never average the replicas' rates: a replica with little work would count as much as a busy one.
+- For the hit rate per API gateway key, divide `sum by (api_gateway_key_name) (increase(onprem_ai_api_gateway_cached_input_tokens_total[1h]))` by the same sum of `onprem_ai_api_gateway_cache_reported_input_tokens_total`. It counts only answers that state their cached tokens, so the engine needs the second option below. SGLang 0.5.17 leaves out a count of 0, so with it this rate is too high; the rate per replica is exact.
+- The figures need these engine options:
+
+  | Engine | For all figures of this section | For cached tokens in each answer |
+  |---|---|---|
+  | vLLM | on by default; `--disable-log-stats` switches them off | `--enable-prompt-tokens-details` |
+  | SGLang | `--enable-metrics` | `--enable-cache-report` |
 
 - Waiting requests with a KV cache near 1 mean that memory limits the replica. Waiting requests with a KV cache far below 1 mean that the engine's limit on parallel requests does.
 - Preemptions cost work twice: the engine drops a request's KV cache and computes it again. More than a few in a probe mean that the KV cache is too small for the load.

@@ -107,6 +107,8 @@ INFERENCE_NODE_METRIC_FAMILIES: tuple[str, ...] = (
     "onprem_ai_inference_service_replica_container_network_transmit_bytes_total",
     "onprem_ai_inference_service_replica_container_oom_kills_total",
     "onprem_ai_inference_service_replica_container_tasks",
+    "onprem_ai_inference_service_replica_engine_generated_tokens_total",
+    "onprem_ai_inference_service_replica_engine_prompt_tokens_total",
     "onprem_ai_inference_service_replica_gpu_decoder_utilization_percent",
     "onprem_ai_inference_service_replica_gpu_encoder_utilization_percent",
     "onprem_ai_inference_service_replica_gpu_memory_bandwidth_utilization_percent",

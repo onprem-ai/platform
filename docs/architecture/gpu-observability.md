@@ -173,6 +173,11 @@ use and size, running and waiting requests, preemptions, and the tokens speculat
 drafted and had accepted (`onprem_ai_api_gateway_backend_...`, `contracts/metrics.md`). A
 figure an engine does not state has no series: SGLang states no draft token counts.
 
+The inference node reads the engine's token counts itself, every 10 seconds: prompt tokens
+computed, prompt tokens the prefix cache answered, and generated tokens
+(`onprem_ai_inference_service_replica_engine_...`). They count every request the engine
+worked on, also one whose client gave up, which the API gateway cannot count.
+
 ## Device health: NVML counters and the DCGM exporter
 
 The node reads two kinds of health data, from two sources.

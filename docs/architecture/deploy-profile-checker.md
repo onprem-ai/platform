@@ -79,7 +79,7 @@ The rules, by area (the registry is the complete list, with each rule's title):
 | benchmarks | `benchmark.file-schema`, `benchmark.file-of-a-later-release`, `benchmark.series-length`, `benchmark.ocr-answer-converter`, `benchmark.agentic-task-lines`, `benchmark.agentic-task-groups` |
 | catalog | `catalog.path-length` |
 | hardware | `hardware.gpu-product`, `replica.gpu-count` |
-| engine | `engine.gpu-memory-limit`, `engine.prefix-caching`, `engine.kv-cache-dtype`, `replica.engine-gpu-memory`, and the GPU memory booking rules (`runtime.*`, `engine.gpu-memory-share-*`, `engine.kv-cache-size-fixed`) |
+| engine | `engine.gpu-memory-limit`, `engine.prefix-caching`, `engine.metrics`, `engine.cached-tokens-reported`, `engine.kv-cache-dtype`, `replica.engine-gpu-memory`, and the GPU memory booking rules (`runtime.*`, `engine.gpu-memory-share-*`, `engine.kv-cache-size-fixed`) |
 | compose | `compose.subset`, `compose.ignored-fields`, `compose.gpu-count`, `compose.plan-fields`, `compose.services`, `compose.images-pinned`, `compose.weights-roles`, `compose.container-files`, `compose.shell-in-command`, `compose.upstream-port-in-command` |
 | API | `api.gateway-upstreams`, `api.passthrough-path-variable` |
 

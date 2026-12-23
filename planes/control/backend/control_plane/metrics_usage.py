@@ -1,6 +1,6 @@
 """The /usage page's charts: the gateway's and the inference plane's series, segmented.
 
-Four reads, each answering one chart family from VictoriaMetrics, where the API
+Five reads, each answering one chart family from VictoriaMetrics, where the API
 gateway pushes its own counters and the inference nodes push their compute device
 series through vmagent:
 
@@ -12,10 +12,12 @@ series through vmagent:
 - ``gpu/power-usage``: Watt-hours and the average and highest draw per segment, summed
   across every compute device in the inference plane, from the watt gauge each node's
   exposition carries.
+- ``prefix-cache-hit-rate``: the share of prompt tokens the engines' prefix caches
+  answered, from the engine counters the inference nodes read.
 - ``gateway/kv-cache-utilization``: the KV cache utilization the API gateway polls from
   each replica's engine, averaged across replicas and per routing model.
 
-All four share the window math: the day range a caller names maps to one segment size
+All five share the window math: the day range a caller names maps to one segment size
 (a range outside the map is refused, never silently re-segmented), days align to the
 operator-configured timezone, and each segment carries the rollup over exactly its own
 span, the still-running newest segment included (``metrics_segment_grid``). The unsuccessful requests timeline reads the same store and joins these in
@@ -31,7 +33,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1041,3 +1043,121 @@ async def get_kv_cache_utilization(
         segment_minutes=segment_minutes,
         timezone=local_tz.key,
     )
+
+
+# --- Prefix cache hit rate ---
+
+
+class PrefixCacheFigures(BaseModel):
+    """Prompt tokens in the window, and how many of them the prefix cache answered."""
+
+    model_config = _STRICT
+
+    prompt_tokens: float = Field(
+        description="Prompt tokens the engine took in: computed and cached together."
+    )
+    cached_prompt_tokens: float = Field(
+        description="The part of prompt_tokens the prefix cache answered."
+    )
+    hit_rate: float | None = Field(
+        description="cached_prompt_tokens / prompt_tokens, 0 to 1; null without a prompt."
+    )
+
+
+class ReplicaPrefixCacheFigures(PrefixCacheFigures):
+    """One replica's figures."""
+
+    model_config = _STRICT
+
+    inference_service_replica_id: str
+
+
+class RoutingModelPrefixCacheFigures(PrefixCacheFigures):
+    """One model's figures: its replicas' tokens added up, never their rates averaged."""
+
+    model_config = _STRICT
+
+    routing_model_id: str
+    by_replica: list[ReplicaPrefixCacheFigures]
+
+
+class PrefixCacheHitRateResponse(BaseModel):
+    """The prefix cache hit rate of each model over the window."""
+
+    model_config = _STRICT
+
+    by_model: list[RoutingModelPrefixCacheFigures]
+
+
+def _hit_rate(cached: float, computed: float) -> float | None:
+    prompt_tokens = cached + computed
+    return cached / prompt_tokens if prompt_tokens > 0 else None
+
+
+@router.get(
+    "/prefix-cache-hit-rate",
+    summary="Get the prefix cache hit rate by routing model and replica",
+    **admin_ui(),
+)
+async def get_prefix_cache_hit_rate(
+    request: Request,
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+    _user: None = Depends(require_permission(Permission.METRICS_READ)),
+    days: Annotated[
+        int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
+    ] = 3,
+) -> PrefixCacheHitRateResponse:
+    """Share of prompt tokens the engines' prefix caches answered in the window.
+
+    The engines' own counts, requests whose client gave up included. A model or replica
+    absent from the answer has an engine that states no counts: unknown, not 0.
+    """
+    segment_minutes = resolve_usage_segment_minutes_or_raise(days)
+    local_tz = await usage_timezone(database_session)
+    window = usage_query_window(days, segment_minutes, local_tz)
+    series = await query_victoria_metrics_or_502(
+        victoria_metrics_or_503(request),
+        "sum by (routing_model_id, inference_service_replica_id, prompt_token_source) "
+        "(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total"
+        f"[{segment_minutes}m]))",
+        window,
+    )
+
+    # Model, replica, source: the tokens of every segment of the window.
+    tokens: dict[str, dict[str, dict[str, float]]] = {}
+    for one in series:
+        labels = one.get("metric", {})
+        model, replica = (
+            labels.get("routing_model_id", ""),
+            labels.get("inference_service_replica_id", ""),
+        )
+        if not model or not replica:
+            # Belongs to no model row the page can draw.
+            continue
+        sources = tokens.setdefault(model, {}).setdefault(replica, {"cached": 0.0, "computed": 0.0})
+        source = labels.get("prompt_token_source", "")
+        if source in sources:
+            sources[source] += sum(float(value) for _moment, value in one.get("values", []))
+
+    by_model: list[RoutingModelPrefixCacheFigures] = []
+    for model, replicas in sorted(tokens.items()):
+        cached = sum(sources["cached"] for sources in replicas.values())
+        computed = sum(sources["computed"] for sources in replicas.values())
+        by_model.append(
+            RoutingModelPrefixCacheFigures(
+                routing_model_id=model,
+                prompt_tokens=cached + computed,
+                cached_prompt_tokens=cached,
+                hit_rate=_hit_rate(cached, computed),
+                by_replica=[
+                    ReplicaPrefixCacheFigures(
+                        inference_service_replica_id=replica,
+                        prompt_tokens=sources["cached"] + sources["computed"],
+                        cached_prompt_tokens=sources["cached"],
+                        hit_rate=_hit_rate(sources["cached"], sources["computed"]),
+                    )
+                    for replica, sources in sorted(replicas.items())
+                ],
+            )
+        )
+    return PrefixCacheHitRateResponse(by_model=by_model)

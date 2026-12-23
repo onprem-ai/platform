@@ -293,7 +293,7 @@ async def test_a_streaming_translation_carries_the_full_event_sequence_with_real
     ]
     message_delta = json.loads(dict(events_of(stream_text))["message_delta"])
     assert message_delta["delta"] == {"stop_reason": "end_turn", "stop_sequence": None}
-    assert message_delta["usage"] == {"output_tokens": 2}
+    assert message_delta["usage"] == {"input_tokens": 9, "output_tokens": 2}
     message_start = json.loads(dict(events_of(stream_text))["message_start"])
     assert message_start["message"]["model"] == ROUTING_MODEL_ID
 
@@ -697,6 +697,28 @@ async def test_the_translated_stream_is_counted_once_with_the_routable_name_as_l
         or f'"{ROUTING_MODEL_ID}"' in exposition
     )
     assert "onprem_ai_api_gateway_in_flight_requests" in exposition
+
+
+@pytest.mark.parametrize("stream", [True, False])
+async def test_a_translated_answer_counts_the_engines_tokens_once(
+    translated_client, stream: bool
+) -> None:
+    client, registry = translated_client
+    if not stream:
+        registry.engine.body_chunks = [COMPLETION_JSON]
+
+    response = await client.post("/v1/messages", json=anthropic_stream_request(stream=stream))
+    assert response.status_code == 200, response.text
+
+    exposition = registry.metrics.render()
+    for token_type, count in zip(
+        ("input", "output"), (9.0, 2.0) if stream else (4.0, 3.0), strict=True
+    ):
+        assert (
+            'onprem_ai_api_gateway_tokens_total{api="anthropic",api_gateway_key_name="",'
+            f'operation="messages",routing_model_id="{ROUTING_MODEL_ID}",'
+            f'token_type="{token_type}"}} {count}' in exposition
+        )
 
 
 async def test_a_translated_answer_names_the_replica_that_answered(translated_client) -> None:

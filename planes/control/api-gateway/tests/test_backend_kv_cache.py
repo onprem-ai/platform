@@ -127,7 +127,7 @@ def _collector(registry: _FakeRegistry) -> tuple[BackendKvCacheCollector, Gatewa
         ('vllm:kv_cache_usage_perc 0.42\n', 0.42),
         ('vllm:kv_cache_usage_perc{model_name="m"} 0.7\n', 0.7),
         ('# HELP vllm:gpu_cache_usage_perc gauge\nvllm:gpu_cache_usage_perc 0.11\n', 0.11),
-        ('sglang:kv_cache_usage_perc 0.9\n', 0.9),
+        ('sglang:token_usage 0.9\n', 0.9),
         (
             'vllm:gpu_cache_usage_perc 0.11\nvllm:kv_cache_usage_perc 0.42\n',
             0.42,
@@ -151,7 +151,7 @@ def test_the_first_stated_kv_cache_family_is_read(exposition: str, expected: flo
         "# HELP something else\n",
         "vllm:num_requests_waiting 3\n",
         "vllm:gpu_cache_usage_perc_avg 0.5\n",
-        "sglang:kv_cache_usage_perc_ratio 0.5\n",
+        "sglang:token_usage_ratio 0.5\n",
     ],
 )
 def test_an_exposition_without_a_kv_cache_family_reads_as_none(exposition: str) -> None:
@@ -379,7 +379,7 @@ async def test_two_replicas_are_polled_concurrently_and_reported_separately() ->
             replica_id="replica-b",
             routing_model_id="qwen-2.5-72b",
             service_id="service-b",
-            exposition="sglang:kv_cache_usage_perc 0.9\n",
+            exposition="sglang:token_usage 0.9\n",
         ),
     )
     collector, metrics = _collector(registry)

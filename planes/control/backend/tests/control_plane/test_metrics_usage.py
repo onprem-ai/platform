@@ -237,6 +237,7 @@ async def test_a_control_plane_without_a_metrics_store_says_so(usage_api) -> Non
         "/api/v1/usage/gpu/power-usage",
         "/api/v1/usage/gateway/unsuccessful-requests-timeline",
         "/api/v1/usage/gateway/kv-cache-utilization",
+        "/api/v1/usage/prefix-cache-hit-rate",
     ):
         response = await client.get(path, params={"days": 3})
         assert response.status_code == 503
@@ -659,3 +660,76 @@ async def test_kv_cache_utilization_averages_and_skips_nameless_services(usage_a
     assert _summed(body["by_model"][0], "utilization") > 0
     # The aggregate is the average across every replica, the nameless one included.
     assert _summed(body, "utilization") == pytest.approx(0.5)
+
+
+async def test_prefix_cache_hit_rate_adds_up_tokens_never_averages_rates(usage_api) -> None:
+    """A busy replica weighs more than an idle one: a model's rate is its replicas'
+    cached tokens over all their prompt tokens."""
+    client, application, _sessions = usage_api
+
+    def tokens(model: str, replica: str, source: str, *counts: float) -> dict:
+        return _series(
+            {
+                "routing_model_id": model,
+                "inference_service_replica_id": replica,
+                "prompt_token_source": source,
+            },
+            _recent_samples(*counts),
+        )
+
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            "sum by (routing_model_id, inference_service_replica_id, prompt_token_source) "
+            "(increase(onprem_ai_inference_service_replica_engine_prompt_tokens_total[30m]))": [
+                tokens("model-b", "replica-1", "cached", 500, 400),
+                tokens("model-b", "replica-1", "computed", 100),
+                tokens("model-b", "replica-2", "cached", 0),
+                tokens("model-b", "replica-2", "computed", 1000),
+                tokens("model-a", "replica-3", "cached", 0),
+                tokens("model-a", "replica-3", "computed", 0),
+            ],
+        }
+    )
+
+    response = await client.get("/api/v1/usage/prefix-cache-hit-rate", params={"days": 3})
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "by_model": [
+            {
+                "routing_model_id": "model-a",
+                "prompt_tokens": 0.0,
+                "cached_prompt_tokens": 0.0,
+                # No prompt in the window: no rate, never 0 %.
+                "hit_rate": None,
+                "by_replica": [
+                    {
+                        "inference_service_replica_id": "replica-3",
+                        "prompt_tokens": 0.0,
+                        "cached_prompt_tokens": 0.0,
+                        "hit_rate": None,
+                    }
+                ],
+            },
+            {
+                "routing_model_id": "model-b",
+                "prompt_tokens": 2000.0,
+                "cached_prompt_tokens": 900.0,
+                "hit_rate": 0.45,
+                "by_replica": [
+                    {
+                        "inference_service_replica_id": "replica-1",
+                        "prompt_tokens": 1000.0,
+                        "cached_prompt_tokens": 900.0,
+                        "hit_rate": 0.9,
+                    },
+                    {
+                        "inference_service_replica_id": "replica-2",
+                        "prompt_tokens": 1000.0,
+                        "cached_prompt_tokens": 0.0,
+                        "hit_rate": 0.0,
+                    },
+                ],
+            },
+        ]
+    }

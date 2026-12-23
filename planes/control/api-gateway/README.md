@@ -312,6 +312,13 @@ replica's series rather than freezing or zeroing them: absent means unknown, and
 `onprem_ai_api_gateway_backend_kv_cache_poll_failures_total` says why. This is the same
 absent-never-means-zero rule the inference nodes' own exposition follows.
 
+The engine's token counts are not polled here: the inference node reads and writes them. The
+gateway counts the cached input tokens each answer states
+(`onprem_ai_api_gateway_cached_input_tokens_total`, with
+`onprem_ai_api_gateway_cache_reported_input_tokens_total` as the hit rate's denominator), and
+copies the prefix cache figures of its own llm-d router (`onprem_ai_api_gateway_llm_d_router_...`).
+How the levels fit together is in `contracts/metrics.md`.
+
 ## Errors
 
 A refusal arrives in the shape the client on that path parses: an OpenAI-shaped

@@ -110,7 +110,8 @@ A request can also fail after a model took it. The **Usage** page shows both kin
 | `client_disconnected_during_answer` | The client left during the answer. Normal when a person stops a chat | Nobody, or the client |
 | `concurrency_budget`, `ttft_deadline` | Too many requests at once, or no first token in time | The operator: the model is at its capacity, or its engine hangs |
 | `model_not_available` | The model is deployed, but no replica could take the request | The operator |
-| `upstream_failure`, `engine_answered_5xx`, `answer_broke_off` | The engine or the connection to it failed, before or during the answer | The operator: read the replica's log at that time |
+| `upstream_failure` | The API gateway could not reach the engine, or the engine failed before the answer started | The operator: read the error report of that time |
+| `engine_answered_5xx`, `answer_broke_off` | The engine failed, or the answer ended early | The operator: read the replica's log at that time |
 | `auth_unavailable` | The API gateway could not check the key | The operator |
 
 A request that never reached the API gateway (a wrong address, a client that does not trust

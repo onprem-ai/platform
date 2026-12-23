@@ -170,7 +170,7 @@ async def test_every_reason_is_counted_the_most_frequent_first(unsuccessful_requ
     assert total["unsuccessful_requests_by_reason"] == [
         {"reason": "model_not_available", "total": 30},
         {"reason": "no_such_route", "total": 9},
-        {"reason": "client_left_during_answer", "total": 8},
+        {"reason": "client_disconnected_during_answer", "total": 8},
         {"reason": "answer_broke_off", "total": 6},
         {"reason": "engine_answered_4xx", "total": 5},
         {"reason": "engine_answered_5xx", "total": 4},

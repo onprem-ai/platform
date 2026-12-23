@@ -34,7 +34,7 @@ const REASONS: Record<string, { label: string; group: UnsuccessfulRequestsGroupI
   revoked_api_key: { label: 'Revoked API gateway key', group: 'other' },
   auth_unavailable: { label: 'API gateway key could not be checked', group: 'other' },
   client_disconnected: { label: 'Client left before the answer', group: 'other' },
-  client_left_during_answer: { label: 'Client left during the answer', group: 'other' },
+  client_disconnected_during_answer: { label: 'Client left during the answer', group: 'other' },
 }
 
 /** A reason this page does not know yet shows as the backend spells it, never not at all. */

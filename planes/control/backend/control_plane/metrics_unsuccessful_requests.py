@@ -72,7 +72,7 @@ FIRST_TOKEN_DEADLINE_REASON = "ttft_deadline"
 #: The reasons of a request a replica answered without success, read from the labels of
 #: ``onprem_ai_api_gateway_requests_total``. The API gateway's refusal reasons keep their
 #: own spelling beside them.
-CLIENT_LEFT_DURING_ANSWER_REASON = "client_left_during_answer"
+CLIENT_DISCONNECTED_DURING_ANSWER_REASON = "client_disconnected_during_answer"
 ANSWER_BROKE_OFF_REASON = "answer_broke_off"
 ENGINE_ANSWERED_4XX_REASON = "engine_answered_4xx"
 ENGINE_ANSWERED_5XX_REASON = "engine_answered_5xx"
@@ -130,7 +130,7 @@ class UnsuccessfulRequestsSeries(BaseModel):
             "The unsuccessful requests by reason, the most frequent first. The API "
             "gateway's refusals under its error codes (model_not_available, no_such_route, "
             "missing_api_key, ttft_deadline, ...); client_disconnected: the client left "
-            "before the answer started; client_left_during_answer: it stopped reading; "
+            "before the answer started; client_disconnected_during_answer: it stopped reading; "
             "answer_broke_off: the engine's answer ended early; engine_answered_4xx and "
             "engine_answered_5xx: the engine answered with that status."
         )
@@ -191,7 +191,7 @@ def _unsuccessful_reason(metric: dict[str, str]) -> str | None:
         return metric["reason"]
     outcome = metric.get("outcome")
     if outcome == "aborted":
-        return CLIENT_LEFT_DURING_ANSWER_REASON
+        return CLIENT_DISCONNECTED_DURING_ANSWER_REASON
     if outcome == "failed":
         return ANSWER_BROKE_OFF_REASON
     status_class = metric.get("status_class")

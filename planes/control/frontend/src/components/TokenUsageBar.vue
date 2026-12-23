@@ -72,19 +72,25 @@
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(flatSegments[hoveredIdx].segIdx) }}</div>
-          <div class="flex items-center gap-1.5">
-            <span class="inline-block w-1.5 h-1.5 rounded-sm" :class="computeUnits ? 'bg-blue-400/80' : 'bg-blue-500/80'" />
-            <span class="text-muted-foreground">Prefill{{ computeUnits ? ' ×1' : '' }}:</span>
-            <span class="text-foreground">{{ formatTokenCount(displayInput(flatSegments[hoveredIdx])) }}</span>
+          <div class="grid grid-cols-[auto_auto_auto_auto] gap-x-3" data-testid="token-usage-figures">
+            <span />
+            <span class="text-right text-muted-foreground">{{ computeUnits ? 'CU' : 'tokens' }}</span>
+            <span class="text-right text-muted-foreground">avg tok/s</span>
+            <span class="text-right text-muted-foreground">max tok/s</span>
+            <template v-for="row in tooltipRows(flatSegments[hoveredIdx])" :key="row.label">
+              <span class="flex items-center gap-1.5 text-muted-foreground">
+                <span class="inline-block w-1.5 h-1.5 rounded-sm" :class="row.dotClass" />
+                {{ row.label }}
+              </span>
+              <span class="text-right text-foreground">{{ formatTokenCount(row.amount) }}</span>
+              <span class="text-right text-foreground">{{ formatTokensPerSecond(row.average) }}</span>
+              <span class="text-right text-foreground">{{ formatTokensPerSecond(row.maximum) }}</span>
+            </template>
+            <span class="text-muted-foreground">Total</span>
+            <span class="text-right text-foreground font-medium">{{ formatTokenCount(displayInput(flatSegments[hoveredIdx]) + displayOutput(flatSegments[hoveredIdx])) }}</span>
           </div>
-          <div class="flex items-center gap-1.5">
-            <span class="inline-block w-1.5 h-1.5 rounded-sm" :class="computeUnits ? 'bg-violet-500/80' : 'bg-emerald-500/80'" />
-            <span class="text-muted-foreground">Decode{{ computeUnits ? ' ×5' : '' }}:</span>
-            <span class="text-foreground">{{ formatTokenCount(displayOutput(flatSegments[hoveredIdx])) }}</span>
-          </div>
-          <div class="flex items-center gap-1.5 mt-0.5 pt-0.5 border-t border-border">
-            <span class="text-muted-foreground">Total:</span>
-            <span class="text-foreground font-medium">{{ formatTokenCount(displayInput(flatSegments[hoveredIdx]) + displayOutput(flatSegments[hoveredIdx])) }}</span>
+          <div class="mt-1 border-t border-border pt-1 text-[10px] text-muted-foreground">
+            avg includes idle time, max = busiest minute
           </div>
         </SegmentTooltip>
       </div>
@@ -94,7 +100,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import type { TokenDayData } from '@/composables/useMonitoring'
+import type { TokenDayData, TokenSegment } from '@/composables/useMonitoring'
 import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
@@ -102,7 +108,7 @@ import {
   segmentBarHeight,
   segmentTimeLabel as sharedSegmentTimeLabel,
 } from '@/composables/useSegmentBar'
-import { formatTokenCount } from '@/utils/formatTokenCount'
+import { formatTokenCount, smartRound } from '@/utils/formatTokenCount'
 import { formatDate } from '@/utils/formatDate'
 
 interface FlatTokenSegment {
@@ -110,6 +116,7 @@ interface FlatTokenSegment {
   segIdx: number
   inputTokens: number
   outputTokens: number
+  speed: TokenSegment
   isGroupStart: boolean
 }
 
@@ -137,6 +144,31 @@ function displayOutput(fs: FlatTokenSegment): number {
   return props.computeUnits ? fs.outputTokens * DECODE_CU_WEIGHT : fs.outputTokens
 }
 
+function tooltipRows(fs: FlatTokenSegment) {
+  return [
+    {
+      label: props.computeUnits ? 'Prefill ×1' : 'Prefill',
+      dotClass: props.computeUnits ? 'bg-blue-400/80' : 'bg-blue-500/80',
+      amount: displayInput(fs),
+      average: fs.speed.average_input_tokens_per_second,
+      maximum: fs.speed.maximum_input_tokens_per_second,
+    },
+    {
+      label: props.computeUnits ? 'Decode ×5' : 'Decode',
+      dotClass: props.computeUnits ? 'bg-violet-500/80' : 'bg-emerald-500/80',
+      amount: displayOutput(fs),
+      average: fs.speed.average_output_tokens_per_second,
+      maximum: fs.speed.maximum_output_tokens_per_second,
+    },
+  ]
+}
+
+/** A few tokens in a quiet segment are not "0 tok/s". */
+function formatTokensPerSecond(value: number): string {
+  if (value > 0 && value < 0.1) return '<0.1'
+  return value < 10 ? smartRound(value) : formatTokenCount(value)
+}
+
 const hoveredIdx = useHoverSync()
 const isLocalHover = ref(false)
 
@@ -162,6 +194,7 @@ const flatSegments = computed<FlatTokenSegment[]>(() => {
         segIdx: actualIdx,
         inputTokens: seg.input_tokens,
         outputTokens: seg.output_tokens,
+        speed: seg,
         isGroupStart,
       })
     }

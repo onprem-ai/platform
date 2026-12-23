@@ -91,7 +91,8 @@ class KeptAliveStream:
     Every gap without engine data longer than the keepalive interval gets a comment.
     Until the first data arrives the gap may last until ``first_data_deadline`` (a loop
     time: a long prefill is not a stall); after it, a gap of ``idle_limit_seconds`` is a
-    stalled generation, and the stream ends with ``on_stall``'s frame. The upstream read
+    stalled generation, and the stream ends with ``on_stall``'s frame, which is told the
+    reason and whether the engine had sent any data before. The upstream read
     is never cancelled by a keepalive -- ``asyncio.wait`` leaves a timed-out read running,
     where ``wait_for`` would kill it and, with it, the request on the inference node.
     """
@@ -100,7 +101,7 @@ class KeptAliveStream:
         self,
         upstream: AsyncIterator[bytes],
         *,
-        on_stall: Callable[[str], bytes],
+        on_stall: Callable[[str, bool], bytes],
         first_data_deadline: float,
         idle_limit_seconds: float | None = None,
         keepalive_interval_seconds: float | None = None,
@@ -137,7 +138,7 @@ class KeptAliveStream:
                         f"{self._idle_limit_seconds:.0f} seconds"
                     )
                 if now >= give_up_at:
-                    yield self._on_stall(stall)
+                    yield self._on_stall(stall, last_data_at is not None)
                     return
                 done, _running = await asyncio.wait(
                     {self._pending_read},

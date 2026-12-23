@@ -118,7 +118,7 @@ class AnthropicTranslatedStream:
         first_event_deadline_seconds: float,
         chunk_idle_timeout_seconds: float,
         ping_interval_seconds: float,
-        on_in_band_failure: Callable[[str], None],
+        on_in_band_failure: Callable[[Exception | None], None],
     ) -> None:
         self._upstream = upstream_body
         self._original_model = original_model
@@ -236,7 +236,8 @@ class AnthropicTranslatedStream:
             # not a mid-stream failure -- there is no client left to tell either way.
             except Exception as error:  # noqa: BLE001 -- conversion boundary; the reason is preserved verbatim below
                 self._emit_in_band_error(
-                    f"the inference engine failed mid-stream ({type(error).__name__}): {error}"
+                    f"the inference engine failed mid-stream ({type(error).__name__}): {error}",
+                    error,
                 )
                 return None
             self._consume_chunk(chunk)
@@ -306,7 +307,7 @@ class AnthropicTranslatedStream:
             )
         ]
 
-    def _emit_in_band_error(self, message: str) -> None:
+    def _emit_in_band_error(self, message: str, error: Exception | None = None) -> None:
         """Buffer an Anthropic ``error`` event for a mid-stream failure and end the stream.
 
         The failure is counted through ``on_in_band_failure`` here rather than by the
@@ -321,7 +322,7 @@ class AnthropicTranslatedStream:
         )
         self._buffered_frames.append(named_frame(name, json.dumps(payload)))
         self._terminal = True
-        self._on_in_band_failure(message)
+        self._on_in_band_failure(error)
         logger.warning("A translated inference stream failed mid-stream: %s", message)
 
     async def _close_upstream(self) -> None:

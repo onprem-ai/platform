@@ -22,6 +22,7 @@ from api_gateway.endpoint_picker import EndpointPicker, PickerDecision, ServedRe
 from api_gateway.gateway_metrics import (
     GatewayMetrics,
     ReplicaSelectionMethod,
+    ResponseLimitExceeded,
     TunnelSessionEndReason,
 )
 from api_gateway.grpc_transport import MAX_MESSAGE_BYTES
@@ -486,14 +487,12 @@ class TunnelResponseBody:
         request_id: str,
         pending: PendingRequest,
         response: httpx.Response,
-        metrics: GatewayMetrics | None,
     ) -> None:
         self._connection = connection
         self._request_id = request_id
         self._pending = pending
         self._response = response
         self._chunks = response.aiter_raw()
-        self._metrics = metrics
         self._released = False
 
     def __aiter__(self) -> TunnelResponseBody:
@@ -519,10 +518,8 @@ class TunnelResponseBody:
             raise
         self._pending.response_bytes += len(chunk)
         if self._pending.response_bytes > MAX_RESPONSE_BYTES:
-            if self._metrics is not None:
-                self._metrics.response_limit_trips_total.inc()
             await self._release()
-            raise RuntimeError(
+            raise ResponseLimitExceeded(
                 f"Inference response {self._request_id} exceeded the "
                 f"{MAX_RESPONSE_BYTES}-byte API gateway limit"
             )
@@ -1435,7 +1432,7 @@ class InferenceTunnelRegistry:
                     if name.decode("latin-1").lower() not in _HOP_HEADERS
                 ),
             ),
-            TunnelResponseBody(connection, request_id, pending, response, self._metrics),
+            TunnelResponseBody(connection, request_id, pending, response),
         )
 
     async def _select_among(

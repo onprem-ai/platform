@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 import pytest
-from registry_support import FakeSelection
+from registry_support import FakeSelection, samples_of
 
 from api_gateway import main
 from api_gateway.api_translation.anthropic_types import SUPPORTED_ANTHROPIC_API_VERSION
@@ -382,8 +382,8 @@ async def test_an_engine_that_dies_mid_stream_says_so_inside_the_stream_exactly_
 ) -> None:
     """The #407 fix: after a 200 is committed, an error event is the only way a client
     learns the generation failed -- a silently truncated stream is indistinguishable from
-    a finished one. The failure is also counted once, as a rejection, not as a served
-    request."""
+    a finished one. The failure is also counted once, as an answer that broke off, not as
+    a served request and not as a refusal."""
     client, registry = translated_client
     registry.engine.body_chunks = [
         sse(FIRST_TOKEN),
@@ -418,13 +418,12 @@ async def test_an_engine_that_dies_mid_stream_says_so_inside_the_stream_exactly_
     error_events = [pair for pair in events_of(stream_text) if pair[0] == "error"]
     assert len(error_events) == 1
     assert "tunnel to inference node ended" in error_events[0][1]
-    rejection = registry.metrics.render()
-    # Post-routing refusal: the route matched, so the rejection is attributed to the
-    # model the request asked for -- the question an operator asks of a mid-stream failure.
-    assert (
-        'onprem_ai_api_gateway_rejections_total{api_gateway_key_name="",operation="messages",'
-        'reason="upstream_failure",routing_model_id="qwen3.8-27b"}' in rejection
-    )
+    requests = samples_of(registry.metrics, "onprem_ai_api_gateway_requests_total")
+    assert [
+        (labels["outcome"], labels["routing_model_id"], labels["inference_service_replica_id"], n)
+        for labels, n in requests
+    ] == [("failed", "qwen3.8-27b", "replica-a", 1.0)]
+    assert samples_of(registry.metrics, "onprem_ai_api_gateway_rejections_total") == []
 
 
 async def test_an_engine_that_stalls_past_the_idle_limit_fails_inside_the_stream(

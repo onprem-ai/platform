@@ -108,6 +108,8 @@ Written by the API gateway (`api_gateway/gateway_metrics.py`), which pushes its 
 
 The inference API tunnel's session ends are counted on both sides, in families of the same name after the writer: the inference node's `onprem_ai_inference_node_inference_api_tunnel_sessions_ended_total` and the API gateway's `onprem_ai_api_gateway_inference_api_tunnel_sessions_ended_total`. Both label the cause `reason`, and each side records its own reason values: the node sees the transport's status, the gateway sees who ended the session.
 
+A request is counted in one of two families, never in both, so all requests are their sum: `onprem_ai_api_gateway_requests_total` when a replica answered, `onprem_ai_api_gateway_rejections_total` when none did. `status_class` is the status the engine answered with. The client of a stream can have read a `200` before that: the API gateway starts a stream that waits long for its first token.
+
 | Family | Type | Labels |
 |---|---|---|
 | `onprem_ai_api_gateway_requests_total` | counter | `operation`, `api`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id`, `api_gateway_key_name`, `status_class`, `outcome`, `replica_selection` |
@@ -145,7 +147,7 @@ The inference API tunnel's session ends are counted on both sides, in families o
 | `onprem_ai_api_gateway_route_sets_accepted_total` | counter | none |
 | `onprem_ai_api_gateway_route_sets_refused_total` | counter | `reason` |
 | `onprem_ai_api_gateway_replica_retries_total` | counter | `reason` (the inference node's refusal: `inference-service-replica-not-routable`, `inference-service-request-not-delivered`) |
-| `onprem_ai_api_gateway_response_limit_trips_total` | counter | none |
+| `onprem_ai_api_gateway_response_limit_trips_total` | counter | `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_metrics_push_failures_total` | counter | none |
 | `onprem_ai_api_gateway_metrics_last_successful_push_timestamp_seconds` | gauge | none |
 

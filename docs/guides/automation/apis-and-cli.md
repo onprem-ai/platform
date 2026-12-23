@@ -97,6 +97,13 @@ curl -H "Authorization: Bearer $CONTROL_PLANE_API_KEY" \
 
 The control plane's routes are commands: each path ends with what it does (`/api/v1/inference-services/deploy`, `/api/v1/inference-nodes/model-artifacts/request-download`). Requests and answers are JSON. A refusal carries the reason in `detail`, and an `error_report_id` when the control plane wrote an error report for it.
 
+### Waiting for something that takes a while
+
+Four reads wait for you, so a script or an agent needs no polling loop: `/api/v1/inference-services/replicas/wait-for-change` (a replica on its way to serving), `/api/v1/inference-services/replicas/benchmark/wait-for-change`, `/api/v1/inference-nodes/model-artifacts/wait-for-change` (downloads) and `/api/v1/model-catalog/catalogs/wait-for-change` (a catalog's import).
+
+- Each answers as soon as the state is another than the `known_state` you send, or after `wait_seconds` (50 by default, at most 120) with the state as it still is. Send the answered `state` as the next `known_state`.
+- `progress` says what to do: `running` (call again), `finished` (go on) or `failed` (it does not get there on its own; `detail` says why).
+
 ### The OpenAPI document
 
 Every route, with its request and answer, is described in the control plane's OpenAPI document:

@@ -55,6 +55,13 @@ from control_plane.replica_benchmarks.client_traffic import (
 )
 from control_plane.smoke_test_failures import operator_message
 from control_plane.victoria_metrics import get_victoria_metrics_queries
+from control_plane.wait_for_change import (
+    Progress,
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.model_weights import (
     BENCHMARKS_CONTENT_KIND,
     DEFAULT_RETENTION_POLICY,
@@ -536,6 +543,56 @@ async def get_replica_benchmark(
     await database_session.rollback()
     job = await _read_whole_job(request, target)
     return benchmark_run_from_job(job, target)
+
+
+class WaitForBenchmarkChangeRequest(WaitForChangeRequest):
+    inference_service_replica_id: str = _REPLICA_ID_FIELD
+
+
+_PROGRESS_OF_RUN: dict[str, Progress] = {
+    "running": "running",
+    "succeeded": "finished",
+    "failed": "failed",
+    "cancelled": "failed",
+}
+#: Every read asks the inference node, so a wait asks it less often than it reads a row.
+_BENCHMARK_WAIT_POLL_SECONDS = 3.0
+
+
+@router.post("/wait-for-change")
+async def wait_for_replica_benchmark_change(
+    payload: WaitForBenchmarkChangeRequest,
+    request: Request,
+    _authenticated_user: Annotated[User, Depends(require_permission(Permission.INFERENCE_SERVICES_READ))],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> WaitedState:
+    """Wait until the replica's benchmark ends or measures its next workload, and answer
+    its state in short.
+
+    A run takes minutes to an hour. This answers as soon as ``state`` is another than
+    ``known_state``, or after ``wait_seconds`` with the state as it still is. ``state`` is
+    the run's (running, succeeded, failed, cancelled) with the number of workloads it has
+    results of; ``detail`` is why it failed or was stopped. Reads only. The figures and the
+    benchmark file are POST .../benchmark/get. 404 when the node holds no benchmark of
+    the replica."""
+    target = await _benchmark_target(
+        database_session, document_object_store_of(request), payload.inference_service_replica_id, require_ready=False
+    )
+    # The wait asks the inference node, not the database: it holds no connection.
+    await database_session.rollback()
+
+    async def read() -> StateNow:
+        run = benchmark_run_from_job(await _read_whole_job(request, target), target)
+        workloads = len(run.results)
+        return StateNow(
+            progress=_PROGRESS_OF_RUN[run.state],
+            state=f"{run.state}, results of {workloads} workload{'' if workloads == 1 else 's'}",
+            detail=run.failure or (run.cancellation.message if run.cancellation is not None else None),
+        )
+
+    return await wait_for_change(
+        read, payload.known_state, payload.wait_seconds, poll_seconds=_BENCHMARK_WAIT_POLL_SECONDS
+    )
 
 
 @router.post("/cancel", **audited(CANCEL_ACTION))

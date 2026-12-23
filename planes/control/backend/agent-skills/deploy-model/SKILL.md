@@ -12,14 +12,14 @@ metadata:
     Show the operator the model, the inference nodes and GPUs, the replicas and every
     warning. Deploy only after the operator confirms.
   next.inference_services.deploy: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
   next.inference_services.set_replicas: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
   next.inference_services.redeploy: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
 ---
 
 The stages a replica goes through, and what each warning means, are in
@@ -66,9 +66,10 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 
 ## 4. Follow until it serves
 
-- Check the replicas (`inference_services_read`, operation `get`), and wait between
-  checks. Downloads can take hours: say so, and stop following when the operator does
-  not need to wait.
+- Follow each replica with `inference_services_read`, operation `replicas_wait_for_change`:
+  it answers when the replica's stage changes, so call it again with the state it
+  answered until its progress is finished or failed. Downloads can take hours: say so,
+  and stop following when the operator does not need to wait.
 - A replica that is Blocked or Failed: read its reason and its error report
   (`error_reports_read`, operation `get`), then follow the skill
   `investigate-failing-model`.

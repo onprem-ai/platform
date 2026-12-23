@@ -1640,7 +1640,7 @@ async def test_a_successful_change_ends_with_the_skills_next_step(harness) -> No
 
     assert last(dry_run).startswith("Next (skill deploy-model): Show the operator")
     assert "Deploy only after the operator confirms." in last(dry_run)
-    assert last(deployed).startswith("Next (skill deploy-model): Follow the replicas")
+    assert last(deployed).startswith("Next (skill deploy-model): Follow each replica")
     assert len(refused.content) == 1
     assert server._with_next_step(answer, httpx.Response(200), undeploy, {}) is answer
 

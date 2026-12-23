@@ -246,6 +246,11 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/settings/model-weight-providers/model-signing-trust",
         "/api/v1/live-channels/list",
         "/api/v1/live-channels/get",
+        # The bounded waits on what an Operator reads already (control_plane.wait_for_change).
+        "/api/v1/inference-services/replicas/wait-for-change",
+        "/api/v1/inference-services/replicas/benchmark/wait-for-change",
+        "/api/v1/inference-nodes/model-artifacts/wait-for-change",
+        "/api/v1/model-catalog/catalogs/wait-for-change",
         "/api/v1/operator-surfaces/list",
         # Reading the documentation finds a section by its words.
         "/api/docs/search",

@@ -8,6 +8,7 @@ of strict Pydantic models serves both the REST routes and the
 import asyncio
 import logging
 import uuid
+from collections import Counter
 from typing import Annotated
 from datetime import UTC, datetime
 
@@ -99,6 +100,13 @@ from control_plane.observed_progress import (
     TransferProgressSnapshot,
 )
 from control_plane.schemas import User
+from control_plane.wait_for_change import (
+    Progress,
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.admin_ui import admin_ui
 
 logger = logging.getLogger("uvicorn.error")
@@ -1560,6 +1568,102 @@ async def read_inference_node_model_artifacts(
         )
     except UnknownInferenceNodeError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+
+
+class WaitForDownloadsChangeRequest(WaitForChangeRequest):
+    inference_node_id: uuid.UUID = Field(
+        strict=False,
+        description="The inference node that downloads, from GET /api/v1/inference-nodes/list.",
+    )
+    artifact_ids: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Only these downloads: keys of model_weights_by_id, model_images_by_id or "
+            "benchmark_file_sets_by_id in GET .../model-artifacts/list. Left out: every "
+            "model weight, model image and benchmark file set requested on the node."
+        ),
+    )
+
+
+_DOWNLOADS_WAIT_POLL_SECONDS = 2.0
+
+
+def _downloads_state(kinds: dict[str, ModelArtifactDisplayState]) -> StateNow:
+    """The downloads as one state: how many are in which display state, and the reason of
+    each that failed or waits to try again."""
+    counts = Counter(state.kind for state in kinds.values())
+    progress: Progress = "running"
+    if set(counts) <= {"downloaded", "failed"}:
+        progress = "failed" if counts["failed"] else "finished"
+    details = []
+    for artifact_id, state in sorted(kinds.items()):
+        if state.kind == "downloading" and state.size_bytes and state.completed_bytes is not None:
+            eta = f", about {state.eta_seconds} s left" if state.eta_seconds is not None else ""
+            details.append(f"{artifact_id}: {state.completed_bytes} of {state.size_bytes} bytes{eta}")
+        elif state.kind != "downloaded" and state.error_message is not None:
+            report = f" (error report {state.error_report_id})" if state.error_report_id else ""
+            details.append(f"{artifact_id}: {state.error_message}{report}")
+    return StateNow(
+        progress=progress,
+        state=", ".join(f"{count} {kind}" for kind, count in sorted(counts.items())) or "nothing requested",
+        detail="\n".join(details) or None,
+    )
+
+
+@router.post("/model-artifacts/wait-for-change")
+async def wait_for_inference_node_downloads_change(
+    wait_request: WaitForDownloadsChangeRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.MODEL_ARTIFACTS_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> WaitedState:
+    """Wait until a download on one inference node starts, ends or fails, and answer the
+    node's downloads in short.
+
+    It answers as soon as ``state`` is another than ``known_state``, or after
+    ``wait_seconds`` with the state as it still is. ``state`` counts the downloads by what
+    they do, such as "3 downloaded, 1 downloading"; ``detail`` has a line for each one
+    that runs (bytes, time left) or has an error. ``progress`` is finished when all are
+    on the node, failed when nothing runs any more and one failed (retry it with
+    .../cached-file-sets/retry or .../model-images/retry). Reads only; starts no
+    download. 404 for an inference node or an artifact id that is not there."""
+
+    async def read() -> StateNow:
+        try:
+            inventory = await build_inference_node_model_artifact_inventory(
+                database_session, wait_request.inference_node_id, observed_progress_cache_of(request)
+            )
+        except UnknownInferenceNodeError as error:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+        # Ends the transaction: the wait holds no connection.
+        await database_session.rollback()
+        states = {
+            artifact_id: artifact.display_state
+            for artifacts in (
+                inventory.model_weights_by_id,
+                inventory.model_images_by_id,
+                inventory.benchmark_file_sets_by_id,
+            )
+            for artifact_id, artifact in artifacts.items()
+        }
+        if wait_request.artifact_ids is not None:
+            absent = [each for each in wait_request.artifact_ids if each not in states]
+            if absent:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=(
+                        f"Inference node {inventory.display_name} has no requested model artifact "
+                        f"{', '.join(absent)}. GET /api/v1/inference-nodes/model-artifacts/list "
+                        "answers the ids; a removed one is on it no more."
+                    ),
+                )
+            states = {each: states[each] for each in wait_request.artifact_ids}
+        return _downloads_state(states)
+
+    return await wait_for_change(
+        read, wait_request.known_state, wait_request.wait_seconds, poll_seconds=_DOWNLOADS_WAIT_POLL_SECONDS
+    )
 
 
 @router.post(

@@ -65,8 +65,8 @@ Most of the result is decided here, by reading. "Research" in docs:guides/models
   name), for example ending in -tuning, so no client request reaches it. Commit
   (`model_catalog_change`, operation `catalogs_files_commit`).
 - Deploy as the test service on the agreed GPUs (`inference_services_change`, operation `deploy`, dry run
-  first; docs:guides/models-and-deployments/deploying-models.md). Wait until its replica is
-  ready, with a pause between checks.
+  first; docs:guides/models-and-deployments/deploying-models.md). Wait until its replica
+  serves (`inference_services_read`, operation `replicas_wait_for_change`).
 
 ## 3. Answer checks before any speed number
 
@@ -115,8 +115,9 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
   last probe's highest concurrency level. Journal entry, section "CPU and host memory":
   value, measured figure, row. Never a value from memory, another profile or an estimate.
 - Commit, redeploy, run the full benchmark on exactly these settings
-  (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; poll
-  `inference_services_read`, operation `replicas_benchmark_get`, until finished). GPU memory:
+  (`inference_services_change`, operation `replicas_benchmark_start`, all workloads; follow
+  it with `inference_services_read`, operation `replicas_benchmark_wait_for_change`, then
+  read it with `inference_services_read`, operation `replicas_benchmark_get`). GPU memory:
   read the replica's use every half minute while it runs, the highest is the peak (the skill
   `measure-gpu-memory`). After it: every container's CPU and host memory of start-up and run
   (`time_series_read`, operation `query`, the guide's queries); no throttling above 1 %, no

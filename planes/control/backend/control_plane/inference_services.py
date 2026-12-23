@@ -141,6 +141,13 @@ from control_plane.inference_service_inventory import (
     redeploy_unavailable_reason,
 )
 from control_plane.replica_deploy_stages import ReplicaDeployStage
+from control_plane.wait_for_change import (
+    Progress,
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.model_weights import (
     add_desired_model_images,
     add_desired_model_weights,
@@ -4148,6 +4155,101 @@ async def get_inference_service(
         database_session,
         observed_progress_cache_of(request),
         get_request.inference_service_id,
+    )
+
+
+class WaitForReplicaChangeRequest(WaitForChangeRequest):
+    inference_service_replica_id: str = Field(
+        description=(
+            "The replica to wait for: an inference_service_replica_id from the answer of "
+            "deploy, or from GET /api/v1/inference-services/overview."
+        ),
+    )
+
+
+#: What each stage means for a caller who waits until the replica serves. HELD and
+#: BLOCKED do not move on their own, and UNAVAILABLE says what is broken.
+_PROGRESS_OF_STAGE: dict[ReplicaDeployStage, Progress] = {
+    ReplicaDeployStage.PREPARING: "running",
+    ReplicaDeployStage.STARTING: "running",
+    ReplicaDeployStage.STOPPING: "running",
+    ReplicaDeployStage.SERVING: "finished",
+    ReplicaDeployStage.SATURATED: "finished",
+    ReplicaDeployStage.BLOCKED: "failed",
+    ReplicaDeployStage.UNAVAILABLE: "failed",
+    ReplicaDeployStage.FAILED: "failed",
+    ReplicaDeployStage.HELD: "failed",
+}
+#: The state of a replica that finished stopping: it is on no list any more.
+_REPLICA_REMOVED = "REMOVED"
+_REPLICA_WAIT_POLL_SECONDS = 1.0
+
+
+@router.post("/replicas/wait-for-change")
+async def wait_for_inference_service_replica_change(
+    wait_request: WaitForReplicaChangeRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> WaitedState:
+    """Wait until one replica reaches another deploy stage, and answer it in short.
+
+    Follow a deploy with this instead of reading the service again and again: it answers
+    as soon as the replica's stage is another than ``known_state``, or after
+    ``wait_seconds`` with the stage as it still is. ``state`` is the replica's
+    ``deploy_stage`` (PREPARING, STARTING, SERVING, FAILED and the others), or REMOVED
+    once an undeployed replica stopped; ``detail`` is the stage's reason with the
+    progress. ``progress`` is finished when clients reach the replica. Reads only.
+    Refused (404) for a replica that is not deployed; the full record is
+    POST /api/v1/inference-services/get.
+    """
+    replica_id = wait_request.inference_service_replica_id
+    seen = wait_request.known_state == ReplicaDeployStage.STOPPING.value
+
+    async def read() -> StateNow:
+        nonlocal seen
+        replica = await database_session.get(DesiredInferenceServiceReplicaRow, replica_id)
+        views = (
+            await inference_service_views(
+                database_session, observed_progress_cache_of(request), replica.inference_service_id
+            )
+            if replica is not None
+            else []
+        )
+        # Ends the transaction: the wait holds no connection, and the next read sees
+        # what was written since.
+        await database_session.rollback()
+        view = next(
+            (
+                each
+                for service in views
+                for each in service.replicas
+                if each.inference_service_replica_id == replica_id
+            ),
+            None,
+        )
+        if view is None:
+            if seen:
+                return StateNow(
+                    progress="finished", state=_REPLICA_REMOVED, detail="The replica stopped and is no longer deployed."
+                )
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"Inference service replica {replica_id} is not deployed. Take the id of a "
+                    "replica from GET /api/v1/inference-services/overview."
+                ),
+            )
+        seen = True
+        details = [text for text in (view.deploy_stage_reason, view.status_summary) if text]
+        return StateNow(
+            progress=_PROGRESS_OF_STAGE[view.deploy_stage],
+            state=view.deploy_stage.value,
+            detail=" | ".join(dict.fromkeys(details)) or None,
+        )
+
+    return await wait_for_change(
+        read, wait_request.known_state, wait_request.wait_seconds, poll_seconds=_REPLICA_WAIT_POLL_SECONDS
     )
 
 

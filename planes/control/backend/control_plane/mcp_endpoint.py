@@ -175,6 +175,8 @@ _READ_ONLY_VERBS = frozenset(
         "read",
         "retrieve-package",
         "plan-push",
+        # Answers a state when it changes or the wait ends (control_plane.wait_for_change).
+        "wait-for-change",
         # The deploy profile checker: reads a profile and answers its report.
         "check",
     }

@@ -1113,6 +1113,7 @@ async def test_a_jmespath_that_fails_on_the_answer_answers_its_shape_not_the_ans
     assert nothing["selected"] == []
     assert "selected nothing" in nothing["note"]
     assert "Every field it looked up exists: no item matched." in nothing["note"]
+    assert "Values of `name` here: " in nothing["note"]
     assert "skills" in nothing["answer_shape"]
 
 

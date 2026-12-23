@@ -113,6 +113,7 @@ from control_plane.error_reports.seed import record_error_report
 from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
+    compared_values_words,
     expression_problem,
     missing_fields_words,
     select,
@@ -2130,8 +2131,10 @@ class ControlPlaneMcpServer:
                 "note": (
                     f"`{JMESPATH_ARGUMENT}` selected nothing. "
                     + (missing or "Every field it looked up exists: no item matched.")
-                    + " The answer's shape is below."
-                ),
+                    + " "
+                    + compared_values_words(selection.compared_values)
+                ).strip()
+                + " The answer's shape is below.",
             }
             # The most common slip, named when the expression shows it.
             hint = unquoted_value_hint(expression)

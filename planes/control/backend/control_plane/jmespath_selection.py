@@ -56,6 +56,9 @@ _SHAPE_ITEMS_MERGED = 20
 #: The missing fields one answer names; an expression rarely has more.
 _MISSING_FIELDS_NAMED = 10
 
+#: The values one compared field names when nothing matched.
+_COMPARED_VALUES_NAMED = 10
+
 #: How often one search is started: a child that ended before it read the answer said
 #: nothing about the expression, so it is started once more.
 _CHILD_STARTS = 2
@@ -64,12 +67,14 @@ _CHILD_STARTS = 2
 _CONCURRENT_SEARCHES = asyncio.Semaphore(4)
 
 #: The child: reads {"expression", "answer", "limit"} as JSON on standard input and
-#: writes one JSON object: {"missing_fields": [...], "selected": ...}, {"too_large": n}
-#: or {"problem": "..."}. It imports nothing but the standard library and jmespath.
+#: writes one JSON object: {"missing_fields": [...], "compared_values": {...},
+#: "selected": ...}, {"too_large": n} or {"problem": "..."}. It imports nothing but the standard library and jmespath.
 #:
 #: JMESPath answers null both for a field that is null and for one that does not exist.
 #: The interpreter below also notes each field of the expression that was looked up in
-#: at least one object and was a key of none of them.
+#: at least one object and was a key of none of them, and the values it met of each
+#: field a filter compares with a text: a wrong text matches nothing, like a right one
+#: that no item has.
 #:
 #: The child caps its own CPU time and address space as its first act. We do not set
 #: the limits with ``preexec_fn``: that runs Python in the forked copy of the control
@@ -86,7 +91,7 @@ import jmespath
 from jmespath.exceptions import JMESPathError
 from jmespath.visitor import TreeInterpreter
 request = json.load(sys.stdin)
-found, missed = set(), {{}}
+found, missed, compared = set(), {{}}, {{}}
 class NotingInterpreter(TreeInterpreter):
     def visit_field(self, node, value):
         if isinstance(value, dict):
@@ -95,6 +100,16 @@ class NotingInterpreter(TreeInterpreter):
             elif value and id(node) not in missed:
                 missed[id(node)] = (node["value"], list(value)[:{_SHAPE_KEYS_SHOWN}])
         return super().visit_field(node, value)
+    def visit_comparator(self, node, value):
+        left, right = node["children"]
+        if node["value"] == "eq" and left["type"] == "field" and right["type"] == "literal":
+            there = value.get(left["value"]) if isinstance(value, dict) else None
+            values = compared.setdefault(left["value"], [])
+            there = there[:80] if isinstance(there, str) else there
+            is_named = isinstance(there, (str, int, float)) and not isinstance(there, bool)
+            if is_named and there not in values and len(values) < {_COMPARED_VALUES_NAMED}:
+                values.append(there)
+        return super().visit_comparator(node, value)
 try:
     parsed = jmespath.compile(request["expression"]).parsed
     selected = NotingInterpreter().visit(parsed, request["answer"])
@@ -117,7 +132,11 @@ else:
             {{"name": name, "fields_there": fields_there}}
             for name, fields_there in list(missing.items())[:{_MISSING_FIELDS_NAMED}]
         ]
-        sys.stdout.write('{{"missing_fields":' + json.dumps(named) + ',"selected":' + text + "}}")
+        sys.stdout.write(
+            '{{"missing_fields":' + json.dumps(named)
+            + ',"compared_values":' + json.dumps(compared)
+            + ',"selected":' + text + "}}"
+        )
 """
 
 
@@ -138,6 +157,8 @@ class Selection(BaseModel):
 
     selected: Any
     missing_fields: list[MissingField]
+    #: By field compared with ``==``: the values the answer has there.
+    compared_values: dict[str, list[str | int | float]]
 
 
 def missing_fields_words(missing_fields: list[MissingField]) -> str:
@@ -149,6 +170,17 @@ def missing_fields_words(missing_fields: list[MissingField]) -> str:
         f"No such field here: {', '.join(f'`{name}`' for name in names)}. "
         f"Fields there: {', '.join(fields_there)}."
         for fields_there, names in by_fields_there.items()
+    )
+
+
+def compared_values_words(compared_values: dict[str, list[str | int | float]]) -> str:
+    """The values the answer has where a filter that matched nothing compared."""
+    return " ".join(
+        f"Values of `{field}` here: {', '.join(str(value) for value in values)}"
+        + (", ..." if len(values) >= _COMPARED_VALUES_NAMED else "")
+        + "."
+        for field, values in compared_values.items()
+        if values
     )
 
 

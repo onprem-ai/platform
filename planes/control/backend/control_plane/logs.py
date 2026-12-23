@@ -146,7 +146,7 @@ class LogSelector(BaseModel):
             "What this replica's containers print, live, never kept: newest lines, or since "
             "to until; each with UTC time. Replaced containers: gone. Without a pattern, "
             "answered health and metrics checks are left out and counted "
-            "(health_check_lines_left_out); pattern '.' keeps them. Needs replica running, inference node connected. Its start: deployment "
+            "(health_check_lines_left_out); any pattern reads them too ('.' = every line). Needs replica running, inference node connected. Its start: deployment "
             "log (console_log_stream_id)."
         ),
     )
@@ -396,11 +396,16 @@ class ReadLogAnswer(BaseModel):
         description=(
             "A replica's output read without a pattern: how many lines of health and "
             "metrics checks answered with 200 are not in lines. A failed check is never "
-            "left out. pattern '.' reads every line. 0 for every other log."
+            "left out. With any pattern nothing is left out ('.' reads every line). 0 for "
+            "every other log."
         ),
     )
     scanned_line_count: int = Field(
-        description="The lines read (after after_line_number): the whole rest of the log."
+        description=(
+            "The lines read (after after_line_number): the whole rest of a kept log; of a "
+            "host_log or a replica's output at most the newest "
+            f"{HOST_LOG_READ_MAXIMUM_LINES} of the window, so an older event can be outside."
+        )
     )
     truncated: bool = Field(description=(
             "Whether the answer holds less than was asked for. false with head_lines or "

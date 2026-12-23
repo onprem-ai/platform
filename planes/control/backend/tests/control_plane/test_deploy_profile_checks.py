@@ -842,7 +842,7 @@ async def test_the_gpu_count_is_judged_only_on_gpus_a_deploy_chose() -> None:
     )
     (finding,) = _problems(no_gpu, "replica.gpu-count")
     assert "no GPU was selected" in finding.message
-    assert "the GPU reservation is removed" in finding.message
+    assert "compose file has no GPU reservation" in finding.message
     assert finding.next_step == "select 2 GPU(s) for this replica"
 
 

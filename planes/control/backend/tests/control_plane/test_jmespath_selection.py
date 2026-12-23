@@ -13,6 +13,7 @@ from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
     JmespathSelectionInterrupted,
+    compared_values_words,
     expression_problem,
     missing_fields_words,
     select,
@@ -51,6 +52,19 @@ async def test_a_field_no_object_has_is_named_with_the_fields_there() -> None:
     assert missing_fields_words([missing]) == (
         "No such field here: `status`. Fields there: name, state, gpus."
     )
+
+
+async def test_a_filter_that_matches_nothing_names_the_values_there() -> None:
+    selection = await select(ANSWER, "nodes[?state=='offline'].name", maximum_characters=10_000)
+    assert selection.selected == []
+    assert selection.compared_values == {"state": ["connected", "lost"]}
+    assert compared_values_words(selection.compared_values) == (
+        "Values of `state` here: connected, lost."
+    )
+    answer = {"rows": [{"on": True}, {"on": None}, {}]}
+    flags = await select(answer, "rows[?on==`false`]", maximum_characters=10_000)
+    assert flags.selected == []
+    assert compared_values_words(flags.compared_values) == ""
 
 
 @pytest.mark.parametrize(

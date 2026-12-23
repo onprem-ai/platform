@@ -671,9 +671,9 @@ async def test_an_unknown_hardware_product_is_not_eligible_for_automatic_placeme
     ]
     assert proposal["proposed_replicas"] == []
     assert proposal["replicas_that_still_fit"] == 0
-    reason = proposal["nothing_fits_reason"]
-    assert reason.startswith("No replica fits: each needs 1 GPU(s) of one inference node with ")
-    assert "gpu-1: 0 of 1 GPUs can take it (An unknown hardware product" in reason
+    reason = proposal["automatic_placement_shortfall_reason"]
+    assert reason.startswith("No more replica fits: one needs 1 GPU(s) of one inference node, each with ")
+    assert "gpu-1: 0 of 1 GPUs are usable (An unknown hardware product" in reason
 
 
 async def test_an_inference_node_without_a_gpu_is_the_reason_nothing_fits(
@@ -688,7 +688,7 @@ async def test_an_inference_node_without_a_gpu_is_the_reason_nothing_fits(
     proposal = await _propose(api, replica_count_to_add=1)
 
     assert proposal["proposed_replicas"] == []
-    assert "gpu-1 has no GPU" in proposal["nothing_fits_reason"]
+    assert "gpu-1 has no GPU" in proposal["automatic_placement_shortfall_reason"]
 
 
 ATTRIBUTES_PROFILE_ID = "rtx6k/attributes"
@@ -1731,7 +1731,7 @@ async def test_a_drafted_gpu_is_not_offered_again_and_says_which_entry_holds_it(
     assert len(proposed_gpus) == 7
     assert proposal["replicas_that_still_fit"] == 0
     # Every replica asked for was placed: a full machine is no failure.
-    assert proposal["nothing_fits_reason"] is None
+    assert proposal["automatic_placement_shortfall_reason"] is None
 
 
 @pytest.mark.asyncio

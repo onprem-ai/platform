@@ -215,10 +215,11 @@ async def select(answer: Any, expression: str, *, maximum_characters: int) -> An
         default=str,
     ).encode("utf-8")
     async with _CONCURRENT_SEARCHES:
-        for _ in range(_CHILD_STARTS):
-            ended = await _search_in_child(request)
+        ended = await _search_in_child(request)
+        for _ in range(_CHILD_STARTS - 1):
             if ended.outcome is not None or ended.stopped_by_a_limit:
                 break
+            ended = await _search_in_child(request)
     outcome = ended.outcome
     if outcome is None:
         if ended.stopped_by_a_limit:

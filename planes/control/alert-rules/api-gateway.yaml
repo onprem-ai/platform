@@ -2,28 +2,61 @@
 # (api_gateway/gateway_metrics.py, pushed to VictoriaMetrics by the API
 # gateway).
 #
-# A single refusal is the API gateway working as designed: it shed load
-# instead of letting an engine degrade. These rules deliberately fire only
-# on a SUSTAINED nonzero rate -- a refusal rate that stays above zero for 15
-# minutes means limits are mistuned for real demand or demand now exceeds
-# capacity, not a brief self-resolving burst.
+# Every refusal rule selects the reasons its text explains, never the whole
+# onprem_ai_api_gateway_rejections_total: the counter also holds what only the client
+# can correct (client_disconnected, a wrong or missing API key, an unknown name), and a
+# text that names one cause for all of them sends the operator the wrong way. The
+# refusal rules carry no model name: the API gateway counts these reasons without one.
+#
+# A single refusal is no alert. The rules fire on a rate that stays above zero.
 groups:
   - name: api-gateway
     rules:
-      - alert: ApiGatewayRejectionsSustained
-        expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total[10m])) > 0
+      # The limit is per inference node (api_gateway/tunnel.py, MAX_CONCURRENT_REQUESTS),
+      # not per model, and is no setting.
+      - alert: ApiGatewayConcurrentRequestLimitReached
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="concurrency_budget"}[10m])) > 0
         for: 15m
         labels:
           severity: warning
         annotations:
-          summary: "Model {{ $labels.routing_model_id }} keeps refusing requests"
+          summary: "The API gateway refuses requests because an inference node has too many at once"
           description: >-
-            The API gateway has refused requests for model
-            {{ $labels.routing_model_id }} at a non-zero rate for 15 or
-            more minutes. One refusal is load shedding; a sustained rate
-            means the model's limits are mistuned for real demand, or
-            demand now exceeds what the model can serve. Check the model's
-            readiness and the refusal reasons on the usage page.
+            For 15 minutes or more, the API gateway has refused requests
+            because an inference node already carries 2000 requests at once,
+            the most the API gateway sends to one inference node. Clients get
+            HTTP 503 (concurrency_budget_exceeded) and can retry. Send fewer
+            requests at once, or run the model on more inference nodes.
+
+      # The control plane's own test requests are left out: a model they cannot reach
+      # raises the alerts on test requests.
+      - alert: ApiGatewayModelNotAvailable
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="model_not_available",api_gateway_key_name!="service-smoke-test"}[10m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Clients ask for a deployed model that cannot answer"
+          description: >-
+            For 15 minutes or more, clients have asked for a deployed model
+            that no running replica can serve. They get HTTP 503
+            (model_not_available). Find the model that is not serving on the
+            Status page, then start it again, or point the clients to
+            another model.
+
+      - alert: ApiGatewayApiKeyChecksFailing
+        expr: sum(rate(onprem_ai_api_gateway_rejections_total{reason="auth_unavailable"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API gateway refuses requests because it cannot check API gateway keys"
+          description: >-
+            For 5 minutes or more, the API gateway has refused requests
+            because it cannot reach the control plane's database to check
+            their API gateway keys. Clients get HTTP 503 (auth_unavailable),
+            also with a valid key. Check that the control plane's database
+            runs and that the API gateway can reach it.
 
       - alert: ApiGatewayFirstTokenDeadlinesSustained
         expr: sum by (routing_model_id) (rate(onprem_ai_api_gateway_rejections_total{reason="ttft_deadline"}[10m])) > 0

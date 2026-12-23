@@ -32,13 +32,13 @@
               data-testid="alerts-count-other"
               title="Show only the active alerts with another severity, or none declared"
               @click="alertListFilter = 'other'"
-            >{{ alertStateCounts.other }} Other</button></template><template v-if="alertStateCounts.held > 0">, <button
+            >{{ alertStateCounts.other }} Other</button></template>, <button
               type="button"
               class="font-medium text-muted-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               data-testid="alerts-count-held"
               title="Show only the acknowledged and silenced alerts"
               @click="alertListFilter = 'held'"
-            >{{ alertStateCounts.held }} Acknowledged or silenced</button></template>
+            >{{ alertStateCounts.held }} Acknowledged or silenced</button>
         </span>
       </div>
       <div class="flex items-center gap-2">

@@ -717,8 +717,9 @@ class _AlertInstanceRequest(BaseModel):
 
     labels: dict[str, str] = Field(
         min_length=1,
-        description="The active alert instance's labels, exactly as the alerts reads "
-        "answer them (the inference_node name label they add may stay in).",
+        description="The complete label set of one active alert instance, exactly as the "
+        "alerts reads answer it (the inference_node name label they add may stay in). "
+        "Names that one instance only: a part of its labels is refused with 404.",
     )
     comment: str = Field(
         default="",

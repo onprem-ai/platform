@@ -8,9 +8,10 @@ description: Which alert rules exist, which hardware each applies to, and how co
 
 A rule fires only on a signal the hardware actually produces. There is no per-model configuration: a GPU without a capability never produces that signal, and its alerts simply never fire. No false alarms, nothing to turn off.
 
-Two consequences worth knowing:
+Three consequences worth knowing:
 
 - **Absent never means zero.** A signal that does not exist for a GPU is missing entirely, not sent as zero. So "not supported" and "measured as healthy" can never be confused.
+- **What only a client can correct raises no alert.** A client that closes its connection before the answer, or sends a wrong API gateway key, is counted (`onprem_ai_api_gateway_rejections_total`, by `reason`), but it is no fault of the platform.
 - **Service-level alerts apply to every node**, whatever its GPUs: a test request walks the full serving path (control plane, API gateway, inference node, engine) for every deployed model, once per minute.
 
 ## Acknowledging and silencing an alert
@@ -110,7 +111,9 @@ An inference node keeps what happens on it as events on its own disk until the c
 
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
-| ApiGatewayRejectionsSustained | warning | The API gateway has refused requests for a model for 15+ minutes | Every node |
+| ApiGatewayConcurrentRequestLimitReached | warning | The API gateway has refused requests for 15+ minutes because an inference node already carries 2000 at once | Every node |
+| ApiGatewayModelNotAvailable | warning | Clients have asked for a deployed model that no running replica can serve for 15+ minutes | Every node |
+| ApiGatewayApiKeyChecksFailing | critical | The API gateway refuses requests because it cannot check their API gateway keys | Every node |
 | ApiGatewayFirstTokenDeadlinesSustained | warning | Requests keep producing no first token within the deadline | Every node |
 | ApiGatewayMetricsPushFailures | warning | The API gateway's metric samples are not reaching the metrics database | Every node |
 | ApiGatewayReplicaSelectionFallback | warning | The API gateway is choosing replicas at random because its routing component cannot decide; an error report names the cause | Every node |

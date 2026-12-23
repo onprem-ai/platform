@@ -77,6 +77,27 @@ sglang:realtime_tokens_total{dp_rank="0",mode="decode",tp_rank="0"} 42.0
 	requireCount(t, "Generated", counts.Generated, 42)
 }
 
+// An SGLang that does not state the effective counter states the same split in
+// its realtime counter (the lines are a 0.5.17 engine's own).
+func TestSGLangWithoutTheEffectiveCounterStatesTheSplitInTheRealtimeOne(t *testing.T) {
+	counts := parse(t, `sglang:realtime_tokens_total{engine_type="unified",mode="prefill_compute",model_name="m",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 10801.0
+sglang:realtime_tokens_total{engine_type="unified",mode="decode",model_name="m",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 2539.0
+sglang:realtime_tokens_total{engine_type="unified",mode="prefill_cache",model_name="m",moe_ep_rank="0",pp_rank="0",tp_rank="0"} 10274.0
+`)
+	requireCount(t, "PromptCached", counts.PromptCached, 10274)
+	requireCount(t, "PromptComputed", counts.PromptComputed, 10801)
+	requireCount(t, "Generated", counts.Generated, 2539)
+}
+
+// SGLang writes a mode only once it counted something: prompts computed and no
+// cache line yet is a cache that answered nothing, which is known.
+func TestSGLangBeforeItsFirstCacheHitHasAKnownZero(t *testing.T) {
+	counts := parse(t, `sglang:realtime_tokens_total{mode="prefill_compute",tp_rank="0"} 12.0
+`)
+	requireCount(t, "PromptCached", counts.PromptCached, 0)
+	requireCount(t, "PromptComputed", counts.PromptComputed, 12)
+}
+
 func TestAnEngineThatStatesNoTokenCountsHasNone(t *testing.T) {
 	counts := parse(t, "http_requests_total{handler=\"/v1/embeddings\"} 12.0\nvllm:prefix_cache_queries_total NaN\n")
 	if counts.PromptCached != nil || counts.PromptComputed != nil || counts.Generated != nil {

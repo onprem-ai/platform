@@ -4144,7 +4144,7 @@
     {
       "type": "timeseries",
       "title": "Prefix cache hit rate, by model",
-      "description": "Share of the input tokens that came from the prefix cache, as the answers to clients state it. A missing line means no answers, or an engine that does not state cached tokens in its answers.",
+      "description": "Share of the input tokens that came from the prefix cache, as the answers to clients state it. A missing line means no answers, or an engine that does not state cached tokens in its answers. SGLang 0.5.17 leaves out answers without any hit, so its line here is too high; the line by replica is exact.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

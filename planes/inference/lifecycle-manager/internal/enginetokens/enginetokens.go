@@ -216,9 +216,15 @@ func parseCounts(exposition io.Reader) (Counts, error) {
 		}
 		counts.PromptCached, counts.PromptComputed = &cached, &computed
 	}
+	// The effective counter leaves out prompts computed again after the engine
+	// interrupted a request. Not every SGLang release states it; the realtime
+	// counter's split is the same but for those.
 	if input := stated(sglangPrefill + " input"); input != nil {
 		cached := sums[sglangPrefill+" device_hit"] + sums[sglangPrefill+" host_hit"] + sums[sglangPrefill+" storage_hit"]
 		counts.PromptCached, counts.PromptComputed = &cached, input
+	} else if computed := stated(sglangRealtime + " prefill_compute"); computed != nil {
+		cached := sums[sglangRealtime+" prefill_cache"]
+		counts.PromptCached, counts.PromptComputed = &cached, computed
 	}
 	if decoded := stated(sglangRealtime + " decode"); decoded != nil {
 		counts.Generated = decoded

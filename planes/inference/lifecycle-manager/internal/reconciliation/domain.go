@@ -125,6 +125,9 @@ type healthCheck struct {
 	IntervalSeconds    float64
 	TimeoutSeconds     float64
 	StartPeriodSeconds float64
+	// StartPeriodRetries is how many failed checks in a row a READY container
+	// tolerates inside its start period; 0 means Retries applies there too.
+	StartPeriodRetries uint32
 	Retries            uint32
 }
 

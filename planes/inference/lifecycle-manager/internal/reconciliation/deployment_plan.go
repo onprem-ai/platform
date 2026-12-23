@@ -65,13 +65,18 @@ const planComposeProjectName = "deployment-plan"
 
 // The health check cadence a plan's containers get. A compose file's own
 // interval, timeout, retries and start_period are not read: the node runs
-// one cadence for every container, and the start period covers a large
-// model loading from disk before its server answers.
+// one cadence for every container. The start period is the first 20 minutes
+// after the container started. It covers a large model loading from disk
+// before its server answers, and an engine that answers its first check and
+// then goes silent while it finishes its start-up work on the first client
+// requests: a READY replica is failed after 12 failed checks in a row inside
+// the start period and after 6 later. A container that exited fails at once.
 const (
 	planHealthCheckIntervalSeconds    = 10
 	planHealthCheckTimeoutSeconds     = 5
-	planHealthCheckStartPeriodSeconds = 900
-	planHealthCheckRetries            = 3
+	planHealthCheckStartPeriodSeconds = 1200
+	planHealthCheckStartPeriodRetries = 12
+	planHealthCheckRetries            = 6
 )
 
 // planHealthURLPattern is the URL a plan's health check curls: a plain
@@ -947,6 +952,7 @@ func (t planTranslation) healthCheck(context string, value any) (*healthCheck, e
 			IntervalSeconds:    planHealthCheckIntervalSeconds,
 			TimeoutSeconds:     planHealthCheckTimeoutSeconds,
 			StartPeriodSeconds: planHealthCheckStartPeriodSeconds,
+			StartPeriodRetries: planHealthCheckStartPeriodRetries,
 			Retries:            planHealthCheckRetries,
 		}, nil
 	}

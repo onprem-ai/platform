@@ -65,7 +65,7 @@
             :show-in-flight="showInFlight"
           />
           <div v-if="showInFlight" class="mt-1 border-t border-border pt-1 text-[10px] text-muted-foreground">
-            in flight = median while busy
+            median in flight = only while busy
           </div>
         </SegmentTooltip>
       </div>

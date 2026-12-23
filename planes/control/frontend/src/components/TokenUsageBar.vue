@@ -97,7 +97,7 @@
           />
           <div class="mt-1 border-t border-border pt-1 text-[10px] text-muted-foreground">
             <div>avg includes idle time, max = busiest minute</div>
-            <div v-if="showInFlight">in flight = median while busy</div>
+            <div v-if="showInFlight">median in flight = only while busy</div>
           </div>
         </SegmentTooltip>
       </div>

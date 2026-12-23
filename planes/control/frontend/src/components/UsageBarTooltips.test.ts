@@ -65,11 +65,11 @@ describe('PassthroughRequestBar', () => {
   }
 
   it('shows every request and the median in flight', async () => {
-    expect(await requests(123.5, true)).toEqual(['698', 'requests', '124', 'in flight'])
+    expect(await requests(123.5, true)).toEqual(['698', 'requests', '124', 'median in flight'])
   })
 
   it('says when no request in flight was measured', async () => {
-    expect(await requests(null, true)).toEqual(['698', 'requests', 'N/A', 'in flight'])
+    expect(await requests(null, true)).toEqual(['698', 'requests', 'N/A', 'median in flight'])
   })
 
   it('leaves it out for one model or key', async () => {

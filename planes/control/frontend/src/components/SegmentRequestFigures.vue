@@ -22,7 +22,7 @@ const inFlight = computed(() => {
     <span class="text-muted-foreground">{{ totalRequests === 1 ? 'request' : 'requests' }}</span>
     <template v-if="showInFlight">
       <span class="text-right font-medium text-foreground">{{ inFlight }}</span>
-      <span class="text-muted-foreground">in flight</span>
+      <span class="text-muted-foreground">median in flight</span>
     </template>
   </div>
 </template>

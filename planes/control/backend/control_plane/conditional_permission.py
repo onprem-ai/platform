@@ -2,7 +2,7 @@
 
 ``require_permission`` declares the one permission every request to a route needs. A
 route that checks a second one in its body, for what some requests carry, declares it
-here, combined with ``admin_ui``: ``**admin_ui(conditional_permission(...))``. The MCP
+here, combined with ``admin_ui`` when a page calls it: ``**admin_ui(conditional_permission(...))``. The MCP
 endpoint reads it, so an agent learns before the call what the call will need.
 
 A module of its own, importing nothing from the control plane but the permission

@@ -533,10 +533,13 @@ async def duplicate_deploy_profile(
 
 @router.post(
     "/save-running-deploy-profile",
-    **admin_ui(
-        audited("deploy-profile.save-running"),
-        conditional_permission(Permission.INFERENCE_SERVICES_READ, "every call: it reads what the service runs"),
-    ),
+    # No admin_ui(): no page calls it.
+    openapi_extra={
+        **audited("deploy-profile.save-running")["openapi_extra"],
+        **conditional_permission(
+            Permission.INFERENCE_SERVICES_READ, "every call: it reads what the service runs"
+        )["openapi_extra"],
+    },
 )
 async def save_running_deploy_profile(
     save_request: SaveRunningDeployProfileRequest,

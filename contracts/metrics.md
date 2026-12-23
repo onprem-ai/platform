@@ -116,7 +116,7 @@ The inference API tunnel's session ends are counted on both sides, in families o
 | `onprem_ai_api_gateway_cache_reported_input_tokens_total` | counter | `operation`, `api`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_request_bytes_total` | counter | `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_response_bytes_total` | counter | `operation`, `routing_model_id`, `api_gateway_key_name` |
-| `onprem_ai_api_gateway_request_duration_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name`, `outcome` |
+| `onprem_ai_api_gateway_request_duration_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name`, `outcome` (that of `onprem_ai_api_gateway_requests_total`, or `client_disconnected`: how long a client waited that left before the response started) |
 | `onprem_ai_api_gateway_time_to_first_token_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_rejections_total` | counter | `reason`, `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_llm_d_router_prompt_tokens_total` | counter (the llm-d router's own: it starts again at zero with the router) | none |

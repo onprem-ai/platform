@@ -538,3 +538,42 @@ async def test_a_client_that_never_reads_the_whole_stream_is_counted_as_aborted(
     assert (
         'onprem_ai_api_gateway_in_flight_requests{operation="chat_completions"} 0.0' in exposition
     )
+
+
+def _waited(metrics: GatewayMetrics, seconds: float, reason: RejectionReason) -> None:
+    accounting = RequestAccounting(
+        metrics=metrics,
+        operation="chat_completions",
+        api="openai",
+        request_bytes=10,
+        started_at=time.perf_counter() - seconds,
+        api_gateway_key_name="operator-key",
+    )
+    accounting.record_routing_model("model-a")
+    accounting.rejected(reason)
+
+
+def test_how_long_a_client_waited_before_it_left_is_recorded() -> None:
+    """Many clients that leave after the same time are a client timeout: 300 seconds
+    falls into a bucket of its own, apart from a minute and from ten."""
+    metrics = GatewayMetrics()
+    _waited(metrics, 300.5, RejectionReason.CLIENT_DISCONNECTED)
+
+    labels = {
+        "operation": "chat_completions",
+        "routing_model_id": "model-a",
+        "api_gateway_key_name": "operator-key",
+        "outcome": "client_disconnected",
+    }
+    registry = metrics._registry
+    bucket = "onprem_ai_api_gateway_request_duration_seconds_bucket"
+    assert registry.get_sample_value(bucket, {**labels, "le": "300.0"}) == 0
+    assert registry.get_sample_value(bucket, {**labels, "le": "330.0"}) == 1
+    # Still one refusal and no handled request: it must not be counted twice.
+    assert "onprem_ai_api_gateway_requests_total{" not in metrics.render()
+
+
+def test_a_request_the_gateway_refused_records_no_duration() -> None:
+    metrics = GatewayMetrics()
+    _waited(metrics, 1, RejectionReason.CONCURRENCY_BUDGET)
+    assert "request_duration_seconds_bucket{" not in metrics.render()

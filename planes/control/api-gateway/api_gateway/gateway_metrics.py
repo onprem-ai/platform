@@ -438,8 +438,13 @@ class GatewayMetrics:
         )
         self.request_duration_seconds = Histogram(
             "onprem_ai_api_gateway_request_duration_seconds",
-            "Whole request duration, including the time a client spent streaming a response.",
+            "Whole request duration, including the time a client spent streaming a response. "
+            "`outcome` is that of onprem_ai_api_gateway_requests_total, or client_disconnected: "
+            "how long a client waited that left before the response started.",
             ("operation", "routing_model_id", "api_gateway_key_name", "outcome"),
+            # A model's answer takes seconds to minutes. 330 and 660 stand just above the
+            # common client timeouts of 5 and 10 minutes, so those stand out.
+            buckets=(1, 5, 10, 30, 60, 120, 300, 330, 600, 660),
             registry=self._registry,
         )
         self.time_to_first_token_seconds = Histogram(
@@ -757,6 +762,10 @@ class RequestAccounting:
             routing_model_id=self._routing_model_id,
             api_gateway_key_name=self._api_gateway_key_name,
         )
+        if reason is RejectionReason.CLIENT_DISCONNECTED and not self._closed:
+            # Only the time: requests_total does not count a refusal, rejections_total does.
+            self._outcome = reason.metrics_label
+            self._observe_duration()
         self._close()
 
     def wrapped(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
@@ -809,13 +818,16 @@ class RequestAccounting:
                 self._replica_selection,
             ).inc()
             self._metrics.sparklines.record_request(routing_model_id=self._routing_model_id)
-            self._metrics.request_duration_seconds.labels(
-                self.operation,
-                self._routing_model_id,
-                self._api_gateway_key_name,
-                self._outcome,
-            ).observe(time.perf_counter() - self._started_at)
+            self._observe_duration()
             self._close()
+
+    def _observe_duration(self) -> None:
+        self._metrics.request_duration_seconds.labels(
+            self.operation,
+            self._routing_model_id,
+            self._api_gateway_key_name,
+            self._outcome,
+        ).observe(time.perf_counter() - self._started_at)
 
     def _record_reported_usage(self, usage) -> None:  # type: ignore[no-untyped-def]
         """The engine's own token counts for this response, as it reported them."""

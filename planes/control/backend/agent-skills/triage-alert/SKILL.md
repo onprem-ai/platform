@@ -19,8 +19,8 @@ metadata:
   service, replica) and since when it fires. The group name says what to check.
 - The Watchdog alert always fires (the answer marks it as expected): it is the alerting
   heartbeat, never a problem.
-- An instance with a `silence` is acknowledged or silenced: someone knows it. Say so, by
-  whom, and with the note it carries.
+- An instance that carries a silence is acknowledged or silenced: someone knows it. Say
+  so, by whom, and with the note it carries.
 
 ## 2. Look up what the rule means
 

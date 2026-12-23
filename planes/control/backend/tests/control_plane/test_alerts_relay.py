@@ -698,7 +698,7 @@ class TestAcknowledgeAndSilence:
         assert services.silences is not None
         assert services.silences[0]["status"]["state"] == "expired"
         active = (await client.get("/api/v1/alerts/active")).json()
-        assert "silence" not in active["alerts"][0]
+        assert active["alerts"][0]["silence"] is None
 
     async def test_ending_an_unknown_silence_is_a_404_with_the_next_step(self, harness) -> None:
         client, _services = harness
@@ -756,7 +756,7 @@ class TestAcknowledgeAndSilence:
         client, services = harness
         services.silences = None
         body = (await client.get("/api/v1/alerts/active")).json()
-        assert "silence" not in body["alerts"][0]
+        assert body["alerts"][0]["silence"] is None
         assert "HTTP 404" in body["silence_state_error"]
 
 

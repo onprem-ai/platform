@@ -4,7 +4,7 @@ import functools
 import json
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from http.cookies import SimpleCookie
 
 import socketio
@@ -57,9 +57,6 @@ from control_plane.inference_node_usage_history import (
     InferenceNodeUsageHistorySnapshot,
 )
 from control_plane.inference_nodes import InferenceNodeResponse, read_inference_nodes
-from control_plane.software_updates.connection_status import (
-    reconnecting_operator_connection_status,
-)
 from control_plane.inference_service_inventory import (
     InferenceServiceInventorySnapshot,
     build_inference_service_inventory,
@@ -837,6 +834,12 @@ async def _build_inference_service_inventory() -> InferenceServiceInventorySnaps
     interval=lambda: settings.inference_node_inventory_interval_seconds,
 )
 async def _build_inference_node_inventory() -> InferenceNodeInventorySnapshot:
+    """Every registered node as the inference node list answers it, with its live numbers.
+
+    The telemetry only fills ``stats``. The connection status is the list's, read from
+    the node's session: a late sample never changes it, so this channel and the list
+    cannot disagree about whether a node is connected.
+    """
     if _telemetry_cache is None:
         raise RuntimeError("Socket.IO telemetry cache is not configured")
     async with session_factory() as database_session:
@@ -850,25 +853,6 @@ async def _build_inference_node_inventory() -> InferenceNodeInventorySnapshot:
         inference_node_id = str(inference_node.inference_node_id)
         telemetry = telemetry_by_inference_node_id.get(inference_node_id)
         overview = _keyed_overview(inference_node)
-        last_reported_at = overview.last_contact_at or overview.latest_snapshot_at
-        latest_live_observation_at = (
-            datetime.fromisoformat(telemetry["cached_at"])
-            if telemetry is not None
-            else last_reported_at or datetime.min.replace(tzinfo=UTC)
-        )
-        if overview.connection_status == "connected" and latest_live_observation_at < (
-            datetime.now(UTC)
-            - timedelta(seconds=settings.inference_node_reconnecting_after_seconds)
-        ):
-            overview = overview.model_copy(
-                update={
-                    "connection_status": "reconnecting",
-                    "operator_connection_status": reconnecting_operator_connection_status(
-                        overview.display_name
-                    ),
-                    "scheduling_eligible": False,
-                }
-            )
         inference_nodes_by_id[inference_node_id] = InferenceNodeInventoryEntry(
             inference_node_id=inference_node_id,
             overview=overview,

@@ -57,12 +57,11 @@ async def get_documentation_index(
 
 @router.get("/search")
 async def search_documentation(
-    words: str = Query(
+    query: str = Query(
         min_length=1,
         max_length=200,
-        description="The words to find, for example 'maximum queue'. A section matches when it "
-        "holds every word, in any order; case does not count, and a word also matches inside "
-        "a longer one",
+        description="The words to find, for example 'maximum queue': two or three telling ones, "
+        "in any order. Case does not count, and a word also matches inside a longer one",
     ),
     limit: int = Query(
         default=10, ge=1, le=50, description="How many sections to answer at most; `total` counts all"
@@ -71,14 +70,14 @@ async def search_documentation(
 ) -> DocumentationSearch:
     """The sections of the operator documentation that hold every one of the words, best
     match first: sections with the words as a phrase, then sections with a word in the
-    heading. Each match names its document and its section number, which `content` reads,
-    and shows the line that matches. No match answers an empty list: search with fewer or
-    other words, or read the index.
+    heading. When no section holds every word, those that hold the most, each with its
+    ``missing_words``. Each match names its document and its section number, which `content` reads,
+    and shows the line that matches. An empty list: no section holds any of the words.
     """
     try:
         # Reads every published document from disk.
         return await asyncio.to_thread(
-            search_documents, DOCUMENTATION_DIRECTORY, words, limit=limit
+            search_documents, DOCUMENTATION_DIRECTORY, query, limit=limit
         )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error

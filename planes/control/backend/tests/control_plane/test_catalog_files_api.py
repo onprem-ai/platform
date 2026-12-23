@@ -6,6 +6,7 @@ duplicate copies a real directory, and a change against an old revision is refus
 The import that follows a change is recorded, not run: it is tested on its own.
 """
 
+import hashlib
 import base64
 import subprocess
 import uuid
@@ -342,6 +343,7 @@ async def test_a_binary_file_is_committed_and_read_back_byte_for_byte(
     assert answer["content"] is None
     assert answer["content_base64"] == encoded
     assert (answer["size_bytes"], answer["media_type"]) == (len(content), media_type)
+    assert answer["sha256"] == hashlib.sha256(content).hexdigest()
 
 
 @pytest.mark.parametrize(

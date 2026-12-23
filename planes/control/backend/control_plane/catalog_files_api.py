@@ -10,6 +10,7 @@ carries the new revision and the catalog's import outcome.
 """
 
 import base64
+import hashlib
 import logging
 import posixpath
 from http import HTTPStatus
@@ -97,6 +98,8 @@ class RepositoryFileContent(BaseModel):
     model_catalog_revision_id: str
     path: str
     size_bytes: int
+    #: SHA-256 of the file's bytes, hexadecimal: compares two files without their content.
+    sha256: str
     #: The file as text; null for a file that is not UTF-8 text.
     content: str | None
     #: The bytes of a file that is not UTF-8 text, base64-encoded; null for a text file.
@@ -363,6 +366,7 @@ async def read_catalog_file(
         model_catalog_revision_id=commit,
         path=path,
         size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
         content=text,
         content_base64=base64.b64encode(content).decode("ascii") if text is None else None,
         media_type=media_type_of_bytes(content) if text is None else None,

@@ -129,7 +129,7 @@ class TestContent:
 
 class TestSearch:
     async def test_a_match_names_the_section_that_content_reads(self, harness) -> None:
-        response = await harness.get("/api/docs/search", params={"words": "Realm KEYCLOAK"})
+        response = await harness.get("/api/docs/search", params={"query": "Realm KEYCLOAK"})
         assert response.status_code == 200, response.text
         found = response.json()
         assert 1 <= len(found["matches"]) <= found["total"]
@@ -143,14 +143,21 @@ class TestSearch:
         assert match["line"].strip("…") in " ".join(read.json()["content"].split("\n"))
 
     async def test_no_match_is_an_empty_answer_and_blank_words_are_refused(self, harness) -> None:
-        nothing = await harness.get("/api/docs/search", params={"words": "___probe___"})
+        nothing = await harness.get("/api/docs/search", params={"query": "___probe___"})
         assert nothing.json() == {"matches": [], "total": 0}
-        blank = await harness.get("/api/docs/search", params={"words": "   "})
+        blank = await harness.get("/api/docs/search", params={"query": "   "})
         assert blank.status_code == 422
         assert "at least one word" in blank.json()["detail"]
 
+    async def test_without_a_full_match_the_closest_sections_name_what_they_lack(self, harness) -> None:
+        answer = await harness.get("/api/docs/search", params={"query": "keycloak realm ___probe___"})
+        found = answer.json()
+        assert found["total"] >= 1
+        assert {tuple(match["missing_words"]) for match in found["matches"]} == {("___probe___",)}
+        assert "keycloak.md" in {match["file"] for match in found["matches"]}
+
     async def test_a_page_of_matches_is_a_short_answer(self, harness) -> None:
-        answer = await harness.get("/api/docs/search", params={"words": "the"})
+        answer = await harness.get("/api/docs/search", params={"query": "the"})
         found = answer.json()
         assert len(found["matches"]) == 10 and found["total"] > 50
         assert len(answer.text) < 10 * 700

@@ -179,6 +179,9 @@ class DocumentationSearchMatch(BaseModel):
     )
     heading: str = Field(description="The section's heading; 'intro' for the text before the first.")
     line: str = Field(description="The line of the section that matches best, shortened.")
+    missing_words: list[str] = Field(
+        description="The searched words the section does not hold: empty when it holds every one."
+    )
 
 
 class DocumentationSearch(BaseModel):
@@ -365,7 +368,8 @@ def _matching_line(text: str, phrase: str, words: list[str]) -> str:
 
 
 def search_documents(docs_dir: Path, query: str, *, limit: int) -> DocumentationSearch:
-    """The sections of the published documents that hold every word of ``query``.
+    """The sections of the published documents that hold every word of ``query``, or, when
+    none does, those that hold the most of them, each naming the words it lacks.
 
     Case does not count, and a word matches inside a longer one ("restart" finds
     "restarts"). The document's title and the section's heading count as part of the
@@ -376,7 +380,7 @@ def search_documents(docs_dir: Path, query: str, *, limit: int) -> Documentation
     if not words:
         raise ValueError("the search text is empty; give at least one word")
     phrase = " ".join(words)
-    found: list[tuple[tuple[bool, bool], DocumentationSearchMatch]] = []
+    found: list[tuple[tuple[int, bool, bool], DocumentationSearchMatch]] = []
     for group in list_docs_groups(docs_dir):
         for summary in group.documents:
             document = read_document(docs_dir, group.name, summary.file, summary.topic)
@@ -387,13 +391,14 @@ def search_documents(docs_dir: Path, query: str, *, limit: int) -> Documentation
             for section in sections_of(document.content):
                 text = document.content[section.start : section.end]
                 folded = f"{document.title}\n{text}".casefold()
-                if not all(word in folded for word in words):
+                missing = [word for word in dict.fromkeys(words) if word not in folded]
+                if len(missing) == len(set(words)):
                     continue
                 in_phrase = phrase in " ".join(folded.split())
                 in_heading = any(word in section.title.casefold() for word in words)
                 found.append(
                     (
-                        (not in_phrase, not in_heading),
+                        (len(missing), not in_phrase, not in_heading),
                         DocumentationSearchMatch(
                             group=group.name,
                             topic=summary.topic,
@@ -402,10 +407,13 @@ def search_documents(docs_dir: Path, query: str, *, limit: int) -> Documentation
                             section=section.number,
                             heading=section.title,
                             line=_matching_line(text, phrase, words),
+                            missing_words=missing,
                         ),
                     )
                 )
     found.sort(key=lambda each: each[0])
+    # Only the best there is: sections with fewer of the words are noise beside them.
+    found = [each for each in found if each[0][0] == found[0][0][0]]
     return DocumentationSearch(matches=[match for _, match in found[:limit]], total=len(found))
 
 

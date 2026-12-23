@@ -1,7 +1,7 @@
 ---
 title: Measuring model performance
 order: 20
-description: Benchmark a replica, the three text generation workloads and their concurrency levels, a run at chosen levels only, the OCR, decision and coding workloads, and the benchmark files a profile keeps.
+description: Benchmark a replica, the three text generation workloads and their concurrency levels, a run at chosen levels only, the embedding, OCR, decision and coding workloads, and the benchmark files a profile keeps.
 ---
 
 A benchmark measures one replica under a known load and answers its throughput and latency at every concurrency level. A profile keeps each full run as a file, and the model's page shows the newest one. This guide says how a run works and what each workload measures. How to choose between settings with short runs is in [Optimizing model deployments](./optimizing-model-deployments.md).
@@ -35,6 +35,15 @@ One run measures one kind of workload and writes one benchmark file of that kind
 ## Chosen levels only
 
 A run measures only the levels you name when `concurrency_levels` lists them, for example `[1, 8, 32]`, with `workloads` naming the workloads and `requests_per_level` (at least 4) setting how many requests each level measures. Such a run takes minutes, not an hour: it is the probe that decides one round of [Optimizing model deployments](./optimizing-model-deployments.md), "The probe". It offers no benchmark file to commit, and it never stands in for a full benchmark on a model's page.
+
+## The embedding benchmark
+
+An embedding model answers a vector, not text, so it has workloads of its own. A model whose deploy profile declares `model.capabilities.embedding` runs both when you name none:
+
+- `embed-text-query/1.0.0`: a user's search question of 32 tokens, one per request, at 1 to 128 requests in flight.
+- `embed-text-indexing/1.1.0`: document chunks of 500 tokens, 32 per request, at 1 to 64 requests in flight, as when documents are loaded into a vector store.
+
+The earlier `embed-text-indexing/1.0.0` runs only when you name it. Do not use it on a model with a context of 512 tokens: its chunks have 512 tokens, and with the model's special tokens they no longer fit.
 
 ## The OCR benchmark
 

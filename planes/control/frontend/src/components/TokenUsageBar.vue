@@ -91,7 +91,7 @@
           </div>
           <SegmentRequestFigures
             :total-requests="flatSegments[hoveredIdx].speed.total_requests"
-            :median-in-flight="flatSegments[hoveredIdx].speed.median_requests_in_flight"
+            :median-in-flight="flatSegments[hoveredIdx].speed.median_requests_in_flight_while_busy"
             :show-in-flight="showInFlight"
             class="mt-1 border-t border-border pt-1"
           />

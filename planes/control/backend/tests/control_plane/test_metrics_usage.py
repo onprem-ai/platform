@@ -366,7 +366,7 @@ async def test_usage_reports_total_requests_and_the_median_in_flight(
 
     def medians(series: dict[str, Any]) -> set[float | None]:
         return {
-            segment["median_requests_in_flight"]
+            segment["median_requests_in_flight_while_busy"]
             for day in series["days"]
             for segment in day["segments"]
         }
@@ -479,7 +479,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
     # The request count carries every status class -- the bar is total traffic -- while
     # the status totals carry the three the response models; a 3xx is real traffic that
     # belongs to no status field.
-    assert _summed(paddleocr, "request_count") == 111
+    assert _summed(paddleocr, "answered_requests") == 111
 
     key_series = body["by_api_gateway_key_name"][0]
     assert key_series["api_gateway_key_name"] == "ops-key"
@@ -487,7 +487,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
 
     assert body["by_status"]["status_2xx"] == 10
     assert body["by_status"]["status_5xx"] == 2
-    assert _summed(body["by_status"], "request_count") == 111
+    assert _summed(body["by_status"], "answered_requests") == 111
 
 
 GPU_POWER_QUERY = (

@@ -195,7 +195,7 @@ class TokenSegment(BaseModel):
 
     ``total_requests`` counts every request, the refused ones included: the number the
     unsuccessful requests timeline takes its percentage of. For
-    ``median_requests_in_flight`` see ``_median_in_flight_query``; None when no sample
+    ``median_requests_in_flight_while_busy`` see ``_median_in_flight_query``; None when no sample
     found a request in flight, and in the series of one model or key, for which the
     gateway does not record it.
     """
@@ -203,7 +203,7 @@ class TokenSegment(BaseModel):
     model_config = _STRICT
 
     total_requests: float
-    median_requests_in_flight: float | None
+    median_requests_in_flight_while_busy: float | None
     input_tokens: float
     output_tokens: float
     average_input_tokens_per_second: float
@@ -260,7 +260,7 @@ class TokenUsageResponse(BaseModel):
 def _create_empty_token_segment() -> TokenSegment:
     return TokenSegment(
         total_requests=0,
-        median_requests_in_flight=None,
+        median_requests_in_flight_while_busy=None,
         input_tokens=0,
         output_tokens=0,
         average_input_tokens_per_second=0,
@@ -323,7 +323,7 @@ def _add_total_requests(segment: "TokenSegment | PassthroughRequestSegment", val
 def _set_median_in_flight(
     segment: "TokenSegment | PassthroughRequestSegment", value: float
 ) -> None:
-    segment.median_requests_in_flight = value
+    segment.median_requests_in_flight_while_busy = value
 
 
 def _total_requests_query(label: str, operations: str, segment_minutes: int) -> str:
@@ -523,15 +523,15 @@ LLM_OPERATION_SELECTOR = 'operation!~"passthrough_route|debug"'
 class PassthroughRequestSegment(BaseModel):
     """Request counts for one time segment.
 
-    ``request_count`` is the answered requests, ``total_requests`` every request, the
-    refused ones included. ``median_requests_in_flight`` as in ``TokenSegment``.
+    ``answered_requests`` is the answered requests, ``total_requests`` every request, the
+    refused ones included. ``median_requests_in_flight_while_busy`` as in ``TokenSegment``.
     """
 
     model_config = _STRICT
 
-    request_count: float
+    answered_requests: float
     total_requests: float
-    median_requests_in_flight: float | None
+    median_requests_in_flight_while_busy: float | None
 
 
 class PassthroughRequestDayData(SegmentGridDay[PassthroughRequestSegment]):
@@ -604,12 +604,12 @@ STATUS_CLASS_FIELD_BY_FIRST_DIGIT: dict[str, str] = {
 
 def _create_empty_passthrough_request_segment() -> PassthroughRequestSegment:
     return PassthroughRequestSegment(
-        request_count=0, total_requests=0, median_requests_in_flight=None
+        answered_requests=0, total_requests=0, median_requests_in_flight_while_busy=None
     )
 
 
-def _add_request_count(segment: PassthroughRequestSegment, value: float) -> None:
-    segment.request_count += value
+def _add_answered_requests(segment: PassthroughRequestSegment, value: float) -> None:
+    segment.answered_requests += value
 
 
 def _sum_status_class_totals(vm_result: list[dict]) -> dict[str, float]:
@@ -695,7 +695,7 @@ async def get_passthrough_request_usage(
             aggregate_days, _create_empty_passthrough_request_segment
         )
         fill_segment_grid(
-            model_days, model_series, local_tz, segment_minutes, _add_request_count
+            model_days, model_series, local_tz, segment_minutes, _add_answered_requests
         )
         fill_segment_grid(
             model_days,
@@ -718,7 +718,7 @@ async def get_passthrough_request_usage(
         key_days = copy_grid_with_empty_segments(
             aggregate_days, _create_empty_passthrough_request_segment
         )
-        fill_segment_grid(key_days, key_series, local_tz, segment_minutes, _add_request_count)
+        fill_segment_grid(key_days, key_series, local_tz, segment_minutes, _add_answered_requests)
         fill_segment_grid(
             key_days,
             filter_series_by_label(requests_by_key, "api_gateway_key_name", key_name),
@@ -740,7 +740,7 @@ async def get_passthrough_request_usage(
         aggregate_days, _create_empty_passthrough_request_segment
     )
     fill_segment_grid(
-        aggregate_request_days, vm_model_result, local_tz, segment_minutes, _add_request_count
+        aggregate_request_days, vm_model_result, local_tz, segment_minutes, _add_answered_requests
     )
     fill_segment_grid(
         aggregate_request_days, requests_by_model, local_tz, segment_minutes, _add_total_requests

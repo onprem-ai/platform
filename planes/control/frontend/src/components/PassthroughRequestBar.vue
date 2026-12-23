@@ -141,7 +141,7 @@ const flatSegments = computed<FlatRequestSegment[]>(() => {
         date: day.date,
         segIdx: actualIdx,
         requestCount: seg.total_requests,
-        medianInFlight: seg.median_requests_in_flight,
+        medianInFlight: seg.median_requests_in_flight_while_busy,
         isGroupStart,
       })
     }

@@ -30,7 +30,7 @@ describe('TokenUsageBar', () => {
         segmentMinutes: 30,
         days: day({
           total_requests: 698,
-          median_requests_in_flight: null,
+          median_requests_in_flight_while_busy: null,
           input_tokens: 720_000,
           output_tokens: 36,
           average_input_tokens_per_second: 400,
@@ -57,7 +57,7 @@ describe('PassthroughRequestBar', () => {
       props: {
         segmentMinutes: 30,
         showInFlight,
-        days: day({ request_count: 690, total_requests: 698, median_requests_in_flight: medianInFlight }),
+        days: day({ answered_requests: 690, total_requests: 698, median_requests_in_flight_while_busy: medianInFlight }),
       },
     })
     await wrapper.get('.cursor-default').trigger('mouseenter')

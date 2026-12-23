@@ -50,6 +50,7 @@
             label="Tokens"
             :days="tokenUsage.by_type.days"
             :segment-minutes="tokenUsage.segment_minutes"
+            show-in-flight
           />
         </div>
         <div>

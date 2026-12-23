@@ -142,6 +142,7 @@
               :segment-minutes="tokenUsage.segment_minutes"
               :log-scale="logScale"
               :compute-units="computeUnits"
+              show-in-flight
             />
             <KvCacheUsageBar
               v-if="showKvCache && kvCacheUtilization"
@@ -169,6 +170,7 @@
               :status2xx="passthroughRequestUsage.by_status.status_2xx"
               :status4xx="passthroughRequestUsage.by_status.status_4xx"
               :status5xx="passthroughRequestUsage.by_status.status_5xx"
+              show-in-flight
             />
             <UnsuccessfulRequestsBar
               v-if="showUnsuccessfulRequests"

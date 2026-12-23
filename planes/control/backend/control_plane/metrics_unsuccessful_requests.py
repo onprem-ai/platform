@@ -301,8 +301,8 @@ def _build_range_queries(segment_minutes: int) -> tuple[str, str, str, str]:
     """The window's range queries: the refusals and the answered requests, each by model
     and by key. Grouping by ``operation`` too lets one answer serve both families."""
     window = f"[{segment_minutes}m]"
-    refusals = f"(increase(onprem_ai_api_gateway_rejections_total{window}))"
-    answered = f"(increase(onprem_ai_api_gateway_requests_total{window}))"
+    refusals = f"(increase_pure(onprem_ai_api_gateway_rejections_total{window}))"
+    answered = f"(increase_pure(onprem_ai_api_gateway_requests_total{window}))"
     return (
         f"sum by (routing_model_id, operation, reason) {refusals}",
         f"sum by (routing_model_id, operation, status_class, outcome) {answered}",

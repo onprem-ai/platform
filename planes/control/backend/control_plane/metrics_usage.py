@@ -4,13 +4,14 @@ Four reads, each answering one chart family from VictoriaMetrics, where the API
 gateway pushes its own counters and the inference nodes push their compute device
 series through vmagent:
 
-- ``gateway/token-usage``: tokens the engines reported, by routing model and by API
-  gateway key, as the page's LLM bars.
+- ``gateway/token-usage``: tokens the engines reported and the average and highest
+  tokens per second, by routing model and by API gateway key, as the page's LLM bars.
 - ``gateway/passthrough-request-usage``: requests that did not travel the ``/v1`` inference
   APIs -- the passthrough paths and the debug paths -- by routing model and key, with a
   2xx/4xx/5xx split summed server-side so the page renders and aggregates nothing.
-- ``gpu/power-usage``: Watt-hours per segment summed across every compute device in the
-  inference plane, from the watt gauge each node's exposition carries.
+- ``gpu/power-usage``: Watt-hours and the average and highest draw per segment, summed
+  across every compute device in the inference plane, from the watt gauge each node's
+  exposition carries.
 - ``gateway/kv-cache-utilization``: the KV cache utilization the API gateway polls from
   each replica's engine, averaged across replicas and per routing model.
 
@@ -22,14 +23,16 @@ span, the still-running newest segment included (``metrics_segment_grid``). The 
 """
 
 import asyncio
+import math
 from collections.abc import Callable
-from datetime import UTC, datetime, tzinfo
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import require_permission
@@ -43,7 +46,21 @@ from control_plane.metrics_segment_grid import (
     copy_grid_with_empty_segments,
     fill_segment_grid,
 )
+from control_plane.hardware_inventory import (
+    ComputeDeviceKind,
+    node_hardware_inventory_from_storage,
+)
+from control_plane.inference_node_administrative_state import (
+    InferenceNodeAdministrativeState,
+)
+from control_plane.log_expectations import log_expected_exception
+from control_plane.models import InferenceNodeRow
 from control_plane.settings_api import read_stored_timezone
+from control_plane.telemetry import (
+    InferenceNodeTelemetryCache,
+    gpu_power_limit_enforced_watts,
+    read_latest_telemetry,
+)
 from control_plane.victoria_metrics import (
     USAGE_QUERY_TIMEOUT_SECONDS,
     VictoriaMetricsQueries,
@@ -169,12 +186,30 @@ def filter_series_by_label(vm_result: list[dict], label_name: str, label_value: 
 
 
 class TokenSegment(BaseModel):
-    """Token counts the engines reported for one time segment."""
+    """Token counts the engines reported for one time segment, and how fast they came.
+
+    The average is over the whole segment, idle time included (for the segment still
+    running: over the minutes elapsed). The maximum is the segment's busiest minute. The
+    gateway counts a request's tokens when its answer ends, so a long answer's tokens
+    all fall into its last minute.
+
+    ``total_requests`` counts every request, the refused ones included: the number the
+    unsuccessful requests timeline takes its percentage of. For
+    ``median_requests_in_flight_while_busy`` see ``_median_in_flight_query``; None when no sample
+    found a request in flight, and in the series of one model or key, for which the
+    gateway does not record it.
+    """
 
     model_config = _STRICT
 
+    total_requests: float
+    median_requests_in_flight_while_busy: float | None
     input_tokens: float
     output_tokens: float
+    average_input_tokens_per_second: float
+    maximum_input_tokens_per_second: float
+    average_output_tokens_per_second: float
+    maximum_output_tokens_per_second: float
 
 
 class TokenDayData(SegmentGridDay[TokenSegment]):
@@ -223,7 +258,107 @@ class TokenUsageResponse(BaseModel):
 
 
 def _create_empty_token_segment() -> TokenSegment:
-    return TokenSegment(input_tokens=0, output_tokens=0)
+    return TokenSegment(
+        total_requests=0,
+        median_requests_in_flight_while_busy=None,
+        input_tokens=0,
+        output_tokens=0,
+        average_input_tokens_per_second=0,
+        maximum_input_tokens_per_second=0,
+        average_output_tokens_per_second=0,
+        maximum_output_tokens_per_second=0,
+    )
+
+
+def _elapsed_minutes(window: SegmentQueryWindow) -> int:
+    """The minutes of the still-running newest segment so far, the current one counted
+    whole: the maximum is read in whole minutes, so an average over the same minutes can
+    never exceed it."""
+    segment = timedelta(minutes=window.segment_minutes)
+    elapsed = (window.grid_end_utc - window.grid_start_utc) % segment
+    return max(1, math.ceil(elapsed / timedelta(minutes=1)))
+
+
+def _fill_token_series(
+    days: list[TokenDayData],
+    token_counts: list[dict],
+    busiest_minutes: list[dict],
+    request_counts: list[dict],
+    window: SegmentQueryWindow,
+    local_tz: tzinfo,
+) -> None:
+    """Fill one row's grid: its counts, its busiest minutes, and the averages from the
+    counts."""
+    fill_segment_grid(
+        days, request_counts, local_tz, window.segment_minutes, _add_total_requests
+    )
+    for token_type in ("input", "output"):
+        _fill_token_segments(days, token_counts, token_type, local_tz, window.segment_minutes)
+
+    def set_maximum(token_type: str) -> Callable[[TokenSegment, float], None]:
+        field = f"maximum_{token_type}_tokens_per_second"
+        return lambda segment, tokens: setattr(segment, field, tokens / 60)
+
+    for token_type in ("input", "output"):
+        fill_segment_grid(
+            days,
+            filter_series_by_label(busiest_minutes, "token_type", token_type),
+            local_tz,
+            window.segment_minutes,
+            set_maximum(token_type),
+        )
+
+    segments = [segment for day in days for segment in day.segments]
+    for index, segment in enumerate(segments):
+        is_running = index == len(segments) - 1
+        seconds = 60 * (_elapsed_minutes(window) if is_running else window.segment_minutes)
+        segment.average_input_tokens_per_second = segment.input_tokens / seconds
+        segment.average_output_tokens_per_second = segment.output_tokens / seconds
+
+
+def _add_total_requests(segment: "TokenSegment | PassthroughRequestSegment", value: float) -> None:
+    segment.total_requests += value
+
+
+def _set_median_in_flight(
+    segment: "TokenSegment | PassthroughRequestSegment", value: float
+) -> None:
+    segment.median_requests_in_flight_while_busy = value
+
+
+def _total_requests_query(label: str, operations: str, segment_minutes: int) -> str:
+    """Every request, answered or refused: the gateway counts the two in two series."""
+    return (
+        f"sum by ({label}) (increase_pure("
+        '{__name__=~"onprem_ai_api_gateway_(requests|rejections)_total",'
+        f"{operations}}}[{segment_minutes}m]))"
+    )
+
+
+def _median_in_flight_query(operations: str, segment_minutes: int) -> str:
+    """The median number of requests in flight over the moments that had any.
+
+    Idle moments are left out: with them the median of every segment that was busy for
+    less than half its length is 0, whatever the load was. The gateway pushes the gauge
+    every 15 seconds, so a request shorter than that may be in no sample. The 6-hour
+    segments are read once a minute: at 15 seconds, 30 days are more points than
+    VictoriaMetrics allows in one subquery.
+    """
+    sample_step = "15s" if segment_minutes <= 30 else "1m"
+    return (
+        f"median_over_time((sum(onprem_ai_api_gateway_in_flight_requests{{{operations}}}) > 0)"
+        f"[{segment_minutes}m:{sample_step}])"
+    )
+
+
+def _busiest_minute_query(labels: str, segment_minutes: int) -> str:
+    """The most tokens in one minute of each segment. Summed inside, over the row's own
+    labels: the maxima of two models rarely fall into the same minute, so they cannot be
+    added up afterwards."""
+    return (
+        f"max_over_time(sum by ({labels}) "
+        f"(increase_pure(onprem_ai_api_gateway_tokens_total[1m]))[{segment_minutes}m:1m])"
+    )
 
 
 def _fill_token_segments(
@@ -258,7 +393,8 @@ async def get_token_usage(
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
 ) -> TokenUsageResponse:
-    """Tokens the engines reported, broken down by routing model and by API gateway key.
+    """Tokens the engines reported and the average and highest tokens per second, broken
+    down by routing model and by API gateway key.
 
     The counts are the engines' own usage reports, which the gateway reads out of the
     responses it forwards; the series are grouped by the labels the gateway records
@@ -271,14 +407,34 @@ async def get_token_usage(
     queries = victoria_metrics_or_503(request)
     query_by_model_type = (
         f"sum by (routing_model_id, token_type) "
-        f"(increase(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
+        f"(increase_pure(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
     )
     query_by_key_type = (
         f"sum by (api_gateway_key_name, token_type) "
-        f"(increase(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
+        f"(increase_pure(onprem_ai_api_gateway_tokens_total[{segment_minutes}m]))"
     )
-    vm_result, vm_key_result = await _gather_queries(
-        queries, (query_by_model_type, query_by_key_type), window
+    (
+        vm_result,
+        vm_key_result,
+        busiest_minutes,
+        busiest_minutes_by_model,
+        busiest_minutes_by_key,
+        requests_by_model,
+        requests_by_key,
+        median_in_flight,
+    ) = await _gather_queries(
+        queries,
+        (
+            query_by_model_type,
+            query_by_key_type,
+            _busiest_minute_query("token_type", segment_minutes),
+            _busiest_minute_query("routing_model_id, token_type", segment_minutes),
+            _busiest_minute_query("api_gateway_key_name, token_type", segment_minutes),
+            _total_requests_query("routing_model_id", LLM_OPERATION_SELECTOR, segment_minutes),
+            _total_requests_query("api_gateway_key_name", LLM_OPERATION_SELECTOR, segment_minutes),
+            _median_in_flight_query(LLM_OPERATION_SELECTOR, segment_minutes),
+        ),
+        window,
     )
 
     aggregate_days = build_usage_grid(
@@ -291,24 +447,38 @@ async def get_token_usage(
             aggregate_days, _create_empty_token_segment
         )
         model_series = filter_series_by_label(vm_result, "routing_model_id", routing_model_id)
-        _fill_token_segments(model_days, model_series, "input", local_tz, segment_minutes)
-        _fill_token_segments(model_days, model_series, "output", local_tz, segment_minutes)
+        model_maxima = filter_series_by_label(
+            busiest_minutes_by_model, "routing_model_id", routing_model_id
+        )
+        model_requests = filter_series_by_label(
+            requests_by_model, "routing_model_id", routing_model_id
+        )
+        _fill_token_series(
+            model_days, model_series, model_maxima, model_requests, window, local_tz
+        )
         by_model.append(RoutingModelTokenSeries(routing_model_id=routing_model_id, days=model_days))
 
     by_api_gateway_key_name: list[ApiGatewayKeyTokenSeries] = []
     for key_name in sorted(extract_label_values(vm_key_result, "api_gateway_key_name")):
         key_days = copy_grid_with_empty_segments(aggregate_days, _create_empty_token_segment)
         key_series = filter_series_by_label(vm_key_result, "api_gateway_key_name", key_name)
-        _fill_token_segments(key_days, key_series, "input", local_tz, segment_minutes)
-        _fill_token_segments(key_days, key_series, "output", local_tz, segment_minutes)
+        key_maxima = filter_series_by_label(
+            busiest_minutes_by_key, "api_gateway_key_name", key_name
+        )
+        key_requests = filter_series_by_label(requests_by_key, "api_gateway_key_name", key_name)
+        _fill_token_series(key_days, key_series, key_maxima, key_requests, window, local_tz)
         by_api_gateway_key_name.append(
             ApiGatewayKeyTokenSeries(api_gateway_key_name=key_name, days=key_days)
         )
 
     # Aggregate by token type (the page's top bar): input and output summed across every
     # model and key, on the same zeroed grid the per-model copies were built from.
-    _fill_token_segments(aggregate_days, vm_result, "input", local_tz, segment_minutes)
-    _fill_token_segments(aggregate_days, vm_result, "output", local_tz, segment_minutes)
+    _fill_token_series(
+        aggregate_days, vm_result, busiest_minutes, requests_by_model, window, local_tz
+    )
+    fill_segment_grid(
+        aggregate_days, median_in_flight, local_tz, segment_minutes, _set_median_in_flight
+    )
 
     return TokenUsageResponse(
         by_model=by_model,
@@ -347,14 +517,21 @@ async def _gather_queries(
 #: other operation is a ``/v1`` one. The two spellings live in the gateway's own
 #: operation vocabulary; the regex is the PromQL spelling of "either of those two".
 PASSTHROUGH_OPERATION_SELECTOR = 'operation=~"passthrough_route|debug"'
+LLM_OPERATION_SELECTOR = 'operation!~"passthrough_route|debug"'
 
 
 class PassthroughRequestSegment(BaseModel):
-    """Request count for one time segment."""
+    """Request counts for one time segment.
+
+    ``answered_requests`` is the answered requests, ``total_requests`` every request, the
+    refused ones included. ``median_requests_in_flight_while_busy`` as in ``TokenSegment``.
+    """
 
     model_config = _STRICT
 
-    request_count: float
+    answered_requests: float
+    total_requests: float
+    median_requests_in_flight_while_busy: float | None
 
 
 class PassthroughRequestDayData(SegmentGridDay[PassthroughRequestSegment]):
@@ -426,11 +603,13 @@ STATUS_CLASS_FIELD_BY_FIRST_DIGIT: dict[str, str] = {
 
 
 def _create_empty_passthrough_request_segment() -> PassthroughRequestSegment:
-    return PassthroughRequestSegment(request_count=0)
+    return PassthroughRequestSegment(
+        answered_requests=0, total_requests=0, median_requests_in_flight_while_busy=None
+    )
 
 
-def _add_request_count(segment: PassthroughRequestSegment, value: float) -> None:
-    segment.request_count += value
+def _add_answered_requests(segment: PassthroughRequestSegment, value: float) -> None:
+    segment.answered_requests += value
 
 
 def _sum_status_class_totals(vm_result: list[dict]) -> dict[str, float]:
@@ -476,13 +655,31 @@ async def get_passthrough_request_usage(
         f"onprem_ai_api_gateway_requests_total{{{PASSTHROUGH_OPERATION_SELECTOR}}}{rollup_range}"
     )
     query_by_model_status = (
-        f"sum by (routing_model_id, status_class) (increase({passthrough_requests}))"
+        f"sum by (routing_model_id, status_class) (increase_pure({passthrough_requests}))"
     )
     query_by_key_status = (
-        f"sum by (api_gateway_key_name, status_class) (increase({passthrough_requests}))"
+        f"sum by (api_gateway_key_name, status_class) (increase_pure({passthrough_requests}))"
     )
-    vm_model_result, vm_key_result = await _gather_queries(
-        queries, (query_by_model_status, query_by_key_status), window
+    (
+        vm_model_result,
+        vm_key_result,
+        requests_by_model,
+        requests_by_key,
+        median_in_flight,
+    ) = await _gather_queries(
+        queries,
+        (
+            query_by_model_status,
+            query_by_key_status,
+            _total_requests_query(
+                "routing_model_id", PASSTHROUGH_OPERATION_SELECTOR, segment_minutes
+            ),
+            _total_requests_query(
+                "api_gateway_key_name", PASSTHROUGH_OPERATION_SELECTOR, segment_minutes
+            ),
+            _median_in_flight_query(PASSTHROUGH_OPERATION_SELECTOR, segment_minutes),
+        ),
+        window,
     )
 
     aggregate_days = build_usage_grid(
@@ -498,7 +695,14 @@ async def get_passthrough_request_usage(
             aggregate_days, _create_empty_passthrough_request_segment
         )
         fill_segment_grid(
-            model_days, model_series, local_tz, segment_minutes, _add_request_count
+            model_days, model_series, local_tz, segment_minutes, _add_answered_requests
+        )
+        fill_segment_grid(
+            model_days,
+            filter_series_by_label(requests_by_model, "routing_model_id", routing_model_id),
+            local_tz,
+            segment_minutes,
+            _add_total_requests,
         )
         by_routing_model_id.append(
             RoutingModelPassthroughRequestSeries(
@@ -514,7 +718,14 @@ async def get_passthrough_request_usage(
         key_days = copy_grid_with_empty_segments(
             aggregate_days, _create_empty_passthrough_request_segment
         )
-        fill_segment_grid(key_days, key_series, local_tz, segment_minutes, _add_request_count)
+        fill_segment_grid(key_days, key_series, local_tz, segment_minutes, _add_answered_requests)
+        fill_segment_grid(
+            key_days,
+            filter_series_by_label(requests_by_key, "api_gateway_key_name", key_name),
+            local_tz,
+            segment_minutes,
+            _add_total_requests,
+        )
         by_api_gateway_key_name.append(
             ApiGatewayKeyPassthroughRequestSeries(
                 api_gateway_key_name=key_name,
@@ -529,7 +740,13 @@ async def get_passthrough_request_usage(
         aggregate_days, _create_empty_passthrough_request_segment
     )
     fill_segment_grid(
-        aggregate_request_days, vm_model_result, local_tz, segment_minutes, _add_request_count
+        aggregate_request_days, vm_model_result, local_tz, segment_minutes, _add_answered_requests
+    )
+    fill_segment_grid(
+        aggregate_request_days, requests_by_model, local_tz, segment_minutes, _add_total_requests
+    )
+    fill_segment_grid(
+        aggregate_request_days, median_in_flight, local_tz, segment_minutes, _set_median_in_flight
     )
 
     return PassthroughRequestUsageResponse(
@@ -548,11 +765,20 @@ async def get_passthrough_request_usage(
 
 
 class GpuPowerSegment(BaseModel):
-    """GPU energy (Watt-hours, summed across the inference plane) for one segment."""
+    """GPU energy and draw, summed across the inference plane, for one segment.
+
+    The average covers the minutes the inference nodes reported, the maximum is the
+    highest one-minute average. Each percent is of ``gpu_power_limit_watts``. A figure
+    nobody measured is None, never 0 W.
+    """
 
     model_config = _STRICT
 
     watt_hours: float
+    average_watts: float | None
+    maximum_watts: float | None
+    average_percent_of_power_limit: float | None
+    maximum_percent_of_power_limit: float | None
 
 
 class GpuPowerDayData(SegmentGridDay[GpuPowerSegment]):
@@ -563,18 +789,78 @@ class GpuPowerDayData(SegmentGridDay[GpuPowerSegment]):
 
 class GpuPowerUsageResponse(BaseModel):
     """The energy read: one aggregate series (no per-device breakdown), the view's
-    segment size, and the timezone the days are aligned to."""
+    segment size, and the timezone the days are aligned to.
+
+    ``gpu_power_limit_watts`` is the power limit of all GPUs together as it is now, not
+    as it was in each segment; None when a GPU's limit is not known.
+    """
 
     model_config = _STRICT
 
     days: list[GpuPowerDayData]
+    gpu_power_limit_watts: float | None
     segment_minutes: int
     timezone: str
 
 
+async def _latest_telemetry_or_empty(request: Request) -> list[dict]:
+    """Every node's newest sample. Redis failing costs the chart nothing: the limits the
+    GPUs start with stand in, and the failure is logged."""
+    telemetry_cache: InferenceNodeTelemetryCache | None = getattr(
+        request.app.state, "inference_node_telemetry_cache", None
+    )
+    try:
+        return await read_latest_telemetry(telemetry_cache)
+    except Exception as error:  # noqa: BLE001 -- logged with its reason; the default limits stand in
+        log_expected_exception(
+            "Could not read the inference nodes' latest telemetry from Redis (%s): %s; "
+            "the Usage page's power percentages use the GPUs' default power limits",
+            type(error).__name__,
+            error,
+        )
+        return []
+
+
+async def read_gpu_power_limit_watts(
+    request: Request, database_session: AsyncSession
+) -> float | None:
+    """The power limit of every GPU in the inference plane, summed: what each node's
+    driver enforces now, or for a node without a current sample the limits its GPUs
+    start with. None without GPUs, or when one GPU's limit is in neither place."""
+    enforced_by_node = {
+        sample["inference_node_id"]: gpu_power_limit_enforced_watts(sample)
+        for sample in await _latest_telemetry_or_empty(request)
+    }
+    inventories = (
+        await database_session.execute(
+            select(InferenceNodeRow.inference_node_id, InferenceNodeRow.hardware_inventory).where(
+                InferenceNodeRow.administrative_state != InferenceNodeAdministrativeState.REMOVED,
+                InferenceNodeRow.hardware_inventory.is_not(None),
+            )
+        )
+    ).tuples()
+    total = 0.0
+    for inference_node_id, stored_inventory in inventories:
+        # A JSON column can hold the JSON value null, which is not SQL NULL.
+        if stored_inventory is None:
+            continue
+        enforced = enforced_by_node.get(str(inference_node_id))
+        if enforced is not None:
+            total += enforced
+            continue
+        for device in node_hardware_inventory_from_storage(stored_inventory).compute_devices:
+            # A GPU partition draws from its parent's limit.
+            if device.kind is not ComputeDeviceKind.GPU or device.parent_compute_device_id:
+                continue
+            if not device.power_limit_default_watts:
+                return None
+            total += device.power_limit_default_watts
+    return total or None
+
+
 @router.get(
     "/gpu/power-usage",
-    summary="Get GPU energy in Watt-hours, summed across the inference plane", **admin_ui())
+    summary="Get GPU energy and power draw, summed across the inference plane", **admin_ui())
 async def get_gpu_power_usage(
     request: Request,
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -583,12 +869,14 @@ async def get_gpu_power_usage(
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
 ) -> GpuPowerUsageResponse:
-    """GPU energy in Watt-hours per segment, summed across every compute device.
+    """GPU energy in Watt-hours and the average and highest draw per segment, summed
+    across every compute device.
 
     Power is additive, so the sum happens in the query: the watt gauge each inference
-    node's exposition carries, averaged over the segment, multiplied by the segment's
-    duration in hours -- which makes bars comparable across segment sizes. There is no
-    per-device breakdown row, so no per-device series is fetched.
+    node's exposition carries, averaged over each minute and summed. The energy adds up
+    those minutes, so a minute nobody reported (a node that was off, the rest of the
+    running segment) adds none. There is no per-device breakdown row, so no per-device
+    series is fetched.
     """
     segment_minutes = resolve_usage_segment_minutes_or_raise(days)
     local_tz = await usage_timezone(database_session)
@@ -597,21 +885,55 @@ async def get_gpu_power_usage(
     queries = victoria_metrics_or_503(request)
     vm_result = await query_victoria_metrics_or_502(
         queries,
-        f"sum(avg_over_time(onprem_ai_gpu_power_usage_watts[{segment_minutes}m]))",
+        'aggr_over_time(("sum_over_time", "avg_over_time", "max_over_time"), '
+        f"sum(avg_over_time(onprem_ai_gpu_power_usage_watts[1m]))[{segment_minutes}m:1m])",
         window,
     )
+    gpu_power_limit_watts = await read_gpu_power_limit_watts(request, database_session)
+
+    def percent_of_limit(watts: float) -> float | None:
+        return None if gpu_power_limit_watts is None else 100 * watts / gpu_power_limit_watts
 
     days_grid = build_usage_grid(
-        window, local_tz, GpuPowerDayData, lambda: GpuPowerSegment(watt_hours=0)
+        window,
+        local_tz,
+        GpuPowerDayData,
+        lambda: GpuPowerSegment(
+            watt_hours=0,
+            average_watts=None,
+            maximum_watts=None,
+            average_percent_of_power_limit=None,
+            maximum_percent_of_power_limit=None,
+        ),
     )
 
-    def add_watt_hours(segment: GpuPowerSegment, value: float) -> None:
-        segment.watt_hours += value * segment_minutes / 60.0
+    def set_watt_hours(segment: GpuPowerSegment, watt_minutes: float) -> None:
+        segment.watt_hours = watt_minutes / 60
 
-    fill_segment_grid(days_grid, vm_result, local_tz, segment_minutes, add_watt_hours)
+    def set_average(segment: GpuPowerSegment, watts: float) -> None:
+        segment.average_watts = watts
+        segment.average_percent_of_power_limit = percent_of_limit(watts)
+
+    def set_maximum(segment: GpuPowerSegment, watts: float) -> None:
+        segment.maximum_watts = watts
+        segment.maximum_percent_of_power_limit = percent_of_limit(watts)
+
+    for rollup, set_value in (
+        ("sum_over_time", set_watt_hours),
+        ("avg_over_time", set_average),
+        ("max_over_time", set_maximum),
+    ):
+        fill_segment_grid(
+            days_grid,
+            filter_series_by_label(vm_result, "rollup", rollup),
+            local_tz,
+            segment_minutes,
+            set_value,
+        )
 
     return GpuPowerUsageResponse(
         days=days_grid,
+        gpu_power_limit_watts=gpu_power_limit_watts,
         segment_minutes=segment_minutes,
         timezone=local_tz.key,
     )

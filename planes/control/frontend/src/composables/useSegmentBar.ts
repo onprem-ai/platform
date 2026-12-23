@@ -107,6 +107,7 @@ export interface UseSegmentBarInput {
 
 export interface UseSegmentBarReturn {
   segmentsPerGroup: ComputedRef<number>
+  /** The hovered segment's centre, for SegmentTooltip. */
   tooltipPosition: ComputedRef<Record<string, string>>
 }
 
@@ -116,7 +117,7 @@ export function useSegmentBar(input: UseSegmentBarInput): UseSegmentBarReturn {
   const tooltipPosition = computed<Record<string, string>>((): Record<string, string> => {
     if (input.hoveredIdx.value == null) return {}
     const pct = ((input.hoveredIdx.value + 0.5) / input.segmentCount()) * 100
-    return { left: `${pct}%`, transform: 'translateX(-50%)' }
+    return { left: `${pct}%` }
   })
   return { segmentsPerGroup, tooltipPosition }
 }

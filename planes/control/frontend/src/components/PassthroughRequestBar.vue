@@ -53,19 +53,21 @@
         </div>
 
         <!-- Tooltip -->
-        <div
+        <SegmentTooltip
           v-if="isLocalHover && hoveredIdx != null && flatSegments[hoveredIdx]"
-          class="absolute bottom-full mb-2 z-10 whitespace-nowrap rounded-md bg-popover border border-border px-3 py-2 text-xs shadow-md pointer-events-none"
-          :style="tooltipPosition"
+          :position="tooltipPosition"
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(flatSegments[hoveredIdx].segIdx) }}</div>
-          <div class="flex items-center gap-1.5">
-            <span class="inline-block w-1.5 h-1.5 rounded-sm bg-indigo-500/80" />
-            <span class="text-muted-foreground">Requests:</span>
-            <span class="text-foreground font-medium">{{ formatTokenCount(flatSegments[hoveredIdx].requestCount) }}</span>
+          <SegmentRequestFigures
+            :total-requests="flatSegments[hoveredIdx].requestCount"
+            :median-in-flight="flatSegments[hoveredIdx].medianInFlight"
+            :show-in-flight="showInFlight"
+          />
+          <div v-if="showInFlight" class="mt-1 border-t border-border pt-1 text-[10px] text-muted-foreground">
+            median in flight = only while busy
           </div>
-        </div>
+        </SegmentTooltip>
       </div>
     </div>
   </div>
@@ -74,6 +76,8 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import type { PassthroughRequestDayData } from '@/composables/useMonitoring'
+import SegmentRequestFigures from '@/components/SegmentRequestFigures.vue'
+import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
   useSegmentBar,
@@ -87,6 +91,7 @@ interface FlatRequestSegment {
   date: string
   segIdx: number
   requestCount: number
+  medianInFlight: number | null
   isGroupStart: boolean
 }
 
@@ -99,6 +104,9 @@ const props = withDefaults(defineProps<{
   status2xx?: number
   status4xx?: number
   status5xx?: number
+  /** Only for all models together: the API gateway does not record the requests in
+   * flight per model or API gateway key. */
+  showInFlight?: boolean
 }>(), {
   label: 'Requests',
   height: 48,
@@ -106,6 +114,7 @@ const props = withDefaults(defineProps<{
   status2xx: 0,
   status4xx: 0,
   status5xx: 0,
+  showInFlight: false,
 })
 
 const hoveredIdx = useHoverSync()
@@ -131,7 +140,8 @@ const flatSegments = computed<FlatRequestSegment[]>(() => {
       result.push({
         date: day.date,
         segIdx: actualIdx,
-        requestCount: seg.request_count,
+        requestCount: seg.total_requests,
+        medianInFlight: seg.median_requests_in_flight_while_busy,
         isGroupStart,
       })
     }

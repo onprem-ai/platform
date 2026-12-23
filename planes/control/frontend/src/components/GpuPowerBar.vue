@@ -5,7 +5,7 @@
         {{ label }}
       </span>
       <span class="ml-auto flex items-center gap-2 text-xs font-mono text-muted-foreground">
-        <span>{{ formatTokenCount(windowTotal) }} Wh</span>
+        <span>{{ formatKilowattHours(windowTotal) }}</span>
       </span>
     </div>
 
@@ -41,19 +41,29 @@
         </div>
 
         <!-- Tooltip -->
-        <div
+        <SegmentTooltip
           v-if="isLocalHover && hoveredIdx != null && flatSegments[hoveredIdx]"
-          class="absolute bottom-full mb-2 z-10 whitespace-nowrap rounded-md bg-popover border border-border px-3 py-2 text-xs shadow-md pointer-events-none"
-          :style="tooltipPosition"
+          :position="tooltipPosition"
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(flatSegments[hoveredIdx].date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(flatSegments[hoveredIdx].segIdx) }}</div>
           <div class="flex items-center gap-1.5">
             <span class="inline-block w-1.5 h-1.5 rounded-sm bg-cyan-500/80" />
-            <span class="text-muted-foreground">Watt-hours:</span>
-            <span class="text-foreground font-medium">{{ formatTokenCount(flatSegments[hoveredIdx].wattHours) }}</span>
+            <span class="text-foreground font-medium">{{ formatKilowattHours(flatSegments[hoveredIdx].wattHours) }}</span>
+            <span class="text-muted-foreground">energy</span>
           </div>
-        </div>
+          <div class="mt-1 grid grid-cols-[auto_auto_auto] justify-start gap-x-3 border-t border-border pt-1" data-testid="gpu-power-draw">
+            <template v-for="draw in drawRows(flatSegments[hoveredIdx])" :key="draw.label">
+              <span class="text-muted-foreground">{{ draw.label }}</span>
+              <span class="text-right text-foreground">{{ draw.power }}</span>
+              <span class="text-right text-foreground">{{ draw.percent }}</span>
+            </template>
+          </div>
+          <div class="mt-1 text-[10px] text-muted-foreground">
+            <div>max = highest minute</div>
+            <div>% of current power limit</div>
+          </div>
+        </SegmentTooltip>
       </div>
     </div>
   </div>
@@ -61,7 +71,8 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import type { GpuPowerDayData } from '@/composables/useMonitoring'
+import type { GpuPowerDayData, GpuPowerSegment } from '@/composables/useMonitoring'
+import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
   useSegmentBar,
@@ -69,13 +80,14 @@ import {
   segmentBarHeight,
   segmentTimeLabel as sharedSegmentTimeLabel,
 } from '@/composables/useSegmentBar'
-import { formatTokenCount } from '@/utils/formatTokenCount'
+import { formatKilowattHours, formatKilowatts } from '@/utils/formatPower'
 import { formatDate } from '@/utils/formatDate'
 
 interface FlatPowerSegment {
   date: string
   segIdx: number
   wattHours: number
+  power: GpuPowerSegment
   isGroupStart: boolean
 }
 
@@ -120,12 +132,24 @@ const flatSegments = computed<FlatPowerSegment[]>(() => {
         date: day.date,
         segIdx: actualIdx,
         wattHours: seg.watt_hours,
+        power: seg,
         isGroupStart,
       })
     }
   }
   return result
 })
+
+function drawRows({ power }: FlatPowerSegment) {
+  return [
+    { label: 'avg', watts: power.average_watts, percent: power.average_percent_of_power_limit },
+    { label: 'max', watts: power.maximum_watts, percent: power.maximum_percent_of_power_limit },
+  ].map(({ label, watts, percent }) => ({
+    label,
+    power: watts === null ? 'N/A' : formatKilowatts(watts),
+    percent: percent === null ? 'N/A' : `${Math.round(percent)}%`,
+  }))
+}
 
 const windowTotal = computed(() => {
   let total = 0

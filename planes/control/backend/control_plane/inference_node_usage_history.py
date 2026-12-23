@@ -44,7 +44,11 @@ from control_plane.api_gateway_sparklines import TimeSeriesPoint
 from control_plane.error_detail import ErrorDetailView
 from control_plane.live_chart_windows import LiveChartWindow, LiveChartWindowChoices
 from control_plane.log_expectations import log_expected_exception
-from control_plane.telemetry import TELEMETRY_WINDOW_SECONDS, InferenceNodeTelemetryCache
+from control_plane.telemetry import (
+    TELEMETRY_WINDOW_SECONDS,
+    InferenceNodeTelemetryCache,
+    gpu_power_limit_enforced_watts,
+)
 from control_plane.victoria_metrics import VictoriaMetricsQueries
 
 logger = logging.getLogger("uvicorn.error")
@@ -795,10 +799,9 @@ def _newest_gpu_power_limits(windows: dict[str, list[dict]]) -> dict[str, float]
     for inference_node_id, samples in windows.items():
         if not samples:
             continue
-        gpus = samples[-1].get("gpu_devices", [])
-        limits = [gpu.get("power_limit_enforced_watts") for gpu in gpus]
-        if gpus and all(isinstance(limit, (int, float)) and limit > 0 for limit in limits):
-            by_node[inference_node_id] = float(sum(limits))
+        limit = gpu_power_limit_enforced_watts(samples[-1])
+        if limit is not None:
+            by_node[inference_node_id] = limit
     return by_node
 
 

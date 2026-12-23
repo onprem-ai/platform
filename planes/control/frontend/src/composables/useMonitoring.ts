@@ -5,8 +5,18 @@ import { formatApiErrorWithReport } from '@/utils/error'
 const API_BASE = '/api/v1/usage'
 
 export interface TokenSegment {
+  /** Every request, the refused ones included. */
+  total_requests: number
+  /** Over the moments with a request in flight; null without one, and for one model or key. */
+  median_requests_in_flight_while_busy: number | null
   input_tokens: number
   output_tokens: number
+  /** Over the whole segment, idle time included. */
+  average_input_tokens_per_second: number
+  average_output_tokens_per_second: number
+  /** The segment's busiest minute. */
+  maximum_input_tokens_per_second: number
+  maximum_output_tokens_per_second: number
 }
 
 export interface TokenDayData {
@@ -38,7 +48,11 @@ export interface TokenUsageResponse {
 }
 
 export interface PassthroughRequestSegment {
-  request_count: number
+  /** The answered requests. */
+  answered_requests: number
+  /** Every request, the refused ones included. */
+  total_requests: number
+  median_requests_in_flight_while_busy: number | null
 }
 
 export interface PassthroughRequestDayData {
@@ -80,6 +94,12 @@ export interface PassthroughRequestUsageResponse {
 
 export interface GpuPowerSegment {
   watt_hours: number
+  /** Null when no inference node reported its draw in the segment. */
+  average_watts: number | null
+  maximum_watts: number | null
+  /** Of `gpu_power_limit_watts`; null without it. */
+  average_percent_of_power_limit: number | null
+  maximum_percent_of_power_limit: number | null
 }
 
 export interface GpuPowerDayData {
@@ -90,6 +110,7 @@ export interface GpuPowerDayData {
 
 export interface GpuPowerUsageResponse {
   days: GpuPowerDayData[]
+  gpu_power_limit_watts: number | null
   segment_minutes: number
   timezone: string
 }

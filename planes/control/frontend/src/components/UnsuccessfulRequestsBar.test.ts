@@ -63,10 +63,17 @@ describe('UnsuccessfulRequestsBar', () => {
   it('lists every reason of a segment in the tooltip', async () => {
     const wrapper = mountBar('ready')
     await wrapper.findAll('[data-testid="unsuccessful-requests-segment"]')[0].trigger('mouseenter')
-    const tooltip = wrapper.get('[data-testid="unsuccessful-requests-tooltip"]').text()
-    expect(tooltip).toContain('Unknown model or path (404):12')
-    expect(tooltip).toContain('First-token timeout:5')
-    expect(tooltip).toContain('Engine or connection failure:3')
+    const element = await vi.waitFor(() => {
+      const found = document.querySelector('[data-testid="unsuccessful-requests-tooltip"]')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    // Outside the chart, so neither the chart nor its card can cut it off.
+    expect(wrapper.element.contains(element)).toBe(false)
+    const tooltip = element.textContent!
+    expect(tooltip).toContain('12Unknown model or path (404)')
+    expect(tooltip).toContain('5First-token timeout')
+    expect(tooltip).toContain('3Engine or connection failure')
     expect(tooltip).toMatch(/20\s+\/ 200\s+\(10%\) unsuccessful/)
     wrapper.unmount()
   })
@@ -74,7 +81,7 @@ describe('UnsuccessfulRequestsBar', () => {
   it('lists the reasons of the whole period without a mouse', async () => {
     const wrapper = mountBar('ready')
     await wrapper.get('[aria-label="Unsuccessful requests by reason"]').trigger('click')
-    await vi.waitFor(() => expect(document.body.textContent).toContain('First-token timeout: 5'))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('5 First-token timeout'))
     wrapper.unmount()
   })
 

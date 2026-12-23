@@ -8,6 +8,7 @@ because the exact segment a "now" sample lands in is the grid's own computation 
 test pins the values that survive it, not the clock.
 """
 
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,11 +21,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.auth import require_user
 from control_plane.database import get_session
 from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
+from control_plane.metrics_segment_grid import SegmentQueryWindow
+from control_plane.metrics_usage import _elapsed_minutes
 from control_plane.metrics_usage import router as metrics_usage_router
-from control_plane.models import ControlPlaneSettingsRow
+from control_plane.models import ControlPlaneSettingsRow, InferenceNodeRow
 
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import operator
+from tests.control_plane.model_weight_test_support import (
+    hardware_inventory_row,
+    inference_node_row,
+)
 
 
 class FakeVictoriaMetrics:
@@ -95,6 +102,32 @@ def _recent_samples(*values: float) -> list[tuple[datetime, float]]:
     return [(now - timedelta(minutes=index * 5), value) for index, value in enumerate(values)]
 
 
+LLM_OPERATIONS = 'operation!~"passthrough_route|debug"'
+PASSTHROUGH_OPERATIONS = 'operation=~"passthrough_route|debug"'
+
+
+def _total_requests_query(label: str, operations: str) -> str:
+    return (
+        f"sum by ({label}) (increase_pure("
+        '{__name__=~"onprem_ai_api_gateway_(requests|rejections)_total",'
+        f"{operations}}}[30m]))"
+    )
+
+
+def _median_in_flight_query(operations: str, window: str = "30m:15s") -> str:
+    return (
+        f"median_over_time((sum(onprem_ai_api_gateway_in_flight_requests{{{operations}}}) > 0)"
+        f"[{window}])"
+    )
+
+
+def _busiest_minute_query(labels: str) -> str:
+    return (
+        f"max_over_time(sum by ({labels}) "
+        "(increase_pure(onprem_ai_api_gateway_tokens_total[1m]))[30m:1m])"
+    )
+
+
 async def test_token_usage_empty_answer_carries_the_grid_shape(usage_api) -> None:
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics()
@@ -127,8 +160,14 @@ async def test_token_usage_groups_by_the_gateway_label_vocabulary(usage_api) -> 
     await client.get("/api/v1/usage/gateway/token-usage", params={"days": 3})
 
     assert queries.queries_seen == [
-        "sum by (routing_model_id, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))",
-        "sum by (api_gateway_key_name, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))",
+        "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))",
+        "sum by (api_gateway_key_name, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))",
+        _busiest_minute_query("token_type"),
+        _busiest_minute_query("routing_model_id, token_type"),
+        _busiest_minute_query("api_gateway_key_name, token_type"),
+        _total_requests_query("routing_model_id", LLM_OPERATIONS),
+        _total_requests_query("api_gateway_key_name", LLM_OPERATIONS),
+        _median_in_flight_query(LLM_OPERATIONS),
     ]
 
 
@@ -208,7 +247,7 @@ async def test_token_usage_fills_model_key_and_aggregate_grids(usage_api) -> Non
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            "sum by (routing_model_id, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))": [
+            "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
                 _series(
                     {"routing_model_id": "llama-3.1-8b", "token_type": "input"},
                     _recent_samples(60, 40),
@@ -222,7 +261,7 @@ async def test_token_usage_fills_model_key_and_aggregate_grids(usage_api) -> Non
                     _recent_samples(10),
                 ),
             ],
-            "sum by (api_gateway_key_name, token_type) (increase(onprem_ai_api_gateway_tokens_total[30m]))": [
+            "sum by (api_gateway_key_name, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
                 _series(
                     {"api_gateway_key_name": "ops-key", "token_type": "input"},
                     _recent_samples(100),
@@ -256,6 +295,114 @@ async def test_token_usage_fills_model_key_and_aggregate_grids(usage_api) -> Non
     assert _summed(body["by_type"], "output_tokens") == 25
 
 
+async def test_token_usage_reports_average_and_maximum_tokens_per_second(usage_api) -> None:
+    client, application, _sessions = usage_api
+    # A closed segment: 36,000 tokens in 30 minutes, 6,000 of them in the busiest one.
+    closed = [(datetime.now(UTC) - timedelta(hours=2), 36_000.0)]
+    busiest = [(datetime.now(UTC) - timedelta(hours=2), 6_000.0)]
+    llama = {"routing_model_id": "llama-3.1-8b", "token_type": "input"}
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
+                _series(llama, closed),
+            ],
+            _busiest_minute_query("token_type"): [_series({"token_type": "input"}, busiest)],
+            _busiest_minute_query("routing_model_id, token_type"): [_series(llama, busiest)],
+        }
+    )
+
+    response = await client.get("/api/v1/usage/gateway/token-usage", params={"days": 3})
+
+    assert response.status_code == 200
+    body = response.json()
+    for series in (body["by_type"], body["by_model"][0]):
+        assert _summed(series, "average_input_tokens_per_second") == pytest.approx(20)
+        assert _summed(series, "maximum_input_tokens_per_second") == pytest.approx(100)
+        assert _summed(series, "average_output_tokens_per_second") == 0
+        assert _summed(series, "maximum_output_tokens_per_second") == 0
+
+
+@pytest.mark.parametrize(
+    ("path", "operations", "total_field", "model_field"),
+    [
+        ("token-usage", LLM_OPERATIONS, "by_type", "by_model"),
+        (
+            "passthrough-request-usage",
+            PASSTHROUGH_OPERATIONS,
+            "by_status",
+            "by_routing_model_id",
+        ),
+    ],
+)
+async def test_usage_reports_total_requests_and_the_median_in_flight(
+    usage_api, path: str, operations: str, total_field: str, model_field: str
+) -> None:
+    client, application, _sessions = usage_api
+    model = {"routing_model_id": "llama-3.1-8b"}
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            "sum by (routing_model_id, token_type) (increase_pure(onprem_ai_api_gateway_tokens_total[30m]))": [
+                _series({**model, "token_type": "input"}, _recent_samples(10)),
+            ],
+            "sum by (routing_model_id, status_class) (increase_pure(onprem_ai_api_gateway_requests_total"
+            '{operation=~"passthrough_route|debug"}[30m]))': [
+                _series({**model, "status_class": "2xx"}, _recent_samples(40)),
+            ],
+            _total_requests_query("routing_model_id", operations): [
+                _series(model, _recent_samples(42)),
+                # Refused before a deployed model was known: in the total only.
+                _series({"routing_model_id": ""}, _recent_samples(3)),
+            ],
+            _median_in_flight_query(operations): [_series({}, _recent_samples(7))],
+        }
+    )
+
+    response = await client.get(f"/api/v1/usage/gateway/{path}", params={"days": 3})
+
+    assert response.status_code == 200
+    total, by_model = response.json()[total_field], response.json()[model_field][0]
+    assert _summed(total, "total_requests") == 45
+    assert _summed(by_model, "total_requests") == 42
+
+    def medians(series: dict[str, Any]) -> set[float | None]:
+        return {
+            segment["median_requests_in_flight_while_busy"]
+            for day in series["days"]
+            for segment in day["segments"]
+        }
+
+    # The segments without a request in flight have no median, never 0.
+    assert medians(total) == {7, None}
+    # The gateway does not record it per model.
+    assert medians(by_model) == {None}
+
+
+async def test_the_long_view_reads_the_requests_in_flight_once_a_minute(usage_api) -> None:
+    client, application, _sessions = usage_api
+    queries = FakeVictoriaMetrics()
+    application.state.victoria_metrics_queries = queries
+
+    await client.get("/api/v1/usage/gateway/token-usage", params={"days": 30})
+
+    assert _median_in_flight_query(LLM_OPERATIONS, "360m:1m") in queries.queries_seen
+
+
+def test_the_running_segment_is_averaged_over_the_minutes_elapsed() -> None:
+    start = datetime(2026, 12, 23, 10, 0, tzinfo=UTC)
+
+    def elapsed(**since_start: int) -> int:
+        return _elapsed_minutes(
+            SegmentQueryWindow(
+                grid_start_utc=start,
+                grid_end_utc=start + timedelta(**since_start),
+                segment_minutes=30,
+            )
+        )
+
+    assert elapsed(minutes=64, seconds=30) == 5
+    assert elapsed(minutes=60) == 1
+
+
 def _summed(series: dict[str, Any], field: str) -> float:
     return sum(
         segment[field] for day in series["days"] for segment in day["segments"]
@@ -285,7 +432,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
     client, application, _sessions = usage_api
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         {
-            'sum by (routing_model_id, status_class) (increase(onprem_ai_api_gateway_requests_total'
+            'sum by (routing_model_id, status_class) (increase_pure(onprem_ai_api_gateway_requests_total'
             '{operation=~"passthrough_route|debug"}[30m]))': [
                 _series(
                     {"routing_model_id": "paddleocr", "status_class": "2xx"},
@@ -301,7 +448,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
                     _recent_samples(99),
                 ),
             ],
-            'sum by (api_gateway_key_name, status_class) (increase(onprem_ai_api_gateway_requests_total'
+            'sum by (api_gateway_key_name, status_class) (increase_pure(onprem_ai_api_gateway_requests_total'
             '{operation=~"passthrough_route|debug"}[30m]))': [
                 _series(
                     {"api_gateway_key_name": "ops-key", "status_class": "2xx"},
@@ -332,7 +479,7 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
     # The request count carries every status class -- the bar is total traffic -- while
     # the status totals carry the three the response models; a 3xx is real traffic that
     # belongs to no status field.
-    assert _summed(paddleocr, "request_count") == 111
+    assert _summed(paddleocr, "answered_requests") == 111
 
     key_series = body["by_api_gateway_key_name"][0]
     assert key_series["api_gateway_key_name"] == "ops-key"
@@ -340,27 +487,150 @@ async def test_passthrough_request_usage_sums_status_classes_server_side(usage_a
 
     assert body["by_status"]["status_2xx"] == 10
     assert body["by_status"]["status_5xx"] == 2
-    assert _summed(body["by_status"], "request_count") == 111
+    assert _summed(body["by_status"], "answered_requests") == 111
 
 
-async def test_gpu_power_usage_reports_watt_hours(usage_api) -> None:
-    client, application, _sessions = usage_api
-    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+GPU_POWER_QUERY = (
+    'aggr_over_time(("sum_over_time", "avg_over_time", "max_over_time"), '
+    "sum(avg_over_time(onprem_ai_gpu_power_usage_watts[1m]))[30m:1m])"
+)
+
+
+def _gpu_power_answer() -> FakeVictoriaMetrics:
+    """One segment with 20 reported minutes at 300 W on average, the highest at 900 W."""
+    return FakeVictoriaMetrics(
         {
-            "sum(avg_over_time(onprem_ai_gpu_power_usage_watts[30m]))": [
-                _series({}, _recent_samples(400.0, 200.0)),
+            GPU_POWER_QUERY: [
+                _series({"rollup": "sum_over_time"}, _recent_samples(6000.0)),
+                _series({"rollup": "avg_over_time"}, _recent_samples(300.0)),
+                _series({"rollup": "max_over_time"}, _recent_samples(900.0)),
             ],
         }
     )
+
+
+def _measured_segment(body: dict[str, Any]) -> dict[str, Any]:
+    [segment] = [
+        segment
+        for day in body["days"]
+        for segment in day["segments"]
+        if segment["average_watts"] is not None
+    ]
+    return segment
+
+
+async def test_gpu_power_usage_reports_energy_and_draw(usage_api) -> None:
+    client, application, _sessions = usage_api
+    application.state.victoria_metrics_queries = _gpu_power_answer()
 
     response = await client.get("/api/v1/usage/gpu/power-usage", params={"days": 3})
 
     assert response.status_code == 200
     body = response.json()
-    assert set(body) == {"days", "segment_minutes", "timezone"}
-    # Average watts in a segment times the segment's duration in hours: two 30-minute
-    # segments at 400 W and 200 W are 200 Wh and 100 Wh.
-    assert _summed(body, "watt_hours") == pytest.approx(300.0)
+    assert set(body) == {"days", "gpu_power_limit_watts", "segment_minutes", "timezone"}
+    # Only the 20 reported minutes count: 20 minutes at 300 W are 100 Wh, not 150 Wh.
+    assert _measured_segment(body) == {
+        "watt_hours": pytest.approx(100.0),
+        "average_watts": 300.0,
+        "maximum_watts": 900.0,
+        # No GPU's limit is known, so there is no percentage to show.
+        "average_percent_of_power_limit": None,
+        "maximum_percent_of_power_limit": None,
+    }
+    assert body["gpu_power_limit_watts"] is None
+
+
+def _node_with_gpus(
+    *power_limits_default_watts: float | None,
+    inference_node_id: uuid.UUID | None = None,
+    administrative_state: str = "active",
+) -> InferenceNodeRow:
+    """A node with one GPU per limit, and a partition of the first GPU, which draws from
+    that GPU's limit and has none of its own."""
+    inventory = hardware_inventory_row(gpu_uuid="GPU-0", capacity_bytes=96 * 1024**3)
+    first = inventory["compute_devices"][0]
+    devices = [
+        {**first, "compute_device_id": f"gpu-{index}", "power_limit_default_watts": watts}
+        for index, watts in enumerate(power_limits_default_watts)
+    ]
+    devices.append(
+        {**first, "compute_device_id": "mig-0", "parent_compute_device_id": "gpu-0"}
+    )
+    row = inference_node_row(
+        inference_node_id or uuid.uuid4(), administrative_state=administrative_state
+    )
+    row.hardware_inventory = {**inventory, "compute_devices": devices}
+    return row
+
+
+class FakeTelemetryCache:
+    def __init__(self, samples: list[dict] | None = None, error: Exception | None = None) -> None:
+        self._samples = samples or []
+        self._error = error
+
+    async def read_all_latest_telemetry(self) -> list[dict]:
+        if self._error is not None:
+            raise self._error
+        return self._samples
+
+
+@pytest.mark.parametrize(
+    ("telemetry", "expected_limit"),
+    [
+        # The limit the driver enforces now wins over the one the GPU starts with.
+        ("enforced", 1000.0),
+        ("absent", 1200.0),
+        ("redis-down", 1200.0),
+    ],
+)
+async def test_gpu_power_percentages_are_of_the_power_limit(
+    usage_api, telemetry: str, expected_limit: float
+) -> None:
+    client, application, sessions = usage_api
+    application.state.victoria_metrics_queries = _gpu_power_answer()
+    inference_node_id = uuid.uuid4()
+    async with sessions() as session:
+        session.add(_node_with_gpus(600.0, 600.0, inference_node_id=inference_node_id))
+        # A removed node draws nothing any more, so its limit does not count.
+        session.add(_node_with_gpus(600.0, administrative_state="removed"))
+        await session.commit()
+    application.state.inference_node_telemetry_cache = {
+        "enforced": FakeTelemetryCache(
+            [
+                {
+                    "inference_node_id": str(inference_node_id),
+                    "gpu_devices": [
+                        {"power_limit_enforced_watts": 500.0},
+                        {"power_limit_enforced_watts": 500.0},
+                    ],
+                }
+            ]
+        ),
+        "absent": FakeTelemetryCache(),
+        "redis-down": FakeTelemetryCache(error=ConnectionError("___probe___ refused")),
+    }[telemetry]
+
+    response = await client.get("/api/v1/usage/gpu/power-usage", params={"days": 3})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["gpu_power_limit_watts"] == expected_limit
+    segment = _measured_segment(body)
+    assert segment["average_percent_of_power_limit"] == pytest.approx(30_000 / expected_limit)
+    assert segment["maximum_percent_of_power_limit"] == pytest.approx(90_000 / expected_limit)
+
+
+async def test_an_unknown_gpu_power_limit_gives_no_percentage(usage_api) -> None:
+    client, application, sessions = usage_api
+    application.state.victoria_metrics_queries = _gpu_power_answer()
+    async with sessions() as session:
+        session.add(_node_with_gpus(600.0, None))
+        await session.commit()
+
+    response = await client.get("/api/v1/usage/gpu/power-usage", params={"days": 3})
+
+    assert response.status_code == 200
+    assert response.json()["gpu_power_limit_watts"] is None
 
 
 async def test_kv_cache_utilization_averages_and_skips_nameless_services(usage_api) -> None:

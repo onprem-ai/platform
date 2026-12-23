@@ -56,8 +56,8 @@ def _samples(*values: float) -> list[tuple[datetime, float]]:
     return [(now - timedelta(minutes=index * 5), value) for index, value in enumerate(values)]
 
 
-REFUSALS = "(increase(onprem_ai_api_gateway_rejections_total[30m]))"
-ANSWERED = "(increase(onprem_ai_api_gateway_requests_total[30m]))"
+REFUSALS = "(increase_pure(onprem_ai_api_gateway_rejections_total[30m]))"
+ANSWERED = "(increase_pure(onprem_ai_api_gateway_requests_total[30m]))"
 REFUSALS_BY_MODEL = f"sum by (routing_model_id, operation, reason) {REFUSALS}"
 ANSWERED_BY_MODEL = f"sum by (routing_model_id, operation, status_class, outcome) {ANSWERED}"
 REFUSALS_BY_KEY = f"sum by (api_gateway_key_name, operation, reason) {REFUSALS}"

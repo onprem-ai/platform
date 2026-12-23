@@ -71,25 +71,24 @@
         </div>
 
         <!-- Tooltip -->
-        <div
+        <SegmentTooltip
           v-if="state === 'ready' && isLocalHover && hovered"
-          class="absolute bottom-full mb-2 z-10 whitespace-nowrap rounded-md bg-popover border border-border px-3 py-2 text-xs shadow-md pointer-events-none"
-          :style="tooltipPosition"
+          :position="tooltipPosition"
           data-testid="unsuccessful-requests-tooltip"
         >
           <div class="font-medium text-foreground mb-1">{{ formatDate(hovered.date) }}</div>
           <div class="text-muted-foreground mb-1">{{ segmentTimeLabel(hovered.segIdx, segmentMinutes) }}</div>
           <div v-for="each in hovered.reasons" :key="each.reason" class="flex items-center gap-1.5">
             <span class="inline-block w-1.5 h-1.5 rounded-sm" :class="unsuccessfulReasonGroup(each.reason).colorClass" />
-            <span class="text-muted-foreground">{{ unsuccessfulReasonLabel(each.reason) }}:</span>
             <span class="text-foreground font-medium">{{ formatTokenCount(each.total) }}</span>
+            <span class="text-muted-foreground">{{ unsuccessfulReasonLabel(each.reason) }}</span>
           </div>
           <div class="mt-1.5 pt-1.5 border-t border-border/40 text-muted-foreground">
             {{ formatTokenCount(hovered.segment.unsuccessful_requests) }}
             / {{ formatTokenCount(hovered.segment.total_requests) }}
             ({{ formatUnsuccessfulPercent(hovered.segment.unsuccessful_percent) }}) unsuccessful
           </div>
-        </div>
+        </SegmentTooltip>
       </div>
     </div>
   </div>
@@ -100,6 +99,7 @@ import { ref, computed } from 'vue'
 import { Loader2 } from 'lucide-vue-next'
 import InfoHint from '@/components/InfoHint.vue'
 import type { UnsuccessfulRequestsSegment, UnsuccessfulRequestsSeries } from '@/composables/useMonitoring'
+import SegmentTooltip from '@/components/SegmentTooltip.vue'
 import { useHoverSync } from '@/composables/useHoverSync'
 import {
   useSegmentBar,
@@ -190,7 +190,7 @@ const reasonsText = computed(() => {
   const reasons = props.series.unsuccessful_requests_by_reason
   if (reasons.length === 0) return 'No unsuccessful requests in this period.'
   return reasons
-    .map(each => `${unsuccessfulReasonLabel(each.reason)}: ${each.total.toLocaleString()}`)
+    .map(each => `${each.total.toLocaleString()} ${unsuccessfulReasonLabel(each.reason)}`)
     .join('\n')
 })
 </script>

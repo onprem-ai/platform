@@ -145,6 +145,23 @@ func TestAPIKeyCreateRunsTheControlPlanesOwnCommandWithTheSameWords(t *testing.T
 	}
 }
 
+func TestAPIKeyRevokeRunsTheControlPlanesOwnCommandWithTheSameWords(t *testing.T) {
+	environment, compose, _ := recoveryEnvironment(t, true)
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"api-key", "revoke", "--username", "___probe___-ci", "--name", "ci"},
+		environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	want := []string{"python", "-m", "control_plane.recovery",
+		"api-key", "revoke", "--username", "___probe___-ci", "--name", "ci"}
+	if compose.service != "backend" || strings.Join(compose.command, " ") != strings.Join(want, " ") {
+		t.Fatalf("the backend ran %s %v, want backend %v", compose.service, compose.command, want)
+	}
+}
+
 func TestAPIKeyCreateWithoutBypassSignInIsRefusedWithoutRunningDocker(t *testing.T) {
 	environment, compose, _ := recoveryEnvironment(t, true)
 	var stdout, stderr bytes.Buffer

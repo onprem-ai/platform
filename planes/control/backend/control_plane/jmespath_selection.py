@@ -25,11 +25,13 @@ implementation that boto3 and the AWS CLI use; it was already locked through bot
 import asyncio
 import json
 import re
+import signal
 import sys
 from typing import Any
 
 import jmespath
 from jmespath.exceptions import JMESPathError
+from pydantic import BaseModel, ConfigDict
 
 #: The longest expression accepted. A useful selection is a line, not a program.
 MAXIMUM_EXPRESSION_CHARACTERS = 1_000
@@ -50,6 +52,10 @@ _SHAPE_KEYS_SHOWN = 40
 #: How many items of a list a shape merges: enough to see past a first item whose
 #: optional fields are null, few enough to stay cheap.
 _SHAPE_ITEMS_MERGED = 20
+
+#: How often one search is started: a child that ended before it read the answer said
+#: nothing about the expression, so it is started once more.
+_CHILD_STARTS = 2
 
 #: How many searches run at once; one more waits for a free slot.
 _CONCURRENT_SEARCHES = asyncio.Semaphore(4)
@@ -119,47 +125,111 @@ def expression_problem(expression: Any) -> str | None:
     return None
 
 
+class JmespathSelectionInterrupted(Exception):
+    """The selection could not run, through no fault of the expression: its process ended
+    without an answer each time it was started. A defect or a machine out of resources."""
+
+
+#: The exit statuses of a child its CPU limit ended.
+_STOPPED_BY_A_LIMIT = frozenset({-signal.SIGKILL, -signal.SIGXCPU})
+
+#: The most characters of a child's error output that its reason keeps: the last ones,
+#: where Python names the exception.
+_CHILD_ERROR_CHARACTERS = 500
+
+
+class _EndedSearch(BaseModel):
+    """How one search's child ended: its answer, or its exit status and why."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    outcome: dict[str, Any] | None
+    return_code: int
+    reason: str
+
+    @property
+    def stopped_by_a_limit(self) -> bool:
+        """Its CPU limit killed it, or its memory limit struck where the child's own
+        program does not answer it (while it read the request)."""
+        return self.return_code in _STOPPED_BY_A_LIMIT or "MemoryError" in self.reason
+
+
+async def _search_in_child(request: bytes) -> _EndedSearch:
+    """Run one search in a child of its own.
+
+    A child can end before it has read the request (killed by the machine, or failing at
+    its start). Writing to it then fails: ``BrokenPipeError`` or ``ConnectionResetError``,
+    and under uvloop a ``RuntimeError`` about a closed transport. The child's own end is
+    the fact that counts, so it is read and answered, with the write's error beside it.
+    """
+    child = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        "-c",
+        _CHILD_PROGRAM,
+        env={},
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr, write_error = b"", b"", ""
+    try:
+        async with asyncio.timeout(_CHILD_WALL_SECONDS):
+            try:
+                stdout, stderr = await child.communicate(request)
+            except (OSError, RuntimeError) as error:
+                write_error = f"{type(error).__name__}: {error}"
+                if child.returncode is None:
+                    child.kill()
+                await child.wait()
+    except TimeoutError:
+        if child.returncode is None:
+            child.kill()
+        await child.wait()
+        raise JmespathSelectionError(
+            f"the expression took longer than {_CHILD_WALL_SECONDS:.0f} seconds on this "
+            "answer and was stopped; select fewer fields or items"
+        ) from None
+    try:
+        outcome = json.loads(stdout) if stdout else None
+    except ValueError as error:
+        outcome, write_error = None, f"its answer is not JSON: {error}"
+    said = stderr.decode("utf-8", errors="replace").strip()[-_CHILD_ERROR_CHARACTERS:]
+    return _EndedSearch(
+        outcome=outcome if isinstance(outcome, dict) else None,
+        return_code=await child.wait(),
+        reason=said or write_error or "it wrote no error",
+    )
+
+
 async def select(answer: Any, expression: str, *, maximum_characters: int) -> Any:
     """The part of ``answer`` that ``expression`` selects.
 
     Raises `JmespathSelectionError` when the expression fails on this answer, its
     selection is larger than ``maximum_characters`` of compact JSON, or it uses more
-    time or memory than one selection may.
+    time or memory than one selection may; `JmespathSelectionInterrupted` when the
+    search itself could not run.
     """
     request = json.dumps(
         {"expression": expression, "answer": answer, "limit": maximum_characters},
         default=str,
     ).encode("utf-8")
     async with _CONCURRENT_SEARCHES:
-        child = await asyncio.create_subprocess_exec(
-            sys.executable,
-            "-I",
-            "-c",
-            _CHILD_PROGRAM,
-            env={},
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            stdout, _ = await asyncio.wait_for(
-                child.communicate(request), timeout=_CHILD_WALL_SECONDS
-            )
-        except TimeoutError:
-            child.kill()
-            await child.wait()
+        ended = await _search_in_child(request)
+        for _ in range(_CHILD_STARTS - 1):
+            if ended.outcome is not None or ended.stopped_by_a_limit:
+                break
+            ended = await _search_in_child(request)
+    outcome = ended.outcome
+    if outcome is None:
+        if ended.stopped_by_a_limit:
             raise JmespathSelectionError(
-                f"the expression took longer than {_CHILD_WALL_SECONDS:.0f} seconds on this "
-                "answer and was stopped; select fewer fields or items"
-            ) from None
-    try:
-        outcome = json.loads(stdout) if stdout else None
-    except ValueError:
-        outcome = None
-    if not isinstance(outcome, dict):
-        raise JmespathSelectionError(
-            f"the expression used more than {_CHILD_CPU_SECONDS} seconds of CPU or more "
-            "memory than one selection may, and was stopped; select fewer fields or items"
+                f"the expression used more than {_CHILD_CPU_SECONDS} seconds of CPU or more "
+                "memory than one selection may, and was stopped; select fewer fields or items"
+            )
+        raise JmespathSelectionInterrupted(
+            f"the process that applies the expression ended without an answer {_CHILD_STARTS} "
+            f"times (exit status {ended.return_code}: {ended.reason})"
         )
     if "problem" in outcome:
         raise JmespathSelectionError(f"the expression failed on this answer: {outcome['problem']}")

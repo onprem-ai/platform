@@ -12,10 +12,13 @@ compose file is in [`compose-subset.md`](https://github.com/onprem-ai/deployment
 
 ## The plan: rendered once, run as written
 
-A deploy profile in a catalog is the template; each inference service runs its own copy.
+A deploy profile is the template, from a catalog or sent whole with the deploy; each
+inference service runs its own copy.
 The deploy copies the profile into the service's deployed profile snapshot
 (content-addressed, in object storage), optionally with whole files replaced for that one
-service (`deploy_profile_file_replacements`); a replacement never writes the catalog.
+service (`deploy_profile_file_replacements`); a replacement never writes the catalog. A service whose profile was sent (`files`,
+`files_base64`) names no catalog: its `model_catalog_id` is NULL until the profile is saved
+into one.
 Every replica's plan, replicas added later included, is rendered from that snapshot.
 
 For each replica the control plane renders one deployment plan: the snapshot's files with

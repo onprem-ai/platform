@@ -42,6 +42,7 @@ restart the control plane; that is a shell on the machine too.
 
 import argparse
 import asyncio
+import shlex
 import sys
 import uuid
 from datetime import UTC, datetime
@@ -56,7 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from control_plane.audit import AuditTarget, AuditTrigger, SystemActor, record_audit
 from control_plane.config import settings
 from control_plane.control_plane_addresses import host_with_port
-from control_plane.models import UserRoleRow, UserRow
+from control_plane.models import ControlPlaneApiKeyRow, UserRoleRow, UserRow
 from control_plane.permissions import Role
 from control_plane.single_sign_on_settings import read_single_sign_on_settings_uncached
 
@@ -271,6 +272,61 @@ async def issue_control_plane_api_key(
     return control_plane_api_key
 
 
+API_KEY_REVOKE_WORDS = "api-key revoke"
+
+
+async def revoke_control_plane_api_key_on_the_machine(
+    database_session: AsyncSession,
+    *,
+    username: str | None,
+    name: str | None,
+    control_plane_api_key_id: str | None,
+) -> str:
+    """Revoke one key, named by its account and name or by its id, recorded on the audit
+    trail as the control plane acting for the machine. Commits. Answers what was done;
+    a key revoked before is answered as that."""
+    from control_plane.control_plane_api_keys import revoke_control_plane_api_key_row
+
+    query = select(ControlPlaneApiKeyRow, UserRow.username).join(
+        UserRow, UserRow.user_id == ControlPlaneApiKeyRow.user_id
+    )
+    if control_plane_api_key_id is not None:
+        try:
+            key_id = uuid.UUID(control_plane_api_key_id)
+        except ValueError as exc:
+            raise RecoveryRefused(
+                f"--id {control_plane_api_key_id!r} is not a control plane API key id (a "
+                "UUID). Name the key with --username NAME --name KEY_NAME instead. Nothing "
+                "was changed."
+            ) from exc
+        query = query.where(ControlPlaneApiKeyRow.control_plane_api_key_id == key_id)
+        what = f"the id {key_id}"
+    else:
+        query = query.where(UserRow.username == username, ControlPlaneApiKeyRow.name == name)
+        what = f"the name {name!r} on the account {username!r}"
+    found = (await database_session.execute(query)).tuples().one_or_none()
+    if found is None:
+        raise RecoveryRefused(
+            f"No control plane API key has {what}. Settings -> MCP access lists every key "
+            "with its account. Nothing was changed."
+        )
+    key_row, owner = found
+    already_revoked = key_row.revoked_at is not None
+    revoked_at = await revoke_control_plane_api_key_row(
+        database_session,
+        key_row,
+        trigger=_internal_trigger(API_KEY_REVOKE_WORDS),
+        actor=SystemActor(),
+        client_ip=None,
+    )
+    await database_session.commit()
+    done = "was already revoked" if already_revoked else "is revoked and no longer works"
+    return (
+        f"The control plane API key {key_row.name!r} of {owner!r} {done} "
+        f"(since {revoked_at.isoformat(timespec='seconds')})."
+    )
+
+
 async def recovery_token_account(
     database_session: AsyncSession, token: str, *, lock: bool = False
 ) -> UserRow:
@@ -388,9 +444,14 @@ keys, revealing stored secrets, managing accounts and sign-in, changing model ca
 the same as a key made under Settings -> MCP access with the default scope. --scope names
 the privileged ones it needs as well. It works from any machine that
 reaches the control plane's admin address, and the audit log names the account and the
-key for everything it does. Revoke it under Settings -> MCP access, where every key of
-the account is listed. Treat it as a password: it lands in the terminal's scrollback,
+key for everything it does. Revoke it with api-key revoke on this machine, or under
+Settings -> MCP access, where every key of the account is listed. Treat it as a password: it lands in the terminal's scrollback,
 so capture it with $(...) in a script."""
+
+_API_KEY_REVOKE_DESCRIPTION = """\
+Stop a control plane API key from working, from its next request on. This cannot be
+undone; the key stays in the list as revoked, and the audit log records it. It revokes any
+account's key, however it was made. Name the key by its account and name, or by its id."""
 
 _ACCOUNT_HELP = (
     "The account the {what} acts as: an existing account, by its username."
@@ -453,8 +514,11 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     api_key = commands.add_parser(
         "api-key",
-        help="Control plane API keys made on this machine.",
-        description="Control plane API keys made on this machine: api-key create --bypass-sign-in.",
+        help="Make or revoke a control plane API key on this machine.",
+        description=(
+            "Control plane API keys on this machine: api-key create --bypass-sign-in makes "
+            "one, api-key revoke stops one from working."
+        ),
     )
     api_key_commands = api_key.add_subparsers(dest="api_key_command", required=True)
     create = api_key_commands.add_parser(
@@ -519,7 +583,24 @@ def _argument_parser() -> argparse.ArgumentParser:
     lifetime.add_argument(
         "--never-expires", action="store_true", help="The key works until it is revoked."
     )
+    _add_revoke_command(api_key_commands)
     return parser
+
+
+def _add_revoke_command(api_key_commands: "argparse._SubParsersAction[argparse.ArgumentParser]") -> None:
+    revoke = api_key_commands.add_parser(
+        "revoke",
+        help="Stop a control plane API key from working, for good.",
+        description=_API_KEY_REVOKE_DESCRIPTION,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    revoke.add_argument("--username", metavar="NAME", help="The account the key acts as.")
+    revoke.add_argument(
+        "--name", metavar="KEY_NAME", help="The key's name on that account; with --username."
+    )
+    revoke.add_argument(
+        "--id", metavar="ID", help="The key's id, in place of --username and --name."
+    )
 
 
 def _lifetime_days(arguments: argparse.Namespace) -> int | None:
@@ -565,17 +646,40 @@ async def run(arguments: argparse.Namespace, sessions: async_sessionmaker[AsyncS
     async with sessions() as database_session:
         if arguments.command == "show-sign-in":
             return await _show_sign_in(database_session)
+        if arguments.command == "api-key" and arguments.api_key_command == "revoke":
+            if (arguments.username is None) != (arguments.name is None) or (
+                (arguments.username is None) == (arguments.id is None)
+            ):
+                raise RecoveryRefused(
+                    "Name the key one way: --username NAME --name KEY_NAME, or --id ID. "
+                    "Nothing was changed."
+                )
+            return await revoke_control_plane_api_key_on_the_machine(
+                database_session,
+                username=arguments.username,
+                name=arguments.name,
+                control_plane_api_key_id=arguments.id,
+            )
         create = arguments.create_administrator is not None
         if arguments.command == "api-key":
             # The key alone, one line, so a script captures it with $(...).
-            return await issue_control_plane_api_key(
+            username = arguments.create_administrator if create else arguments.username
+            control_plane_api_key = await issue_control_plane_api_key(
                 database_session,
-                username=arguments.create_administrator if create else arguments.username,
+                username=username,
                 create_administrator=create,
                 name=arguments.name,
                 lifetime_days=_lifetime_days(arguments),
                 scopes=arguments.scopes,
             )
+            # On standard error, so $(...) still captures the key alone.
+            print(
+                "When the key is no longer needed, remove it on this machine: sudo "
+                f"onprem-ai-ctl api-key revoke --username {shlex.quote(username)} --name "
+                f"{shlex.quote(arguments.name)}",
+                file=sys.stderr,
+            )
+            return control_plane_api_key
         base_url = _admin_address_link_base(arguments.control_plane_admin_address)
         token = await issue_sign_in_link(
             database_session,

@@ -432,6 +432,15 @@ sudo onprem-ai-ctl api-key create --bypass-sign-in --create-administrator NAME -
 - The key is made by the create route's own implementation
   (`control_plane_api_keys.create_control_plane_api_key_row`): the same shape, digest,
   name rule and audit record. Only the digest is stored; no copy is kept.
+- `sudo onprem-ai-ctl api-key revoke --username NAME --name KEY_NAME` (or `--id ID`)
+  revokes any account's key on the machine; creation prints that command on standard
+  error. The audit log records it as `control-plane-api-key.revoke` by the system actor.
+
+**Every key reads and revokes itself.** `GET /api/v1/control-plane/api-keys/get-own`
+answers the key a request is made with (its account, scopes, permissions, the ones its
+account has and it lacks, and its expiry), and `POST .../revoke-own` revokes it. Both need
+an authenticated caller and no permission: the holder of a key has to know what it may
+do, and giving up access needs no privilege.
 
 **Provided as a secret.** A provisioning system makes a key itself (`onprem-cp-` and
 random characters), keeps it, and gives the deployment only its digest: the lowercase hex

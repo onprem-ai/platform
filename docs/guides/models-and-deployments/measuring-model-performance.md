@@ -1,7 +1,7 @@
 ---
 title: Measuring model performance
 order: 20
-description: Benchmark a replica, the three text generation workloads and their concurrency levels, a run at chosen levels only, the OCR, decision and coding workloads, and the benchmark files a profile keeps.
+description: Benchmark a replica, the three text generation workloads and their concurrency levels, a run at chosen levels only, the embedding, OCR, decision and coding workloads, and the benchmark files a profile keeps.
 ---
 
 A benchmark measures one replica under a known load and answers its throughput and latency at every concurrency level. A profile keeps each full run as a file, and the model's page shows the newest one. This guide says how a run works and what each workload measures. How to choose between settings with short runs is in [Optimizing model deployments](./optimizing-model-deployments.md).
@@ -28,13 +28,22 @@ A replica that still gains at 1024, a small model on the largest nodes, is measu
 
 When the full benchmark fails on one workload (a failed request, an engine crash, a sudden drop at some level), do not rerun the whole benchmark to test a fix: the workloads that passed take most of its hour. Find the cause in the replica's log, change one setting, and run only the failing workload (`replicas_benchmark_start` with `workloads` naming it, and `concurrency_levels` naming the level where it failed and the one above) to check the fix. Run the full benchmark again once that workload passes, on the final settings.
 
-A benchmark loads the replica to its limit. It is refused on a replica that serves clients, unless you set `measure_while_serving_clients`: measure a test service instead. Only one job of a replica runs at a time. The inference node keeps the latest one of each replica until the replica is removed or the node restarts; nothing else keeps it.
+A benchmark loads the replica to its limit. It is refused on a replica that clients sent requests in the last 15 minutes, and the refusal says how many and when. Measure a test service that no client calls instead, or set `measure_while_serving_clients` to accept that clients wait longer and change the figures. The control plane's own requests (the smoke test, the playground, the capability tests, the DevOps agent) do not count. Only one job of a replica runs at a time. The inference node keeps the latest one of each replica until the replica is removed or the node restarts; nothing else keeps it.
 
 One run measures one kind of workload and writes one benchmark file of that kind: text generation (the coding workloads included), embeddings, OCR or decisions. A run that names workloads of two kinds is refused; start a second run for the other kind. The run's `benchmark_file_schema` names the kind of file it writes, and so the shape of its `results`.
 
 ## Chosen levels only
 
 A run measures only the levels you name when `concurrency_levels` lists them, for example `[1, 8, 32]`, with `workloads` naming the workloads and `requests_per_level` (at least 4) setting how many requests each level measures. Such a run takes minutes, not an hour: it is the probe that decides one round of [Optimizing model deployments](./optimizing-model-deployments.md), "The probe". It offers no benchmark file to commit, and it never stands in for a full benchmark on a model's page.
+
+## The embedding benchmark
+
+An embedding model answers a vector, not text, so it has workloads of its own. A model whose deploy profile declares `model.capabilities.embedding` runs both when you name none:
+
+- `embed-text-query/1.0.0`: a user's search question of 32 tokens, one per request, at 1 to 128 requests in flight.
+- `embed-text-indexing/1.1.0`: document chunks of 500 tokens, 32 per request, at 1 to 64 requests in flight, as when documents are loaded into a vector store.
+
+The earlier `embed-text-indexing/1.0.0` runs only when you name it. Do not use it on a model with a context of 512 tokens: its chunks have 512 tokens, and with the model's special tokens they no longer fit.
 
 ## The OCR benchmark
 

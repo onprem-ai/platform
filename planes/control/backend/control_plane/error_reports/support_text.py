@@ -134,10 +134,17 @@ async def deployed_profile_reference(
     service = await database_session.get(DesiredInferenceServiceRow, inference_service_id)
     if service is None:
         return None
-    catalog = await database_session.get(ModelCatalogRow, service.model_catalog_id)
+    catalog = (
+        await database_session.get(ModelCatalogRow, service.model_catalog_id)
+        if service.model_catalog_id is not None
+        else None
+    )
     revision = service.model_catalog_revision_id
     path = service.deploy_profile_path
-    if catalog is None:
+    if service.model_catalog_id is None:
+        catalog_words = "no catalog (sent with the deploy)"
+        repository = None
+    elif catalog is None:
         catalog_words = f"catalog {service.model_catalog_id}, no longer registered"
         repository = None
     else:

@@ -8,7 +8,9 @@ user's name. Its SHA-256 digest is the only thing stored
 (``control_plane.auth.hash_control_plane_api_key``); the key itself exists in the
 body of the creation response, exactly once.
 
-Every command here needs control-plane-api-keys:write, a privileged permission: a
+A key reads and revokes itself without any permission (``get-own``, ``revoke-own``):
+its holder has to know what it may do, and giving up access needs no privilege. Every
+other command here needs control-plane-api-keys:write, a privileged permission: a
 control plane API key reaches it only when its scopes name it
 (``control_plane.permissions.PRIVILEGED_PERMISSIONS``), so a key that leaks without it
 cannot make another. A key that holds it makes keys with at most its own scopes, its
@@ -71,6 +73,7 @@ from control_plane.auth import (
     hash_control_plane_api_key,
     holds_permission,
     require_permission,
+    require_user,
     two_part_control_plane_api_key_digest,
 )
 from control_plane.permissions import (
@@ -796,6 +799,43 @@ class ControlPlaneApiKeyView(BaseModel):
     expired: bool
 
 
+class OwnControlPlaneApiKey(BaseModel):
+    """The control plane API key a request is made with, as it sees itself."""
+
+    model_config = _STRICT
+
+    control_plane_api_key_id: str
+    name: str
+    username: str = Field(description="The account the key acts as.")
+    roles: list[str] = Field(description="The account's roles.")
+    scopes: list[str] = Field(
+        description=(
+            "What the key was made for: all-of-account (everything the account may do but "
+            "the privileged permissions), or permission names."
+        )
+    )
+    permissions: list[str] = Field(description="Every permission this key may use now.")
+    permissions_missing: list[str] = Field(
+        description="What the account may do and this key may not: its scopes leave it out."
+    )
+    expires_at: datetime | None = Field(
+        description="When the key stops working; null when it never expires."
+    )
+    allowed_source_ranges: list[str] | None = Field(
+        description="The network ranges the key works from; null when it works from any address."
+    )
+
+
+class RevokedOwnControlPlaneApiKey(BaseModel):
+    """The key that made the request, now revoked."""
+
+    model_config = _STRICT
+
+    control_plane_api_key_id: str
+    name: str
+    revoked_at: datetime
+
+
 class CreatedControlPlaneApiKey(ControlPlaneApiKeyView):
     """A control plane API key together with its secret, exactly once: not logged,
     not stored, and not returned by any other response. The secret is the whole key
@@ -1280,7 +1320,9 @@ async def list_control_plane_api_keys(
     ] = False,
 ) -> ControlPlaneApiKeyListResponse:
     """The control plane API keys this account may see: every account's with the
-    permission control-plane-api-keys:read, its own otherwise. Active ones only, unless
+    permission control-plane-api-keys:read, its own otherwise. A control plane API key
+    needs the scope control-plane-api-keys:write to list them; a key reads itself with
+    ``get-own``, which needs no scope. Active ones only, unless
     ``include_revoked`` asks for the revoked ones too. Each key says which network
     ranges it works from (``allowed_source_ranges``), and the answer names the address
     this request came from (``request_source_address``), to limit a new key to."""
@@ -1633,6 +1675,125 @@ async def get_agent_access_instructions(
     )
 
 
+def _own_key_id(user: User) -> uuid.UUID:
+    """The control plane API key this request was made with; 404 for a browser session."""
+    if user.control_plane_api_key_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                "This request was made with a browser session, not with a control plane API "
+                "key, so there is no own key. The account's keys are under Settings → MCP "
+                "access (GET /api/v1/control-plane/api-keys/list)."
+            ),
+        )
+    return user.control_plane_api_key_id
+
+
+async def _own_key_row(database_session: AsyncSession, user: User) -> ControlPlaneApiKeyRow:
+    control_plane_api_key_row = await database_session.get(
+        ControlPlaneApiKeyRow, _own_key_id(user)
+    )
+    if control_plane_api_key_row is None:
+        raise RuntimeError(
+            f"the control plane API key {user.control_plane_api_key_id} authenticated this "
+            "request but has no record"
+        )
+    return control_plane_api_key_row
+
+
+@router.get("/get-own")
+async def get_own_control_plane_api_key(
+    # Any key may read itself: what it may do is the first thing its holder has to know.
+    user: Annotated[User, Depends(require_user)],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> OwnControlPlaneApiKey:
+    """The control plane API key this request is made with: its name, the account it acts
+    as, what it may do, and when it stops working. Needs no permission, so a key can check
+    at the start of a task that it may do every step: ``permissions`` is what it may use,
+    and ``permissions_missing`` is what its account may do and this key may not. A key's
+    scopes never change: a missing permission needs a new key, made by a person.
+    """
+    control_plane_api_key_row = await _own_key_row(database_session, user)
+    account_permissions = permissions_of_roles(frozenset(Role(role) for role in user.roles))
+    return OwnControlPlaneApiKey(
+        control_plane_api_key_id=str(control_plane_api_key_row.control_plane_api_key_id),
+        name=control_plane_api_key_row.name,
+        username=user.username,
+        roles=user.roles,
+        scopes=list(control_plane_api_key_row.scopes),
+        permissions=sorted(user.permissions),
+        permissions_missing=sorted(
+            {permission.value for permission in account_permissions} - set(user.permissions)
+        ),
+        expires_at=control_plane_api_key_row.expires_at,
+        allowed_source_ranges=(
+            list(control_plane_api_key_row.allowed_source_ranges)
+            if control_plane_api_key_row.allowed_source_ranges is not None
+            else None
+        ),
+    )
+
+
+@router.post("/revoke-own", **audited("control-plane-api-key.revoke"))
+async def revoke_own_control_plane_api_key(
+    http_request: Request,
+    # Any key may revoke itself: giving up access needs no permission.
+    user: Annotated[User, Depends(require_user)],
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+) -> RevokedOwnControlPlaneApiKey:
+    """Stop the control plane API key this request is made with from working, for good,
+    from the next request on. Needs no permission. Do it as the last step of the work the
+    key was made for: every later call with it is refused (401, a repeat of this one
+    too), also for anyone else who uses the same key, and it cannot be undone. What was
+    started with the key goes on. The key stays in the list as revoked, and the audit
+    log records it.
+    """
+    control_plane_api_key_row = await _own_key_row(database_session, user)
+    revoked_at = await revoke_control_plane_api_key_row(
+        database_session,
+        control_plane_api_key_row,
+        trigger=_api_trigger("/api/v1/control-plane/api-keys/revoke-own"),
+        actor=_actor(user),
+        client_ip=source_address_of(http_request),
+    )
+    await _commit(database_session, "revoke the control plane API key")
+    return RevokedOwnControlPlaneApiKey(
+        control_plane_api_key_id=str(control_plane_api_key_row.control_plane_api_key_id),
+        name=control_plane_api_key_row.name,
+        revoked_at=revoked_at,
+    )
+
+
+async def revoke_control_plane_api_key_row(
+    database_session: AsyncSession,
+    control_plane_api_key_row: ControlPlaneApiKeyRow,
+    *,
+    trigger: AuditTrigger,
+    actor: UserActor | SystemActor,
+    client_ip: str | None,
+) -> datetime:
+    """Revoke one key and add its audit record, uncommitted: the one place a key is
+    revoked, for the routes and the machine command. Returns when it was revoked; a key
+    revoked before keeps its moment and gets no second record."""
+    if control_plane_api_key_row.revoked_at is not None:
+        return control_plane_api_key_row.revoked_at
+    revoked_at = datetime.now(UTC)
+    control_plane_api_key_row.revoked_at = revoked_at
+    # The stored copy goes with the key it was a copy of: the key is dead, and less
+    # material lingers. The record, the digest, and the audit trail remain.
+    control_plane_api_key_row.encrypted_secret_value = None
+    await record_audit(
+        database_session,
+        action="control-plane-api-key.revoke",
+        trigger=trigger,
+        actor=actor,
+        targets=[_audit_target(control_plane_api_key_row)],
+        client_ip=client_ip,
+        outcome="succeeded",
+    )
+    return revoked_at
+
+
 @router.post("/revoke", **admin_ui(audited("control-plane-api-key.revoke")))
 async def revoke_control_plane_api_key(
     request: RevokeControlPlaneApiKeyRequest,
@@ -1663,18 +1824,12 @@ async def revoke_control_plane_api_key(
             ),
         )
     if control_plane_api_key_row.revoked_at is None:
-        control_plane_api_key_row.revoked_at = datetime.now(UTC)
-        # The stored copy goes with the key it was a copy of: the key is dead, and
-        # less material lingers. The record, the digest, and the audit trail remain.
-        control_plane_api_key_row.encrypted_secret_value = None
-        await record_audit(
+        await revoke_control_plane_api_key_row(
             database_session,
-            action="control-plane-api-key.revoke",
+            control_plane_api_key_row,
             trigger=_api_trigger("/api/v1/control-plane/api-keys/revoke"),
             actor=_actor(user),
-            targets=[_audit_target(control_plane_api_key_row)],
             client_ip=source_address_of(http_request),
-            outcome="succeeded",
         )
         await _commit(database_session, "revoke the control plane API key")
     return await _control_plane_api_key_view(database_session, control_plane_api_key_row, user)

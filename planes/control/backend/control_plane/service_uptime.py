@@ -812,10 +812,15 @@ async def deployed_model_context_lengths(
         )
     ).tuples().all()
     listed = await model_catalog_built_states.deploy_profiles_of(
-        database_session, {model_catalog_id for _model, model_catalog_id, _path in services}, skip_failed=True, wait_for_current=False
+        database_session, {model_catalog_id for _model, model_catalog_id, _path in services if model_catalog_id is not None}, skip_failed=True, wait_for_current=False
     )
     rows = [
-        (routing_model_id, getattr(listed.get((model_catalog_id, deploy_profile_path)), "summary", None))
+        (
+            routing_model_id,
+            getattr(listed.get((model_catalog_id, deploy_profile_path)), "summary", None)
+            if model_catalog_id is not None
+            else None,
+        )
         for routing_model_id, model_catalog_id, deploy_profile_path in services
     ]
     context_by_model: dict[str, int | None] = {}

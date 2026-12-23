@@ -201,6 +201,42 @@ async def test_the_machine_command_refuses_with_the_next_step(harness) -> None:
     assert len(await _audit(sessions, "control-plane-api-key.create")) == 1
 
 
+async def test_the_machine_command_revokes_a_key_by_name_or_id_and_creation_names_it(
+    harness, capsys
+) -> None:
+    """Issue #44: what the machine makes, the machine removes."""
+    _browser, agent, sessions, _application = harness
+    key = await _machine_api_key(sessions, "--username", ADMIN_USERNAME, "--name", "ci")
+    captured = capsys.readouterr()
+    assert "api-key revoke --username admin --name ci" in captured.err
+    assert captured.out == ""
+
+    async def revoke(*arguments: str) -> str:
+        return await run(_argument_parser().parse_args(["api-key", "revoke", *arguments]), sessions)
+
+    assert "'ci' of 'admin' is revoked" in await revoke("--username", ADMIN_USERNAME, "--name", "ci")
+    refused = await agent.get("/probe/admin", headers=_bearer(key))
+    assert refused.status_code == status.HTTP_401_UNAUTHORIZED
+    assert "already revoked" in await revoke("--username", ADMIN_USERNAME, "--name", "ci")
+
+    other = await _machine_api_key(sessions, "--username", ADMIN_USERNAME, "--name", "other")
+    own = (await agent.get("/api/v1/control-plane/api-keys/get-own", headers=_bearer(other))).json()
+    assert "'other' of 'admin' is revoked" in await revoke("--id", own["control_plane_api_key_id"])
+
+    records = await _audit(sessions, "control-plane-api-key.revoke")
+    assert [record.trigger for record in records] == [
+        {"function": "control_plane.recovery api-key revoke"}
+    ] * 2
+
+    for arguments in ((), ("--username", "x"), ("--username", "x", "--name", "y", "--id", "z")):
+        with pytest.raises(RecoveryRefused, match="Name the key one way"):
+            await revoke(*arguments)
+    with pytest.raises(RecoveryRefused, match="No control plane API key has the name 'nothing'"):
+        await revoke("--username", ADMIN_USERNAME, "--name", "nothing")
+    with pytest.raises(RecoveryRefused, match="is not a control plane API key id"):
+        await revoke("--id", "ci")
+
+
 def test_the_machine_command_prints_a_refusal_on_standard_error_only(
     monkeypatch, capsys
 ) -> None:
@@ -519,10 +555,14 @@ async def test_an_unknown_provided_scope_stops_the_start_naming_it(harness, tmp_
 
 
 def test_every_control_plane_api_key_command_needs_a_privileged_permission() -> None:
-    """Every route that manages control plane API keys needs control-plane-api-keys:write,
+    """Every route that manages other control plane API keys needs control-plane-api-keys:write,
     a privileged permission: a key reaches it only when an administrator named it on the
     key, in the browser or in the deployment's configuration, never by all-of-account."""
-    routes = [route for route in control_plane_api_keys_router.routes if isinstance(route, APIRoute)]
+    every_route = [route for route in control_plane_api_keys_router.routes if isinstance(route, APIRoute)]
+    # The two a key uses on itself alone: reading what it may do, and giving up its access.
+    on_itself = {"get-own", "revoke-own"}
+    routes = [route for route in every_route if route.path.rsplit("/", 1)[-1] not in on_itself]
+    assert len(every_route) == len(routes) + len(on_itself)
     assert {route.path.rsplit("/", 1)[-1] for route in routes} == {
         "list", "create", "revoke", "reveal-key", "get",
     }

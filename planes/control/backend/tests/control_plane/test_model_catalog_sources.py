@@ -1206,8 +1206,7 @@ async def test_fetch_updates_says_how_to_wait_for_an_import_still_running(api, m
     assert answer["import_finished"] is False
     assert answer["model_catalog"]["import_started_at"] is not None
     assert "still running" in answer["message"]
-    assert "Call fetch-updates again" in answer["message"]
-    assert "import_started_at is null" in answer["message"]
+    assert "/api/v1/model-catalog/catalogs/wait-for-change" in answer["message"]
 
 
 async def test_fetch_updates_refuses_a_disabled_catalog_and_names_an_unknown_one(api) -> None:

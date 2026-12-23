@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from control_plane.permissions import Permission
 from control_plane.catalog import (
     DeployProfileError,
     DeployProfileNotFoundError,
+    DeployProfileReference,
     LoadedAiDeployProfile,
     deploy_profile_file_language,
     deployed_service_profile_reference,
@@ -98,6 +99,9 @@ from control_plane.gpu_memory_allocation import (
     engine_usable_vram_bytes_by_gpu_uuid,
     vram_drafted_by_leaving_replicas,
 )
+from control_plane.catalog_checksums import CatalogChecksumsError, require_safe_catalog_path
+from control_plane.sent_deploy_profile_files import sent_profile_files
+from control_plane.tree_digest import tree_digest
 from control_plane.hardware_catalog import HardwareCatalog, read_hardware_catalog
 from control_plane.host_ram_allocation import (
     HostRamLedger,
@@ -141,6 +145,13 @@ from control_plane.inference_service_inventory import (
     redeploy_unavailable_reason,
 )
 from control_plane.replica_deploy_stages import ReplicaDeployStage
+from control_plane.wait_for_change import (
+    Progress,
+    StateNow,
+    WaitedState,
+    WaitForChangeRequest,
+    wait_for_change,
+)
 from control_plane.model_weights import (
     add_desired_model_images,
     add_desired_model_weights,
@@ -150,6 +161,7 @@ from control_plane.model_weights import (
 )
 from control_plane.ai_deploy_profiles import weights_sources
 from control_plane.models import (
+    DEPLOY_PROFILE_PATH_MAX_LENGTH,
     ObservedInferenceNodeMaintenanceRow,
     DeploymentPlanFileRow,
     DeploymentPlanRow,
@@ -178,6 +190,7 @@ from control_plane.post_commit import run_post_commit_steps
 from control_plane.request_identity import mark_route_audited, source_address_of
 from control_plane.schemas import User
 from control_plane.admin_ui import admin_ui
+from control_plane.conditional_permission import conditional_permission
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -272,21 +285,40 @@ class DeployInferenceServiceRequest(BaseModel):
     )
     # The model catalog the deploy profile is read from: a deploy profile path is unique
     # only within its catalog.
-    model_catalog_id: str = Field(
-        min_length=1,
+    model_catalog_id: str | None = Field(
+        default=None,
         max_length=64,
         description=(
             "The id of the model catalog the deploy profile is read from: each deploy "
             "profile in GET /api/v1/model-catalog/deploy-profiles/list names it. A deploy "
-            "profile path is unique only within its catalog."
+            "profile path is unique only within its catalog. Left out exactly when the whole "
+            "profile is sent in files."
         ),
     )
     deploy_profile_path: str = Field(
+        max_length=DEPLOY_PROFILE_PATH_MAX_LENGTH,
         description=(
             "The path of the deploy profile the inference service runs (its directory's path "
             "from the repository's root), as listed by "
-            "GET /api/v1/model-catalog/deploy-profiles/list for the chosen model catalog."
+            "GET /api/v1/model-catalog/deploy-profiles/list for the chosen model catalog. For a "
+            "profile sent in files: the path you choose for it, such as "
+            "'nvidia-rtx-pro-6000-blackwell/my-model', which the service is listed under."
         ),
+    )
+    files: dict[str, str] | None = Field(
+        default=None,
+        description=(
+            "A whole deploy profile to run instead of a catalog's: its text files by their "
+            "path inside the profile directory (ai-deploy.yaml, compose.yaml, "
+            "container-files/...), each complete, the same argument "
+            "POST /api/v1/model-catalog/deploy-profiles/check takes. At most 200 "
+            "files and 8 MiB together with files_base64. Needs model-catalog:write too, a dry "
+            "run included, because it decides what the inference nodes run. No secret belongs in a profile: secrets belong in env files."
+        ),
+    )
+    files_base64: dict[str, str] | None = Field(
+        default=None,
+        description="The binary files of a profile sent in files, by the same paths, each base64-encoded.",
     )
     model_catalog_revision_id: str | None = Field(
         default=None,
@@ -345,6 +377,27 @@ class DeployInferenceServiceRequest(BaseModel):
         ),
     )
 
+    @model_validator(mode="after")
+    def _one_profile(self) -> "DeployInferenceServiceRequest":
+        sends_files = self.files is not None or self.files_base64 is not None
+        if sends_files == (self.model_catalog_id is not None):
+            raise ValueError(
+                "name the profile one way: a catalog's (model_catalog_id and "
+                "deploy_profile_path), or a whole profile sent in files (and files_base64) "
+                "without a model_catalog_id"
+            )
+        if sends_files and (self.deploy_profile_file_replacements or self.model_catalog_revision_id):
+            raise ValueError(
+                "deploy_profile_file_replacements and model_catalog_revision_id belong to a "
+                "catalog's profile; change the profile in files itself"
+            )
+        if sends_files:
+            try:
+                require_safe_catalog_path(self.deploy_profile_path, context="deploy_profile_path")
+            except CatalogChecksumsError as error:
+                raise ValueError(str(error)) from error
+        return self
+
 
 class DeploymentPlanFileView(BaseModel):
     """One file of a rendered deployment plan, exactly the bytes the node would run."""
@@ -391,7 +444,7 @@ class DeployDryRunView(BaseModel):
 
     model_config = _STRICT
 
-    model_catalog_id: str
+    model_catalog_id: str | None
     #: The catalog revision the profile was read at; null for a service whose replicas
     #: are added from its deployed profile snapshot after its catalog went away.
     model_catalog_revision_id: str | None
@@ -407,7 +460,7 @@ class InferenceServiceView(BaseModel):
     inference_service_id: str
     # The model catalog this service's deploy profile was read from; a deploy profile
     # id is unique only within its catalog, so the origin is the pair.
-    model_catalog_id: str
+    model_catalog_id: str | None
     deploy_profile_path: str
     # The name clients send as `model` to reach this service: the deploy profile's api
     # model name, or None when it declares none, which leaves the service addressable
@@ -2350,7 +2403,7 @@ class _PreparedReplicas(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True, arbitrary_types_allowed=True)
 
-    model_catalog_id: str
+    model_catalog_id: str | None
     loaded: LoadedAiDeployProfile
     inference_nodes_by_id: dict[uuid.UUID, InferenceNodeRow]
     rendered: list[
@@ -2431,13 +2484,44 @@ def _require_profile_edit_permission(
         raise permission_refusal(authenticated_user, Permission.MODEL_CATALOG_WRITE)
 
 
+def _require_permission_to_author(authenticated_user: User) -> None:
+    """A whole profile sent with the deploy authors what runs, as an edit beyond the GPU
+    memory bookings does."""
+    if not holds_permission(authenticated_user, Permission.MODEL_CATALOG_WRITE):
+        raise permission_refusal(authenticated_user, Permission.MODEL_CATALOG_WRITE)
+
+
+async def _loaded_sent_profile(
+    sent_files: dict[str, bytes], deploy_profile_path: str
+) -> LoadedAiDeployProfile:
+    """The profile a deploy sent, loaded the one way every profile is; it is in no
+    catalog, so its reference names none and its digest is the sent files'."""
+    return await asyncio.to_thread(
+        loaded_profile_from_files,
+        sent_files,
+        where=f"The deploy profile {deploy_profile_path!r} sent with this deploy",
+        reference=DeployProfileReference(
+            model_catalog_id=None,
+            deploy_profile_path=deploy_profile_path,
+            model_catalog_revision_id=None,
+            deploy_profile_digest=await asyncio.to_thread(tree_digest, sent_files),
+            deploy_profile_display_name=None,
+            deploy_profile_display_subtitle=None,
+            deploy_profile_display_logo_url=None,
+        ),
+        model_catalog_revision_id=None,
+        profile_directory="",
+    )
+
+
 async def _prepare_replicas(
     database_session: AsyncSession,
     services: ReplicaPreparationServices,
     *,
-    model_catalog_id: str,
+    model_catalog_id: str | None,
     deploy_profile_path: str,
     model_catalog_revision_id: str | None = None,
+    sent_files: dict[str, bytes] | None = None,
     replicas: list[DeployInferenceServiceReplicaRequest],
     inference_service_env_file_ids: list[uuid.UUID],
     leaving_inference_service_replica_ids: frozenset[str] = frozenset(),
@@ -2457,7 +2541,8 @@ async def _prepare_replicas(
     it as a deployed profile snapshot; set-replicas names the running service
     (``deployed_inference_service``) and reads the profile from its own snapshot, so a replica
     added to a running service runs exactly what the others run, whatever the catalog
-    did since, removed included.
+    did since, removed included. A deploy that sent the whole profile (``sent_files``)
+    reads it from nowhere else, and names no catalog.
     A dry run (``store_plans=False``) judges and renders the same way and stores nothing.
     """
     # The profile is read before any row is locked: at a named revision it comes from
@@ -2465,13 +2550,20 @@ async def _prepare_replicas(
     # against every other deploy.
     document_object_store = services.document_object_store
     try:
-        if deployed_inference_service is not None:
+        if sent_files is not None:
+            loaded = await _loaded_sent_profile(sent_files, deploy_profile_path)
+        elif deployed_inference_service is not None:
             loaded = await load_snapshot_profile(
                 document_object_store,
                 deployed_inference_service.deployed_profile_snapshot_digest,
                 deployed_service_profile_reference(deployed_inference_service),
             )
         else:
+            if model_catalog_id is None:
+                raise ValueError(
+                    "A profile in no catalog is read from the request's files or from the "
+                    "service that runs it"
+                )
             loaded = await load_ai_deploy_profile(
                 database_session,
                 document_object_store,
@@ -2499,7 +2591,11 @@ async def _prepare_replicas(
         _require_deployable_inference_node(inference_node)
     observed_progress_cache = services.observed_progress_cache
 
-    where = f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r}"
+    where = (
+        f"Deploy profile {deploy_profile_path!r} of model catalog {model_catalog_id!r}"
+        if model_catalog_id is not None
+        else f"Deploy profile {deploy_profile_path!r}, which is in no catalog,"
+    )
     plan_format_versions_by_node: dict[uuid.UUID, list[int]] = {}
     for inference_node_id in inference_nodes_by_id:
         _refuse_a_plan_format_the_node_does_not_run(
@@ -2812,7 +2908,14 @@ async def _announce_replicas_placed(
             "description": "A dry run: the rendered plans and warnings; nothing was written.",
         }
     },
-    **admin_ui(audited("inference-service.deploy")),
+    **admin_ui(
+        audited("inference-service.deploy"),
+        conditional_permission(
+            Permission.MODEL_CATALOG_WRITE,
+            "a whole profile sent in files, and changed profile files "
+            "(deploy_profile_file_replacements that change more than the GPU memory bookings)",
+        ),
+    ),
 )
 async def deploy_inference_service(
     deploy_request: DeployInferenceServiceRequest,
@@ -2822,6 +2925,14 @@ async def deploy_inference_service(
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployInferenceServiceResponse:
     """Deploy one inference service of one deploy profile, with every replica listed.
+
+    The profile is one of a catalog (``model_catalog_id`` and ``deploy_profile_path``), or a
+    whole profile sent in ``files`` and ``files_base64``: one still being written, or one
+    from another control plane. A sent profile is stored in no catalog; the service runs
+    its own copy, kept as long as the service exists, and answers ``model_catalog_id``
+    null. set-replicas works on it; redeploy, which runs the catalog's current content,
+    does not until POST /api/v1/model-catalog/catalogs/files/save-running-deploy-profile
+    saved the profile into a catalog.
 
     A deploy profile is a template, so any number of services may be deployed from it,
     and one service may run any number of replicas on any inference nodes, each on its
@@ -2844,10 +2955,16 @@ async def deploy_inference_service(
     same one.
     """
     observed_progress_cache = observed_progress_cache_of(request)
+    sent_files = None
+    if deploy_request.model_catalog_id is None:
+        _require_permission_to_author(authenticated_user)
+        sent_files = sent_profile_files(deploy_request.files, deploy_request.files_base64)
     if deploy_request.dry_run:
         # Nothing was accepted for later: the answer is complete now.
         response.status_code = status.HTTP_200_OK
-        return await _dry_run_deploy(database_session, request, deploy_request, authenticated_user)
+        return await _dry_run_deploy(
+            database_session, request, deploy_request, sent_files, authenticated_user
+        )
     existing = await database_session.scalar(
         select(DesiredInferenceServiceRow).where(
             DesiredInferenceServiceRow.deploy_request_id == deploy_request.deploy_request_id
@@ -2857,9 +2974,7 @@ async def deploy_inference_service(
         return await _repeated_deploy_response(
             database_session, observed_progress_cache, deploy_request, existing
         )
-    # Which catalog the profile is read from: the request's, or the default. Resolved
-    # once, here, so the profile, the bookings, and the service row all name the same
-    # catalog.
+    # Which catalog the profile is read from; None for a profile sent with the request.
     model_catalog_id = deploy_request.model_catalog_id
     prepared = await _prepare_replicas(
         database_session,
@@ -2872,6 +2987,7 @@ async def deploy_inference_service(
             "inference_service_env_file_ids", deploy_request.inference_service_env_file_ids
         ),
         deploy_profile_file_replacements=deploy_request.deploy_profile_file_replacements,
+        sent_files=sent_files,
         authenticated_user=authenticated_user,
     )
     rendered = prepared.rendered
@@ -3026,6 +3142,7 @@ async def _dry_run_deploy(
     database_session: AsyncSession,
     request: Request,
     deploy_request: DeployInferenceServiceRequest,
+    sent_files: dict[str, bytes] | None,
     authenticated_user: User,
 ) -> DeployInferenceServiceResponse:
     """A deploy's checks and rendering, answered instead of written.
@@ -3051,6 +3168,7 @@ async def _dry_run_deploy(
                 "inference_service_env_file_ids", deploy_request.inference_service_env_file_ids
             ),
             deploy_profile_file_replacements=deploy_request.deploy_profile_file_replacements,
+            sent_files=sent_files,
             authenticated_user=authenticated_user,
             store_plans=False,
         )
@@ -3722,7 +3840,7 @@ class InferenceServiceOverview(BaseModel):
 
     inference_service_id: str
     routing_model_id: str | None
-    model_catalog_id: str
+    model_catalog_id: str | None
     deploy_profile_path: str
     model_catalog_revision_id: str | None
     requested_at: datetime
@@ -3896,6 +4014,18 @@ async def redeploy_inference_service(
                 f"Inference service {inference_service.inference_service_id} runs no "
                 "replica, so there is nothing to redeploy. Give it replicas with "
                 "set-replicas, which runs the service's own copy of its profile."
+            ),
+        )
+    if inference_service.model_catalog_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Inference service {inference_service.inference_service_id} cannot be redeployed.\n"
+                "Cause: it runs a deploy profile that is in no catalog, so there is no newer "
+                "content to run.\n"
+                "Fix: 1. Save its profile into a catalog (API: POST "
+                "/api/v1/model-catalog/catalogs/files/save-running-deploy-profile). "
+                "2. Change it there. 3. Redeploy."
             ),
         )
     if deploy_profile_edited(inference_service):
@@ -4143,6 +4273,101 @@ async def get_inference_service(
     )
 
 
+class WaitForReplicaChangeRequest(WaitForChangeRequest):
+    inference_service_replica_id: str = Field(
+        description=(
+            "The replica to wait for: an inference_service_replica_id from the answer of "
+            "deploy, or from GET /api/v1/inference-services/overview."
+        ),
+    )
+
+
+#: What each stage means for a caller who waits until the replica serves. HELD and
+#: BLOCKED do not move on their own, and UNAVAILABLE says what is broken.
+_PROGRESS_OF_STAGE: dict[ReplicaDeployStage, Progress] = {
+    ReplicaDeployStage.PREPARING: "running",
+    ReplicaDeployStage.STARTING: "running",
+    ReplicaDeployStage.STOPPING: "running",
+    ReplicaDeployStage.SERVING: "finished",
+    ReplicaDeployStage.SATURATED: "finished",
+    ReplicaDeployStage.BLOCKED: "failed",
+    ReplicaDeployStage.UNAVAILABLE: "failed",
+    ReplicaDeployStage.FAILED: "failed",
+    ReplicaDeployStage.HELD: "failed",
+}
+#: The state of a replica that finished stopping: it is on no list any more.
+_REPLICA_REMOVED = "REMOVED"
+_REPLICA_WAIT_POLL_SECONDS = 1.0
+
+
+@router.post("/replicas/wait-for-change")
+async def wait_for_inference_service_replica_change(
+    wait_request: WaitForReplicaChangeRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> WaitedState:
+    """Wait until one replica reaches another deploy stage, and answer it in short.
+
+    Follow a deploy with this instead of reading the service again and again: it answers
+    as soon as the replica's stage is another than ``known_state``, or after
+    ``wait_seconds`` with the stage as it still is. ``state`` is the replica's
+    ``deploy_stage`` (PREPARING, STARTING, SERVING, FAILED and the others), or REMOVED
+    once an undeployed replica stopped; ``detail`` is the stage's reason with the
+    progress. ``progress`` is finished when clients reach the replica. Reads only.
+    Refused (404) for a replica that is not deployed; the full record is
+    POST /api/v1/inference-services/get.
+    """
+    replica_id = wait_request.inference_service_replica_id
+    seen = wait_request.known_state == ReplicaDeployStage.STOPPING.value
+
+    async def read() -> StateNow:
+        nonlocal seen
+        replica = await database_session.get(DesiredInferenceServiceReplicaRow, replica_id)
+        views = (
+            await inference_service_views(
+                database_session, observed_progress_cache_of(request), replica.inference_service_id
+            )
+            if replica is not None
+            else []
+        )
+        # Ends the transaction: the wait holds no connection, and the next read sees
+        # what was written since.
+        await database_session.rollback()
+        view = next(
+            (
+                each
+                for service in views
+                for each in service.replicas
+                if each.inference_service_replica_id == replica_id
+            ),
+            None,
+        )
+        if view is None:
+            if seen:
+                return StateNow(
+                    progress="finished", state=_REPLICA_REMOVED, detail="The replica stopped and is no longer deployed."
+                )
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"Inference service replica {replica_id} is not deployed. Take the id of a "
+                    "replica from GET /api/v1/inference-services/overview."
+                ),
+            )
+        seen = True
+        details = [text for text in (view.deploy_stage_reason, view.status_summary) if text]
+        return StateNow(
+            progress=_PROGRESS_OF_STAGE[view.deploy_stage],
+            state=view.deploy_stage.value,
+            detail=" | ".join(dict.fromkeys(details)) or None,
+        )
+
+    return await wait_for_change(
+        read, wait_request.known_state, wait_request.wait_seconds, poll_seconds=_REPLICA_WAIT_POLL_SECONDS
+    )
+
+
 class RunningDeployProfileFileView(BaseModel):
     """One file of the deploy profile an inference service runs."""
 
@@ -4169,7 +4394,7 @@ class RunningDeployProfileView(BaseModel):
     model_config = _STRICT
 
     inference_service_id: str
-    model_catalog_id: str
+    model_catalog_id: str | None
     model_catalog_revision_id: str | None
     deploy_profile_path: str
     # Whether an operator replaced files of the catalog profile at deploy.
@@ -4219,7 +4444,7 @@ async def get_running_deploy_profile(
     # does a catalog whose state could not be built (its failure is reported, and the
     # model list says so).
     marker_path: str | None = None
-    if edited and service.model_catalog_revision_id is not None:
+    if edited and service.model_catalog_id is not None and service.model_catalog_revision_id is not None:
         from control_plane.model_catalog_built_state import model_catalog_built_states
 
         listed = (
@@ -4228,7 +4453,11 @@ async def get_running_deploy_profile(
             )
         ).get((service.model_catalog_id, service.deploy_profile_path))
         marker_path = listed.marker_path if listed is not None else None
-    if marker_path is not None and service.model_catalog_revision_id is not None:
+    if (
+        marker_path is not None
+        and service.model_catalog_id is not None
+        and service.model_catalog_revision_id is not None
+    ):
         catalog_files = (
             await read_catalog_profile_directory(
                 object_store,

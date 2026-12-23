@@ -78,15 +78,21 @@
                   :data-testid="`deployment-revision-${deployment.inferenceServiceId}`"
                 >
                   <span>Revision</span>
-                  <RouterLink
-                    v-for="revisionId in deployment.modelCatalogRevisionIds"
-                    :key="revisionId"
-                    :to="deployProfileRevisionsRoute(deployment.modelCatalogId, deployment.deployProfilePath)"
-                    class="font-mono underline underline-offset-2"
-                    :title="`Deployed at catalog revision ${revisionId}: open the deploy profile's revisions`"
-                  >{{ shortRevision(revisionId) }}</RouterLink>
+                  <template v-if="deployment.modelCatalogId !== null">
+                    <RouterLink
+                      v-for="revisionId in deployment.modelCatalogRevisionIds"
+                      :key="revisionId"
+                      :to="deployProfileRevisionsRoute(deployment.modelCatalogId, deployment.deployProfilePath)"
+                      class="font-mono underline underline-offset-2"
+                      :title="`Deployed at catalog revision ${revisionId}: open the deploy profile's revisions`"
+                    >{{ shortRevision(revisionId) }}</RouterLink>
+                  </template>
                   <span
-                    v-if="deployment.modelCatalogRevisionIds.length === 0"
+                    v-if="deployment.modelCatalogId === null"
+                    title="The deploy profile was sent with the deploy: this model runs its own copy, and no catalog holds it"
+                  >N/A (in no catalog)</span>
+                  <span
+                    v-else-if="deployment.modelCatalogRevisionIds.length === 0"
                     title="This model was deployed before revisions were recorded"
                   >N/A</span>
                 </span>
@@ -116,8 +122,28 @@
               <td class="p-3 align-top text-right">
                 <!-- Always drawn; disabled with the reason once every replica is being removed. -->
                 <span class="inline-flex items-center gap-1.5">
-                  <!-- Opens the Deploy page on this service, to add replicas to it. -->
+                  <!-- Opens the Deploy page on this service, to add replicas to it. The
+                       page reads the profile from its catalog, so without one it is
+                       disabled, with the reason beside it. -->
                   <Button
+                    v-if="deployment.modelCatalogId === null"
+                    variant="ghost"
+                    size="icon"
+                    class="h-6 w-6"
+                    disabled
+                    :title="ADD_REPLICAS_NO_CATALOG_REASON"
+                    :aria-label="ADD_REPLICAS_NO_CATALOG_REASON"
+                    :data-testid="`deployment-add-replicas-${deployment.inferenceServiceId}`"
+                  >
+                    <Plus class="h-4 w-4" />
+                  </Button>
+                  <InfoHint
+                    v-if="deployment.modelCatalogId === null"
+                    :text="ADD_REPLICAS_NO_CATALOG_REASON"
+                    :data-testid="`deployment-add-replicas-unavailable-${deployment.inferenceServiceId}`"
+                  />
+                  <Button
+                    v-else
                     as-child
                     variant="ghost"
                     size="icon"
@@ -367,6 +393,10 @@ const deployments = computed(() => {
 function isBeingRemoved(deployment: Deployment): boolean {
   return deployment.replicas.every((replica) => replica.removalRequestedAt !== null)
 }
+
+const ADD_REPLICAS_NO_CATALOG_REASON =
+  'Adding replicas is not available here: this model runs a deploy profile that is in no catalog. '
+  + 'Save the profile into a catalog first, or add them over the API (POST /api/v1/inference-services/set-replicas).'
 
 /** The Deploy page for this deployment's profile, with this service preselected. */
 function deployPageLinkFor(deployment: Deployment): RouteLocationRaw {

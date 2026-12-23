@@ -6,7 +6,7 @@ description: The API gateway's fast rejection: the first-token deadline, size li
 
 An LLM engine's real capacity limit is GPU memory for the KV cache, measured in **tokens**, not requests. One 100k-token request can cost more than fifty 2k-token requests. When too much work is admitted, everything degrades at once: time-to-first-token explodes for every client.
 
-The API gateway therefore rejects fast instead of queueing. A rejected request costs the client one cheap retry. An over-admitted request costs every client seconds of latency.
+The API gateway therefore keeps no queue of its own and rejects fast at its limits; a model's engine queues what it cannot run at once. A rejected request costs the client one cheap retry. An over-admitted request costs every client seconds of latency.
 
 ## What the Gateway Enforces Today
 

@@ -130,11 +130,11 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 async def _create_control_plane_api_key(
-    browser: AsyncClient, name: str = "mcp", *, store_secret_value: bool = False
+    browser: AsyncClient, name: str = "mcp", *, store_secret_value: bool = False, **fields: object
 ) -> dict:
     response = await browser.post(
         "/api/v1/control-plane/api-keys/create",
-        json={"name": name, "store_secret_value": store_secret_value},
+        json={"name": name, "store_secret_value": store_secret_value, **fields},
     )
     assert response.status_code == status.HTTP_201_CREATED, response.text
     return response.json()
@@ -1423,3 +1423,37 @@ async def test_the_audit_record_of_a_new_key_carries_its_lifetime_and_address_li
     assert parameters_by_name["by-default"]["allowed_source_ranges"] is None
     assert parameters_by_name["forever"]["lifetime_days"] is None
     assert "lifetime_hours" not in parameters_by_name["forever"]
+
+
+# A key reads and revokes itself (issues #81 and #44)
+
+
+async def test_a_key_with_one_scope_reads_what_it_may_do_and_revokes_itself(harness) -> None:
+    browser, agent, *_ = harness
+    created = await _create_control_plane_api_key(
+        browser, "narrow", scopes=["documentation:read"], lifetime_days=7
+    )
+    headers = _bearer(created["key"])
+
+    own = await agent.get("/api/v1/control-plane/api-keys/get-own", headers=headers)
+    assert own.status_code == status.HTTP_200_OK, own.text
+    answer = own.json()
+    assert (answer["name"], answer["username"]) == ("narrow", ADMIN_USERNAME)
+    assert answer["scopes"] == answer["permissions"] == ["documentation:read"]
+    assert "model-catalog:write" in answer["permissions_missing"]
+    # SQLite drops the zone of a time it hands back.
+    assert answer["expires_at"].rstrip("Z") == created["expires_at"].rstrip("Z")
+
+    revoked = await agent.post("/api/v1/control-plane/api-keys/revoke-own", headers=headers)
+    assert revoked.status_code == status.HTTP_200_OK, revoked.text
+    assert revoked.json()["name"] == "narrow"
+    after = await agent.get("/api/v1/control-plane/api-keys/get-own", headers=headers)
+    assert after.status_code == status.HTTP_401_UNAUTHORIZED
+
+
+async def test_a_browser_session_has_no_own_key(harness) -> None:
+    browser, *_ = harness
+    for method, name in (("GET", "get-own"), ("POST", "revoke-own")):
+        response = await browser.request(method, f"/api/v1/control-plane/api-keys/{name}")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert "browser session" in response.json()["detail"]

@@ -4,6 +4,7 @@ The search runs in a limited child interpreter; these tests run the real child.
 """
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -11,6 +12,7 @@ from control_plane import jmespath_selection
 from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
+    JmespathSelectionInterrupted,
     expression_problem,
     select,
     shape_of,
@@ -68,12 +70,60 @@ async def test_a_search_past_its_time_is_stopped(monkeypatch: pytest.MonkeyPatch
         await select(ANSWER, "nodes[].name", maximum_characters=10_000)
 
 
-async def test_a_child_that_dies_without_an_answer_is_reported(
+async def test_a_child_its_cpu_limit_killed_is_reported_as_the_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # What a child killed by its CPU or memory limit leaves: no output at all.
-    monkeypatch.setattr(jmespath_selection, "_CHILD_PROGRAM", "import os; os._exit(9)")
-    with pytest.raises(JmespathSelectionError, match="was stopped"):
+    monkeypatch.setattr(
+        jmespath_selection, "_CHILD_PROGRAM", "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"
+    )
+    with pytest.raises(JmespathSelectionError, match="seconds of CPU or more memory"):
+        await select(ANSWER, "nodes[].name", maximum_characters=10_000)
+
+
+async def test_a_child_that_ends_early_once_is_started_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Issue #39: a child gone before it read the answer said nothing about the call."""
+    marker = tmp_path / "started-once"
+    monkeypatch.setattr(
+        jmespath_selection,
+        "_CHILD_PROGRAM",
+        f"import os\nif not os.path.exists({str(marker)!r}):\n"
+        f"    open({str(marker)!r}, 'w').close()\n    os._exit(3)\n"
+        + jmespath_selection._CHILD_PROGRAM,
+    )
+    # An answer larger than a pipe holds, so writing it meets the closed pipe.
+    large = {**ANSWER, "padding": "x" * 1_000_000}
+    assert await select(large, "nodes[].name", maximum_characters=10_000) == ["node-a", "node-b"]
+
+
+async def test_a_child_that_never_answers_is_a_defect_with_its_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(jmespath_selection, "_CHILD_PROGRAM", "raise SystemExit('___probe___ broken start')")
+    with pytest.raises(JmespathSelectionInterrupted, match="exit status 1: ___probe___ broken start"):
+        await select(ANSWER, "nodes[].name", maximum_characters=10_000)
+
+
+async def test_a_write_to_a_child_already_gone_never_reaches_the_caller_as_a_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What uvloop raises when the child ended before the request was written."""
+
+    class GoneChild:
+        returncode = 3
+
+        async def communicate(self, _request: bytes) -> tuple[bytes, bytes]:
+            raise RuntimeError("unable to perform operation on <WriteUnixTransport closed=True>")
+
+        async def wait(self) -> int:
+            return 3
+
+    async def start(*_args: object, **_options: object) -> GoneChild:
+        return GoneChild()
+
+    monkeypatch.setattr(jmespath_selection.asyncio, "create_subprocess_exec", start)
+    with pytest.raises(JmespathSelectionInterrupted, match="ended without an answer 2 times"):
         await select(ANSWER, "nodes[].name", maximum_characters=10_000)
 
 

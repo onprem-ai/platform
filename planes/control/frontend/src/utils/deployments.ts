@@ -40,7 +40,8 @@ export interface Deployment {
   /** The model name clients send; null for a service that answers only to its id. */
   routingModelId: string | null
   /** The deploy profile it was deployed from, by its pair. */
-  modelCatalogId: string
+  /** null when the profile was sent with the deploy and is in no catalog. */
+  modelCatalogId: string | null
   deployProfilePath: string
   /** Each distinct catalog commit its replicas were deployed at, in the replicas'
    * order: one today, and more than one only while replicas of one service differ.

@@ -6,6 +6,8 @@ duplicate copies a real directory, and a change against an old revision is refus
 The import that follows a change is recorded, not run: it is tested on its own.
 """
 
+import hashlib
+import base64
 import subprocess
 import uuid
 from datetime import UTC, datetime
@@ -302,3 +304,141 @@ async def test_every_change_is_audited_with_its_paths(files_api) -> None:
         ).one()
     assert record.parameters["written_paths"] == ["a.txt"]
     assert record.outcome == "succeeded"
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "media_type"),
+    [
+        ("profiles/a/logo.webp", b"RIFF\x04\x00\x00\x00WEBPVP8 \xff\xfe", "image/webp"),
+        ("profiles/a/smoke-test/hello.wav", b"RIFF\x04\x00\x00\x00WAVEfmt \xff\xfe", "audio/wav"),
+        ("profiles/a/direction.npz", b"\x00\x01\xff\xfe___probe___", None),
+    ],
+)
+async def test_a_binary_file_is_committed_and_read_back_byte_for_byte(
+    files_api, path: str, content: bytes, media_type: str | None
+) -> None:
+    """Issue #100."""
+    client, _sessions, bares, _imported = files_api
+    encoded = base64.b64encode(content).decode("ascii")
+    committed = await client.post(
+        f"{FILES}/commit",
+        json={
+            "model_catalog_id": DRAFTS,
+            "base_model_catalog_revision_id": None,
+            "write_files": [{"path": path, "content_base64": encoded}],
+            "message": "___probe___ binary",
+        },
+    )
+    assert committed.status_code == 200, committed.text
+    stored = subprocess.run(
+        ["git", "--git-dir", str(bares[DRAFTS]), "cat-file", "blob", f"main:{path}"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    assert stored == content
+
+    read = await client.get(f"{FILES}/read", params={"model_catalog_id": DRAFTS, "path": path})
+    assert read.status_code == 200, read.text
+    answer = read.json()
+    assert answer["content"] is None
+    assert answer["content_base64"] == encoded
+    assert (answer["size_bytes"], answer["media_type"]) == (len(content), media_type)
+    assert answer["sha256"] == hashlib.sha256(content).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("write", "reason"),
+    [
+        ({"path": "a.bin"}, "once: a text file in content"),
+        ({"path": "a.bin", "content": "x", "content_base64": "eA=="}, "once: a text file in content"),
+        ({"path": "a.bin", "content_base64": "not base64"}, "content_base64 of 'a.bin' is not base64"),
+        (
+            {"path": "a.bin", "content_base64": base64.b64encode(b"\xff" * ((1 << 20) + 1)).decode()},
+            "more than 1048576 bytes",
+        ),
+    ],
+)
+async def test_a_file_without_exactly_one_usable_content_is_refused(files_api, write, reason) -> None:
+    client, _sessions, _bares, imported = files_api
+    refused = await client.post(
+        f"{FILES}/commit",
+        json={
+            "model_catalog_id": DRAFTS,
+            "base_model_catalog_revision_id": None,
+            "write_files": [write],
+            "message": "___probe___",
+        },
+    )
+    assert refused.status_code == 422
+    assert reason in refused.text
+    assert imported == []
+
+
+@pytest.mark.parametrize("source", ["no catalog", "a removed catalog", "a registered catalog"])
+async def test_the_profile_a_service_runs_is_saved_byte_for_byte_and_linked(
+    files_api, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    """Issue #83: a profile sent with its deploy gets a home, and the service names it."""
+    client, sessions, bares, _imported = files_api
+    from control_plane import catalog_files_api
+    from control_plane.deployed_profile_snapshots import store_deployed_profile_snapshot
+    from control_plane.main import fastapi_app
+    from control_plane.models import DesiredInferenceServiceRow
+
+    source_catalog_id = {"no catalog": None, "a removed catalog": "___probe___-removed"}.get(source, OTHER)
+    from_a_catalog = source == "a registered catalog"
+    files = {"ai-deploy.yaml": b"display: {}\n", "compose.yaml": b"services: {}\n", "logo.png": b"\x89PNG\xff"}
+    digest = await store_deployed_profile_snapshot(fastapi_app.state.document_object_store, files)
+    async with sessions() as session:
+        session.add(
+            DesiredInferenceServiceRow(
+                inference_service_id="___probe___-service",
+                model_catalog_id=source_catalog_id,
+                deploy_profile_path="sent/model",
+                deployed_profile_snapshot_digest=digest,
+                deploy_profile_digest=digest,
+                requested_at=datetime.now(UTC),
+                deploy_request_id=uuid.uuid4(),
+            )
+        )
+        await session.commit()
+
+    class Listed:
+        deploy_profile_digest = digest
+
+    async def deploy_profiles_of(*_arguments, **_options):
+        return {(DRAFTS, "profiles/saved"): Listed()}
+
+    monkeypatch.setattr(catalog_files_api.model_catalog_built_states, "deploy_profiles_of", deploy_profiles_of)
+    body = {
+        "inference_service_id": "___probe___-service",
+        "target_model_catalog_id": DRAFTS,
+        "target_directory": "profiles/saved",
+        "target_base_model_catalog_revision_id": None,
+    }
+    saved = await client.post(f"{FILES}/save-running-deploy-profile", json=body)
+    assert saved.status_code == 200, saved.text
+    revision = saved.json()["model_catalog_revision_id"]
+    assert saved.json()["inference_service_linked"] is not from_a_catalog
+    for path, content in files.items():
+        stored = subprocess.run(
+            ["git", "--git-dir", str(bares[DRAFTS]), "cat-file", "blob", f"main:profiles/saved/{path}"],
+            check=True,
+            capture_output=True,
+        ).stdout
+        assert stored == content
+    async with sessions() as session:
+        service = await session.get(DesiredInferenceServiceRow, "___probe___-service")
+        named = (service.model_catalog_id, service.deploy_profile_path, service.model_catalog_revision_id)
+    assert named == ((OTHER, "sent/model", None) if from_a_catalog else (DRAFTS, "profiles/saved", revision))
+
+    again = await client.post(
+        f"{FILES}/save-running-deploy-profile", json={**body, "target_base_model_catalog_revision_id": revision}
+    )
+    assert again.status_code == 422 and "already holds" in again.json()["detail"]
+    outside = await client.post(
+        f"{FILES}/save-running-deploy-profile", json={**body, "target_directory": "elsewhere/saved"}
+    )
+    assert outside.status_code == 422 and "outside the target catalog" in outside.json()["detail"]
+    absent = await client.post(f"{FILES}/save-running-deploy-profile", json={**body, "inference_service_id": "no"})
+    assert absent.status_code == 404

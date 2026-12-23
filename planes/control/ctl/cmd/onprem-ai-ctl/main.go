@@ -34,6 +34,8 @@ On the control plane's machine, as root (sudo):
   onprem-ai-ctl api-key create --bypass-sign-in
       (--username NAME | --create-administrator NAME) --name KEY_NAME
       a control plane API key, made without signing in
+  onprem-ai-ctl api-key revoke (--username NAME --name KEY_NAME | --id ID)
+      stop a control plane API key from working
 
 From any machine that reaches the control plane's admin address, as you:
   onprem-ai-ctl login CONTROL_PLANE_ADMIN_ADDRESS [--control-plane-ca-file PATH]

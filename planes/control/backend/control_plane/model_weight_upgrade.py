@@ -111,6 +111,10 @@ async def _redeploy_service(
         model_catalog_id=inference_service.model_catalog_id,
         deploy_profile_path=inference_service.deploy_profile_path,
         replicas=await replica_requests_of(database_session, replicas),
+        # A profile in no catalog is read from the service's own copy.
+        deployed_inference_service=(
+            inference_service if inference_service.model_catalog_id is None else None
+        ),
         inference_service_env_file_ids=await service_env_file_ids(
             database_session, inference_service.inference_service_id
         ),

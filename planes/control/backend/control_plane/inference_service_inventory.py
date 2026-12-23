@@ -251,7 +251,8 @@ class InferenceServiceReplicaView(BaseModel):
     # model catalog it was read from, and its id there (an id is unique only within its
     # catalog). Whatever the catalog's source -- built in, pushed, or git -- the pair is
     # the same.
-    model_catalog_id: str
+    # None when the profile was sent with the deploy and is in no catalog.
+    model_catalog_id: str | None
     deploy_profile_path: str
     # The catalog commit this replica's profile was read at (a row of GET
     # /api/v1/model-catalog/deploy-profiles/revisions/list, or a commit between two of
@@ -639,7 +640,9 @@ async def current_deploy_profile_digests(
     is reported, and the model list says so)."""
     from control_plane.model_catalog_built_state import model_catalog_built_states
 
-    catalog_ids = {service.model_catalog_id for service in services}
+    catalog_ids = {
+        service.model_catalog_id for service in services if service.model_catalog_id is not None
+    }
     profiles = await model_catalog_built_states.deploy_profiles_of(
         database_session, catalog_ids, skip_failed=True, wait_for_current=False
     )
@@ -653,6 +656,8 @@ def deploy_profile_changed_since_deploy(
     service was deployed from; None when the catalog no longer lists the profile. It
     compares with ``deploy_profile_digest``, never the snapshot: a service that runs an
     operator's edit differs from its catalog by that edit, which is no catalog change."""
+    if service.model_catalog_id is None:
+        return None
     current = current_digests.get((service.model_catalog_id, service.deploy_profile_path))
     return None if current is None else current != service.deploy_profile_digest
 
@@ -670,6 +675,12 @@ REDEPLOY_UNAVAILABLE_EDITED_REASON = (
     "redeploy would replace the edit with the catalog's version. To run the catalog's "
     "version, deploy it as a new model, then undeploy this one."
 )
+#: Why redeploy is not offered for a service whose profile is in no catalog.
+REDEPLOY_UNAVAILABLE_NO_CATALOG_REASON = (
+    "Redeploy is not available: this model runs a deploy profile that is in no catalog; it "
+    "was sent with the deploy. Save the profile into a catalog first (API: POST "
+    "/api/v1/model-catalog/catalogs/files/save-running-deploy-profile)."
+)
 #: Why redeploy is not offered for a service whose profile its catalog no longer lists.
 REDEPLOY_UNAVAILABLE_UNLISTED_REASON = (
     "Redeploy is not available: the catalog no longer lists this deploy profile."
@@ -680,6 +691,8 @@ def redeploy_unavailable_reason(
     service: DesiredInferenceServiceRow, current_digests: dict[tuple[str, str], str]
 ) -> str | None:
     """Why the service cannot be redeployed, in operator words; None when it can."""
+    if service.model_catalog_id is None:
+        return REDEPLOY_UNAVAILABLE_NO_CATALOG_REASON
     if deploy_profile_edited(service):
         return REDEPLOY_UNAVAILABLE_EDITED_REASON
     if (service.model_catalog_id, service.deploy_profile_path) not in current_digests:

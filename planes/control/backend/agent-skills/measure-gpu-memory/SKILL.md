@@ -55,7 +55,8 @@ Before you call an operation the first time, read its arguments with
 ## 2. Load and benchmark
 
 - Deploy the test service (`inference_services_change`, operation `deploy`) and wait
-  until its replica is ready, with a pause between checks; note the loading time.
+  until its replica serves (`inference_services_read`, operation
+  `replicas_wait_for_change`); note the loading time.
 - Choose the load, and say which in the plan:
   - **Memory only**, when only the bookings change (an engine booking set, a hardware
     booking checked): only the max-decode workload (the guide's "The procedure" names

@@ -12,14 +12,14 @@ metadata:
     Show the operator the model, the inference nodes and GPUs, the replicas and every
     warning. Deploy only after the operator confirms.
   next.inference_services.deploy: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
   next.inference_services.set_replicas: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
   next.inference_services.redeploy: >-
-    Follow the replicas (inference_services_read, operation get) until they serve, and
-    report each replica's stage (skill deploy-model, step 4).
+    Follow each replica (inference_services_read, operation replicas_wait_for_change)
+    until it serves, and report each replica's stage (skill deploy-model, step 4).
 ---
 
 The stages a replica goes through, and what each warning means, are in
@@ -27,6 +27,10 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 
 ## 1. Find the model and the GPUs
 
+- What your key may do: `control_plane_read`, operation `api_keys_get_own`. Deploying
+  needs inference-services:write; deploying changed profile files needs
+  model-catalog:write too. When one is missing, tell the operator now: only a new key
+  has it.
 - The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (the
   catalog and the path that name it), and `model_catalog_read`, operation
   `deploy_profiles_get` for what one replica needs (GPU product and count, GPU memory).
@@ -48,6 +52,13 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 - A new service: `inference_services_change`, operation `deploy`, with a new deploy
   request id from `inference_services_read`, operation `begin_deploy`. A retry of the
   same deploy sends the same id.
+- A catalog model with a changed setting (context length, engine option), the catalog
+  untouched: name the catalog's profile and send each changed file whole
+  as a file replacement of the deploy. The dry run shows what would run. It needs no new
+  catalog, draft or copy.
+- A profile that is in no catalog: send its files with the deploy and leave the catalog
+  id out. The service then takes no redeploy until you save its profile into a catalog
+  (`model_catalog_change`, operation `catalogs_files_save_running_deploy_profile`).
 - More or fewer replicas of a running service: `inference_services_change`, operation
   `set_replicas`. A replica the list leaves out is undeployed: say which ones before you
   run it.
@@ -62,9 +73,10 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
 
 ## 4. Follow until it serves
 
-- Check the replicas (`inference_services_read`, operation `get`), and wait between
-  checks. Downloads can take hours: say so, and stop following when the operator does
-  not need to wait.
+- Follow each replica with `inference_services_read`, operation `replicas_wait_for_change`:
+  it answers when the replica's stage changes, so call it again with the state it
+  answered until its progress is finished or failed. Downloads can take hours: say so,
+  and stop following when the operator does not need to wait.
 - A replica that is Blocked or Failed: read its reason and its error report
   (`error_reports_read`, operation `get`), then follow the skill
   `investigate-failing-model`.

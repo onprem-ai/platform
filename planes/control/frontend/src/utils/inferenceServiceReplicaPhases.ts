@@ -368,6 +368,8 @@ export function deploymentStateByDeployProfile(
   const entriesByNode = new Map<string, DeployProfileDeploymentEntry>()
   for (const inventory of Object.values(snapshot.inference_nodes_by_id)) {
     for (const replica of Object.values(inventory.inference_service_replicas_by_id)) {
+      // A profile in no catalog has no row on the Models page to show a deployment on.
+      if (replica.model_catalog_id === null) continue
       const bucket = deploymentBucketForReplica(replica)
       const profileKey = deployProfileKey(replica.model_catalog_id, replica.deploy_profile_path)
       const key = `${profileKey}\u0000${inventory.inference_node_id}\u0000${bucket}`

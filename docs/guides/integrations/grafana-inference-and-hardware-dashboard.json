@@ -4060,6 +4060,252 @@
       }
     },
     {
+      "type": "timeseries",
+      "title": "Prefix cache hit rate, by replica",
+      "description": "Share of the prompt tokens each model copy took from its prefix cache instead of computing them, as its engine counts them. Requests whose client gave up are included. A missing line means no prompts, or an engine that states no counts.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(sum by (routing_model_id, inference_service_replica_id) (rate(onprem_ai_inference_service_replica_engine_prompt_tokens_total{routing_model_id=~\"$model\", inference_node_id=~\"$node\", prompt_token_source=\"cached\"}[$__rate_interval])) / sum by (routing_model_id, inference_service_replica_id) (rate(onprem_ai_inference_service_replica_engine_prompt_tokens_total{routing_model_id=~\"$model\", inference_node_id=~\"$node\"}[$__rate_interval])), \"replica\", \"$1\", \"inference_service_replica_id\", \"(.{8}).*\")",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{routing_model_id}} · {{replica}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 80,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 0,
+        "y": 154
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Prefix cache hit rate, by model",
+      "description": "Share of the input tokens that came from the prefix cache, as the answers to clients state it. A missing line means no answers, or an engine that does not state cached tokens in its answers.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (routing_model_id) (rate(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (routing_model_id) (rate(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{routing_model_id}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 81,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 8,
+        "y": 154
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Prefix cache hit rate, by API key",
+      "description": "The same share for each API key: a low line is a client whose prompts start differently each time.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (api_gateway_key_name) (rate(onprem_ai_api_gateway_cached_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval])) / sum by (api_gateway_key_name) (rate(onprem_ai_api_gateway_cache_reported_input_tokens_total{routing_model_id=~\"$model\", api_gateway_key_name=~\"$key\", api_gateway_key_name!~\"$hide_tests\"}[$__rate_interval]))",
+          "editorMode": "code",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{api_gateway_key_name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "lineInterpolation": "linear",
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "mean",
+            "max"
+          ],
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": false
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 82,
+      "gridPos": {
+        "h": 9,
+        "w": 8,
+        "x": 16,
+        "y": 154
+      }
+    },
+    {
       "type": "row",
       "title": "Errors and availability",
       "collapsed": false,

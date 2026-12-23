@@ -183,6 +183,8 @@ const (
 // The running replicas' engine token counts, by the engine's own counters.
 // The prompt tokens' two sources add up to every prompt token, so the prefix
 // cache hit rate is cached / (cached + computed) over any set of replicas.
+//
+//nolint:gosec // G101 reads "tokens" as credentials; these are metric names and help texts about a language model's tokens
 const (
 	metricReplicaEnginePromptTokens    = "onprem_ai_inference_service_replica_engine_prompt_tokens_total"
 	metricReplicaEngineGeneratedTokens = "onprem_ai_inference_service_replica_engine_generated_tokens_total"

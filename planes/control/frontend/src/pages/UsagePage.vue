@@ -222,6 +222,12 @@
                       :days="kvCacheUtilizationByModel[model.routing_model_id].days"
                       :segment-minutes="kvCacheUtilization.segment_minutes"
                     />
+                    <PrefixCacheHitRateLine
+                      v-if="showKvCache"
+                      :figures="prefixCacheHitRateByModel[model.routing_model_id]"
+                      :answered="prefixCacheHitRate !== null"
+                      :error="prefixCacheHitRateError"
+                    />
                     <RejectionsBar v-if="showRejections"
                       :days="rejectionDaysByModel[model.routing_model_id]?.days ?? buildZeroRejectionGrid(model.days)"
                       :segment-minutes="rejectionsTimeline?.segment_minutes ?? tokenUsage.segment_minutes"
@@ -342,6 +348,7 @@ import TokenUsageBar from '@/components/TokenUsageBar.vue'
 import PassthroughRequestBar from '@/components/PassthroughRequestBar.vue'
 import GpuPowerBar from '@/components/GpuPowerBar.vue'
 import KvCacheUsageBar from '@/components/KvCacheUsageBar.vue'
+import PrefixCacheHitRateLine from '@/components/PrefixCacheHitRateLine.vue'
 import RejectionsBar from '@/components/RejectionsBar.vue'
 import { provideHoverSync } from '@/composables/useHoverSync'
 import { useMonitoring, type RejectionDayData } from '@/composables/useMonitoring'
@@ -397,6 +404,9 @@ const {
   kvCacheUtilization,
   kvCacheUtilizationError,
   fetchKvCacheUtilization,
+  prefixCacheHitRate,
+  prefixCacheHitRateError,
+  fetchPrefixCacheHitRate,
 } = useMonitoring()
 
 const rejectionDaysByModel = computed(() =>
@@ -405,6 +415,10 @@ const rejectionDaysByModel = computed(() =>
 
 const kvCacheUtilizationByModel = computed(() =>
   Object.fromEntries((kvCacheUtilization.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
+)
+
+const prefixCacheHitRateByModel = computed(() =>
+  Object.fromEntries((prefixCacheHitRate.value?.by_model ?? []).map(e => [e.routing_model_id, e])),
 )
 
 const rejectionDaysByApiGatewayKeyName = computed(() =>
@@ -474,6 +488,7 @@ watch(viewDays, (v) => {
   fetchGpuPowerUsage(v)
   fetchRejectionsTimeline(v)
   fetchKvCacheUtilization(v)
+  fetchPrefixCacheHitRate(v)
 }, { immediate: true })
 
 function refresh() {
@@ -482,5 +497,6 @@ function refresh() {
   fetchGpuPowerUsage(viewDays.value)
   fetchRejectionsTimeline(viewDays.value)
   fetchKvCacheUtilization(viewDays.value)
+  fetchPrefixCacheHitRate(viewDays.value)
 }
 </script>

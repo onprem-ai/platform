@@ -85,7 +85,7 @@ person                         agent                          control plane
   |<------------------------------------------------------------  "K7QF-2MXD-9P"
   | paste the code  ---------->|
   |                            | first half + "." + code  ----->  /mcp answers
-  |                            | write the MCP client configuration
+  |                            | call /mcp directly with the key
 ```
 
 1. **Copy.** Settings → MCP access gets a button "Copy instructions for my AI agent".
@@ -129,8 +129,8 @@ person                         agent                          control plane
    the access works, from which addresses, and that it is listed and can be revoked
    under Settings → MCP access.
 6. **The person pastes the code to the agent.** The agent joins its half and the
-   code with a dot, calls `/mcp` once to check, and writes its MCP client
-   configuration. If the call is refused because of the address, and the agent does
+   code with a dot, calls `/mcp` once to check, and from then on calls it
+   directly, without an MCP client. If the call is refused because of the address, and the agent does
    not run on the person's machine, it tells the person its own public address.
 
 A lost code cannot be shown again: the person revokes the key and the agent starts
@@ -320,9 +320,10 @@ a key that lives hours or days.
   over; the agent keeps it in `~/.config/onprem-ai/` and uses it only when the
   machine's own trusted certificates do not accept the control plane's. The agent
   never changes a certificate store, a certificate bundle, an environment variable or
-  another program's setting. With a control plane that uses its own certificate
-  authority it works with the MCP endpoint directly and adds it to no MCP client,
-  because a client would need a trust setting of the machine changed.
+  another program's setting. It calls the MCP endpoint directly and adds it to no MCP
+  client, whatever certificate the control plane uses: the access is temporary, a
+  client often needs a restart to read a new key, and with the control plane's own
+  certificate authority it would need a trust setting of the machine changed.
 
 ## Decided
 

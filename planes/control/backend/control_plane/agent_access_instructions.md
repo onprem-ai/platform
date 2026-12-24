@@ -15,7 +15,7 @@ Rules for every step:
 - Never ask the person to create a key or to paste a whole key.
 - Never print the first half or the key in a message.
 - Never switch certificate checks off (`curl -k`, `--insecure`).
-- Never change anything on this machine outside the folder `~/.config/onprem-ai/`: no certificate store, no certificate bundle, no environment variable, no shell profile, no setting of another program. The one exception is the server entry of your own MCP client in step 5.
+- Never change anything on this machine outside the folder `~/.config/onprem-ai/`: no certificate store, no certificate bundle, no environment variable, no shell profile, no setting of another program, and no configuration of your own MCP client.
 
 The commands need a POSIX shell with `openssl` and `curl`: macOS, Linux, or Git Bash on Windows (PowerShell and cmd do not work). Run each block as one command, in one shell.
 
@@ -48,7 +48,7 @@ Always make a new first half: each one works for one link only. Never reuse a fi
 ```sh
 umask 077
 mkdir -p "$HOME/.config/onprem-ai"
-rm -f "$HOME/.config/onprem-ai/"agent-*.key-first-half
+find "$HOME/.config/onprem-ai" -name 'agent-*.key-first-half' -exec rm -f {} +
 NAME="agent-$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9-' | cut -c1-40)-$(date -u +%m%d-%H%M)"
 HALF_FILE="$HOME/.config/onprem-ai/$NAME.key-first-half"
 printf 'onprem-cp-%s' "$(openssl rand -base64 30 | tr '+/' '-_' | tr -d '=\n')" > "$HALF_FILE"
@@ -100,25 +100,19 @@ The key is `<first half>.<code>`, in the file `~/.config/onprem-ai/<name>.key`, 
 
 ## Step 5: use the key and clean up
 
-Look whether the file `~/.config/onprem-ai/@@ROOT_CA_FILE_NAME@@` still exists after step 1.
+Call the endpoint directly with `curl`, for as long as the access lasts. Do not add it to an MCP client: the access is temporary, and a client would need a changed setting and often a restart. The MCP methods `tools/list` and `tools/call` each work as one request with the key and need no session. List the tools with `-d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`; call one like this, with the name of your key file in the second line:
 
-**It does not exist** (this machine trusts the control plane's certificate already): add the endpoint to your MCP client as a server, with the key as a bearer token. Write the key from the key file into the client's configuration yourself; never show it in a message.
-
-```json
-{
-  "mcpServers": {
-    "onprem-ai": {
-      "type": "http",
-      "url": "@@MCP_ENDPOINT_URL@@",
-      "headers": { "Authorization": "Bearer <the content of the key file>" }
-    }
-  }
-}
+```sh
+CA="$HOME/.config/onprem-ai/@@ROOT_CA_FILE_NAME@@"; set --; [ -f "$CA" ] && set -- --cacert "$CA"
+KEY_FILE="$HOME/.config/onprem-ai/<name>.key"
+curl -sS "$@" -X POST @@MCP_ENDPOINT_URL@@ \
+  -H "Authorization: Bearer $(cat "$KEY_FILE")" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_skills_read","arguments":{"operation":"list","arguments":{}}}}'
 ```
 
-**It exists** (the control plane uses its own certificate authority), or you have no MCP client: do not add the endpoint to an MCP client. The client would refuse the certificate unless a certificate setting of this machine is changed, and you never change one. Call the endpoint with `curl` instead, as in step 4, with the same `CA` line. The MCP methods `tools/list` and `tools/call` work that way, each as one request with the key, and need no session.
-
-Then delete the first half; the key file holds the whole key:
+Now delete the first half; the key file holds the whole key:
 
 ```sh
 rm -f "$HOME/.config/onprem-ai/"agent-*.key-first-half

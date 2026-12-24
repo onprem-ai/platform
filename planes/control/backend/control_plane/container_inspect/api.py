@@ -23,7 +23,7 @@ from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.container_inspect.broker import ContainerInspectBroker
 from control_plane.container_inspect.domain import ContainerInspectView, InspectContainerRequest
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.inference_node_requests import (
     answer_refusal_of,
     require_command_path,
@@ -57,6 +57,7 @@ async def inspect_container(
         broker_type=ContainerInspectBroker,
         what=what,
     )
+    await end_transaction_before_waiting(database_session)
     try:
         return await broker.inspect(
             sender,

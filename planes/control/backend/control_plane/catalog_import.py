@@ -51,7 +51,7 @@ from control_plane.catalog_git import (
     resolve_git_commit,
 )
 from control_plane.config import settings
-from control_plane.database import session_factory
+from control_plane.database import end_transaction_before_waiting, session_factory
 from control_plane.atomicity import (
     conditional_update,
 )
@@ -613,6 +613,7 @@ async def _import_model_catalog_content(
         # before is written again too: its files may have been pruned while it was not
         # current, and writing the same bytes under the same keys changes nothing a
         # reader of it could notice.
+        await end_transaction_before_waiting(database_session)
         await _publish_revision_content(object_store, model_catalog_id, revision_id, files)
         finished_at = datetime.now(UTC)
         if existing is not None:
@@ -868,6 +869,7 @@ async def prepare_model_catalogs_at_start(object_store: DocumentObjectStore) -> 
 
             await ensure_model_weight_provider_rows(database_session)
             every_catalog = (await database_session.scalars(select(ModelCatalogRow))).all()
+            await end_transaction_before_waiting(database_session)
             for registry_row in every_catalog:
                 try:
                     await ensure_catalog_repository(registry_row)

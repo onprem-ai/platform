@@ -115,7 +115,9 @@ on that table then waits behind the update.
   longer than those 3 minutes makes every update fail. Before a transfer, or a request
   to another server, the backend ends its transaction
   (`end_transaction_before_waiting` in `control_plane/database.py`). A session from
-  `get_session` does not end by itself before the whole response is sent.
+  `get_session` does not end by itself before the whole response is sent. The
+  transaction that authenticates the caller ends before the route starts
+  (`require_user`).
 - **A transaction that stays open is reported.** Each backend instance follows its own
   transactions (`control_plane/long_transactions.py`). One that is open for 60 seconds
   writes an error report with the code `database-transaction-open-too-long`, one report

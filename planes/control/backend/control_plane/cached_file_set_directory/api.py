@@ -29,7 +29,7 @@ from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_aud
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.inference_node_requests import (
     InferenceNodeDidNotAccept,
     InferenceNodeDidNotAnswer,
@@ -103,6 +103,7 @@ async def change_cached_file_set_directory(
         inference_node.reported_directory,
         requested_directory,
     )
+    await end_transaction_before_waiting(database_session)
     try:
         changed = await broker.change(
             sender,

@@ -943,8 +943,7 @@ async def test_the_instructions_name_this_control_plane_and_hold_a_ticket_and_no
     # The agent calls the endpoint directly and writes no MCP client configuration.
     assert "Do not add it to an MCP client" in text
     assert "mcpServers" not in text
-    assert '"method":"tools/list"' in text
-    assert '"method":"tools/call"' in text
+    assert "`tools/list` and `tools/call`" in text
     assert "Never ask the person for a password." in text
     # Every placeholder was filled, and the text is plain: no emoji, no symbol.
     assert "@@" not in text
@@ -1028,8 +1027,7 @@ def test_the_instructions_text_fills_every_value_it_is_given() -> None:
 
     assert "curl -sS \"$@\" -o /dev/null -w 'HTTP %{http_code}\\n' https://[2001:db8::10]:3443/api/version" in text
     assert 'CA="$HOME/.config/onprem-ai/2001-db8-10-3443.root-ca.crt"' in text
-    # The test of the key and the example tool call.
-    assert text.count("-X POST https://[2001:db8::10]:3443/mcp \\\n") == 2
+    assert "-X POST https://[2001:db8::10]:3443/mcp \\\n" in text
     assert "&ticket=___probe___.ticket&name=$NAME" in text
     assert "valid until 2026-12-22 17:30:00 UTC, 15 minutes after" in text
     assert "___probe___account" in text

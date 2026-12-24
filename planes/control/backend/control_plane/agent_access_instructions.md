@@ -100,17 +100,11 @@ The key is `<first half>.<code>`, in the file `~/.config/onprem-ai/<name>.key`, 
 
 ## Step 5: use the key and clean up
 
-Call the endpoint directly with `curl`, for as long as the access lasts. Do not add it to an MCP client: the access is temporary, and a client would need a changed setting and often a restart. The MCP methods `tools/list` and `tools/call` each work as one request with the key and need no session. List the tools with `-d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`; call one like this, with the name of your key file in the second line:
+Call the endpoint directly, in the way that suits your work, for example with `curl` or a small script in `~/.config/onprem-ai/`. Do not add it to an MCP client: the access is temporary, and a client would need a changed setting and often a restart.
 
-```sh
-CA="$HOME/.config/onprem-ai/@@ROOT_CA_FILE_NAME@@"; set --; [ -f "$CA" ] && set -- --cacert "$CA"
-KEY_FILE="$HOME/.config/onprem-ai/<name>.key"
-curl -sS "$@" -X POST @@MCP_ENDPOINT_URL@@ \
-  -H "Authorization: Bearer $(cat "$KEY_FILE")" \
-  -H 'Content-Type: application/json' \
-  -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_skills_read","arguments":{"operation":"list","arguments":{}}}}'
-```
+- Read the key from its file for each call; never write it into a script.
+- When the file `~/.config/onprem-ai/@@ROOT_CA_FILE_NAME@@` exists after step 1, check the control plane's certificate against it.
+- The MCP methods `tools/list` and `tools/call` each work as one POST request, with the headers of step 4, and need no session.
 
 Now delete the first half; the key file holds the whole key:
 

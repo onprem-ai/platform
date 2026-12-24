@@ -79,7 +79,7 @@ The rules, by area (the registry is the complete list, with each rule's title):
 | benchmarks | `benchmark.file-schema`, `benchmark.file-of-a-later-release`, `benchmark.series-length`, `benchmark.ocr-answer-converter`, `benchmark.agentic-task-lines`, `benchmark.agentic-task-groups` |
 | catalog | `catalog.path-length` |
 | hardware | `hardware.gpu-product`, `replica.gpu-count` |
-| engine | `engine.gpu-memory-limit`, `engine.prefix-caching`, `engine.kv-cache-dtype`, `replica.engine-gpu-memory`, and the GPU memory booking rules (`runtime.*`, `engine.gpu-memory-share-*`, `engine.kv-cache-size-fixed`) |
+| engine | `engine.gpu-memory-limit`, `engine.prefix-caching`, `engine.metrics`, `engine.cached-tokens-reported`, `engine.kv-cache-dtype`, `replica.engine-gpu-memory`, and the GPU memory booking rules (`runtime.*`, `engine.gpu-memory-share-*`, `engine.kv-cache-size-fixed`) |
 | compose | `compose.subset`, `compose.ignored-fields`, `compose.gpu-count`, `compose.plan-fields`, `compose.services`, `compose.images-pinned`, `compose.weights-roles`, `compose.container-files`, `compose.shell-in-command`, `compose.upstream-port-in-command` |
 | API | `api.gateway-upstreams`, `api.passthrough-path-variable` |
 
@@ -93,9 +93,8 @@ author learns at writing time what a deploy would refuse.
 What each engine can do (which flag limits GPU memory, whether and behind which flag it
 reports KV cache usage) lives in the checker's code, one table per question, keyed by
 `runtime.engine`, beside the rules that read it (`ENGINE_MEMORY_LIMIT_NEXT_STEP` in
-`rules/engine.py`). The API gateway's list of KV cache metric names
-(`KV_CACHE_METRIC_FAMILIES` in `api_gateway/backend_kv_cache.py`) is engine knowledge
-kept the same way. An engine with no table entry gets its engine rules in `not_checked`,
+`rules/engine.py`). The inference node's list of the engines' metric
+names (`internal/enginemetrics`) is engine knowledge kept the same way. An engine with no table entry gets its engine rules in `not_checked`,
 never a guess.
 
 We do not keep this knowledge in a catalog of engines with a format and an import of its

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { InferenceServiceInventorySnapshot } from '@/stores/liveStats'
-import { deploymentsOf, replicasKeptWithout } from '@/utils/deployments'
+import { deploymentsOf, describeReplicaAction } from '@/utils/deployments'
 
 // A replica as the snapshot carries it; only the fields the Deployments page reads matter.
 function replica(overrides: Record<string, unknown>) {
@@ -96,23 +96,33 @@ describe('deploymentsOf', () => {
   })
 })
 
-describe('replicasKeptWithout', () => {
-  it('keeps every other wanted replica on its server and GPUs, and never one being removed', () => {
-    const [deployment] = deploymentsOf(snapshot([
-      node('node-a', 'alpha', [replica({ inference_service_replica_id: 'r1' })]),
-      node('node-b', 'beta', [replica({
-        inference_service_replica_id: 'r2',
-        desired_gpu_allocations: [{ gpu_uuid: 'GPU-bbbb', vram_allocated_bytes: 1 }, { gpu_uuid: 'GPU-cccc', vram_allocated_bytes: 1 }],
-      })]),
-      node('node-c', 'gamma', [replica({ inference_service_replica_id: 'r3', removal_requested_at: '2026-10-26T10:00:00Z' })]),
-    ]))
+describe('describeReplicaAction', () => {
+  const deployments = deploymentsOf(snapshot([
+    node('node-a', 'alpha', [
+      replica({ inference_service_replica_id: 'r1' }),
+      replica({ inference_service_replica_id: 'r2', serving: false }),
+    ]),
+    node('node-b', 'beta', [
+      replica({ inference_service_replica_id: 'r3' }),
+      // On its way out already: never counted as kept.
+      replica({ inference_service_replica_id: 'r4', removal_requested_at: '2026-10-26T10:00:00Z' }),
+      replica({ inference_service_replica_id: 'other', inference_service_id: 'service-2', routing_model_id: 'model-b' }),
+    ]),
+  ]))
 
-    expect(replicasKeptWithout(deployment, 'r1')).toEqual([
-      { inference_node_id: 'node-b', gpu_uuids: ['GPU-bbbb', 'GPU-cccc'] },
+  it('says what the deployment keeps, and how much of it serves', () => {
+    expect(describeReplicaAction('undeploy', deployments, ['r1'])).toEqual([
+      'model-a: 1 replica on alpha is stopped and removed. The deployment keeps 2 replicas, 1 serving now.',
     ])
-    // The last wanted replica leaves an empty list: the whole deployment goes.
-    expect(replicasKeptWithout(deploymentsOf(snapshot([
-      node('node-a', 'alpha', [replica({ inference_service_replica_id: 'r1' })]),
-    ]))[0], 'r1')).toEqual([])
+  })
+
+  it('says when nothing is left, per deployment', () => {
+    const undeploy = describeReplicaAction('undeploy', deployments, ['r1', 'r2', 'other'])
+    expect(undeploy).toHaveLength(2)
+    expect(undeploy[0]).toContain('keeps 1 replica, 1 serving now')
+    expect(undeploy[1]).toContain('model-b: 1 replica on beta is stopped and removed. No replica is left')
+    const [restart] = describeReplicaAction('restart', deployments, ['r1', 'r2', 'r3'])
+    expect(restart).toContain('3 replicas on alpha, beta are stopped and started again')
+    expect(restart).toContain('requests fail until one has loaded the model again')
   })
 })

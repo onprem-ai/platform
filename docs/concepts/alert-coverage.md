@@ -103,7 +103,6 @@ An inference node keeps what happens on it as events on its own disk until the c
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
 | InferenceNodeApiGatewayConnectionUnstable | warning | The connection between the API gateway and a node ended twice or more in 30 minutes | Every node |
-| InferenceNodeApiGatewayConnectionStalled | critical | Two or more reads of an engine's metrics page through the node's connection got no answer in time within 2 minutes | Every node |
 | InferenceNodeApiGatewayDisconnected | critical | A connected node's own status has shown no connection to the API gateway for 2 minutes | Every node |
 | ModelRequestsInterrupted | warning | Client requests were running when the connection ended, and failed with it | Every node |
 
@@ -123,7 +122,7 @@ An inference node keeps what happens on it as events on its own disk until the c
 | Rule | Severity | What it means | Hardware |
 |---|---|---|---|
 | ModelNotRoutable | warning | A model has been running for 5 minutes but the API gateway does not route to it | Every node |
-| ModelKvCacheUsageMissing | warning | The API gateway cannot read the model's KV cache usage | Every node |
+| ModelKvCacheUsageMissing | warning | The inference node cannot read the KV cache usage of the model's engine | Every node |
 | ModelStatusStale | warning | The newest status of a model from a connected node is more than 3 minutes old | Every node |
 | ModelHealthCheckSlow | warning | The model's health check has taken over 5 seconds for 3 minutes | Every node |
 | ModelRequestErrorsSustained | warning | More than 10% of the requests to a model, test requests included, ended with an HTTP 5xx status or broke off, for 10 minutes | Every node |

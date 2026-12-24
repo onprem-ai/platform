@@ -66,18 +66,20 @@ search a file, which is how the DevOps agent reads them:
   expression, like `grep -E`), `ignore_case` (`-i`), `invert_match` (`-v`),
   `context_lines` (`-C`), `head_lines` and `tail_lines`. `"pattern": "error",
   "tail_lines": 20` is `grep error | tail -n 20`. An answer holds at most 2000 lines; a
-  longer one says so and how to read on with `after_line_number`.
+  longer one says so and how to read on with `after_line_number`. Each line is written
+  like `grep -n`: `12:text`, and `12-text` for a context line.
 
 The same `logs/read` reads what a running model prints now, without opening live logs:
 `"log": {"inference_service_replica_id": "..."}`, with the replica's id from
 `inference-services/list`. Start with `tail_lines` or a `pattern`: without `since` the
 inference node answers the newest lines, at most 10000. With `since` and `until` (RFC 3339
-with an offset) it answers the lines of that time, as far back as it still holds them.
-Most of the lines are the control plane's own health and metrics checks, several every
-second. To see what the model itself printed, leave them out: `"pattern": "GET
-/(health|metrics) ", "invert_match": true`.
-Each line starts with its time in UTC, and `output_source` names the container that
-printed it. The replica must be running and its inference node connected. A model that
+with an offset, or relative to now, such as `-15m`) it answers the lines of that time, as far back as it still holds them.
+Most of what a model prints are the control plane's own health and metrics checks,
+several every second. Without a `pattern`, the answer leaves out those answered with 200
+and counts them in `health_check_lines_left_out`; a failed check always stays. To see
+every line, give `"pattern": "."`.
+Each line carries its number, its time in UTC and the name of the container that printed
+it: `12:2026-12-23T10:26:52Z engine: text`. The replica must be running and its inference node connected. A model that
 runs as a plain process, not in containers, answers its newest 2000 lines.
 
 The same `logs/read` also reads three logs of the machine an inference node runs on, over

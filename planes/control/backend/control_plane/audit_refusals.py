@@ -61,6 +61,9 @@ _TARGET_KINDS_BY_BODY_KEY = {
     "env_file_version_id": "env-file-version",
 }
 
+#: Request body keys that name several of one thing, and the key each id is filed under.
+_LIST_BODY_KEYS = {"inference_service_replica_ids": "inference_service_replica_id"}
+
 
 def audited(action: str) -> dict[str, Any]:
     """The decorator argument that declares a route's audit action.
@@ -74,11 +77,11 @@ def audited(action: str) -> dict[str, Any]:
     return {"openapi_extra": {AUDIT_ACTION_KEY: action}}
 
 
-def audit_ids_of(request: Request, body_bytes: bytes) -> dict[str, str]:
-    """The ids a refused command named: its path parameters and the body keys an audit
-    target is made of. ``body_bytes`` is the body the capture middleware buffered; a
+def audit_ids_of(request: Request, body_bytes: bytes) -> dict[str, list[str]]:
+    """The ids a refused command named, one or several per key: its path parameters and
+    the body keys an audit target is made of. ``body_bytes`` is the body the capture middleware buffered; a
     body that is not JSON (or was truncated) names nothing beyond the path."""
-    ids = {name: str(value) for name, value in (request.scope.get("path_params") or {}).items()}
+    ids = {name: [str(value)] for name, value in (request.scope.get("path_params") or {}).items()}
     if not body_bytes:
         return ids
     try:
@@ -90,7 +93,13 @@ def audit_ids_of(request: Request, body_bytes: bytes) -> dict[str, str]:
     for key in ("inference_node_id", *_TARGET_KINDS_BY_BODY_KEY):
         value = body.get(key)
         if isinstance(value, (str, int)) and str(value):
-            ids.setdefault(key, str(value))
+            ids.setdefault(key, [str(value)])
+    for list_key, key in _LIST_BODY_KEYS.items():
+        values = body.get(list_key)
+        if isinstance(values, list):
+            named = [value for value in values if isinstance(value, str) and value]
+            if named:
+                ids.setdefault(key, list(dict.fromkeys(named)))
     return ids
 
 
@@ -138,42 +147,55 @@ async def _actor_of(
 
 
 async def _routing_model_of(
-    database_session: AsyncSession, involved_object_ids: dict[str, str]
+    database_session: AsyncSession, involved_object_ids: dict[str, list[str]]
 ) -> str | None:
     """The routing model of the inference service the refused command named, directly
-    or through one of its replicas; None when it named neither or the service is gone.
+    or through its replicas; None when it named neither, the service is gone, or the
+    replicas belong to several models.
 
     A refused deploy names no service yet (none was created), so its record carries no
     model: the deploy request's profile is in the error report, and nothing is guessed.
     A replica being removed still names its service: the refusal is about it.
     """
-    inference_service_id = involved_object_ids.get("inference_service_id")
-    replica_id = involved_object_ids.get("inference_service_replica_id")
-    if inference_service_id is None and replica_id is not None:
-        inference_service_id = await database_session.scalar(
-            sa.select(DesiredInferenceServiceReplicaRow.inference_service_id).where(
-                DesiredInferenceServiceReplicaRow.inference_service_replica_id == replica_id
-            )
+    inference_service_ids = list(involved_object_ids.get("inference_service_id", []))
+    replica_ids = involved_object_ids.get("inference_service_replica_id", [])
+    if not inference_service_ids and replica_ids:
+        inference_service_ids = list(
+            (
+                await database_session.scalars(
+                    sa.select(DesiredInferenceServiceReplicaRow.inference_service_id)
+                    .where(
+                        DesiredInferenceServiceReplicaRow.inference_service_replica_id.in_(
+                            replica_ids
+                        )
+                    )
+                    .distinct()
+                )
+            ).all()
         )
-    if inference_service_id is None:
+    if not inference_service_ids:
         return None
-    return await database_session.scalar(
-        sa.select(DesiredInferenceServiceRow.routing_model_id).where(
-            DesiredInferenceServiceRow.inference_service_id == inference_service_id
+    routing_model_ids = (
+        await database_session.scalars(
+            sa.select(DesiredInferenceServiceRow.routing_model_id)
+            .where(DesiredInferenceServiceRow.inference_service_id.in_(inference_service_ids))
+            .distinct()
         )
-    )
+    ).all()
+    return routing_model_ids[0] if len(routing_model_ids) == 1 else None
 
 
 def _targets_and_node(
-    involved_object_ids: dict[str, str],
+    involved_object_ids: dict[str, list[str]],
 ) -> tuple[list[AuditTarget], uuid.UUID | None]:
     targets = [
-        AuditTarget(kind=kind, id=involved_object_ids[key])
+        AuditTarget(kind=kind, id=object_id)
         for key, kind in _TARGET_KINDS_BY_BODY_KEY.items()
-        if involved_object_ids.get(key)
+        for object_id in involved_object_ids.get(key, [])
+        if object_id
     ]
     inference_node_id: uuid.UUID | None = None
-    raw_node_id = involved_object_ids.get("inference_node_id")
+    raw_node_id = next(iter(involved_object_ids.get("inference_node_id", [])), None)
     if raw_node_id:
         try:
             inference_node_id = uuid.UUID(raw_node_id)
@@ -193,7 +215,7 @@ async def record_refused_command(
     action: str,
     refusal: str,
     error_report_id: str | None,
-    involved_object_ids: dict[str, str],
+    involved_object_ids: dict[str, list[str]],
     outcome: str = "refused",
 ) -> None:
     """Write the audit record of one refused (409) or failed (5xx) command, linked to

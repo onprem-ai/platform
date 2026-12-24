@@ -5,6 +5,8 @@ to do next."""
 
 from __future__ import annotations
 
+import re
+from typing import Any
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -16,13 +18,31 @@ from control_plane.config import settings
 from control_plane.console_logs.archive import console_log_archive_object_key
 from control_plane.database import get_session
 from control_plane.document_object_store import MemoryDocumentObjectStore
-from control_plane.logs import LOG_READ_MAXIMUM_LINES
+from control_plane.logs import (
+    LOG_READ_MAXIMUM_LINES,
+    LogSelector,
+    ReadLogRequest,
+    _numbered,
+    _select,
+)
 from control_plane.models import ConsoleLogStreamRow
 from control_plane.permissions import Role
 from tests.control_plane.accounts import account
 from tests.control_plane.model_weight_test_support import add_connected_inference_node
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.test_console_log_archive import assert_operator_words
+
+
+def _parts(line: str) -> dict[str, Any]:
+    """One answered line, written like ``grep -n``, as its parts."""
+    found = re.match(r"(\d+)([:-])(?:\[([^\]]+)\] )?(.*)", line, re.DOTALL)
+    assert found is not None, line
+    return {
+        "line_number": int(found.group(1)),
+        "is_match": found.group(2) == ":",
+        "output_source": found.group(3),
+        "text": found.group(4),
+    }
 
 DEPLOYMENT = "CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_DEPLOYMENT"
 FOLLOWED = "CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_OUTPUT"
@@ -120,7 +140,7 @@ async def harness(tmp_path, monkeypatch):
 
 
 def _texts(answer: dict) -> list[str]:
-    return [line["text"] for line in answer["lines"]]
+    return [line["text"] for line in map(_parts, answer["lines"])]
 
 
 # --------------------------------------------------------------------------------------
@@ -132,7 +152,7 @@ async def test_without_options_it_reads_every_line_like_cat(harness: Harness) ->
     log = await harness.kept_log(VLLM_START)
     answer = await harness.read(log)
     assert len(answer["lines"]) == 8
-    first = answer["lines"][0]
+    first = _parts(answer["lines"][0])
     assert first == {
         "line_number": 1,
         "output_source": "inference",
@@ -152,7 +172,7 @@ async def test_a_pattern_selects_lines_like_grep_e(harness: Harness) -> None:
         "INFO Available KV cache memory: 29.0 GiB",
         "INFO GPU KV cache size: 1,080,000 tokens",
     ]
-    assert [line["line_number"] for line in answer["lines"]] == [5, 6]
+    assert [line["line_number"] for line in map(_parts, answer["lines"])] == [5, 6]
     assert answer["matched_line_count"] == 2
 
 
@@ -181,20 +201,20 @@ async def test_tail_after_a_pattern_is_grep_then_tail(harness: Harness) -> None:
         "INFO Application startup complete.",
     ]
     assert answer["matched_line_count"] == 7
-    assert answer["truncated"] is True
-    assert "5 more selected lines were left out by tail_lines" in answer["truncation_reason"]
+    # Two lines were asked for and answered: nothing is missing.
+    assert answer["truncated"] is False and answer["truncation_reason"] is None
 
 
 async def test_head_without_a_pattern_is_head_n(harness: Harness) -> None:
     log = await harness.kept_log(VLLM_START)
     answer = await harness.read(log, head_lines=2)
-    assert [line["line_number"] for line in answer["lines"]] == [1, 2]
+    assert [line["line_number"] for line in map(_parts, answer["lines"])] == [1, 2]
 
 
 async def test_context_lines_are_grep_c_and_are_marked(harness: Harness) -> None:
     log = await harness.kept_log(VLLM_START)
     answer = await harness.read(log, pattern="Graph capturing", context_lines=1)
-    assert [(line["line_number"], line["is_match"]) for line in answer["lines"]] == [
+    assert [(line["line_number"], line["is_match"]) for line in map(_parts, answer["lines"])] == [
         (3, False),
         (4, True),
         (5, False),
@@ -204,15 +224,15 @@ async def test_context_lines_are_grep_c_and_are_marked(harness: Harness) -> None
 async def test_overlapping_context_is_shown_once(harness: Harness) -> None:
     log = await harness.kept_log(VLLM_START)
     answer = await harness.read(log, pattern="KV cache", context_lines=2)
-    assert [line["line_number"] for line in answer["lines"]] == [3, 4, 5, 6, 7, 8]
-    assert [line["line_number"] for line in answer["lines"] if line["is_match"]] == [5, 6]
+    assert [line["line_number"] for line in map(_parts, answer["lines"])] == [3, 4, 5, 6, 7, 8]
+    assert [line["line_number"] for line in map(_parts, answer["lines"]) if line["is_match"]] == [5, 6]
 
 
 async def test_tail_with_context_keeps_the_context_of_the_last_matches(harness: Harness) -> None:
     """At most tail_lines * (1 + 2 * context_lines) lines: here 1 * 3."""
     log = await harness.kept_log(VLLM_START)
     answer = await harness.read(log, pattern="INFO", tail_lines=1, context_lines=1)
-    assert [(line["line_number"], line["is_match"]) for line in answer["lines"]] == [
+    assert [(line["line_number"], line["is_match"]) for line in map(_parts, answer["lines"])] == [
         (7, False),
         (8, True),
     ]
@@ -221,7 +241,7 @@ async def test_tail_with_context_keeps_the_context_of_the_last_matches(harness: 
 async def test_a_line_without_a_process_prefix_has_none(harness: Harness) -> None:
     log = await harness.kept_log("plain line\n[engine] from the engine\n")
     answer = await harness.read(log)
-    assert [line["output_source"] for line in answer["lines"]] == [None, "engine"]
+    assert [line["output_source"] for line in map(_parts, answer["lines"])] == [None, "engine"]
     assert _texts(answer) == ["plain line", "from the engine"]
 
 
@@ -236,13 +256,13 @@ async def test_a_long_answer_is_cut_and_after_line_number_reads_on(harness: Harn
     first = await harness.read(log)
     assert len(first["lines"]) == LOG_READ_MAXIMUM_LINES
     assert first["truncated"] is True
-    last = first["lines"][-1]["line_number"]
+    last = _parts(first["lines"][-1])["line_number"]
     assert f"after_line_number {last}" in first["truncation_reason"]
     assert first["matched_line_count"] == total
 
     rest = await harness.read(log, after_line_number=last)
-    assert rest["lines"][0]["line_number"] == last + 1
-    assert rest["lines"][-1]["text"] == f"line {total}"
+    assert _parts(rest["lines"][0])["line_number"] == last + 1
+    assert _parts(rest["lines"][-1])["text"] == f"line {total}"
     assert rest["truncated"] is False
 
 
@@ -342,7 +362,7 @@ async def test_list_answers_the_logs_newest_first_with_a_selector_for_read(
     assert logs[0]["inference_service_replica_id"] is None
 
     answer = await harness.read(uuid.UUID(deployment["log"]["console_log_stream_id"]), head_lines=1)
-    assert answer["lines"][0]["line_number"] == 1
+    assert _parts(answer["lines"][0])["line_number"] == 1
 
 
 async def test_list_filters_by_replica_node_and_time(harness: Harness) -> None:
@@ -437,3 +457,35 @@ async def test_head_and_tail_count_from_after_line_number(harness: Harness) -> N
     log = await harness.kept_log("".join(f"line {number}\n" for number in range(1, 11)))
     answer = await harness.read(log, after_line_number=4, head_lines=2)
     assert _texts(answer) == ["line 5", "line 6"]
+
+
+_REPLICA_OUTPUT = [
+    '2026-12-23T10:00:00Z engine: INFO:     172.18.0.200:41234 - "GET /health HTTP/1.1" 200 OK',
+    '2026-12-23T10:00:01Z engine: INFO:     172.18.0.200:41234 - "GET /metrics HTTP/1.1" 200 OK',
+    "2026-12-23T10:00:02Z engine: srv log_server_r: request: GET /health 172.18.0.200 200",
+    '2026-12-23T10:00:03Z engine: INFO:     172.18.0.200:41234 - "GET /health HTTP/1.1" 503 Service Unavailable',
+    "2026-12-23T10:00:04Z engine: srv log_server_r: request: GET /health 172.18.0.200 503",
+    "2026-12-23T10:00:05Z engine: request 200 is preempted",
+]
+
+
+def _replica_read(**fields: Any) -> ReadLogRequest:
+    return ReadLogRequest(
+        log=LogSelector(inference_service_replica_id="___probe___-replica-1"), **fields
+    )
+
+
+async def test_answered_health_checks_are_left_out_and_counted_and_failed_ones_stay() -> None:
+    selection = await _select(_numbered(_REPLICA_OUTPUT), _replica_read(tail_lines=3))
+
+    assert [line.line_number for line in selection.kept] == [4, 5, 6]
+    assert selection.health_check_lines_left_out == 3
+    assert selection.matched_line_count == 3
+    assert selection.scanned_line_count == 6
+
+
+async def test_a_pattern_reads_the_health_checks_too() -> None:
+    selection = await _select(_numbered(_REPLICA_OUTPUT), _replica_read(pattern="."))
+
+    assert len(selection.kept) == 6
+    assert selection.health_check_lines_left_out == 0

@@ -138,6 +138,11 @@ _AUDIT_ACTION_TITLES: dict[str, dict[str, str]] = {
         "refused": "Restart refused",
         "failed": "Restart failed",
     },
+    "inference-service-replica.undeploy": {
+        "succeeded": "Replica undeployed",
+        "refused": "Replica undeploy refused",
+        "failed": "Replica undeploy failed",
+    },
     "inference-service.undeploy": {
         "succeeded": "Undeployed",
         "refused": "Undeploy refused",
@@ -413,8 +418,8 @@ def _replica_placements(
 ) -> list[TimelineReplicaPlacement]:
     """Where the action's replicas run, as the audit record states it.
 
-    A deploy lists every replica with its node and GPUs in its parameters; a restart
-    names its one replica and node in the record's targets; an undeploy names none.
+    A deploy lists every replica with its node and GPUs in its parameters; a restart or
+    an undeploy of one replica names it and its node in the record's targets.
     The record is displayed as written: a value it lacks stays NULL.
     """
     parameters = row.parameters if isinstance(row.parameters, dict) else {}
@@ -964,16 +969,25 @@ async def service_uptime_timeline(
     days: int = Query(
         default=3,
         description=(
-            "Length of the timeline window, in days, ending now. Allowed values and the "
+            "Length of the timeline window, in days, ending now (1 = the last 24 hours). Allowed values and the "
             "segment the lanes are split into: 1 (10-minute segments), 3 (30-minute "
             "segments, the default), 30 (6-hour segments); any other value is refused "
             "with 422."
         ),
     ),
+    include_segments: bool = Query(
+        default=False,
+        description=(
+            "true: every lane also answers its segments, the grid the Status page draws "
+            "(long). false: only the grid is left out (each lane's days is []), never an "
+            "event."
+        ),
+    ),
     database_session: AsyncSession = Depends(get_session),
     _user: None = Depends(require_permission(Permission.SERVICE_UPTIME_READ)),
 ) -> TimelineResponse:
-    """Every event lane on the uptime bars' grid, and every event newest first."""
+    """Every event newest first (outages, replica failures, connections, alerts, operator
+    actions), and its lanes; with include_segments the Status page's grid (long)."""
     segment_minutes = resolve_segment_minutes_or_raise(days)
     now = datetime.now(UTC)
     since = now - timedelta(days=days)
@@ -1071,6 +1085,8 @@ async def service_uptime_timeline(
             for routing_model_id in model_ids
         ],
     ]
+    if not include_segments:
+        lanes = [lane.model_copy(update={"days": []}) for lane in lanes]
     return TimelineResponse(
         segment_minutes=segment_minutes, timezone=timezone, lanes=lanes, events=placed
     )

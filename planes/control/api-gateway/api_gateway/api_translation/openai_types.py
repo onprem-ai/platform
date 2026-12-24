@@ -142,12 +142,20 @@ class OpenAiChatRequest(BaseModel):
     tool_choice: OpenAiToolChoice | None = None
 
 
+class OpenAiPromptTokensDetails(BaseModel):
+    model_config = _TOLERANT
+
+    cached_tokens: int | None = None
+
+
 class OpenAiUsage(BaseModel):
     model_config = _TOLERANT
 
     prompt_tokens: int = 0
     completion_tokens: int = 0
     total_tokens: int = 0
+    #: Absent or null when the engine is started without the option that states it.
+    prompt_tokens_details: OpenAiPromptTokensDetails | None = None
 
 
 class OpenAiResponseMessage(BaseModel):

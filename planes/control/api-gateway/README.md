@@ -273,8 +273,7 @@ needs); time to first byte and whole request duration; bytes in and out; rejecti
 reason, with the attribution the refusal could honestly make (`routing_model_id` once a
 route matched, `api_gateway_key_name` once a key authenticated, empty before either was
 known); how each request's replica was chosen (`replica_selection`); tunnel connections,
-routable replicas and routable model names; each replica's
-engine KV cache utilization as the poll below reads it; and its own push health.
+routable replicas and routable model names; and its own push health.
 
 One omission is deliberate. **Model names from requests that matched nothing are absent from
 the labels**, because those names are client input: they appear in the refusal body and the
@@ -282,35 +281,19 @@ log line, and never as a time series, so one client inventing model names cannot
 metrics backend. `onprem_ai_api_gateway_rejections_total{reason=...}` and the client-facing
 `error.code` come from the same definition in `gateway_metrics.py`.
 
-## Backend engine figures
+## Engine figures belong to the inference node
 
-The gateway polls every routable replica's engine for its KV cache utilization, every
-`BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS` (default 15), by sending `GET /metrics` through the
-inference API tunnel it routes requests through -- no second connection, no inbound reach
-into an inference node. The reading is re-exposed as
-`onprem_ai_api_gateway_backend_kv_cache_utilization` per replica, labeled with the routing model for
-the Usage page's model rows, and kept in an in-process snapshot that the routing decisions
-balancing replicas by cache pressure will read. The same exposition states the size of the
-engine's KV cache pool, re-exposed as `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens` with the
-same labels: vLLM's `kv_cache_size_tokens` from `vllm:cache_config_info` (`num_gpu_blocks`
-times `block_size` for a vLLM that does not state it), or
-SGLang's `sglang:max_total_num_tokens`.
+The gateway stores no engine figures. The inference node reads each engine's metrics on the
+machine and writes them (`onprem_ai_inference_service_replica_engine_...`): KV cache use and
+size, running and waiting requests, preemptions, tokens. The llm-d router reads the engines
+itself, once a second, to choose a replica ("Which replica serves a request"); that is input
+for routing and is not stored.
 
-The same poll re-exposes what the engine states about its requests, with the same labels: the
-requests it runs (`onprem_ai_api_gateway_backend_requests_running`) and queues
-(`..._backend_requests_waiting`), its preemptions (`..._backend_preemptions_total`), and the tokens its
-speculative decoding proposed (`..._backend_draft_tokens_total`) and had accepted
-(`..._backend_accepted_draft_tokens_total`; vLLM only, SGLang states no such counts). An engine
-with several schedulers states a line for each, and the replica's figure is their sum. The three
-counts are the engine's own and start again at zero when the engine restarts, which `rate()` and
-`increase()` handle.
-
-Each series is set only for a value the engine stated. An engine that states no KV cache
-family (a passthrough-only service, a non-LLM engine) gets no utilization series, an engine that
-has not sized its cache yet gets no capacity series, and a failed poll removes all of the
-replica's series rather than freezing or zeroing them: absent means unknown, and
-`onprem_ai_api_gateway_backend_kv_cache_poll_failures_total` says why. This is the same
-absent-never-means-zero rule the inference nodes' own exposition follows.
+The gateway writes what it sees itself: it counts the cached input tokens each answer states
+(`onprem_ai_api_gateway_cached_input_tokens_total`, with
+`onprem_ai_api_gateway_cache_reported_input_tokens_total` as the hit rate's denominator), and
+copies the prefix cache figures of its own llm-d router (`onprem_ai_api_gateway_llm_d_router_...`).
+How the levels fit together is in `contracts/metrics.md`.
 
 ## Errors
 

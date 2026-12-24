@@ -22,9 +22,11 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - Open alerts on its inference nodes and GPUs: `alerts_read`, operation `active`. For a
   firing alert, follow the skill `triage-alert`.
 - When clients say it does not answer: whether their requests reach the API gateway, and
-  why it refuses them (a missing key, a model name nobody deployed): `time_series_read`,
-  operation `query`, with the refusals query of
-  docs:guides/inference-api/api-overview.md ("How many requests it refused, and why").
+  how they end: refused, left by the client, or failed in the engine. Read `usage_read`, operation
+  `gateway_unsuccessful_requests_timeline`. What each reason means and who acts on it:
+  docs:guides/inference-api/api-overview.md ("Every request without a usable answer").
+  A client's own reason (a wrong key, a wrong model name, a prompt that is too long) is
+  not a defect of the model.
 
 ## 2. What the control plane recorded
 
@@ -51,6 +53,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 
 ## 4. Slow, not down
 
+- The overview says the profile was edited at deploy: read what was changed first
+  (`inference_services_read`, operation `get_running_deploy_profile`: a diff per file). A
+  smaller KV cache or context is a common cause of waiting requests.
 - Requests that wait or are refused: docs:concepts/concurrency-and-overload.md.
 - Long requests and time limits: docs:concepts/long-requests-and-timeouts.md.
 - Which replica a request reached: docs:concepts/replica-routing.md.

@@ -23,6 +23,7 @@ from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.models import ObservedInferenceServiceReplicaEventRow
 from control_plane.permissions import Permission
+from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
 from control_plane.stored_moments import as_utc
 
@@ -70,15 +71,15 @@ class ListInferenceServiceReplicaEventsRequest(BaseModel):
         ),
     )
     # Not strict: JSON carries a moment as an ISO 8601 string.
-    occurred_after: datetime | None = Field(
+    occurred_after: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
             "Only events that occurred strictly after this moment (ISO 8601 date-time "
-            "with its UTC offset). Omit for no lower bound."
+            f"with its UTC offset). {RELATIVE_MOMENT_HINT} Omit for no lower bound."
         ),
     )
-    occurred_before: datetime | None = Field(
+    occurred_before: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
@@ -99,12 +100,12 @@ class ListInferenceServiceReplicaEventsRequest(BaseModel):
         ),
     )
     page_size: int = Field(
-        default=200,
+        default=50,
         ge=1,
         le=LIST_MAXIMUM_PAGE_SIZE,
         description=(
             f"Maximum number of events to return, newest first: 1 to "
-            f"{LIST_MAXIMUM_PAGE_SIZE}, default 200."
+            f"{LIST_MAXIMUM_PAGE_SIZE}, default 50."
         ),
     )
 

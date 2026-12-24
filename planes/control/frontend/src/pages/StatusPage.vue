@@ -236,7 +236,7 @@ const failedChecksExpanded = ref(false)
 
 const MAX_CONTEXT_TITLE = 'The longest prompt plus answer the model accepts, from its deploy profile'
 const KV_CACHE_TITLE =
-  "How many tokens the engine's KV cache holds across all running requests, as the API gateway last read it from the engine"
+  "How many tokens the engine's KV cache holds across all running requests, as the inference node last read it from the engine"
 
 // The three lanes the Events card always draws, in this order, whatever the timeline says.
 const FIXED_LANE_IDS = ['inference', 'gpu', 'inference-nodes'] as const

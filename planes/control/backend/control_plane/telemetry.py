@@ -299,6 +299,18 @@ class InferenceNodeTelemetryCache:
         return f"onprem_ai:inference_node_telemetry:{inference_node_id}"
 
 
+def gpu_power_limit_enforced_watts(telemetry_sample: dict) -> float | None:
+    """One node's GPU power limits, summed as its driver enforces them in this sample.
+    None without GPUs, or when any GPU's limit is missing: a sum that leaves a GPU out
+    is not the node's limit."""
+    limits = [
+        gpu.get("power_limit_enforced_watts") for gpu in telemetry_sample.get("gpu_devices", [])
+    ]
+    if limits and all(isinstance(limit, (int, float)) and limit > 0 for limit in limits):
+        return float(sum(limits))
+    return None
+
+
 async def read_latest_telemetry(
     telemetry_cache: InferenceNodeTelemetryCache | None,
 ) -> list[dict]:

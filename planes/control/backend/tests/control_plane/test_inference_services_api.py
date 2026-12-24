@@ -671,6 +671,24 @@ async def test_an_unknown_hardware_product_is_not_eligible_for_automatic_placeme
     ]
     assert proposal["proposed_replicas"] == []
     assert proposal["replicas_that_still_fit"] == 0
+    reason = proposal["automatic_placement_shortfall_reason"]
+    assert reason.startswith("No more replica fits: one needs 1 GPU(s) of one inference node, each with ")
+    assert "gpu-1: 0 of 1 GPUs are usable (An unknown hardware product" in reason
+
+
+async def test_an_inference_node_without_a_gpu_is_the_reason_nothing_fits(
+    api: ServicesHarness,
+) -> None:
+    async with api.sessions() as session:
+        inference_node = await session.get(InferenceNodeRow, api.inference_node_id)
+        inventory = hardware_inventory_row(gpu_uuid=GPU_UUID, capacity_bytes=CAPACITY_BYTES)
+        inference_node.hardware_inventory = {**inventory, "compute_devices": []}
+        await session.commit()
+
+    proposal = await _propose(api, replica_count_to_add=1)
+
+    assert proposal["proposed_replicas"] == []
+    assert "gpu-1 has no GPU" in proposal["automatic_placement_shortfall_reason"]
 
 
 ATTRIBUTES_PROFILE_ID = "rtx6k/attributes"
@@ -1040,7 +1058,7 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
 
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert restarted.status_code == 202, restarted.text
     async with api.sessions() as session:
@@ -1058,7 +1076,7 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
     # Every call restarts: a new stamp changes the fingerprint again.
     again = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert again.status_code == 202
     async with api.sessions() as session:
@@ -1068,14 +1086,14 @@ async def test_restart_stamps_the_replica_and_retry_forces_a_new_revision(
     api.service.push_desired_state.reset_mock()
     retried = await api.client.post(
         "/api/v1/inference-services/replicas/retry",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert retried.status_code == 202, retried.text
     assert api.service.push_desired_state.await_args.kwargs["force_new_revision"] is True
 
     unknown = await api.client.post(
         "/api/v1/inference-services/replicas/retry",
-        json={"inference_service_replica_id": str(uuid.uuid4())},
+        json={"inference_service_replica_ids": [str(uuid.uuid4())]},
     )
     assert unknown.status_code == 404
     assert "is not deployed" in unknown.json()["detail"]
@@ -1712,6 +1730,8 @@ async def test_a_drafted_gpu_is_not_offered_again_and_says_which_entry_holds_it(
     assert "GPU-2" not in proposed_gpus
     assert len(proposed_gpus) == 7
     assert proposal["replicas_that_still_fit"] == 0
+    # Every replica asked for was placed: a full machine is no failure.
+    assert proposal["automatic_placement_shortfall_reason"] is None
 
 
 @pytest.mark.asyncio
@@ -1943,7 +1963,7 @@ async def test_a_restart_is_audited_with_the_replica_the_model_and_who_asked(
     replica_id = deployed["replicas"][0]["inference_service_replica_id"]
     restarted = await api.client.post(
         "/api/v1/inference-services/replicas/restart",
-        json={"inference_service_replica_id": replica_id},
+        json={"inference_service_replica_ids": [replica_id]},
     )
     assert restarted.status_code == 202, restarted.text
     async with api.sessions() as session:
@@ -2574,16 +2594,16 @@ async def test_a_refused_restart_or_undeploy_is_audited_with_its_routing_model(
     replica_id = deployed["replicas"][0]["inference_service_replica_id"]
     async with api.sessions() as session:
         assert (
-            await _routing_model_of(session, {"inference_service_replica_id": replica_id})
+            await _routing_model_of(session, {"inference_service_replica_id": [replica_id]})
             == deployed["routing_model_id"]
         )
         assert (
             await _routing_model_of(
-                session, {"inference_service_id": deployed["inference_service_id"]}
+                session, {"inference_service_id": [deployed["inference_service_id"]]}
             )
             == deployed["routing_model_id"]
         )
-        assert await _routing_model_of(session, {"inference_service_id": "svc-gone"}) is None
+        assert await _routing_model_of(session, {"inference_service_id": ["svc-gone"]}) is None
         assert await _routing_model_of(session, {}) is None
 
 
@@ -2978,7 +2998,7 @@ async def test_a_removed_replica_cannot_be_restarted_or_retried(api: ServicesHar
     for route in ("restart", "retry"):
         response = await api.client.post(
             f"/api/v1/inference-services/replicas/{route}",
-            json={"inference_service_replica_id": replica_id},
+            json={"inference_service_replica_ids": [replica_id]},
         )
         assert response.status_code == 409, response.text
         assert "its inference node is stopping it" in response.json()["detail"]
@@ -3518,10 +3538,36 @@ async def test_placement_plans_with_the_edited_gpu_memory_booking(api: ServicesH
 async def _running_deploy_profile(api: ServicesHarness, inference_service_id: str) -> dict[str, Any]:
     response = await api.client.post(
         "/api/v1/inference-services/get-running-deploy-profile",
-        json={"inference_service_id": inference_service_id},
+        json={"inference_service_id": inference_service_id, "content_paths": ["*"]},
     )
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.mark.asyncio
+async def test_the_running_deploy_profile_answers_the_edit_and_no_content_by_default(
+    api: ServicesHarness,
+) -> None:
+    """An agent reads what was changed first (issue #109, D43 and D44): the whole profile
+    is tens of thousands of characters."""
+    replacement = _gpu_memory_replacement(12)
+    deployed, _ = await api.deployed(deploy_profile_file_replacements=[replacement])
+    path = "/api/v1/inference-services/get-running-deploy-profile"
+    service = {"inference_service_id": deployed["inference_service_id"]}
+
+    answer = await api.client.post(path, json=service)
+    named = await api.client.post(path, json={**service, "content_paths": ["ai-deploy.yaml"]})
+    unknown = await api.client.post(path, json={**service, "content_paths": ["___probe___.yaml"]})
+
+    files = {each["relative_path"]: each for each in answer.json()["files"]}
+    assert [each["content"] for each in files.values()] == [None, None]
+    changed = files["ai-deploy.yaml"]["diff_from_catalog_profile"]
+    assert any(line.startswith("+") and "12" in line for line in changed.splitlines()), changed
+    assert files["compose.yaml"]["diff_from_catalog_profile"] is None
+    contents = {each["relative_path"]: each["content"] for each in named.json()["files"]}
+    assert contents == {"ai-deploy.yaml": replacement["content"], "compose.yaml": None}
+    assert unknown.status_code == 422
+    assert "Its files: ai-deploy.yaml, compose.yaml." in unknown.text
 
 
 @pytest.mark.asyncio

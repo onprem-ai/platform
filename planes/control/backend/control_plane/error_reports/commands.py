@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
+from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.error_reports.support_text import build_support_text, context_labels
 from control_plane.error_reports.domain import (
@@ -144,7 +145,7 @@ class ErrorReportFilters(BaseModel):
 
 class ListErrorReportsRequest(ErrorReportFilters):
     # Not strict: the frontend sends this cursor as the ISO-8601 string JSON has.
-    occurred_before: datetime | None = Field(
+    occurred_before: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
@@ -154,10 +155,11 @@ class ListErrorReportsRequest(ErrorReportFilters):
         ),
     )
     # Not strict, like occurred_before: a query string or a link carries it as text.
-    occurred_after: datetime | None = Field(
+    occurred_after: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
+            f"{RELATIVE_MOMENT_HINT} "
             "Only reports that occurred strictly after this moment (ISO 8601 date-time, "
             "with its UTC offset). Combine with occurred_before for a time window; pass "
             "the occurred_at of the newest report already seen to fetch only newer "
@@ -263,7 +265,7 @@ class OverviewErrorReportsRequest(ErrorReportFilters):
     """The list's filters, and the audit log's paging: ``limit`` and ``cursor``."""
 
     # A bound of the time window here, not the paging: cursor pages the overview.
-    occurred_before: datetime | None = Field(
+    occurred_before: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
@@ -272,10 +274,11 @@ class OverviewErrorReportsRequest(ErrorReportFilters):
             "for no upper bound; page with cursor."
         ),
     )
-    occurred_after: datetime | None = Field(
+    occurred_after: RequestMoment | None = Field(
         default=None,
         strict=False,
         description=(
+            f"{RELATIVE_MOMENT_HINT} "
             "Only reports that occurred strictly after this moment (ISO 8601 date-time, "
             "with its UTC offset). Combine with occurred_before for a time window. Omit "
             "for no lower bound."

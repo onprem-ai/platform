@@ -36,6 +36,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/diagnostics"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginemetrics"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/engines"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/errorreports"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/grpctransport"
@@ -1187,6 +1188,8 @@ func runNode(args []string) error {
 	// in VictoriaMetrics with no pipeline change.
 	metrics.SetReplicaGPUAttribution(replicaReconciler.GetReplicaGPUAttribution)
 	metrics.SetHealthCheckDurations(replicaReconciler.HealthCheckDurations)
+	engineMetricsReader := enginemetrics.NewReader(replicaReconciler.EngineAddresses, logger)
+	metrics.SetEngineMetrics(engineMetricsReader.Readings, engineMetricsReader.ReadFailures)
 	metrics.SetContainerProcesses(replicaReconciler.ContainerProcesses, containerstats.Read)
 	// The DCGM health families' seam, the same one-shot shape: the renderer
 	// reads the manager's snapshot getter once per /metrics scrape, so the
@@ -1836,6 +1839,11 @@ func runNode(args []string) error {
 	go func() {
 		defer waitGroup.Done()
 		replicaReconciler.WatchReplicas(ctx)
+	}()
+	waitGroup.Add(1)
+	go func() {
+		defer waitGroup.Done()
+		engineMetricsReader.Run(ctx)
 	}()
 
 	clientDone := make(chan error, 1)

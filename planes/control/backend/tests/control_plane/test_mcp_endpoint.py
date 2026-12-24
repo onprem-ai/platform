@@ -916,7 +916,11 @@ async def test_an_action_through_the_mcp_endpoint_is_recorded_as_mcp_and_one_ove
 
     listed = await browser.post(
         "/api/v1/audit-log/list",
-        json={"trigger_kind": "mcp", "action": "control-plane-api-key.create"},
+        json={
+            "trigger_kind": "mcp",
+            "action": "control-plane-api-key.create",
+            "include_details": True,
+        },
     )
     assert listed.status_code == status.HTTP_200_OK, listed.text
     listed_records = listed.json()["records"]
@@ -1088,7 +1092,17 @@ async def test_a_jmespath_that_fails_on_the_answer_answers_its_shape_not_the_ans
             "agent_skills_read",
             {"operation": "list", "jmespath": "skills[?name=='no-such-skill']"},
         )
+        partly = await client.call_tool(
+            "agent_skills_read",
+            {"operation": "list", "jmespath": "skills[].{name: name, status: status}"},
+        )
 
+    # The selected JSON stays a block of its own; the note names the field beside it.
+    selected, note = partly.content
+    assert all(row["name"] and row["status"] is None for row in json.loads(selected.text))
+    assert note.text.startswith("No such field here: `status`. Fields there: ")
+    assert "name" in note.text.partition("Fields there: ")[2]
+    assert not partly.is_error
     assert failed.is_error
     answered = json.loads(_text_of(failed))
     assert "sort_by" in answered["error"]
@@ -1098,6 +1112,8 @@ async def test_a_jmespath_that_fails_on_the_answer_answers_its_shape_not_the_ans
     nothing = json.loads(_text_of(empty))
     assert nothing["selected"] == []
     assert "selected nothing" in nothing["note"]
+    assert "Every field it looked up exists: no item matched." in nothing["note"]
+    assert "Values of `name` here: " in nothing["note"]
     assert "skills" in nothing["answer_shape"]
 
 

@@ -549,18 +549,46 @@ def test_the_finish_closes_open_blocks_and_defers_the_message_close() -> None:
     )
     openai_chunk_to_anthropic_events(usage_chunk, original_model="m", is_first=False, state=state)
 
-    close = anthropic_finish_events(state, output_tokens=state.pending_output_tokens)
+    close = anthropic_finish_events(state)
     assert event_types(close) == ["message_delta", "message_stop"]
     _name, payload = anthropic_event_wire(close[0])
     assert payload["delta"] == {"stop_reason": "max_tokens", "stop_sequence": None}
-    assert payload["usage"] == {"output_tokens": 4}
+    assert payload["usage"] == {"input_tokens": 8, "output_tokens": 4}
+
+
+def test_the_message_close_carries_the_cached_prompt_tokens_apart() -> None:
+    """Anthropic's input_tokens excludes what the cache answered."""
+    state = OpenAiToAnthropicStreamState(finish_seen=True)
+    usage_chunk = stream_chunk(
+        choices=[],
+        usage={
+            "prompt_tokens": 8,
+            "completion_tokens": 4,
+            "prompt_tokens_details": {"cached_tokens": 6},
+        },
+    )
+    openai_chunk_to_anthropic_events(usage_chunk, original_model="m", is_first=False, state=state)
+
+    _name, payload = anthropic_event_wire(anthropic_finish_events(state)[0])
+    assert payload["usage"] == {
+        "input_tokens": 2,
+        "output_tokens": 4,
+        "cache_read_input_tokens": 6,
+    }
+
+
+def test_a_stream_whose_engine_stated_no_usage_claims_no_prompt_tokens() -> None:
+    _name, payload = anthropic_event_wire(
+        anthropic_finish_events(OpenAiToAnthropicStreamState(finish_seen=True))[0]
+    )
+    assert payload["usage"] == {"output_tokens": 0}
 
 
 def test_the_close_happens_exactly_once() -> None:
     state = OpenAiToAnthropicStreamState()
     state.finish_seen = True
-    first = anthropic_finish_events(state, output_tokens=3)
-    again = anthropic_finish_events(state, output_tokens=3)
+    first = anthropic_finish_events(state)
+    again = anthropic_finish_events(state)
 
     assert event_types(first) == ["message_delta", "message_stop"]
     assert again == []

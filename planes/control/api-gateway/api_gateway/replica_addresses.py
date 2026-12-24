@@ -18,8 +18,8 @@ the endpoints file this module writes.
   namespace (the gateway's container); no port is published and nothing outside the
   container can dial one.
 - **A request on an address is the gateway's own read**, not a client's: it travels with
-  ``client_request=False``, like the KV cache poll, so a session that ends under it does
-  not count as an interrupted client request.
+  ``client_request=False``, so a session that ends under it does not count as an
+  interrupted client request.
 """
 
 from __future__ import annotations

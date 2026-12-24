@@ -17,6 +17,7 @@ import (
 
 	platformv1 "github.com/onprem-ai/platform/contracts/gen/go/onprem_ai/platform/v1"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/dcgm"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/enginemetrics"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/reconciliation"
 )
 
@@ -699,6 +700,61 @@ func TestMetricsRenderHealthCheckDurationsPerReplicaContainer(t *testing.T) {
 	want := `onprem_ai_inference_service_replica_health_check_duration_seconds{inference_node_id="node-1",inference_service_id="svc-1",inference_service_replica_id="replica-1",routing_model_id="qwen3.8-flash-next",container_name="inference"} 1.5`
 	if !strings.Contains(rendered, want) {
 		t.Fatalf("exposition lacks %q:\n%s", want, rendered)
+	}
+}
+
+// A figure the engine does not state is absent, never a zero.
+func TestMetricsRenderEngineFiguresPerReplica(t *testing.T) {
+	figure := func(value float64) *float64 { return &value }
+	engine := reconciliation.ReplicaEngineAddress{
+		InferenceServiceID: "svc-1", InferenceServiceReplicaID: "replica-1", RoutingModelID: "qwen3.8-flash-next",
+	}
+	other := engine
+	other.InferenceServiceReplicaID = "replica-2"
+	metrics := NewMetrics("node-1")
+	metrics.SetEngineMetrics(func() []enginemetrics.Reading {
+		return []enginemetrics.Reading{
+			{Engine: engine, Figures: enginemetrics.Figures{
+				PromptComputed: figure(1500), PromptCached: figure(12345678),
+				KVCacheUtilization: figure(0.25), KVCacheCapacityTokens: figure(9596),
+				RequestsRunning: figure(3), RequestsWaiting: figure(0),
+				Preemptions: figure(689), DraftTokens: figure(700), AcceptedDraftTokens: figure(400),
+			}},
+			{Engine: other, Figures: enginemetrics.Figures{Generated: figure(1500)}},
+		}
+	}, func() []enginemetrics.ReadFailures {
+		return []enginemetrics.ReadFailures{{Engine: engine, Total: 0}, {Engine: other, Total: 7}}
+	})
+
+	rendered := string(metrics.Render())
+
+	const family = "onprem_ai_inference_service_replica_engine_"
+	labels := `inference_node_id="node-1",inference_service_id="svc-1",inference_service_replica_id="replica-1",routing_model_id="qwen3.8-flash-next"`
+	otherLabels := strings.Replace(labels, "replica-1", "replica-2", 1)
+	for _, want := range []string{
+		"# TYPE " + family + "prompt_tokens_total counter\n",
+		family + "prompt_tokens_total{" + labels + `,prompt_token_source="computed"} 1500` + "\n",
+		family + "prompt_tokens_total{" + labels + `,prompt_token_source="cached"} 1.2345678e+07` + "\n",
+		family + "generated_tokens_total{" + otherLabels + "} 1500\n",
+		"# TYPE " + family + "kv_cache_utilization gauge\n",
+		family + "kv_cache_utilization{" + labels + "} 0.25\n",
+		family + "kv_cache_capacity_tokens{" + labels + "} 9596\n",
+		family + "requests_running{" + labels + "} 3\n",
+		family + "requests_waiting{" + labels + "} 0\n",
+		"# TYPE " + family + "preemptions_total counter\n",
+		family + "preemptions_total{" + labels + "} 689\n",
+		family + "draft_tokens_total{" + labels + "} 700\n",
+		family + "accepted_draft_tokens_total{" + labels + "} 400\n",
+		"# TYPE " + family + "metrics_read_failures_total counter\n",
+		family + "metrics_read_failures_total{" + labels + "} 0\n",
+		family + "metrics_read_failures_total{" + otherLabels + "} 7\n",
+	} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("exposition lacks %q:\n%s", want, rendered)
+		}
+	}
+	if count := strings.Count(rendered, otherLabels); count != 2 {
+		t.Fatalf("%d samples of the replica whose engine states one figure, want that one and its read failures:\n%s", count, rendered)
 	}
 }
 

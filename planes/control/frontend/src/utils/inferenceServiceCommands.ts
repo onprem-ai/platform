@@ -325,6 +325,8 @@ export interface RunningDeployProfileFileView {
   /** Whether an operator replaced the file at deploy; null when the catalog revision it
    * was deployed from is no longer stored, so nothing can be compared. */
   differs_from_catalog_profile: boolean | null
+  /** The operator's change as a unified diff; null when the file does not differ. */
+  diff_from_catalog_profile: string | null
 }
 
 /** Mirrors `RunningDeployProfileView`: the control plane's stored copy of the profile
@@ -342,7 +344,7 @@ export interface RunningDeployProfileView {
 export async function getRunningDeployProfile(inferenceServiceId: string): Promise<RunningDeployProfileView> {
   const response = await axios.post<RunningDeployProfileView>(
     `${INFERENCE_SERVICES_COMMAND_PATH}/get-running-deploy-profile`,
-    { inference_service_id: inferenceServiceId },
+    { inference_service_id: inferenceServiceId, content_paths: ['*'] },
   )
   return response.data
 }
@@ -396,7 +398,7 @@ export async function redeployInferenceService(
   return response.data
 }
 
-/** Removes the service and its replica. The model weights and container images stay
+/** Removes the service and every replica it has. The model weights and container images stay
  * on the inference node; removing those is the Downloads surface's business.
  */
 export async function undeployInferenceService(inferenceServiceId: string): Promise<void> {
@@ -405,27 +407,34 @@ export async function undeployInferenceService(inferenceServiceId: string): Prom
   })
 }
 
-/** Asks the inference node to stop and start this replica's containers again. */
-export async function restartInferenceServiceReplica(
-  inferenceServiceReplicaId: string,
-): Promise<InferenceServiceView> {
-  const response = await axios.post<InferenceServiceView>(
-    `${INFERENCE_SERVICES_COMMAND_PATH}/replicas/restart`,
-    { inference_service_replica_id: inferenceServiceReplicaId },
-  )
-  return response.data
+/** Stops and removes the named replicas, and no other: a service keeps its other
+ * replicas, and goes only with its last one. Every command on replicas takes one id or
+ * several, and acts on all of them or, when the control plane refuses one, on none. */
+export async function undeployInferenceServiceReplicas(
+  inferenceServiceReplicaIds: string[],
+): Promise<void> {
+  await axios.post(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/undeploy`, {
+    inference_service_replica_ids: inferenceServiceReplicaIds,
+  })
 }
 
-/** Asks the inference node to attempt a failed replica again. The reported phase and
- * error stay as they were until the node reports, so the caller shows its own
+/** Asks the inference nodes to stop and start the named replicas' containers again. */
+export async function restartInferenceServiceReplicas(
+  inferenceServiceReplicaIds: string[],
+): Promise<void> {
+  await axios.post(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/restart`, {
+    inference_service_replica_ids: inferenceServiceReplicaIds,
+  })
+}
+
+/** Asks the inference nodes to attempt the named failed replicas again. The reported
+ * phase and error stay as they were until the node reports, so the caller shows its own
  * "Retrying..." state keyed on this request rather than waiting for a phase change.
  */
-export async function retryInferenceServiceReplica(
-  inferenceServiceReplicaId: string,
-): Promise<InferenceServiceView> {
-  const response = await axios.post<InferenceServiceView>(
-    `${INFERENCE_SERVICES_COMMAND_PATH}/replicas/retry`,
-    { inference_service_replica_id: inferenceServiceReplicaId },
-  )
-  return response.data
+export async function retryInferenceServiceReplicas(
+  inferenceServiceReplicaIds: string[],
+): Promise<void> {
+  await axios.post(`${INFERENCE_SERVICES_COMMAND_PATH}/replicas/retry`, {
+    inference_service_replica_ids: inferenceServiceReplicaIds,
+  })
 }

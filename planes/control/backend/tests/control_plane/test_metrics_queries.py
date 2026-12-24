@@ -103,21 +103,87 @@ async def test_a_window_that_ends_before_it_starts_is_refused() -> None:
     assert "before it starts" in response.json()["detail"]
 
 
-async def test_metric_names_are_filtered_and_counted() -> None:
-    application = _application(
-        lambda request: httpx.Response(
-            200,
-            json={"status": "success", "data": ["onprem_ai_gpu_temperature_celsius", "onprem_ai_api_gateway_tokens_total", "onprem_ai_GPU_x"]},
-        )
-    )
+def _store_with_metadata(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/api/v1/metadata":
+        histogram = {"type": "histogram", "help": "Time to the first byte."}
+        data: object = {
+            "onprem_ai_wait_seconds": [histogram],
+            "onprem_ai_gpu_temperature_celsius": [{"type": "gauge", "help": "How hot it is."}],
+            "onprem_ai_tokens_total": [{"type": "counter", "help": "Tokens."}],
+            "vm_rows": [{"type": "gauge", "help": "Internal."}],
+        }
+    else:
+        data = [
+            "onprem_ai_gpu_temperature_celsius",
+            "onprem_ai_GPU_x",
+            "onprem_ai_tokens_created",
+            "onprem_ai_tokens_total",
+            "onprem_ai_wait_seconds_bucket",
+            "onprem_ai_wait_seconds_count",
+            "onprem_ai_wait_seconds_created",
+            "onprem_ai_wait_seconds_sum",
+            "vm_rows",
+        ]
+    return httpx.Response(200, json={"status": "success", "data": data})
 
-    response = await _get(application, "/api/v1/time-series/list-names", {"name_filter": "gpu"})
+
+async def test_the_metric_list_holds_the_platforms_metrics_without_their_text() -> None:
+    """A list of every name the store holds was 20,000 characters, most of them the
+    store's own (issue #109, D40)."""
+    path = "/api/v1/time-series/list-names"
+
+    listed = (await _get(_application(_store_with_metadata), path, {})).json()
+    internal = (await _get(_application(_store_with_metadata), path, {"include_internal": True})).json()
+
+    assert [(each["name"], each["type"]) for each in listed["metrics"]] == [
+        ("onprem_ai_GPU_x", None),
+        ("onprem_ai_gpu_temperature_celsius", "gauge"),
+        ("onprem_ai_tokens_total", "counter"),
+        ("onprem_ai_wait_seconds", "histogram"),
+    ]
+    assert all("description" not in each for each in listed["metrics"])
+    assert "vm_rows" in [each["name"] for each in internal["metrics"]]
+
+
+async def test_a_filtered_metric_list_says_what_each_metric_measures() -> None:
+    response = await _get(
+        _application(_store_with_metadata), "/api/v1/time-series/list-names", {"name_filter": "gpu"}
+    )
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "metric_names": ["onprem_ai_GPU_x", "onprem_ai_gpu_temperature_celsius"],
+        "metrics": [
+            {"name": "onprem_ai_GPU_x", "type": None, "description": None},
+            {
+                "name": "onprem_ai_gpu_temperature_celsius",
+                "type": "gauge",
+                "description": "How hot it is.",
+            },
+        ],
         "total_matching": 2,
     }
+
+
+async def test_a_range_query_takes_a_window_relative_to_now() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "success", "data": {"result": []}})
+
+    path = "/api/v1/time-series/query-range"
+    answered = await _get(
+        _application(handler), path, {"query": "up", "start": "-15m", "end": "now", "step": "1m"}
+    )
+    no_unit = await _get(
+        _application(handler), path, {"query": "up", "start": "-15", "end": "now", "step": "1m"}
+    )
+
+    assert answered.status_code == 200, answered.text
+    window = float(seen[0].url.params["end"]) - float(seen[0].url.params["start"])
+    assert 899 <= window <= 901
+    assert no_unit.status_code == 422
+    assert "names no unit" in no_unit.json()["detail"]
 
 
 async def test_a_range_query_takes_iso_8601_times_with_their_timezone() -> None:
@@ -152,3 +218,21 @@ async def test_a_range_query_time_without_a_timezone_is_refused_with_the_spellin
 
     assert response.status_code == 422
     assert "names no timezone" in response.json()["detail"]
+
+
+async def test_an_instant_query_is_evaluated_at_the_moment_asked_for() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"status": "success", "data": {"result": []}})
+
+    application = _application(handler)
+    at_a_time = {"query": "up", "time": "2026-12-20T09:00:00Z"}
+    for params in (at_a_time, {"query": "up"}, {"query": "up", "time": "2026-12-20T09:00:00"}):
+        last = await _get(application, "/api/v1/time-series/query", params)
+
+    assert float(seen[0].url.params["time"]) == 1797757200.0
+    assert "time" not in seen[1].url.params
+    assert last.status_code == 422, last.text
+    assert len(seen) == 2

@@ -59,7 +59,7 @@ describe('a crash report', () => {
     expect(report.error_message).toBe('render on /servers failed (TypeError): ___probe___ boom')
     expect(report.involved_object_ids).toEqual({ route: '/servers' })
     expect(report.error_context).toEqual({ component: 'NodeCards' })
-    expect(report.files.map((file) => file.name)).toEqual(['stack-trace.txt', 'console-tail.txt', 'browser.txt'])
+    expect(report.files.map((file) => file.name)).toEqual(['stack_trace.txt', 'console-tail.txt', 'browser.txt'])
     expect(report.files[0].text).toContain('NodeCards.vue')
   })
 

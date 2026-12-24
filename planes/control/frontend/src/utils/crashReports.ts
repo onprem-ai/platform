@@ -146,7 +146,7 @@ export function buildCrashReport(thrown: unknown, context: CrashContext, now: Da
   const message = `${context.stage} on ${context.route} failed (${error.name}): ${error.message}`
   const files: SubmittedReportFile[] = [
     {
-      name: 'stack-trace.txt',
+      name: 'stack_trace.txt',
       description: 'The JavaScript stack of the failure in the browser.',
       text: cropped(`${error.name}: ${error.message}\n${error.stack ?? '(no stack)'}`, MAXIMUM_FILE_CHARACTERS),
     },
@@ -199,10 +199,10 @@ export type SubmitCrashReport = (report: CrashReport) => Promise<void>
 export type MapStack = (stack: string) => Promise<string>
 
 /** The report with its stack in the page's source: the translated stack replaces the
- * built one in stack-trace.txt (which keeps the built one below it), and the source
+ * built one in stack_trace.txt (which keeps the built one below it), and the source
  * location is the translated top frame's. */
 export async function withSourceStack(report: CrashReport, mapStack: MapStack): Promise<CrashReport> {
-  const builtFile = report.files.find((file) => file.name === 'stack-trace.txt')
+  const builtFile = report.files.find((file) => file.name === 'stack_trace.txt')
   if (builtFile === undefined) return report
   const built = builtFile.text
   const translated = await mapStack(built)

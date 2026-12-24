@@ -20,6 +20,8 @@ Per running inference service replica's container, read from the kernel's own co
 
 Per running inference service replica's share of each GPU it holds, attributed to its own processes by the per-process GPU table, labelled `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `gpu_uuid`, `process_id` (the process the share was attributed through; a replica with several processes on a GPU has one sample per process, and its share is their sum, at most 100 percent), and the MIG instance ids `gpu_instance_id` and `compute_instance_id` (empty until MIG partitions exist): `onprem_ai_inference_service_replica_gpu_vram_used_bytes`, `…_sm_utilization_percent`, `…_memory_bandwidth_utilization_percent`, `…_encoder_utilization_percent`, `…_decoder_utilization_percent`. A replica whose processes the table did not name emits nothing. The same shares, summed per replica and GPU, ride `NodeTelemetry.replica_gpu_usage` for the live window.
 
+Per ready inference service replica, what the engine states about itself (`onprem_ai_inference_service_replica_engine_...`), read from its `/metrics` every 10 seconds on a timer of its own, so a slow engine never delays the exposition: the share of its KV cache in use (0 to 1) and the cache's size in tokens, the requests it runs and queues, its preemptions, the tokens its speculative decoding proposed and had accepted (vLLM only), and its token counts, `onprem_ai_inference_service_replica_engine_prompt_tokens_total` with `prompt_token_source` `computed` (the prefill computed them) or `cached` (the prefix cache answered them), and `onprem_ai_inference_service_replica_engine_generated_tokens_total`. The two sources add up to the prompt tokens the engine took in. The counts are the engine's own and start again at zero with the engine, which `rate()` and `increase()` handle. A figure the engine does not state, and every figure of an engine that did not answer the last read, emits nothing: absent is unknown, never zero. `onprem_ai_inference_service_replica_engine_metrics_read_failures_total` counts the reads that failed, and is 0 for an engine whose reads never did. No other component stores engine figures; the llm-d router in the API gateway reads the engines itself, once a second, only to choose a replica.
+
 ## Every metric family
 
 This is the complete list of the metric families the platform writes. Every family starts with `onprem_ai_`, followed by its writer: `onprem_ai_gpu_`, `onprem_ai_inference_node_` and `onprem_ai_inference_service_replica_` for the inference node, `onprem_ai_api_gateway_` for the API gateway, `onprem_ai_control_plane_` for the control plane. A test (`planes/control/backend/tests/control_plane/test_metrics_contract.py`) compares this list with the names each writer's source spells, so a family is added, renamed or removed here in the same change.
@@ -84,6 +86,16 @@ Written by the lifecycle manager's exposition (`internal/telemetry/prometheus.go
 | `onprem_ai_inference_service_replica_gpu_encoder_utilization_percent` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `gpu_uuid`, `process_id`, `gpu_instance_id`, `compute_instance_id` |
 | `onprem_ai_inference_service_replica_gpu_decoder_utilization_percent` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `gpu_uuid`, `process_id`, `gpu_instance_id`, `compute_instance_id` |
 | `onprem_ai_inference_service_replica_health_check_duration_seconds` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `container_name` |
+| `onprem_ai_inference_service_replica_engine_prompt_tokens_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `prompt_token_source` (`computed`, `cached`) |
+| `onprem_ai_inference_service_replica_engine_generated_tokens_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_kv_cache_utilization` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_kv_cache_capacity_tokens` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_requests_running` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_requests_waiting` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_preemptions_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_draft_tokens_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_accepted_draft_tokens_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
+| `onprem_ai_inference_service_replica_engine_metrics_read_failures_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id` |
 | `onprem_ai_inference_service_replica_container_cpu_usage_seconds_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `container_name` |
 | `onprem_ai_inference_service_replica_container_cpu_throttled_seconds_total` | counter | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `container_name` |
 | `onprem_ai_inference_service_replica_container_memory_used_bytes` | gauge | `inference_node_id`, `inference_service_id`, `inference_service_replica_id`, `routing_model_id`, `container_name` |
@@ -104,24 +116,23 @@ Written by the API gateway (`api_gateway/gateway_metrics.py`), which pushes its 
 
 The inference API tunnel's session ends are counted on both sides, in families of the same name after the writer: the inference node's `onprem_ai_inference_node_inference_api_tunnel_sessions_ended_total` and the API gateway's `onprem_ai_api_gateway_inference_api_tunnel_sessions_ended_total`. Both label the cause `reason`, and each side records its own reason values: the node sees the transport's status, the gateway sees who ended the session.
 
+A request is counted in one of two families, never in both, so all requests are their sum: `onprem_ai_api_gateway_requests_total` when a replica answered, `onprem_ai_api_gateway_rejections_total` when none did. `status_class` is the status the engine answered with. The client of a stream can have read a `200` before that: the API gateway starts a stream that waits long for its first token.
+
 | Family | Type | Labels |
 |---|---|---|
 | `onprem_ai_api_gateway_requests_total` | counter | `operation`, `api`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id`, `api_gateway_key_name`, `status_class`, `outcome`, `replica_selection` |
 | `onprem_ai_api_gateway_tokens_total` | counter | `operation`, `api`, `routing_model_id`, `api_gateway_key_name`, `token_type` |
+| `onprem_ai_api_gateway_cached_input_tokens_total` | counter | `operation`, `api`, `routing_model_id`, `api_gateway_key_name` |
+| `onprem_ai_api_gateway_cache_reported_input_tokens_total` | counter | `operation`, `api`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_request_bytes_total` | counter | `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_response_bytes_total` | counter | `operation`, `routing_model_id`, `api_gateway_key_name` |
-| `onprem_ai_api_gateway_request_duration_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name`, `outcome` |
+| `onprem_ai_api_gateway_request_duration_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name`, `outcome` (that of `onprem_ai_api_gateway_requests_total`, or `client_disconnected`: how long a client waited that left before the response started) |
 | `onprem_ai_api_gateway_time_to_first_token_seconds` | histogram | `operation`, `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_rejections_total` | counter | `reason`, `operation`, `routing_model_id`, `api_gateway_key_name` |
-| `onprem_ai_api_gateway_backend_kv_cache_utilization` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_kv_cache_capacity_tokens` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_requests_running` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_requests_waiting` | gauge | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_preemptions_total` | counter (the engine's own: it starts again at zero with the engine) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_draft_tokens_total` | counter (the engine's own; vLLM only) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_accepted_draft_tokens_total` | counter (the engine's own; vLLM only) | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_kv_cache_poll_failures_total` | counter | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
-| `onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total` | counter | `inference_node_id`, `routing_model_id`, `inference_service_id`, `inference_service_replica_id` |
+| `onprem_ai_api_gateway_llm_d_router_prompt_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total` | counter | none |
+| `onprem_ai_api_gateway_llm_d_router_prefix_affinity_decisions_total` | counter | `outcome` (the router's own names) |
 | `onprem_ai_api_gateway_in_flight_requests` | gauge | `operation` |
 | `onprem_ai_api_gateway_inference_api_tunnel_sessions_open` | gauge | none |
 | `onprem_ai_api_gateway_inference_api_tunnel_sessions_started_total` | counter | `inference_node_id` |
@@ -135,9 +146,17 @@ The inference API tunnel's session ends are counted on both sides, in families o
 | `onprem_ai_api_gateway_route_sets_accepted_total` | counter | none |
 | `onprem_ai_api_gateway_route_sets_refused_total` | counter | `reason` |
 | `onprem_ai_api_gateway_replica_retries_total` | counter | `reason` (the inference node's refusal: `inference-service-replica-not-routable`, `inference-service-request-not-delivered`) |
-| `onprem_ai_api_gateway_response_limit_trips_total` | counter | none |
+| `onprem_ai_api_gateway_response_limit_trips_total` | counter | `routing_model_id`, `api_gateway_key_name` |
 | `onprem_ai_api_gateway_metrics_push_failures_total` | counter | none |
 | `onprem_ai_api_gateway_metrics_last_successful_push_timestamp_seconds` | gauge | none |
+
+#### The prefix cache on both levels
+
+Each layer writes what it sees itself, as counts, so every rate is computed from sums (`sum(increase(cached)) / sum(increase(all))`) and never averaged:
+
+- **The engine**, per replica, written by the inference node. It counts every request, also those whose client gave up, and those that did not come through the API gateway.
+- **The API gateway**, per model and API gateway key: `onprem_ai_api_gateway_cached_input_tokens_total` over `onprem_ai_api_gateway_cache_reported_input_tokens_total`, from the usage each answer states. An answer without a cached count is in neither, so a model whose engine does not state it has no hit rate. A request whose client gave up before the usage arrived is in neither. SGLang 0.5.17 leaves a cached count of 0 out of its answers, so an answer without any hit is missing there and the rate is too high; the engine's own rate is exact.
+- **The llm-d router**, one figure for all models: how much of the prompts it expected in the cache of the replica it chose (`predicted`), and in that of the candidate holding the most (`best_available`). These are its predictions, not what the engine found. The counts are the router's own and start again at zero with it.
 
 ### Control plane
 

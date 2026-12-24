@@ -86,6 +86,17 @@ While a model is Deploying, the test request is not sent and no alert fires. The
 
 A model that is Serving answers; whether its answers are what clients rely on (tool calls, streamed tool calls, pictures, text free of parser markup) is a separate check. After the first deploy of a profile on your GPUs, and after a redeploy on another revision of it, run the capability tests: [Capability tests](./capability-tests.md).
 
+## Act on one replica, or on several
+
+**Restart**, **Retry** and **Undeploy** on a replica act on that replica only. The other replicas of the model keep running. You find them in the menu of a replica on the **Deployments** page and on its card on the **Servers** page (there, **Retry** is a button on a failed replica).
+
+To act on several replicas together, tick them on the **Deployments** page and open **Selected replicas**. They can belong to different models. Before a restart or an undeploy, the dialog says for each model how many replicas it keeps and how many of them serve now. If the control plane refuses one of the replicas, it changes none of them.
+
+- Replicas restarted together all stop at the same time. To keep a model answering, leave at least one serving replica out, and restart that one when the others serve again.
+- When you undeploy the last replica of a model, the whole deployment goes. The bin on the row of a deployment undeploys all its replicas.
+
+Over the API these are `POST /api/v1/inference-services/replicas/restart`, `.../replicas/retry` and `.../replicas/undeploy`, each with the list `inference_service_replica_ids`.
+
 ## When you undeploy
 
 **Undeploy** asks the inference node to stop the model's replicas. The replicas stay on the server card, as **Stopping**, until the inference node has stopped them, usually within a minute. Their GPU memory stays allocated until then, so a new deploy is never offered memory that is still in use. Then the replicas, and the model on the **APIs** page, leave the list. While they stop, the **APIs** page shows the model as **Not serving** with the reason **Undeploying**, and **Restart** and **Undeploy** on their cards are disabled.

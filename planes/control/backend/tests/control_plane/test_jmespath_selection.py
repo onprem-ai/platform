@@ -13,7 +13,9 @@ from control_plane.jmespath_selection import (
     MAXIMUM_EXPRESSION_CHARACTERS,
     JmespathSelectionError,
     JmespathSelectionInterrupted,
+    compared_values_words,
     expression_problem,
+    missing_fields_words,
     select,
     shape_of,
 )
@@ -28,11 +30,57 @@ ANSWER = {
 
 
 async def test_an_expression_selects_fields_and_filters_items() -> None:
-    selected = await select(
+    selection = await select(
         ANSWER, "nodes[?state=='connected'].{name: name, gpus: gpus[].model}",
         maximum_characters=10_000,
     )
-    assert selected == [{"name": "node-a", "gpus": ["probe-gpu"]}]
+    assert selection.selected == [{"name": "node-a", "gpus": ["probe-gpu"]}]
+    assert selection.missing_fields == []
+
+
+async def test_a_field_no_object_has_is_named_with_the_fields_there() -> None:
+    selection = await select(
+        ANSWER, "nodes[].{name: name, status: status}", maximum_characters=10_000
+    )
+    assert selection.selected == [
+        {"name": "node-a", "status": None},
+        {"name": "node-b", "status": None},
+    ]
+    (missing,) = selection.missing_fields
+    assert missing.name == "status"
+    assert missing.fields_there == ["name", "state", "gpus"]
+    assert missing_fields_words([missing]) == (
+        "No such field here: `status`. Fields there: name, state, gpus."
+    )
+
+
+async def test_a_filter_that_matches_nothing_names_the_values_there() -> None:
+    selection = await select(ANSWER, "nodes[?state=='offline'].name", maximum_characters=10_000)
+    assert selection.selected == []
+    assert selection.compared_values == {"state": ["connected", "lost"]}
+    assert compared_values_words(selection.compared_values) == (
+        "Values of `state` here: connected, lost."
+    )
+    answer = {"rows": [{"on": True}, {"on": None}, {}]}
+    flags = await select(answer, "rows[?on==`false`]", maximum_characters=10_000)
+    assert flags.selected == []
+    assert compared_values_words(flags.compared_values) == ""
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        # Null in one object, absent in the other: the field exists.
+        "rows[].reason",
+        # Looked up in null and in nothing: neither says that the field does not exist.
+        "rows[].reason.code",
+        "empty[].anything",
+    ],
+)
+async def test_a_field_that_is_null_or_only_sometimes_there_is_not_missing(expression) -> None:
+    answer = {"rows": [{"reason": None}, {"other": 1}], "empty": []}
+    selection = await select(answer, expression, maximum_characters=10_000)
+    assert selection.missing_fields == []
 
 
 @pytest.mark.parametrize(
@@ -94,7 +142,8 @@ async def test_a_child_that_ends_early_once_is_started_again(
     )
     # An answer larger than a pipe holds, so writing it meets the closed pipe.
     large = {**ANSWER, "padding": "x" * 1_000_000}
-    assert await select(large, "nodes[].name", maximum_characters=10_000) == ["node-a", "node-b"]
+    selection = await select(large, "nodes[].name", maximum_characters=10_000)
+    assert selection.selected == ["node-a", "node-b"]
 
 
 async def test_a_child_that_never_answers_is_a_defect_with_its_reason(

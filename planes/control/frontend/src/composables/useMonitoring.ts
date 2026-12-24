@@ -5,8 +5,18 @@ import { formatApiErrorWithReport } from '@/utils/error'
 const API_BASE = '/api/v1/usage'
 
 export interface TokenSegment {
+  /** Every request, the refused ones included. */
+  total_requests: number
+  /** Over the moments with a request in flight; null without one, and for one model or key. */
+  median_requests_in_flight_while_busy: number | null
   input_tokens: number
   output_tokens: number
+  /** Over the whole segment, idle time included. */
+  average_input_tokens_per_second: number
+  average_output_tokens_per_second: number
+  /** The segment's busiest minute. */
+  maximum_input_tokens_per_second: number
+  maximum_output_tokens_per_second: number
 }
 
 export interface TokenDayData {
@@ -38,7 +48,11 @@ export interface TokenUsageResponse {
 }
 
 export interface PassthroughRequestSegment {
-  request_count: number
+  /** The answered requests. */
+  answered_requests: number
+  /** Every request, the refused ones included. */
+  total_requests: number
+  median_requests_in_flight_while_busy: number | null
 }
 
 export interface PassthroughRequestDayData {
@@ -80,6 +94,12 @@ export interface PassthroughRequestUsageResponse {
 
 export interface GpuPowerSegment {
   watt_hours: number
+  /** Null when no inference node reported its draw in the segment. */
+  average_watts: number | null
+  maximum_watts: number | null
+  /** Of `gpu_power_limit_watts`; null without it. */
+  average_percent_of_power_limit: number | null
+  maximum_percent_of_power_limit: number | null
 }
 
 export interface GpuPowerDayData {
@@ -90,12 +110,14 @@ export interface GpuPowerDayData {
 
 export interface GpuPowerUsageResponse {
   days: GpuPowerDayData[]
+  gpu_power_limit_watts: number | null
   segment_minutes: number
   timezone: string
 }
 
 export interface KvCacheSegment {
-  utilization: number
+  /** null: no engine's KV cache was read in this segment. */
+  utilization: number | null
 }
 
 export interface KvCacheDayData {
@@ -114,6 +136,22 @@ export interface KvCacheUtilizationResponse {
   by_model: RoutingModelKvCacheSeries[]
   segment_minutes: number
   timezone: string
+}
+
+export interface PrefixCacheFigures {
+  prompt_tokens: number
+  cached_prompt_tokens: number
+  /** 0 to 1; null when the window has no prompt. */
+  hit_rate: number | null
+}
+
+export interface RoutingModelPrefixCacheFigures extends PrefixCacheFigures {
+  routing_model_id: string
+  by_replica: (PrefixCacheFigures & { inference_service_replica_id: string })[]
+}
+
+export interface PrefixCacheHitRateResponse {
+  by_model: RoutingModelPrefixCacheFigures[]
 }
 
 export interface UnsuccessfulRequestsSegment {
@@ -259,7 +297,29 @@ export function useMonitoring() {
     }
   }
 
+  // Prefix cache hit rate per model and replica, from the engines' own counters. A
+  // model absent from the answer has an engine that states none: unknown, never 0 %.
+  const prefixCacheHitRate: Ref<PrefixCacheHitRateResponse | null> = ref(null)
+  const prefixCacheHitRateError: Ref<string | null> = ref(null)
+
+  const fetchPrefixCacheHitRate = async (days: number = 3): Promise<void> => {
+    prefixCacheHitRateError.value = null
+    try {
+      const response = await axios.get<PrefixCacheHitRateResponse>(
+        `${API_BASE}/prefix-cache-hit-rate`,
+        { params: { days } },
+      )
+      prefixCacheHitRate.value = response.data
+    } catch (err: unknown) {
+      prefixCacheHitRateError.value = formatApiErrorWithReport(err)
+      console.error('Failed to fetch the prefix cache hit rate:', err)
+    }
+  }
+
   return {
+    prefixCacheHitRate,
+    prefixCacheHitRateError,
+    fetchPrefixCacheHitRate,
     tokenUsage,
     loading,
     error,

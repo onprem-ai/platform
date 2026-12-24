@@ -194,7 +194,7 @@ def build_report(
     if exception is not None:
         package_files.append(
             GatewayErrorReportFile(
-                name="stack-trace.txt",
+                name="stack_trace.txt",
                 description="The failure's stack trace in the API gateway, credentials removed.",
                 text=_cropped(
                     redact_text(

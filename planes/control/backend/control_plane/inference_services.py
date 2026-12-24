@@ -13,6 +13,7 @@ the desired state names them (``control_plane.deployment_plan_transfers``).
 """
 
 import asyncio
+import difflib
 import hashlib
 import posixpath
 import logging
@@ -97,6 +98,7 @@ from control_plane.gpu_memory_allocation import (
     GpuVramLedgerEntry,
     read_gpu_vram_ledgers,
     engine_usable_vram_bytes_by_gpu_uuid,
+    gib_words,
     vram_drafted_by_leaving_replicas,
 )
 from control_plane.catalog_checksums import CatalogChecksumsError, require_safe_catalog_path
@@ -1371,6 +1373,13 @@ class ProposeReplicaPlacementResponse(BaseModel):
     # How many more replicas fit on eligible GPUs once the list and the proposed
     # replicas are counted: the most the operator can still add automatically.
     replicas_that_still_fit: int
+    automatic_placement_shortfall_reason: str | None = Field(
+        description=(
+            "Why automatic placement finds no GPUs for one more replica, over all "
+            "inference nodes: set when none fits, and when fewer than replica_count_to_add "
+            "fit (proposed_replicas holds those that do). null otherwise."
+        )
+    )
     # Every running inference service of this deploy profile, oldest first: the ones
     # whose replicas the list can set instead of deploying a new service. Empty when
     # none runs.
@@ -1381,6 +1390,10 @@ class ProposeReplicaPlacementResponse(BaseModel):
     # Why the ticked GPUs cannot be added as replicas, in operator words; None when
     # ``selected_replicas`` can be added.
     selection_unusable_reason: str | None
+
+
+#: How many inference nodes the one reason for a shortfall names; the rest are counted.
+_SHORTFALL_NODES_NAMED = 5
 
 
 def _inference_node_unusable_reasons(
@@ -1897,9 +1910,67 @@ async def propose_replica_placement(
         draft_replicas=draft_views,
         proposed_replicas=proposed,
         replicas_that_still_fit=replicas_that_still_fit,
+        automatic_placement_shortfall_reason=(
+            _automatic_placement_shortfall_reason(
+                node_views,
+                gpu_count_per_replica=gpu_count_per_replica,
+                vram_allocated_bytes_per_gpu=booking,
+            )
+            if replicas_that_still_fit == 0
+            and (not proposed or len(proposed) < placement_request.replica_count_to_add)
+            else None
+        ),
         existing_inference_services=existing_services,
         selected_replicas=selected_replicas,
         selection_unusable_reason=selection_unusable_reason,
+    )
+
+
+def _automatic_placement_shortfall_reason(
+    node_views: list[PlacementInferenceNodeView],
+    *,
+    gpu_count_per_replica: int,
+    vram_allocated_bytes_per_gpu: int,
+) -> str:
+    """Why automatic placement finds no room for one more replica, in operator words:
+    what a replica needs, then each inference node's own reason."""
+    if gpu_count_per_replica <= 0:
+        return (
+            "This model runs on no GPU, and automatic placement places models on GPUs only. "
+            "Name the inference node in the deploy."
+        )
+    if not node_views:
+        return "No inference node is registered. Add one under Servers."
+    reasons: list[str] = []
+    for node in node_views[:_SHORTFALL_NODES_NAMED]:
+        if node.unusable_reasons:
+            reasons.append("; ".join(node.unusable_reasons))
+            continue
+        if not node.gpus:
+            reasons.append(f"{node.display_name} has no GPU")
+            continue
+        if node.maintenance_note is not None:
+            reasons.append(f"{node.display_name} is in maintenance")
+            continue
+        if len(node.gpus) < gpu_count_per_replica:
+            reasons.append(
+                f"{node.display_name} has {len(node.gpus)} GPU(s), fewer than one replica needs"
+            )
+            continue
+        usable = sum(1 for gpu in node.gpus if gpu.suitable)
+        why = list(
+            dict.fromkeys(reason for gpu in node.gpus for reason in gpu.ineligibility_reasons)
+        )
+        reasons.append(
+            f"{node.display_name}: {usable} of {len(node.gpus)} GPUs are usable"
+            + (f" ({'; '.join(why)})" if why else "")
+        )
+    more = len(node_views) - _SHORTFALL_NODES_NAMED
+    if more > 0:
+        reasons.append(f"{more} more inference nodes have no room either")
+    return (
+        f"No more replica fits: one needs {gpu_count_per_replica} GPU(s) of one inference "
+        f"node, each with {gib_words(vram_allocated_bytes_per_gpu)} free. {'. '.join(reasons)}."
     )
 
 
@@ -3530,7 +3601,8 @@ async def set_inference_service_replicas(
     one leaving (that GPU serves nothing in between). New replicas run the service's own
     deploy profile after its own env files and are judged as a deploy judges its
     replicas; the one refusal is a GPU named for two replicas of the list. Sending the
-    same list again changes nothing. An empty list undeploys the service.
+    same list again changes nothing. An empty list undeploys the service. To only remove
+    replicas, name them in POST /api/v1/inference-services/replicas/undeploy instead.
     """
     observed_progress_cache = observed_progress_cache_of(request)
     inference_service = await _require_inference_service(
@@ -3786,14 +3858,17 @@ class GetInferenceServiceRequest(BaseModel):
     )
 
 
-class InferenceServiceReplicaActionRequest(BaseModel):
+class InferenceServiceReplicasActionRequest(BaseModel):
+    """Names the replicas a command acts on: these and no others."""
+
     model_config = _STRICT
 
-    inference_service_replica_id: str = Field(
+    inference_service_replica_ids: list[str] = Field(
+        min_length=1,
         description=(
-            "The id of one inference service replica: the inference_service_replica_id "
-            "of an entry in the replicas of an inference service from "
-            "GET /api/v1/inference-services/list."
+            "The replicas to act on, one or more, of one or several inference services: "
+            "each an inference_service_replica_id from "
+            "GET /api/v1/inference-services/overview. Every other replica is left as it is."
         ),
     )
 
@@ -3856,6 +3931,27 @@ class InferenceServiceOverviewResponse(BaseModel):
     inference_services: list[InferenceServiceOverview]
     # How many services the overview answers: all of them, it has no paging.
     total: int
+
+
+class InferenceServiceReplicasActionResponse(BaseModel):
+    """The inference services of the named replicas as they stand now, each in one short
+    row with all its replicas."""
+
+    model_config = _STRICT
+
+    inference_services: list[InferenceServiceOverview]
+
+
+class UndeployInferenceServiceReplicasResponse(InferenceServiceReplicasActionResponse):
+    removed_inference_service_replica_ids: list[str] = Field(
+        description=(
+            "The named replicas whose removal this call requested; one already being "
+            "removed is not among them."
+        ),
+    )
+    undeployed_inference_service_ids: list[str] = Field(
+        description="The inference services whose last replica this call removed.",
+    )
 
 
 def inference_service_overview_of(service: InferenceServiceView) -> InferenceServiceOverview:
@@ -4178,33 +4274,77 @@ async def _require_inference_service(
     return inference_service
 
 
-async def _require_inference_service_replica(
-    database_session: AsyncSession, inference_service_replica_id: str
-) -> DesiredInferenceServiceReplicaRow:
-    """A replica that is deployed and wanted: one being removed is refused (409), since
-    restarting or retrying it would start what the operator just stopped."""
-    replica = await database_session.get(
-        DesiredInferenceServiceReplicaRow, inference_service_replica_id
-    )
-    if replica is None:
+async def _require_inference_service_replicas(
+    database_session: AsyncSession, inference_service_replica_ids: list[str]
+) -> list[DesiredInferenceServiceReplicaRow]:
+    """The named replicas, each once, in the caller's order. One that is not deployed
+    refuses the whole command (404), naming every such id, so a command acts on all of
+    its replicas or on none."""
+    named_ids = list(dict.fromkeys(inference_service_replica_ids))
+    replicas_by_id = {
+        replica.inference_service_replica_id: replica
+        for replica in (
+            await database_session.scalars(
+                select(DesiredInferenceServiceReplicaRow).where(
+                    DesiredInferenceServiceReplicaRow.inference_service_replica_id.in_(named_ids)
+                )
+            )
+        ).all()
+    }
+    missing = [replica_id for replica_id in named_ids if replica_id not in replicas_by_id]
+    if missing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=(
-                f"Inference service replica {inference_service_replica_id} is not deployed "
-                "on any inference node"
+                "\n".join(
+                    f"Inference service replica {replica_id} is not deployed on any inference node."
+                    for replica_id in missing
+                )
+                + "\nNothing was changed."
             ),
         )
-    if replica.removal_requested_at is not None:
+    return [replicas_by_id[replica_id] for replica_id in named_ids]
+
+
+async def _require_wanted_inference_service_replicas(
+    database_session: AsyncSession, inference_service_replica_ids: list[str]
+) -> list[DesiredInferenceServiceReplicaRow]:
+    """The named replicas, all deployed and wanted: one being removed refuses the whole
+    command (409), since restarting or retrying it would start what the operator just
+    stopped."""
+    replicas = await _require_inference_service_replicas(
+        database_session, inference_service_replica_ids
+    )
+    being_removed = [
+        f"Inference service replica {replica.inference_service_replica_id} was undeployed "
+        f"at {replica.removal_requested_at.strftime('%Y-%m-%d %H:%M UTC')}, and its "
+        "inference node is stopping it, so it cannot be restarted or retried."
+        for replica in replicas
+        if replica.removal_requested_at is not None
+    ]
+    if being_removed:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                f"Inference service replica {inference_service_replica_id} was undeployed "
-                f"at {replica.removal_requested_at.strftime('%Y-%m-%d %H:%M UTC')}, and its "
-                "inference node is stopping it, so it cannot be restarted or retried. "
-                "Deploy the model again to run a new replica."
+                "\n".join(being_removed)
+                + "\nNothing was changed. Deploy the model again to run a new replica."
             ),
         )
-    return replica
+    return replicas
+
+
+async def _overviews_of_services(
+    database_session: AsyncSession, request: Request, inference_service_ids: list[str]
+) -> list[InferenceServiceOverview]:
+    """The short rows of the named inference services; one that is gone is left out."""
+    observed_progress_cache = observed_progress_cache_of(request)
+    return [
+        inference_service_overview_of(service)
+        for inference_service_id in inference_service_ids
+        for service in await inference_service_views(
+            database_session, observed_progress_cache, inference_service_id
+        )
+    ]
 
 
 @router.get("/list")
@@ -4376,8 +4516,8 @@ class RunningDeployProfileFileView(BaseModel):
     relative_path: str
     size_bytes: int
     sha256: str
-    # The file's text; None only for a file that is not UTF-8 text, which size_bytes and
-    # sha256 still identify.
+    # The file's text; None for a file content_paths does not name, and for one that is
+    # not UTF-8 text, which size_bytes and sha256 still identify.
     content: str | None
     # The editor language the file is shown in (as the catalog's file views name it, such
     # as yaml or markdown); None for a file the editor shows as plain text.
@@ -4386,6 +4526,48 @@ class RunningDeployProfileFileView(BaseModel):
     # deployed from (an operator replaced it at deploy); None when that catalog revision's
     # content is no longer stored, so there is nothing to compare with.
     differs_from_catalog_profile: bool | None
+    # What the operator changed, as a unified diff from the catalog profile's file, at
+    # most RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS; None when the file does not differ or
+    # one of the two is not text.
+    diff_from_catalog_profile: str | None
+
+
+class GetRunningDeployProfileRequest(BaseModel):
+    model_config = _STRICT
+
+    inference_service_id: str = Field(
+        min_length=1,
+        max_length=64,
+        description="The inference service, by its id from inference-services/list.",
+    )
+    content_paths: list[str] = Field(
+        default_factory=list,
+        max_length=200,
+        description=(
+            "Answer the content of these files, by relative_path; ['*'] = every file "
+            "(long: logo, licence, benchmarks). Omitted: no content; the diffs of edited "
+            "files are answered either way."
+        ),
+    )
+
+
+#: The most characters of one file's diff; a longer one is cut and says so.
+RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS = 5000
+
+
+def _unified_diff(path: str, catalog: bytes | None, running: bytes) -> str | None:
+    """What the running file changes in the catalog's, like ``diff -u``."""
+    try:
+        before = (catalog or b"").decode("utf-8").splitlines()
+        after = running.decode("utf-8").splitlines()
+    except UnicodeDecodeError:
+        return None
+    text = "\n".join(
+        difflib.unified_diff(before, after, f"catalog/{path}", f"running/{path}", lineterm="", n=1)
+    )
+    if len(text) <= RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS:
+        return text
+    return text[:RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS] + "\n[diff shortened]"
 
 
 class RunningDeployProfileView(BaseModel):
@@ -4404,12 +4586,14 @@ class RunningDeployProfileView(BaseModel):
 
 @router.post("/get-running-deploy-profile", **admin_ui())
 async def get_running_deploy_profile(
-    get_request: GetInferenceServiceRequest,
+    get_request: GetRunningDeployProfileRequest,
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RunningDeployProfileView:
-    """Read every file of the deploy profile one inference service runs.
+    """The deploy profile one inference service runs: every file's path and size, and for
+    each file edited at deploy a diff from the catalog revision it was deployed from.
+    content_paths adds contents.
 
     Reads only; changes nothing, and never contacts an inference node: the files are the
     control plane's stored copy of the profile as it was deployed, the operator's file
@@ -4475,7 +4659,20 @@ async def get_running_deploy_profile(
             return None
         return catalog_files.get(path) != content
 
-    def text_of(content: bytes) -> str | None:
+    wanted = set(get_request.content_paths)
+    unknown = sorted(wanted - set(files) - {"*"})
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                f"The running deploy profile holds no file {', '.join(unknown)}. Its files: "
+                f"{', '.join(sorted(files))}."
+            ),
+        )
+
+    def text_of(path: str, content: bytes) -> str | None:
+        if "*" not in wanted and path not in wanted:
+            return None
         try:
             return content.decode("utf-8")
         except UnicodeDecodeError:
@@ -4492,9 +4689,14 @@ async def get_running_deploy_profile(
                 relative_path=path,
                 size_bytes=len(content),
                 sha256=hashlib.sha256(content).hexdigest(),
-                content=text_of(content),
+                content=text_of(path, content),
                 language=deploy_profile_file_language(path),
                 differs_from_catalog_profile=differs(path, content),
+                diff_from_catalog_profile=(
+                    _unified_diff(path, catalog_files.get(path), content)
+                    if catalog_files is not None and differs(path, content)
+                    else None
+                ),
             )
             for path, content in sorted(files.items())
         ],
@@ -4545,7 +4747,78 @@ async def _undeploy(
 ) -> None:
     """Remove one inference service and its replicas, audited, committed and announced
     to every affected inference node: ``undeploy``, and ``set-replicas`` with an empty
-    list. The model weights and images stay on the nodes.
+    list."""
+    # Read before the service row may go in this transaction.
+    inference_service_id = inference_service.inference_service_id
+    deploy_profile_path = inference_service.deploy_profile_path
+    routing_model_id = inference_service.routing_model_id
+    affected_inference_node_ids = await _remove_inference_service(
+        database_session, request, authenticated_user, inference_service, route=route
+    )
+    await database_session.commit()
+    logger.info(
+        "Inference service undeployed: inference_service_id=%s deploy_profile_path=%s "
+        "inference_node_ids=%s; each replica is listed as stopping until its inference "
+        "node confirms the stop",
+        inference_service_id,
+        deploy_profile_path,
+        [str(inference_node_id) for inference_node_id in affected_inference_node_ids],
+    )
+    await _announce_replicas_removed(
+        request,
+        affected_inference_node_ids,
+        undeployed_routing_model_ids=[routing_model_id],
+    )
+
+
+async def _announce_replicas_removed(
+    request: Request,
+    inference_node_ids: list[uuid.UUID],
+    *,
+    undeployed_routing_model_ids: list[str | None],
+) -> None:
+    """Every post-commit step runs, whichever of them fails: one node's announce refusing
+    must not cost the other nodes' announces or the undeploy window's suppression record.
+
+    ``undeployed_routing_model_ids`` names the models of the services that lost their last
+    replica, and only those: a model that keeps a replica keeps answering, so its outage
+    in the next minutes is a real one and must page."""
+    await run_post_commit_steps([
+        *[
+            (
+                f"announce the desired state change for {inference_node_id}",
+                lambda node_id=inference_node_id: announce_desired_state_change(
+                    request, node_id
+                ),
+            )
+            for inference_node_id in inference_node_ids
+        ],
+        # The undeploy window: the model is gone on purpose, and the smoke
+        # outage rule suppresses it for the undeploy lookback instead of
+        # paging.
+        *[
+            (
+                "record the undeploy operator action",
+                lambda model_id=routing_model_id: record_operator_action(
+                    request, ACTION_UNDEPLOY, model_id
+                ),
+            )
+            for routing_model_id in undeployed_routing_model_ids
+        ],
+    ])
+
+
+async def _remove_inference_service(
+    database_session: AsyncSession,
+    request: Request,
+    authenticated_user: User,
+    inference_service: DesiredInferenceServiceRow,
+    *,
+    route: str,
+) -> list[uuid.UUID]:
+    """Remove one inference service and its replicas with the audit record, joining the
+    caller's transaction; answer the inference nodes to announce it to. The model weights
+    and images stay on the nodes.
 
     The replicas are marked removed, not deleted: the desired state leaves them out, so
     each inference node stops them at once, and each stays listed as Stopping, with its
@@ -4566,7 +4839,6 @@ async def _undeploy(
     # Read before the service row may go in this transaction.
     inference_service_id = inference_service.inference_service_id
     routing_model_id = inference_service.routing_model_id
-    deploy_profile_path = inference_service.deploy_profile_path
     replica_ids = sorted(replica.inference_service_replica_id for replica in replicas)
     await _remove_replicas(
         database_session, list(replicas), requested_at=datetime.now(UTC)
@@ -4604,37 +4876,7 @@ async def _undeploy(
         },
         outcome="succeeded",
     )
-    await database_session.commit()
-    logger.info(
-        "Inference service undeployed: inference_service_id=%s deploy_profile_path=%s "
-        "inference_node_ids=%s removed_inference_service_replica_ids=%s; each replica is "
-        "listed as stopping until its inference node confirms the stop",
-        inference_service_id,
-        deploy_profile_path,
-        [str(inference_node_id) for inference_node_id in affected_inference_node_ids],
-        replica_ids,
-    )
-    # Every post-commit step runs, whichever of them fails: one node's
-    # announce refusing must not cost the other nodes' announces or the
-    # undeploy window's suppression record.
-    await run_post_commit_steps([
-        *[
-            (
-                f"announce the desired state change for {inference_node_id}",
-                lambda node_id=inference_node_id: announce_desired_state_change(
-                    request, node_id
-                ),
-            )
-            for inference_node_id in affected_inference_node_ids
-        ],
-        # The undeploy window: the model is gone on purpose, and the smoke
-        # outage rule suppresses it for the undeploy lookback instead of
-        # paging.
-        (
-            "record the undeploy operator action",
-            lambda: record_operator_action(request, ACTION_UNDEPLOY, routing_model_id),
-        ),
-    ])
+    return affected_inference_node_ids
 
 
 @router.post("/undeploy", status_code=status.HTTP_204_NO_CONTENT, **admin_ui(audited("inference-service.undeploy")))
@@ -4644,9 +4886,10 @@ async def undeploy_inference_service(
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
     database_session: AsyncSession = Depends(get_session),
 ) -> Response:
-    """Remove one inference service and its replicas.
+    """Remove one inference service and every replica it has.
 
-    The model weights and images stay on the node under their retention policy: an
+    To remove only some of its replicas, use
+    POST /api/v1/inference-services/replicas/undeploy. The model weights and images stay on the node under their retention policy: an
     operator who undeploys a model to try another one should not pay for the download
     twice, and removing them is its own explicit action.
     """
@@ -4690,50 +4933,138 @@ async def _repin_newest_env_file_versions(
 
 
 @router.post(
-    "/replicas/restart",
+    "/replicas/undeploy",
     status_code=status.HTTP_202_ACCEPTED,
-    **admin_ui(audited("inference-service-replica.restart")),
+    **admin_ui(audited("inference-service-replica.undeploy")),
 )
-async def restart_inference_service_replica(
-    restart_request: InferenceServiceReplicaActionRequest,
+async def undeploy_inference_service_replicas(
+    undeploy_request: InferenceServiceReplicasActionRequest,
     request: Request,
-    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
+    authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
     database_session: AsyncSession = Depends(get_session),
-) -> InferenceServiceView:
-    """Stamp ``restarted_at`` so the node stops, drains, and starts it under the same id.
+) -> UndeployInferenceServiceReplicasResponse:
+    """Stop and remove the named replicas; every other replica keeps running.
 
-    Every call restarts: a new stamp changes the replica's spec, which is what makes
-    the replica a replacement of itself. A restart also pins each attached env file's
-    newest version, which is how a replica behind on an env file catches up. The
-    filenames stay the ones the replica's plan names; a renamed env file is renamed in
-    the plan at the next deploy.
+    Answers before they have stopped: each stays listed as STOPPING and holds its GPUs
+    until its inference node confirms the stop; follow it with
+    POST /api/v1/inference-services/replicas/wait-for-change. A service whose last replica
+    is named is undeployed with it (undeployed_inference_service_ids). All or nothing: an
+    id that is not deployed refuses the call. A replica already being removed is left as
+    it is. The model weights and images stay on the inference nodes.
     """
-    replica = await _require_inference_service_replica(
-        database_session, restart_request.inference_service_replica_id
+    route = "/api/v1/inference-services/replicas/undeploy"
+    named = await _require_inference_service_replicas(
+        database_session, undeploy_request.inference_service_replica_ids
     )
-    repinned_env_files = await _repin_newest_env_file_versions(database_session, replica)
-    restarted_at = datetime.now(UTC)
-    replica.restarted_at = restarted_at
-    inference_service = await _require_inference_service(
-        database_session, replica.inference_service_id
+    named_ids = {replica.inference_service_replica_id for replica in named}
+    inference_service_ids = list(dict.fromkeys(replica.inference_service_id for replica in named))
+    # Locked, in one order for every caller: two calls that each remove one of a
+    # service's last two replicas run one after the other, so the second one sees that it
+    # removes the last.
+    inference_services = (
+        await database_session.scalars(
+            select(DesiredInferenceServiceRow)
+            .where(DesiredInferenceServiceRow.inference_service_id.in_(inference_service_ids))
+            .order_by(DesiredInferenceServiceRow.inference_service_id)
+            .with_for_update()
+        )
+    ).all()
+    requested_at = datetime.now(UTC)
+    removed_ids: list[str] = []
+    undeployed_inference_service_ids: list[str] = []
+    undeployed_routing_model_ids: list[str | None] = []
+    affected: set[uuid.UUID] = set()
+    for inference_service in inference_services:
+        inference_service_id = inference_service.inference_service_id
+        routing_model_id = inference_service.routing_model_id
+        wanted = (
+            await database_session.scalars(
+                select(DesiredInferenceServiceReplicaRow)
+                .where(
+                    DesiredInferenceServiceReplicaRow.inference_service_id == inference_service_id,
+                    DesiredInferenceServiceReplicaRow.removal_requested_at.is_(None),
+                )
+                .order_by(
+                    DesiredInferenceServiceReplicaRow.requested_at,
+                    DesiredInferenceServiceReplicaRow.inference_service_replica_id,
+                )
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        leaving = [
+            replica for replica in wanted if replica.inference_service_replica_id in named_ids
+        ]
+        if not leaving:
+            continue
+        removed_ids.extend(replica.inference_service_replica_id for replica in leaving)
+        if len(leaving) == len(wanted):
+            affected.update(
+                await _remove_inference_service(
+                    database_session, request, authenticated_user, inference_service, route=route
+                )
+            )
+            undeployed_inference_service_ids.append(inference_service_id)
+            undeployed_routing_model_ids.append(routing_model_id)
+            continue
+        affected.update(replica.inference_node_id for replica in leaving)
+        for replica in leaving:
+            await _record_replica_action(
+                database_session,
+                request,
+                authenticated_user,
+                replica,
+                action="inference-service-replica.undeploy",
+                route=route,
+                routing_model_id=routing_model_id,
+                parameters={},
+            )
+        await _remove_replicas(database_session, leaving, requested_at=requested_at)
+    await database_session.commit()
+    logger.info(
+        "Inference service replicas undeployed: inference_service_replica_ids=%s "
+        "undeployed_inference_service_ids=%s; each replica is listed as stopping until "
+        "its inference node confirms the stop",
+        removed_ids,
+        undeployed_inference_service_ids,
     )
-    # The audit record joins this transaction: the restart and its record
-    # commit together or not at all.
+    await _announce_replicas_removed(
+        request,
+        sorted(affected, key=str),
+        undeployed_routing_model_ids=undeployed_routing_model_ids,
+    )
+    return UndeployInferenceServiceReplicasResponse(
+        inference_services=await _overviews_of_services(
+            database_session, request, inference_service_ids
+        ),
+        removed_inference_service_replica_ids=removed_ids,
+        undeployed_inference_service_ids=undeployed_inference_service_ids,
+    )
+
+
+async def _record_replica_action(
+    database_session: AsyncSession,
+    request: Request,
+    authenticated_user: User,
+    replica: DesiredInferenceServiceReplicaRow,
+    *,
+    action: str,
+    route: str,
+    routing_model_id: str | None,
+    parameters: dict[str, object],
+) -> None:
+    """The audit record of a command on one replica. A command on several writes one
+    record each, so every replica's record names its own inference node."""
     await record_audit(
         database_session,
-        action="inference-service-replica.restart",
+        action=action,
         trigger=AuditTrigger(
             kind="api",
-            context={
-                "method": "POST",
-                "route": "/api/v1/inference-services/replicas/restart",
-                "request_id": str(uuid.uuid4()),
-            },
+            context={"method": "POST", "route": route, "request_id": str(uuid.uuid4())},
         ),
-        actor=UserActor.of(_authenticated_user),
+        actor=UserActor.of(authenticated_user),
         client_ip=source_address_of(request),
         inference_node_id=replica.inference_node_id,
-        routing_model_id=inference_service.routing_model_id,
+        routing_model_id=routing_model_id,
         targets=[
             AuditTarget(kind="inference-service", id=replica.inference_service_id),
             AuditTarget(
@@ -4741,65 +5072,138 @@ async def restart_inference_service_replica(
             ),
             AuditTarget(kind="inference-node", id=str(replica.inference_node_id)),
         ],
-        parameters={
-            "routing_model_id": inference_service.routing_model_id,
-            "restarted_at": restarted_at.isoformat(),
-            "pinned_env_files": _pinned_env_files_for_audit(repinned_env_files),
-        },
+        parameters={"routing_model_id": routing_model_id, **parameters},
         outcome="succeeded",
     )
-    await database_session.commit()
-    logger.info(
-        "Inference service replica restart requested: inference_service_replica_id=%s "
-        "inference_node_id=%s restarted_at=%s pinned_env_files=%s",
-        replica.inference_service_replica_id,
-        replica.inference_node_id,
-        restarted_at.isoformat(),
-        _pinned_env_files_for_audit(repinned_env_files),
+
+
+@router.post(
+    "/replicas/restart",
+    status_code=status.HTTP_202_ACCEPTED,
+    **admin_ui(audited("inference-service-replica.restart")),
+)
+async def restart_inference_service_replicas(
+    restart_request: InferenceServiceReplicasActionRequest,
+    request: Request,
+    authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
+    database_session: AsyncSession = Depends(get_session),
+) -> InferenceServiceReplicasActionResponse:
+    """Stop the named replicas and start them again under the same ids, all at the same
+    time; every other replica keeps running.
+
+    A model whose every replica is named answers nothing until one has loaded again. All
+    or nothing: an id that is not deployed, or is being removed, refuses the call. Every
+    call restarts. A restart also takes the newest version of each attached env file,
+    which is how a replica behind on an env file catches up.
+    """
+    replicas = await _require_wanted_inference_service_replicas(
+        database_session, restart_request.inference_service_replica_ids
     )
-    await announce_desired_state_change(request, replica.inference_node_id)
-    # The restart window: the replica stops, drains, and starts under the
-    # same id, minutes of loading weights; the model test request rule suppresses
-    # the model for the restart lookback.
-    await record_operator_action(request, ACTION_RESTART, inference_service.routing_model_id)
-    return await one_inference_service_view(
-        database_session,
-        observed_progress_cache_of(request),
-        replica.inference_service_id,
-        inference_node_ids=[replica.inference_node_id],
+    restarted_at = datetime.now(UTC)
+    routing_model_id_by_service: dict[str, str | None] = {}
+    for replica in replicas:
+        repinned_env_files = await _repin_newest_env_file_versions(database_session, replica)
+        # A new stamp changes the replica's spec, which is what makes the replica a
+        # replacement of itself on its node.
+        replica.restarted_at = restarted_at
+        if replica.inference_service_id not in routing_model_id_by_service:
+            inference_service = await _require_inference_service(
+                database_session, replica.inference_service_id
+            )
+            routing_model_id_by_service[replica.inference_service_id] = (
+                inference_service.routing_model_id
+            )
+        # The audit records join this transaction: the restarts and their records
+        # commit together or not at all.
+        pinned_env_files = _pinned_env_files_for_audit(repinned_env_files)
+        await _record_replica_action(
+            database_session,
+            request,
+            authenticated_user,
+            replica,
+            action="inference-service-replica.restart",
+            route="/api/v1/inference-services/replicas/restart",
+            routing_model_id=routing_model_id_by_service[replica.inference_service_id],
+            parameters={
+                "restarted_at": restarted_at.isoformat(),
+                "pinned_env_files": pinned_env_files,
+            },
+        )
+        logger.info(
+            "Inference service replica restart requested: inference_service_replica_id=%s "
+            "inference_node_id=%s restarted_at=%s pinned_env_files=%s",
+            replica.inference_service_replica_id,
+            replica.inference_node_id,
+            restarted_at.isoformat(),
+            pinned_env_files,
+        )
+    inference_node_ids = sorted({replica.inference_node_id for replica in replicas}, key=str)
+    await database_session.commit()
+    await run_post_commit_steps([
+        *[
+            (
+                f"announce the desired state change for {inference_node_id}",
+                lambda node_id=inference_node_id: announce_desired_state_change(
+                    request, node_id
+                ),
+            )
+            for inference_node_id in inference_node_ids
+        ],
+        # The restart window: the replica stops, drains, and starts under the
+        # same id, minutes of loading weights; the model test request rule suppresses
+        # the model for the restart lookback.
+        *[
+            (
+                "record the restart operator action",
+                lambda model_id=routing_model_id: record_operator_action(
+                    request, ACTION_RESTART, model_id
+                ),
+            )
+            for routing_model_id in dict.fromkeys(routing_model_id_by_service.values())
+        ],
+    ])
+    return InferenceServiceReplicasActionResponse(
+        inference_services=await _overviews_of_services(
+            database_session, request, list(routing_model_id_by_service)
+        )
     )
 
 
 @router.post(
     "/replicas/retry", status_code=status.HTTP_202_ACCEPTED, **admin_ui())
-async def retry_inference_service_replica(
-    retry_request: InferenceServiceReplicaActionRequest,
+async def retry_inference_service_replicas(
+    retry_request: InferenceServiceReplicasActionRequest,
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
     database_session: AsyncSession = Depends(get_session),
-) -> InferenceServiceView:
-    """Re-run a FAILED replica's transition by giving its node a new revision.
+) -> InferenceServiceReplicasActionResponse:
+    """Have the inference nodes of the named FAILED replicas attempt them again.
 
-    The spec is unchanged, so this is not a replacement: the node simply reconciles the
-    same replica again, which is what a failed transition needs.
+    A running replica may be named and keeps running. An inference node checks all its
+    replicas, so another failed one on the same node is attempted too. All or nothing: an
+    id that is not deployed, or is being removed, refuses the call.
     """
-    replica = await _require_inference_service_replica(
-        database_session, retry_request.inference_service_replica_id
+    replicas = await _require_wanted_inference_service_replicas(
+        database_session, retry_request.inference_service_replica_ids
     )
+    inference_service_ids = list(
+        dict.fromkeys(replica.inference_service_id for replica in replicas)
+    )
+    inference_node_ids = sorted({replica.inference_node_id for replica in replicas}, key=str)
     logger.info(
-        "Inference service replica retry requested: inference_service_replica_id=%s "
-        "inference_node_id=%s",
-        replica.inference_service_replica_id,
-        replica.inference_node_id,
+        "Inference service replica retry requested: inference_service_replica_ids=%s "
+        "inference_node_ids=%s",
+        [replica.inference_service_replica_id for replica in replicas],
+        [str(inference_node_id) for inference_node_id in inference_node_ids],
     )
-    await announce_desired_state_change(
-        request, replica.inference_node_id, force_new_revision=True
-    )
-    return await one_inference_service_view(
-        database_session,
-        observed_progress_cache_of(request),
-        replica.inference_service_id,
-        inference_node_ids=[replica.inference_node_id],
+    # Not post-commit steps: nothing is committed here, so a retry that cannot be
+    # announced did not happen, and the operator is told.
+    for inference_node_id in inference_node_ids:
+        await announce_desired_state_change(request, inference_node_id, force_new_revision=True)
+    return InferenceServiceReplicasActionResponse(
+        inference_services=await _overviews_of_services(
+            database_session, request, inference_service_ids
+        )
     )
 
 

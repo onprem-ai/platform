@@ -17,6 +17,7 @@ import httpx
 import pytest
 import uvicorn
 from prometheus_client import CollectorRegistry
+from registry_support import samples_of
 from tunnel_support import TunnelNode, TunnelReply, openai_upstreams
 
 from api_gateway import long_requests, main, tunnel
@@ -200,6 +201,82 @@ async def test_past_the_first_token_deadline_a_committed_stream_says_so(gateway)
     assert b"ttft_deadline_exceeded" in body
     async with asyncio.timeout(5):
         await engine.wait_for(lambda: bool(engine.cancelled))
+
+
+def _requests_by_ending(metrics: GatewayMetrics) -> dict[tuple[str, ...], float]:
+    """Every counted request: ("answered", status class, outcome) or ("refused", reason)."""
+    endings = {
+        ("answered", labels["status_class"], labels["outcome"]): count
+        for labels, count in samples_of(metrics, "onprem_ai_api_gateway_requests_total")
+    }
+    for labels, count in samples_of(metrics, "onprem_ai_api_gateway_rejections_total"):
+        endings[("refused", labels["reason"])] = count
+    return endings
+
+
+async def _never_answers(engine: TunnelNode, request: TunnelReply) -> None:
+    return
+
+
+async def _sends_only_its_head(engine: TunnelNode, request: TunnelReply) -> None:
+    request.respond_start(200, "text/event-stream")
+
+
+async def _falls_silent(engine: TunnelNode, request: TunnelReply) -> None:
+    request.respond_start(200, "text/event-stream")
+    await request.respond_body(b'data: {"choices":[{"delta":{}}]}\n\n')
+
+
+def _refuses_late(status: int):
+    async def script(engine: TunnelNode, request: TunnelReply) -> None:
+        # Past the early commit: the client already has its 200.
+        await asyncio.sleep(0.5)
+        request.respond_start(status, "application/json")
+        await request.respond_body(b'{"error":{"message":"the prompt is too long"}}')
+        await request.respond_end()
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("script", "ending"),
+    [
+        (_never_answers, ("refused", "ttft_deadline")),
+        (_sends_only_its_head, ("refused", "ttft_deadline")),
+        (_falls_silent, ("answered", "2xx", "failed")),
+        (_refuses_late(400), ("answered", "4xx", "served")),
+        (_refuses_late(500), ("answered", "5xx", "served")),
+    ],
+)
+async def test_a_stream_that_fails_after_its_200_is_counted_once_as_what_it_was(
+    gateway, monkeypatch, script, ending: tuple[str, ...]
+) -> None:
+    """The client's 200 says nothing about how the request ended. Counted as a success
+    beside its failure, it was two requests, and the client's own mistake (a prompt that
+    is too long) read as an engine failure."""
+    url, engine, _connection, metrics = gateway
+    monkeypatch.setattr(long_requests, "STREAM_CHUNK_IDLE_TIMEOUT_SECONDS", 0.5)
+    engine.script = script
+
+    status, _headers, chunks = await _stream_bytes(url, _chat(stream=True))
+
+    assert status == 200
+    assert b'"error"' in chunks[-1][1]
+    assert _requests_by_ending(metrics) == {ending: 1.0}
+
+
+async def test_an_answer_cut_off_at_the_size_limit_names_its_model(gateway, monkeypatch) -> None:
+    url, engine, _connection, metrics = gateway
+    monkeypatch.setattr(tunnel, "MAX_RESPONSE_BYTES", 10)
+    engine.script = _falls_silent
+
+    with pytest.raises(httpx.RemoteProtocolError):
+        await _stream_bytes(url, _chat(stream=True))
+
+    assert samples_of(metrics, "onprem_ai_api_gateway_response_limit_trips_total") == [
+        ({"routing_model_id": MODEL, "api_gateway_key_name": ""}, 1.0)
+    ]
+    assert _requests_by_ending(metrics) == {("answered", "2xx", "failed"): 1.0}
 
 
 @pytest.mark.parametrize("stream", [False, True])

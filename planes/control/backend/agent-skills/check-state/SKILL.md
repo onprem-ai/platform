@@ -54,9 +54,9 @@ snapshot of an area: it is what the operator's pages show now.
   every client request is refused without one.
 - Requests per model now: `live_channels_read`, operation
   `snapshot_api_gateway_sparklines`.
-- Requests the gateway refused, by reason: `time_series_read`, operation `query`, with
-  the refusals query of docs:guides/inference-api/api-overview.md ("How many requests it
-  refused, and why"). What a refusal means: docs:concepts/concurrency-and-overload.md.
+- Requests without a usable answer, by reason, model and API gateway key: `usage_read`, operation
+  `gateway_unsuccessful_requests_timeline`. What each reason means and who acts on it:
+  docs:guides/inference-api/api-overview.md ("Every request without a usable answer").
 
 ## 5. The control plane itself
 

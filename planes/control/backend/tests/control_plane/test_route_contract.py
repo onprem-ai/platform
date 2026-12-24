@@ -79,6 +79,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ("GET", "/api/v1/inference-services/list"),
         ("POST", "/api/v1/inference-services/get"),
         ("POST", "/api/v1/inference-services/undeploy"),
+        ("POST", "/api/v1/inference-services/replicas/undeploy"),
         ("POST", "/api/v1/inference-services/replicas/restart"),
         ("POST", "/api/v1/inference-services/replicas/retry"),
         ("POST", "/api/v1/error-reports/list"),
@@ -89,6 +90,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ("GET", "/api/v1/usage/gateway/passthrough-request-usage"),
         ("GET", "/api/v1/usage/gateway/unsuccessful-requests-timeline"),
         ("GET", "/api/v1/usage/gateway/kv-cache-utilization"),
+        ("GET", "/api/v1/usage/prefix-cache-hit-rate"),
         ("GET", "/api/v1/usage/gpu/power-usage"),
     }
     assert expected <= routes

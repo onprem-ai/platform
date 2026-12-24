@@ -36,7 +36,7 @@ from enum import Enum
 
 import httpx
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, Metric
-from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+from prometheus_client.core import CounterMetricFamily
 from prometheus_client.registry import Collector
 
 from api_gateway.error_reports import FailureStreak
@@ -57,6 +57,20 @@ _KNOWN_OPERATIONS = {
     "/v1/rerank": "rerank",
     "/v1/tokenize": "tokenize",
 }
+
+
+class ResponseLimitExceeded(RuntimeError):
+    """An answer passed the API gateway's byte limit and was cut off.
+
+    Its own type so the request's accounting, which knows the model and the API gateway
+    key, counts it. Defined here because the tunnel, which raises it, imports this module.
+    """
+
+
+#: The buckets of the request histograms: the client library's own, which end at 10
+#: seconds, and four above them. A model with a full queue answers after 30 to 60 seconds,
+#: and without them every percentile of an overload reads "10".
+_REQUEST_SECONDS_BUCKETS = (*Histogram.DEFAULT_BUCKETS[:-1], 30.0, 60.0, 120.0, 300.0)
 
 
 class RejectionReason(Enum):
@@ -189,110 +203,75 @@ def routed_model_label(routing_model_id: str | None, matched_a_route: bool) -> s
 
 
 @dataclass(frozen=True)
-class EngineReading:
-    """What one replica's engine stated about its requests in the last poll that answered.
+class LlmDRouterReading:
+    """What the llm-d router's metrics stated in the last read, since the router started.
 
-    ``None`` is a figure the engine does not state, never a zero. The three ``_total``
-    figures are the engine's own counters: they start again at zero when the engine
-    restarts, as any counter's process does.
+    ``None`` is a figure the router does not state, never a zero.
     """
 
-    inference_node_id: str
-    routing_model_id: str
-    inference_service_id: str
-    inference_service_replica_id: str
-    requests_running: float | None
-    requests_waiting: float | None
-    preemptions_total: float | None
-    draft_tokens_total: float | None
-    accepted_draft_tokens_total: float | None
-
-    def states_a_figure(self) -> bool:
-        return any(
-            figure is not None
-            for figure in (
-                self.requests_running,
-                self.requests_waiting,
-                self.preemptions_total,
-                self.draft_tokens_total,
-                self.accepted_draft_tokens_total,
-            )
-        )
+    prompt_tokens_total: float | None
+    predicted_cached_tokens_total: float | None
+    best_available_cached_tokens_total: float | None
+    #: By the affinity filter's outcome, in the router's own words.
+    prefix_affinity_decisions_total: dict[str, float]
 
 
-class EngineReadings(Collector):
-    """The engines' own request figures, written as the engines stated them.
+class LlmDRouterReadings(Collector):
+    """The llm-d router's prefix cache figures, written as the router stated them.
 
-    A collector and not ``Counter`` children: the counts are the engine's, and a
-    ``Counter`` can only be added to, so it could carry neither the engine's value nor
-    its restart at zero. ``replace`` takes the whole of one poll, so a replica that left
-    or did not answer has no series: absent never means zero.
+    A collector and not ``Counter`` children: the counts are the router's, and a
+    ``Counter`` can only be added to, so it could carry neither the router's value nor its
+    restart at zero. The router states them for all models together, so
+    they carry no model and no replica.
     """
-
-    _LABELS = (
-        "inference_node_id",
-        "routing_model_id",
-        "inference_service_id",
-        "inference_service_replica_id",
-    )
 
     def __init__(self) -> None:
-        self._readings: tuple[EngineReading, ...] = ()
+        self._reading: LlmDRouterReading | None = None
 
-    def replace(self, readings: Iterable[EngineReading]) -> None:
-        self._readings = tuple(readings)
+    def replace(self, reading: LlmDRouterReading | None) -> None:
+        self._reading = reading
 
     def describe(self) -> Iterable[Metric]:
-        return self._families(())
+        return self._families(None)
 
     def collect(self) -> Iterable[Metric]:
-        return self._families(self._readings)
+        return self._families(self._reading)
 
-    def _families(self, readings: tuple[EngineReading, ...]) -> list[Metric]:
-        running = GaugeMetricFamily(
-            "onprem_ai_api_gateway_backend_requests_running",
-            "Requests one replica's engine is computing, as the engine states it.",
-            labels=self._LABELS,
+    def _families(self, reading: LlmDRouterReading | None) -> list[Metric]:
+        prompt = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_prompt_tokens_total",
+            "Prompt tokens of the requests the llm-d router chose a replica for, as it "
+            "estimated them, since it started.",
         )
-        waiting = GaugeMetricFamily(
-            "onprem_ai_api_gateway_backend_requests_waiting",
-            "Requests in one replica's engine queue, not computed yet, as the engine states it.",
-            labels=self._LABELS,
+        predicted = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_predicted_cached_tokens_total",
+            "Prompt tokens the llm-d router expected in the prefix cache of the replica it "
+            "chose, since it started. A prediction: what the engine found is in its own "
+            "counters.",
         )
-        preemptions = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_preemptions_total",
-            "Requests one replica's engine stopped and put back into its queue because its KV "
-            "cache was full, since the engine started.",
-            labels=self._LABELS,
+        best_available = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_best_available_cached_tokens_total",
+            "Prompt tokens the llm-d router expected in the prefix cache of the candidate "
+            "replica that held the most of the prompt, since it started. Above the predicted "
+            "ones where it chose another replica.",
         )
-        drafted = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_draft_tokens_total",
-            "Tokens one replica's speculative decoding proposed, since the engine started.",
-            labels=self._LABELS,
+        decisions = CounterMetricFamily(
+            "onprem_ai_api_gateway_llm_d_router_prefix_affinity_decisions_total",
+            "Decisions of the llm-d router whether to keep a request on the replicas that "
+            "hold its prompt's prefix, by its own outcome names, since it started.",
+            labels=("outcome",),
         )
-        accepted = CounterMetricFamily(
-            "onprem_ai_api_gateway_backend_accepted_draft_tokens_total",
-            "Tokens one replica's speculative decoding proposed and the model accepted, since "
-            "the engine started.",
-            labels=self._LABELS,
-        )
-        for reading in readings:
-            labels = [
-                reading.inference_node_id,
-                reading.routing_model_id,
-                reading.inference_service_id,
-                reading.inference_service_replica_id,
-            ]
+        if reading is not None:
             for family, figure in (
-                (running, reading.requests_running),
-                (waiting, reading.requests_waiting),
-                (preemptions, reading.preemptions_total),
-                (drafted, reading.draft_tokens_total),
-                (accepted, reading.accepted_draft_tokens_total),
+                (prompt, reading.prompt_tokens_total),
+                (predicted, reading.predicted_cached_tokens_total),
+                (best_available, reading.best_available_cached_tokens_total),
             ):
                 if figure is not None:
-                    family.add_metric(labels, figure)
-        return [running, waiting, preemptions, drafted, accepted]
+                    family.add_metric([], figure)
+            for outcome, count in reading.prefix_affinity_decisions_total.items():
+                decisions.add_metric([outcome], count)
+        return [prompt, predicted, best_available, decisions]
 
 
 class GatewayMetrics:
@@ -335,6 +314,24 @@ class GatewayMetrics:
             ("operation", "api", "routing_model_id", "api_gateway_key_name", "token_type"),
             registry=self._registry,
         )
+        # Two counters and no label on tokens_total: cached tokens are part of its input
+        # tokens, so a third token_type would count them twice in every sum over it.
+        self.cached_input_tokens_total = Counter(
+            "onprem_ai_api_gateway_cached_input_tokens_total",
+            "Input tokens the engine's prefix cache answered, as the engines reported them. "
+            "Part of the input tokens of onprem_ai_api_gateway_tokens_total. Divide by "
+            "onprem_ai_api_gateway_cache_reported_input_tokens_total for the hit rate.",
+            ("operation", "api", "routing_model_id", "api_gateway_key_name"),
+            registry=self._registry,
+        )
+        self.cache_reported_input_tokens_total = Counter(
+            "onprem_ai_api_gateway_cache_reported_input_tokens_total",
+            "Input tokens of the responses whose engine stated how many of them were cached: "
+            "the hit rate's denominator. A response whose engine does not state it counts in "
+            "neither, so an unknown hit rate never reads as zero.",
+            ("operation", "api", "routing_model_id", "api_gateway_key_name"),
+            registry=self._registry,
+        )
         self.request_bytes_total = Counter(
             "onprem_ai_api_gateway_request_bytes_total",
             "Bytes of request bodies received.",
@@ -349,14 +346,20 @@ class GatewayMetrics:
         )
         self.request_duration_seconds = Histogram(
             "onprem_ai_api_gateway_request_duration_seconds",
-            "Whole request duration, including the time a client spent streaming a response.",
+            "Whole request duration, including the time a client spent streaming a response. "
+            "`outcome` is that of onprem_ai_api_gateway_requests_total, or client_disconnected: "
+            "how long a client waited that left before the response started.",
             ("operation", "routing_model_id", "api_gateway_key_name", "outcome"),
+            # 330 and 660 stand just above the common client timeouts of 5 and 10 minutes,
+            # so many clients leaving at one of those stand out.
+            buckets=(*_REQUEST_SECONDS_BUCKETS, 330.0, 600.0, 660.0),
             registry=self._registry,
         )
         self.time_to_first_token_seconds = Histogram(
             "onprem_ai_api_gateway_time_to_first_token_seconds",
             "Time from a fully received request to the first response byte from a replica.",
             ("operation", "routing_model_id", "api_gateway_key_name"),
+            buckets=_REQUEST_SECONDS_BUCKETS,
             registry=self._registry,
         )
         self.rejections_total = Counter(
@@ -368,64 +371,8 @@ class GatewayMetrics:
             ("reason", "operation", "routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
-        self.backend_kv_cache_utilization = Gauge(
-            "onprem_ai_api_gateway_backend_kv_cache_utilization",
-            "KV cache utilization (0..1) of one inference service replica's engine, as this "
-            "gateway's own poll of the engine's metrics exposition read it. Absent for a "
-            "replica whose engine states no such family or whose poll failed: absent never "
-            "means zero here, the way the engine's own exposition behaves.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_kv_cache_capacity_tokens = Gauge(
-            "onprem_ai_api_gateway_backend_kv_cache_capacity_tokens",
-            "KV cache capacity in tokens (the size of the engine's KV cache pool) of one "
-            "inference service replica's engine, as this gateway's own poll of the engine's "
-            "metrics exposition read it. Absent for a replica whose engine states no capacity "
-            "(for example before it sized its cache) or whose poll failed: absent never means "
-            "zero here, the way the engine's own exposition behaves.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_engine_readings = EngineReadings()
-        self._registry.register(self.backend_engine_readings)
-        self.backend_kv_cache_poll_failures_total = Counter(
-            "onprem_ai_api_gateway_backend_kv_cache_poll_failures_total",
-            "Failed polls of an engine's metrics exposition for KV cache utilization: the "
-            "engine answered, but not with a usable reading (for example HTTP 404 from an "
-            "engine started without metrics). The replica's utilization series is absent "
-            "until a poll succeeds again; this counter is why.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
-        self.backend_kv_cache_poll_timeouts_total = Counter(
-            "onprem_ai_api_gateway_backend_kv_cache_poll_timeouts_total",
-            "Polls of an engine's metrics exposition that got no answer within the poll "
-            "deadline. An engine answers this read in milliseconds, so a timeout means the "
-            "path to the engine -- the inference API tunnel, the node, the engine -- stalled.",
-            (
-                "inference_node_id",
-                "routing_model_id",
-                "inference_service_id",
-                "inference_service_replica_id",
-            ),
-            registry=self._registry,
-        )
+        self.llm_d_router_readings = LlmDRouterReadings()
+        self._registry.register(self.llm_d_router_readings)
         self.in_flight_requests = Gauge(
             "onprem_ai_api_gateway_in_flight_requests",
             "Requests being handled right now.",
@@ -518,7 +465,9 @@ class GatewayMetrics:
         )
         self.response_limit_trips_total = Counter(
             "onprem_ai_api_gateway_response_limit_trips_total",
-            "Responses cut off by the per-response byte limit.",
+            "Responses cut off by the per-response byte limit. Each is also a request with "
+            "outcome=failed in onprem_ai_api_gateway_requests_total.",
+            ("routing_model_id", "api_gateway_key_name"),
             registry=self._registry,
         )
         self.push_failures_total = Counter(
@@ -572,6 +521,12 @@ class RequestAccounting:
     ``finally`` -- a completed stream, an abandoned one, and a failed upstream all produce
     exactly one counted request, and the in-flight gauge cannot leak.
 
+    A request is counted in one of two counters, never in both, so their sum is all
+    requests: ``requests_total`` when a replica answered, however that answer ended;
+    ``rejections_total`` when none did. That holds after a stream was committed with a
+    ``200`` too, where the status the client read no longer says how the request ended:
+    ``refused_in_stream``, ``engine_refused_in_stream`` and ``answer_broke_off`` do.
+
     The ``finally`` is deliberately free of awaits: it also runs while the async generator
     is being closed after a client disconnect, where awaiting would raise.
 
@@ -606,6 +561,8 @@ class RequestAccounting:
         self._closed = False
         self._request_bytes_pending = request_bytes
         self._outcome = "served"
+        self._refused_in_stream = False
+        self._engine_status_code: int | None = None
         metrics.in_flight_requests.labels(operation).inc()
 
     def record_routing_model(self, routing_model_id: str) -> None:
@@ -666,7 +623,36 @@ class RequestAccounting:
             routing_model_id=self._routing_model_id,
             api_gateway_key_name=self._api_gateway_key_name,
         )
+        if reason is RejectionReason.CLIENT_DISCONNECTED and not self._closed:
+            # Only the time: requests_total does not count a refusal, rejections_total does.
+            self._outcome = reason.metrics_label
+            self._observe_duration()
         self._close()
+
+    def refused_in_stream(self, reason: RejectionReason) -> None:
+        """No replica answered, and the stream was already committed: counted as a refusal
+        now, and not as an answered request when the stream ends."""
+        self._refused_in_stream = True
+        self._metrics.rejection(
+            reason=reason,
+            operation=self.operation,
+            routing_model_id=self._routing_model_id,
+            api_gateway_key_name=self._api_gateway_key_name,
+        )
+
+    def engine_refused_in_stream(self, status_code: int) -> None:
+        """The engine answered with an error status after the stream was committed: the
+        request counts under the engine's status, as it does when the client reads it."""
+        self._engine_status_code = status_code
+
+    def answer_broke_off(self, error: Exception | None = None) -> None:
+        """A replica's answer ended before it was complete. ``error`` is what ended it;
+        None for an engine that fell silent or said itself that it failed."""
+        self._outcome = "failed"
+        if isinstance(error, ResponseLimitExceeded):
+            self._metrics.response_limit_trips_total.labels(
+                self._routing_model_id, self._api_gateway_key_name
+            ).inc()
 
     def wrapped(self, response_body, status_code: int, usage_scan=None):  # type: ignore[no-untyped-def]
         """The replica's body iterator, timed, counted, token-read, and outcome-classified
@@ -689,13 +675,15 @@ class RequestAccounting:
                 yield chunk
         except (GeneratorExit, asyncio.CancelledError):
             # The client stopped reading, or this response's task is being torn down.
-            # Re-raised, as both must be; the finally records the outcome.
-            self._outcome = "aborted"
+            # Re-raised, as both must be; the finally records the outcome. An answer that
+            # had already broken off stays that: the client closes the stream because of it.
+            if self._outcome == "served":
+                self._outcome = "aborted"
             raise
-        except Exception:
+        except Exception as error:
             # The upstream stream broke mid-response. Re-raised so the client sees the
             # break, as before; the finally records the outcome.
-            self._outcome = "failed"
+            self.answer_broke_off(error)
             raise
         finally:
             if usage_scan is not None:
@@ -706,25 +694,32 @@ class RequestAccounting:
             self._metrics.sparklines.record_bytes(
                 routing_model_id=self._routing_model_id, byte_count=delivered
             )
-            self._metrics.requests_total.labels(
-                self.operation,
-                self._api,
-                self._routing_model_id,
-                self._inference_service_id,
-                self._inference_service_replica_id,
-                self._api_gateway_key_name,
-                f"{status_code // 100}xx",
-                self._outcome,
-                self._replica_selection,
-            ).inc()
-            self._metrics.sparklines.record_request(routing_model_id=self._routing_model_id)
-            self._metrics.request_duration_seconds.labels(
-                self.operation,
-                self._routing_model_id,
-                self._api_gateway_key_name,
-                self._outcome,
-            ).observe(time.perf_counter() - self._started_at)
+            if not self._refused_in_stream:
+                self._record_answered_request(self._engine_status_code or status_code)
             self._close()
+
+    def _record_answered_request(self, status_code: int) -> None:
+        self._metrics.requests_total.labels(
+            self.operation,
+            self._api,
+            self._routing_model_id,
+            self._inference_service_id,
+            self._inference_service_replica_id,
+            self._api_gateway_key_name,
+            f"{status_code // 100}xx",
+            self._outcome,
+            self._replica_selection,
+        ).inc()
+        self._metrics.sparklines.record_request(routing_model_id=self._routing_model_id)
+        self._observe_duration()
+
+    def _observe_duration(self) -> None:
+        self._metrics.request_duration_seconds.labels(
+            self.operation,
+            self._routing_model_id,
+            self._api_gateway_key_name,
+            self._outcome,
+        ).observe(time.perf_counter() - self._started_at)
 
     def _record_reported_usage(self, usage) -> None:  # type: ignore[no-untyped-def]
         """The engine's own token counts for this response, as it reported them."""
@@ -744,6 +739,15 @@ class RequestAccounting:
             self._api_gateway_key_name,
             "output",
         ).inc(usage.output_tokens)
+        if usage.cached_input_tokens is not None:
+            labels = (
+                self.operation,
+                self._api,
+                self._routing_model_id,
+                self._api_gateway_key_name,
+            )
+            self._metrics.cached_input_tokens_total.labels(*labels).inc(usage.cached_input_tokens)
+            self._metrics.cache_reported_input_tokens_total.labels(*labels).inc(usage.input_tokens)
         self._metrics.sparklines.record_tokens(
             routing_model_id=self._routing_model_id,
             tokens=usage.input_tokens + usage.output_tokens,

@@ -41,12 +41,6 @@ from api_gateway.api_translation.translate import (
     inject_stream_usage,
     openai_response_to_anthropic,
 )
-from api_gateway.backend_kv_cache import (
-    DEFAULT_POLL_INTERVAL_SECONDS as BACKEND_KV_CACHE_POLL_INTERVAL_DEFAULT,
-)
-from api_gateway.backend_kv_cache import (
-    BackendKvCacheCollector,
-)
 from api_gateway.background_tasks import stop_background_task
 from api_gateway.endpoint_picker import (
     EndpointPicker,
@@ -73,6 +67,7 @@ from api_gateway.gateway_metrics import (
 )
 from api_gateway.grpc_transport import inference_api_tunnel_server_options
 from api_gateway.inference_node_authentication import PostgresInferenceApiTunnelSecurity
+from api_gateway.llm_d_router_metrics import LlmDRouterMetricsReader
 from api_gateway.long_requests import (
     STREAM_OPEN_COMMENT,
     STREAMING_RESPONSE_HEADERS,
@@ -105,7 +100,11 @@ from api_gateway.tunnel import (
     SelectedReplica,
     TunnelHttpResponseHead,
 )
-from api_gateway.usage_scan import ResponseUsageScan, StreamingResponseUsageScan
+from api_gateway.usage_scan import (
+    JsonBufferingUsageScan,
+    ResponseUsageScan,
+    StreamingResponseUsageScan,
+)
 from onprem_ai.platform.v1 import inference_api_tunnel_pb2_grpc as pb_grpc
 
 logger = logging.getLogger("uvicorn.error")
@@ -194,13 +193,6 @@ def _anthropic_request_translation_mode() -> str:
     return mode
 
 
-def _positive_float_env(name: str, default: float) -> float:
-    value = float(os.getenv(name, str(default)))
-    if value <= 0:
-        raise RuntimeError(f"{name} must be more than zero, not {value!r}")
-    return value
-
-
 #: How much of an engine's rejection text reaches the client verbatim. The whole reason
 #: travels in the log line; this bounds what a client renders.
 _ENGINE_DETAIL_CHARACTERS = 400
@@ -232,14 +224,6 @@ def _control_plane_node_id() -> uuid.UUID | None:
 
 
 CONTROL_PLANE_NODE_ID = _control_plane_node_id()
-#: How often the gateway polls each routable replica's engine for KV cache
-#: utilization. The reading feeds the Usage page's KV cache series and, later,
-#: the routing decisions that balance replicas by how full their caches are.
-BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS = _positive_float_env(
-    "BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS",
-    BACKEND_KV_CACHE_POLL_INTERVAL_DEFAULT,
-)
-
 #: The largest engine response the non-streaming translation will read before answering.
 #: The tunnel enforces its own byte cap on every response; this bounds how much a single
 #: translated JSON answer may occupy here while it is being parsed.
@@ -626,7 +610,12 @@ async def _forward_long_request(
             # The engine refused after the response was committed: its status cannot be
             # sent any more, so its own words travel inside the stream.
             detail = await _drain_bounded(response_body)
-            _count_in_band(accounting, path, RejectionReason.UPSTREAM_FAILURE)
+            accounting.engine_refused_in_stream(response_head.status_code)
+            logger.warning(
+                "The engine answered a committed stream on %s with HTTP %d",
+                path,
+                response_head.status_code,
+            )
             yield stream_error_frame(
                 path,
                 f"The inference engine answered HTTP {response_head.status_code}: "
@@ -637,7 +626,9 @@ async def _forward_long_request(
         kept = KeptAliveStream(
             response_body,
             first_data_deadline=first_data_deadline,
-            on_stall=lambda reason: _stall_frame(accounting, path, reason),
+            on_stall=lambda reason, answer_started: _stall_frame(
+                accounting, path, reason, answer_started
+            ),
         )
         async for frame in kept.frames():
             yield frame
@@ -656,22 +647,25 @@ def _record(accounting: RequestAccounting, selected: SelectedReplica) -> None:
 
 
 def _count_in_band(accounting: RequestAccounting, path: str, reason: RejectionReason) -> None:
-    """Count a failure that happened after the response was committed; the books close
-    as a served request when the stream ends, so the reason is counted here."""
-    gateway_metrics.rejection(
-        reason=reason,
-        operation=operation_label(path),
-        routing_model_id=accounting.routing_model_id,
-        api_gateway_key_name=accounting.api_gateway_key_name,
-    )
+    """Count a request no replica answered, after its response was committed."""
+    accounting.refused_in_stream(reason)
     logger.warning("A committed stream on %s failed in-band (%s)", path, reason.metrics_label)
 
 
-def _stall_frame(accounting: RequestAccounting, path: str, reason: str) -> bytes:
-    _count_in_band(accounting, path, RejectionReason.UPSTREAM_FAILURE)
-    return stream_error_frame(
-        path, f"The stream was stopped: {reason}.", RejectionReason.UPSTREAM_FAILURE.error_code
-    )
+def _stall_frame(
+    accounting: RequestAccounting, path: str, reason: str, answer_started: bool
+) -> bytes:
+    """The error event of a silent engine: no first token in time is the first-token
+    deadline, whether or not the engine sent its response head; silence after that is an
+    answer that broke off."""
+    if answer_started:
+        accounting.answer_broke_off()
+        logger.warning("A stream on %s broke off: %s", path, reason)
+        code = RejectionReason.UPSTREAM_FAILURE.error_code
+    else:
+        _count_in_band(accounting, path, RejectionReason.TTFT_DEADLINE)
+        code = RejectionReason.TTFT_DEADLINE.error_code
+    return stream_error_frame(path, f"The stream was stopped: {reason}.", code)
 
 
 async def _drain_bounded(response_body: AsyncIterator[bytes]) -> bytes:
@@ -775,7 +769,9 @@ def _kept_alive_stream_response(
     kept = KeptAliveStream(
         response_body,
         first_data_deadline=first_data_deadline,
-        on_stall=lambda reason: _stall_frame(accounting, path, reason),
+        on_stall=lambda reason, answer_started: _stall_frame(
+                accounting, path, reason, answer_started
+            ),
     )
     response = _streaming_response((selected, response_head, kept.frames()), accounting)
     response.raw_headers = [
@@ -1127,15 +1123,7 @@ async def _translated_anthropic_request(
             first_event_deadline_seconds=first_token_deadline_seconds(len(engine_body)),
             chunk_idle_timeout_seconds=STREAM_CHUNK_IDLE_TIMEOUT_SECONDS,
             ping_interval_seconds=STREAM_KEEPALIVE_INTERVAL_SECONDS,
-            on_in_band_failure=lambda message: gateway_metrics.rejection(
-                reason=RejectionReason.UPSTREAM_FAILURE,
-                operation=operation_label(path),
-                # The books close when the stream finishes draining; this failure is
-                # counted the moment the engine said so, with the attribution the
-                # accounting already holds for that close.
-                routing_model_id=accounting.routing_model_id,
-                api_gateway_key_name=accounting.api_gateway_key_name,
-            ),
+            on_in_band_failure=accounting.answer_broke_off,
         )
         try:
             first_frame = await unless_client_disconnects(stream.first_frame(), request.receive)
@@ -1194,12 +1182,10 @@ async def _translated_anthropic_request(
     # Through the accounting like every other response: this path used to return a bare
     # JSONResponse and leave the request's books open -- one leaked in-flight entry per
     # non-streaming translated request, and no bytes, tokens, or request counted.
-    # The scan is pre-fed the exact bytes, so the usage it reports is counted once.
-    usage_scan = ResponseUsageScan.for_content_type("application/json")
-    if usage_scan is not None:
-        usage_scan.feed(response_bytes)
+    # The accounting feeds the scan the bytes it delivers; feeding it here as well would
+    # hand it two JSON documents in a row, which read as none.
     return StreamingResponse(
-        accounting.wrapped(translated_body(), 200, usage_scan),
+        accounting.wrapped(translated_body(), 200, JsonBufferingUsageScan()),
         status_code=200,
         media_type="application/json",
         headers={REPLICA_ID_RESPONSE_HEADER: selected.route.inference_service_replica_id},
@@ -1399,22 +1385,11 @@ async def lifespan(application: FastAPI):
             METRICS_PUSH_INTERVAL_SECONDS,
         )
 
-    # The engines' own KV cache utilization, read through the same tunnel inference
-    # requests travel. Started unconditionally: the reading has a consumer even when
-    # the metrics backend is not configured (the in-process snapshot routing will read),
-    # and a replica that states no KV cache family simply contributes no series.
-    kv_cache_collector = BackendKvCacheCollector(
-        registry=registry,
-        metrics=gateway_metrics,
-        interval_seconds=BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS,
-    )
-    application.state.backend_kv_cache_collector = kv_cache_collector
-    kv_cache_task = asyncio.create_task(
-        kv_cache_collector.run(), name="backend-kv-cache-poll"
-    )
-    logger.info(
-        "Polling every routable replica's engine for KV cache utilization every %.0f seconds",
-        BACKEND_KV_CACHE_POLL_INTERVAL_SECONDS,
+    # What the llm-d router expects and finds in the replicas' prefix caches, from its own
+    # metrics on loopback.
+    router_metrics_reader = LlmDRouterMetricsReader(metrics=gateway_metrics)
+    router_metrics_task = asyncio.create_task(
+        router_metrics_reader.run(), name="llm-d-router-metrics"
     )
 
     picker = EndpointPicker(book=registry.replica_addresses, process=picker_process)
@@ -1434,7 +1409,8 @@ async def lifespan(application: FastAPI):
             task.cancel()
         for task in (picker_task, address_task):
             await stop_background_task(task)
-        await stop_background_task(kv_cache_task)
+        await stop_background_task(router_metrics_task)
+        await router_metrics_reader.aclose()
         if sparkline_task is not None and sparkline_publisher is not None:
             await stop_background_task(sparkline_task)
             await sparkline_publisher.aclose()

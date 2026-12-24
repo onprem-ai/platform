@@ -988,9 +988,7 @@ async def test_the_instructions_need_the_privileged_permission(harness) -> None:
     with_the_permission = await agent.get(INSTRUCTIONS, headers=_bearer(named_scope.json()["key"]))
 
     assert in_the_browser.status_code == status.HTTP_200_OK, in_the_browser.text
-    assert f"- Copied by the account: {OPERATOR_USERNAME}\n" in (
-        in_the_browser.json()["instructions_markdown"]
-    )
+    assert f"(account {OPERATOR_USERNAME})" in in_the_browser.json()["instructions_markdown"]
     assert anonymous.status_code == status.HTTP_401_UNAUTHORIZED
     assert without_the_permission.status_code == status.HTTP_403_FORBIDDEN
     assert "control-plane-api-keys:write" in without_the_permission.json()["detail"]

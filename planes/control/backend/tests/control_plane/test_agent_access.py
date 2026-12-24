@@ -913,19 +913,18 @@ async def test_the_instructions_name_this_control_plane_and_hold_a_ticket_and_no
     assert set(answer) == {"instructions_markdown", "agent_access_ticket_expires_at"}
     text = answer["instructions_markdown"]
     assert text.startswith("# Connect to the onprem.ai control plane at https://10.0.4.10:3443\n")
-    assert "- Control plane: https://10.0.4.10:3443\n" in text
-    assert "- MCP endpoint: https://10.0.4.10:3443/mcp\n" in text
-    assert f"- Copied by the account: {ADMIN_USERNAME}\n" in text
-    assert "These instructions hold no key." in text
-    assert "https://10.0.4.10:3443/mcp-access/confirm#agent-key-half-digest=$DIGEST&ticket=" in text
+    assert "the MCP endpoint https://10.0.4.10:3443/mcp." in text
+    assert f"(account {ADMIN_USERNAME})" in text
+    assert "It holds no key" in text
+    assert "https://10.0.4.10:3443/mcp-access/confirm#agent-key-half-digest=$(" in text
     assert "&name=$NAME" in text
     # The commands an agent runs: the first half, its digest, the test of the key.
     first_half_command = (
         "printf 'onprem-cp-%s' "
-        "\"$(openssl rand -base64 30 | tr '+/' '-_' | tr -d '=\\n')\" > \"$HALF_FILE\""
+        "\"$(openssl rand -base64 30 | tr '+/' '-_' | tr -d '=\\n')\" > \"$HALF\""
     )
     assert first_half_command in text
-    assert "openssl dgst -sha256 -r | cut -c1-64" in text
+    assert 'openssl dgst -sha256 -r < "$HALF" | cut -c1-64' in text
     assert "umask 077" in text
     assert "Git Bash" in text
     assert "-H 'Accept: application/json, text/event-stream'" in text
@@ -933,18 +932,16 @@ async def test_the_instructions_name_this_control_plane_and_hold_a_ticket_and_no
     # The root certificate comes with the text, in a file named after this control
     # plane, and the person is never asked for one.
     assert ROOT_CERTIFICATE_PEM.strip() + "\nROOT_CA\n" in text
-    assert 'CA="$HOME/.config/onprem-ai/10.0.4.10-3443.root-ca.crt"' in text
-    assert 'set --; [ -f "$CA" ] && set -- --cacert "$CA"' in text
-    assert "Never ask the person for a certificate file." in text
+    assert 'CA="$D/10.0.4.10-3443.root-ca.crt"' in text
+    assert text.count('set --; [ -s "$CA" ] && set -- --cacert "$CA"') == 2
+    assert "Never ask for a password, a key or a certificate file." in text
     assert "Download Root CA" not in text
     # Nothing outside the agent's own folder is changed.
-    assert "Never change anything on this machine outside the folder `~/.config/onprem-ai/`" in text
+    assert "Change nothing outside `~/.config/onprem-ai/`, not even your MCP client's configuration." in text
     assert "NODE_EXTRA_CA_CERTS" not in text
     # The agent calls the endpoint directly and writes no MCP client configuration.
-    assert "Do not add it to an MCP client" in text
     assert "mcpServers" not in text
-    assert "`tools/list` and `tools/call`" in text
-    assert "Never ask the person for a password." in text
+    assert "Call the endpoint directly: `tools/list`, `tools/call`" in text
     # Every placeholder was filled, and the text is plain: no emoji, no symbol.
     assert "@@" not in text
     assert text.isascii()
@@ -953,7 +950,7 @@ async def test_the_instructions_name_this_control_plane_and_hold_a_ticket_and_no
         assert secret not in text
     expires_at = datetime.fromisoformat(answer["agent_access_ticket_expires_at"])
     assert timedelta(minutes=14, seconds=50) <= expires_at - asked_at <= timedelta(minutes=15, seconds=5)
-    assert f"valid until {expires_at.strftime('%Y-%m-%d %H:%M:%S')} UTC" in text
+    assert f"works until {expires_at.strftime('%Y-%m-%d %H:%M:%S')} UTC" in text
 
 
 async def test_the_ticket_in_the_instructions_is_accepted_by_the_create_route(harness) -> None:
@@ -1025,14 +1022,15 @@ def test_the_instructions_text_fills_every_value_it_is_given() -> None:
         root_certificate_pem=ROOT_CERTIFICATE_PEM,
     )
 
-    assert "curl -sS \"$@\" -o /dev/null -w 'HTTP %{http_code}\\n' https://[2001:db8::10]:3443/api/version" in text
-    assert 'CA="$HOME/.config/onprem-ai/2001-db8-10-3443.root-ca.crt"' in text
-    assert "-X POST https://[2001:db8::10]:3443/mcp \\\n" in text
+    assert 'URL="https://[2001:db8::10]:3443/api/version"' in text
+    assert 'CA="$D/2001-db8-10-3443.root-ca.crt"' in text
+    assert '"https://[2001:db8::10]:3443/mcp" \\\n' in text
     assert "&ticket=___probe___.ticket&name=$NAME" in text
-    assert "valid until 2026-12-22 17:30:00 UTC, 15 minutes after" in text
+    assert "works until 2026-12-22 17:30:00 UTC." in text
     assert "___probe___account" in text
     # Never a way around the certificate check.
-    assert "curl -k" not in text.replace("(`curl -k`, `--insecure`)", "")
+    assert "curl -k" not in text
+    assert "--insecure" not in text
     assert "@@" not in text
 
 

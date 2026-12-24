@@ -187,7 +187,6 @@ def agent_access_instructions(
         "@@TICKET_EXPIRES_AT@@": ticket_expires_at.astimezone(UTC).strftime(
             "%Y-%m-%d %H:%M:%S UTC"
         ),
-        "@@TICKET_MINUTES@@": str(AGENT_ACCESS_TICKET_SECONDS // 60),
         "@@ROOT_CA_PEM@@": root_certificate_pem.strip(),
         "@@ROOT_CA_FILE_NAME@@": root_certificate_file_name(origin),
     }

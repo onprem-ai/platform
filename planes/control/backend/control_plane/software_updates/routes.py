@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.config import settings
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.outbound_http import (
     AsyncHttpClient,
     certificate_failure_layout,
@@ -346,9 +346,9 @@ async def ask_next_update(
 ) -> GetNextUpdateAnswer:
     """The release server's answer for this installation, built from its records and
     remembered for the Servers page. Every failure raises HTTP 502 with the reason."""
-    answer = await distribution_service_client.get_next_update(
-        await build_get_next_update_request(database_session)
-    )
+    next_update_request = await build_get_next_update_request(database_session)
+    await end_transaction_before_waiting(database_session)
+    answer = await distribution_service_client.get_next_update(next_update_request)
     latest_next_update_answer.remember(answer)
     return answer
 
@@ -382,6 +382,8 @@ async def resolve_control_plane_offer(
     field checked here, so a caller hashes exactly the bytes it will pin."""
     from control_plane.software_updates.update_api import channel_of
 
+    # Read first: after the question no transaction is open while the manifest downloads.
+    suffix = _channel_suffix(await channel_of(database_session))
     answer = await ask_next_update(distribution_service_client, database_session)
     entry = answer.control_plane()
     if entry is None or entry.next_release is None:
@@ -406,7 +408,7 @@ async def resolve_control_plane_offer(
     return ControlPlaneOffer(
         version=version,
         manifest_bytes=manifest_bytes,
-        suffix=_channel_suffix(await channel_of(database_session)),
+        suffix=suffix,
         reason=entry.reason,
     )
 
@@ -604,6 +606,7 @@ async def read_available_software_update(
                     "build, so it has no published release an inference node could update to."
                 ),
             )
+        await end_transaction_before_waiting(database_session)
         manifest_bytes = await _checked_manifest(distribution_service_client, target)
         return SoftwareUpdateOffer(
             version=target.exact,
@@ -687,6 +690,7 @@ async def request_software_update(
                 "removed and cannot receive a software update."
             ),
         )
+    await end_transaction_before_waiting(database_session)
     await verified_release_manifest(
         distribution_service_client,
         update_request.version,

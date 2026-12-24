@@ -101,10 +101,14 @@ func (f *Fake) EngineProxy(context.Context) (EngineProxySetting, error) {
 	defer f.mutex.Unlock()
 	return f.ProxySetting, nil
 }
-func (f *Fake) RunOnce(_ context.Context, release Release, service string, command []string, _ io.Writer) (string, error) {
+func (f *Fake) RunOnce(_ context.Context, release Release, service string, command []string, output io.Writer) (string, error) {
 	operation := strings.TrimSpace("run " + service + " " + strings.Join(command, " "))
 	err := f.record(operation, release)
-	return f.answer(operation), err
+	answer := f.answer(operation)
+	if output != nil {
+		_, _ = io.WriteString(output, answer)
+	}
+	return answer, err
 }
 func (f *Fake) StartAndWaitHealthy(_ context.Context, release Release, services []string, _ time.Duration, _ io.Writer) error {
 	if err := f.record(strings.TrimSpace("start "+strings.Join(services, " ")), release); err != nil {

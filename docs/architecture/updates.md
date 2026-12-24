@@ -95,6 +95,28 @@ machine fails (`docs/learnings/261126-data-move-under-the-release-before.md`). A
 published control plane takes its update job's image only from the registry that its
 own compose file names, so it can take only a published release.
 
+## The database update gives way to the control plane that serves
+
+The new release's init step changes the database while the previous release still
+serves (`planes/control/backend/control_plane/initialize.py`). A changed table is
+locked against every other use, and PostgreSQL keeps each lock until the transaction
+ends. So a request that has read a table makes the update wait, and every new query
+on that table then waits behind the update.
+
+- **All pending migrations run in one transaction.** It is applied completely or not
+  at all: the previous release refuses to start on a database that is partly updated.
+- **A short wait, then again from the start.** An attempt waits 500 ms for a lock (the
+  last 5 of 20 attempts: 2 s), rolls everything back when it does not get it, and
+  runs again after 1, 2, 4, 8 and then 10 seconds, each varied at random. After about
+  3 minutes the update stops, nothing is changed, and its message names the database
+  session in the way. The Updates page shows the attempt while it waits.
+- **Only a taken lock is tried again.** Every other failure stops the update at once.
+- **No transaction stays open while something slow runs.** A transaction that is open
+  longer than those 3 minutes makes every update fail. Before a transfer, or a request
+  to another server, the backend ends its transaction
+  (`end_transaction_before_waiting` in `control_plane/database.py`). A session from
+  `get_session` does not end by itself before the whole response is sent.
+
 ## The release server is the single source of truth
 
 Only the release server knows which releases exist, which release candidate was

@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import User, git_http_user
 from control_plane.config import settings
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.catalog_git import catalog_git_token
 from control_plane.catalog_repositories import catalog_git_transport
 from control_plane.log_expectations import log_expected_exception
@@ -116,6 +116,8 @@ async def _require_git_permission(
     if required is Permission.MODEL_CATALOG_WRITE and catalog.source_location is not None:
         # A catalog that follows an upstream takes its commits from there.
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=UPSTREAM_PUSH_REFUSED_REASON)
+    # A clone or a push can take as long as its transfer, and reads nothing more here.
+    await end_transaction_before_waiting(session)
     return user
 
 

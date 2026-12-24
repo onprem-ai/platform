@@ -9,7 +9,7 @@ was issue #3, and it is the reason no test module builds its own engine.
 
 from pathlib import Path
 
-from sqlalchemy import event
+from sqlalchemy import QueuePool, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -18,6 +18,13 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from control_plane.models import Base
+
+
+def connections_in_use(engine: AsyncEngine) -> int:
+    """How many connections sessions hold now: one per open transaction."""
+    pool = engine.sync_engine.pool
+    assert isinstance(pool, QueuePool)
+    return pool.checkedout()
 
 
 async def create_sqlite_sessions(

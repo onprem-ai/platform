@@ -40,14 +40,14 @@ def schema_mismatch_sqlstate(exception: BaseException) -> str | None:
             return None
         seen.add(id(current))
         if isinstance(current, DBAPIError):
-            sqlstate = _sqlstate_of(current.orig)
+            sqlstate = sqlstate_of(current.orig)
             if sqlstate in SCHEMA_MISMATCH_SQLSTATES:
                 return sqlstate
         current = current.__cause__ or current.__context__
     return None
 
 
-def _sqlstate_of(driver_error: BaseException | None) -> str | None:
+def sqlstate_of(driver_error: BaseException | None) -> str | None:
     """asyncpg's adapted errors carry ``sqlstate``; psycopg's carry ``pgcode``."""
     for attribute in ("sqlstate", "pgcode"):
         value = getattr(driver_error, attribute, None)

@@ -25,7 +25,7 @@ from control_plane.console_logs.registry import (
     ConsoleLogArchiveReference,
     read_console_log_archive_reference,
 )
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.document_object_store import (
     DocumentObjectKeyNotFound,
     DocumentObjectStore,
@@ -194,6 +194,8 @@ async def download_console_log_archive(
     object_key, archive_byte_size = await _require_archive(
         database_session, console_log_stream_id
     )
+    # The download takes as long as the browser needs for it, and reads nothing more here.
+    await end_transaction_before_waiting(database_session)
     object_store = document_object_store_of(request)
     # The first chunk is read before the response starts, so a missing object or a
     # refusing store is an HTTP error with its reason, not a download cut at 0 bytes.

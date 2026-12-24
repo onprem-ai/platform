@@ -47,7 +47,7 @@ from onprem_ai.platform.v1 import inference_management_pb2 as pb
 from tests.control_plane.model_weight_test_support import add_connected_inference_node
 from control_plane.permissions import Role
 from tests.control_plane.accounts import account, store_account
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 from tests.control_plane.test_console_log_archive import assert_operator_words
 
 REPLICA_ID = "___probe___-replica-1"
@@ -742,6 +742,27 @@ async def test_download_archive_streams_the_whole_file(harness: FollowHarness) -
         f'filename="console-log-{console_log_stream_id}.log"'
         in response.headers["content-disposition"]
     )
+
+
+async def test_no_database_transaction_is_open_while_an_archive_downloads(
+    harness: FollowHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    console_log_stream_id = await _archived_stream(harness, b"line\n" * 300_000)
+    in_use: list[int] = []
+    open_object = harness.object_store.open_object
+
+    async def observed(key: str):
+        async for chunk in open_object(key):
+            in_use.append(connections_in_use(harness.sessions.kw["bind"]))
+            yield chunk
+
+    monkeypatch.setattr(harness.object_store, "open_object", observed)
+    response = await harness.client.get(
+        "/api/v1/logs/download-archive",
+        params={"console_log_stream_id": str(console_log_stream_id)},
+    )
+    assert response.status_code == 200
+    assert in_use and set(in_use) == {0}
 
 
 async def test_download_of_a_missing_object_is_an_operator_worded_404(

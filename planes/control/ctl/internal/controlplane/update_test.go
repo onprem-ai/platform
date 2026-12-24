@@ -445,6 +445,59 @@ func TestTheStatusNamesTheDumpBeforeTheMigrationsRun(t *testing.T) {
 	}
 }
 
+// busyLine is the init step's own line (initialize.py, migrate_giving_way).
+const busyLine = "WARNING [control_plane.initialize] The database is busy: attempt 4 of 20 follows in 7.9 s; nothing was changed so far. In the way: ___probe___-session. PostgreSQL said: ___probe___"
+
+func TestABusyDatabaseShowsTheAttemptWhileTheUpdateWaits(t *testing.T) {
+	updater, machine, _, _ := installedForUpdate(t)
+	updater.request.UpdateRequestID = testRequestID
+	lines := &lineWriter{line: func(line string) { updater.databaseUpdateLine(Release{Name: "4.5.1"}, line) }}
+
+	// The line arrives in two pieces: the status changes once it is whole.
+	_, _ = lines.Write([]byte(busyLine[:70]))
+	if machine.Exists(updater.Layout.UpdateStatusFile()) {
+		t.Fatal("half a line changed the status")
+	}
+	_, _ = lines.Write([]byte(busyLine[70:] + "\nINFO the next line"))
+
+	status := readStatus(t, machine, updater.Layout)
+	if status.Phase != PhaseMigrating ||
+		status.Message != "Updating the database for 4.5.1: the database is busy, attempt 4 of 20; the control plane keeps serving." {
+		t.Fatalf("status %+v", status)
+	}
+}
+
+func TestADatabaseThatStayedBusyFailsWithItsOwnMessageOnly(t *testing.T) {
+	updater, machine, docker, sha := installedForUpdate(t)
+	const stayedBusy = "The database stayed busy, so its update was not applied. Nothing was changed.\nCause: ___probe___-session\nFix: 1. Start the update again."
+	docker.Answer = func(operation string) string {
+		if operation == "run init" {
+			return busyLine + "\n" + stayedBusy
+		}
+		return ""
+	}
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "run init") {
+			return errors.New("docker compose exited with 1: " + busyLine + "\n" + stayedBusy)
+		}
+		return nil
+	}
+
+	err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+	var failure *UpdateFailure
+	if !errors.As(err, &failure) || failure.Phase != PhaseFailed {
+		t.Fatalf("want a failed update, got %v", err)
+	}
+	if !strings.Contains(failure.Message, stayedBusy) || strings.Contains(failure.Message, "attempt 4 of 20") {
+		t.Errorf("the message is not the reason alone: %s", failure.Message)
+	}
+	log := machine.read(t, updater.Layout.UpdatesDirectory()+"/"+testRequestID+".log")
+	if !strings.Contains(log, busyLine) || !strings.Contains(log, "attempt 4 of 20; the control plane keeps serving") {
+		t.Errorf("the update's log lost the attempts: %s", log)
+	}
+}
+
 // TestARollbackWhoseDatabaseCannotBePutBackDoesNotStartThePreviousRelease:
 // the previous release refuses the migrated database; it is not started, and
 // the message names the save, the guide and the start.

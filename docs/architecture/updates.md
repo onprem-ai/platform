@@ -118,8 +118,13 @@ on that table then waits behind the update.
   `get_session` does not end by itself before the whole response is sent. The
   transaction that authenticates the caller ends before the route starts
   (`require_user`).
+- **A transaction takes at most 5 seconds.** That is the design target for every
+  transaction of the backend: it reads or writes the database and does nothing else.
+  Work that takes longer is split: a short transaction records what is reserved or
+  begun, the slow part runs without a transaction, and a second short one records the
+  result.
 - **A transaction that stays open is reported.** Each backend instance follows its own
-  transactions (`control_plane/long_transactions.py`). One that is open for 60 seconds
+  transactions (`control_plane/long_transactions.py`). One that is open for 10 seconds
   writes an error report with the code `database-transaction-open-too-long`, one report
   for each place in the code. It names the code that ran the last statement and the code
   that waits: end the transaction between the two. It does not see other database

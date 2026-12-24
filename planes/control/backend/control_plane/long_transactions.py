@@ -38,10 +38,11 @@ logger = logging.getLogger(__name__)
 
 LONG_TRANSACTION_CODE = "database-transaction-open-too-long"
 
-#: Well below the 3 minutes an update tries for, and well above what a request needs.
-REPORT_AFTER_SECONDS = 60.0
+#: Twice the 5 seconds a transaction may take by design (docs/architecture/updates.md),
+#: so a slow moment of the database is not reported as a defect of the code.
+REPORT_AFTER_SECONDS = 10.0
 
-CHECK_INTERVAL_SECONDS = 10.0
+CHECK_INTERVAL_SECONDS = 2.0
 
 #: Enough of a statement to recognise it by.
 STATEMENT_MAXIMUM_CHARACTERS = 500
@@ -139,9 +140,9 @@ class LongTransactionWatch:
                 message=(
                     "The control plane has kept its database in use for "
                     f"{round(open_seconds)} seconds without a break.\n"
-                    "Cause: a defect in the control plane, not something you did. While it "
-                    "lasts, an update of the control plane can fail because the database "
-                    "is busy.\n"
+                    "Cause: a defect in the control plane, not something you did. It delays "
+                    "an update of the control plane, and an update fails when it lasts for "
+                    "minutes.\n"
                     "Fix: send this error report to support. If an update failed, start it "
                     "again."
                 ),

@@ -93,7 +93,7 @@ async def test_a_transaction_open_while_the_code_waits_is_reported_once(
     [report] = reports
     assert report["error"].code == LONG_TRANSACTION_CODE
     context = report["error"].context
-    assert context["open_seconds"] == "64"
+    assert context["open_seconds"] == "14"
     assert "_read_a_secret" in context["last_statement_in"]
     assert "_wait_for_another_server" in context["waiting_in"]
     assert context["last_statement"].startswith("SELECT")

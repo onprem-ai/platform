@@ -116,6 +116,12 @@ on that table then waits behind the update.
   to another server, the backend ends its transaction
   (`end_transaction_before_waiting` in `control_plane/database.py`). A session from
   `get_session` does not end by itself before the whole response is sent.
+- **A transaction that stays open is reported.** Each backend instance follows its own
+  transactions (`control_plane/long_transactions.py`). One that is open for 60 seconds
+  writes an error report with the code `database-transaction-open-too-long`, one report
+  for each place in the code. It names the code that ran the last statement and the code
+  that waits: end the transaction between the two. It does not see other database
+  clients, such as the API gateway or a `psql` session.
 
 ## The release server is the single source of truth
 

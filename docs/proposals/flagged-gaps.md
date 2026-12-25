@@ -1134,7 +1134,7 @@ names its source so the context can be recovered).
 - [ ] **Control plane routes no page calls.** Flagged 2026-09-30 with the
   entry above; the operator surface table shows them with Admin UI ✗:
   `POST /api/v1/live-channels/get` and `GET /api/v1/live-channels/list` (by
-  design: agents read live channels here, the pages subscribe over Socket.IO),
+  design: scripts read live channels here, the pages subscribe over Socket.IO),
   `GET /api/auth/me` (the pages use `/api/auth/status`),
   `GET /api/config/api-gateway-endpoints` (the Configuration page only writes
   it), `GET /api/control-plane/status`, `GET /api/v1/alerts/active`,

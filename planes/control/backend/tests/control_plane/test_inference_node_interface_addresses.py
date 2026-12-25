@@ -103,13 +103,12 @@ async def test_mcp_answers_the_interface_addresses_the_route_answers(harness) ->
 
     async with _mcp_client(main, control_plane_api_key) as client:
         result = await client.call_tool(
-            "inference_nodes_read", {"operation": "list", "arguments": {}}
+            "inference_nodes_read", {"operation": "get", "arguments": {"inference_node_id": str(inference_node_id)}}
         )
 
     assert not result.is_error, _text_of(result)
-    answered = json.loads(_text_of(result))
-    assert answered == direct.json()
-    [node] = answered["inference_nodes"]
+    node = json.loads(_text_of(result))
+    assert [node] == direct.json()["inference_nodes"]
     assert node["hardware_inventory"]["network_interface_addresses"] == list(
         _REPORTED_ADDRESSES
     )

@@ -35,7 +35,7 @@ from typing import Literal
 import regex
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.agent_reads import shared_with_agents
@@ -111,10 +111,8 @@ _KIND_OF_SOURCE: dict[str, LogKind] = {
 
 _DESCRIPTION_OF_KIND: dict[LogKind, str] = {
     "inference-service-replica-deployment": (
-        "The output of a replica's containers from their start until the replica was "
-        "ready, failed or stopped: the engine's start-up lines (memory, KV cache, "
-        "errors) are here. It ends when the replica is ready; what a running replica "
-        "prints after that is not kept: read it with `log` {inference_service_replica_id}."
+        "What a replica's containers printed until it was ready, failed or stopped "
+        "(memory, KV cache, errors). Later output: `log` {inference_service_replica_id}."
     ),
     "node-software-update": "The output of an inference node's software update.",
     "verification-run": "The output of a verification run on an inference node.",
@@ -216,7 +214,7 @@ class ListLogsRequest(BaseModel):
         ),
     )
     limit: int = Field(
-        default=50,
+        default=10,
         ge=1,
         le=LOG_LIST_MAXIMUM_LOGS,
         description=f"The most logs answered, the newest first; at most {LOG_LIST_MAXIMUM_LOGS}.",
@@ -265,6 +263,7 @@ class ListLogsAnswer(BaseModel):
     model_config = _STRICT
 
     logs: list[ListedLog]
+    total: int = Field(description="Every log the filters match, also those over the limit.")
 
 
 class ReadLogRequest(BaseModel):
@@ -799,6 +798,7 @@ async def list_logs(
         )
     if list_request.since is not None:
         statement = statement.where(ConsoleLogStreamRow.started_at >= list_request.since)
+    total = await database_session.scalar(select(func.count()).select_from(statement.subquery()))
     statement = statement.order_by(ConsoleLogStreamRow.started_at.desc()).limit(list_request.limit)
     rows = (await database_session.execute(statement)).scalars().all()
     listed: list[ListedLog] = []
@@ -827,7 +827,7 @@ async def list_logs(
                 unreadable_reason=unreadable,
             )
         )
-    return ListLogsAnswer(logs=listed)
+    return ListLogsAnswer(logs=listed, total=total or 0)
 
 
 @router.post("/read", **shared_with_agents())

@@ -1,7 +1,7 @@
 # MCP and API: one core, shared writes, reads made for their reader
 
 Status: accepted 2026-12-25, with R1 to R7. Q1 is open. Step 1 is built
-(`control_plane/agent_reads.py`); step 2 has begun ("The reads replaced").
+(`control_plane/agent_reads.py`); steps 2 and 3 are built ("The reads replaced").
 
 ## Why
 
@@ -76,9 +76,8 @@ Changed together with this proposal:
    write operator tasks with checkable facts, build the agent read, run fresh agents on
    `main` and on the change, a small model included, and keep it only if they do at least
    as well with fewer characters.
-3. **Retire the live snapshots from MCP.** The skill `check-state` sends agents to four of
-   them today (inference nodes, inference services, model artifacts, API gateway traffic).
-   Replace these first, change the skill, then remove `live_channels_read`.
+3. **Retire the live snapshots from MCP.** Every snapshot has a read made for agents, the
+   skill `check-state` names those, and MCP has no `live_channels` area.
 4. **Free the API.** Where an API answer was shortened only for agents, decide again what
    the UI and scripts need.
 
@@ -106,6 +105,25 @@ Characters are the median an agent read per question.
 | `model_catalog.deploy_profiles_search` | `deploy_profiles_list` (215,922 characters, cut at 200,000) | 35 of 36, 36 of 36 | 226,549 to 19,400 | 210,636 to 13,745 | 13,555 to 5,706 |
 | `error_reports.overview`, `error_reports.search` | `list` (186,811 characters) and an `overview` of one row per report (35,854) | 25 of 27, 29 of 29 | 46,931 to 28,101 | 52,833 to 17,210 | 21,447 to 16,230 |
 | `error_reports.detail`, `inference_services.replica_events_search` | `get` (34,044 characters for a replica's report) and `replica_events_list` (up to 125,428) | 30 of 30, 30 of 30 | 37,923 to 13,407 | 13,812 to 13,435 | 15,020 to 17,377 |
+| `audit_log.search`, `audit_log.detail`; `service_uptime.overview`, `service_uptime.timeline_events`; `usage.overview`, `usage.gpu_power_and_energy` | `audit_log.list`; the daily uptime and the timeline; token, passthrough, GPU power and KV cache usage | 37 of 42, 40 of 42 | 71,935 to 11,900 | 96,030 to 7,332 | 28,278 to 4,204 |
+| `inference_nodes.live_use`, `usage.live_traffic`, `inference_nodes_model_artifacts.overview`, `alerts.rules_search` | the live snapshots (up to 200,389), the model file list, `alerts.rules` (17,943) | 32 of 36, 36 of 36 | 27,206 to 14,708 | 22,912 to 7,703 | 18,724 to 11,764 |
+
+Also: `docs.overview` (4,599 characters) replaces `docs.index` (18,783),
+`inference_nodes.overview` replaces the full node list, `operator_surfaces.list` is not for
+agents (the tool list says the same), and `logs.list` answers 10 logs and their `total`. No
+read answers more than 10,000 characters by default on that stack.
+
+The last two rows were measured on seven and six questions, twice each. All characters of
+the 14 runs: Qwen4 1,476,026 to 199,068, Haiku 1,980,448 to 150,294, Sonnet 561,895 to
+367,654; of the 12 runs: 447,320 to 386,092, 328,991 to 214,414, 340,784 to 213,648.
+
+- **GPU power was first a part of `usage.overview`, and nobody found it**: all six runs went
+  to `time_series` and up to 97,532 characters. As an operation of its own, six of six were
+  right, with 312 to 2,244.
+- **The traffic chart misled**: it has points only where a gateway measured, and no units.
+  Three of six runs answered wrong rates; `live_traffic` answers them, six of six right.
+- **Still expensive**: which deployments failed on a day (up to 148,992 characters). Agents
+  find the four logs at once, then read on for the cause.
 
 The error reports were measured with five questions about one closed day, twice each; the
 runs in which opencode started without its MCP tools are not counted (3 before, 1 after).
@@ -191,6 +209,21 @@ pages' and scripts' full answers. With the area's other names beside them:
 Verdict: `detail`, and `replica_events_search`, the word of the other searches. Four readers
 of each finished operation read it as it is: read-only, long texts shortened, more pages.
 None could name the engine's log for `whole_text`, so its description says `log_output`.
+
+**The names of the audit, uptime, usage and live reads.** Each beside its area's other names:
+
+| Chosen | Its own jobs and the others' | Next best |
+|---|---|---|
+| `audit_log.search` | 40 of 40 | `recent`, `history` 24 of 24 (no Qwen4) |
+| `service_uptime.timeline_events` | 68 of 70 | `timeline_search` 73 of 80: went to `events`, the failed test requests |
+| `usage.overview` | 46 of 50 | `summary` 30 of 30, not the word of the other areas |
+| `inference_nodes.live_use` | 27 of 30 | `live_stats` 27 of 30; `usage_overview`, `current_load` 25 of 30 |
+| `usage.live_traffic` | 24 of 24 | `current_traffic`, `traffic_now`, `traffic_overview` the same |
+| `alerts.rules_search`, `docs.overview` | 24 of 24, 18 of 18 | every candidate the same |
+
+Shown several tools at once, 0 of 9 readers found GPU energy behind `usage.overview`, and 9 of
+9 did as `usage.gpu_power_and_energy`. For "how hot, how full is each GPU now", 12 of 12
+picked `live_use`; for a container's memory 11 of 12 picked `containers.inspect` first.
 
 **The deploy profile search's filters.** Eight jobs, three readings by each model; a reply
 that was no JSON is not counted.

@@ -26,7 +26,7 @@ Every fact comes from where it already lives:
 
 The WebSocket group is the live channel registry (``control_plane.live_channels``):
 the pages subscribe to every channel over Socket.IO, and the snapshot channels are
-also readable over HTTP and MCP.
+also readable over HTTP. An agent has reads of its own for the same facts.
 
 Operator surfaces only: the inference nodes' management stream and inference API
 tunnel, the API gateway's inference API, and the health probe are other planes'
@@ -39,7 +39,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, ConfigDict, Field
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import not_for_agents
 from control_plane.auth import require_permission
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.permissions import Permission
@@ -280,12 +280,7 @@ def operator_surface_rows(
         for operation in catalog.operations
         # An alias (an area's how_to) calls another operation's route: the route's row
         # is that operation's.
-        if operation.method is not None and operation.alias_of is None
-    }
-    channel_operations = {
-        operation.channel: operation
-        for operation in catalog.operations
-        if operation.channel is not None
+        if operation.alias_of is None
     }
     http_rows: list[OperatorSurfaceRow] = []
     for route_context in iter_route_contexts(application.router.routes):
@@ -325,13 +320,9 @@ def operator_surface_rows(
             **_effect_fields(None),
             admin_ui=True,
             openapi=True,
-            mcp=channel.name in channel_operations,
+            mcp=False,
             cli=False,
-            mcp_operation=(
-                _mcp_operation_view(channel_operations[channel.name])
-                if channel.name in channel_operations
-                else None
-            ),
+            mcp_operation=None,
         )
         for channel in SNAPSHOT_CHANNELS.values()
     ] + [
@@ -390,7 +381,10 @@ def operator_surface_groups(rows: list[OperatorSurfaceRow]) -> list[OperatorSurf
     ]
 
 
-@router.get("/list", **admin_ui(shared_with_agents()))
+@router.get(
+    "/list",
+    **admin_ui(not_for_agents("the tool list and describe_operation answer the same words")),
+)
 async def list_operator_surfaces(
     request: Request,
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),

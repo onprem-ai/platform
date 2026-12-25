@@ -31,6 +31,7 @@ from control_plane.api_gateway_keys import router as api_gateway_keys_router
 from control_plane.alert_silences import keep_acknowledgements_alive
 from control_plane.alerts import AlertsRelay, router as alerts_router
 from control_plane.alert_notifications_api import router as alert_notifications_router
+from control_plane.audit_agent_reads import router as audit_agent_reads_router
 from control_plane.audit_routes import router as audit_log_router
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
@@ -42,6 +43,7 @@ from control_plane.deploy_profile_reads import router as deploy_profile_reads_ro
 from control_plane.deploy_profile_revision_reads import router as deploy_profile_revision_reads_router
 from control_plane.service_api_keys import ServiceApiKeyManager
 from control_plane.service_uptime import router as service_uptime_router
+from control_plane.service_uptime_agent_reads import router as service_uptime_agent_reads_router
 from control_plane.service_uptime_timeline import router as service_uptime_timeline_router
 from control_plane.metrics_inference_node_samples import (
     router as metrics_inference_node_samples_router,
@@ -49,6 +51,8 @@ from control_plane.metrics_inference_node_samples import (
 from control_plane.metrics_queries import router as metrics_queries_router
 from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
 from control_plane.metrics_usage import router as metrics_usage_router
+from control_plane.inference_node_agent_reads import router as inference_node_agent_reads_router
+from control_plane.usage_agent_reads import router as usage_agent_reads_router
 from control_plane.log_expectations import log_expected_exception
 from control_plane.outbound_http import external_http_client, internal_service_http_client
 from control_plane.trusted_certificate_authorities import (
@@ -1319,6 +1323,7 @@ api_access_ring = ApiAccessRing()
 fastapi_app.add_middleware(RequestBodyCaptureMiddleware, api_access_ring=api_access_ring)
 register_exception_handlers(fastapi_app, api_access_ring)
 fastapi_app.include_router(audit_log_router)
+fastapi_app.include_router(audit_agent_reads_router)
 fastapi_app.include_router(catalog_git_server_router)
 fastapi_app.include_router(model_weight_providers_router)
 fastapi_app.include_router(auth_router)
@@ -1342,6 +1347,7 @@ fastapi_app.include_router(inference_nodes_router)
 fastapi_app.include_router(locations_router)
 fastapi_app.include_router(hardware_fingerprint_router)
 fastapi_app.include_router(model_weights_router)
+fastapi_app.include_router(inference_node_agent_reads_router)
 fastapi_app.include_router(inference_services_router)
 fastapi_app.include_router(error_reports_router)
 fastapi_app.include_router(error_report_agent_reads_router)
@@ -1363,7 +1369,9 @@ fastapi_app.include_router(users_router)
 fastapi_app.include_router(env_files_router)
 fastapi_app.include_router(service_uptime_router)
 fastapi_app.include_router(service_uptime_timeline_router)
+fastapi_app.include_router(service_uptime_agent_reads_router)
 fastapi_app.include_router(metrics_usage_router)
+fastapi_app.include_router(usage_agent_reads_router)
 fastapi_app.include_router(metrics_unsuccessful_requests_router)
 fastapi_app.include_router(metrics_queries_router)
 fastapi_app.include_router(prometheus_api_router)

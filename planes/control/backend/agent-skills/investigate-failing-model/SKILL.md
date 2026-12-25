@@ -18,7 +18,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - `inference_services_read`, operation `overview` (or `inference_services_read`,
   operation `get` for one service): each replica's stage, its reason, and its error
   report id when it has one.
-- The model's test requests over time: `service_uptime_read`, operation `timeline`.
+- When it was not operational, by the control plane's test requests: `service_uptime_read`,
+  operation `overview`; what happened then (outages, lost connections, GPU alerts, deploys):
+  `service_uptime_read`, operation `timeline_events`.
 - Open alerts on its inference nodes and GPUs: `alerts_read`, operation `active`. For a
   firing alert, follow the skill `triage-alert`.
 - When clients say it does not answer: whether their requests reach the API gateway, and
@@ -35,7 +37,7 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - When its replicas started, failed or stopped, removed ones included:
   `inference_services_read`, operation `replica_events_search`.
 - What changed just before it broke (a deploy, a restart, a settings change):
-  `audit_log_read`, operation `list`.
+  `audit_log_read`, operation `search`.
 
 ## 3. The replica itself
 

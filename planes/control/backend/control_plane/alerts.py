@@ -34,7 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import agents_only, replaced_for_agents, shared_with_agents
 from control_plane.alert_silences import (
     ACKNOWLEDGEMENT_WINDOW,
     MAXIMUM_SILENCE_MINUTES,
@@ -634,7 +634,11 @@ _NOT_CONFIGURED_DETAIL = (
 )
 
 
-@router.get("/rules", response_model_exclude_none=True, **admin_ui(shared_with_agents()))
+@router.get(
+    "/rules",
+    response_model_exclude_none=True,
+    **admin_ui(replaced_for_agents("alerts.rules_search")),
+)
 async def get_alert_rules(
     request: Request,
     _user: Annotated[User, Depends(require_permission(Permission.ALERTS_READ))],
@@ -675,6 +679,119 @@ async def get_alert_rules(
         groups=filter_rule_groups_by_state(groups, state),
         notification_configured=notification_configured,
         silence_state_error=silence_state_error,
+    )
+
+
+class AlertRuleRow(BaseModel):
+    """One alert rule as the search answers it."""
+
+    model_config = _STRICT
+
+    name: str
+    group: str
+    state: str
+    severity: str | None
+    #: How long the condition holds before the rule fires.
+    for_duration: str
+    summary: str
+    active_alert_count: int
+
+
+class AlertRuleDefinition(AlertRuleRow):
+    """The row with what the rule measures, answered when few rules match."""
+
+    expression: str | None
+    description: str | None
+
+
+class AlertRulesSearchResponse(BaseModel):
+    model_config = _STRICT
+
+    rules: list[AlertRuleDefinition | AlertRuleRow]
+    total: int
+    notification_configured: bool
+
+
+#: Up to this many matches carry their expression and description.
+RULES_SEARCH_DEFINITIONS = 5
+RULES_SEARCH_DEFAULT_LIMIT = 30
+
+
+def search_alert_rules(
+    groups: list[AlertRuleGroup],
+    notification_configured: bool,
+    query: str | None,
+    limit: int,
+) -> AlertRulesSearchResponse:
+    """The rules whose name, group, summary, description or expression hold every word."""
+    words = (query or "").casefold().split()
+    found = [
+        AlertRuleDefinition(
+            name=rule.name,
+            group=group.name,
+            state=rule.state,
+            severity=rule.severity,
+            for_duration=rule.for_duration,
+            summary=rule.summary,
+            active_alert_count=len(rule.active_alerts),
+            expression=rule.expression,
+            description=rule.description,
+        )
+        for group in groups
+        for rule in group.rules
+        if all(
+            word
+            in " ".join(
+                (rule.name, group.name, rule.summary, rule.description or "", rule.expression or "")
+            ).casefold()
+            for word in words
+        )
+    ]
+    row_fields = set(AlertRuleRow.model_fields)
+    return AlertRulesSearchResponse(
+        rules=(
+            list(found[:limit])
+            if len(found) <= RULES_SEARCH_DEFINITIONS
+            else [AlertRuleRow(**rule.model_dump(include=row_fields)) for rule in found[:limit]]
+        ),
+        total=len(found),
+        notification_configured=notification_configured,
+    )
+
+
+@router.get("/rules/search", **agents_only())
+async def search_alert_rules_route(
+    request: Request,
+    _user: Annotated[User, Depends(require_permission(Permission.ALERTS_READ))],
+    query: Annotated[
+        str | None,
+        Query(max_length=200, description="Words in a rule, for example 'gpu temperature'."),
+    ] = None,
+    state: Annotated[
+        Literal["firing", "pending", "inactive"] | None,
+        Query(description="pending: the condition holds, not yet for for_duration."),
+    ] = None,
+    limit: Annotated[
+        int, Query(ge=1, le=200, description="Rules to answer; total counts all.")
+    ] = RULES_SEARCH_DEFAULT_LIMIT,
+) -> AlertRulesSearchResponse:
+    """The alert rules: what each watches, how long until it fires, its severity and state.
+    With at most 5 matches, also each rule's expression and description.
+
+    Alerts open now: active.
+    """
+    relay = alerts_relay_of(request)
+    if relay is None:
+        raise HTTPException(status_code=503, detail=_NOT_CONFIGURED_DETAIL)
+    try:
+        groups = await relay.fetch_rule_groups(include_definitions=True)
+    except _EvaluationServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return search_alert_rules(
+        filter_rule_groups_by_state(groups, state),
+        await relay.notification_configured(),
+        query,
+        limit,
     )
 
 

@@ -26,7 +26,7 @@ description: >-
 
 ## 1. First step
 
-- What to do, with the control plane command that does it (`alerts_read`, operation `rules`).
+- What to do, with the control plane command that does it (`alerts_read`, operation `active`).
 - Where the detail is: docs:concepts/gpu-alert-reference.md
 ```
 

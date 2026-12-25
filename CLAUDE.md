@@ -304,7 +304,7 @@ pip-audit and govulncheck in CI enforce the known-malware half.
 - Control-plane backend to frontend real-time communication MUST use the existing unified Socket.IO/WebSocket layer.
 - Do not introduce Server-Sent Events or a second frontend real-time transport.
 - The MCP endpoint (`/mcp`, `control_plane/mcp_endpoint.py`) serves agent clients, not the frontend: MCP's streamable HTTP transport may use SSE-shaped response streams as part of its own protocol, and that is not a frontend real-time transport. The endpoint runs with JSON responses; the frontend's one real-time transport stays Socket.IO.
-- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own. `live_channels_read` stays until those reads replace it (`docs/proposals/mcp-and-api-reads.md`, R4).
+- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own (`docs/proposals/mcp-and-api-reads.md`, R4).
 - Control-plane backend to inference-node communication MUST use gRPC over the inference node transport: HTTP/2 framing inside an inner TLS 1.3 connection that authenticates the inference node with its certificate, carried by a WebSocket over TLS on the inference port (`docs/architecture/inference-node-transport.md`).
 - Inference nodes initiate every connection outbound; the control plane does not initiate inbound connections to inference nodes. Inside an established connection either side may open streams.
 - Keep management gRPC, inference API tunneling, metrics transport, and frontend Socket.IO traffic as separate logical connections.
@@ -356,7 +356,7 @@ When debugging a problem in a running deployment (dev stack included), investiga
 and locate it through the control plane's API and its MCP endpoint (`/mcp`) first,
 authenticated with a control plane API key, the way an operator or an agent running
 inside the app would: error reports (`/api/v1/error-reports/list`, `get`,
-`retrieve-package`, `download-package`), the audit log, the live snapshot channels,
+`retrieve-package`, `download-package`), the audit log, `inference-nodes/live-use`,
 console logs, `compute-devices/inspect-processes`, `containers/inspect`. An agent is
 meant to run inside the app and investigate with this access alone, so every gap
 found now is a gap that agent would hit later.

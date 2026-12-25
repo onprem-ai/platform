@@ -125,7 +125,7 @@ async def test_the_websocket_group_is_the_live_channel_registry(signed_in) -> No
 
     assert set(websocket_rows) == set(SNAPSHOT_CHANNELS) | set(EVENT_CHANNELS)
     for name in SNAPSHOT_CHANNELS:
-        assert websocket_rows[name]["mcp"] is True
+        assert websocket_rows[name]["mcp"] is False
         assert websocket_rows[name]["openapi"] is True
     for name in EVENT_CHANNELS:
         assert websocket_rows[name]["mcp"] is False
@@ -185,10 +185,7 @@ async def test_rows_mcp_does_not_offer_carry_no_mcp_words(signed_in) -> None:
     rows = await _rows(browser)
 
     assert all((row["mcp_operation"] is None) == (not row["mcp"]) for row in rows)
-    websocket = {row["operation"]: row for row in rows if row["group"] == "websocket"}
-    for name in SNAPSHOT_CHANNELS:
-        assert websocket[name]["mcp_operation"]["tool"] == "live_channels_read"
-        assert websocket[name]["mcp_operation"]["operation"] == f"snapshot_{name}"
+    assert not any(row["mcp"] for row in rows if row["group"] == "websocket")
 
 
 async def test_http_rows_come_grouped_by_mcp_area(signed_in) -> None:

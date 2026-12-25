@@ -11,10 +11,8 @@ views of it are served.
 **The catalog.** One operation per command route a control plane API key may
 reach -- its area from the path, its description from the route's docstring, its
 input schema from the route's own request model and query parameters, whether it
-only reads or takes something away from the route's verb -- plus one read-only
-operation per live channel snapshot, from the channel registry
-(``control_plane.live_channels``). Calling an operation calls the route in
-process, through the same ASGI app, with the caller's own ``Authorization``
+only reads or takes something away from the route's verb. Calling an operation calls
+the route in process, through the same ASGI app, with the caller's own ``Authorization``
 header, so authentication, the administrator check, validation, the audit record
 and the error text are the route's, identical to what the browser gets.
 
@@ -132,7 +130,6 @@ from control_plane.jmespath_selection import (
     shape_of,
     unquoted_value_hint,
 )
-from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.permissions import Permission
 from control_plane.request_identity import mark_unauthenticated, mcp_tool_call
@@ -164,9 +161,6 @@ _PATH_PREFIXES = ("/api/v1/", "/api/")
 #: area, so no area lists more operations than an agent reads at a glance.
 _AREAS_SPLIT_BY_SECOND_SEGMENT = frozenset({"inference-nodes"})
 
-#: The area of the live channel snapshots.
-_LIVE_CHANNELS_AREA = "live_channels"
-
 #: The largest tool result returned whole. A tool answering more than this is
 #: truncated with the reason, so one oversized answer cannot exhaust the client's
 #: context -- the route itself is unchanged, and a narrower query answers in full.
@@ -185,6 +179,8 @@ _READ_ONLY_VERBS = frozenset(
         "search",
         # One record made for agents, by an id in the body.
         "detail",
+        # timeline/events: the timeline's events its filters match.
+        "events",
         "inspect",
         "inspect-processes",
         "propose-replica-placement",
@@ -232,16 +228,12 @@ class McpOperation(BaseModel):
     description: str
     input_schema: dict[str, Any]
     #: The route's success answer as JSON Schema, for an agent writing a ``jmespath``
-    #: expression; None when the route declares no response model, and for a live
-    #: channel snapshot.
+    #: expression; None when the route declares no response model.
     output_schema: dict[str, Any] | None
     kind: _OperationKind
     destructive: bool
-    #: ``POST /api/v1/...`` for a route; None for a live channel snapshot.
-    method: str | None
-    path: str | None
-    #: The channel a snapshot operation reads; None for a route.
-    channel: str | None
+    method: str
+    path: str
     #: Query parameter names, for routes that read their input from the query
     #: string; a route with a request body sends the arguments as JSON instead.
     query_parameter_names: list[str]
@@ -520,7 +512,6 @@ def _route_operations(
                     destructive=destructive,
                     method=method,
                     path=path,
-                    channel=None,
                     query_parameter_names=[
                         parameter["name"]
                         for parameter in specification_operation.get("parameters", [])
@@ -545,55 +536,6 @@ def _route_operations(
             for operation in operations
         ]
     return operations, replaced
-
-
-def _snapshot_input_schema(entry: SnapshotChannel) -> dict[str, Any]:
-    """A live chart channel takes the window to read; every other snapshot, nothing."""
-    if entry.window_choices is None:
-        return {"type": "object", "properties": {}, "additionalProperties": False}
-    return {
-        "type": "object",
-        "properties": {
-            "window_minutes": {
-                "type": "integer",
-                "enum": entry.window_choices.window_minutes_choices,
-                "description": (
-                    "How many minutes back the charts reach; omitted, "
-                    f"{entry.window_choices.default_window_minutes}."
-                ),
-            }
-        },
-        "additionalProperties": False,
-    }
-
-
-def _snapshot_operations() -> list[McpOperation]:
-    """One read-only operation per live channel snapshot, from the channel registry."""
-    return [
-        McpOperation(
-            area=_LIVE_CHANNELS_AREA,
-            operation=f"snapshot_{entry.name}",
-            flat_name=f"{_LIVE_CHANNELS_AREA}_snapshot_{entry.name}",
-            title=f"Live snapshot: {entry.name}",
-            summary=entry.description,
-            description=(
-                f"{entry.description}. The current payload of the {entry.name!r} live "
-                "channel -- the same data the control plane's pages show, from the "
-                "same builder. null when the channel has nothing to say right now."
-            ),
-            input_schema=_snapshot_input_schema(entry),
-            output_schema=None,
-            kind="read",
-            destructive=False,
-            method=None,
-            path=None,
-            channel=entry.name,
-            query_parameter_names=[],
-            has_body=False,
-            required_permission=Permission.LIVE_CHANNELS_READ.value,
-        )
-        for entry in SNAPSHOT_CHANNELS.values()
-    ]
 
 
 class McpCatalog:
@@ -621,7 +563,7 @@ class McpCatalog:
             if operation.flat_name in self.by_flat_name:
                 raise RuntimeError(
                     f"Two operations generate the MCP tool name {operation.flat_name!r} "
-                    f"({operation.path or operation.channel}); rename one route so every "
+                    f"({operation.path}); rename one route so every "
                     "operation name is unique"
                 )
             self.by_flat_name[operation.flat_name] = operation
@@ -743,7 +685,6 @@ def _how_to_operations(
                 destructive=False,
                 method="POST",
                 path=_SKILL_ROUTE,
-                channel=None,
                 query_parameter_names=[],
                 has_body=True,
                 required_permission=Permission.DOCUMENTATION_READ.value,
@@ -762,9 +703,8 @@ def generate_mcp_catalog(
     skills the control plane ships."""
     placements = list_skill_placements() if skills is None else skills
     route_operations, replaced = _route_operations(application)
-    operations = route_operations + _snapshot_operations()
     return McpCatalog(
-        operations + _how_to_operations(operations, placements), placements, replaced
+        route_operations + _how_to_operations(route_operations, placements), placements, replaced
     )
 
 
@@ -1007,7 +947,7 @@ def _schema_shape(operation: McpOperation) -> str | None:
     if operation.kind != "read":
         return None
     answer = _non_null(operation.output_schema)
-    # An answer that is a list at the top (the documentation index) is shaped by its items.
+    # An answer that is a list at the top is shaped by its items.
     is_list = answer.get("type") == "array"
     properties = (_non_null(answer.get("items")) if is_list else answer).get("properties")
     if not properties:
@@ -2111,20 +2051,6 @@ class ControlPlaneMcpServer:
                 is_error=True,
             )
         request_headers = dict(credential_headers)
-        if operation.channel is not None:
-            # Through the live channel command, so the control plane API key is
-            # checked on the same path every other call takes.
-            response = await self._client.post(
-                "/api/v1/live-channels/get",
-                json={"channel": operation.channel, **arguments},
-                headers=request_headers,
-            )
-            return await self._selected_result_of(response, expression, operation)
-        if operation.method is None or operation.path is None:
-            raise RuntimeError(
-                f"The MCP operation {operation.flat_name!r} names neither a route nor a "
-                "channel; the catalog is broken"
-            )
         if operation.has_body:
             body = arguments["body"] if set(arguments) == {"body"} else arguments
             response = await self._client.request(

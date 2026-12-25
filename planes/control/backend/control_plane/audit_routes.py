@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.audit import AUDIT_ACTIONS, AuditRecord, audit_records_of_rows
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
@@ -166,7 +166,7 @@ class AuditLogListResponse(BaseModel):
     "/list",
     response_model=AuditLogListResponse,
     response_model_exclude_unset=True,
-    **admin_ui(shared_with_agents()),
+    **admin_ui(replaced_for_agents("audit_log.search")),
 )
 async def list_audit_log(
     list_request: AuditLogListRequest,

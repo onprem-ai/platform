@@ -37,12 +37,11 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_every_operation_describes_what_it_does(catalog) -> None:
-    # A live channel snapshot's text is the channel's registration plus a fixed
-    # sentence on what a snapshot is; a route's is its own docstring.
+    # The text is the route's own docstring.
     undescribed = [
         f"{operation.flat_name} ({operation.method} {operation.path}): {operation.summary!r}"
         for operation in catalog.operations
-        if operation.channel is None and len(operation.summary) < _MINIMUM_DESCRIPTION_CHARACTERS
+        if len(operation.summary) < _MINIMUM_DESCRIPTION_CHARACTERS
     ]
     assert undescribed == [], (
         "These MCP operations have no description an agent can act on; write the "

@@ -17,8 +17,9 @@ the Documentation page's existing contract, unchanged by this module.
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import agents_only, replaced_for_agents, shared_with_agents
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.docs_content import (
@@ -38,7 +39,7 @@ from control_plane.text_sections import section_numbers, section_text
 router = APIRouter(prefix="/api/docs", tags=["documentation"])
 
 
-@router.get("/index", **admin_ui(shared_with_agents()))
+@router.get("/index", **admin_ui(replaced_for_agents("docs.overview")))
 async def get_documentation_index(
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> list[DocsGroup]:
@@ -54,6 +55,50 @@ async def get_documentation_index(
         return list_docs_groups(DOCUMENTATION_DIRECTORY)
     except ValueError as error:
         raise HTTPException(status_code=500, detail=str(error)) from error
+
+
+class DocumentTitle(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    file: str
+    title: str
+
+
+class DocumentsOfTopic(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    group: str
+    #: Null: the documents that stand in the group itself.
+    topic: str | None
+    documents: list[DocumentTitle]
+
+
+class DocumentationOverview(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    topics: list[DocumentsOfTopic]
+    total: int
+
+
+@router.get("/overview", **agents_only())
+async def get_documentation_overview(
+    _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
+) -> DocumentationOverview:
+    """Every document's title, by group and topic, with the file name `content` takes.
+    A question's words: search."""
+    try:
+        groups = await asyncio.to_thread(list_docs_groups, DOCUMENTATION_DIRECTORY)
+    except ValueError as error:
+        raise HTTPException(status_code=500, detail=str(error)) from error
+    topics: list[DocumentsOfTopic] = []
+    for group in groups:
+        for document in group.documents:
+            if not topics or (topics[-1].group, topics[-1].topic) != (group.name, document.topic):
+                topics.append(DocumentsOfTopic(group=group.name, topic=document.topic, documents=[]))
+            topics[-1].documents.append(DocumentTitle(file=document.file, title=document.title))
+    return DocumentationOverview(
+        topics=topics, total=sum(len(group.documents) for group in groups)
+    )
 
 
 @router.get("/search", **shared_with_agents())
@@ -91,8 +136,8 @@ def _where_to_look(group: str, file: str) -> str:
     if topics:
         return f". It stands in the topic{'s' if len(topics) > 1 else ''} {', '.join(topics)}: name one in `topic`"
     return (
-        "; /api/docs/search finds a document by the words in it, and /api/docs/index lists "
-        "every document with its topic"
+        "; /api/docs/search finds a document by the words in it, and /api/docs/index (over MCP: "
+        "overview) lists every document with its topic"
     )
 
 

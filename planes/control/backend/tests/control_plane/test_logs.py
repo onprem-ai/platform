@@ -358,6 +358,8 @@ async def test_list_answers_the_logs_newest_first_with_a_selector_for_read(
     assert deployment["inference_service_replica_id"] == "___probe___-replica-1"
     assert deployment["readable"] is True and deployment["unreadable_reason"] is None
     assert "KV cache" in deployment["description"]
+    one = await harness.client.post("/api/v1/logs/list", json={"limit": 1})
+    assert (len(one.json()["logs"]), one.json()["total"]) == (1, 2)
     assert logs[0]["kind"] == "node-software-update"
     assert logs[0]["inference_service_replica_id"] is None
 

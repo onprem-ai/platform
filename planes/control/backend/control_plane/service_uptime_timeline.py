@@ -49,7 +49,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -964,7 +964,7 @@ def _lane_days(
     return days
 
 
-@router.get("/timeline", **admin_ui(shared_with_agents()))
+@router.get("/timeline", **admin_ui(replaced_for_agents("service_uptime.timeline_events")))
 async def service_uptime_timeline(
     request: Request,
     days: int = Query(

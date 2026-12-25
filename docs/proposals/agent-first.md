@@ -343,18 +343,16 @@ structures" and needs its own decision.
 
 ## Where it lives
 
-The harness, the task pool, the fault injectors and the scoring run from the
-outside, like a benchmark, so they live in their own repository, the way
-`onprem-ai/model-benchmarks` holds the model harness. The held-out tasks stay
-private until they are published. This repository keeps this proposal, the
-two principles once accepted (`docs/design-principles.md`), and the issues
-that the loop finds.
+The tasks, the runner, the grading and the newest results live in this
+repository, in `tests/agent-tasks/`, beside the tests: a change to what agents
+read and the tasks that measure it go through one pull request. A person starts
+the runs. The fault injectors join them there.
 
 ## Steps
 
-1. The harness from #112, moved to its own repository, extended to many tasks
-   per run, the task's check, the detour count, and more than one agent
-   client.
+1. The harness: many tasks per run, the task's check, and more than one agent
+   client. Built for tasks that only read (`tests/agent-tasks/README.md`); the
+   detour count is open.
 2. The seed pool written out with its checks, split into the development and
    held-out sets.
 3. The GPU development cluster with the state reset and the first fault
@@ -457,8 +455,8 @@ What the pool shows:
 
 ## Open questions
 
-- Q1. The harness repository's name, and whether it is public from the start
-  with only the held-out tasks private.
+- Q1. Whether a held-out set is kept at all: this repository is public, so it
+  would have to live elsewhere.
 - Q2. The thresholds that stop a release (for example: held-out passed
   checks may not drop, detours may not rise).
 - Q3. Which agent clients and models are in the first set.

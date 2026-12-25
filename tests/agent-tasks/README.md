@@ -1,0 +1,116 @@
+# Agent tasks
+
+What an agent must be able to find out on a running platform, in an operator's words. Real
+agents do the tasks with the MCP endpoint and nothing else; a script compares their answers
+with the platform's own facts. A test says what the code must do. A task says whether an
+agent gets there, and what it costs: calls, characters read, tokens, seconds.
+
+The newest results are in [`results.md`](results.md).
+
+## When to run them
+
+A person starts them; CI never does. Run them:
+
+- before and after a change to what agents read: an operation, its name, its description, a
+  skill, an error;
+- before a release;
+- with one agent, for a task you add.
+
+Agents vary. Two runs per task show a direction, not a figure. Compare two versions on the
+same machine, with the same `--day`, and include a small model: it shows unclear names and
+missing filters first.
+
+## Run
+
+Needs [uv](https://docs.astral.sh/uv/), the agents' programs (`claude`, signed in;
+`opencode`), and a platform with some activity: the development stack (`./dev/run-dev.sh`)
+after a few deploys will do. A task that finds nothing to ask about is skipped.
+
+```bash
+# From the repository's root:
+tests/agent-tasks/run.py --list
+
+# Each question with its facts, no agent started:
+tests/agent-tasks/run.py --dry-run --api-key-file KEY --ca-file ROOT.pem
+
+tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
+  --agent claude:claude-haiku-5-5 \
+  --agent opencode:MODEL --gateway-key-file GATEWAY_KEY \
+  --task failed-replicas-of-a-day --runs 2
+```
+
+- `--task` and `--agent` can be repeated. Without `--task` all tasks run. `--runs` is 2 unless
+  you say otherwise.
+- `--day 2026-01-31` sets the UTC day that `{day}` stands for. Without it, each task takes the
+  newest of the last 14 full days that has something to ask about.
+- `KEY` is a file with a control plane API key; the development stack writes one to
+  `.dev-runtime/tmp/control-plane-api-key`, and its root certificate to
+  `.dev-runtime/tmp/control-plane-root.pem`.
+- `opencode:MODEL` uses a model this platform serves, with an API gateway key.
+- For a platform on another machine, add `--control-plane` and `--inference-api`.
+- `--record` writes the results into `results.md`. Without it nothing in the repository
+  changes.
+
+**It costs tokens.** One run of one task usually takes 5 to 40 seconds and 20,000 to 300,000
+tokens. A small model that loses its way takes more.
+
+**It changes no setting and no model.** The agents reach the platform through a relay on your machine
+(`relay.py`), which adds the keys, records each call and refuses every tool that changes
+something. A model asked through `opencode` does count as usage of the gateway key. The full
+answers and calls go to `runs/`, which git ignores: they hold the names of your machines and
+of your keys, not the keys.
+
+## Verdicts
+
+| Verdict | Meaning |
+|---|---|
+| `right` | The answer holds every fact. |
+| `wrong` | A fact is missing or differs, or no answer came in time (`--time-limit`, 300 seconds). Read the answer before you blame the agent: the check may be too strict. |
+| `read` | It holds every fact and names something more. That is wrong when it is offered as an answer, and right when it says "not this one, because". A person decides; `results.md` counts it apart. |
+| `no tools`, `no answer` | The agent's program failed. Not counted in `results.md`. |
+| `not runnable here` | This platform holds nothing to ask about, such as a failed replica. No agent starts. |
+
+## A task
+
+One entry in a file under `tasks/`, a file per area:
+
+```yaml
+- id: failed-replicas-of-a-day
+  question: Which model replicas failed on {day} (UTC), how many were there, and why?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: failed_replicas_of_a_day
+```
+
+- `question`: what an operator would ask. Never name a tool, an operation or where to look.
+- `source`: where it comes from: an issue, an incident, a guide, or `a user`. This
+  repository is public: no names of customers, users or machines.
+- `facts`: the function in `facts.py` that reads the right answer from the platform when the
+  task runs. So a task runs on any platform that has something to ask about. It reads the
+  full answers of the REST API (`/api/v1/`), not the shorter reads that the MCP tools give
+  agents, whose mistakes it would repeat. It returns `Asked(facts, values)`: the facts, of the
+  types in `grading.py` (`Names`, `Number`, `Text`), and the values for the question's `{...}`.
+  The runner fills in `{day}`. It raises `NotRunnable` when there is nothing to ask about, or
+  no single answer, such as a tie.
+- `known_defect` (optional): the URL of the issue that makes the task fail today. The task
+  still runs, and `results.md` links the issue. The change that fixes the issue removes the key.
+
+To add one: write the entry and its function, look at `--dry-run`, run it with one agent, and
+read the answer yourself once.
+
+- **Ask about a closed day where you can.** The truth about "now" or "the last 3 days" moves
+  between runs; the runner reads such facts again after each run and accepts both.
+- **Ask one thing that has one answer.** If two readings are right, change the question.
+- **A wrong record stays unseen.** When the platform stores a wrong value, the facts and the
+  agent both repeat it. The other tests must find that.
+- **Add a task after an incident** whose cause an agent could have read from the platform.
+
+The grading and the task files have tests of their own:
+
+```bash
+uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks
+```
+
+## Not here yet
+
+Tasks that change something, and tasks that need a fault first (a full GPU, a lost node):
+`docs/proposals/agent-first.md`, "The seed pool", lists 61 of them.

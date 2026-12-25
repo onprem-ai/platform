@@ -83,3 +83,4 @@ $RECYCLE.BIN/
 # Subagent working artifacts (ledgers, briefs, review packages)
 .superpowers/
 .claude/worktrees/
+tests/agent-tasks/runs/

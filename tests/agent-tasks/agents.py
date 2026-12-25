@@ -1,0 +1,141 @@
+"""The agents that do the tasks: how each client starts, with the platform's MCP endpoint
+and nothing else, and how its answer and tokens are read.
+
+Every client runs in an empty folder, without memory, skills, plugins or tools of its own,
+and reaches the platform only through the relay (relay.py), so no key reaches it.
+"""
+
+import json
+import os
+import shutil
+import socket
+import subprocess
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class Reply:
+    answer: str
+    tokens: int
+    seconds: float
+
+
+def _events(output: str) -> Iterator[dict[str, Any]]:
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def claude_code(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
+    servers = {"mcpServers": {"platform": {"type": "http", "url": f"{relay}/mcp"}}}
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+    started = time.monotonic()
+    done = subprocess.run(
+        [
+            "claude", "-p", "--model", model, "--setting-sources", "", "--strict-mcp-config",
+            "--mcp-config", json.dumps(servers), "--tools", "", "--allowedTools", "mcp__platform",
+            "--disable-slash-commands", "--output-format", "stream-json", "--verbose",
+        ],
+        input=question, cwd=folder, env=environment, capture_output=True, text=True, timeout=limit, check=False,
+    )  # fmt: skip
+    seconds = time.monotonic() - started
+    (folder / "transcript.jsonl").write_text(done.stdout)
+    for event in _events(done.stdout):
+        if event.get("type") == "result" and not event.get("is_error"):
+            usage = event.get("usage") or {}
+            tokens = sum(
+                usage.get(name) or 0
+                for name in (
+                    "input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
+                    "output_tokens",
+                )
+            )  # fmt: skip
+            return Reply(str(event.get("result") or ""), tokens, seconds)
+    raise RuntimeError(f"Claude Code gave no answer: {(done.stderr or done.stdout)[-400:]}")
+
+
+def opencode(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
+    """opencode with a model this platform serves. Its server starts first and answers one
+    short message, because a fresh opencode asks the model before its MCP tools are there."""
+    program = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")
+    home = folder / "home"
+    home.mkdir()
+    served = {
+        "npm": "@ai-sdk/openai-compatible",
+        "options": {"baseURL": f"{relay}/v1", "apiKey": "the-relay-adds-it"},
+        "models": {model: {"tool_call": True, "reasoning": True}},
+    }
+    endpoint = {"type": "remote", "url": f"{relay}/mcp", "oauth": False, "enabled": True}
+    settings = {
+        "autoupdate": False, "share": "disabled", "model": f"served/{model}",
+        "provider": {"served": served}, "mcp": {"platform": {**endpoint, "timeout": 60000}},
+        "permission": {"*": "deny", "platform_*": "allow"},
+    }  # fmt: skip
+    (folder / "opencode.json").write_text(json.dumps(settings))
+    environment = {
+        "PATH": os.environ["PATH"], "HOME": str(home), "TERM": "dumb",
+        "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
+        "XDG_CACHE_HOME": str(folder.parent / "opencode-cache"),
+        "OPENCODE_SERVER_PASSWORD": "local", "OPENCODE_PASSWORD": "local",
+    }  # fmt: skip
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    def ask(text: str, seconds: float) -> str:
+        return subprocess.run(
+            [program, "run", "--server", f"http://127.0.0.1:{port}", "--format", "json", text],
+            cwd=folder, env=environment, capture_output=True, text=True, timeout=seconds,
+            stdin=subprocess.DEVNULL, check=False,
+        ).stdout  # fmt: skip
+
+    with (folder / "opencode-server.log").open("w") as log:
+        server = subprocess.Popen(
+            [program, "serve", "--port", str(port)],
+            cwd=folder, env=environment, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+        )  # fmt: skip
+        try:
+            _wait_for_port(port)
+            ask("Reply with OK.", 90)
+            started = time.monotonic()
+            output = ask(question, limit)
+            seconds = time.monotonic() - started
+        finally:
+            server.terminate()
+            server.wait(10)
+    (folder / "transcript.jsonl").write_text(output)
+    answer, tokens = "", 0
+    for event in _events(output):
+        part = event.get("part") or {}
+        if event.get("type") == "text":
+            answer = part.get("text") or answer
+        if event.get("type") == "step_finish":
+            used = part.get("tokens") or {}
+            cache = used.get("cache") or {}
+            tokens += sum(used.get(name) or 0 for name in ("input", "output", "reasoning"))
+            tokens += sum(cache.get(name) or 0 for name in ("read", "write"))
+    if not answer:
+        raise RuntimeError(f"opencode gave no answer: {output[-400:]}")
+    return Reply(answer, tokens, seconds)
+
+
+def _wait_for_port(port: int) -> None:
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)) == 0:
+                return
+        time.sleep(0.2)
+    raise RuntimeError("opencode's server did not start within 20 seconds")
+
+
+#: The clients by the name ``--agent client:model`` takes.
+CLIENTS = {"claude": claude_code, "opencode": opencode}

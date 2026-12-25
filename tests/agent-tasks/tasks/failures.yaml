@@ -1,0 +1,17 @@
+# What went wrong, when and why.
+- id: failed-replicas-of-a-day
+  question: >-
+    Which model replicas failed on {day} (UTC), how many were there, and why? Name every
+    replica id with its reason.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: failed_replicas_of_a_day
+
+- id: connection-losses-of-a-day
+  question: How many times did an inference node lose its connection to the control plane on {day} (UTC)?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: connection_losses_of_a_day
+
+- id: replicas-ready-of-a-day
+  question: How many times did a replica become ready on {day} (UTC), and when was the last time?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: replicas_ready_of_a_day

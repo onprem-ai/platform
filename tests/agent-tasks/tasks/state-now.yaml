@@ -1,0 +1,26 @@
+# The platform as it is now.
+- id: gpu-state-now
+  question: How much GPU memory is in use right now on each GPU, and how hot is each?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: gpu_state_now
+
+- id: temperature-alert-rules
+  question: >-
+    Which alert rules watch the temperature of a GPU, and for how long must the condition
+    hold before each one fires? Give the rules' names.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: temperature_alert_rules
+
+- id: running-as-in-the-catalog
+  question: >-
+    Does the running model {model} run its deploy profile exactly as the catalog has it, or
+    was it edited at deploy? Name the deploy profile.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: running_as_in_the_catalog
+
+- id: edits-of-a-deploy
+  question: >-
+    The model {model} was deployed on {moment}. Which files of its deploy profile were edited
+    for that deploy, compared with the catalog, and which values were changed (old and new)?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: edits_of_a_deploy

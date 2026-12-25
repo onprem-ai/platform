@@ -1,0 +1,36 @@
+# Who changed what, and what was used.
+- id: deploys-of-a-day
+  question: >-
+    How many inference services were successfully deployed on {day} (UTC), and how many were
+    undeployed? Count inference services, not single replicas.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: deploys_of_a_day
+
+- id: history-of-an-undeployed-model
+  question: >-
+    The model served as {model} was undeployed on {day}. Which deploy profile did it run,
+    and at what times (UTC) was it deployed and undeployed?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: history_of_an_undeployed_model
+
+- id: output-tokens-of-a-model
+  question: How many output tokens did the model {model} generate on {day} (UTC)?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: output_tokens_of_a_model
+
+- id: busiest-api-gateway-key
+  question: Which API gateway key used the most output tokens on {day} (UTC), and how many?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: busiest_api_gateway_key
+
+- id: gpu-energy-of-a-day
+  question: >-
+    How much energy did all GPUs together use on {day} (UTC), in kWh, and what was their
+    highest power draw that day?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: gpu_energy_of_a_day
+
+- id: lowest-uptime
+  question: Which model had the lowest uptime over the last 3 days, and what was its uptime in percent?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: lowest_uptime

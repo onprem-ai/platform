@@ -1,0 +1,73 @@
+"""Run with: uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks"""
+
+import pytest
+import run
+from grading import Names, Number, Text, about, grade, numbers_in, spanning
+
+
+@pytest.mark.parametrize(
+    ("answer", "number"),
+    [
+        ("4,776,767 tokens", 4776767),
+        ("4’776’767 tokens", 4776767),
+        ("4\u202f776\u202f767 tokens", 4776767),
+        ("about 4.78 M tokens", 4.78e6),
+        ("4.3 kWh", 4300),
+        ("40 GiB per GPU", 40 * 2**30),
+        ("0.5 of 95.6 GiB", 2**29),
+        ("0.5 / 95.6 GiB", 2**29),
+        ("five replicas", 5),
+        ("it happened once", 1),
+    ],
+)
+def test_a_number_is_read_as_people_write_it(answer: str, number: float) -> None:
+    assert any(abs(found - number) < 1e-6 * number for found in numbers_in(answer))
+
+
+def test_a_list_of_years_and_days_is_not_one_number() -> None:
+    assert numbers_in("1, 2, 300") == {1, 2, 300}
+
+
+def test_a_profile_counts_by_its_last_part_only_when_that_is_unique() -> None:
+    alone = Names(["h200/model-a"], ["rtx/model-b"])
+    assert grade("It is `model-a`.", [alone])[0] == "right"
+    both = Names(["h200/model-a"], ["rtx/model-a"])
+    assert grade("It is model-a.", [both])[0] == "wrong"
+
+
+def test_a_longer_name_does_not_name_the_shorter_one() -> None:
+    facts = [Names(["h200/flux-fp8"], ["h200/flux-fp8-2k"])]
+    assert grade("Only h200/flux-fp8-2k.", facts)[0] == "wrong"
+    assert grade("Only h200/flux-fp8.", facts)[0] == "right"
+
+
+def test_an_extra_name_is_left_to_a_person() -> None:
+    facts = [Names(["h200/a"], ["h200/b"])]
+    assert grade("h200/a; not h200/b, it has two GPUs", facts) == ("read", ["also names h200/b"])
+
+
+def test_an_id_counts_by_its_first_characters() -> None:
+    first, second = "6c6a2ffb-0167-44e6-bd84-8a9959d09168", "6c6a2ffb-1167-44e6-bd84-8a9959d09168"
+    assert grade("Replica 6c6a2ffb failed", [Names([first])])[0] == "right"
+    assert grade("Replica 6c6a2ffb failed", [Names([first, second])])[0] == "wrong"
+
+
+def test_a_denied_fact_is_wrong() -> None:
+    facts = [Text("edited", ["edited"], ["not edited"])]
+    assert grade("It was edited at deploy.", facts)[0] == "right"
+    assert grade("It was not edited.", facts)[0] == "wrong"
+
+
+def test_a_missing_number_says_which() -> None:
+    assert grade("I do not know", [about("tokens", 1000)]) == ("wrong", ["tokens: no number is 990 to 1010"])
+    assert grade("4 of them", [Number("services", 5, 5)])[1] == ["services: no number is 5"]
+
+
+def test_a_figure_may_move_while_the_agent_works() -> None:
+    before = [Number("celsius", 30, 38), Names(["gpu-a"])]
+    after = [Number("celsius", 50, 58), Names(["gpu-a"])]
+    assert spanning(before, after) == [Number("celsius", 30, 58), Names(["gpu-a"])]
+
+
+def test_every_task_file_loads() -> None:
+    assert run.load_tasks()

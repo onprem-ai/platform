@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -746,7 +747,7 @@ async def _connection_test(
     return ConnectionTestResult(succeeded=True, checks=checks, next_step=None)
 
 
-@router.get("", **admin_ui())
+@router.get("", **admin_ui(shared_with_agents()))
 async def get_single_sign_on_settings(
     request: Request,
     _user: Annotated[User, Depends(require_permission(Permission.SINGLE_SIGN_ON_SETTINGS_READ))],

@@ -27,7 +27,6 @@ from control_plane import socketio_server as socketio_module
 from control_plane.auth import password_hash
 from control_plane.config import settings
 from control_plane.database import get_session
-from control_plane.live_channels import SNAPSHOT_CHANNELS
 from control_plane.models import ControlPlaneApiKeyRow, ControlPlaneAuditLogRow
 from control_plane.permissions import Role
 from tests.control_plane.accounts import store_account
@@ -272,9 +271,9 @@ async def test_each_area_is_a_read_tool_and_a_change_tool(harness) -> None:
     assert "- undeploy (destructive):" in listing
     assert "list" in read.input_schema["properties"]["operation"]["enum"]
     assert "deploy" in change.input_schema["properties"]["operation"]["enum"]
-    # The split area and the live channel snapshots.
+    # The split area; no live channel, which serves the pages.
     assert "inference_nodes_model_artifacts_change" in tools
-    assert "live_channels_read" in tools
+    assert not any(name.startswith("live_channels") for name in tools)
     assert "describe_operation" in tools
 
 
@@ -570,31 +569,6 @@ async def test_a_tool_carries_the_routes_permissions_and_refusal_text(harness) -
     assert refusal["status"] == 403
     assert "api-gateway-keys:write" in refusal["detail"]
     assert "Administrator" in refusal["detail"]
-
-
-async def test_a_snapshot_operation_answers_with_the_channels_payload(
-    harness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    main, _browser = harness
-    control_plane_api_key = await _create_control_plane_api_key(main)
-    empty_inventory = socketio_module.InferenceServiceInventorySnapshot(
-        generated_at=datetime(2026, 9, 26, tzinfo=UTC), inference_nodes_by_id={}, routing_models_by_id={}
-    )
-
-    async def fixed_inventory():
-        return empty_inventory
-
-    monkeypatch.setattr(socketio_module, "_build_inference_service_inventory", fixed_inventory)
-
-    async with _mcp_client(main, control_plane_api_key) as client:
-        result = await client.call_tool(
-            "live_channels_read", {"operation": "snapshot_inference_service_inventory"}
-        )
-
-    assert not result.is_error, _text_of(result)
-    answered = json.loads(_text_of(result))
-    assert answered["channel"] == "inference_service_inventory"
-    assert answered["payload"] == empty_inventory.model_dump(mode="json")
 
 
 async def test_an_unknown_tool_is_refused_with_where_to_look(harness) -> None:
@@ -955,8 +929,6 @@ async def test_the_flat_view_is_one_tool_per_operation_of_the_same_catalog(harne
     deploy = tools["inference_services_deploy"]
     assert "Skill: deploy-model." in (deploy.description or "")
     assert "deploy_profile_path" in json.dumps(deploy.input_schema)
-    for channel in SNAPSHOT_CHANNELS:
-        assert f"live_channels_snapshot_{channel}" in tools
 
 
 async def test_flat_annotations_tell_a_client_what_a_tool_does_before_it_runs(harness) -> None:
@@ -988,13 +960,13 @@ async def test_a_flat_tool_with_wrong_arguments_answers_its_schema(harness) -> N
     control_plane_api_key = await _create_control_plane_api_key(main)
 
     async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
-        result = await client.call_tool("inference_nodes_list", {"include_removed": "maybe"})
-        direct = await client.call_tool("inference_nodes_list", {})
+        result = await client.call_tool("inference_nodes_overview", {"include_removed": "maybe"})
+        direct = await client.call_tool("inference_nodes_overview", {})
 
     assert result.is_error
     answered = json.loads(_text_of(result))
     assert any("include_removed" in problem for problem in answered["problems"])
-    assert answered["tool"] == "inference_nodes_list"
+    assert answered["tool"] == "inference_nodes_overview"
     assert "include_removed" in answered["input_schema"]["properties"]
     assert not direct.is_error, _text_of(direct)
 
@@ -1244,23 +1216,23 @@ async def test_the_area_listing_names_the_overview_first_and_marks_where_to_star
     assert "}], total}." in first_line
     # Each area's jmespath example is over that area's own answers.
     catalog_jmespath = tools["model_catalog_read"].input_schema["properties"]["jmespath"]
-    assert "for deploy_profiles_list" in catalog_jmespath["description"]
+    assert "for deploy_profiles_search" in catalog_jmespath["description"]
     assert ": deploy_profiles[].{" in catalog_jmespath["description"]
-    list_line = next(line for line in listing.splitlines() if line.startswith("- list:"))
+    list_line = next(line for line in services.splitlines() if line.startswith("- list:"))
     assert "start with operation `overview`" in list_line
     # Each line names the operation's arguments, so a call needs no lookup either.
     get_line = next(line for line in listing.splitlines() if line.startswith("- get:"))
     assert get_line.endswith("Arguments: inference_node_id.")
-    assert "Arguments: include_removed?, administrative_state?." in list_line
+    assert "Arguments: include_removed?, administrative_state?." in first_line
     assert "replicas[]{inference_service_replica_id," in services.splitlines()[0]
     assert "deploy_stage (" in services.splitlines()[0]
-    assert "Answers {error_reports: [{error_report_id," in errors.splitlines()[0]
-    assert "next_cursor" in errors.splitlines()[0]
+    assert "Answers {failures: [{plane, domain," in errors.splitlines()[0]
+    assert "older_reports_not_counted" in errors.splitlines()[0]
     # The tool's own short description names where to start.
     assert "Start: overview." in (tools["inference_nodes_read"].description or "")
     # A list that declares short rows is where an agent starts, marked by its own name,
     # and points at no overview.
-    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_list: START HERE")
+    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_search: START HERE")
     assert "deploy_profiles_overview" not in catalog_listing
     # An area without an overview names none.
     assert "Start" not in (tools["agent_skills_read"].description or "")
@@ -1282,33 +1254,33 @@ async def test_a_flat_read_tool_carries_a_jmespath_example_over_its_own_answer(h
     async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         described = await client.call_tool(
-            "describe_operation", {"tool": "inference_nodes_list"}
+            "describe_operation", {"tool": "inference_services_list"}
         )
         unknown = await client.call_tool("describe_operation", {"tool": "no_such_tool"})
 
-    jmespath_description = tools["inference_nodes_list"].input_schema["properties"]["jmespath"][
+    jmespath_description = tools["inference_services_list"].input_schema["properties"]["jmespath"][
         "description"
     ]
     # The tool's own example over real field names, in two short sentences.
     assert (
-        "JMESPath: inference_nodes[].{inference_node_id: inference_node_id, display_name: "
-        "display_name" in jmespath_description
+        "JMESPath: inference_services[].{inference_service_id: inference_service_id, "
+        "deploy_profile_path" in jmespath_description
     )
     assert len(jmespath_description) < 400
-    assert (tools["inference_nodes_overview"].description or "").startswith("START HERE. ")
-    assert (tools["inference_nodes_list"].description or "").startswith(
-        "Long: start with inference_nodes_overview."
+    assert (tools["inference_services_overview"].description or "").startswith("START HERE. ")
+    assert (tools["inference_services_list"].description or "").startswith(
+        "Long: start with inference_services_overview."
     )
     assert not described.is_error, _text_of(described)
-    overview = await _described_flat(main, control_plane_api_key, "inference_nodes_overview")
+    overview = await _described_flat(main, control_plane_api_key, "inference_services_overview")
     # The overview's row fields, which its short description has no room for.
-    assert overview["answer_shape"].startswith("{inference_nodes: [{inference_node_id,")
+    assert overview["answer_shape"].startswith("{inference_services: [{inference_service_id,")
     answer = _json_of(described)
-    assert answer["tool"] == "inference_nodes_list"
+    assert answer["tool"] == "inference_services_list"
     # The full records' schema is long: its fields are in the shape, the schema a section.
-    assert answer["answer_shape"].startswith("{inference_nodes[]{inference_node_id, ")
+    assert answer["answer_shape"].startswith("{inference_services[]{inference_service_id, ")
     assert "`section` " in answer["output_schema"]
-    assert answer["jmespath_example"].startswith("inference_nodes[].{inference_node_id")
+    assert answer["jmespath_example"].startswith("inference_services[].{inference_service_id")
     assert unknown.is_error and "no_such_tool" in _text_of(unknown)
 
 
@@ -1323,71 +1295,63 @@ async def test_describe_operation_answers_a_long_output_schema_as_its_own_sectio
 
     async with _mcp_client(main, control_plane_api_key) as client:
         short = await client.call_tool(
-            "describe_operation", {"area": "inference_nodes", "operation": "list"}
+            "describe_operation", {"area": "inference_services", "operation": "list"}
         )
         pointer = _json_of(short)["output_schema"]
         number = int(re.search(r"`section` (\d+)", pointer).group(1))
         whole = await client.call_tool(
             "describe_operation",
-            {"area": "inference_nodes", "operation": "list", "section": number},
+            {"area": "inference_services", "operation": "list", "section": number},
         )
 
     assert len(_text_of(short)) < 12_000, len(_text_of(short))
-    assert "inference_nodes" in _json_of(whole)["output_schema"]["properties"]
+    assert "inference_services" in _json_of(whole)["output_schema"]["properties"]
 
 
-async def test_an_answer_that_is_a_list_is_shaped_by_its_items(harness) -> None:
-    """The documentation index answers a list of groups: a fresh agent guessed its fields
-    (`group`, `files`) from the description and missed; the shape names them."""
+def test_an_answer_that_is_a_list_is_shaped_by_its_items() -> None:
+    """A fresh agent guesses a list's fields from the description and misses; the shape
+    names them."""
+    from control_plane.mcp_endpoint import McpOperation, _schema_shape
+
+    operation = McpOperation(
+        area="___probe___", operation="list", flat_name="___probe____list", title="", summary="",
+        description="", kind="read", destructive=False, method="GET", path="/___probe___",
+        input_schema={}, query_parameter_names=[], has_body=False,
+        output_schema={
+            "type": "array",
+            "items": {"type": "object", "properties": {"name": {"type": "string"}}},
+        },
+    )
+    assert (_schema_shape(operation) or "").startswith("[{name")
+
+
+async def test_a_long_read_says_how_to_read_less_next_time(
+    harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer stays the route's JSON, and a second block names the overview and an
+    expression, which works when passed back."""
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
+    monkeypatch.setattr("control_plane.mcp_endpoint._LARGE_ANSWER_CHARACTERS", 10)
 
     async with _mcp_client(main, control_plane_api_key) as client:
-        described = _json_of(
-            await client.call_tool("describe_operation", {"area": "docs", "operation": "index"})
-        )
-
-    assert described["answer_shape"].startswith("[{name, ")
-
-
-async def test_a_long_read_says_how_to_read_less_next_time(harness) -> None:
-    """Thirty plain nodes answer more than the long-answer threshold in full: the
-    answer stays the route's JSON, and a second block names the overview and an
-    expression over this answer's own fields, which works when passed back."""
-    main, _browser = harness
-    control_plane_api_key = await _create_control_plane_api_key(main)
-    import uuid
-
-    import control_plane.database as database_module
-    from tests.control_plane.model_weight_test_support import add_connected_inference_node
-
-    for index in range(30):
-        await add_connected_inference_node(
-            database_module.session_factory, uuid.uuid4(), display_name=f"___probe___-{index:02}"
-        )
-
-    async with _mcp_client(main, control_plane_api_key) as client:
-        listed = await client.call_tool("inference_nodes_read", {"operation": "list"})
-        overview = await client.call_tool("inference_nodes_read", {"operation": "overview"})
+        listed = await client.call_tool("inference_services_read", {"operation": "list"})
+        overview = await client.call_tool("inference_services_read", {"operation": "overview"})
         hint = listed.content[-1].text
         expression = hint.split('jmespath: "', 1)[1].rsplit('"', 1)[0]
         selected = await client.call_tool(
-            "inference_nodes_read", {"operation": "list", "jmespath": expression}
+            "inference_services_read", {"operation": "list", "jmespath": expression}
         )
 
-    assert len(listed.content) == 2
-    assert len(json.loads(listed.content[0].text)["inference_nodes"]) == 30
+    assert json.loads(listed.content[0].text) == {"inference_services": []}
     assert "To read less next time" in hint
-    assert "operation `overview` of inference_nodes_read" in hint
-    assert expression.startswith("inference_nodes[].{inference_node_id: inference_node_id")
+    assert "operation `overview` of inference_services_read" in hint
+    assert expression.startswith("{inference_services: ")
     assert not selected.is_error, _text_of(selected)
-    assert len(json.loads(_text_of(selected))) == 30
-    # The overview is where the hint points, so on the overview itself a hint (when the
-    # rows of many nodes are long) offers only jmespath, never the overview again.
+    # The overview is where the hint points, so its own hint offers only jmespath.
     assert "operation `overview`" not in "".join(
         block.text for block in overview.content[1:]
     )
-    assert len(json.dumps(json.loads(overview.content[0].text))) < len(listed.content[0].text)
 
 
 def test_examples_come_from_the_schema_or_the_answer() -> None:
@@ -1527,8 +1491,49 @@ async def test_the_tool_list_stays_small(harness) -> None:
     control_plane_api_key = await _create_control_plane_api_key(main)
     async with _mcp_client(main, control_plane_api_key) as client:
         tools = (await client.list_tools()).tools
+    # Agents call the read to start with without a lookup: its argument names are here.
+    named = {tool.name: tool.input_schema["properties"].get("arguments", {}).get("description") for tool in tools}
+    assert named["model_catalog_read"].startswith("For deploy_profiles_search: query?, gpu_product?")
+    assert named["model_catalog_change"] is None
     size = sum(len(tool.model_dump_json(by_alias=True, exclude_none=True)) for tool in tools)
     assert size / len(tools) <= MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL, size
+
+
+#: What a read answers an agent that passes no arguments (docs/proposals/mcp-and-api-reads.md,
+#: R6). More comes on request.
+MAXIMUM_DEFAULT_ANSWER_CHARACTERS = 10_000
+
+
+
+async def test_a_reads_default_answer_stays_short(harness) -> None:
+    """Every read that needs no argument, over this test's nearly empty control plane: it
+    finds an answer that is long by itself. A read that grows with its records is held by
+    a test of its own, with heavy records."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    reads = {
+        operation.flat_name
+        for operation in generate_mcp_catalog(main.fastapi_app).operations
+        if operation.kind == "read"
+        and operation.alias_of is None
+        and not operation.input_schema.get("required")
+    }
+
+    lengths: dict[str, int] = {}
+    async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
+        for name in sorted(reads):
+            result = await client.call_tool(name, {})
+            if not result.is_error:
+                lengths[name] = len(_text_of(result))
+    assert len(lengths) >= 30, f"too few reads answered to prove anything: {sorted(lengths)}"
+    too_long = {
+        name: length
+        for name, length in lengths.items()
+        if length > MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+    }
+    assert too_long == {}, "answer less by default, or give agents a read of their own"
 
 
 async def test_every_tool_description_is_at_most_100_characters_and_names_its_skill(
@@ -1910,7 +1915,7 @@ async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None
     async with _mcp_client(main, control_plane_api_key) as client:
         one = await client.call_tool(
             "describe_operation",
-            {"area": "model_catalog_read", "operation": "deploy_profiles_list"},
+            {"area": "model_catalog_read", "operation": "deploy_profiles_search"},
         )
         listing = await client.call_tool(
             "describe_operation", {"area": "inference_services_change"}
@@ -1918,7 +1923,7 @@ async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None
         unknown = await client.call_tool("describe_operation", {"area": "no_such_read"})
 
     assert not one.is_error, _text_of(one)
-    assert "deploy_profiles_list" in _text_of(one)
+    assert "deploy_profiles_search" in _text_of(one)
     assert not listing.is_error, _text_of(listing)
     assert "deploy" in _text_of(listing)
     assert unknown.is_error

@@ -22,6 +22,7 @@ from control_plane.service_uptime_timeline import (
     alert_events_from_series,
     router,
 )
+from tests.control_plane.replica_deploy_record_test_support import deploy_record
 from tests.control_plane.smoke_test_series_fake import FakeCheck, FakeSmokeTestMetricsStore
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import operator
@@ -421,7 +422,17 @@ async def test_a_replica_that_failed_carries_the_nodes_error_report(harness) -> 
     assert event["title"] == "Model failed"
     assert event["error_report_id"] == "er-5678"
     assert "the engine exited with code 1" in event["message"]
-    assert "no longer deployed" in event["message"]
+    assert event["message"].startswith("Replica replica-gone (since removed) failed: ")
+    assert event["routing_model_id"] is None
+
+    # The deploy's audit record still names the model, also from before the window.
+    await _seed(sessions, [deploy_record("replica-gone", model="___probe___-model")])
+    payload = (await client.get("/api/v1/service-uptime/timeline", params={"days": 1})).json()
+    [event] = payload["events"]
+    assert event["message"].startswith("A replica of model ___probe___-model (since removed) failed: ")
+    assert event["routing_model_id"] == "___probe___-model"
+    assert event["lane_ids"] == ["inference", "model:___probe___-model"]
+    assert "model:___probe___-model" in [lane["lane_id"] for lane in payload["lanes"]]
 
 
 async def test_a_failing_model_with_no_known_deploy_is_an_outage_not_a_start(harness) -> None:

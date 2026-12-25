@@ -160,6 +160,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # Added with passwords: every person changes their own.
         "/api/v1/users/change-own-password",
         "/api/v1/model-catalog/deploy-profiles/list",
+        "/api/v1/model-catalog/deploy-profiles/search",
         "/api/v1/model-catalog/deploy-profiles/get",
         "/api/v1/model-catalog/deploy-profiles/performance-benchmarks/get",
         "/api/v1/model-catalog/deploy-profiles/embedding-benchmarks/get",
@@ -218,6 +219,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # memory a service books, and reads the profile a service runs.
         "/api/v1/inference-services/propose-gpu-memory-edit",
         "/api/v1/inference-services/get-running-deploy-profile",
+        "/api/v1/inference-services/deployed-profiles/get",
         "/api/v1/inference-services/begin-deploy",
         "/api/v1/inference-services/deploy",
         "/api/v1/inference-services/set-replicas",
@@ -228,6 +230,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # Added with the replica phase history: an Operator who reads a service reads
         # what happened to its replicas.
         "/api/v1/inference-services/replica-events/list",
+        "/api/v1/inference-services/replica-events/search",
         "/api/v1/inference-services/undeploy",
         "/api/v1/inference-services/replicas/undeploy",
         "/api/v1/inference-services/replicas/restart",
@@ -269,12 +272,21 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/service-uptime/daily-uptime",
         "/api/v1/service-uptime/events",
         "/api/v1/service-uptime/timeline",
+        "/api/v1/service-uptime/overview",
+        "/api/v1/service-uptime/timeline/events",
         "/api/v1/service-uptime/timeline/gpu-sensors",
         "/api/v1/usage/gateway/token-usage",
         "/api/v1/usage/gateway/passthrough-request-usage",
         "/api/v1/usage/gpu/power-usage",
         "/api/v1/usage/gateway/kv-cache-utilization",
         "/api/v1/usage/prefix-cache-hit-rate",
+        "/api/v1/usage/overview",
+        "/api/v1/usage/gpu-power-and-energy",
+        "/api/v1/usage/live-traffic",
+        "/api/v1/inference-nodes/live-use",
+        "/api/v1/inference-nodes/model-artifacts/overview",
+        "/api/v1/alerts/rules/search",
+        "/api/docs/overview",
         "/api/v1/usage/gateway/unsuccessful-requests-timeline",
         "/api/v1/time-series/inference-nodes/list-latest-sample-times",
         # Added with the DevOps agent: an Operator reads metrics and chats with it.

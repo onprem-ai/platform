@@ -68,7 +68,8 @@ async def _rows(browser: AsyncClient) -> list[dict]:
 async def test_every_served_operator_route_is_one_http_row(signed_in) -> None:
     main, browser = signed_in
     rows = await _rows(browser)
-    specification = main.fastapi_app.openapi()
+    specification = main.fastapi_app.complete_openapi()
+    public_paths = main.fastapi_app.openapi()["paths"]
     served = {
         f"{method.upper()} {path}"
         for path, operations in specification["paths"].items()
@@ -78,10 +79,13 @@ async def test_every_served_operator_route_is_one_http_row(signed_in) -> None:
 
     http_operations = [row["operation"] for row in rows if row["group"] == "http"]
     assert sorted(http_operations) == sorted(served)
-    assert all(row["openapi"] for row in rows if row["group"] == "http")
+    # A read made for agents is in no public document and is no command.
+    for row in rows:
+        if row["group"] == "http":
+            public = row["operation"].split(" ", 1)[1] in public_paths
+            assert (row["openapi"], row["cli"]) == (public, public), row["operation"]
     # `onprem-ai-ctl api METHOD PATH` sends any route; a live channel is a
     # subscription, not a route.
-    assert all(row["cli"] for row in rows if row["group"] == "http")
     assert not any(row["cli"] for row in rows if row["group"] == "websocket")
 
 
@@ -121,7 +125,7 @@ async def test_the_websocket_group_is_the_live_channel_registry(signed_in) -> No
 
     assert set(websocket_rows) == set(SNAPSHOT_CHANNELS) | set(EVENT_CHANNELS)
     for name in SNAPSHOT_CHANNELS:
-        assert websocket_rows[name]["mcp"] is True
+        assert websocket_rows[name]["mcp"] is False
         assert websocket_rows[name]["openapi"] is True
     for name in EVENT_CHANNELS:
         assert websocket_rows[name]["mcp"] is False
@@ -181,10 +185,7 @@ async def test_rows_mcp_does_not_offer_carry_no_mcp_words(signed_in) -> None:
     rows = await _rows(browser)
 
     assert all((row["mcp_operation"] is None) == (not row["mcp"]) for row in rows)
-    websocket = {row["operation"]: row for row in rows if row["group"] == "websocket"}
-    for name in SNAPSHOT_CHANNELS:
-        assert websocket[name]["mcp_operation"]["tool"] == "live_channels_read"
-        assert websocket[name]["mcp_operation"]["operation"] == f"snapshot_{name}"
+    assert not any(row["mcp"] for row in rows if row["group"] == "websocket")
 
 
 async def test_http_rows_come_grouped_by_mcp_area(signed_in) -> None:

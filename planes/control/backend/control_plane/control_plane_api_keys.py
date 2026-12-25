@@ -56,6 +56,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.agent_access import (
     AGENT_KEY_HALF_DIGEST_PATTERN,
     COPY_THE_INSTRUCTIONS_AGAIN,
@@ -1309,7 +1310,7 @@ async def control_plane_api_key_for_agent(
         ) from error
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_control_plane_api_keys(
     http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
@@ -1607,7 +1608,7 @@ async def create_control_plane_api_key(
     )
 
 
-@router.get("/agent-access-instructions/get", **admin_ui())
+@router.get("/agent-access-instructions/get", **admin_ui(shared_with_agents()))
 async def get_agent_access_instructions(
     http_request: Request,
     user: Annotated[User, Depends(require_permission(Permission.CONTROL_PLANE_API_KEYS_WRITE))],
@@ -1701,7 +1702,7 @@ async def _own_key_row(database_session: AsyncSession, user: User) -> ControlPla
     return control_plane_api_key_row
 
 
-@router.get("/get-own")
+@router.get("/get-own", **shared_with_agents())
 async def get_own_control_plane_api_key(
     # Any key may read itself: what it may do is the first thing its holder has to know.
     user: Annotated[User, Depends(require_user)],

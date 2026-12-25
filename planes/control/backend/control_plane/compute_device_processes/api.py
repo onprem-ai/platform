@@ -25,6 +25,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.compute_device_processes.broker import ComputeDeviceProcessBroker
@@ -49,7 +50,7 @@ router = APIRouter(prefix="/api/v1/inference-nodes", tags=["compute devices"])
 
 @router.post(
     "/compute-devices/inspect-processes",
-    summary="List the processes holding this inference node's compute devices", **admin_ui())
+    summary="List the processes holding this inference node's compute devices", **admin_ui(shared_with_agents()))
 async def inspect_compute_device_processes(
     payload: InspectComputeDeviceProcessesRequest,
     request: Request,

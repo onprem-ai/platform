@@ -19,6 +19,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.container_inspect.broker import ContainerInspectBroker
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/api/v1/inference-nodes", tags=["inference nodes"])
 
 @router.post(
     "/containers/inspect",
-    summary="Inspect one container of a replica on an inference node", **admin_ui())
+    summary="Inspect one container of a replica on an inference node", **admin_ui(shared_with_agents()))
 async def inspect_container(
     payload: InspectContainerRequest,
     request: Request,

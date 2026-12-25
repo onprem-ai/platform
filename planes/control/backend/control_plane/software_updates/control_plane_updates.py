@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission, User
@@ -242,7 +243,7 @@ async def _offer(
     )
 
 
-@router.get("/software-updates/available")
+@router.get("/software-updates/available", **shared_with_agents())
 async def read_available_control_plane_software_update(
     _administrator: User = Depends(require_permission(Permission.SOFTWARE_UPDATES_READ)),
     distribution_service_client: DistributionServiceClient = Depends(_distribution_service_client),
@@ -561,7 +562,7 @@ def update_unavailable_reason(
     return None
 
 
-@router.get("/software-updates/status", **admin_ui())
+@router.get("/software-updates/status", **admin_ui(shared_with_agents()))
 async def read_control_plane_software_update_status(
     _administrator: User = Depends(require_permission(Permission.SOFTWARE_UPDATES_READ)),
     database_session: AsyncSession = Depends(get_session),

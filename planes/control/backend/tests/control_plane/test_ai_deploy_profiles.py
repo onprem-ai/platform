@@ -646,6 +646,22 @@ def test_the_summary_says_whether_the_model_makes_images() -> None:
     assert summary_of(marker_document())["image_output"] is False
 
 
+def test_the_summary_says_what_the_model_takes_in_and_puts_out() -> None:
+    document = marker_document()
+    document["model"]["capabilities"] |= {"input": ["text", "video"], "output": ["text"]}
+    summary = summary_of(document)
+    assert (summary["input_modalities"], summary["output_modalities"]) == (["text", "video"], ["text"])
+    assert "vision" in summary["capabilities"]
+
+    # An endpoint says it too, for a profile that does not declare the modality.
+    makes_images = passthrough_marker(endpoints=["POST /v1/images/generations"])
+    makes_images["model"]["capabilities"]["output"] = ["text"]
+    assert summary_of(makes_images)["output_modalities"] == ["text", "image"]
+    transcribes = passthrough_marker(endpoints=["POST /v1/audio/transcriptions"])
+    transcribes["model"]["capabilities"]["input"] = ["text"]
+    assert summary_of(transcribes)["input_modalities"] == ["text", "audio"]
+
+
 def test_the_summary_has_no_passthrough_smoke_test_without_a_smoke_test() -> None:
     document = passthrough_marker()
     del document["api"]["passthrough"][0]["smoke_test"]

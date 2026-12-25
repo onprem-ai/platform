@@ -177,6 +177,9 @@ class DeployProfileListRow(BaseModel):
     moe: bool = False
     embedding: bool = False
     decisions: bool = False
+    # What the deployment takes in and puts out: text, image, audio, video.
+    input_modalities: list[str] = []
+    output_modalities: list[str] = []
     # What the deployment offers (vision, tools, OCR, decisions, ...), from what the
     # profile declares: the Models page's Capability filter.
     capabilities: list[Capability] = []

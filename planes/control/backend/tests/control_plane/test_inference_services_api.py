@@ -3108,6 +3108,14 @@ async def test_a_replica_mounting_a_renamed_weight_is_replaced_on_the_same_gpus(
     view, _ = await api.deployed()
     (replica,) = view["replicas"]
     await _rename_the_replicas_weights_to_an_earlier_name(api)
+    async with api.sessions() as session:
+        # The files it ran before the upgrade, in the earlier profile format.
+        await session.execute(
+            update(DesiredInferenceServiceRow).values(
+                deployed_profile_snapshot_digest="tree-earlier", deploy_profile_digest="tree-earlier"
+            )
+        )
+        await session.commit()
     announced: list[uuid.UUID] = []
 
     async def announce(inference_node_id: uuid.UUID) -> None:
@@ -3116,6 +3124,7 @@ async def test_a_replica_mounting_a_renamed_weight_is_replaced_on_the_same_gpus(
     await redeploy_replicas_with_renamed_model_weights(api.sessions, _upgrade_services(api), announce)
 
     async with api.sessions() as session:
+        inference_service = (await session.scalars(select(DesiredInferenceServiceRow))).one()
         replicas = (await session.scalars(select(DesiredInferenceServiceReplicaRow))).all()
         directories = (
             await session.scalars(select(DesiredInferenceServiceReplicaCachedFileSetMountRow))
@@ -3145,6 +3154,11 @@ async def test_a_replica_mounting_a_renamed_weight_is_replaced_on_the_same_gpus(
         a.gpu_uuid for a in gpu_assignments if a.inference_service_replica_id == added.inference_service_replica_id
     ] == [GPU_UUID]
     assert len(audit) == 1
+    # A replica added later runs the files the upgrade rendered, not the earlier ones.
+    digest = view["deployed_profile_snapshot_digest"]
+    assert inference_service.deployed_profile_snapshot_digest == digest
+    assert inference_service.deploy_profile_digest == digest
+    assert audit[0].parameters["deployed_profile_snapshot_digest"] == digest
     assert announced == [api.inference_node_id]
 
 

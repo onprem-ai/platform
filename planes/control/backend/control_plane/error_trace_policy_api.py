@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -166,7 +167,7 @@ def policy_view(stored_rules: list[ErrorTraceRule]) -> ErrorTracePolicyView:
     )
 
 
-@router.post("/get", **admin_ui())
+@router.post("/get", **admin_ui(shared_with_agents()))
 async def get_error_trace_policy(
     _request: GetErrorTracePolicyRequest,
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],

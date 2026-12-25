@@ -62,6 +62,20 @@ class TestIndex:
             # Group READMEs are metadata, never documents.
             assert all(document["file"] != "README.md" for document in group["documents"])
 
+    async def test_the_overview_names_every_document_of_the_index(self, harness) -> None:
+        groups = (await harness.get("/api/docs/index")).json()
+        overview = (await harness.get("/api/docs/overview")).json()
+        assert [
+            (each["group"], each["topic"], document["file"], document["title"])
+            for each in overview["topics"]
+            for document in each["documents"]
+        ] == [
+            (group["name"], document["topic"], document["file"], document["title"])
+            for group in groups
+            for document in group["documents"]
+        ]
+        assert overview["total"] == sum(len(group["documents"]) for group in groups)
+
     async def test_the_concepts_group_serves_the_alert_pages(self, harness) -> None:
         response = await harness.get("/api/docs/index")
         concepts = next(

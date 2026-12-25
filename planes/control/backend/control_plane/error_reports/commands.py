@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
@@ -43,7 +44,6 @@ from control_plane.error_reports.seed import (
 from control_plane.error_reports.store import (
     get_error_report_record,
     list_error_reports,
-    page_error_reports,
 )
 from control_plane.package_store import (
     PackageFileNotFound,
@@ -61,10 +61,6 @@ router = APIRouter(prefix="/api/v1/error-reports", tags=["error reports"])
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
 LIST_MAXIMUM_PAGE_SIZE = 200
-#: The overview's default and maximum page size, the audit log's maximum: a row is a few
-#: hundred characters, so an agent's first read is the newest fifty.
-OVERVIEW_DEFAULT_LIMIT = 50
-OVERVIEW_MAXIMUM_LIMIT = 500
 STACK_TRACE_FILE_NAME = "stack_trace.txt"
 NOT_CONNECTED_TO_OBJECT_STORAGE = (
     "This control-plane backend instance is not connected to object storage yet, so it "
@@ -80,7 +76,8 @@ def _without_trailing_full_stop(reason: str) -> str:
 
 
 class ErrorReportFilters(BaseModel):
-    """The filters the list and the overview share, so the two answer the same reports."""
+    """The filters every read of several reports shares, so all of them answer the same
+    reports."""
 
     model_config = _STRICT
 
@@ -190,8 +187,7 @@ class GetErrorReportRequest(BaseModel):
     error_report_id: uuid.UUID = Field(
         strict=False,
         description=(
-            "Id (UUID) of the error report to read: the error_report_id of a row of "
-            "POST /api/v1/error-reports/overview or an entry of POST "
+            "Id (UUID) of the error report to read: the error_report_id of an entry of POST "
             "/api/v1/error-reports/list, or the error report id an error message names."
         ),
     )
@@ -231,7 +227,7 @@ class GetErrorReportResponse(BaseModel):
     )
 
 
-@router.post("/list", **admin_ui())
+@router.post("/list", **admin_ui(replaced_for_agents("error_reports.search")))
 async def list_error_reports_command(
     list_request: ListErrorReportsRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
@@ -239,9 +235,7 @@ async def list_error_reports_command(
 ) -> ListErrorReportsResponse:
     """The newest reports matching the filters; page size is capped at 200.
 
-    Each entry is the full report (a few thousand characters); an agent starts with POST
-    /api/v1/error-reports/overview, one short row per report, and reads one report in
-    full with POST /api/v1/error-reports/get.
+    Each entry is the full report (a few thousand characters).
     """
     return ListErrorReportsResponse(
         generated_at=datetime.now(UTC),
@@ -261,155 +255,7 @@ async def list_error_reports_command(
     )
 
 
-class OverviewErrorReportsRequest(ErrorReportFilters):
-    """The list's filters, and the audit log's paging: ``limit`` and ``cursor``."""
-
-    # A bound of the time window here, not the paging: cursor pages the overview.
-    occurred_before: RequestMoment | None = Field(
-        default=None,
-        strict=False,
-        description=(
-            "Only reports that occurred strictly before this moment (ISO 8601 date-time, "
-            "with its UTC offset). Combine with occurred_after for a time window. Omit "
-            "for no upper bound; page with cursor."
-        ),
-    )
-    occurred_after: RequestMoment | None = Field(
-        default=None,
-        strict=False,
-        description=(
-            f"{RELATIVE_MOMENT_HINT} "
-            "Only reports that occurred strictly after this moment (ISO 8601 date-time, "
-            "with its UTC offset). Combine with occurred_before for a time window. Omit "
-            "for no lower bound."
-        ),
-    )
-    limit: int = Field(
-        default=OVERVIEW_DEFAULT_LIMIT,
-        ge=1,
-        le=OVERVIEW_MAXIMUM_LIMIT,
-        description=(
-            f"Maximum number of reports in this page, newest first: 1 to "
-            f"{OVERVIEW_MAXIMUM_LIMIT}; defaults to {OVERVIEW_DEFAULT_LIMIT}."
-        ),
-    )
-    cursor: uuid.UUID | None = Field(
-        default=None,
-        strict=False,
-        description=(
-            "The next_cursor value from the previous page's response, to fetch the "
-            "reports older than that page. Omit for the newest page; a cursor naming no "
-            "report (for example one deleted since) is refused with 422."
-        ),
-    )
-
-
-class ErrorReportOverview(BaseModel):
-    """One error report as the overview answers it: the facts the Error reports page's
-    table shows, under the names the full report (``ErrorReportView``) gives them.
-
-    The error's context, the involved object ids, the source location and the package's
-    file list are left to POST /api/v1/error-reports/get, with the support text.
-    """
-
-    model_config = _STRICT
-
-    error_report_id: str
-    occurred_at: datetime
-    last_occurred_at: datetime
-    occurrence_count: int
-    plane: str
-    inference_node_id: uuid.UUID | None
-    domain: str
-    operation: str
-    # error.code: the value the error_code filter matches.
-    error_code: str
-    # error.message, whole: the sentence the report is about (at most 4096 characters).
-    error_message: str
-    package_location: PackageLocation
-    package_state: PackageState
-    package_state_reason: str | None
-
-
-class ErrorReportOverviewResponse(BaseModel):
-    """One page of overview rows newest first, how many match, and the next page's cursor."""
-
-    model_config = _STRICT
-
-    error_reports: list[ErrorReportOverview]
-    # How many reports match the filters, on every page together.
-    total: int
-    next_cursor: uuid.UUID | None = None
-
-
-def error_report_overview_of(report: ErrorReportView) -> ErrorReportOverview:
-    """The overview row of one report, projected from its full view so the two can never
-    disagree."""
-    return ErrorReportOverview(
-        error_report_id=report.error_report_id,
-        occurred_at=report.occurred_at,
-        last_occurred_at=report.last_occurred_at,
-        occurrence_count=report.occurrence_count,
-        plane=report.plane,
-        inference_node_id=report.inference_node_id,
-        domain=report.domain,
-        operation=report.operation,
-        error_code=report.error.code,
-        error_message=report.error.message,
-        package_location=report.package_location,
-        package_state=report.package_state,
-        package_state_reason=report.package_state_reason,
-    )
-
-
-@router.post("/overview")
-async def overview_error_reports_command(
-    overview_request: OverviewErrorReportsRequest,
-    _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
-    database_session: AsyncSession = Depends(get_session),
-) -> ErrorReportOverviewResponse:
-    """The error reports in one short row each, newest first.
-
-    Read-only. Each row carries the report's id, when it occurred (first and last) and how
-    often, the plane, inference node, domain and operation it failed in, the error's code
-    and message, and where its package is and in what state. The filters are those of
-    POST /api/v1/error-reports/list and answer the same reports in the same order; total
-    is how many match on all pages together. Pages hold at most limit rows: pass a page's
-    next_cursor as cursor for the next, older page, until next_cursor is null. The error's
-    context, the involved object ids, the package files and the support text that make a
-    report long are in POST /api/v1/error-reports/get, for one report by error_report_id.
-    """
-    try:
-        page = await page_error_reports(
-            database_session,
-            plane=overview_request.plane,
-            domain=overview_request.domain,
-            inference_node_id=overview_request.inference_node_id,
-            error_code=overview_request.error_code,
-            inference_service_id=overview_request.inference_service_id,
-            inference_service_replica_id=overview_request.inference_service_replica_id,
-            crashes_only=overview_request.crashes_only,
-            occurred_before=overview_request.occurred_before,
-            occurred_after=overview_request.occurred_after,
-            limit=overview_request.limit,
-            cursor=str(overview_request.cursor) if overview_request.cursor else None,
-        )
-    except LookupError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                f"The cursor {overview_request.cursor} names no error report; the page it "
-                "came from may hold a report deleted since. Start again without a cursor."
-            ),
-        ) from None
-    return ErrorReportOverviewResponse(
-        error_reports=[error_report_overview_of(report) for report in page.error_reports],
-        total=page.total,
-        next_cursor=uuid.UUID(page.next_cursor) if page.next_cursor is not None else None,
-    )
-
-
-async def _require_record(
+async def require_record(
     database_session: AsyncSession, error_report_id: uuid.UUID
 ) -> ErrorReportRecord:
     record = await get_error_report_record(database_session, str(error_report_id))
@@ -491,14 +337,29 @@ async def _read_stack_trace(
         return None, f"The stack trace could not be read from object storage: {exc}", True
 
 
-@router.post("/get", **admin_ui())
+@router.post("/get", **admin_ui(replaced_for_agents("error_reports.detail")))
 async def get_error_report_command(
     get_request: GetErrorReportRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> GetErrorReportResponse:
     """One report, with the frames from its package when the package is on this plane."""
-    record = await _require_record(database_session, get_request.error_report_id)
+    record = await require_record(database_session, get_request.error_report_id)
+    stack_trace, absent_reason = await stack_trace_or_reason(record)
+    view = ErrorReportView(**record.model_dump())
+    support_text, support_text_cropped = build_support_text(view, stack_trace, absent_reason)
+    return GetErrorReportResponse(
+        error_report=view,
+        stack_trace=stack_trace,
+        stack_trace_absent_reason=absent_reason,
+        support_text=support_text,
+        support_text_cropped=support_text_cropped,
+        context_labels=context_labels(dict(view.error.context)),
+    )
+
+
+async def stack_trace_or_reason(record: ErrorReportRecord) -> tuple[str | None, str | None]:
+    """The report's stack trace, or in an operator's words why it cannot be shown here."""
     stack_trace: str | None = None
     absent_reason: str | None = None
     if record.package_location is not PackageLocation.CONTROL_PLANE:
@@ -522,16 +383,7 @@ async def get_error_report_command(
         absent_reason = "The error report package is still being collected."
     else:
         stack_trace, absent_reason = await _stack_trace_of(record)
-    view = ErrorReportView(**record.model_dump())
-    support_text, support_text_cropped = build_support_text(view, stack_trace, absent_reason)
-    return GetErrorReportResponse(
-        error_report=view,
-        stack_trace=stack_trace,
-        stack_trace_absent_reason=absent_reason,
-        support_text=support_text,
-        support_text_cropped=support_text_cropped,
-        context_labels=context_labels(dict(view.error.context)),
-    )
+    return stack_trace, absent_reason
 
 
 class RetrieveErrorReportPackageRequest(BaseModel):
@@ -586,7 +438,7 @@ NODE_STREAM_ENDED_DETAIL = (
 
 @router.post(
     "/retrieve-package",
-    status_code=status.HTTP_202_ACCEPTED, **admin_ui())
+    status_code=status.HTTP_202_ACCEPTED, **admin_ui(shared_with_agents()))
 async def retrieve_error_report_package_command(
     retrieve_request: RetrieveErrorReportPackageRequest,
     request: Request,
@@ -598,7 +450,7 @@ async def retrieve_error_report_package_command(
     Accepted, not done: the node zips the package and uploads it on its own connection,
     and the row moves to RETRIEVED when the bytes are here and verified.
     """
-    record = await _require_record(database_session, retrieve_request.error_report_id)
+    record = await require_record(database_session, retrieve_request.error_report_id)
     if record.package_location is not PackageLocation.INFERENCE_NODE:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -815,7 +667,7 @@ async def download_error_report_package(
     file, streamed, and the file is deleted once the response has gone out. Nothing is
     served out of a directory: no control-plane backend instance has one.
     """
-    record = await _require_record(database_session, error_report_id)
+    record = await require_record(database_session, error_report_id)
     if record.package_location is not PackageLocation.CONTROL_PLANE:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fastapi import Depends, FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
+from control_plane.agent_reads import shared_with_agents
+from control_plane.application import ControlPlaneApplication
 from control_plane.long_transactions import LongTransactionWatch
 from control_plane.model_weight_providers_api import router as model_weight_providers_router
 from control_plane.catalog_git_server import router as catalog_git_server_router
@@ -29,6 +31,7 @@ from control_plane.api_gateway_keys import router as api_gateway_keys_router
 from control_plane.alert_silences import keep_acknowledgements_alive
 from control_plane.alerts import AlertsRelay, router as alerts_router
 from control_plane.alert_notifications_api import router as alert_notifications_router
+from control_plane.audit_agent_reads import router as audit_agent_reads_router
 from control_plane.audit_routes import router as audit_log_router
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
@@ -40,6 +43,7 @@ from control_plane.deploy_profile_reads import router as deploy_profile_reads_ro
 from control_plane.deploy_profile_revision_reads import router as deploy_profile_revision_reads_router
 from control_plane.service_api_keys import ServiceApiKeyManager
 from control_plane.service_uptime import router as service_uptime_router
+from control_plane.service_uptime_agent_reads import router as service_uptime_agent_reads_router
 from control_plane.service_uptime_timeline import router as service_uptime_timeline_router
 from control_plane.metrics_inference_node_samples import (
     router as metrics_inference_node_samples_router,
@@ -47,6 +51,8 @@ from control_plane.metrics_inference_node_samples import (
 from control_plane.metrics_queries import router as metrics_queries_router
 from control_plane.metrics_unsuccessful_requests import router as metrics_unsuccessful_requests_router
 from control_plane.metrics_usage import router as metrics_usage_router
+from control_plane.inference_node_agent_reads import router as inference_node_agent_reads_router
+from control_plane.usage_agent_reads import router as usage_agent_reads_router
 from control_plane.log_expectations import log_expected_exception
 from control_plane.outbound_http import external_http_client, internal_service_http_client
 from control_plane.trusted_certificate_authorities import (
@@ -144,6 +150,7 @@ from control_plane.llms_txt import router as llms_txt_router
 from control_plane.docs_content import DOCUMENTATION_DIRECTORY, check_documentation_directory
 from control_plane.env_files import router as env_files_router
 from control_plane.error_trace_policy_api import router as error_trace_policy_router
+from control_plane.error_reports.agent_reads import router as error_report_agent_reads_router
 from control_plane.error_reports.commands import router as error_reports_router
 from control_plane.error_reports.submit import router as error_report_submit_router
 from control_plane.api_gateway_service_account import apply_api_gateway_service_account
@@ -185,6 +192,7 @@ from control_plane.inference_nodes import (
 )
 from control_plane.inference_services import ReplicaPreparationServices
 from control_plane.inference_services import router as inference_services_router
+from control_plane.deployed_profile_reads import router as deployed_profile_reads_router
 from control_plane.model_weight_upgrade import redeploy_replicas_with_renamed_model_weights
 from control_plane.host_ram_allocation import fill_host_ram_allocated_from_snapshots
 from control_plane.license_keys import router as license_keys_router
@@ -1282,7 +1290,7 @@ async def lifespan(application: FastAPI):
 #: MCP server's instructions and the API reference name it.
 OPENAPI_DOCUMENT_PATH = "/api/v1/openapi.json"
 
-fastapi_app = FastAPI(
+fastapi_app = ControlPlaneApplication(
     title="onprem.ai control plane",
     version=installed_build_version(),
     lifespan=lifespan,
@@ -1316,6 +1324,7 @@ api_access_ring = ApiAccessRing()
 fastapi_app.add_middleware(RequestBodyCaptureMiddleware, api_access_ring=api_access_ring)
 register_exception_handlers(fastapi_app, api_access_ring)
 fastapi_app.include_router(audit_log_router)
+fastapi_app.include_router(audit_agent_reads_router)
 fastapi_app.include_router(catalog_git_server_router)
 fastapi_app.include_router(model_weight_providers_router)
 fastapi_app.include_router(auth_router)
@@ -1339,8 +1348,11 @@ fastapi_app.include_router(inference_nodes_router)
 fastapi_app.include_router(locations_router)
 fastapi_app.include_router(hardware_fingerprint_router)
 fastapi_app.include_router(model_weights_router)
+fastapi_app.include_router(inference_node_agent_reads_router)
 fastapi_app.include_router(inference_services_router)
+fastapi_app.include_router(deployed_profile_reads_router)
 fastapi_app.include_router(error_reports_router)
+fastapi_app.include_router(error_report_agent_reads_router)
 fastapi_app.include_router(error_report_submit_router)
 fastapi_app.include_router(error_trace_policy_router)
 fastapi_app.include_router(live_channels_router)
@@ -1359,7 +1371,9 @@ fastapi_app.include_router(users_router)
 fastapi_app.include_router(env_files_router)
 fastapi_app.include_router(service_uptime_router)
 fastapi_app.include_router(service_uptime_timeline_router)
+fastapi_app.include_router(service_uptime_agent_reads_router)
 fastapi_app.include_router(metrics_usage_router)
+fastapi_app.include_router(usage_agent_reads_router)
 fastapi_app.include_router(metrics_unsuccessful_requests_router)
 fastapi_app.include_router(metrics_queries_router)
 fastapi_app.include_router(prometheus_api_router)
@@ -1398,7 +1412,7 @@ async def health() -> dict[str, str]:
     return {"status": "healthy"}
 
 
-@fastapi_app.get("/api/control-plane/status")
+@fastapi_app.get("/api/control-plane/status", **shared_with_agents())
 async def control_status(
     _user: User = Depends(require_permission(Permission.CONTROL_PLANE_READ)),
 ) -> dict[str, str]:

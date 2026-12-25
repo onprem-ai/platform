@@ -290,7 +290,10 @@ Per task and agent:
    refused calls, guessed arguments, detours, shell commands around the
    platform.
 3. Developers fix the most frequent kind first, in the interface itself (a
-   field, an answer, an operation, a page), checked with a cold read. A fix
+   field, an answer, an operation, a page), checked with a cold read. A new
+   operation's name is chosen by cold reads before its route is built
+   (`.claude/skills/cold-read/SKILL.md`, "Choosing the name of an MCP
+   operation"), never by the developer's taste. A fix
    that only adds instruction text does not count, because the next agent
    may not read it.
 4. Every new incident adds a task.
@@ -299,6 +302,35 @@ Per task and agent:
    operations) does not ship until the cause is understood.
 6. The held-out results of each release are published, with the transcripts,
    as the public proof (#112, #114).
+
+### Learned from the first replaced reads
+
+From https://github.com/onprem-ai/platform/issues/195; the numbers are in
+[MCP and API](mcp-and-api-reads.md).
+
+Designing a read:
+
+- One read per question, not per chart. The answer adds up; the agent does not.
+- The operation's name is all an agent sees when it picks a tool. A subject folded
+  into `overview` is lost: GPU power there was found by 0 of 9 readers, as
+  `gpu_power_and_energy` by 9 of 9.
+- Judge a name beside the area's other names, and beside the other tools.
+- Name things in the row, not only by id, also what was removed. Else the agent searches
+  everywhere for the name.
+- Offer the filters the question has: how it ended, from when, until when.
+- Use the words of the UI and the schema, never a third set.
+- Small models guess arguments. Take a free-text `query`; name the start read's
+  arguments in the tool.
+- Say what was shortened or left out, and the call that reads it.
+
+Measuring it:
+
+- Run before and after on the same system, with a small model included.
+- Measure on a used system too. Some reads are short only while it is empty.
+- Count all characters, not only the median: it hides the long reads.
+- A wrong answer may be the grader's fault. Read it before blaming the agent, and
+  ask about a closed time window, so the truth does not move.
+- Warm the agent's MCP connection up first; a run without tools is no result.
 
 ### Feedback from real installations
 

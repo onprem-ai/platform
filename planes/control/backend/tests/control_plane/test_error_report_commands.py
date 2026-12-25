@@ -303,9 +303,10 @@ def _permissions_asked(dependant) -> set[Permission]:
 def test_the_commands_ask_for_reading_error_reports() -> None:
     """Every route asks for error-reports:read, checked on the dependency, not on a repr:
     a permission the Operator does not hold, as the commands were never open to it."""
+    from control_plane.error_reports import agent_reads
     from control_plane.error_reports import commands as commands_module
 
-    for route in commands_module.router.routes:
+    for route in [*commands_module.router.routes, *agent_reads.router.routes]:
         assert _permissions_asked(route.dependant) == {Permission.ERROR_REPORTS_READ}, route.path
     assert Permission.ERROR_REPORTS_READ not in permissions_of_roles({Role.OPERATOR})
 
@@ -317,7 +318,6 @@ def test_the_expected_error_report_commands_are_registered() -> None:
     routes = {route.path for route in commands_module.router.routes}
     assert routes == {
         "/api/v1/error-reports/list",
-        "/api/v1/error-reports/overview",
         "/api/v1/error-reports/get",
         "/api/v1/error-reports/download-package",
         "/api/v1/error-reports/retrieve-package",

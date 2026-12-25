@@ -60,13 +60,16 @@ The same kept logs can be searched through the API the way `grep`, `head` and `t
 search a file, which is how the DevOps agent reads them:
 
 - `POST /api/v1/logs/list` (MCP: `logs_read`, operation `list`) answers the logs there
-  are, the newest first, for an inference node or one replica. A log that was not kept
-  is listed with the reason.
+  are, the newest first, for an inference node or one replica, by how the operation ended
+  (`outcome`) and when it started (`since`, `until`). A deployment log names its model
+  and deploy profile, also when the replica is removed. A log that was not kept is
+  listed with the reason.
 - `POST /api/v1/logs/read` (operation `read`) reads one, filtered: `pattern` (a regular
   expression, like `grep -E`), `ignore_case` (`-i`), `invert_match` (`-v`),
   `context_lines` (`-C`), `head_lines` and `tail_lines`. `"pattern": "error",
-  "tail_lines": 20` is `grep error | tail -n 20`. An answer holds at most 2000 lines; a
-  longer one says so and how to read on with `after_line_number`. Each line is written
+  "tail_lines": 20` is `grep error | tail -n 20`. Without
+  `head_lines` or `tail_lines` an answer holds 8 KiB of text, with one of them at most
+  2000 lines; a longer one says so and how to read on with `after_line_number`. Each line is written
   like `grep -n`: `12:text`, and `12-text` for a context line.
 
 The same `logs/read` reads what a running model prints now, without opening live logs:

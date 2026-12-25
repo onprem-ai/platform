@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import holds_permission, require_permission
 from control_plane.catalog import _enabled_registry_row, built_deploy_profile_or_refusal
@@ -268,7 +269,7 @@ def _history_url(repository_url: str | None, git_ref: str, deploy_profile_path: 
     return f"{repository_url}/commits/{branch}/{quote(deploy_profile_path, safe='/')}"
 
 
-@router.get("/list", **admin_ui(short_rows()))
+@router.get("/list", **admin_ui(short_rows(), shared_with_agents()))
 async def list_deploy_profile_revisions(
     model_catalog_id: str = Query(
         ...,

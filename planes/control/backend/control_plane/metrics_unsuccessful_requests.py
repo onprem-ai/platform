@@ -34,6 +34,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -312,7 +313,7 @@ def _build_range_queries(segment_minutes: int) -> tuple[str, str, str, str]:
 @router.get(
     "/gateway/unsuccessful-requests-timeline",
     summary="Get requests without a usable answer, by reason, model and API gateway key",
-    **admin_ui(),
+    **admin_ui(shared_with_agents()),
 )
 async def get_unsuccessful_requests_timeline(
     request: Request,

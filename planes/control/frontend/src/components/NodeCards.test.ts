@@ -2499,6 +2499,23 @@ describe('the restart action in the node menu', () => {
     )
   })
 
+  it('shows a failed update also when the store holds its most notices', async () => {
+    const { toast } = await import('vue-sonner')
+    const toastError = vi.spyOn(toast, 'error')
+    toastError.mockClear()
+    const notice = (phase: string, message: string) => ({
+      inference_node_id: 'node-1', phase, message, occurred_at: '2026-09-18T19:00:00Z',
+    })
+    liveStats.softwareUpdateNotices = Array.from({ length: 100 }, () => notice('failed', '___probe___ old'))
+    await mountCardsWithSettle()
+    liveStats.softwareUpdateNotices = [
+      ...liveStats.softwareUpdateNotices.slice(-99), notice('failed', '___probe___ new'),
+    ]
+    await settle()
+    expect(toastError.mock.calls.map((call) => call[1]?.description)).toEqual(['___probe___ new'])
+    liveStats.softwareUpdateNotices = []
+  })
+
   it('leaves a failure that earned an error report to the report toast, never a second bare one', async () => {
     const { toast } = await import('vue-sonner')
     const toastError = vi.spyOn(toast, 'error')

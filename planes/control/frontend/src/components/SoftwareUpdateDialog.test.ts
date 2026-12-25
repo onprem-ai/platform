@@ -37,6 +37,7 @@ const OFFER: SoftwareUpdateOffer = {
   update_method: 'in-place',
   maintenance_for_update_reason: null,
   reinstall_reason: null,
+  update_unavailable_reason: null,
 }
 
 function mountDialog(currentVersion = '3.0.0', unavailableReason: string | null = null): VueWrapper {
@@ -100,6 +101,19 @@ describe('the software update dialog', () => {
     expect(
       document.body.querySelector('[data-testid="software-update-offer-error"]')?.textContent,
     ).toBe('the formatted error')
+  })
+
+  it('refuses while an update of the node runs, with the control plane\'s reason', async () => {
+    vi.mocked(fetchAvailableSoftwareUpdate).mockResolvedValue({
+      ...OFFER, update_unavailable_reason: '___probe___ an update is running',
+    })
+    mountDialog()
+    await vi.waitFor(() => {
+      expect(document.body.querySelector('[data-testid="software-update-unavailable-reason"]')?.textContent)
+        .toContain('___probe___ an update is running')
+    })
+    expect(document.body.querySelector<HTMLButtonElement>('[data-testid="software-update-confirm"]')!.disabled)
+      .toBe(true)
   })
 
   it('pins the exact offered release and reports the pin', async () => {
@@ -202,6 +216,7 @@ describe('the update history list', () => {
             { phase: 'healthy', message: 'Completed', occurred_at: '2026-09-18T19:02:00Z' },
           ],
           outcome: 'healthy',
+          outcome_message: null,
         },
         {
           inference_node_id: '00000000-0000-0000-0000-000000000001',
@@ -212,6 +227,7 @@ describe('the update history list', () => {
             { phase: 'downloading', message: 'Downloading', occurred_at: '2026-09-18T10:00:01Z' },
           ],
           outcome: null,
+          outcome_message: null,
         },
       ],
     })
@@ -228,6 +244,20 @@ describe('the update history list', () => {
     expect(body).toContain('3.1.0-rc.2')
     // The in-flight attempt honestly names its unknown requester.
     expect(body).toContain('an operator')
+  })
+
+  it('says why an attempt did not finish', async () => {
+    vi.mocked(fetchSoftwareUpdateHistory).mockResolvedValue({
+      attempts: [{
+        inference_node_id: '00000000-0000-0000-0000-000000000001', version: '3.1.0', requested_by: 'admin',
+        requested_at: '2026-09-18T19:00:00Z', phases: [], outcome: 'unfinished',
+        outcome_message: '___probe___ the control plane runs 3.2.0 now',
+      }],
+    })
+    mountDialog()
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain('___probe___ the control plane runs 3.2.0 now')
+    })
   })
 
   it('shows loading until the history arrives, never "no history"', async () => {

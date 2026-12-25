@@ -667,3 +667,37 @@ func TestARecreatingStackForcesEveryStartToRecreate(t *testing.T) {
 		t.Errorf("the services come last: %v", r.calls)
 	}
 }
+
+// TestAnImageDownloadThatStopsMovingFails: compose reports every layer while it
+// downloads, so silence is a download that stopped.
+func TestAnImageDownloadThatStopsMovingFails(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		command := Command{Name: Docker, Run: func(ctx context.Context, output io.Writer, _ []string, _ string, _ ...string) (string, error) {
+			for range 3 { // slow, but moving: longer in all than the limit
+				time.Sleep(pullStallLimit - time.Minute)
+				_, _ = io.WriteString(output, " ___probe___ Downloading 1.049MB\n")
+			}
+			<-ctx.Done()
+			return "", ctx.Err()
+		}}
+		start := time.Now()
+		var log strings.Builder
+		err := command.PullImages(t.Context(), Release{}, &log)
+		if err == nil || !strings.Contains(err.Error(), "did not move for 10m0s") {
+			t.Fatalf("PullImages() = %v, want the stalled download named", err)
+		}
+		if took := time.Since(start); took != 3*(pullStallLimit-time.Minute)+pullStallLimit {
+			t.Fatalf("it ended after %s", took)
+		}
+		if log.String() != "" {
+			t.Fatalf("the log holds the layers' progress: %q", log.String())
+		}
+	})
+}
+
+func TestAnImageDownloadsFailureNamesTheReasonWithoutTheProgress(t *testing.T) {
+	got := Reason(" a58ecd4f0c86 Downloading 1.049MB\n a58ecd4f0c86 Extracting 1B\n a58ecd4f0c86 Pull complete 0B\nError response from daemon: ___probe___ denied\n")
+	if got != "Error response from daemon: ___probe___ denied" {
+		t.Fatalf("Reason() = %q", got)
+	}
+}

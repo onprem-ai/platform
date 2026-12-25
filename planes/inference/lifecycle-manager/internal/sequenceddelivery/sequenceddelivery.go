@@ -46,6 +46,11 @@ type Store[Record any] interface {
 	// never be delivered, with the complete reason. ReadAbove never
 	// returns a set-aside record again; it stays on disk for inspection.
 	SetAside(ctx context.Context, sequence int64, reason string) error
+	// ContinueAbove moves every retained record, in its order, and the next
+	// assigned sequence above the given one, which is above every sequence
+	// ever assigned; the moved records are no longer acknowledged. It is how
+	// a rebuilt store carries on where the consumer's cursor stands.
+	ContinueAbove(ctx context.Context, sequence int64) error
 }
 
 // Vocabulary is how one consumer's cursor refusal and replay warnings name
@@ -65,9 +70,10 @@ type Vocabulary struct {
 	// this node appended".
 	Record string
 	// CursorAboveHighest, when non-nil, is called when the consumer resumes
-	// from a cursor above the highest sequence ever assigned — the
-	// consumer's own warning text, in its own vocabulary. Nil means the
-	// stream logs a generic warning through its logger.
+	// from a cursor above the highest sequence ever assigned, before the
+	// stream numbers on above it — the consumer's own warning text, in its
+	// own vocabulary. Nil means the stream logs a generic warning through
+	// its logger.
 	CursorAboveHighest func(cursor, highest uint64)
 }
 
@@ -180,14 +186,6 @@ func (s *Stream[Record]) setAside(ctx context.Context, record Record, reason *Un
 	return nil
 }
 
-// HighestSequenced is the highest sequence ever assigned, whatever
-// retention deleted. The delivery loop clamps the consumer's cursor to it:
-// a cursor above this number names a stream this producer's database no
-// longer has.
-func (s *Stream[Record]) HighestSequenced(ctx context.Context) (int64, error) {
-	return s.store.HighestSequenced(ctx)
-}
-
 // AcknowledgeCursor persists the consumer's cursor — inclusive, and only
 // when the consumer stated one: a zero cursor acknowledges nothing. This is
 // the ONLY path that moves the durable cursor; the delivery loop never
@@ -208,11 +206,14 @@ func (s *Stream[Record]) AcknowledgeCursor(ctx context.Context, cursor uint64) e
 // Everything above the cursor is replayed whether or not an earlier
 // connection already put it on a wire — what was sent is in-memory state
 // that died with that connection; what was acknowledged is durable.
+//
+// A cursor above the highest sequence ever assigned speaks of a store this
+// producer no longer has (its database was rebuilt), so it acknowledges
+// nothing here: the stream numbers on above it, and everything retained is
+// replayed. Left below the cursor, a record would count as stored that the
+// consumer never got.
 func (s *Stream[Record]) ReplayAbove(ctx context.Context, cursor uint64) ([]Record, error) {
 	if err := s.ValidateCursor(cursor, s.vocabulary.ReplayAction); err != nil {
-		return nil, err
-	}
-	if err := s.AcknowledgeCursor(ctx, cursor); err != nil {
 		return nil, err
 	}
 	highest, err := s.store.HighestSequenced(ctx)
@@ -225,12 +226,17 @@ func (s *Stream[Record]) ReplayAbove(ctx context.Context, cursor uint64) ([]Reco
 		} else {
 			s.log.WarnContext(ctx,
 				"the consumer resumes this record stream from a cursor above the highest sequence this "+
-					"producer has ever assigned; either this producer's local database was rebuilt, or the "+
-					"cursor belongs to a different producer. Nothing is replayed above the highest assigned sequence",
+					"producer has ever assigned: this producer's local database was rebuilt. Every record "+
+					"it holds is sent again, numbered above that cursor",
 				"cursor", cursor,
 				"highest_assigned_sequence", highest,
 			)
 		}
+		if err := s.store.ContinueAbove(ctx, int64(cursor)); err != nil { //nolint:gosec // the guard that opened this function refuses a cursor at or beyond MaxInt64, so the conversion cannot wrap
+			return nil, err
+		}
+	} else if err := s.AcknowledgeCursor(ctx, cursor); err != nil {
+		return nil, err
 	}
 	highestDiscarded, err := s.store.HighestDiscarded(ctx)
 	if err != nil {
@@ -352,9 +358,8 @@ func retryBackOff(initial, maximum time.Duration) *backoff.ExponentialBackOff {
 // replay above the consumer's cursor, then incremental rounds above the
 // in-memory send high-water mark.
 //
-// The send mark starts clamped to the highest sequence ever assigned: a
-// cursor above it names a stream this producer's database no longer has,
-// and a mark left up there would sit above every record appended next.
+// The send mark starts at the cursor: ReplayAbove numbers a rebuilt store's
+// records on above it, so no record is ever appended below the mark.
 //
 // A record that can never be delivered is set aside -- persisted as such,
 // reported once through OnSetAside -- and the round carries on with the
@@ -431,25 +436,12 @@ func deliverOneRound[Record any](
 	replayDone *bool,
 ) error {
 	if !*replayDone {
-		// The clamp needs the highest sequence before the mark is taken
-		// from the cursor, and the cursor is validated before its int64
-		// conversion so an unrepresentable one can never wrap the mark
-		// negative on its way to the refusal that ends the round.
-		if err := stream.ValidateCursor(cursor, stream.vocabulary.ReplayAction); err != nil {
-			return err
-		}
-		highest, err := stream.HighestSequenced(ctx)
-		if err != nil {
-			return err
-		}
-		*sentUpTo = int64(cursor)     //nolint:gosec // ValidateCursor above already refused every cursor that does not fit int64, so the conversion is lossless
-		if uint64(highest) < cursor { //nolint:gosec // the store reports a non-negative high-water mark, so the conversion is lossless
-			*sentUpTo = highest
-		}
 		replay, err := stream.ReplayAbove(ctx, cursor)
 		if err != nil {
 			return err
 		}
+		// ReplayAbove refused every cursor that does not fit int64.
+		*sentUpTo = int64(cursor) //nolint:gosec // as above, so the conversion is lossless
 		if err := deliverRecords(ctx, stream, loop, replay, sentUpTo); err != nil {
 			return err
 		}

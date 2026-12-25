@@ -189,6 +189,8 @@ export interface SoftwareUpdateOffer {
   maintenance_for_update_reason: string | null
   /** Why the node is reinstalled instead of updated, with the next step; null otherwise. */
   reinstall_reason: string | null
+  /** Why a request for this node is refused now: an update of it is running; null otherwise. */
+  update_unavailable_reason: string | null
 }
 
 /** The release one inference node is offered now: read from the distribution service
@@ -243,7 +245,10 @@ export interface SoftwareUpdateAttempt {
   requested_by: string | null
   requested_at: string
   phases: SoftwareUpdateAttemptPhase[]
+  /** healthy, failed, rolled-back or unfinished; null while the update runs. */
   outcome: string | null
+  /** Why the attempt did not reach its release; null otherwise. */
+  outcome_message: string | null
 }
 
 /** One inference node's update history: who requested each pin, the phases

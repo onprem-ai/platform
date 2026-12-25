@@ -3,10 +3,12 @@ package state
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // releaseBaselineDatabase creates a database exactly as release 4.4.0 left
@@ -207,6 +209,78 @@ func TestRestoreSnapshotRestoresTheDatabaseAndDiscardsStaleWAL(t *testing.T) {
 	if err := restoredStore.db.QueryRowContext(ctx,
 		"SELECT count(*) FROM model_images").Scan(&rows); err != nil || rows != 1 {
 		t.Fatalf("the restored database's rows = %d (err=%v), want the one it snapshotted", rows, err)
+	}
+}
+
+// newerReleaseDatabase is a database a newer release migrated, with the snapshot it
+// took first, and events the newer release appended after it.
+func newerReleaseDatabase(t *testing.T) string {
+	t.Helper()
+	databasePath := filepath.Join(t.TempDir(), "node.sqlite")
+	store, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	ctx := t.Context()
+	if _, err := store.Initialize(ctx, "", []string{"127.0.0.1:8451"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.snapshotBeforeMigration(ctx, schemaVersion); err != nil {
+		t.Fatal(err)
+	}
+	for _, eventID := range []string{"event-1", "event-2"} {
+		if _, err := store.AppendNodeEvent(ctx, eventID, "software-update", []byte("___probe___"), time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return databasePath
+}
+
+func setUserVersion(t *testing.T, databasePath string, version int) {
+	t.Helper()
+	store, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if _, err := store.db.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", version)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestADatabaseANewerReleaseMigratedIsRestored: the release that takes over after
+// a rollback cannot run on the newer schema. Its events number on above the
+// newer release's, whose numbers the control plane may hold.
+func TestADatabaseANewerReleaseMigratedIsRestored(t *testing.T) {
+	databasePath := newerReleaseDatabase(t)
+	setUserVersion(t, databasePath, schemaVersion+1)
+	if restored, err := RestoreFromNewerRelease(t.Context(), databasePath); err != nil || !restored {
+		t.Fatalf("RestoreFromNewerRelease() = %v, %v; want restored", restored, err)
+	}
+	store, err := Open(databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if version, err := store.userVersion(t.Context()); err != nil || version != schemaVersion {
+		t.Fatalf("schema version = %d (%v), want %d", version, err, schemaVersion)
+	}
+	sequence, err := store.AppendNodeEvent(t.Context(), "event-3", "software-update", []byte("___probe___"), time.Now())
+	if err != nil || sequence != 3 {
+		t.Fatalf("the next event got %d (%v), want 3, above the replaced database's events", sequence, err)
+	}
+}
+
+// TestADatabaseOfThisReleaseIsNeverReplaced: the snapshot of an earlier, healthy
+// update still lies beside the database; restoring it would lose everything since.
+func TestADatabaseOfThisReleaseIsNeverReplaced(t *testing.T) {
+	databasePath := newerReleaseDatabase(t)
+	if restored, err := RestoreFromNewerRelease(t.Context(), databasePath); err != nil || restored {
+		t.Fatalf("RestoreFromNewerRelease() = %v, %v; want nothing restored", restored, err)
+	}
+	if !SnapshotExists(databasePath) {
+		t.Fatal("the snapshot was used")
 	}
 }
 

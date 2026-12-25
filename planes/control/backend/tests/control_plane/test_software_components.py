@@ -245,20 +245,96 @@ async def test_a_node_that_reports_why_it_cannot_update_shows_its_reason(api) ->
     assert node["update_unavailable_reason"] == reason
 
 
-async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -> None:
-    client, sessions, _application = api
-    node_id = await _connected_node(sessions, "gpu-updating", "3.3.0-rc.1")
+async def _requested(
+    sessions: Any, node_id: uuid.UUID, version: str, *, minutes_ago: float,
+    notices: list[tuple[str, float]],
+) -> None:
+    """An update request, and the notices (phase, minutes ago) the node sent for it."""
     now = datetime.now(UTC)
     async with sessions() as session:
         session.add(InferenceNodeSoftwareUpdateRequestRow(
-            inference_node_id=node_id, version=TARGET, manifest_sha256="a" * 64,
-            requested_by_user_id=None, requested_at=now - timedelta(minutes=1),
+            inference_node_id=node_id, version=version, manifest_sha256="a" * 64,
+            requested_by_user_id=None, requested_at=now - timedelta(minutes=minutes_ago),
         ))
-        session.add(SoftwareUpdateNoticeRow(
-            inference_node_id=node_id, phase="downloading", message="downloading",
-            occurred_at=now, event_id="___probe___-notice-1", event_sequence=1,
-        ))
+        for sequence, (phase, ago) in enumerate(notices, start=1):
+            session.add(SoftwareUpdateNoticeRow(
+                inference_node_id=node_id, phase=phase, message=f"___probe___ {phase}",
+                occurred_at=now - timedelta(minutes=ago),
+                event_id=f"___probe___-notice-{sequence}", event_sequence=sequence,
+            ))
         await session.commit()
+
+
+async def _node(client: AsyncClient) -> dict[str, Any]:
+    return (await client.get(NODES)).json()["inference_nodes"][0]
+
+
+async def test_a_node_that_runs_the_requested_release_has_finished_its_update(api, fake_release_server) -> None:
+    """The healthy notice was lost: the version the node reports ends the update."""
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-1", INSTALLED)
+    await _requested(sessions, node_id, INSTALLED, minutes_ago=5, notices=[("switching", 4)])
+
+    node = await _node(client)
+
+    assert node["status"] == "Updated"
+    assert "is running" not in (node["update_unavailable_reason"] or "")
+
+
+async def test_a_lost_healthy_notice_does_not_block_the_next_release(api) -> None:
+    """The case seen on a machine: updated to the release before, whose healthy notice
+    was lost, and offered the control plane's release now."""
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-1", "3.2.0")
+    await _requested(sessions, node_id, "3.2.0", minutes_ago=2 * 24 * 60, notices=[("switching", 2 * 24 * 60 - 1)])
+
+    node = await _node(client)
+
+    assert (node["status"], node["update_available"], node["update_unavailable_reason"]) == ("Updated", INSTALLED, None)
+
+
+@pytest.mark.parametrize("notices", [[], [("installing", 20)]])
+async def test_an_update_without_progress_past_its_deadline_can_be_started_again(api, notices) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-1", "3.2.0")
+    await _requested(sessions, node_id, INSTALLED, minutes_ago=21, notices=notices)
+
+    node = await _node(client)
+
+    assert node["status"] == "Not finished"
+    assert "15 minutes" in node["status_message"] and "3.2.0" in node["status_message"]
+    assert node["update_unavailable_reason"] is None
+
+
+async def test_an_update_to_a_release_the_control_plane_left_can_be_started_again(api) -> None:
+    """The control plane was updated while the node's update was open: that release is
+    not sent any more, so nothing would ever end the request."""
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-1", "3.2.0")
+    await _requested(sessions, node_id, "3.2.9", minutes_ago=1, notices=[("installing", 1)])
+
+    node = await _node(client)
+
+    assert node["status"] == "Not finished"
+    assert "3.2.9" in node["status_message"] and INSTALLED in node["status_message"]
+    assert node["update_unavailable_reason"] is None
+
+
+async def test_a_failed_update_says_why(api) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-1", "3.2.0")
+    await _requested(sessions, node_id, INSTALLED, minutes_ago=5, notices=[("downloading", 4), ("failed", 3)])
+
+    node = await _node(client)
+
+    assert (node["status"], node["status_message"]) == ("Update failed", "___probe___ failed")
+    assert node["update_unavailable_reason"] is None
+
+
+async def test_a_node_update_in_flight_shows_its_phase_and_blocks_another(api) -> None:
+    client, sessions, _application = api
+    node_id = await _connected_node(sessions, "gpu-updating", "3.2.0")
+    await _requested(sessions, node_id, INSTALLED, minutes_ago=1, notices=[("downloading", 0)])
 
     node = (await client.get(NODES)).json()["inference_nodes"][0]
 

@@ -3157,10 +3157,12 @@ const softwareUpdatePhaseFor = (inferenceNodeId: string): string | null => {
 // A toast for every notice: the operator wording is the node's, and the
 // phases are the contract's stable vocabulary.
 watch(
-  () => liveStats.softwareUpdateNotices.length,
-  (_newLength, previousLength) => {
-    if (previousLength === undefined) return
-    for (const notice of liveStats.softwareUpdateNotices.slice(previousLength)) {
+  // The list itself, not its length: the store keeps the newest 100, so its length
+  // stops changing. The store replaces the list with every notice.
+  () => liveStats.softwareUpdateNotices,
+  (notices, previousNotices) => {
+    const shown = new Set(previousNotices)
+    for (const notice of notices.filter((candidate) => !shown.has(candidate))) {
       const node =
         liveStats.inferenceNodeInventory?.inference_nodes_by_id[notice.inference_node_id]?.overview
       const nodeName = node?.hostname ?? 'an inference node'

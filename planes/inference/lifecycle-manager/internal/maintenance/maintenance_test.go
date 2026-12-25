@@ -32,6 +32,9 @@ type fakeNode struct {
 	hold    reconciliation.MaintenanceHold
 	// clearFails, when set, is the database's refusal to remove the record.
 	clearFails error
+	// setFailures is how many times the database refuses a record before it
+	// takes one.
+	setFailures int
 }
 
 func (n *fakeNode) Maintenance(context.Context) (*state.MaintenanceRecord, error) {
@@ -47,6 +50,10 @@ func (n *fakeNode) Maintenance(context.Context) (*state.MaintenanceRecord, error
 func (n *fakeNode) SetMaintenance(_ context.Context, record state.MaintenanceRecord, _ *audit.PreparedRecord) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.setFailures > 0 && record.Phase == state.MaintenancePhaseIn {
+		n.setFailures--
+		return errors.New("___probe___ database is locked")
+	}
 	n.record = &record
 	n.events = append(n.events, "record "+record.Phase)
 	return nil
@@ -717,5 +724,30 @@ func TestAnEndThenAStartLeavesTheDownloadsPaused(t *testing.T) {
 		if strings.LastIndex(got, "downloads paused") < strings.LastIndex(got, "downloads continue") {
 			t.Fatalf("the downloads run in maintenance: %s", got)
 		}
+	})
+}
+
+// A database that refuses the record once must not leave the node entering its
+// maintenance for good: an update waits for it, and nobody can end it.
+func TestAMaintenanceTheDatabaseRefusedIsEnteredOnTheNextTry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		node := &fakeNode{setFailures: 2}
+		entered := make(chan struct{}, 1)
+		controller := newController(node)
+		controller.dependencies.Entered = func() { entered <- struct{}{} }
+		if _, err := controller.StartForUpdate(t.Context(), "3.2.0"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(defaultGracePeriod + 5*time.Minute)
+		synctest.Wait()
+		select {
+		case <-entered:
+		default:
+			t.Fatal("the node never entered maintenance, so its update waits for good")
+		}
+		if record, _ := node.Maintenance(t.Context()); record == nil || record.Phase != state.MaintenancePhaseIn {
+			t.Fatalf("record = %+v, want in maintenance", record)
+		}
+		controller.Close()
 	})
 }

@@ -102,6 +102,7 @@ either finishes the job or reports. Three cases, by when the process dies:
 |---|---|---|
 | before the switch | the old version restarts; the persisted pin retries the update | yes, when the retry reproduces a defect-class failure |
 | after the switch, new version runs but never healthy | the pending-switch watch rolls back after the window | yes, with the rolled-back row and both versions |
+| after the switch, new version crashes again and again before the window ends | its fifth start rolls back before it does anything else; the old version sends the rolled-back notice | yes, by the surviving reader |
 | after the switch, new version never reaches its first line | nothing of it executes; systemd's start limit gives up | the surviving reader reports the absence (below) — the break-glass corner stays documented |
 
 The instrument for the last two rows is the **boot record**: the new
@@ -176,8 +177,11 @@ The mechanics:
    snapshot always means no migration ran, and a plain code rollback is
    already byte-exact.
 2. **The surviving version restores, never the failing one.** The old
-   version's startup finds the pending-switch marker together with the
-   snapshot file, restores its own pre-migration state (discarding any
+   version's startup finds that it took over from a failed release (the
+   rollback's record, or a pending-switch marker that names another release)
+   and that the database has a newer schema than its own, restores its own
+   pre-migration state from the snapshot (a database it can run on is left
+   alone, so an older snapshot never replaces newer data; discarding any
    stale `-wal`/`-shm` beside the database — a snapshot restored into a
    live WAL is a corrupted view), records the restoration as a ledger row
    and a notice naming both versions, then runs. Even the cannot-execute

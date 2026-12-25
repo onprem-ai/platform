@@ -43,6 +43,7 @@ function machine(overrides: Partial<ControlPlaneMachineView> = {}): ControlPlane
     update_available: '3.3.0-rc.2',
     update_available_reason: null,
     status: null,
+    status_message: null,
     update_unavailable_reason: null,
     update_step_reason: null,
     ...overrides,
@@ -174,6 +175,34 @@ describe('ControlPlaneSoftwareUpdateCard', () => {
     expect(wrapper.get('[data-testid="control-plane-update-progress"]').text()).toContain(
       'the control plane keeps serving',
     )
+  })
+
+  it('reads the machines again when the status records how the last update ended', async () => {
+    // The update ended while no page was open: the machines were read before the status
+    // recorded its outcome.
+    let recorded = false
+    statusGet.mockImplementation(() => {
+      recorded = true
+      return Promise.resolve({
+        data: status({
+          attempts: [{
+            control_plane_software_update_request_id: 'r1', from_version: '3.3.0-rc.0',
+            target_version: '3.3.0-rc.1', requested_by: null, requested_at: '2026-09-29T00:00:00Z',
+            outcome: 'healthy', outcome_message: null, finished_at: '2026-09-29T00:05:00Z', error_report_id: null,
+          }],
+        }),
+      })
+    })
+    const answer = vi.mocked(axios.get).getMockImplementation()!
+    vi.mocked(axios.get).mockImplementation((url: string) => {
+      machinesAnswer = [machine({ status: recorded ? 'Updated' : 'Updating' })]
+      return answer(url)
+    })
+    const wrapper = mountCard()
+    await vi.waitFor(() =>
+      expect(wrapper.get('[data-testid="control-plane-machines-row-cp-1"]').text()).toContain('Updated'),
+    )
+    wrapper.unmount()
   })
 
   it('starts the update with the offer exactly as offered, after confirming', async () => {

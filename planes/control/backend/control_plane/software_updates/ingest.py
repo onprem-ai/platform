@@ -13,7 +13,7 @@ outcome.
 import logging
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from control_plane.log_expectations import log_expected_exception
 
 from sqlalchemy import func, select
@@ -155,6 +155,17 @@ class SoftwareUpdateIngester:
             await database_session.commit()
         await self._software_update_bus.publish(record)
         return withdrawn
+
+
+def occurred_on_the_control_planes_clock(
+    occurred_at: datetime | None, sent_at: datetime | None, received_at: datetime
+) -> datetime:
+    """When a notice happened, on the control plane's clock, so it compares with the
+    request it answers whatever the node's clock says. The node's clock gives only how
+    long the node held the notice back, both moments being its own."""
+    if occurred_at is None or sent_at is None:
+        return received_at
+    return received_at - max(sent_at - occurred_at, timedelta(0))
 
 
 async def latest_software_update_event_sequence(

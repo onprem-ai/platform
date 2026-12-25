@@ -85,12 +85,16 @@ class UpdateSidecarUnavailable(Exception):
     """The update-sidecar did not answer, with the whole reason.
 
     ``answered`` is False when nothing answered at all (refused, timed out), True when
-    the sidecar answered with a failure of its own.
+    the sidecar answered with a failure of its own. ``still_working`` is True when the
+    sidecar took the request and did not answer in time: it goes on with it.
     """
 
-    def __init__(self, message: str, *, answered: bool = True) -> None:
+    def __init__(
+        self, message: str, *, answered: bool = True, still_working: bool = False
+    ) -> None:
         super().__init__(message)
         self.answered = answered
+        self.still_working = still_working
 
 
 class UpdateSidecarClient:
@@ -134,6 +138,7 @@ class UpdateSidecarClient:
                 f"the control plane's updater did not answer "
                 f"({type(error).__name__}): {error}",
                 answered=False,
+                still_working=isinstance(error, httpx.ReadTimeout),
             ) from error
         try:
             answer = response.json()
@@ -338,6 +343,21 @@ async def record_finished_update(
 #: whose job is gone is closed: the job is created after the request row is written.
 UPDATE_JOB_START_GRACE = timedelta(minutes=2)
 
+#: The same for a request the machine's status names nothing about: the machine may
+#: still download the program that runs the update, for up to 10 minutes (the timeout
+#: of ``proxy_request`` in planes/control/update-sidecar/update_sidecar.py).
+UPDATE_JOB_DOWNLOAD_GRACE = timedelta(minutes=12)
+
+#: What the page shows meanwhile.
+UPDATE_STARTING_MESSAGE = "The control plane's machine downloads the program that runs the update."
+
+#: How long a step after the download may take before the page says that it takes too
+#: long. A warning only: stopping a database update or a switch halfway does more harm.
+#: The download itself ends by its own limit (pullStallLimit in
+#: planes/control/ctl/internal/engine/command.go).
+UPDATE_STEP_WARNING_AFTER = timedelta(minutes=30)
+_WARNED_PHASES = frozenset({"migrating", "switching", "verifying"})
+
 UPDATE_JOB_GONE_CODE = "control-plane-update-job-gone"
 
 #: How long a silent updater is taken for the update's own restart: the update-job
@@ -423,7 +443,8 @@ async def close_updates_without_a_job(
     "Updating" with nothing running. The message says what the operator does next and
     names the last lines of the update's log when the machine has them.
 
-    A request is judged only after UPDATE_JOB_START_GRACE, and only when the sidecar
+    A request is judged only after UPDATE_JOB_START_GRACE (UPDATE_JOB_DOWNLOAD_GRACE when
+    the machine's status does not name it), never while that status is unreadable, and only when the sidecar
     reports on its job (the status file names it, from the job's first status, queued,
     before it waits for anything) or reports no status file at all.
 
@@ -440,6 +461,8 @@ async def close_updates_without_a_job(
     ).all()
     if not rows:
         return
+    if sidecar_status.get("update_status_error") is not None:
+        return
     update_status = sidecar_status.get("update_status")
     named_request = update_status.get("update_request_id") if isinstance(update_status, dict) else None
     job = sidecar_status.get("update_job")
@@ -448,9 +471,10 @@ async def close_updates_without_a_job(
     closures: list[tuple[uuid.UUID, str, str, str, str]] = []
     for row in rows:
         requested_at = row.requested_at if row.requested_at.tzinfo else row.requested_at.replace(tzinfo=UTC)
-        if now - requested_at < UPDATE_JOB_START_GRACE:
-            continue
         request_id = str(row.control_plane_software_update_request_id)
+        grace = UPDATE_JOB_START_GRACE if request_id == named_request else UPDATE_JOB_DOWNLOAD_GRACE
+        if now - requested_at < grace:
+            continue
         tail = ""
         if request_id == named_request:
             if not _job_is_gone(sidecar_status, row.control_plane_software_update_request_id):
@@ -527,6 +551,65 @@ async def close_updates_without_a_job(
         logger.warning("%s (error report %s)", message, error_report_id)
 
 
+async def _starting_update(
+    database_session: AsyncSession, update_status: dict[str, Any] | None
+) -> ControlPlaneSoftwareUpdateProgress | None:
+    """A request the machine accepted and its status does not name yet: the program that
+    runs the update is still being downloaded. ``close_updates_without_a_job`` ends it."""
+    row = await database_session.scalar(
+        select(ControlPlaneSoftwareUpdateRequestRow)
+        .where(ControlPlaneSoftwareUpdateRequestRow.outcome.is_(None))
+        .order_by(ControlPlaneSoftwareUpdateRequestRow.requested_at.desc())
+        .limit(1)
+    )
+    if row is None:
+        return None
+    request_id = row.control_plane_software_update_request_id
+    if (update_status or {}).get("update_request_id") == str(request_id):
+        return None
+    return ControlPlaneSoftwareUpdateProgress(
+        control_plane_software_update_request_id=request_id,
+        phase="queued",
+        message=UPDATE_STARTING_MESSAGE,
+        updated_at=row.requested_at.isoformat(),
+    )
+
+
+def _unreadable_status_reason(sidecar_status: dict[str, Any]) -> str | None:
+    """Why no update can start while the machine's update status is unreadable, with the
+    way out; None when it is readable."""
+    error = sidecar_status.get("update_status_error")
+    if error is None:
+        return None
+    return (
+        "The control plane cannot be updated from here now.\n"
+        f"Cause: {error}\n"
+        "Fix: on the control plane's machine:\n"
+        "1. Check that no update runs and the control plane is healthy: sudo onprem-ai-ctl doctor\n"
+        "2. Move the file away: sudo mv /var/lib/onprem-ai/control-plane/state/update-status.json "
+        "/var/lib/onprem-ai/control-plane/state/update-status.unreadable\n"
+        "3. Start the update again on this page."
+    )
+
+
+def _step_warning(phase: str, updated_at: str, request_id: uuid.UUID) -> str:
+    """The sentence added to a step that takes too long; empty before that."""
+    if phase not in _WARNED_PHASES:
+        return ""
+    try:
+        since = datetime.fromisoformat(updated_at)
+    except ValueError:
+        return ""
+    taken = datetime.now(UTC) - (since if since.tzinfo else since.replace(tzinfo=UTC))
+    if taken < UPDATE_STEP_WARNING_AFTER:
+        return ""
+    return (
+        f" This step has taken {int(taken.total_seconds() // 60)} minutes, longer than it should. "
+        "Do not restart the machine. Check it there: sudo onprem-ai-ctl doctor. The update's log is "
+        f"/var/lib/onprem-ai/control-plane/state/updates/{request_id}.log."
+    )
+
+
 def _in_progress(update_status: dict[str, Any] | None) -> ControlPlaneSoftwareUpdateProgress | None:
     if not update_status or update_status.get("phase") not in IN_FLIGHT_PHASES:
         return None
@@ -537,7 +620,8 @@ def _in_progress(update_status: dict[str, Any] | None) -> ControlPlaneSoftwareUp
     return ControlPlaneSoftwareUpdateProgress(
         control_plane_software_update_request_id=request_id,
         phase=str(update_status["phase"]),
-        message=str(update_status.get("message", "")),
+        message=str(update_status.get("message", ""))
+        + _step_warning(str(update_status["phase"]), str(update_status.get("updated_at", "")), request_id),
         updated_at=str(update_status.get("updated_at", "")),
     )
 
@@ -572,6 +656,7 @@ async def read_control_plane_software_update_status(
     the running update's phase, and the last attempts."""
     installed_version = installed_build_version()
     in_progress: ControlPlaneSoftwareUpdateProgress | None = None
+    unreadable_reason: str | None = None
     if sidecar is not None:
         try:
             sidecar_status = await sidecar.read_status()
@@ -611,6 +696,9 @@ async def read_control_plane_software_update_status(
         await close_updates_without_a_job(database_session, sidecar_status)
         if in_progress is not None and _job_is_gone(sidecar_status, in_progress.control_plane_software_update_request_id):
             in_progress = None
+        unreadable_reason = _unreadable_status_reason(sidecar_status)
+        if in_progress is None and unreadable_reason is None:
+            in_progress = await _starting_update(database_session, update_status)
     offered: ControlPlaneSoftwareUpdateOffer | None = None
     offer_unavailable_reason: str | None = None
     if in_progress is None:
@@ -622,7 +710,8 @@ async def read_control_plane_software_update_status(
         installed_version=installed_version,
         offered=offered,
         offer_unavailable_reason=offer_unavailable_reason,
-        update_unavailable_reason=update_unavailable_reason(
+        update_unavailable_reason=unreadable_reason
+        or update_unavailable_reason(
             sidecar_present=sidecar is not None,
             in_progress=in_progress,
             offered=offered,
@@ -630,6 +719,22 @@ async def read_control_plane_software_update_status(
         ),
         in_progress=in_progress,
         attempts=await _attempts(database_session),
+    )
+
+
+def _started_attempt(
+    row: ControlPlaneSoftwareUpdateRequestRow, requested_by: str
+) -> ControlPlaneSoftwareUpdateAttempt:
+    return ControlPlaneSoftwareUpdateAttempt(
+        control_plane_software_update_request_id=row.control_plane_software_update_request_id,
+        from_version=row.from_version,
+        target_version=row.target_version,
+        requested_by=requested_by,
+        requested_at=row.requested_at,
+        outcome=None,
+        outcome_message=None,
+        finished_at=None,
+        error_report_id=None,
     )
 
 
@@ -661,6 +766,9 @@ async def request_control_plane_software_update(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Could not start the control plane's update: {error}. Nothing was changed; try again in a moment.",
         ) from error
+    unreadable_reason = _unreadable_status_reason(sidecar_status)
+    if unreadable_reason is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=unreadable_reason)
     running = sidecar_status.get("update_job") or {}
     current = sidecar_status.get("update_status") or {}
     # A status left in flight by an update whose process is gone (it ended without
@@ -672,9 +780,13 @@ async def request_control_plane_software_update(
         and running.get("update_request_id") == current.get("update_request_id")
         and not running.get("running")
     )
-    if job_gone:
-        await close_updates_without_a_job(database_session, sidecar_status)
-    if running.get("running") or (current.get("phase") in IN_FLIGHT_PHASES and not job_gone):
+    await record_finished_update(database_session, current)
+    await close_updates_without_a_job(database_session, sidecar_status)
+    if (
+        running.get("running")
+        or (current.get("phase") in IN_FLIGHT_PHASES and not job_gone)
+        or await _starting_update(database_session, current) is not None
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
@@ -755,6 +867,11 @@ async def request_control_plane_software_update(
             row.control_plane_software_update_request_id,
         )
     except UpdateSidecarUnavailable as error:
+        if error.still_working:
+            # The machine still downloads the program that runs the update: the row stays
+            # open, and the status reads what comes of it.
+            logger.info("The control plane's update to %s starts slowly: %s", row.target_version, error)
+            return _started_attempt(row, administrator.username)
         row.outcome = "failed"
         row.outcome_message = f"The update could not be started: {error}"
         row.finished_at = datetime.now(UTC)
@@ -766,15 +883,4 @@ async def request_control_plane_software_update(
                 f"started: {error}. Nothing was changed; try again in a moment."
             ),
         ) from error
-    return ControlPlaneSoftwareUpdateAttempt(
-        control_plane_software_update_request_id=row.control_plane_software_update_request_id,
-        from_version=row.from_version,
-        target_version=row.target_version,
-        requested_by=administrator.username,
-        requested_at=row.requested_at,
-        outcome=None,
-        outcome_message=None,
-        finished_at=None,
-        error_report_id=None,
-    )
-
+    return _started_attempt(row, administrator.username)

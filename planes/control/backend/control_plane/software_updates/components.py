@@ -24,7 +24,6 @@ requests and notices. Nothing is copied, and nothing here decides an update.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
@@ -41,8 +40,11 @@ from control_plane.models import (
     ControlPlaneEndpointRow,
     ControlPlaneNodeRow,
     ControlPlaneSoftwareUpdateRequestRow,
-    InferenceNodeSoftwareUpdateRequestRow,
-    SoftwareUpdateNoticeRow,
+)
+from control_plane.software_updates.attempt import (
+    UPDATE_PHASE_LABELS,
+    newest_software_update_attempt_status,
+    update_is_running_reason,
 )
 from control_plane.software_updates.control_plane_updates import (
     NO_UPDATE_SIDECAR_REASON,
@@ -51,7 +53,6 @@ from control_plane.software_updates.control_plane_updates import (
 from control_plane.software_updates.routes import (
     REINSTALL_NEXT_STEP,
     DistributionServiceClient,
-    TERMINAL_SOFTWARE_UPDATE_PHASES,
     _distribution_service_client,
     ask_next_update_or_reason,
     inference_node_offer_from,
@@ -65,22 +66,6 @@ from control_plane.software_updates.update_api import GetNextUpdateAnswer
 router = APIRouter(prefix="/api/v1/software-updates", tags=["software updates"])
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
-
-#: The update phases in operator words, for the Status column; both planes share them.
-UPDATE_PHASE_LABELS = {
-    "queued": "Waiting to start",
-    "downloading": "Downloading",
-    "verifying": "Verifying",
-    "installing": "Installing",
-    "migrating": "Updating the database",
-    "switching": "Restarting",
-    "healthy": "Updated",
-    "rolled-back": "Rolled back",
-    "failed": "Update failed",
-}
-
-#: The phases of an update still running.
-_IN_FLIGHT_PHASES = frozenset({"queued", "downloading", "verifying", "installing", "migrating", "switching"})
 
 
 class SoftwareComponentView(BaseModel):
@@ -104,6 +89,9 @@ class SoftwareComponentView(BaseModel):
     #: The update's state in operator words: the running phase, the last outcome, or
     #: None when this component was never updated from here.
     status: str | None
+    #: What happened and the next step, for an update that did not reach its release;
+    #: None otherwise.
+    status_message: str | None
     #: Why Update cannot run now, in operator words; None when it can.
     update_unavailable_reason: str | None
 
@@ -197,7 +185,10 @@ async def _control_plane_machines(
     )
     # The control plane updates as one deployment: its last update is every machine's.
     status: str | None = None
+    status_message: str | None = None
     if latest_request is not None:
+        if latest_request.outcome not in (None, "healthy"):
+            status_message = latest_request.outcome_message
         status = (
             UPDATE_PHASE_LABELS.get(latest_request.outcome, latest_request.outcome)
             if latest_request.outcome is not None
@@ -242,38 +233,12 @@ async def _control_plane_machines(
                 update_available=update_available,
                 update_available_reason=update_available_reason,
                 status=status,
+                status_message=status_message,
                 update_unavailable_reason=unavailable,
                 update_step_reason=offer.step_reason,
             )
         )
     return views
-
-
-async def _inference_node_status(
-    database_session: AsyncSession, inference_node_id: uuid.UUID
-) -> tuple[str | None, bool]:
-    """The node's update status in operator words, and whether an update is in flight:
-    the phases reported since its last update request."""
-    latest_request_at: datetime | None = await database_session.scalar(
-        select(func.max(InferenceNodeSoftwareUpdateRequestRow.requested_at)).where(
-            InferenceNodeSoftwareUpdateRequestRow.inference_node_id == inference_node_id
-        )
-    )
-    if latest_request_at is None:
-        return None, False
-    latest_phase = await database_session.scalar(
-        select(SoftwareUpdateNoticeRow.phase)
-        .where(
-            SoftwareUpdateNoticeRow.inference_node_id == inference_node_id,
-            SoftwareUpdateNoticeRow.occurred_at >= latest_request_at,
-        )
-        .order_by(SoftwareUpdateNoticeRow.occurred_at.desc())
-        .limit(1)
-    )
-    if latest_phase is None:
-        return "Requested", True
-    in_flight = latest_phase not in TERMINAL_SOFTWARE_UPDATE_PHASES
-    return UPDATE_PHASE_LABELS.get(latest_phase, latest_phase), in_flight
 
 
 async def _inference_nodes(
@@ -291,9 +256,10 @@ async def _inference_nodes(
         update_available_reason = (
             None if update_available is not None else (offer.reason or "Up to date")
         )
-        status, in_flight = await _inference_node_status(
-            database_session, uuid.UUID(str(node.inference_node_id))
+        attempt = await newest_software_update_attempt_status(
+            database_session, uuid.UUID(str(node.inference_node_id)), current_version or ""
         )
+        update_running = update_is_running_reason(node.display_name, attempt)
         reinstall_reason = (
             (offer.reason or f"{REINSTALL_NEXT_STEP} to install {update_available}.")
             if offer.update_method == "reinstall"
@@ -306,8 +272,8 @@ async def _inference_nodes(
                 f"Inference node {node.display_name} is not connected to the control plane, "
                 "so it cannot receive an update now."
             )
-        elif in_flight:
-            unavailable = f"An update of inference node {node.display_name} is running."
+        elif update_running is not None:
+            unavailable = update_running
         elif update_available is None:
             unavailable = update_available_reason
         else:
@@ -329,7 +295,8 @@ async def _inference_nodes(
                 current_version=current_version,
                 update_available=update_available,
                 update_available_reason=update_available_reason,
-                status=status,
+                status=attempt.label if attempt is not None else None,
+                status_message=attempt.message if attempt is not None else None,
                 update_unavailable_reason=unavailable,
                 connection_status=node.connection_status,
                 operator_connection_status=node.operator_connection_status,

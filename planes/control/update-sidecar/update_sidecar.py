@@ -313,7 +313,13 @@ def read_status() -> dict[str, Any]:
     The update-job is found through the proxy by the request id its status file names,
     so the sidecar writes nothing: it mounts the state directory read-only.
     """
-    update_status = read_json_file(STATE_DIRECTORY / "update-status.json")
+    update_status: dict[str, Any] | None = None
+    update_status_error: str | None = None
+    try:
+        update_status = read_json_file(STATE_DIRECTORY / "update-status.json")
+    except UpdateRefused as unreadable:
+        # Answered, not refused: the page still reads the rest and says how to go on.
+        update_status_error = unreadable.message
     job_state: dict[str, Any] | None = None
     request_id = update_status.get("update_request_id") if update_status else None
     log_tail: str | None = None
@@ -325,6 +331,7 @@ def read_status() -> dict[str, Any]:
         # backend mounts alone (onprem-ai-ctl's Layout.ReleaseFile).
         "installed": read_json_file(STATE_DIRECTORY / "installed-release" / "release.json"),
         "update_status": update_status,
+        "update_status_error": update_status_error,
         "update_job": job_state,
         "update_log_tail": log_tail,
     }

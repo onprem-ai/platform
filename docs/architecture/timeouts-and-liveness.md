@@ -206,6 +206,46 @@ that is updating (`node_liveness_series.py` `counts_as_heard_from`), so a planne
 restart never pages. A node past the window writes 0 and the alert fires 15 minutes
 later, as for any other node.
 
+### A software update always ends
+
+No update stays "running" for good, and none blocks the next one. How an inference
+node's update stands is one rule (`software_updates/attempt.py`), read by the Updates
+page, the "Software update…" dialog, the request route and the update history:
+
+- The node reports the requested release: the update is done, whether or not its last
+  notice arrived.
+- The node reported an end (`healthy`, `failed`, `rolled-back`): that is the outcome.
+- The control plane was updated meanwhile and no longer sends the requested release: not
+  finished.
+- No progress for the update window above (900 s): not finished. The page says what was
+  last seen, and Update works again.
+
+A notice is placed on the control plane's clock when it arrives: the node's clock gives
+only how long the node held it back (`ingest.py` `occurred_on_the_control_planes_clock`),
+so two machines' clocks are never compared.
+
+On the inference node:
+
+| What | Limit | Then |
+|---|---|---|
+| A release download that receives nothing (`updater/stall.go` `downloadStallLimit`) | 1 min of silence | the attempt is tried again, 3 in all, then `failed` |
+| A release that runs but is not healthy (the pending-switch watch) | 120 s | rolled back |
+| A release that crashes before that (`updater/unproven.go` `MaximumUnprovenStarts`) | 5 starts | rolled back, by the first thing a start does |
+| The stop that ends in the new release (`cmd/onprem-ai-node/failed_release.go` `restartStopLimit`) | 3 min | the process exits |
+| The step into maintenance while the database refuses it (`maintenance.go` `enterRetryDelay`) | tried again after 5 s, up to 1 min apart | one error report for the streak |
+
+The download is bounded by silence, not in total: a slow connection may take its time.
+A release whose program cannot run at all reaches no code of its own and stays the
+manual step.
+
+In the control plane's own update:
+
+| What | Limit | Then |
+|---|---|---|
+| The image download reports nothing (`ctl/internal/engine/command.go` `pullStallLimit`) | 10 min of silence | the update stops; nothing was changed |
+| The machine downloads the program that runs the update (`UPDATE_JOB_DOWNLOAD_GRACE`) | 12 min, longer than the update-sidecar's own 10 | the request is closed as failed |
+| The database update, the switch or the health check (`UPDATE_STEP_WARNING_AFTER`) | 30 min | a warning with the next step, never a stop: ending one of these halfway does more harm than waiting |
+
 ### The root programs' answer
 
 When a release changes a program the inference node runs as root, the node's update

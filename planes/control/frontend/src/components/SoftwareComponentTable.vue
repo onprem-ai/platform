@@ -62,7 +62,14 @@
           >{{ row.update_available_reason === 'Up to date' ? 'Up to date' : 'N/A' }}</span>
         </TableCell>
         <TableCell class="text-xs text-muted-foreground">
-          <slot name="status" :row="row">{{ row.status ?? 'N/A' }}</slot>
+          <div class="flex items-center gap-1">
+            <slot name="status" :row="row">{{ row.status ?? 'N/A' }}</slot>
+            <InfoHint
+              v-if="row.status_message !== null"
+              :text="row.status_message"
+              :data-testid="`${testId}-status-message-${rowKey(row)}`"
+            />
+          </div>
         </TableCell>
         <slot name="extra-cells" :row="row" />
         <TableCell class="text-right">

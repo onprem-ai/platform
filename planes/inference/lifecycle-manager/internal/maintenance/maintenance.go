@@ -441,8 +441,26 @@ func (c *Controller) startWorkLocked(ends time.Time, reason string) {
 		if workContext.Err() != nil {
 			return // the maintenance ended, or the node stops
 		}
-		if err := c.enterMaintenance(workContext, c.life, reason); err != nil && c.life.Err() == nil {
-			c.report(workContext, fmt.Errorf("could not stop everything for the maintenance: %w", err))
+		// A database that could not be read or written leaves the node entering
+		// its maintenance, and an update waiting for it: it is tried again until
+		// the node is in maintenance, or the maintenance ended. One report covers
+		// the streak.
+		delay := enterRetryDelay
+		for reported := false; ; {
+			err := c.enterMaintenance(workContext, c.life, reason)
+			if err != nil && c.life.Err() == nil && !reported {
+				reported = true
+				c.report(workContext, fmt.Errorf("could not stop everything for the maintenance: %w", err))
+			}
+			if !errors.Is(err, errNotEntered) {
+				return
+			}
+			select {
+			case <-workContext.Done():
+				return // the maintenance ended, or the node stops
+			case <-time.After(delay):
+			}
+			delay = min(2*delay, enterRetryMaximumDelay)
 		}
 	}()
 }
@@ -476,6 +494,17 @@ func (c *Controller) takeWorkLocked() (context.CancelFunc, chan struct{}) {
 	return cancel, done
 }
 
+// errNotEntered: the node's database refused the step into maintenance, so the
+// node is still entering it.
+var errNotEntered = errors.New("the inference node could not record that it is in maintenance")
+
+// enterRetryDelay is the first wait before the step into maintenance is tried
+// again; it doubles up to enterRetryMaximumDelay.
+const (
+	enterRetryDelay        = 5 * time.Second
+	enterRetryMaximumDelay = time.Minute
+)
+
 // enterMaintenance stops what still runs and records in-maintenance, unless
 // the maintenance ended meanwhile. The jobs stop first (a job's container is
 // on its replica's network); the replicas then stop under the Stopped hold,
@@ -496,10 +525,14 @@ func (c *Controller) enterMaintenance(ctx, stopContext context.Context, reason s
 	}
 	c.mu.Lock()
 	record, err := c.dependencies.Store.Maintenance(context.WithoutCancel(ctx))
-	if err != nil || record == nil || record.Phase != state.MaintenancePhaseEntering {
+	if err != nil {
+		c.mu.Unlock()
+		return errors.Join(append(failures, errNotEntered, err)...)
+	}
+	if record == nil || record.Phase != state.MaintenancePhaseEntering {
 		c.mu.Unlock()
 		// Ended while the node stopped its jobs: the replicas keep running.
-		return errors.Join(append(failures, err)...)
+		return errors.Join(failures...)
 	}
 	record.Phase = state.MaintenancePhaseIn
 	record.GracePeriodEndsAt = nil
@@ -510,7 +543,7 @@ func (c *Controller) enterMaintenance(ctx, stopContext context.Context, reason s
 	}
 	if err := c.dependencies.Store.SetMaintenance(context.WithoutCancel(ctx), *record, auditRecord); err != nil {
 		c.mu.Unlock()
-		return errors.Join(append(failures, fmt.Errorf("could not record that the node is in maintenance: %w", err))...)
+		return errors.Join(append(failures, errNotEntered, err)...)
 	}
 	// Recorded with the record, under mu: an end clears both after this, so
 	// its None is the last hold set, and the last applied.

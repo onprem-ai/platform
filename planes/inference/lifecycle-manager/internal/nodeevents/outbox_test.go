@@ -490,17 +490,49 @@ func TestHighestAppendedSequenceSurvivesRetentionTrims(t *testing.T) {
 	}
 }
 
-func TestDeliverEventsFromACursorAboveEverythingAppended(t *testing.T) {
-	outbox, _ := openOutbox(t)
-	if _, err := outbox.Append(context.Background(), replicaEvent("event-1"), PayloadKindReplicaEvent, time.Now().UTC()); err != nil {
-		t.Fatalf("Append() error = %v, want nil", err)
+// TestARebuiltDatabaseSendsEveryEventItHoldsAboveTheControlPlanesCursor: the
+// control plane's cursor names events of the database this node had before it was
+// rebuilt. Nothing it still holds counts as stored, and the stream numbers on above
+// the cursor, so the control plane's highest sequence never hides an event again.
+func TestARebuiltDatabaseSendsEveryEventItHoldsAboveTheControlPlanesCursor(t *testing.T) {
+	outbox, store := openOutbox(t)
+	appendReplicaEvents(t, outbox, "event-1", "event-2")
+
+	sent := deliverAboveCursor(t, outbox, 42, 2)
+	for index, event := range sent {
+		wantID, wantSequence := fmt.Sprintf("event-%d", index+1), uint64(43+index)
+		if event.GetEventId() != wantID || event.GetInferenceServiceReplicaEvent().GetEventSequence() != wantSequence {
+			t.Fatalf("event %d = %s at %d, want %s at %d", index, event.GetEventId(),
+				event.GetInferenceServiceReplicaEvent().GetEventSequence(), wantID, wantSequence)
+		}
 	}
-	// The machinery clamps a cursor above the highest appended sequence:
-	// nothing is sent (the warning is logged), and the loop settles into
-	// its wait instead of replaying below the cursor.
-	replay := deliverAboveCursor(t, outbox, 99, 0)
-	if len(replay) != 0 {
-		t.Fatalf("replay = %d events, want none above a cursor past everything appended", len(replay))
+	unacknowledged, err := store.CountUnacknowledgedNodeEvents(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unacknowledged != 2 {
+		t.Fatalf("unacknowledged = %d, want 2: the control plane never said it holds these events", unacknowledged)
+	}
+	next, err := outbox.Append(t.Context(), replicaEvent("event-3"), PayloadKindReplicaEvent, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next != 45 {
+		t.Fatalf("the next event got sequence %d, want 45, above everything the control plane holds", next)
+	}
+}
+
+// TestARebuiltDatabaseSendsEventsAnEarlierReleaseMarkedAsStored: a release that
+// took the old cursor for its own marked events as stored that the control plane
+// never got. They are sent; the control plane ignores the ones it holds by their id.
+func TestARebuiltDatabaseSendsEventsAnEarlierReleaseMarkedAsStored(t *testing.T) {
+	outbox, store := openOutbox(t)
+	appendReplicaEvents(t, outbox, "event-1", "event-2")
+	if err := store.AcknowledgeNodeEventsUpTo(t.Context(), PayloadKindReplicaEvent, 42, retention); err != nil {
+		t.Fatal(err)
+	}
+	if sent := deliverAboveCursor(t, outbox, 42, 2); sent[0].GetEventId() != "event-1" {
+		t.Fatalf("first event = %s, want event-1", sent[0].GetEventId())
 	}
 }
 

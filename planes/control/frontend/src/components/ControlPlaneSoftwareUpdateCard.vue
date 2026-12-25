@@ -238,12 +238,24 @@ function formatTimestamp(value: string): string {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
 }
 
+/** What the machines' rows show of the last update: its phase, and how it ended. */
+function lastUpdateOf(value: ControlPlaneSoftwareUpdateStatus | null): string {
+  const attempt = value?.attempts[0]
+  return JSON.stringify([
+    value?.in_progress?.phase ?? null,
+    attempt?.control_plane_software_update_request_id ?? null,
+    attempt?.outcome ?? null,
+  ])
+}
+
 async function refreshStatus(): Promise<void> {
   try {
-    const previousPhase = status.value?.in_progress?.phase ?? null
+    const previousUpdate = lastUpdateOf(status.value)
     status.value = await fetchControlPlaneSoftwareUpdateStatus()
-    // A running update started or finished: the machines' rows changed with it.
-    if ((status.value.in_progress?.phase ?? null) !== previousPhase) void refreshMachines()
+    // An update started, moved on or ended: the machines' rows changed with it. The
+    // first status counts too: reading it may have recorded the end of an update the
+    // machines were read without.
+    if (lastUpdateOf(status.value) !== previousUpdate) void refreshMachines()
     errorMessage.value = null
     restarting.value = false
     silentSince = null

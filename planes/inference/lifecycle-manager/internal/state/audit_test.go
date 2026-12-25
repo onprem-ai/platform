@@ -466,6 +466,15 @@ func TestTheLedgerDeliversThroughTheUnifiedMachinery(t *testing.T) {
 	}
 }
 
+// TestAnAuditCursorAboveTheLedgerIsRefusedAndAcknowledgesNothing: a cursor of a
+// ledger this node no longer has must not mark this ledger's records delivered.
+func TestAnAuditCursorAboveTheLedgerIsRefusedAndAcknowledgesNothing(t *testing.T) {
+	stream := audit.NewDeliveryStream(openAuditStore(t), nil)
+	if _, err := stream.ReplayAbove(t.Context(), 1_000_000); err == nil || !strings.Contains(err.Error(), "1000000") {
+		t.Fatalf("ReplayAbove() error = %v, want a refusal naming the cursor", err)
+	}
+}
+
 // TestAPhaseTransitionReturnsTheEventsSequenceNotTheLedgerRows pins the
 // defect this change fixes: the sequence was read after the audit insert,
 // so it named the ledger row's rowid — the two AUTOINCREMENT counters

@@ -31,6 +31,14 @@ from control_plane.outbound_http import (
     certificate_failure_layout,
     external_http_client,
 )
+from control_plane.model_weights import announce_desired_state_change
+from control_plane.software_updates.attempt import (
+    TERMINAL_SOFTWARE_UPDATE_PHASES,
+    newest_attempt_status,
+    replaced_attempt_status,
+    running_update_reason,
+    sent_release,
+)
 from control_plane.software_updates.domain import software_update_unavailable_reason
 from control_plane.software_updates.release_version import ReleaseVersion
 from control_plane.software_updates.update_api import (
@@ -263,6 +271,13 @@ class SoftwareUpdateOffer(BaseModel):
             "keeps the models running."
         ),
     )
+    update_unavailable_reason: str | None = Field(
+        default=None,
+        description=(
+            "Why a request for this node is refused now: an update of it is running. Null "
+            "when none runs."
+        ),
+    )
 
 
 class SoftwareUpdateAttemptPhase(BaseModel):
@@ -276,8 +291,7 @@ class SoftwareUpdateAttemptPhase(BaseModel):
 class SoftwareUpdateAttempt(BaseModel):
     """One update attempt, assembled from three existing facts: the request
     row's who and pin, the notices' ordered phases, and the attempt's
-    outcome -- the last terminal phase, or None while it is in flight.
-    Never a second copy of any fact.
+    outcome as ``attempt.py`` decides it. Never a second copy of any fact.
     """
 
     inference_node_id: uuid.UUID
@@ -285,7 +299,15 @@ class SoftwareUpdateAttempt(BaseModel):
     requested_by: str | None
     requested_at: datetime
     phases: list[SoftwareUpdateAttemptPhase]
-    outcome: str | None
+    outcome: str | None = Field(
+        description=(
+            "healthy, failed, rolled-back, or unfinished (the node reported no end and "
+            "none can come); null while the update runs."
+        )
+    )
+    outcome_message: str | None = Field(
+        description="Why the attempt did not reach its release; null otherwise."
+    )
 
 
 class SoftwareUpdateAttemptListResponse(BaseModel):
@@ -643,6 +665,7 @@ async def read_available_software_update(
             offer.reason if offer.update_method == "in-place-with-maintenance" else None
         ),
         reinstall_reason=offer.reason if offer.update_method == "reinstall" else None,
+        update_unavailable_reason=await running_update_reason(database_session, inference_node),
     )
 
 
@@ -662,7 +685,8 @@ async def request_software_update(
     it is pinned (the manifest's bytes must hash to the offered digest and
     name the offered version), the supported-version range is enforced with
     the operator-facing reason, and the pin lands in PostgreSQL as the node's
-    desired release -- the next desired state the node accepts carries it.
+    desired release -- the next desired state the node accepts carries it. Refused
+    while an update of the node runs.
     """
     inference_node = await database_session.get(
         InferenceNodeRow, update_request.inference_node_id
@@ -690,6 +714,9 @@ async def request_software_update(
                 "removed and cannot receive a software update."
             ),
         )
+    running_reason = await running_update_reason(database_session, inference_node)
+    if running_reason is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=running_reason)
     await end_transaction_before_waiting(database_session)
     await verified_release_manifest(
         distribution_service_client,
@@ -784,33 +811,15 @@ async def request_software_update(
         desired_release.requested_at = datetime.now(UTC)
         desired_release.requested_by_user_id = requested_by_user_id
     await database_session.commit()
-    # The pin advances the desired state exactly as any other desired fact
-    # does: the next built revision carries it to the node.
-    inference_management_service = getattr(
-        request.app.state, "inference_management_service", None
-    )
-    if inference_management_service is not None:
-        await inference_management_service.push_desired_state(
-            update_request.inference_node_id
-        )
-    else:
-        logger.warning(
-            "No management service is registered on this control-plane "
-            "backend instance; the software update pin for inference node %s "
-            "is stored and travels with the next built desired state",
-            update_request.inference_node_id,
-        )
+    # The pin advances the desired state exactly as any other desired fact does: the
+    # next built revision carries it, from whichever instance holds the node's connection.
+    await announce_desired_state_change(request, update_request.inference_node_id)
     return {
         "inference_node_id": str(update_request.inference_node_id),
         "version": update_request.version.exact,
         "manifest_sha256": update_request.manifest_sha256.lower(),
         "status": "pinned",
     }
-
-
-# The attempt's terminal phases, in the contract's stable vocabulary: the
-# last one of these in an attempt's window is the attempt's outcome.
-TERMINAL_SOFTWARE_UPDATE_PHASES = frozenset({"healthy", "failed", "rolled-back"})
 
 
 def _aware_utc(value: datetime) -> datetime:
@@ -839,8 +848,7 @@ async def read_software_update_history(
 
     Assembled from the request rows and the persisted notices -- one attempt
     is one request, its phases are the notices between that request and the
-    next -- never a second copy of any fact. An attempt with no terminal
-    phase yet is in flight; its outcome is None, honestly.
+    next -- never a second copy of any fact.
     """
     requests = (
         await database_session.scalars(
@@ -858,9 +866,14 @@ async def read_software_update_history(
         await database_session.scalars(
             select(SoftwareUpdateNoticeRow)
             .where(SoftwareUpdateNoticeRow.inference_node_id == inference_node_id)
-            .order_by(SoftwareUpdateNoticeRow.occurred_at)
+            .order_by(SoftwareUpdateNoticeRow.occurred_at, SoftwareUpdateNoticeRow.event_sequence)
         )
     ).all()
+    reported_version = await database_session.scalar(
+        select(InferenceNodeRow.lifecycle_manager_version).where(
+            InferenceNodeRow.inference_node_id == inference_node_id
+        )
+    )
     requester_ids = {
         request.requested_by_user_id for request in requests if request.requested_by_user_id
     }
@@ -890,18 +903,24 @@ async def read_software_update_history(
             else datetime.now(UTC)
         )
         window = [
-            SoftwareUpdateAttemptPhase(
-                phase=notice.phase,
-                message=notice.message,
-                occurred_at=notice.occurred_at,
-            )
+            notice
             for notice in notices
             if window_start <= _aware_utc(notice.occurred_at) <= window_end
         ]
-        outcome = None
-        for phase in window:
-            if phase.phase in TERMINAL_SOFTWARE_UPDATE_PHASES:
-                outcome = phase.phase
+        latest_notice = window[-1] if window else None
+        if index > 0:
+            # An older attempt: its last reported end, if it reported one.
+            ends = [notice for notice in window if notice.phase in TERMINAL_SOFTWARE_UPDATE_PHASES]
+            attempt_status = replaced_attempt_status(ends[-1] if ends else None)
+        else:
+            attempt_status = newest_attempt_status(
+                requested_version=request.version,
+                requested_at=request.requested_at,
+                latest_notice=latest_notice,
+                reported_version=reported_version or "",
+                sent_version=sent_release(),
+                now=datetime.now(UTC),
+            )
         attempts.append(
             SoftwareUpdateAttempt(
                 inference_node_id=inference_node_id,
@@ -912,8 +931,14 @@ async def read_software_update_history(
                     else None
                 ),
                 requested_at=request.requested_at,
-                phases=window,
-                outcome=outcome,
+                phases=[
+                    SoftwareUpdateAttemptPhase(
+                        phase=notice.phase, message=notice.message, occurred_at=notice.occurred_at
+                    )
+                    for notice in window
+                ],
+                outcome=attempt_status.outcome,
+                outcome_message=attempt_status.message,
             )
         )
     return SoftwareUpdateAttemptListResponse(attempts=attempts)

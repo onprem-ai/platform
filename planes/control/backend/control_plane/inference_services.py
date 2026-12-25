@@ -28,6 +28,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.atomicity import insert_if_absent
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -1436,7 +1437,7 @@ def _replicas_that_fit(eligible_gpu_count: int, gpu_count_per_replica: int) -> i
     return eligible_gpu_count // gpu_count_per_replica
 
 
-@router.post("/propose-replica-placement", **admin_ui())
+@router.post("/propose-replica-placement", **admin_ui(shared_with_agents()))
 async def propose_replica_placement(
     placement_request: ProposeReplicaPlacementRequest,
     request: Request,
@@ -2338,7 +2339,7 @@ class ProposeGpuMemoryEditResponse(BaseModel):
     warnings: list[str]
 
 
-@router.post("/propose-gpu-memory-edit", **admin_ui())
+@router.post("/propose-gpu-memory-edit", **admin_ui(shared_with_agents()))
 async def propose_gpu_memory_edit(
     edit_request: ProposeGpuMemoryEditRequest,
     request: Request,
@@ -2453,7 +2454,7 @@ class BeginDeployResponse(BaseModel):
     deploy_request_id: uuid.UUID
 
 
-@router.post("/begin-deploy", **admin_ui())
+@router.post("/begin-deploy", **admin_ui(shared_with_agents()))
 async def begin_deploy(
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_WRITE)),
 ) -> BeginDeployResponse:
@@ -4347,7 +4348,7 @@ async def _overviews_of_services(
     ]
 
 
-@router.get("/list")
+@router.get("/list", **shared_with_agents())
 async def list_inference_services(
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
@@ -4367,7 +4368,7 @@ async def list_inference_services(
     )
 
 
-@router.get("/overview")
+@router.get("/overview", **shared_with_agents())
 async def overview_inference_services(
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
@@ -4393,7 +4394,7 @@ async def overview_inference_services(
     )
 
 
-@router.post("/get")
+@router.post("/get", **shared_with_agents())
 async def get_inference_service(
     get_request: GetInferenceServiceRequest,
     request: Request,
@@ -4440,7 +4441,7 @@ _REPLICA_REMOVED = "REMOVED"
 _REPLICA_WAIT_POLL_SECONDS = 1.0
 
 
-@router.post("/replicas/wait-for-change")
+@router.post("/replicas/wait-for-change", **shared_with_agents())
 async def wait_for_inference_service_replica_change(
     wait_request: WaitForReplicaChangeRequest,
     request: Request,
@@ -4584,7 +4585,7 @@ class RunningDeployProfileView(BaseModel):
     files: list[RunningDeployProfileFileView]
 
 
-@router.post("/get-running-deploy-profile", **admin_ui())
+@router.post("/get-running-deploy-profile", **admin_ui(shared_with_agents()))
 async def get_running_deploy_profile(
     get_request: GetRunningDeployProfileRequest,
     request: Request,

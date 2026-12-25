@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -386,7 +387,7 @@ def _fill_token_segments(
     fill_segment_grid(days, matching_series, local_tz, segment_minutes, add_token_value)
 
 
-@router.get("/gateway/token-usage", summary="Get gateway token usage by routing model and API gateway key", **admin_ui())
+@router.get("/gateway/token-usage", summary="Get gateway token usage by routing model and API gateway key", **admin_ui(shared_with_agents()))
 async def get_token_usage(
     request: Request,
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -632,7 +633,7 @@ def _sum_status_class_totals(vm_result: list[dict]) -> dict[str, float]:
 
 @router.get(
     "/gateway/passthrough-request-usage",
-    summary="Get non-LLM gateway request usage by routing model and API gateway key", **admin_ui())
+    summary="Get non-LLM gateway request usage by routing model and API gateway key", **admin_ui(shared_with_agents()))
 async def get_passthrough_request_usage(
     request: Request,
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -862,7 +863,7 @@ async def read_gpu_power_limit_watts(
 
 @router.get(
     "/gpu/power-usage",
-    summary="Get GPU energy and power draw, summed across the inference plane", **admin_ui())
+    summary="Get GPU energy and power draw, summed across the inference plane", **admin_ui(shared_with_agents()))
 async def get_gpu_power_usage(
     request: Request,
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -983,7 +984,7 @@ class KvCacheUtilizationResponse(BaseModel):
 
 @router.get(
     "/gateway/kv-cache-utilization",
-    summary="Get KV cache utilization by routing model, averaged across replicas", **admin_ui())
+    summary="Get KV cache utilization by routing model, averaged across replicas", **admin_ui(shared_with_agents()))
 async def get_kv_cache_utilization(
     request: Request,
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -1099,7 +1100,7 @@ def _hit_rate(cached: float, computed: float) -> float | None:
 @router.get(
     "/prefix-cache-hit-rate",
     summary="Get the prefix cache hit rate by routing model and replica",
-    **admin_ui(),
+    **admin_ui(shared_with_agents()),
 )
 async def get_prefix_cache_hit_rate(
     request: Request,

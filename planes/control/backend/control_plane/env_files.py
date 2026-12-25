@@ -47,6 +47,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
@@ -704,7 +705,7 @@ async def _refuse_a_taken_name(
         )
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_env_files(
     _authenticated_user: Annotated[User, Depends(require_permission(Permission.ENV_FILES_READ))],
     database_session: Annotated[AsyncSession, Depends(get_session)],

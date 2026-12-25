@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.control_plane_addresses import host_with_port
 from control_plane.control_plane_address import (
     ControlPlaneAddressSource,
@@ -2166,7 +2167,7 @@ async def read_inference_nodes(
     )
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_inference_nodes(
     include_removed: bool = Query(
         default=False,
@@ -2225,7 +2226,7 @@ async def list_inference_nodes(
     )
 
 
-@router.get("/overview")
+@router.get("/overview", **shared_with_agents())
 async def overview_inference_nodes(
     include_removed: bool = Query(
         default=False,
@@ -2267,7 +2268,7 @@ async def overview_inference_nodes(
     )
 
 
-@router.post("/get")
+@router.post("/get", **shared_with_agents())
 async def get_inference_node(
     get_request: GetInferenceNodeRequest,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_NODES_READ)),

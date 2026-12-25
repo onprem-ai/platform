@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
@@ -231,7 +232,7 @@ class GetErrorReportResponse(BaseModel):
     )
 
 
-@router.post("/list", **admin_ui())
+@router.post("/list", **admin_ui(shared_with_agents()))
 async def list_error_reports_command(
     list_request: ListErrorReportsRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
@@ -362,7 +363,7 @@ def error_report_overview_of(report: ErrorReportView) -> ErrorReportOverview:
     )
 
 
-@router.post("/overview")
+@router.post("/overview", **shared_with_agents())
 async def overview_error_reports_command(
     overview_request: OverviewErrorReportsRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
@@ -491,7 +492,7 @@ async def _read_stack_trace(
         return None, f"The stack trace could not be read from object storage: {exc}", True
 
 
-@router.post("/get", **admin_ui())
+@router.post("/get", **admin_ui(shared_with_agents()))
 async def get_error_report_command(
     get_request: GetErrorReportRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
@@ -586,7 +587,7 @@ NODE_STREAM_ENDED_DETAIL = (
 
 @router.post(
     "/retrieve-package",
-    status_code=status.HTTP_202_ACCEPTED, **admin_ui())
+    status_code=status.HTTP_202_ACCEPTED, **admin_ui(shared_with_agents()))
 async def retrieve_error_report_package_command(
     retrieve_request: RetrieveErrorReportPackageRequest,
     request: Request,

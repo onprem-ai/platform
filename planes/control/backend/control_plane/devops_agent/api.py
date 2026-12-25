@@ -13,6 +13,7 @@ import openai
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission
 from control_plane.devops_agent.compaction import (
@@ -79,7 +80,7 @@ def _not_found(thread_id: uuid.UUID) -> HTTPException:
     )
 
 
-@router.get("/threads/list", **admin_ui())
+@router.get("/threads/list", **admin_ui(shared_with_agents()))
 async def list_devops_agent_threads(
     user: User = Depends(require_permission(Permission.DEVOPS_AGENT_READ)),
 ) -> DevopsAgentThreadListResponse:
@@ -100,7 +101,7 @@ async def list_devops_agent_threads(
     )
 
 
-@router.post("/threads/get", **admin_ui())
+@router.post("/threads/get", **admin_ui(shared_with_agents()))
 async def get_devops_agent_thread(
     thread_request: DevopsAgentThreadRequest,
     user: User = Depends(require_permission(Permission.DEVOPS_AGENT_READ)),
@@ -144,7 +145,7 @@ class DevopsAgentThreadExportFormat(StrEnum):
     JSON = "json"
 
 
-@router.get("/threads/download", **admin_ui())
+@router.get("/threads/download", **admin_ui(shared_with_agents()))
 async def export_devops_agent_thread(
     devops_agent_thread_id: uuid.UUID = Query(..., description="The conversation's id, from threads/list."),
     format: DevopsAgentThreadExportFormat = Query(  # noqa: A002 -- the query parameter's name

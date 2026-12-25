@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import Permission, User, require_permission
 from control_plane.database import get_session
@@ -123,7 +124,7 @@ async def _catalog_profile_files(
     return revision_id, directory, files_of_profile(catalog_files, directory)
 
 
-@router.post("/check", **admin_ui())
+@router.post("/check", **admin_ui(shared_with_agents()))
 async def check_deploy_profile(
     check_request: CheckDeployProfileRequest,
     request: Request,

@@ -13,6 +13,7 @@ transport for the frontend; these commands add reads, not a transport.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.live_channels import (
@@ -85,7 +86,7 @@ async def _snapshot_of(
     }
 
 
-@router.get("/list")
+@router.get("/list", **shared_with_agents())
 async def list_live_channels(
     _authenticated_user: User = Depends(require_permission(Permission.LIVE_CHANNELS_READ)),
 ) -> list[LiveChannelDescription]:
@@ -121,7 +122,7 @@ async def list_live_channels(
     return descriptions
 
 
-@router.post("/get")
+@router.post("/get", **shared_with_agents())
 async def get_live_channel_snapshot(
     request: LiveChannelSnapshotRequest,
     _authenticated_user: User = Depends(require_permission(Permission.LIVE_CHANNELS_READ)),

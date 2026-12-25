@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
 
 from control_plane.config import settings
 
@@ -75,3 +76,22 @@ def test_no_text_an_agent_reads_holds_unfilled_python(catalog) -> None:
         )
     ]
     assert unfilled == [], "These texts miss their f prefix:\n" + "\n".join(unfilled)
+
+
+def test_only_reads_an_agent_could_call_declare_who_they_answer(catalog) -> None:
+    """The catalog refuses a read that declares nothing; this finds a declaration without
+    effect, on a route no agent can call (sign-in, health, a file)."""
+    from control_plane import main
+    from control_plane.agent_reads import AgentsOnly, SharedWithAgents, agent_read_declaration
+
+    offered = {operation.path for operation in catalog.operations}
+    without_effect = [
+        context.path
+        for context in iter_route_contexts(main.fastapi_app.router.routes)
+        if isinstance(context.route, APIRoute)
+        and isinstance(
+            agent_read_declaration(context.route.openapi_extra), (SharedWithAgents, AgentsOnly)
+        )
+        and context.path not in offered
+    ]
+    assert without_effect == []

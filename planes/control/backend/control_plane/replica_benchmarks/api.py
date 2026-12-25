@@ -28,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
@@ -525,7 +526,7 @@ async def start_replica_benchmark(
     return view
 
 
-@router.post("/get")
+@router.post("/get", **shared_with_agents())
 async def get_replica_benchmark(
     payload: ReplicaBenchmarkCommand,
     request: Request,
@@ -559,7 +560,7 @@ _PROGRESS_OF_RUN: dict[str, Progress] = {
 _BENCHMARK_WAIT_POLL_SECONDS = 3.0
 
 
-@router.post("/wait-for-change")
+@router.post("/wait-for-change", **shared_with_agents())
 async def wait_for_replica_benchmark_change(
     payload: WaitForBenchmarkChangeRequest,
     request: Request,

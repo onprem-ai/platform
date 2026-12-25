@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission
 from control_plane.database import get_session
@@ -218,7 +219,7 @@ async def _requester_location(request: Request) -> RequesterLocation:
     )
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_locations(
     request: Request,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_NODES_READ)),

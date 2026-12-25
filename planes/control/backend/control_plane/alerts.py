@@ -34,6 +34,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.alert_silences import (
     ACKNOWLEDGEMENT_WINDOW,
     MAXIMUM_SILENCE_MINUTES,
@@ -633,7 +634,7 @@ _NOT_CONFIGURED_DETAIL = (
 )
 
 
-@router.get("/rules", response_model_exclude_none=True, **admin_ui())
+@router.get("/rules", response_model_exclude_none=True, **admin_ui(shared_with_agents()))
 async def get_alert_rules(
     request: Request,
     _user: Annotated[User, Depends(require_permission(Permission.ALERTS_READ))],
@@ -677,7 +678,7 @@ async def get_alert_rules(
     )
 
 
-@router.get("/active")
+@router.get("/active", **shared_with_agents())
 async def get_active_alerts(
     request: Request,
     _user: Annotated[User, Depends(require_permission(Permission.ALERTS_READ))],

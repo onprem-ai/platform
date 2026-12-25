@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import (
     holds_permission,
     require_permission,
@@ -395,7 +396,7 @@ async def _require_key(
     return row
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_api_gateway_keys(
     request: Request,
     _authenticated_user: Annotated[User, Depends(require_permission(Permission.API_GATEWAY_KEYS_READ))],

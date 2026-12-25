@@ -442,8 +442,8 @@ MCP, the API and Socket.IO call the same internal functions; the decisions are i
   of its own that answers a question, as a route marked "agents only". Never shorten or
   reshape an API answer only for agents.
 - An agent's default answer holds at most 10,000 characters; more comes on request.
-- Not built yet: the marks and their tests. Until then every read route in the OpenAPI
-  document is an MCP operation, so a new long read still fills an agent's context.
+- Every read route declares who it answers, with one of the four marks of
+  `control_plane/agent_reads.py`; the MCP catalog is not built when one is missing.
 
 ## Non-negotiable: everything is possible programmatically
 

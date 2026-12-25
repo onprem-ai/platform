@@ -18,6 +18,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.docs_content import (
@@ -37,7 +38,7 @@ from control_plane.text_sections import section_numbers, section_text
 router = APIRouter(prefix="/api/docs", tags=["documentation"])
 
 
-@router.get("/index", **admin_ui())
+@router.get("/index", **admin_ui(shared_with_agents()))
 async def get_documentation_index(
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> list[DocsGroup]:
@@ -55,7 +56,7 @@ async def get_documentation_index(
         raise HTTPException(status_code=500, detail=str(error)) from error
 
 
-@router.get("/search")
+@router.get("/search", **shared_with_agents())
 async def search_documentation(
     query: str = Query(
         min_length=1,
@@ -95,7 +96,7 @@ def _where_to_look(group: str, file: str) -> str:
     )
 
 
-@router.get("/content", **admin_ui())
+@router.get("/content", **admin_ui(shared_with_agents()))
 async def get_documentation_content(
     group: str = Query(description="The documentation group's directory name"),
     file: str = Query(description="The document's file name, including .md"),
@@ -146,7 +147,7 @@ async def get_documentation_content(
     return document
 
 
-@router.get("/download")
+@router.get("/download", **shared_with_agents())
 async def download_documentation_file(
     group: str = Query(description="The documentation group's directory name"),
     file: str = Query(

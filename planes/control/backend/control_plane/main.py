@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fastapi import Depends, FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
+from control_plane.agent_reads import shared_with_agents
+from control_plane.application import ControlPlaneApplication
 from control_plane.long_transactions import LongTransactionWatch
 from control_plane.model_weight_providers_api import router as model_weight_providers_router
 from control_plane.catalog_git_server import router as catalog_git_server_router
@@ -1282,7 +1284,7 @@ async def lifespan(application: FastAPI):
 #: MCP server's instructions and the API reference name it.
 OPENAPI_DOCUMENT_PATH = "/api/v1/openapi.json"
 
-fastapi_app = FastAPI(
+fastapi_app = ControlPlaneApplication(
     title="onprem.ai control plane",
     version=installed_build_version(),
     lifespan=lifespan,
@@ -1398,7 +1400,7 @@ async def health() -> dict[str, str]:
     return {"status": "healthy"}
 
 
-@fastapi_app.get("/api/control-plane/status")
+@fastapi_app.get("/api/control-plane/status", **shared_with_agents())
 async def control_status(
     _user: User = Depends(require_permission(Permission.CONTROL_PLANE_READ)),
 ) -> dict[str, str]:

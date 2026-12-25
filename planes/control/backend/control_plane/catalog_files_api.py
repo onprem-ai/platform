@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.conditional_permission import conditional_permission
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
@@ -305,7 +306,7 @@ async def _import_after_change(
     )
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_catalog_files(
     model_catalog_id: str = Query(..., description=_CATALOG_ID_DESCRIPTION),
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
@@ -334,7 +335,7 @@ async def list_catalog_files(
     )
 
 
-@router.get("/read")
+@router.get("/read", **shared_with_agents())
 async def read_catalog_file(
     model_catalog_id: str = Query(..., description=_CATALOG_ID_DESCRIPTION),
     path: str = Query(..., description="The file's path from the repository's root, as list answers it."),

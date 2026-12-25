@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
@@ -164,7 +165,7 @@ def _view_of(row: ObservedInferenceServiceReplicaEventRow) -> InferenceServiceRe
     )
 
 
-@router.post("/list")
+@router.post("/list", **shared_with_agents())
 async def list_inference_service_replica_events(
     list_request: ListInferenceServiceReplicaEventsRequest,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),

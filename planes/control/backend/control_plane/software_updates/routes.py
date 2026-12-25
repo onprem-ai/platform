@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
 from control_plane.config import settings
@@ -571,7 +572,7 @@ async def verified_release_manifest(
     return manifest
 
 
-@router.get("/software-updates/available", **admin_ui())
+@router.get("/software-updates/available", **admin_ui(shared_with_agents()))
 async def read_available_software_update(
     inference_node_id: uuid.UUID | None = Query(
         default=None,
@@ -823,7 +824,7 @@ def _aware_utc(value: datetime) -> datetime:
 
 
 @router.get(
-    "/software-updates/history", **admin_ui())
+    "/software-updates/history", **admin_ui(shared_with_agents()))
 async def read_software_update_history(
     inference_node_id: uuid.UUID = Query(
         description=(

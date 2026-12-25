@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.database import get_session
 from control_plane.host_log_read.broker import HostLogReadBroker
@@ -760,7 +761,7 @@ def _title_of(kind: LogKind, row: ConsoleLogStreamRow, started: datetime | None)
     return f"{words} on inference node {row.inference_node_id}, {when}"
 
 
-@router.post("/list")
+@router.post("/list", **shared_with_agents())
 async def list_logs(
     list_request: ListLogsRequest,
     _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_NODE_LOGS_READ)),
@@ -829,7 +830,7 @@ async def list_logs(
     return ListLogsAnswer(logs=listed)
 
 
-@router.post("/read")
+@router.post("/read", **shared_with_agents())
 async def read_log(
     read_request: ReadLogRequest,
     request: Request,

@@ -1531,6 +1531,68 @@ async def test_the_tool_list_stays_small(harness) -> None:
     assert size / len(tools) <= MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL, size
 
 
+#: What a read answers an agent that passes no arguments (docs/proposals/mcp-and-api-reads.md,
+#: R6). More comes on request.
+MAXIMUM_DEFAULT_ANSWER_CHARACTERS = 10_000
+
+#: The fifteen longest reads of 2026-12-24, 18,711 to 200,459 characters, on a development
+#: stack with one inference node and one model. The list only gets shorter: each answers
+#: less by default, or a read made for agents replaces it
+#: (https://github.com/onprem-ai/platform/issues/195).
+READS_WITH_A_LONGER_DEFAULT_ANSWER = frozenset(
+    {
+        "docs_index",
+        "error_reports_list",
+        "error_reports_overview",
+        "inference_nodes_list",
+        "inference_services_replica_events_list",
+        "live_channels_snapshot_api_gateway_sparklines",
+        "live_channels_snapshot_error_report_inventory",
+        "live_channels_snapshot_inference_node_inventory",
+        "live_channels_snapshot_inference_node_usage_history",
+        "model_catalog_deploy_profiles_list",
+        "operator_surfaces_list",
+        "service_uptime_daily_uptime",
+        "service_uptime_timeline",
+        "usage_gateway_token_usage",
+        "usage_gpu_power_usage",
+    }
+)
+
+
+async def test_a_reads_default_answer_stays_short(harness) -> None:
+    """Every read that needs no argument, over this test's nearly empty control plane: it
+    finds an answer that is long by itself. A read that grows with its records is held by
+    a test of its own, with heavy records."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    from control_plane.mcp_endpoint import generate_mcp_catalog
+
+    reads = {
+        operation.flat_name
+        for operation in generate_mcp_catalog(main.fastapi_app).operations
+        if operation.kind == "read"
+        and operation.alias_of is None
+        and not operation.input_schema.get("required")
+    }
+    assert reads >= READS_WITH_A_LONGER_DEFAULT_ANSWER, "remove the reads that are gone"
+
+    lengths: dict[str, int] = {}
+    async with _mcp_client(main, control_plane_api_key, path="/mcp/flat") as client:
+        for name in sorted(reads):
+            result = await client.call_tool(name, {})
+            if not result.is_error:
+                lengths[name] = len(_text_of(result))
+    assert len(lengths) >= 30, f"too few reads answered to prove anything: {sorted(lengths)}"
+    too_long = {
+        name: length
+        for name, length in lengths.items()
+        if length > MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+        and name not in READS_WITH_A_LONGER_DEFAULT_ANSWER
+    }
+    assert too_long == {}, "answer less by default, or give agents a read of their own"
+
+
 async def test_every_tool_description_is_at_most_100_characters_and_names_its_skill(
     harness,
 ) -> None:

@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission
 from control_plane.catalog import (
@@ -81,7 +82,7 @@ def _cursor_of(row: DeployProfileListRow) -> str:
     return f"{row.model_catalog_id}:{row.deploy_profile_path}"
 
 
-@router.get("/list", **admin_ui(short_rows()))
+@router.get("/list", **admin_ui(short_rows(), shared_with_agents()))
 async def list_deploy_profiles(
     request: Request,
     hardware: str | None = Query(
@@ -195,7 +196,7 @@ async def _built_entry(
     return profile, profile.listing_entry, built.built_at
 
 
-@router.get("/get", **admin_ui())
+@router.get("/get", **admin_ui(shared_with_agents()))
 async def get_deploy_profile(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),
@@ -251,7 +252,7 @@ _BENCHMARK_PATH_DESCRIPTION = (
 )
 
 
-@router.get("/performance-benchmarks/get", **admin_ui())
+@router.get("/performance-benchmarks/get", **admin_ui(shared_with_agents()))
 async def get_performance_benchmark(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),
@@ -268,7 +269,7 @@ async def get_performance_benchmark(
     return answer
 
 
-@router.get("/embedding-benchmarks/get", **admin_ui())
+@router.get("/embedding-benchmarks/get", **admin_ui(shared_with_agents()))
 async def get_embedding_benchmark(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),
@@ -283,7 +284,7 @@ async def get_embedding_benchmark(
     return answer
 
 
-@router.get("/ocr-benchmarks/get", **admin_ui())
+@router.get("/ocr-benchmarks/get", **admin_ui(shared_with_agents()))
 async def get_ocr_benchmark(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),
@@ -298,7 +299,7 @@ async def get_ocr_benchmark(
     return answer
 
 
-@router.get("/decision-benchmarks/get", **admin_ui())
+@router.get("/decision-benchmarks/get", **admin_ui(shared_with_agents()))
 async def get_decision_benchmark(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),
@@ -313,7 +314,7 @@ async def get_decision_benchmark(
     return answer
 
 
-@router.get("/agentic-benchmarks/get", **admin_ui())
+@router.get("/agentic-benchmarks/get", **admin_ui(shared_with_agents()))
 async def get_agentic_benchmark(
     model_catalog_id: str = Query(..., description=_MODEL_CATALOG_ID_DESCRIPTION),
     deploy_profile_path: str = Query(..., description=_DEPLOY_PROFILE_PATH_DESCRIPTION),

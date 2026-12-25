@@ -49,6 +49,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -963,7 +964,7 @@ def _lane_days(
     return days
 
 
-@router.get("/timeline", **admin_ui())
+@router.get("/timeline", **admin_ui(shared_with_agents()))
 async def service_uptime_timeline(
     request: Request,
     days: int = Query(
@@ -1159,7 +1160,7 @@ def _format_reading(series: str, value: float, unit: str) -> str:
     return f"{number} {unit}".strip()
 
 
-@router.get("/timeline/gpu-sensors", **admin_ui())
+@router.get("/timeline/gpu-sensors", **admin_ui(shared_with_agents()))
 async def service_uptime_gpu_sensors(
     request: Request,
     inference_node_id: str = Query(

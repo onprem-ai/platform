@@ -76,6 +76,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -984,7 +985,7 @@ async def read_client_answers(
     return ClientAnswers(slots_by_model=slots_by_model, recent_by_model=recent_by_model)
 
 
-@router.get("/daily-uptime", **admin_ui())
+@router.get("/daily-uptime", **admin_ui(shared_with_agents()))
 async def service_uptime_daily(
     request: Request,
     days: int = Query(
@@ -1182,7 +1183,7 @@ async def service_uptime_daily(
     )
 
 
-@router.get("/events", **admin_ui())
+@router.get("/events", **admin_ui(shared_with_agents()))
 async def service_uptime_events(
     days: int = Query(
         default=30,

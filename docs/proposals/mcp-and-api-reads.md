@@ -1,6 +1,7 @@
 # MCP and API: one core, shared writes, reads made for their reader
 
-Status: accepted 2026-12-25, with R1 to R7. Q1 is open. Nothing is built.
+Status: accepted 2026-12-25, with R1 to R7. Q1 is open. Step 1 is built
+(`control_plane/agent_reads.py`); every read still starts as shared.
 
 ## Why
 
@@ -69,9 +70,8 @@ Changed together with this proposal:
 ## Steps
 
 1. **Declare.** Add the declaration of R5 and its test. Every read starts as "shared", so
-   nothing changes for agents. The MCP catalog leaves out every route that is hidden from
-   the OpenAPI document today (`include_in_schema`); it must take the routes marked
-   "agents only" (R7).
+   nothing changes for agents. The MCP catalog takes the routes marked "agents only",
+   which the public OpenAPI document leaves out (R7).
 2. **Replace the largest reads**, one at a time, in the order of issue 192. Each one:
    write operator tasks with checkable facts, build the agent read, run fresh agents on
    `main` and on the change, a small model included, and keep it only if they do at least

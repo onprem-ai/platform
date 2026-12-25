@@ -19,6 +19,7 @@ Every fact comes from where it already lives:
   (``control_plane.admin_ui``). A
   frontend test (``operatorSurfaceAdminUi.test.ts``) fails when the pages call a
   route that does not declare it, or a route declares it and no page calls it.
+- An "agents only" read (``control_plane.agent_reads``) is reached over MCP alone.
 - **CLI**: every route of the HTTP API is sent by ``onprem-ai-ctl api METHOD
   PATH`` with the signed-in key, so every HTTP operation answers True; a live
   channel, a subscription rather than a route, answers False.
@@ -34,14 +35,16 @@ connections, not operator operations, and are never listed.
 
 from typing import TYPE_CHECKING, Any, Literal
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.control_plane_addresses import browser_origin_url
 from control_plane.permissions import Permission
 from control_plane.admin_ui import ADMIN_UI_KEY, admin_ui
+from control_plane.application import ControlPlaneApplication, is_agents_only
 from control_plane.live_channels import EVENT_CHANNELS, SNAPSHOT_CHANNELS
 from control_plane.schemas import User
 
@@ -266,7 +269,9 @@ def _order_key(row: OperatorSurfaceRow) -> tuple[str, str, str]:
     return ("1", "", row.operation.split(" ", 1)[1] + " " + row.operation)
 
 
-def operator_surface_rows(application: FastAPI, catalog: "McpCatalog") -> list[OperatorSurfaceRow]:
+def operator_surface_rows(
+    application: ControlPlaneApplication, catalog: "McpCatalog"
+) -> list[OperatorSurfaceRow]:
     """Every operator operation of the application, HTTP first, then WebSocket. The
     HTTP rows are ordered by MCP area and operation, so the table groups them the way
     an agent sees them; the operations MCP does not offer follow, in path order."""
@@ -291,6 +296,8 @@ def operator_surface_rows(application: FastAPI, catalog: "McpCatalog") -> list[O
         methods = route_context.methods
         if path is None or methods is None or path in _NOT_OPERATOR_PATHS:
             continue
+        # A read made for agents is promised to no script: not in the OpenAPI document.
+        promised_over_http = not is_agents_only(route)
         for method in sorted(methods - {"HEAD", "OPTIONS"}):
             mcp_operation = route_operations.get((method, path))
             http_rows.append(
@@ -300,9 +307,9 @@ def operator_surface_rows(application: FastAPI, catalog: "McpCatalog") -> list[O
                     summary=route.summary or route.name.replace("_", " ").capitalize(),
                     **_effect_fields(_effect_of(method, path)),
                     admin_ui=_admin_ui_declared(route),
-                    openapi=True,
+                    openapi=promised_over_http,
                     mcp=mcp_operation is not None,
-                    cli=True,
+                    cli=promised_over_http,
                     mcp_operation=(
                         _mcp_operation_view(mcp_operation) if mcp_operation is not None else None
                     ),
@@ -383,7 +390,7 @@ def operator_surface_groups(rows: list[OperatorSurfaceRow]) -> list[OperatorSurf
     ]
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_operator_surfaces(
     request: Request,
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),

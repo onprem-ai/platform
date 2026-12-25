@@ -104,7 +104,6 @@ Characters are the median an agent read per question.
 | For agents | Replaces | Right answers, before and after | Qwen4 | Haiku | Sonnet |
 |---|---|---|---|---|---|
 | `model_catalog.deploy_profiles_search` | `deploy_profiles_list` (215,922 characters, cut at 200,000) | 35 of 36, 36 of 36 | 226,549 to 19,400 | 210,636 to 13,745 | 13,555 to 5,706 |
-
 | `error_reports.overview`, `error_reports.search` | `list` (186,811 characters) and an `overview` of one row per report (35,854) | 25 of 27, 29 of 29 | 46,931 to 28,101 | 52,833 to 17,210 | 21,447 to 16,230 |
 
 The error reports were measured with five questions about one closed day, twice each; the
@@ -115,6 +114,15 @@ engine's log twice, in the report and in its support text.
 
 For the deploy profiles, a seventh question that no filter answers (which profiles are deprecated) was right in 6 of
 6 runs: the agents asked for pages of 100 and selected fields with `jmespath`.
+
+**What Qwen4 needed.** It calls a read without looking up its arguments, and guesses them.
+Three changes, measured on the seven deploy profile questions, twice each: `query` also finds
+capabilities ("embedding" found 7 of 11 embedding profiles, not the fastest), the error report
+reads take a `query`, and an area's tool names the arguments of the read to start with. Qwen4
+went from 13 to 14 of 14 right answers, from 4.4 to 2.6 calls and from a median of 13,320 to
+8,539 characters; Haiku from 13,745 to 5,438 and Sonnet from 5,572 to 5,757, both 14 of 14
+before and after. The error report questions stayed right (10 of 10 each). Agents still guess
+the values of `sort_by` and `capabilities`; the refusal names the valid ones.
 
 ## The cold reads
 
@@ -155,6 +163,24 @@ it. Asked openly, no two models agreed (`summarize`, `aggregate`, `summary`,
 
 Verdict: `overview` and `search`. `list` reads a little better, but is the route the pages
 and scripts read in full, and `search` is the word the deploy profiles use.
+
+**The deploy profile search's filters.** Eight jobs, three readings by each model; a reply
+that was no JSON is not counted.
+
+| Filters | Right |
+|---|---|
+| `capabilities` alone, the Models page's list (`vision`, `image-gen`, ...) | 89 of 96; "change an existing picture" got `image-gen` without `vision` in 7 of 12 |
+| `modalities`, `capabilities` | 88 of 88 by the filters' words, but reading, making and changing images get the same filter |
+| `input_modalities`, `output_modalities`, `capabilities` without the modalities | 96 of 96 |
+| `input_modalities`, `output_modalities`, `capabilities` as the Models page names them | 87 of 88 |
+
+Verdict: the last. Asked what to tick in the page's Capability filter for a model that reads
+images, none of 12 readers named Vision as the box to tick when the answer's `capabilities`
+left it out; all 12 did when it held the page's list. So `capabilities` holds the same values on the page,
+in the API and for agents, and the two modality fields, the deploy profile format's
+`model.capabilities.input` and `output`, stand beside it. An agent that has the format's keys
+writes them correctly whatever the search answers (12 of 12); one that has not guesses them
+wrong whatever the search answers, so writing a profile starts with the schema.
 
 | Excerpt | Reading | Verdict and change |
 |---|---|---|

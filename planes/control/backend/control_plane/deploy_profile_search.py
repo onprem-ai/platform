@@ -15,7 +15,7 @@ from control_plane.ai_deploy_profiles import Capability
 from control_plane.deploy_profile_rows import DeployProfileListRow
 
 #: The rows one answer holds unless the caller asks for more.
-DEPLOY_PROFILE_SEARCH_DEFAULT_LIMIT = 20
+DEPLOY_PROFILE_SEARCH_DEFAULT_LIMIT = 18
 DEPLOY_PROFILE_SEARCH_MAXIMUM_LIMIT = 100
 
 DeployProfileFigure = Literal[
@@ -29,6 +29,8 @@ DeployProfileFigure = Literal[
     "decision_accuracy_score",
 ]
 DeployProfileSortKey = DeployProfileFigure | Literal["context_length", "release_date"]
+
+Modality = Literal["text", "image", "audio", "video"]
 
 #: The sort keys whose smallest value is the best; the largest is for every other one.
 _SMALLEST_IS_BEST = frozenset(
@@ -53,6 +55,8 @@ class DeployProfileSearchRow(BaseModel):
     tested_on: list[str]
     gpu_count: int
     context_length: int | None
+    input_modalities: list[str]
+    output_modalities: list[str]
     capabilities: list[Capability]
     license_expression: str | None
     release_date: str | None
@@ -88,6 +92,8 @@ def deploy_profile_search_row(row: DeployProfileListRow) -> DeployProfileSearchR
         tested_on=row.tested_on,
         gpu_count=row.gpu_count,
         context_length=row.context_length,
+        input_modalities=row.input_modalities,
+        output_modalities=row.output_modalities,
         capabilities=row.capabilities,
         license_expression=row.license.expression if row.license is not None else None,
         release_date=row.release_date,
@@ -109,7 +115,15 @@ def _has_every_word(words: list[str], text: str) -> bool:
 
 
 def _names_of(row: DeployProfileListRow) -> str:
-    names = (row.deploy_profile_path, row.routing_model_id, row.display.name, row.display.subtitle)
+    """What a query's words are looked up in: the profile's names and what it can do, so
+    "embedding" finds every embedding model, not only the ones named so."""
+    names = (
+        row.deploy_profile_path,
+        row.routing_model_id,
+        row.display.name,
+        row.display.subtitle,
+        *row.capabilities,
+    )
     return " ".join(name for name in names if name)
 
 
@@ -148,6 +162,8 @@ def matching_deploy_profiles(
     gpu_product: str | None = None,
     gpu_count: int | None = None,
     min_context_length: int | None = None,
+    input_modalities: list[Modality] | None = None,
+    output_modalities: list[Modality] | None = None,
     capabilities: list[Capability] | None = None,
     license: str | None = None,
     sort_by: DeployProfileSortKey | None = None,
@@ -182,6 +198,8 @@ def matching_deploy_profiles(
         for row in rows
         if (gpu_count is None or row.gpu_count == gpu_count)
         and (min_context_length is None or (row.context_length or 0) >= min_context_length)
+        and set(input_modalities or []) <= set(row.input_modalities)
+        and set(output_modalities or []) <= set(row.output_modalities)
         and set(capabilities or []) <= set(row.capabilities)
         and _has_every_word(query_words, _names_of(row))
     ]
@@ -206,6 +224,7 @@ __all__ = [
     "DeployProfileSearchResponse",
     "DeployProfileSearchRow",
     "DeployProfileSortKey",
+    "Modality",
     "UnknownFilterValueError",
     "deploy_profile_search_row",
     "matching_deploy_profiles",

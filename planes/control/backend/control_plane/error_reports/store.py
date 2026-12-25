@@ -6,6 +6,7 @@ caller owns the transaction, exactly as ``inference_service_replica_ingest`` doe
 """
 
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -548,6 +549,7 @@ def _matching_error_reports(
     crashes_only: bool,
     occurred_before: datetime | None,
     occurred_after: datetime | None,
+    query_text: str | None = None,
 ) -> sa.Select:
     """``query`` narrowed to the reports the filters match: one place for every read of
     several reports, so all of them answer the same ones.
@@ -578,6 +580,20 @@ def _matching_error_reports(
         query = query.where(ErrorReportRow.occurred_at < occurred_before)
     if occurred_after is not None:
         query = query.where(ErrorReportRow.occurred_at > occurred_after)
+    for word in re.findall(r"\w+", query_text or ""):
+        query = query.where(
+            or_(
+                *(
+                    column.icontains(word, autoescape=True)
+                    for column in (
+                        ErrorReportRow.error_code,
+                        ErrorReportRow.error_message,
+                        ErrorReportRow.operation,
+                        ErrorReportRow.domain,
+                    )
+                )
+            )
+        )
     return query
 
 
@@ -638,6 +654,7 @@ async def page_error_reports(
     crashes_only: bool = False,
     occurred_before: datetime | None = None,
     occurred_after: datetime | None = None,
+    query_text: str | None = None,
     limit: int,
     cursor: str | None = None,
 ) -> ErrorReportPage:
@@ -658,6 +675,7 @@ async def page_error_reports(
         crashes_only=crashes_only,
         occurred_before=occurred_before,
         occurred_after=occurred_after,
+        query_text=query_text,
     )
     total = (
         await database_session.scalar(select(func.count()).select_from(matching.subquery()))
@@ -718,6 +736,7 @@ async def newest_failure_facts(
     crashes_only: bool = False,
     occurred_before: datetime | None = None,
     occurred_after: datetime | None = None,
+    query_text: str | None = None,
     maximum: int,
 ) -> list[ErrorReportFailureFacts]:
     """The filters' reports newest first, at most ``maximum``, without the long columns."""
@@ -742,6 +761,7 @@ async def newest_failure_facts(
         crashes_only=crashes_only,
         occurred_before=occurred_before,
         occurred_after=occurred_after,
+        query_text=query_text,
     ).order_by(ErrorReportRow.occurred_at.desc(), ErrorReportRow.error_report_id.desc())
     return [
         ErrorReportFailureFacts(

@@ -45,6 +45,7 @@ from control_plane.deploy_profile_search import (
     DEPLOY_PROFILE_SEARCH_MAXIMUM_LIMIT,
     DeployProfileSearchResponse,
     DeployProfileSortKey,
+    Modality,
     UnknownFilterValueError,
     deploy_profile_search_row,
     matching_deploy_profiles,
@@ -200,15 +201,26 @@ async def list_deploy_profiles(
 async def search_deploy_profiles(
     request: Request,
     query: str | None = Query(
-        default=None, description="Words of the model's or profile's name, e.g. 'qwen4 35b'."
+        default=None, description="Words of its name or capability, e.g. 'qwen4 35b'."
     ),
     gpu_product: str | None = Query(
         default=None, description="GPU it is tested on, e.g. 'RTX PRO 6000' or nvidia-h200."
     ),
     gpu_count: int | None = Query(default=None, ge=0, description="Exactly this many GPUs."),
     min_context_length: int | None = Query(default=None, ge=1, description="Tokens."),
+    input_modalities: list[Modality] | None = Query(
+        default=None, description="Takes in all of these; image = reads images."
+    ),
+    output_modalities: list[Modality] | None = Query(
+        default=None, description="Puts out all of these; image = makes images."
+    ),
     capabilities: list[Capability] | None = Query(
-        default=None, description="Has all of these. vision = reads images."
+        default=None,
+        description=(
+            "Has all of these, as the Models page names them. tools = function calling, "
+            "vision = reads images or video, image-gen = makes images, ocr = page images to "
+            "text, transcription = speech to text, decisions = typed decisions (/v1/decisions)."
+        ),
     ),
     license: str | None = Query(default=None, description="SPDX id, e.g. MIT."),
     sort_by: DeployProfileSortKey | None = Query(
@@ -229,8 +241,8 @@ async def search_deploy_profiles(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployProfileSearchResponse:
-    """Find, compare, rank deploy profiles by GPU, context, capability, license,
-    measured speed (embeddings, OCR too).
+    """Find, compare, rank deploy profiles by GPU, context, modality, capability,
+    license, measured speed (embeddings, OCR too).
 
     No filter = all. total = all matches; more pages while next_cursor is set. figures:
     missing = not measured. unreadable_deploy_profile_paths: broken files, never in the
@@ -246,6 +258,8 @@ async def search_deploy_profiles(
             gpu_product=gpu_product,
             gpu_count=gpu_count,
             min_context_length=min_context_length,
+            input_modalities=input_modalities,
+            output_modalities=output_modalities,
             capabilities=capabilities,
             license=license,
             sort_by=sort_by,

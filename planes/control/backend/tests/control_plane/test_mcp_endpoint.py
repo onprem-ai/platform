@@ -1527,6 +1527,10 @@ async def test_the_tool_list_stays_small(harness) -> None:
     control_plane_api_key = await _create_control_plane_api_key(main)
     async with _mcp_client(main, control_plane_api_key) as client:
         tools = (await client.list_tools()).tools
+    # Agents call the read to start with without a lookup: its argument names are here.
+    named = {tool.name: tool.input_schema["properties"].get("arguments", {}).get("description") for tool in tools}
+    assert named["model_catalog_read"].startswith("For deploy_profiles_search: query?, gpu_product?")
+    assert named["model_catalog_change"] is None
     size = sum(len(tool.model_dump_json(by_alias=True, exclude_none=True)) for tool in tools)
     assert size / len(tools) <= MAXIMUM_TOOL_LIST_CHARACTERS_PER_TOOL, size
 

@@ -278,6 +278,12 @@ async def test_the_search_pages_every_report_the_list_answers_and_the_overview_c
     failures = (await answer("overview", {"sort_by": "occurrence_count"}))["failures"]
     assert [each["report_count"] for each in failures] == [4, 3]
 
+    # Every word of a query, in the code, the message, the operation or the domain.
+    for query, expected in (("GPU memory", 7), ("container-exited weights", 7),
+                            ("gpu model-weights", 4), ("100%", 0), ("___none___", 0)):
+        assert (await answer("search", {"query": query}))["total"] == expected, query
+        assert (await answer("overview", {"query": query}))["report_count"] == expected, query
+
     unknown = await browser.post(
         "/api/v1/error-reports/search", json={"cursor": new_error_report_id()}
     )

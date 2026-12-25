@@ -68,14 +68,15 @@ def test_the_default_answer_stays_short_with_heavy_rows(rows) -> None:
 def test_every_filter_must_match(rows) -> None:
     assert matching_deploy_profiles(rows) == rows
     found = matching_deploy_profiles(
-        rows, gpu_product="RTX PRO 6000", gpu_count=1, capabilities=["tools", "vision"], min_context_length=100_000
+        rows, gpu_product="RTX PRO 6000", gpu_count=1, input_modalities=["image"], capabilities=["tools"], min_context_length=100_000
     )
     assert found and _paths(found) == [
         row.deploy_profile_path
         for row in rows
         if "nvidia-rtx-pro-6000-blackwell" in row.tested_on
         and row.gpu_count == 1
-        and {"tools", "vision"} <= set(row.capabilities)
+        and "tools" in row.capabilities
+        and "image" in row.input_modalities
         and (row.context_length or 0) >= 100_000
     ]
     assert "rtx6k/gpt-oss-120b" in _paths(matching_deploy_profiles(rows, query="GPT OSS 120b"))
@@ -114,3 +115,28 @@ def test_the_best_comes_first_and_the_unmeasured_last(rows) -> None:
     assert _paths(matching_deploy_profiles(every, sort_by="tps_decode")) == ["fast", "slow", "none"]
     # A latency is best when it is smallest.
     assert _paths(matching_deploy_profiles(every, sort_by="embedding_query_latency_seconds")) == ["fast", "slow", "none"]
+
+
+def test_reading_images_and_making_them_are_two_filters(rows) -> None:
+    def model(name: str, inputs: list[str], outputs: list[str]) -> DeployProfileListRow:
+        return rows[0].model_copy(
+            update={"deploy_profile_path": name, "input_modalities": inputs, "output_modalities": outputs}
+        )
+
+    every = [
+        model("reads", ["text", "image"], ["text"]),
+        model("makes", ["text"], ["image"]),
+        model("edits", ["text", "image"], ["image"]),
+    ]
+    assert _paths(matching_deploy_profiles(every, input_modalities=["image"])) == ["reads", "edits"]
+    assert _paths(matching_deploy_profiles(every, output_modalities=["image"])) == ["makes", "edits"]
+    assert _paths(
+        matching_deploy_profiles(every, input_modalities=["image"], output_modalities=["image"])
+    ) == ["edits"]
+
+
+def test_a_query_finds_a_capability_the_name_does_not_say(rows) -> None:
+    embedder = rows[0].model_copy(
+        update={"deploy_profile_path": "node-a/___probe___", "capabilities": ["embeddings"]}
+    )
+    assert _paths(matching_deploy_profiles([embedder, rows[0]], query="embedding")) == ["node-a/___probe___"]

@@ -46,6 +46,13 @@ _VARYING = re.compile(r"\b(?=[\w.:-]*\d)[\w.:-]+")
 
 
 class _FailureWindow(ErrorReportFilters):
+    query: str | None = Field(
+        default=None,
+        description=(
+            "Words in the error code, message, operation or domain, all of them, "
+            "e.g. 'gpu memory'."
+        ),
+    )
     occurred_before: RequestMoment | None = Field(
         default=None, strict=False, description="Only before this moment (ISO 8601 with offset)."
     )
@@ -203,9 +210,12 @@ async def overview_failures(
     limit or filter. Its single reports: error_reports.search with the row's domain and
     error_code.
     """
-    filters = overview_request.model_dump(exclude={"sort_by", "limit"})
+    filters = overview_request.model_dump(exclude={"query", "sort_by", "limit"})
     reports = await newest_failure_facts(
-        database_session, **filters, maximum=OVERVIEW_MAXIMUM_REPORTS + 1
+        database_session,
+        **filters,
+        query_text=overview_request.query,
+        maximum=OVERVIEW_MAXIMUM_REPORTS + 1,
     )
     counted = reports[:OVERVIEW_MAXIMUM_REPORTS]
     failures = failures_of(counted)
@@ -231,11 +241,12 @@ async def search_error_reports(
     matches; more pages while next_cursor is set. Whole message, log, stack trace:
     error_reports.get.
     """
-    filters = search_request.model_dump(exclude={"limit", "cursor"})
+    filters = search_request.model_dump(exclude={"query", "limit", "cursor"})
     try:
         page = await page_error_reports(
             database_session,
             **filters,
+            query_text=search_request.query,
             limit=search_request.limit,
             cursor=str(search_request.cursor) if search_request.cursor else None,
         )

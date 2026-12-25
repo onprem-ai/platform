@@ -1020,17 +1020,20 @@ def _schema_shape(operation: McpOperation) -> str | None:
     return f"[{shape}]" if is_list else shape
 
 
-def _arguments_of(operation: McpOperation) -> str:
-    """The operation's arguments as a listing names them: required ones bare, optional
-    ones with ``?``; empty for an operation without arguments."""
+def _argument_names(operation: McpOperation) -> list[str]:
+    """The operation's arguments: required ones bare, optional ones with ``?``."""
     properties = operation.input_schema.get("properties") or {}
     if set(properties) == {"body"}:
         properties = (operation.input_schema["properties"]["body"] or {}).get("properties") or {}
     required = set(operation.input_schema.get("required") or [])
-    if not properties:
-        return ""
-    names = [name if name in required else f"{name}?" for name in properties]
-    return f"Arguments: {', '.join(names)}. "
+    return [name if name in required else f"{name}?" for name in properties]
+
+
+def _arguments_of(operation: McpOperation) -> str:
+    """The operation's arguments as a listing names them; empty for an operation without
+    arguments."""
+    names = _argument_names(operation)
+    return f"Arguments: {', '.join(names)}. " if names else ""
 
 
 def _takes_a_list(operation: McpOperation, argument: str) -> bool:
@@ -1268,8 +1271,9 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             ]
             if not operations:
                 continue
-            # No descriptions here: these properties are the same on every tool, and every
-            # session pays for each copy. The instructions say it once.
+            # What a property is stands in the instructions, once: every session pays for
+            # each copy here. Only the argument names of the read to start with are named,
+            # because agents call it without a lookup and guess them.
             properties: dict[str, Any] = {
                 "operation": {
                     "type": "string",
@@ -1278,6 +1282,11 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                 "arguments": {"type": "object"},
             }
             if kind == "read":
+                starts = _overview_operations(catalog.by_area[area])
+                if starts and (names := _argument_names(starts[0])):
+                    properties["arguments"]["description"] = (
+                        f"For {starts[0].operation}: {', '.join(names)}"
+                    )
                 # The example comes from this area's own answers -- its overview's when it
                 # has one -- so it never shows another area's fields.
                 examples = [

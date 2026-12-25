@@ -19,8 +19,7 @@ The DevOps agent is a chat on the DevOps Agent page. Its model operates the cont
 | Tool | What it does |
 |---|---|
 | `<area>_read`, `<area>_change`, `describe_operation` | The MCP endpoint's hierarchical tools: every command of the control plane, by area. |
-| `live_channels_read` | What the operator's pages show now. |
-| `docs_read` | The documentation: a group's index, or one document. |
+| `docs_read` | The documentation: the overview, a search, or one document. |
 | `read_skill` | One skill, whole: the same skills `GET /api/v1/agent-skills/list` answers. |
 | `query_metrics`, `render_chart`, `list_time_series_names` | The metrics store. |
 | `wait_seconds` | A wait between two checks of a long operation. |
@@ -80,7 +79,7 @@ An agent connected to the MCP endpoint gets what the DevOps agent gets, with its
 |---|---|
 | the skill list in its system prompt | `agent_skills_read`, operation `list` (`GET /api/v1/agent-skills/list`) |
 | `read_skill` | `agent_skills_read`, operation `get` (`POST /api/v1/agent-skills/get`) |
-| `docs_read` | `docs_read`, operations `index` and `content` (`/api/docs/...`) |
+| `docs_read` | `docs_read`, operations `overview`, `search` and `content` (`/api/docs/...`) |
 | the control plane's commands | the same tools: they are generated from the same routes |
 | the rest of its system prompt (how to call the commands, how to answer) | the MCP server's instructions, which also name the skills and the documentation |
 

@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.console_logs.registry import (
@@ -130,7 +131,7 @@ def _missing_object() -> HTTPException:
     )
 
 
-@router.post("/read-archive", **admin_ui())
+@router.post("/read-archive", **admin_ui(shared_with_agents()))
 async def read_console_log_archive(
     read_request: ConsoleLogStreamArchiveRequest,
     request: Request,

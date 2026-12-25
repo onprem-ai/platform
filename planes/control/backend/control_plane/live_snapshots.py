@@ -13,6 +13,7 @@ transport for the frontend; these commands add reads, not a transport.
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import not_for_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.live_channels import (
@@ -27,8 +28,10 @@ _STRICT = ConfigDict(extra="forbid", strict=True)
 
 router = APIRouter(prefix="/api/v1/live-channels", tags=["live channels"])
 
+_NOT_FOR_AGENTS = "a page's live payload; each area has a read made for agents"
+
 #: What the list answers for one channel: its name, its description in operator
-#: words (the same sentence the channel's future tool descriptions carry), and
+#: words, and
 #: whether a snapshot read answers for it.
 LiveChannelDescription = dict[str, object]
 
@@ -85,7 +88,7 @@ async def _snapshot_of(
     }
 
 
-@router.get("/list")
+@router.get("/list", **not_for_agents(_NOT_FOR_AGENTS))
 async def list_live_channels(
     _authenticated_user: User = Depends(require_permission(Permission.LIVE_CHANNELS_READ)),
 ) -> list[LiveChannelDescription]:
@@ -121,7 +124,7 @@ async def list_live_channels(
     return descriptions
 
 
-@router.post("/get")
+@router.post("/get", **not_for_agents(_NOT_FOR_AGENTS))
 async def get_live_channel_snapshot(
     request: LiveChannelSnapshotRequest,
     _authenticated_user: User = Depends(require_permission(Permission.LIVE_CHANNELS_READ)),

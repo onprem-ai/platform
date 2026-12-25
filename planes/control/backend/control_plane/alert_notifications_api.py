@@ -25,6 +25,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.alert_notifications import (
     ALERTMANAGER_DOTENV_SECRET_NAME,
@@ -384,7 +385,7 @@ def _templates_view(
 # -- Configuration ------------------------------------------------------------------
 
 
-@router.post("/config/get", **admin_ui())
+@router.post("/config/get", **admin_ui(shared_with_agents()))
 async def get_alert_notifications_config(
     _request: GetAlertNotificationsConfigRequest,
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
@@ -479,7 +480,7 @@ async def update_alert_notifications_config(
 # -- Templates ----------------------------------------------------------------------
 
 
-@router.post("/templates/get", **admin_ui())
+@router.post("/templates/get", **admin_ui(shared_with_agents()))
 async def get_alert_notifications_templates(
     _request: GetAlertNotificationsTemplatesRequest,
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],

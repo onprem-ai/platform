@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.config import read_required_secret, settings
@@ -114,7 +115,7 @@ async def read_decrypted_license_key(session: AsyncSession) -> str | None:
     return await asyncio.to_thread(_decrypt_license_key, row.encrypted_value)
 
 
-@router.get("", response_model=LicenseKeyConfig, **admin_ui())
+@router.get("", response_model=LicenseKeyConfig, **admin_ui(shared_with_agents()))
 async def get_license_key_config(
     _user: User = Depends(require_permission(Permission.SETTINGS_READ)),
     session: AsyncSession = Depends(get_session),

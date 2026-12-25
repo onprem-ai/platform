@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -223,6 +224,7 @@ def inference_node_metric_family_samples(
 @router.get(
     "/inference-nodes/list-latest-sample-times",
     summary="List the newest metric sample time per metric family of one inference node",
+    **shared_with_agents(),
 )
 async def list_inference_node_latest_sample_times(
     request: Request,

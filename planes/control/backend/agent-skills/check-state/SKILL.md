@@ -11,8 +11,7 @@ metadata:
 ---
 
 Read only the areas the question needs, in this order: an area further down often
-explains a problem higher up. Every command below only reads. Start with the live
-snapshot of an area: it is what the operator's pages show now.
+explains a problem higher up. Every command below only reads.
 
 ## 1. The overview
 
@@ -24,9 +23,9 @@ snapshot of an area: it is what the operator's pages show now.
 ## 2. Inference nodes
 
 - Every inference node, its connection, its GPUs and its inference engines:
-  `inference_nodes_read`, operation `overview`. A node's live host and GPU use is long
-  (`live_channels_read`, operation `snapshot_inference_node_inventory`): read it for a
-  node whose use matters to the question.
+  `inference_nodes_read`, operation `overview`.
+- How busy they are now (CPU, memory, disk, each GPU, each model's containers):
+  `inference_nodes_read`, operation `live_use`.
 - Whether a node's metrics arrive: `time_series_read`, operation
   `inference_nodes_list_latest_sample_times`.
 - Its software version and an update it can take: `software_updates_read`, operation
@@ -38,11 +37,13 @@ snapshot of an area: it is what the operator's pages show now.
 
 ## 3. Models and their replicas
 
-- Every deployed model, each replica's stage and reason, and each model name's
-  availability: `live_channels_read`, operation `snapshot_inference_service_inventory`.
+- Every deployed model, each replica's stage and reason, and whether it serves:
+  `inference_services_read`, operation `overview`.
 - Model weights and images on each node, with downloads in progress:
-  `live_channels_read`, operation `snapshot_model_artifact_inventory`.
-- The test requests over time: `service_uptime_read`, operation `timeline`.
+  `inference_nodes_model_artifacts_read`, operation `overview`.
+- Each model's uptime and when it was not operational: `service_uptime_read`, operation
+  `overview`. What happened (outages, lost connections, alerts, deploys):
+  `service_uptime_read`, operation `timeline_events`.
 - What a stage or an availability means: docs:guides/models-and-deployments/deploying-models.md
   ("After you deploy").
 
@@ -52,8 +53,7 @@ snapshot of an area: it is what the operator's pages show now.
 - Whether clients can call it at all: `api_gateway_read`, operation `keys_list`. No
   API gateway key is a problem to report while a model is deployed or about to be:
   every client request is refused without one.
-- Requests per model now: `live_channels_read`, operation
-  `snapshot_api_gateway_sparklines`.
+- Requests and tokens per model now: `usage_read`, operation `live_traffic`.
 - Requests without a usable answer, by reason, model and API gateway key: `usage_read`, operation
   `gateway_unsuccessful_requests_timeline`. What each reason means and who acts on it:
   docs:guides/inference-api/api-overview.md ("Every request without a usable answer").

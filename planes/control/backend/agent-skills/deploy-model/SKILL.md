@@ -34,7 +34,7 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   needs inference-services:write; deploying changed profile files needs
   model-catalog:write too. When one is missing, tell the operator now: only a new key
   has it.
-- The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (the
+- The deploy profile: `model_catalog_read`, operation `deploy_profiles_search` (the
   catalog and the path that name it), and `model_catalog_read`, operation
   `deploy_profiles_get` for what one replica needs (GPU product and count, GPU memory).
 - Whether the model already runs: `inference_services_read`, operation `overview`. To
@@ -88,7 +88,7 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   answered until its progress is finished or failed. Downloads can take hours: say so,
   and stop following when the operator does not need to wait.
 - A replica that is Blocked or Failed: read its reason and its error report
-  (`error_reports_read`, operation `get`), then follow the skill
+  (`error_reports_read`, operation `detail`), then follow the skill
   `investigate-failing-model`.
 - A profile deployed here for the first time, or redeployed on another revision: offer to
   run the capability tests (`inference_services_change`, operation `capability_tests_run`),

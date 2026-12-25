@@ -144,6 +144,9 @@ async def _redeploy_service(
         requested_by_user_id=None,
     )
     inference_service.model_catalog_revision_id = prepared.loaded.reference.model_catalog_revision_id
+    # The files the new replicas run, which a replica added later must run too.
+    inference_service.deployed_profile_snapshot_digest = prepared.loaded.deployed_profile_snapshot_digest
+    inference_service.deploy_profile_digest = prepared.loaded.reference.deploy_profile_digest
     replaced_ids = [replica.inference_service_replica_id for replica in replicas]
     affected = sorted({replica.inference_node_id for replica in replicas}, key=str)
     await record_audit(
@@ -166,6 +169,8 @@ async def _redeploy_service(
             "deploy_profile_path": inference_service.deploy_profile_path,
             "model_catalog_id": inference_service.model_catalog_id,
             "model_catalog_revision_id": inference_service.model_catalog_revision_id,
+            "deployed_profile_snapshot_digest": inference_service.deployed_profile_snapshot_digest,
+            "deploy_profile_digest": inference_service.deploy_profile_digest,
             "added_inference_service_replica_ids": added_ids,
             "removed_inference_service_replica_ids": replaced_ids,
             "warnings": prepared.warnings,

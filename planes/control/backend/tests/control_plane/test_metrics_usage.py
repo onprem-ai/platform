@@ -24,10 +24,17 @@ from control_plane.metrics_unsuccessful_requests import router as metrics_unsucc
 from control_plane.metrics_segment_grid import SegmentQueryWindow
 from control_plane.metrics_usage import _elapsed_minutes
 from control_plane.metrics_usage import router as metrics_usage_router
+from control_plane.api_gateway_sparklines import (
+    API_GATEWAY_CHART_WINDOWS,
+    _snapshot_of,
+    window_extent,
+)
+from control_plane.usage_agent_reads import UsageOverviewResponse, live_traffic, router as usage_agent_reads_router
 from control_plane.models import ControlPlaneSettingsRow, InferenceNodeRow
 
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import operator
+from tests.control_plane.test_mcp_endpoint import MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 from tests.control_plane.model_weight_test_support import (
     hardware_inventory_row,
     inference_node_row,
@@ -70,6 +77,7 @@ async def usage_api(tmp_path: Path):
 
     application = FastAPI()
     application.include_router(metrics_usage_router)
+    application.include_router(usage_agent_reads_router)
     application.include_router(metrics_unsuccessful_requests_router)
 
     async def override_session() -> AsyncSession:
@@ -745,3 +753,115 @@ async def test_prefix_cache_hit_rate_adds_up_tokens_never_averages_rates(usage_a
             },
         ]
     }
+
+
+class _EverySeries:
+    """A store in which 30 models and 30 keys used every kind of thing in every segment."""
+
+    async def query_range(self, query: str, *, start: datetime, end: datetime, step: str, **_: Any) -> list[dict]:
+        moments = [start + timedelta(minutes=30 * index) for index in range(200)]
+        samples = [(moment, 1234.5) for moment in moments if moment <= end]
+        if "rollup" in query or "aggr_over_time" in query:
+            return [
+                _series({"rollup": rollup}, samples)
+                for rollup in ("sum_over_time", "avg_over_time", "max_over_time")
+            ]
+        if "kv_cache" in query:
+            samples = [(moment, 0.5) for moment, _value in samples]
+        grouped = [label for label in ("routing_model_id", "api_gateway_key_name") if f"({label}" in query]
+        rows = [{label: f"{label}-{index:02d}-{'x' * 12}" for label in grouped} for index in range(30)] if grouped else [{}]
+        kinds = [{"token_type": kind} for kind in ("input", "output")] if "token_type" in query else [{}]
+        if "status_class" in query:
+            kinds = [{"status_class": "2xx"}]
+        return [_series(row | kind, samples) for row in rows for kind in kinds]
+
+
+async def test_the_overview_adds_up_what_the_charts_draw(usage_api) -> None:
+    client, application, _sessions = usage_api
+    application.state.victoria_metrics_queries = _EverySeries()
+
+    async def read(path: str, **query: str) -> dict:
+        response = await client.get(f"/api/v1/usage/{path}", params=query)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    tokens = await read("gateway/token-usage")
+    passthrough = await read("gateway/passthrough-request-usage")
+    power = await read("gpu/power-usage")
+    kv_cache = await read("gateway/kv-cache-utilization")
+    overview = await read("overview")
+    UsageOverviewResponse.model_validate(overview)
+
+    def added(days: list[dict], name: str) -> float:
+        return sum(segment[name] for day in days for segment in day["segments"])
+
+    def agrees(figures: dict, token_days: list[dict], passthrough_days: list[dict]) -> None:
+        for name in ("input_tokens", "output_tokens", "total_requests"):
+            assert figures[name] == pytest.approx(added(token_days, name), abs=1)
+        assert figures["passthrough_requests"] == pytest.approx(
+            added(passthrough_days, "total_requests"), abs=1
+        )
+
+    agrees(overview["total"], tokens["by_type"]["days"], passthrough["by_status"]["days"])
+    for index, day in enumerate(overview["by_day"]):
+        assert day["date"] == tokens["by_type"]["days"][index]["date"]
+        agrees(day, [tokens["by_type"]["days"][index]], [passthrough["by_status"]["days"][index]])
+    assert (overview["model_count"], overview["api_gateway_key_count"]) == (30, 30)
+    for label, rows, token_series, passthrough_series in (
+        ("routing_model_id", "by_model", tokens["by_model"], passthrough["by_routing_model_id"]),
+        ("api_gateway_key_name", "by_api_gateway_key", tokens["by_api_gateway_key_name"],
+         passthrough["by_api_gateway_key_name"]),
+    ):
+        days = {each[label]: each["days"] for each in token_series}
+        other = {each[label]: each["days"] for each in passthrough_series}
+        assert len(overview[rows]) == 10
+        for row in overview[rows]:
+            agrees(row, days[row[label]], other[row[label]])
+        one = await read("overview", **{label: overview[rows][0][label]})
+        agrees(one["total"], days[one[rows][0][label]], other[one[rows][0][label]])
+        assert len(one[rows]) == 1
+    assert overview["by_model"][0]["kv_cache_utilization_average"] == 0.5 == max(
+        segment["utilization"] or 0 for day in kv_cache["by_model"][0]["days"] for segment in day["segments"]
+    )
+    energy = await read("gpu-power-and-energy")
+    assert energy["all_gpus_power_limit_watts"] == power["gpu_power_limit_watts"]
+    for short, day in zip(energy["by_day"], power["days"], strict=True):
+        assert short["date"] == day["date"]
+        assert short["watt_hours"] == pytest.approx(added([day], "watt_hours"), abs=0.1)
+    assert len(UsageOverviewResponse.model_validate(overview).model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+
+
+async def test_the_overview_refuses_what_it_cannot_answer_with_the_way_on(usage_api) -> None:
+    client, application, _sessions = usage_api
+    application.state.victoria_metrics_queries = _EverySeries()
+    unknown = await client.get("/api/v1/usage/overview", params={"routing_model_id": "___probe___"})
+    assert unknown.status_code == 404 and "routing_model_id-00" in unknown.json()["detail"]
+    both = await client.get(
+        "/api/v1/usage/overview",
+        params={"routing_model_id": "a", "api_gateway_key_name": "b"},
+    )
+    assert both.status_code == 422 and "not both" in both.json()["detail"]
+
+
+def test_live_traffic_averages_the_charts_over_the_whole_window() -> None:
+    """The API gateway charts only steps with a measurement: an average over the points
+    alone would answer a burst of 2 steps as the traffic of the whole window."""
+    window = API_GATEWAY_CHART_WINDOWS.default()
+    now = datetime(2026, 12, 25, 10, 0, tzinfo=UTC)
+    start, end = window_extent(now, window)
+    buckets = [
+        (end - 2 * each, {"gateway_bytes": 600, "models": {
+            f"model-{index:02}-{'n' * 40}": {"requests": 3, "tokens": 300 * (index + 1), "bytes": 100}
+            for index in range(60)
+        }})
+        for each in (1, 2)
+    ]
+    traffic = live_traffic(_snapshot_of(buckets, window, now, start, end))
+    assert (len(traffic.models), traffic.model_count) == (30, 60)
+    busiest = traffic.models[0]
+    seconds = window.window_minutes * 60
+    assert busiest.routing_model_id.startswith("model-59")
+    assert busiest.tokens_per_second == pytest.approx(2 * 300 * 60 / seconds, abs=0.1)
+    assert busiest.requests_per_minute == pytest.approx(6 / window.window_minutes, abs=0.01)
+    assert traffic.gateway_bytes_per_second == pytest.approx(1200 / seconds, abs=0.1)
+    assert len(traffic.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS

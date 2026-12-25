@@ -23,15 +23,19 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 from control_plane.alerts import (
+    AlertRule,
+    AlertRuleGroup,
     AlertsRelay,
     count_active_error_alerts,
     router,
+    search_alert_rules,
 )
 from control_plane.auth import require_user
 from control_plane.database import get_session
 from control_plane.models import InferenceNodeRow
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.accounts import account
+from tests.control_plane.test_mcp_endpoint import MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 from control_plane.permissions import Role
 
 #: The node the mocked GpuTemperatureCritical instances fire on: one with a
@@ -322,6 +326,35 @@ class TestRulesRead:
         # exclude_none drops the definition keys instead of rendering nulls
         assert "expression" not in critical
         assert "description" not in critical
+
+    async def test_the_search_answers_the_catalogs_rules_with_what_they_measure(self, harness) -> None:
+        client, _services = harness
+        page = (
+            await client.get("/api/v1/alerts/rules", params={"include_definitions": True})
+        ).json()
+        shown = {rule["name"]: rule for group in page["groups"] for rule in group["rules"]}
+        found = (
+            await client.get("/api/v1/alerts/rules/search", params={"query": "temperature gpu"})
+        ).json()
+        [rule] = found["rules"]
+        assert found["total"] == 1
+        for name in ("state", "severity", "for_duration", "summary", "expression", "description"):
+            assert rule[name] == shown["GpuTemperatureCritical"][name]
+        assert rule["active_alert_count"] == len(shown["GpuTemperatureCritical"]["active_alerts"])
+
+    def test_many_rules_stay_short_and_leave_their_expressions_out(self) -> None:
+        rules = [
+            AlertRule(
+                name=f"GpuTemperatureCritical{index:03}", state="firing", for_duration="15m",
+                severity="critical", is_expected=False, summary="GPU temperature elevated " * 5,
+                active_alerts=[], expression="x" * 500, description="y" * 500,
+            )
+            for index in range(200)
+        ]
+        answer = search_alert_rules([AlertRuleGroup(name="gpu-health", rules=rules)], True, None, 30)
+        assert (len(answer.rules), answer.total) == (30, 200)
+        assert "xxxx" not in answer.model_dump_json()
+        assert len(answer.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 
     async def test_expected_severity_is_classified_not_counted_as_error(self, harness) -> None:
         client, _services = harness

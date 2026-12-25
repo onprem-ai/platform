@@ -7,14 +7,13 @@ description: >-
   page, or asks why a GPU, inference node or model is alerting.
 metadata:
   task: a firing alert
-  operations: alerts.active alerts.rules
+  operations: alerts.active alerts.rules_search
 ---
 
 ## 1. Read the alert
 
-- `alerts_read`, operation `rules`, limited to the firing rules and with their
-  definitions (each rule's expression), or `alerts_read`, operation `active` for only
-  the open instances.
+- `alerts_read`, operation `active`: the open instances. What a rule measures (its
+  expression): `alerts_read`, operation `rules_search`, with the rule's name.
 - Note for each instance: the rule's group, its labels (inference node, GPU, inference
   service, replica) and since when it fires. The group name says what to check.
 - The Watchdog alert always fires (the answer marks it as expected): it is the alerting
@@ -40,7 +39,7 @@ metadata:
   (`time_series_read`, operation `query_range`), and show the operator one chart of it
   when your client can draw one.
 - Look for related failures in the same window: `error_reports_read`, operation
-  `overview`, and the audit log (`audit_log_read`, operation `list`) for a change just
+  `overview`, and the audit log (`audit_log_read`, operation `search`) for a change just
   before the alert (a deploy, a restart, a settings change).
 - For one model: what the replica printed at the alert's time (`logs_read`, operation
   `read`, with the replica's id), its deployment log (`logs_read`, operation

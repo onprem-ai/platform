@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
@@ -1544,7 +1545,9 @@ async def add_desired_model_images(
 
 
 @router.get(
-    "/model-artifacts/list", **admin_ui())
+    "/model-artifacts/list",
+    **admin_ui(replaced_for_agents("inference_nodes_model_artifacts.overview")),
+)
 async def read_inference_node_model_artifacts(
     inference_node_id: Annotated[
         uuid.UUID,
@@ -1618,7 +1621,7 @@ def _downloads_state(kinds: dict[str, ModelArtifactDisplayState]) -> StateNow:
     )
 
 
-@router.post("/model-artifacts/wait-for-change")
+@router.post("/model-artifacts/wait-for-change", **shared_with_agents())
 async def wait_for_inference_node_downloads_change(
     wait_request: WaitForDownloadsChangeRequest,
     request: Request,

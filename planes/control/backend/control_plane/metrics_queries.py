@@ -27,6 +27,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission
 from control_plane.metrics_usage import victoria_metrics_or_503
@@ -207,7 +208,7 @@ def _time_of(name: str, value: float | str) -> datetime:
     return parsed.astimezone(UTC)
 
 
-@router.get("/query", **admin_ui())
+@router.get("/query", **admin_ui(shared_with_agents()))
 async def query_metrics(
     request: Request,
     query: Annotated[str, Query(min_length=1, description=QUERY_DESCRIPTION)],
@@ -241,7 +242,7 @@ async def query_metrics(
     return MetricQueryResponse(series=labeled_series(result))
 
 
-@router.get("/query-range", **admin_ui())
+@router.get("/query-range", **admin_ui(shared_with_agents()))
 async def query_metrics_range(
     request: Request,
     query: Annotated[str, Query(min_length=1, description=QUERY_DESCRIPTION)],
@@ -305,7 +306,7 @@ async def query_metrics_range(
     return MetricQueryResponse(series=labeled_series(result))
 
 
-@router.get("/list-names", response_model_exclude_unset=True)
+@router.get("/list-names", response_model_exclude_unset=True, **shared_with_agents())
 async def list_time_series_names(
     request: Request,
     name_filter: Annotated[

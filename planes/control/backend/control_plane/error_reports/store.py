@@ -6,6 +6,7 @@ caller owns the transaction, exactly as ``inference_service_replica_ingest`` doe
 """
 
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -548,9 +549,10 @@ def _matching_error_reports(
     crashes_only: bool,
     occurred_before: datetime | None,
     occurred_after: datetime | None,
+    query_text: str | None = None,
 ) -> sa.Select:
-    """``query`` narrowed to the reports the filters match: one place for the list and the
-    overview, so the two answer the same reports.
+    """``query`` narrowed to the reports the filters match: one place for every read of
+    several reports, so all of them answer the same ones.
 
     The inference service and replica filters read ``involved_object_ids``, the ids a
     report names and the column that exists for this search."""
@@ -578,6 +580,20 @@ def _matching_error_reports(
         query = query.where(ErrorReportRow.occurred_at < occurred_before)
     if occurred_after is not None:
         query = query.where(ErrorReportRow.occurred_at > occurred_after)
+    for word in re.findall(r"\w+", query_text or ""):
+        query = query.where(
+            or_(
+                *(
+                    column.icontains(word, autoescape=True)
+                    for column in (
+                        ErrorReportRow.error_code,
+                        ErrorReportRow.error_message,
+                        ErrorReportRow.operation,
+                        ErrorReportRow.domain,
+                    )
+                )
+            )
+        )
     return query
 
 
@@ -638,6 +654,7 @@ async def page_error_reports(
     crashes_only: bool = False,
     occurred_before: datetime | None = None,
     occurred_after: datetime | None = None,
+    query_text: str | None = None,
     limit: int,
     cursor: str | None = None,
 ) -> ErrorReportPage:
@@ -658,6 +675,7 @@ async def page_error_reports(
         crashes_only=crashes_only,
         occurred_before=occurred_before,
         occurred_after=occurred_after,
+        query_text=query_text,
     )
     total = (
         await database_session.scalar(select(func.count()).select_from(matching.subquery()))
@@ -688,6 +706,87 @@ async def page_error_reports(
         total=total,
         next_cursor=next_cursor,
     )
+
+
+class ErrorReportFailureFacts(BaseModel):
+    """What of one report says which failure it is, and how often and when it occurred."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    error_report_id: str
+    occurred_at: datetime
+    last_occurred_at: datetime
+    occurrence_count: int
+    plane: str
+    domain: str
+    operation: str
+    error_code: str
+    error_message: str
+
+
+async def newest_failure_facts(
+    database_session: AsyncSession,
+    *,
+    plane: str | None = None,
+    domain: str | None = None,
+    inference_node_id: uuid.UUID | None = None,
+    error_code: str | None = None,
+    inference_service_id: uuid.UUID | None = None,
+    inference_service_replica_id: uuid.UUID | None = None,
+    crashes_only: bool = False,
+    occurred_before: datetime | None = None,
+    occurred_after: datetime | None = None,
+    query_text: str | None = None,
+    maximum: int,
+) -> list[ErrorReportFailureFacts]:
+    """The filters' reports newest first, at most ``maximum``, without the long columns."""
+    query = _matching_error_reports(
+        select(
+            ErrorReportRow.error_report_id,
+            ErrorReportRow.occurred_at,
+            ErrorReportRow.last_occurred_at,
+            ErrorReportRow.occurrence_count,
+            ErrorReportRow.plane,
+            ErrorReportRow.domain,
+            ErrorReportRow.operation,
+            ErrorReportRow.error_code,
+            ErrorReportRow.error_message,
+        ),
+        plane=plane,
+        domain=domain,
+        inference_node_id=inference_node_id,
+        error_code=error_code,
+        inference_service_id=inference_service_id,
+        inference_service_replica_id=inference_service_replica_id,
+        crashes_only=crashes_only,
+        occurred_before=occurred_before,
+        occurred_after=occurred_after,
+        query_text=query_text,
+    ).order_by(ErrorReportRow.occurred_at.desc(), ErrorReportRow.error_report_id.desc())
+    return [
+        ErrorReportFailureFacts(
+            error_report_id=report_id,
+            occurred_at=as_utc(occurred_at),
+            last_occurred_at=as_utc(last_occurred_at),
+            occurrence_count=count,
+            plane=report_plane,
+            domain=report_domain,
+            operation=operation,
+            error_code=code,
+            error_message=message,
+        )
+        for (
+            report_id,
+            occurred_at,
+            last_occurred_at,
+            count,
+            report_plane,
+            report_domain,
+            operation,
+            code,
+            message,
+        ) in (await database_session.execute(query.limit(maximum))).tuples()
+    ]
 
 
 def _require_error_report_id(error_report_id: str, inference_node_id: uuid.UUID) -> None:

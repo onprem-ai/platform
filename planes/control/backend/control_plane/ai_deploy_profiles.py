@@ -789,6 +789,22 @@ def _declares_endpoint(document: AiDeployProfileDocument, endpoints: tuple[str, 
     )
 
 
+def profile_input_modalities(document: AiDeployProfileDocument) -> list[str]:
+    """What the deployment takes in: ``model.capabilities.input``, and ``audio`` when an
+    API declares a transcription endpoint."""
+    declared = list(document.model.capabilities.input)
+    takes_audio = _declares_endpoint(document, TRANSCRIPTION_ENDPOINTS)
+    return [*declared, "audio"] if takes_audio and "audio" not in declared else declared
+
+
+def profile_output_modalities(document: AiDeployProfileDocument) -> list[str]:
+    """What the deployment puts out: ``model.capabilities.output``, and ``image`` when an
+    API declares an image generation endpoint."""
+    declared = list(document.model.capabilities.output)
+    makes_images = _declares_endpoint(document, IMAGE_GENERATION_ENDPOINTS)
+    return [*declared, "image"] if makes_images and "image" not in declared else declared
+
+
 def profile_capabilities(document: AiDeployProfileDocument) -> list[Capability]:
     """The profile's capabilities, in the order of ``Capability``, from what it declares.
 
@@ -807,17 +823,17 @@ def profile_capabilities(document: AiDeployProfileDocument) -> list[Capability]:
     ``decisions``      ``model.capabilities.decisions``
     """
     capabilities = document.model.capabilities
-    inputs = set(capabilities.input)
-    outputs = set(capabilities.output)
+    inputs = set(profile_input_modalities(document))
+    outputs = set(profile_output_modalities(document))
     transcription = _declares_endpoint(document, TRANSCRIPTION_ENDPOINTS)
     reranking = _declares_endpoint(document, RERANK_ENDPOINTS)
     held: dict[Capability, bool] = {
         "tools": capabilities.tool_use,
         "vision": bool(inputs & {"image", "video"}),
-        "audio": "audio" in inputs or transcription,
+        "audio": "audio" in inputs,
         "transcription": transcription,
         "audio-gen": "audio" in outputs,
-        "image-gen": "image" in outputs or _declares_endpoint(document, IMAGE_GENERATION_ENDPOINTS),
+        "image-gen": "image" in outputs,
         "video-gen": "video" in outputs,
         "ocr": bool(capabilities.ocr),
         "embeddings": capabilities.embedding and not reranking,
@@ -1323,6 +1339,8 @@ def deployment_profile_summary(
     ``moe``           ``model.mixture_of_experts``
     ``embedding``     ``model.capabilities.embedding``
     ``decisions``     ``model.capabilities.decisions``
+    ``input_modalities``, ``output_modalities``  what the deployment takes in and puts
+                      out (``profile_input_modalities``, ``profile_output_modalities``)
     ``capabilities``  what the deployment offers, from what the profile
                       declares (``profile_capabilities``): the Models page's filter
     ``mtp``           ``model.speculative_decoding`` is ``mtp``
@@ -1498,6 +1516,8 @@ def deployment_profile_summary(
         "moe": document.model.mixture_of_experts,
         "embedding": document.model.capabilities.embedding,
         "decisions": bool(document.model.capabilities.decisions),
+        "input_modalities": profile_input_modalities(document),
+        "output_modalities": profile_output_modalities(document),
         "capabilities": profile_capabilities(document),
         "mtp": document.model.speculative_decoding == "mtp",
         "benchmarks": [

@@ -71,7 +71,7 @@ call read_skill with its name before you start, and follow it. {how_to_follow}
 Skills:
 {skills}
 
-The docs_read tool reads the control plane's documentation (operation "index" lists a \
+The docs_read tool reads the control plane's documentation (operation "overview" lists a \
 group's documents with their topics, "content" reads one). Groups:
 {docs_groups}
 

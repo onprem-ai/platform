@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission, User
 from control_plane.permissions import Permission
@@ -311,7 +312,7 @@ async def _inference_nodes(
     return views
 
 
-@router.get("/control-plane-machines", **admin_ui())
+@router.get("/control-plane-machines", **admin_ui(shared_with_agents()))
 async def read_control_plane_machine_software(
     request: Request,
     _administrator: User = Depends(require_permission(Permission.SOFTWARE_UPDATES_READ)),
@@ -337,7 +338,7 @@ async def read_control_plane_machine_software(
     )
 
 
-@router.get("/inference-nodes", **admin_ui())
+@router.get("/inference-nodes", **admin_ui(shared_with_agents()))
 async def read_inference_node_software(
     _administrator: User = Depends(require_permission(Permission.SOFTWARE_UPDATES_READ)),
     database_session: AsyncSession = Depends(get_session),

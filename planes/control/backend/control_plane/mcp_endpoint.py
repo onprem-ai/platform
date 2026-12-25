@@ -11,10 +11,8 @@ views of it are served.
 **The catalog.** One operation per command route a control plane API key may
 reach -- its area from the path, its description from the route's docstring, its
 input schema from the route's own request model and query parameters, whether it
-only reads or takes something away from the route's verb -- plus one read-only
-operation per live channel snapshot, from the channel registry
-(``control_plane.live_channels``). Calling an operation calls the route in
-process, through the same ASGI app, with the caller's own ``Authorization``
+only reads or takes something away from the route's verb. Calling an operation calls
+the route in process, through the same ASGI app, with the caller's own ``Authorization``
 header, so authentication, the administrator check, validation, the audit record
 and the error text are the route's, identical to what the browser gets.
 
@@ -64,6 +62,11 @@ it is written into a list here: a route that requires no signed-in user at all
 a tool result, and a route whose request body is not JSON (an archive upload) is
 not a tool call. Adding a command route adds its operation -- one extension, one edit.
 
+**A read declares who it answers** (``control_plane.agent_reads``): shared with agents,
+replaced by a read made for them, made for agents only, or not for agents. The catalog is
+not built when a read declares nothing. A call to a replaced read is refused with the name
+of its replacement.
+
 The transport: MCP's streamable HTTP may answer with an SSE-shaped response
 stream. This endpoint runs with JSON responses, and in any case MCP is a
 protocol for agent clients -- not a frontend real-time transport; the frontend's
@@ -79,7 +82,7 @@ from typing import Any, Literal
 
 import httpx
 import mcp_types as types
-from fastapi import FastAPI, HTTPException, status
+from fastapi import HTTPException, status
 from fastapi.dependencies.models import Dependant
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.routing import APIRoute, iter_route_contexts
@@ -100,6 +103,13 @@ from control_plane.agent_skills import (
     read_skill,
 )
 from control_plane import database
+from control_plane.agent_reads import (
+    AgentReadDeclaration,
+    NotForAgents,
+    ReplacedForAgents,
+    agent_read_declaration,
+)
+from control_plane.application import ControlPlaneApplication
 from control_plane.auth import require_user, verify_bearer_control_plane_api_key
 from control_plane.build_version import installed_build_version
 from control_plane.conditional_permission import CONDITIONAL_PERMISSION_KEY
@@ -120,7 +130,6 @@ from control_plane.jmespath_selection import (
     shape_of,
     unquoted_value_hint,
 )
-from control_plane.live_channels import SNAPSHOT_CHANNELS, SnapshotChannel
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.permissions import Permission
 from control_plane.request_identity import mark_unauthenticated, mcp_tool_call
@@ -152,9 +161,6 @@ _PATH_PREFIXES = ("/api/v1/", "/api/")
 #: area, so no area lists more operations than an agent reads at a glance.
 _AREAS_SPLIT_BY_SECOND_SEGMENT = frozenset({"inference-nodes"})
 
-#: The area of the live channel snapshots.
-_LIVE_CHANNELS_AREA = "live_channels"
-
 #: The largest tool result returned whole. A tool answering more than this is
 #: truncated with the reason, so one oversized answer cannot exhaust the client's
 #: context -- the route itself is unchanged, and a narrower query answers in full.
@@ -169,6 +175,12 @@ _READ_ONLY_VERBS = frozenset(
         "list",
         # The short rows an agent reads first, next to a list (CLAUDE.md, overview methods).
         "overview",
+        # Reads the records its filters match, with the filters in the body.
+        "search",
+        # One record made for agents, by an id in the body.
+        "detail",
+        # timeline/events: the timeline's events its filters match.
+        "events",
         "inspect",
         "inspect-processes",
         "propose-replica-placement",
@@ -216,16 +228,12 @@ class McpOperation(BaseModel):
     description: str
     input_schema: dict[str, Any]
     #: The route's success answer as JSON Schema, for an agent writing a ``jmespath``
-    #: expression; None when the route declares no response model, and for a live
-    #: channel snapshot.
+    #: expression; None when the route declares no response model.
     output_schema: dict[str, Any] | None
     kind: _OperationKind
     destructive: bool
-    #: ``POST /api/v1/...`` for a route; None for a live channel snapshot.
-    method: str | None
-    path: str | None
-    #: The channel a snapshot operation reads; None for a route.
-    channel: str | None
+    method: str
+    path: str
     #: Query parameter names, for routes that read their input from the query
     #: string; a route with a request body sends the arguments as JSON instead.
     query_parameter_names: list[str]
@@ -396,15 +404,53 @@ def _answers_a_file(route: APIRoute) -> bool:
     )
 
 
-def _route_operations(application: FastAPI) -> list[McpOperation]:
-    """Every command route a control plane API key may reach, as an operation.
+def _checked_declaration(
+    route: APIRoute, method: str, path: str, kind: _OperationKind
+) -> AgentReadDeclaration | None:
+    """What a read declares about agents; None for a change, which declares nothing."""
+    declaration = agent_read_declaration(route.openapi_extra)
+    if kind == "read" and declaration is None:
+        raise RuntimeError(
+            f"{method} {path} reads and does not declare whether agents get it: add "
+            "shared_with_agents(), replaced_for_agents(), agents_only() or "
+            "not_for_agents() of control_plane.agent_reads to its decorator"
+        )
+    if kind == "change" and declaration is not None:
+        raise RuntimeError(
+            f"{method} {path} changes state and declares an agent read; a change is the "
+            "same for MCP and the API: remove the declaration"
+        )
+    return declaration
 
-    Eligibility is read from what the route already declares -- its dependencies
-    and its response type -- so no route is ever listed here by name.
+
+def _naming_the_replacement(value: Any, replaced_routes: Mapping[str, str]) -> Any:
+    """A description, or a schema with every description in it, that names the operation
+    agents have wherever it names the route of a replaced read."""
+    if isinstance(value, dict):
+        return {key: _naming_the_replacement(each, replaced_routes) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_naming_the_replacement(each, replaced_routes) for each in value]
+    if isinstance(value, str):
+        for path, replacement in replaced_routes.items():
+            value = re.sub(rf"(?:GET\s+)?{re.escape(path)}(?![\w/-])", replacement, value)
+    return value
+
+
+def _route_operations(
+    application: ControlPlaneApplication,
+) -> tuple[list[McpOperation], dict[tuple[str, str], str]]:
+    """Every command route a control plane API key may reach, as an operation, and the
+    replaced reads: ``(area, operation)`` -> the ``<area>.<operation>`` to call instead.
+
+    Eligibility is read from what the route already declares -- its dependencies, its
+    response type and, for a read, who it answers -- so no route is ever listed here by
+    name.
     """
-    specification = application.openapi()
+    specification = application.complete_openapi()
     definitions = specification.get("components", {}).get("schemas", {})
     operations: list[McpOperation] = []
+    replaced: dict[tuple[str, str], str] = {}
+    replaced_routes: dict[str, str] = {}
     for route_context in iter_route_contexts(application.router.routes):
         route = route_context.route
         if not isinstance(route, APIRoute) or not route.include_in_schema:
@@ -437,6 +483,13 @@ def _route_operations(application: FastAPI) -> list[McpOperation]:
                 continue
             area, name = _area_and_operation(method, path)
             kind, destructive = operation_kind_of(method, path)
+            declaration = _checked_declaration(route, method, path, kind)
+            if isinstance(declaration, NotForAgents):
+                continue
+            if isinstance(declaration, ReplacedForAgents):
+                replaced[(area, name)] = declaration.replacement
+                replaced_routes[path] = declaration.replacement
+                continue
             summary = (
                 specification_operation.get("description")
                 or specification_operation.get("summary")
@@ -459,7 +512,6 @@ def _route_operations(application: FastAPI) -> list[McpOperation]:
                     destructive=destructive,
                     method=method,
                     path=path,
-                    channel=None,
                     query_parameter_names=[
                         parameter["name"]
                         for parameter in specification_operation.get("parameters", [])
@@ -473,56 +525,17 @@ def _route_operations(application: FastAPI) -> list[McpOperation]:
                     short_rows=bool((route.openapi_extra or {}).get(SHORT_ROWS_KEY)),
                 )
             )
-    return operations
-
-
-def _snapshot_input_schema(entry: SnapshotChannel) -> dict[str, Any]:
-    """A live chart channel takes the window to read; every other snapshot, nothing."""
-    if entry.window_choices is None:
-        return {"type": "object", "properties": {}, "additionalProperties": False}
-    return {
-        "type": "object",
-        "properties": {
-            "window_minutes": {
-                "type": "integer",
-                "enum": entry.window_choices.window_minutes_choices,
-                "description": (
-                    "How many minutes back the charts reach; omitted, "
-                    f"{entry.window_choices.default_window_minutes}."
-                ),
-            }
-        },
-        "additionalProperties": False,
-    }
-
-
-def _snapshot_operations() -> list[McpOperation]:
-    """One read-only operation per live channel snapshot, from the channel registry."""
-    return [
-        McpOperation(
-            area=_LIVE_CHANNELS_AREA,
-            operation=f"snapshot_{entry.name}",
-            flat_name=f"{_LIVE_CHANNELS_AREA}_snapshot_{entry.name}",
-            title=f"Live snapshot: {entry.name}",
-            summary=entry.description,
-            description=(
-                f"{entry.description}. The current payload of the {entry.name!r} live "
-                "channel -- the same data the control plane's pages show, from the "
-                "same builder. null when the channel has nothing to say right now."
-            ),
-            input_schema=_snapshot_input_schema(entry),
-            output_schema=None,
-            kind="read",
-            destructive=False,
-            method=None,
-            path=None,
-            channel=entry.name,
-            query_parameter_names=[],
-            has_body=False,
-            required_permission=Permission.LIVE_CHANNELS_READ.value,
-        )
-        for entry in SNAPSHOT_CHANNELS.values()
-    ]
+    if replaced_routes:
+        operations = [
+            operation.model_copy(
+                update={
+                    name: _naming_the_replacement(getattr(operation, name), replaced_routes)
+                    for name in ("summary", "description", "input_schema", "output_schema")
+                }
+            )
+            for operation in operations
+        ]
+    return operations, replaced
 
 
 class McpCatalog:
@@ -531,7 +544,10 @@ class McpCatalog:
     them (``control_plane.agent_skills``, each skill's ``metadata``)."""
 
     def __init__(
-        self, operations: list[McpOperation], skills: list[SkillPlacement] | None = None
+        self,
+        operations: list[McpOperation],
+        skills: list[SkillPlacement] | None = None,
+        replaced: Mapping[tuple[str, str], str] | None = None,
     ) -> None:
         self.operations = operations
         self.skills: list[SkillPlacement] = list(skills or [])
@@ -547,7 +563,7 @@ class McpCatalog:
             if operation.flat_name in self.by_flat_name:
                 raise RuntimeError(
                     f"Two operations generate the MCP tool name {operation.flat_name!r} "
-                    f"({operation.path or operation.channel}); rename one route so every "
+                    f"({operation.path}); rename one route so every "
                     "operation name is unique"
                 )
             self.by_flat_name[operation.flat_name] = operation
@@ -563,6 +579,24 @@ class McpCatalog:
                 "These skills name, in metadata.operations, an operation the MCP catalog "
                 f"does not have: {', '.join(unknown)}; correct the skill's metadata"
             )
+        #: ``(area, operation)`` of a read agents no longer get -> the read to call instead.
+        self.replacements: dict[tuple[str, str], McpOperation] = {}
+        for (area, name), replacement in (replaced or {}).items():
+            new_area, _, new_name = replacement.partition(".")
+            instead = self.by_area.get(new_area, {}).get(new_name)
+            if instead is None or instead.kind != "read":
+                raise RuntimeError(
+                    f"The read {area}.{name} declares the replacement {replacement!r}, which "
+                    "is no read operation of the MCP catalog; name one as <area>.<operation>"
+                )
+            self.replacements[(area, name)] = instead
+
+    def replacement_of_flat_name(self, flat_name: str) -> McpOperation | None:
+        """The read to call instead of the replaced one that had this flat tool name."""
+        for (area, name), instead in self.replacements.items():
+            if f"{area}_{name}" == flat_name:
+                return instead
+        return None
 
     def skills_of(self, operation: McpOperation) -> list[SkillPlacement]:
         """The skills that are the procedure for one operation."""
@@ -651,7 +685,6 @@ def _how_to_operations(
                 destructive=False,
                 method="POST",
                 path=_SKILL_ROUTE,
-                channel=None,
                 query_parameter_names=[],
                 has_body=True,
                 required_permission=Permission.DOCUMENTATION_READ.value,
@@ -663,14 +696,16 @@ def _how_to_operations(
 
 
 def generate_mcp_catalog(
-    application: FastAPI, skills: list[SkillPlacement] | None = None
+    application: ControlPlaneApplication, skills: list[SkillPlacement] | None = None
 ) -> McpCatalog:
     """The catalog of one application: its route operations, its live channel
     snapshots, and a ``how_to`` per area that has a skill. ``skills`` defaults to the
     skills the control plane ships."""
     placements = list_skill_placements() if skills is None else skills
-    operations = _route_operations(application) + _snapshot_operations()
-    return McpCatalog(operations + _how_to_operations(operations, placements), placements)
+    route_operations, replaced = _route_operations(application)
+    return McpCatalog(
+        route_operations + _how_to_operations(route_operations, placements), placements, replaced
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -912,7 +947,7 @@ def _schema_shape(operation: McpOperation) -> str | None:
     if operation.kind != "read":
         return None
     answer = _non_null(operation.output_schema)
-    # An answer that is a list at the top (the documentation index) is shaped by its items.
+    # An answer that is a list at the top is shaped by its items.
     is_list = answer.get("type") == "array"
     properties = (_non_null(answer.get("items")) if is_list else answer).get("properties")
     if not properties:
@@ -927,23 +962,39 @@ def _schema_shape(operation: McpOperation) -> str | None:
     return f"[{shape}]" if is_list else shape
 
 
-def _arguments_of(operation: McpOperation) -> str:
-    """The operation's arguments as a listing names them: required ones bare, optional
-    ones with ``?``; empty for an operation without arguments."""
+def _argument_names(operation: McpOperation) -> list[str]:
+    """The operation's arguments: required ones bare, optional ones with ``?``."""
     properties = operation.input_schema.get("properties") or {}
     if set(properties) == {"body"}:
         properties = (operation.input_schema["properties"]["body"] or {}).get("properties") or {}
     required = set(operation.input_schema.get("required") or [])
-    if not properties:
-        return ""
-    names = [name if name in required else f"{name}?" for name in properties]
-    return f"Arguments: {', '.join(names)}. "
+    return [name if name in required else f"{name}?" for name in properties]
+
+
+def _arguments_of(operation: McpOperation) -> str:
+    """The operation's arguments as a listing names them; empty for an operation without
+    arguments."""
+    names = _argument_names(operation)
+    return f"Arguments: {', '.join(names)}. " if names else ""
+
+
+def _takes_a_list(operation: McpOperation, argument: str) -> bool:
+    """Whether the operation's schema declares the argument as a list."""
+    schema = (operation.input_schema.get("properties") or {}).get(argument) or {}
+    return any(each.get("type") == "array" for each in (schema, *schema.get("anyOf", [])))
+
+
+def _reading_order(operation: McpOperation) -> tuple[bool, bool, str]:
+    """Overviews first, and of these the ones that need no argument: there a reader
+    without any id can start."""
+    overview = _is_overview(operation)
+    return not overview, overview and bool(operation.input_schema.get("required")), operation.operation
 
 
 def _overview_operations(area_operations: dict[str, McpOperation]) -> list[McpOperation]:
+    """The area's overviews, in reading order."""
     return sorted(
-        (each for each in area_operations.values() if _is_overview(each)),
-        key=lambda each: each.operation,
+        (each for each in area_operations.values() if _is_overview(each)), key=_reading_order
     )
 
 
@@ -959,7 +1010,7 @@ def _starts_here(operation: McpOperation, catalog: McpCatalog, *, hierarchical: 
     if _is_overview(operation):
         shape = _answer_shape(operation)
         answers = f" Answers {shape}." if shape else ""
-        return f"START HERE: one short row per record.{answers} "
+        return f"START HERE: short rows.{answers} "
     overview = _overview_of_list(operation, catalog)
     if overview is not None:
         return f"Full records, long: start with {_named(overview, hierarchical=hierarchical)}. "
@@ -1144,7 +1195,7 @@ def _area_listing(area: str, catalog: McpCatalog) -> str:
         lines = "\n".join(
             _listing_line(operation, catalog)
             for operation in sorted(
-                operations, key=lambda each: (not _is_overview(each), each.operation)
+                operations, key=_reading_order
             )
         )
         parts.append(f"## {_area_tool_name(area, kind)}\n\n{lines}")
@@ -1162,8 +1213,9 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
             ]
             if not operations:
                 continue
-            # No descriptions here: these properties are the same on every tool, and every
-            # session pays for each copy. The instructions say it once.
+            # What a property is stands in the instructions, once: every session pays for
+            # each copy here. Only the argument names of the read to start with are named,
+            # because agents call it without a lookup and guess them.
             properties: dict[str, Any] = {
                 "operation": {
                     "type": "string",
@@ -1172,12 +1224,17 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                 "arguments": {"type": "object"},
             }
             if kind == "read":
+                starts = _overview_operations(catalog.by_area[area])
+                if starts and (names := _argument_names(starts[0])):
+                    properties["arguments"]["description"] = (
+                        f"For {starts[0].operation}: {', '.join(names)}"
+                    )
                 # The example comes from this area's own answers -- its overview's when it
                 # has one -- so it never shows another area's fields.
                 examples = [
                     (each.operation, example)
                     for each in sorted(
-                        operations, key=lambda each: (not _is_overview(each), each.operation)
+                        operations, key=_reading_order
                     )
                     if (example := _example_from_schema(each.output_schema)) is not None
                 ]
@@ -1541,7 +1598,7 @@ class ControlPlaneMcpServer:
     """
 
     def __init__(
-        self, application: FastAPI, *, hierarchical: bool, client: AsyncHttpClient
+        self, application: ControlPlaneApplication, *, hierarchical: bool, client: AsyncHttpClient
     ) -> None:
         self._application = application
         self._hierarchical = hierarchical
@@ -1682,6 +1739,9 @@ class ControlPlaneMcpServer:
                 )
             operation = self.catalog().by_flat_name.get(name)
             if operation is None:
+                instead = self.catalog().replacement_of_flat_name(name)
+                if instead is not None:
+                    return self._replaced(instead)
                 return _text_result(
                     f"There is no tool named {name!r}; tools/list names every "
                     "tool this control plane offers.",
@@ -1706,6 +1766,15 @@ class ControlPlaneMcpServer:
             )
         return frozenset(response.json()["permissions"])
 
+    def _replaced(self, instead: McpOperation) -> types.CallToolResult:
+        """The refusal of a read agents no longer get: what to call instead."""
+        call = (
+            f'{_area_tool_name(instead.area, instead.kind)} {{"operation": "{instead.operation}"}}'
+            if self._hierarchical
+            else instead.flat_name
+        )
+        return _text_result(f"Replaced: call {call}. Nothing was run.", is_error=True)
+
     def _describe_flat(
         self, tool_arguments: dict[str, Any], held: frozenset[str]
     ) -> types.CallToolResult:
@@ -1723,6 +1792,9 @@ class ControlPlaneMcpServer:
         unknown = sorted(set(tool_arguments) - {"tool"})
         name = tool_arguments.get("tool")
         operation = self.catalog().by_flat_name.get(str(name)) if name is not None else None
+        instead = self.catalog().replacement_of_flat_name(str(name))
+        if not unknown and instead is not None:
+            return self._replaced(instead)
         if unknown or operation is None:
             problems = [
                 f"{each!r} is not an argument of {DESCRIBE_OPERATION_TOOL}" for each in unknown
@@ -1845,6 +1917,9 @@ class ControlPlaneMcpServer:
             )
         area = tool_arguments["area"]
         name = tool_arguments["operation"]
+        instead = self.catalog().replacements.get((str(area), str(name)))
+        if instead is not None:
+            return self._replaced(instead)
         area_operations = self.catalog().by_area.get(str(area))
         if area_operations is None:
             return _text_result(
@@ -1870,6 +1945,10 @@ class ControlPlaneMcpServer:
     ) -> types.CallToolResult:
         catalog = self.catalog()
         area, _, kind = tool_name.rpartition("_")
+        # Before the area is looked up: its last read may be the one that was replaced.
+        replacement = catalog.replacements.get((area, str(tool_arguments.get("operation"))))
+        if kind == "read" and replacement is not None:
+            return self._replaced(replacement)
         area_operations = catalog.by_area.get(area)
         if area_operations is None or kind not in {"read", "change"}:
             # A flat view's tool name (inference_nodes_overview) is an operation of an
@@ -1972,20 +2051,6 @@ class ControlPlaneMcpServer:
                 is_error=True,
             )
         request_headers = dict(credential_headers)
-        if operation.channel is not None:
-            # Through the live channel command, so the control plane API key is
-            # checked on the same path every other call takes.
-            response = await self._client.post(
-                "/api/v1/live-channels/get",
-                json={"channel": operation.channel, **arguments},
-                headers=request_headers,
-            )
-            return await self._selected_result_of(response, expression, operation)
-        if operation.method is None or operation.path is None:
-            raise RuntimeError(
-                f"The MCP operation {operation.flat_name!r} names neither a route nor a "
-                "channel; the catalog is broken"
-            )
         if operation.has_body:
             body = arguments["body"] if set(arguments) == {"body"} else arguments
             response = await self._client.request(
@@ -1993,7 +2058,13 @@ class ControlPlaneMcpServer:
             )
         else:
             query = {
-                key: (json.dumps(value) if isinstance(value, (dict, list)) else value)
+                # A list goes as the argument repeated, the way the route reads a list.
+                key: (
+                    json.dumps(value)
+                    if isinstance(value, dict)
+                    or (isinstance(value, list) and not _takes_a_list(operation, key))
+                    else value
+                )
                 for key, value in arguments.items()
                 if value is not None
             }
@@ -2353,7 +2424,7 @@ class _TracedFailures:
 
 
 def build_mcp_application(
-    application: FastAPI,
+    application: ControlPlaneApplication,
 ) -> tuple[
     list[BaseRoute],
     Callable[[], AbstractAsyncContextManager[None]],

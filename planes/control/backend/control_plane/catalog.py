@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -1282,7 +1283,7 @@ async def built_deploy_profile_and_state_or_refusal(
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
 
-@router.get("/deploy-profiles/document/get", **admin_ui())
+@router.get("/deploy-profiles/document/get", **admin_ui(shared_with_agents()))
 async def deploy_profile_detail(
     request: Request,
     model_catalog_id: str = Query(
@@ -1585,7 +1586,7 @@ async def _files_at_another_revision(
         ) from error
 
 
-@router.get("/deploy-profiles/list-files", **admin_ui())
+@router.get("/deploy-profiles/list-files", **admin_ui(shared_with_agents()))
 async def list_deploy_profile_files(
     request: Request,
     model_catalog_id: str = Query(
@@ -1659,7 +1660,7 @@ async def list_deploy_profile_files(
     )
 
 
-@router.get("/deploy-profiles/read-file", **admin_ui())
+@router.get("/deploy-profiles/read-file", **admin_ui(shared_with_agents()))
 async def read_deploy_profile_file(
     request: Request,
     model_catalog_id: str = Query(
@@ -1813,7 +1814,7 @@ def deploy_profile_holding(
     return None
 
 
-@router.get("/deploy-profiles/find-by-path", **admin_ui())
+@router.get("/deploy-profiles/find-by-path", **admin_ui(shared_with_agents()))
 async def find_deploy_profile_by_path(
     model_catalog_id: str = Query(
         ...,

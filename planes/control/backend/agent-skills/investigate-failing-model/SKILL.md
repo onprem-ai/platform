@@ -18,7 +18,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 - `inference_services_read`, operation `overview` (or `inference_services_read`,
   operation `get` for one service): each replica's stage, its reason, and its error
   report id when it has one.
-- The model's test requests over time: `service_uptime_read`, operation `timeline`.
+- When it was not operational, by the control plane's test requests: `service_uptime_read`,
+  operation `overview`; what happened then (outages, lost connections, GPU alerts, deploys):
+  `service_uptime_read`, operation `timeline_events`.
 - Open alerts on its inference nodes and GPUs: `alerts_read`, operation `active`. For a
   firing alert, follow the skill `triage-alert`.
 - When clients say it does not answer: whether their requests reach the API gateway, and
@@ -31,9 +33,11 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 ## 2. What the control plane recorded
 
 - Error reports for the model's service and replicas: `error_reports_read`, operation
-  `overview`, then `error_reports_read`, operation `get` for one report.
+  `search`, then `error_reports_read`, operation `detail` for one report.
+- When its replicas started, failed or stopped, removed ones included:
+  `inference_services_read`, operation `replica_events_search`.
 - What changed just before it broke (a deploy, a restart, a settings change):
-  `audit_log_read`, operation `list`.
+  `audit_log_read`, operation `search`.
 
 ## 3. The replica itself
 
@@ -54,7 +58,8 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 ## 4. Slow, not down
 
 - The overview says the profile was edited at deploy: read what was changed first
-  (`inference_services_read`, operation `get_running_deploy_profile`: a diff per file). A
+  (`inference_services_read`, operation `deployed_profiles_get`: a diff per file, also of a removed
+  model, and against another deploy that worked). A
   smaller KV cache or context is a common cause of waiting requests.
 - Requests that wait or are refused: docs:concepts/concurrency-and-overload.md.
 - Long requests and time limits: docs:concepts/long-requests-and-timeouts.md.

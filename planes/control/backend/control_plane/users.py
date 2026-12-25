@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -420,7 +421,7 @@ async def _commit(database_session: AsyncSession, what: str) -> None:
         ) from exc
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_users(
     user: Annotated[User, Depends(require_permission(Permission.USERS_READ))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
@@ -452,7 +453,7 @@ async def list_users(
     )
 
 
-@router.get("/list-roles", **admin_ui())
+@router.get("/list-roles", **admin_ui(shared_with_agents()))
 async def list_roles(
     _user: Annotated[User, Depends(require_permission(Permission.USERS_READ))],
 ) -> RoleListResponse:

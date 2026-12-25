@@ -461,7 +461,12 @@ request that failed):
 | `GET download-package?error_report_id=` | the package as `error-report-<error_report_id>.zip`, built from object storage off the event loop and streamed; 409 while the package is still on the inference node |
 | `POST submit` | a report from the API gateway, the frontend or `onprem-ai-ctl` (see "Submitted reports"); permission `error-reports:submit` |
 
-The MCP endpoint serves the same operations to agents.
+The MCP endpoint serves the same operations to agents, with three reads of their own in
+place of `list` and `get` (`control_plane/error_reports/agent_reads.py`): `overview` answers one row
+per failure, counting every report that differs only in ids and numbers, and `search` the
+single reports in short rows, both with the filters of `list` and a `query`; `detail`
+answers one report with its long texts shortened and named, each whole on request, the
+support text included.
 
 **The support text** (`support_text` of `get`) is one report as Markdown that answers
 support's first question: the known error's headline, what failed and why, the engine's

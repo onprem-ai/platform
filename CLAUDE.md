@@ -304,7 +304,7 @@ pip-audit and govulncheck in CI enforce the known-malware half.
 - Control-plane backend to frontend real-time communication MUST use the existing unified Socket.IO/WebSocket layer.
 - Do not introduce Server-Sent Events or a second frontend real-time transport.
 - The MCP endpoint (`/mcp`, `control_plane/mcp_endpoint.py`) serves agent clients, not the frontend: MCP's streamable HTTP transport may use SSE-shaped response streams as part of its own protocol, and that is not a frontend real-time transport. The endpoint runs with JSON responses; the frontend's one real-time transport stays Socket.IO.
-- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own. `live_channels_read` stays until those reads replace it (`docs/proposals/mcp-and-api-reads.md`, R4).
+- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own (`docs/proposals/mcp-and-api-reads.md`, R4).
 - Control-plane backend to inference-node communication MUST use gRPC over the inference node transport: HTTP/2 framing inside an inner TLS 1.3 connection that authenticates the inference node with its certificate, carried by a WebSocket over TLS on the inference port (`docs/architecture/inference-node-transport.md`).
 - Inference nodes initiate every connection outbound; the control plane does not initiate inbound connections to inference nodes. Inside an established connection either side may open streams.
 - Keep management gRPC, inference API tunneling, metrics transport, and frontend Socket.IO traffic as separate logical connections.
@@ -356,7 +356,7 @@ When debugging a problem in a running deployment (dev stack included), investiga
 and locate it through the control plane's API and its MCP endpoint (`/mcp`) first,
 authenticated with a control plane API key, the way an operator or an agent running
 inside the app would: error reports (`/api/v1/error-reports/list`, `get`,
-`retrieve-package`, `download-package`), the audit log, the live snapshot channels,
+`retrieve-package`, `download-package`), the audit log, `inference-nodes/live-use`,
 console logs, `compute-devices/inspect-processes`, `containers/inspect`. An agent is
 meant to run inside the app and investigate with this access alone, so every gap
 found now is a gap that agent would hit later.
@@ -426,6 +426,9 @@ agents do. The reasons and the practice are in `docs/proposals/agent-first.md`.
   the HTTP API), generated from the code. No tool description, instruction, skill or
   guide repeats an operation's arguments, types or values: a copy drifts. A skill names
   the tool and the operation, and the agent looks the schema up before its first call.
+- **Cold reads choose an operation's name**, before its route is built: fresh agents of
+  several models say which name they expect and which one they pick (the `cold-read`
+  skill, "Choosing the name of an MCP operation").
 - **Proven by fresh agents before it is called ready.** A change to MCP, the API or a
   skill runs on a live stack: operator tasks with checkable facts, agents that have only
   the MCP endpoint, `main` against the change, the answers compared with the truth. Tests
@@ -442,8 +445,8 @@ MCP, the API and Socket.IO call the same internal functions; the decisions are i
   of its own that answers a question, as a route marked "agents only". Never shorten or
   reshape an API answer only for agents.
 - An agent's default answer holds at most 10,000 characters; more comes on request.
-- Not built yet: the marks and their tests. Until then every read route in the OpenAPI
-  document is an MCP operation, so a new long read still fills an agent's context.
+- Every read route declares who it answers, with one of the four marks of
+  `control_plane/agent_reads.py`; the MCP catalog is not built when one is missing.
 
 ## Non-negotiable: everything is possible programmatically
 
@@ -914,8 +917,9 @@ collection answers:
   the records.
 - The descriptions point at each other: the list names `get` for the full record,
   and `get` names the routes of its long parts.
-- Inference nodes, inference services, error reports and deploy profiles still answer
-  full records in `list`, with a short `overview` beside it. Each moves to this shape
+- Inference nodes and inference services still answer full records in `list`, with a
+  short `overview` beside it, and error reports full records in `list`, with reads made
+  for agents beside it. Each moves to this shape
   in the next change to that collection's reads: its `list` takes the overview's
   rows, its pages read `get` for one record, and the `overview` route is removed.
   Until then, `overview` is a read-only verb for the MCP endpoint

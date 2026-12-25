@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+from fastapi.routing import APIRoute, iter_route_contexts
 
 from control_plane.config import settings
 
@@ -36,12 +37,11 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_every_operation_describes_what_it_does(catalog) -> None:
-    # A live channel snapshot's text is the channel's registration plus a fixed
-    # sentence on what a snapshot is; a route's is its own docstring.
+    # The text is the route's own docstring.
     undescribed = [
         f"{operation.flat_name} ({operation.method} {operation.path}): {operation.summary!r}"
         for operation in catalog.operations
-        if operation.channel is None and len(operation.summary) < _MINIMUM_DESCRIPTION_CHARACTERS
+        if len(operation.summary) < _MINIMUM_DESCRIPTION_CHARACTERS
     ]
     assert undescribed == [], (
         "These MCP operations have no description an agent can act on; write the "
@@ -75,3 +75,22 @@ def test_no_text_an_agent_reads_holds_unfilled_python(catalog) -> None:
         )
     ]
     assert unfilled == [], "These texts miss their f prefix:\n" + "\n".join(unfilled)
+
+
+def test_only_reads_an_agent_could_call_declare_who_they_answer(catalog) -> None:
+    """The catalog refuses a read that declares nothing; this finds a declaration without
+    effect, on a route no agent can call (sign-in, health, a file)."""
+    from control_plane import main
+    from control_plane.agent_reads import AgentsOnly, SharedWithAgents, agent_read_declaration
+
+    offered = {operation.path for operation in catalog.operations}
+    without_effect = [
+        context.path
+        for context in iter_route_contexts(main.fastapi_app.router.routes)
+        if isinstance(context.route, APIRoute)
+        and isinstance(
+            agent_read_declaration(context.route.openapi_extra), (SharedWithAgents, AgentsOnly)
+        )
+        and context.path not in offered
+    ]
+    assert without_effect == []

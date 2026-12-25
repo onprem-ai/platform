@@ -49,6 +49,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.docs_content import (
     DOCUMENTATION_DIRECTORY,
@@ -353,7 +354,7 @@ class AgentSkillGetResponse(BaseModel):
 router = APIRouter(prefix="/api/v1/agent-skills", tags=["agent skills"])
 
 
-@router.get("/list")
+@router.get("/list", **shared_with_agents())
 async def list_agent_skills(
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> AgentSkillListResponse:
@@ -365,7 +366,7 @@ async def list_agent_skills(
     )
 
 
-@router.post("/get")
+@router.post("/get", **shared_with_agents())
 async def get_agent_skill(
     get_request: AgentSkillGetRequest,
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),

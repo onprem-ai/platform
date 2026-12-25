@@ -47,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -181,7 +182,7 @@ def _root_info(root: CertificateAuthorityRow) -> RootCertificateInfo:
     )
 
 
-@certificates_router.get("/ca-info")
+@certificates_router.get("/ca-info", **shared_with_agents())
 async def get_root_certificate_info(
     _user: User = Depends(require_permission(Permission.CERTIFICATES_READ)),
     database_session: AsyncSession = Depends(get_session),
@@ -197,7 +198,7 @@ async def get_root_certificate_info(
     return _root_info(root)
 
 
-@certificates_router.get("/ca.crt", **admin_ui())
+@certificates_router.get("/ca.crt", **admin_ui(shared_with_agents()))
 async def download_root_certificate(
     _user: User = Depends(require_permission(Permission.CERTIFICATES_READ)),
     database_session: AsyncSession = Depends(get_session),
@@ -900,7 +901,7 @@ async def trusted_certificate_authorities_view(
     )
 
 
-@certificates_router.get("/list", **admin_ui())
+@certificates_router.get("/list", **admin_ui(shared_with_agents()))
 async def list_certificates(
     _user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_READ))],
     database_session: Annotated[AsyncSession, Depends(get_session)],

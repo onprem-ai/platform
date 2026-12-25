@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.catalog_repositories import ensure_catalog_repository
@@ -519,7 +520,7 @@ async def _current_revision_counts(
     )
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_model_catalogs(
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
     database_session: AsyncSession = Depends(get_session),
@@ -555,7 +556,7 @@ UPSTREAM_PUSH_REFUSED_REASON = (
 )
 
 
-@router.get("/git-access", **admin_ui())
+@router.get("/git-access", **admin_ui(shared_with_agents()))
 async def get_model_catalog_git_access(
     request: Request,
     model_catalog_id: str = Query(
@@ -945,7 +946,7 @@ def _import_state(registry_row: ModelCatalogRow) -> StateNow:
     return StateNow(progress="finished", state=f"no import running, {current}", detail=None)
 
 
-@router.post("/wait-for-change")
+@router.post("/wait-for-change", **shared_with_agents())
 async def wait_for_model_catalog_import_change(
     wait_request: WaitForCatalogImportChangeRequest,
     _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),

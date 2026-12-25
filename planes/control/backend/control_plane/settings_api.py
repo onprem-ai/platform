@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.audit import AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 
@@ -269,7 +270,7 @@ async def _get_or_create_settings(session: AsyncSession) -> ControlPlaneSettings
     return row
 
 
-@config_router.get("/system", **admin_ui())
+@config_router.get("/system", **admin_ui(shared_with_agents()))
 async def get_system_config(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -316,7 +317,7 @@ async def update_system_config(
     return body
 
 
-@config_router.get("/api-gateway-endpoints")
+@config_router.get("/api-gateway-endpoints", **shared_with_agents())
 async def get_api_gateway_endpoints_config(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -683,7 +684,7 @@ async def ensure_control_plane_settings(
         )
 
 
-@config_router.get("/inference-node-endpoints", **admin_ui())
+@config_router.get("/inference-node-endpoints", **admin_ui(shared_with_agents()))
 async def get_inference_node_endpoints(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -889,7 +890,7 @@ def _beta_features_view(row: ControlPlaneSettingsRow | None) -> BetaFeaturesView
     )
 
 
-@config_router.get("/beta-features", **admin_ui())
+@config_router.get("/beta-features", **admin_ui(shared_with_agents()))
 async def get_beta_features(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1020,7 +1021,7 @@ class ErrorReportSettingsConfig(BaseModel):
         return value
 
 
-@config_router.get("/error-reports", **admin_ui())
+@config_router.get("/error-reports", **admin_ui(shared_with_agents()))
 async def get_error_report_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1287,7 +1288,7 @@ def _refuse_per_model_count_above_total(
         )
 
 
-@config_router.get("/test-request-failures", **admin_ui())
+@config_router.get("/test-request-failures", **admin_ui(shared_with_agents()))
 async def get_smoke_test_failure_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1448,7 +1449,7 @@ def _replica_benchmark_settings_view(row: ControlPlaneSettingsRow | None) -> Rep
     )
 
 
-@config_router.get("/replica-benchmark")
+@config_router.get("/replica-benchmark", **shared_with_agents())
 async def get_replica_benchmark_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1583,7 +1584,7 @@ def _replica_removal_settings_view(row: ControlPlaneSettingsRow | None) -> Repli
     )
 
 
-@config_router.get("/replica-removal", **admin_ui())
+@config_router.get("/replica-removal", **admin_ui(shared_with_agents()))
 async def get_replica_removal_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -1757,7 +1758,7 @@ def _api_gateway_retry_settings_view(row: ControlPlaneSettingsRow | None) -> Api
     )
 
 
-@config_router.get("/api-gateway-retries", **admin_ui())
+@config_router.get("/api-gateway-retries", **admin_ui(shared_with_agents()))
 async def get_api_gateway_retry_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
@@ -2277,7 +2278,7 @@ async def _unreachable_destination_check(
     )
 
 
-@config_router.get("/outbound-proxy", **admin_ui())
+@config_router.get("/outbound-proxy", **admin_ui(shared_with_agents()))
 async def get_outbound_proxy(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
 ) -> OutboundProxyView:
@@ -2350,7 +2351,7 @@ async def check_outbound_proxy_destinations(
     )
 
 
-@gateway_router.get("/endpoints", **admin_ui())
+@gateway_router.get("/endpoints", **admin_ui(shared_with_agents()))
 async def get_gateway_endpoints(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],

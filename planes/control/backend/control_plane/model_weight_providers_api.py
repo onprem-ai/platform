@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
 from control_plane.atomicity import insert_if_absent
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
@@ -290,7 +291,7 @@ async def _views(database_session: AsyncSession) -> list[ModelWeightProviderView
     return views
 
 
-@router.get("/list", **admin_ui())
+@router.get("/list", **admin_ui(shared_with_agents()))
 async def list_model_weight_providers(
     _user: User = Depends(require_permission(Permission.SETTINGS_READ)),
     database_session: AsyncSession = Depends(get_session),
@@ -299,7 +300,7 @@ async def list_model_weight_providers(
     return ModelWeightProviderList(model_weight_providers=await _views(database_session))
 
 
-@router.get("/model-signing-trust", **admin_ui())
+@router.get("/model-signing-trust", **admin_ui(shared_with_agents()))
 async def get_model_signing_trust(
     _user: User = Depends(require_permission(Permission.SETTINGS_READ)),
 ) -> ModelSigningTrust:

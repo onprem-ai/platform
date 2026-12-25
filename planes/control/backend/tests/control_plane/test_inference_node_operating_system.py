@@ -116,14 +116,17 @@ async def test_mcp_answers_the_operating_system_the_route_answers(harness) -> No
     assert direct.status_code == status.HTTP_200_OK, direct.text
 
     async with _mcp_client(main, control_plane_api_key) as client:
-        result = await client.call_tool(
-            "inference_nodes_read", {"operation": "list", "arguments": {}}
-        )
+        results = [
+            await client.call_tool(
+                "inference_nodes_read",
+                {"operation": "get", "arguments": {"inference_node_id": str(node_id)}},
+            )
+            for node_id in (inference_node_id, absent_inference_node_id)
+        ]
 
-    assert not result.is_error, _text_of(result)
-    answered = json.loads(_text_of(result))
-    assert answered == direct.json()
-    by_name = {node["display_name"]: node for node in answered["inference_nodes"]}
+    answered = [json.loads(_text_of(result)) for result in results]
+    by_name = {node["display_name"]: node for node in answered}
+    assert by_name == {node["display_name"]: node for node in direct.json()["inference_nodes"]}
     reported = by_name["arm-node"]["hardware_inventory"]["operating_system"]
     assert reported["name"] == "Ubuntu"
     assert reported["version"] == "24.04"

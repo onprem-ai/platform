@@ -209,7 +209,10 @@ type TunnelClient struct {
 	// failureRecorder writes one error report per streak of failed or
 	// dropped connections (SetFailureRecorder); nil writes none.
 	// failureStreakReported is read and written by Run alone.
-	failureRecorder         func(ctx context.Context, err error, operation string) string
+	failureRecorder func(ctx context.Context, err error, operation string) string
+	// networkDial, when set, replaces the TCP dial (and the forward proxy):
+	// a test decides how an attempt ends. Nil in production.
+	networkDial             func(ctx context.Context, address string) (net.Conn, error)
 	failureStreakReported   bool
 	inferenceNodeID         string
 	lifecycleManagerVersion string

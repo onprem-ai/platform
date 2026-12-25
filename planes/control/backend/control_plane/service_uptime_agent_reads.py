@@ -317,7 +317,7 @@ async def service_uptime_timeline_events(
             detail="occurred_after names no time zone: add Z or an offset.",
         )
     days = _days_covering(events_request.occurred_after)
-    full = await service_uptime_timeline(request, days, False, database_session, None)
+    full = await service_uptime_timeline(request, days, database_session, None)
     words = (events_request.query or "").lower().split()
     matching = [
         event

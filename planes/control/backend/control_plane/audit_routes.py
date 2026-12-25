@@ -20,13 +20,9 @@ from control_plane.admin_ui import admin_ui
 router = APIRouter(prefix="/api/v1/audit-log", tags=["audit log"])
 
 #: The page's default and maximum page size: the trail is one row per
-#: command, and an answer to "what happened" needs the newest few, not the
-#: whole history in one response.
-_DEFAULT_LIMIT = 25
-
-#: The fields of a record only its investigation needs, most of a page's size: a short
-#: row leaves them out (absent, never null).
-_DETAIL_FIELDS = frozenset({"trigger", "parameters", "error_report_absent_reason"})
+#: command, and a page that answers "what happened" needs the newest
+#: hundred, not the whole history in one response.
+_DEFAULT_LIMIT = 100
 _MAXIMUM_LIMIT = 500
 
 
@@ -82,13 +78,6 @@ class AuditLogListRequest(BaseModel):
         description=(
             "Leave out records of these actions. Pass ['request.refused'] to find what "
             "people and agents changed: refused requests can fill whole pages."
-        ),
-    )
-    include_details: bool = Field(
-        default=False,
-        description=(
-            "true: each record also carries trigger, parameters and "
-            "error_report_absent_reason (long). false: these fields are absent."
         ),
     )
     inference_node_id: uuid.UUID | None = Field(
@@ -165,7 +154,6 @@ class AuditLogListResponse(BaseModel):
 @router.post(
     "/list",
     response_model=AuditLogListResponse,
-    response_model_exclude_unset=True,
     **admin_ui(replaced_for_agents("audit_log.search")),
 )
 async def list_audit_log(
@@ -174,9 +162,8 @@ async def list_audit_log(
     _administrator: User = Depends(require_permission(Permission.AUDIT_LOG_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> AuditLogListResponse:
-    """The audit trail, filtered, newest first: short rows, 25 a page; next_cursor is set
-    when older ones exist. For one record in full, pass its audit_log_id together with
-    include_details true.
+    """The audit trail, filtered, newest first, 100 a page; next_cursor is set when older
+    ones exist.
 
     Admin-only: the trail names users; reading it is an admin capability.
     The filters compose (actor + node + time window + action + trigger
@@ -263,18 +250,6 @@ async def list_audit_log(
         next_cursor = rows[-1].audit_log_id
 
     records = await audit_records_of_rows(database_session, rows)
-    if not list_request.include_details:
-        # Built without the detail fields, so they are unset and the answer omits them.
-        records = [
-            AuditRecord(
-                **{
-                    name: getattr(record, name)
-                    for name in AuditRecord.model_fields
-                    if name not in _DETAIL_FIELDS
-                }
-            )
-            for record in records
-        ]
     return AuditLogListResponse(
         records=records,
         next_cursor=next_cursor,

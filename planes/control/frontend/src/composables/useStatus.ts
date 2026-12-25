@@ -269,7 +269,7 @@ export function useStatus() {
     try {
       const response = await axios.get<TimelineResponse>(
         `${API_BASE}/timeline`,
-        { params: { days, include_segments: true } }
+        { params: { days } }
       )
       timeline.value = response.data
     } catch (err: unknown) {

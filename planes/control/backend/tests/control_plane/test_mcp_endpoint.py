@@ -893,7 +893,6 @@ async def test_an_action_through_the_mcp_endpoint_is_recorded_as_mcp_and_one_ove
         json={
             "trigger_kind": "mcp",
             "action": "control-plane-api-key.create",
-            "include_details": True,
         },
     )
     assert listed.status_code == status.HTTP_200_OK, listed.text

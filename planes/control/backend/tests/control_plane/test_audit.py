@@ -289,40 +289,21 @@ class TestTheRoutingModel:
         finally:
             await engine.dispose()
 
-    async def test_the_list_answers_short_rows_and_leaves_actions_out(self, tmp_path) -> None:
-        """One default page was 118,000 characters, 96 of its 100 rows refused requests
-        (issue #109, D46). A field a short row leaves out is absent, never null."""
+    async def test_the_list_answers_whole_records_and_leaves_actions_out(self, tmp_path) -> None:
         from control_plane.audit_routes import AuditLogListRequest, list_audit_log
 
-        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-short.sqlite")
+        engine, sessions = await create_sqlite_sessions(tmp_path / "audit-list.sqlite")
         try:
             await _one_record(sessions, action="request.refused")
             changed = await _one_record(sessions, action="api-gateway-key.create")
-            administrator = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())
-            answers = []
             async with sessions() as session:
-                for include_details in (False, True):
-                    answers.append(
-                        await list_audit_log(
-                            AuditLogListRequest(
-                                exclude_actions=["request.refused"],
-                                include_details=include_details,
-                            ),
-                            request=None,  # type: ignore[arg-type]
-                            _administrator=administrator,
-                            database_session=session,
-                        )
-                    )
-            short, full = (
-                answer.model_dump(mode="json", exclude_unset=True)["records"] for answer in answers
-            )
-            assert [record["audit_log_id"] for record in short] == [str(changed.audit_log_id)]
-            assert set(full[0]) - set(short[0]) == {
-                "trigger",
-                "parameters",
-                "error_report_absent_reason",
-            }
-            assert short[0] == {name: full[0][name] for name in short[0]}
+                answer = await list_audit_log(
+                    AuditLogListRequest(exclude_actions=["request.refused"]),
+                    request=None,  # type: ignore[arg-type]
+                    _administrator=account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4()),
+                    database_session=session,
+                )
+            assert answer.records == [audit_record_of_row(changed)]
         finally:
             await engine.dispose()
 

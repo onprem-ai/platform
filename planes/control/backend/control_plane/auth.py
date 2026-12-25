@@ -21,7 +21,7 @@ from control_plane.audit import (
     record_audit,
     record_refusal,
 )
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.failed_key_limit import (
     FAILED_KEY_LIMIT,
     FAILED_KEY_WINDOW_SECONDS,
@@ -943,14 +943,23 @@ async def require_user(
 ) -> User:
     """The signed-in user: a control plane API key when the request carries one, the
     browser session otherwise. Every route guarded by this dependency is reachable
-    by both, so an automated client can do exactly what its user may do."""
+    by both, so an automated client can do exactly what its user may do.
+
+    The route shares this session, which stays open until the whole response is sent, so
+    the transaction that read the account ends here: a route that waits for something
+    else would otherwise hold the account tables all that time."""
     control_plane_api_key = _bearer_control_plane_api_key(request)
     if control_plane_api_key is not None:
-        return await _key_user(request, control_plane_api_key, session)
-    row = await _authenticated_session_user(request, session)
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    return await _public_user(session, row)
+        user = await _key_user(request, control_plane_api_key, session)
+    else:
+        row = await _authenticated_session_user(request, session)
+        if row is None:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
+            )
+        user = await _public_user(session, row)
+    await end_transaction_before_waiting(session)
+    return user
 
 
 async def git_http_user(request: Request, session: AsyncSession, required: Permission) -> User:

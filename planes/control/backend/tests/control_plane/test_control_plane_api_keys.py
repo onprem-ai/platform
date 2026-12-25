@@ -41,7 +41,7 @@ from control_plane.permissions import Permission, Role
 from control_plane.victoria_metrics import VictoriaMetricsQueries
 from tests.control_plane.accounts import account_rows
 from tests.control_plane.operator_message_support import assert_is_operator_layout
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 
 ADMIN_USERNAME = "admin"
 ADMIN_PASSWORD = "a-long-enough-password"
@@ -74,6 +74,13 @@ def _application(sessions) -> FastAPI:
     @application.get("/probe/user")
     async def probe_user(user: User = Depends(require_user)) -> dict:
         return {"username": user.username, "authentication_method": user.authentication_method}
+
+    @application.get("/probe/connections")
+    async def probe_connections(user: User = Depends(require_user)) -> dict:
+        return {
+            "username": user.username,
+            "connections_in_use": connections_in_use(sessions.kw["bind"]),
+        }
 
     @application.get("/probe/admin")
     async def probe_admin(
@@ -189,6 +196,19 @@ async def test_a_control_plane_api_key_signs_in_as_the_user_who_created_it(harne
     }
     assert created["username"] == ADMIN_USERNAME
     assert created["key"].startswith("onprem-cp-")
+
+
+async def test_no_database_transaction_is_open_after_the_caller_is_authenticated(harness) -> None:
+    """The route shares the session that read the account, and may wait for something
+    else for a long time."""
+    browser, agent, _sessions, _application = harness
+    created = await _create_control_plane_api_key(browser)
+
+    with_session = await browser.get("/probe/connections")
+    with_key = await agent.get("/probe/connections", headers=_bearer(created["key"]))
+
+    expected = {"username": ADMIN_USERNAME, "connections_in_use": 0}
+    assert (with_session.json(), with_key.json()) == (expected, expected)
 
 
 async def test_a_control_plane_api_key_reads_its_own_account(harness) -> None:

@@ -26,7 +26,7 @@ from control_plane.admin_ui import admin_ui
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.error_reports.domain import REFUSAL_CODE_HEADER, ExpectedWaitRefusal
 from control_plane.inference_node_maintenance.broker import (
     InferenceNodeMaintenanceBroker,
@@ -102,6 +102,7 @@ async def start_inference_node_maintenance(
     request_id = str(uuid.uuid4())
     # The refused or failed audit record names the same request id as the node's.
     request.state.audit_request_id = request_id
+    await end_transaction_before_waiting(database_session)
     try:
         maintenance = await broker.start(
             sender,
@@ -172,6 +173,7 @@ async def end_inference_node_maintenance(
     request_id = str(uuid.uuid4())
     # The refused or failed audit record names the same request id as the node's.
     request.state.audit_request_id = request_id
+    await end_transaction_before_waiting(database_session)
     try:
         maintenance = await broker.end(sender, inference_node.inference_node_id, request_id=request_id)
     except Exception as error:

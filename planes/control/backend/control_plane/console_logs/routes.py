@@ -142,6 +142,7 @@ async def read_console_log_archive(
     object_key, archive_byte_size = await _require_archive(
         database_session, read_request.console_log_stream_id
     )
+    await end_transaction_before_waiting(database_session)
     object_store = document_object_store_of(request)
     omitted_bytes = max(0, archive_byte_size - CONSOLE_LOG_ARCHIVE_READ_MAXIMUM_BYTES)
     try:

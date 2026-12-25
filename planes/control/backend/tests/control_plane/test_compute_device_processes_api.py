@@ -22,7 +22,7 @@ from control_plane.config import settings
 from control_plane.database import get_session
 from control_plane.models import InferenceNodeRow
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 from tests.control_plane.authenticated_override import authenticated_as
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
@@ -161,7 +161,16 @@ def unnameable_outcome_answer(request_id: str) -> pb.InferenceNodeMessage:
 
 
 @pytest.fixture
-async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[tuple]:
+async def database(tmp_path: Path) -> AsyncIterator[tuple]:
+    engine, sessions = await create_sqlite_sessions(tmp_path / "compute-device-processes.sqlite")
+    yield engine, sessions
+    await engine.dispose()
+
+
+@pytest.fixture
+async def harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, database: tuple
+) -> AsyncIterator[tuple]:
     """A live app with a real row for one inference node, and no inference node attached.
 
     The management service on ``app.state`` is left replaceable per test, because which
@@ -173,7 +182,7 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
 
     from control_plane.main import fastapi_app
 
-    engine, sessions = await create_sqlite_sessions(tmp_path / "compute-device-processes.sqlite")
+    _, sessions = database
     inference_node_id = uuid.uuid4()
     now = datetime.now(UTC)
     async with sessions() as database_session:
@@ -217,7 +226,6 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncItera
     del fastapi_app.state.compute_device_process_broker
     del fastapi_app.state.inference_management_service
     await broker.aclose()
-    await engine.dispose()
 
 
 def install_service(
@@ -251,6 +259,36 @@ async def test_an_observation_reaches_the_operator_with_its_evidence(harness) ->
     assert body["source_notes"] == ["nvidia-smi reports compute contexts only"]
     assert body["evidence_sources"][0].startswith("state database ")
     assert broker.pending_count == 0
+
+
+async def test_no_database_transaction_is_open_while_the_node_answers(harness, database) -> None:
+    http_client, inference_node_id, broker = harness
+    engine, _ = database
+    in_use: list[int] = []
+
+    def observed(answer):
+        def answer_of(request_id: str) -> pb.InferenceNodeMessage:
+            in_use.append(connections_in_use(engine))
+            return answer(request_id)
+
+        return answer_of
+
+    install_service(broker, answer=observed(observation_answer))
+    inspected = await http_client.post(
+        INSPECT_PATH, json={"inference_node_id": str(inference_node_id)}
+    )
+    install_service(broker, answer=observed(termination_answer))
+    terminated = await http_client.post(
+        TERMINATE_PATH,
+        json={
+            "inference_node_id": str(inference_node_id),
+            "process_id": 2223120,
+            "reason": "___probe___",
+        },
+    )
+
+    assert (inspected.status_code, terminated.status_code) == (200, 200)
+    assert in_use == [0, 0]
 
 
 async def test_a_measurement_the_driver_would_not_make_stays_absent(harness) -> None:

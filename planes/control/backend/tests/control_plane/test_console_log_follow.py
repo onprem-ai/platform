@@ -677,6 +677,26 @@ async def test_read_archive_answers_the_whole_text_when_it_fits(harness: FollowH
     }
 
 
+async def test_no_database_transaction_is_open_while_an_archive_is_read(
+    harness: FollowHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    console_log_stream_id = await _archived_stream(harness, b"line\n")
+    in_use: list[int] = []
+    read_object_range = harness.object_store.read_object_range
+
+    async def observed(*arguments) -> bytes:
+        in_use.append(connections_in_use(harness.sessions.kw["bind"]))
+        return await read_object_range(*arguments)
+
+    monkeypatch.setattr(harness.object_store, "read_object_range", observed)
+    response = await harness.client.post(
+        "/api/v1/logs/read-archive",
+        json={"console_log_stream_id": str(console_log_stream_id)},
+    )
+    assert response.status_code == 200
+    assert in_use == [0]
+
+
 async def test_read_archive_answers_the_end_and_says_what_was_left_out(
     harness: FollowHarness,
 ) -> None:

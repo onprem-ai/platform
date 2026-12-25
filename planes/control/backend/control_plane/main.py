@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fastapi import Depends, FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
+from control_plane.long_transactions import LongTransactionWatch
 from control_plane.model_weight_providers_api import router as model_weight_providers_router
 from control_plane.catalog_git_server import router as catalog_git_server_router
 from control_plane.image_registry_sizes import image_registry_http_client
@@ -546,6 +547,7 @@ async def lifespan(application: FastAPI):
     log_ring_loggers = install_log_ring(log_ring_handler)
     metrics_ring = MetricsSampleRing()
     metrics_sampler: MetricsSampler | None = None
+    long_transaction_watch: LongTransactionWatch | None = None
     # The license server is a destination outside the machine: the validation
     # client's pool takes the operator's proxy and trusts the operator's certificate
     # authorities.
@@ -934,6 +936,10 @@ async def lifespan(application: FastAPI):
                 error_report_id, database_sessions=session_factory
             ),
         )
+        # A database transaction this instance keeps open too long makes an update fail;
+        # each place in the code that does is one error report.
+        long_transaction_watch = LongTransactionWatch(engine)
+        await long_transaction_watch.start()
         # The reports for every file in trusted-certificate-authorities/ that cannot
         # be used (issue #350, decision E7): the folder was loaded at the top of this
         # lifespan, before any outbound client is built and before the error report
@@ -1239,6 +1245,8 @@ async def lifespan(application: FastAPI):
                 drain_error,
             )
         configure_error_reports()
+        if long_transaction_watch is not None:
+            await long_transaction_watch.stop()
         if metrics_sampler is not None:
             try:
                 await metrics_sampler.stop()

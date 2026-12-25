@@ -27,7 +27,7 @@ from starlette.background import BackgroundTask
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.error_reports.support_text import build_support_text, context_labels
 from control_plane.error_reports.domain import (
     OPERATOR_COMMAND_REFUSED_CODE,
@@ -851,6 +851,7 @@ async def download_error_report_package(
                 f"nothing to download: {why_none}. The report itself is kept."
             ),
         )
+    await end_transaction_before_waiting(database_session)
     archive_path = Path(
         await asyncio.to_thread(tempfile.mkdtemp, prefix="error-report-")
     ) / f"{error_report_id}.zip"

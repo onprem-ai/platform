@@ -34,7 +34,7 @@ from control_plane.compute_device_processes.domain import (
     TerminateComputeDeviceProcessRequest,
     TerminateComputeDeviceProcessView,
 )
-from control_plane.database import get_session
+from control_plane.database import end_transaction_before_waiting, get_session
 from control_plane.inference_node_requests import (
     answer_refusal_of,
     require_command_path,
@@ -74,6 +74,7 @@ async def inspect_compute_device_processes(
         broker_type=ComputeDeviceProcessBroker,
         what=what,
     )
+    await end_transaction_before_waiting(database_session)
     try:
         return await broker.inspect(
             sender,
@@ -126,6 +127,7 @@ async def terminate_compute_device_process(
         payload.force,
         payload.reason,
     )
+    await end_transaction_before_waiting(database_session)
     try:
         return await broker.terminate(
             sender,

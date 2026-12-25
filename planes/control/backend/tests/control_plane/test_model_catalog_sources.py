@@ -52,7 +52,7 @@ from tests.control_plane.model_weight_test_support import (
     add_desired_inference_service,
     inference_node_row,
 )
-from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
+from tests.control_plane.sqlite_test_engine import connections_in_use, create_sqlite_sessions
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
 
@@ -253,6 +253,29 @@ async def test_an_import_of_unchanged_content_is_recognized_as_up_to_date(import
         second = await import_catalog(database_session, object_store, ACME)
     assert second.up_to_date is True
     assert second.model_catalog_revision_id == first.model_catalog_revision_id
+
+
+async def test_no_database_transaction_is_open_while_an_import_stores_its_files(
+    imported, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sessions, object_store = imported
+    await add_registry_row(sessions, ACME)
+    synced_directory_catalog(
+        object_store, ACME, {"rtx6k/model-a/ai-deploy.yaml": profile_file().encode()}
+    )
+    revision_prefix = model_catalog_object_key(ACME, commit_of(_STAGED[(id(object_store), ACME)]), "")
+    in_use: list[int] = []
+    write_object = object_store.write_object
+
+    async def observed(key: str, data: bytes) -> None:
+        if key.startswith(revision_prefix):
+            in_use.append(connections_in_use(sessions.kw["bind"]))
+        await write_object(key, data)
+
+    monkeypatch.setattr(object_store, "write_object", observed)
+    async with sessions() as database_session:
+        await import_catalog(database_session, object_store, ACME)
+    assert in_use and set(in_use) == {0}
 
 
 async def test_a_changed_file_is_a_new_revision_and_the_old_profiles_are_replaced(imported) -> None:

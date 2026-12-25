@@ -48,7 +48,7 @@ from control_plane.ai_deploy_profiles import (
     passthrough_gateway_path,
 )
 from control_plane.config import settings
-from control_plane.database import session_factory
+from control_plane.database import end_transaction_before_waiting, session_factory
 from control_plane.document_object_store import DocumentObjectKeyNotFound
 from control_plane.error_detail import ErrorDetailView
 from control_plane.log_expectations import log_expected_exception
@@ -884,6 +884,8 @@ class SmokeTestRunner:
                     del self._file_read_failure_reports[inference_service_id]
             if not rows:
                 return targets
+            # One read of object storage per service follows, and no more of the database.
+            await end_transaction_before_waiting(database_session)
             object_store = build_document_object_store()
             try:
                 for row in rows:

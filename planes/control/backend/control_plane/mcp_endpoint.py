@@ -186,8 +186,9 @@ _READ_ONLY_VERBS = frozenset(
         "propose-replica-placement",
         # Answers the file replacements for a chosen GPU memory amount; stores nothing.
         "propose-gpu-memory-edit",
-        # Reads the files of the deploy profile an inference service runs.
-        "get-running-deploy-profile",
+        # deployed-profiles/list-files and read-file: the files a deploy ran, for the pages.
+        "list-files",
+        "read-file",
         "begin-deploy",
         "read-archive",
         # logs/read: reads one log, filtered like grep, head and tail.

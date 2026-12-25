@@ -133,6 +133,17 @@ export interface TimelineEvent {
   error_report_id: string | null
   /** The audit record of an operator action; `null` for every other kind of event. */
   audit: TimelineAuditDetails | null
+  /** The replica a "Model failed" event is about; `null` for every other event. */
+  failed_replica: TimelineFailedReplica | null
+}
+
+/** Mirrors `TimelineFailedReplica`: the replica and the deploy profile it ran; `null`
+ * fields when no audit record names its deploy. */
+export interface TimelineFailedReplica {
+  inference_service_replica_id: string
+  model_catalog_id: string | null
+  deploy_profile_path: string | null
+  model_catalog_revision_id: string | null
 }
 
 /** Where one replica an operator action touched runs. */
@@ -154,6 +165,9 @@ export interface TimelineAuditDetails {
   outcome_reason: string | null
   deploy_profile_path: string | null
   model_catalog_id: string | null
+  model_catalog_revision_id: string | null
+  /** The kept files the action deployed; `null` when its record names none. */
+  deployed_profile_snapshot_digest: string | null
   inference_service_id: string | null
   replicas: TimelineReplicaPlacement[]
 }

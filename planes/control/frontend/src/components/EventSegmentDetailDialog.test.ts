@@ -32,6 +32,7 @@ function event(overrides: Partial<TimelineEvent> = {}): TimelineEvent {
     gpu_uuid: GPU_UUID,
     error_report_id: null,
     audit: null,
+    failed_replica: null,
     ...overrides,
   }
 }
@@ -58,6 +59,35 @@ afterEach(() => {
 })
 
 describe('EventSegmentDetailDialog', () => {
+  it('links a failed replica to its deploy profile at the commit and to the files it ran', async () => {
+    const replica = {
+      inference_service_replica_id: 'replica-1',
+      model_catalog_id: 'onprem-ai',
+      deploy_profile_path: 'rtx6k/qwen38-27b',
+      model_catalog_revision_id: 'c'.repeat(40),
+    }
+    const dialog = mountDialog([event({ title: 'Model failed', failed_replica: replica })])
+    await flushPromises()
+    expect(dialog.findAllComponents(RouterLinkStub).map((link) => link.props('to'))).toEqual([
+      expect.objectContaining({ name: 'deploy-profile', query: { revision: 'c'.repeat(40) } }),
+      { name: 'deployed-profile', params: { deployedProfile: 'replica-1' } },
+    ])
+  })
+
+  it('says N/A for a failed replica whose deploy no record names', async () => {
+    const replica = {
+      inference_service_replica_id: 'replica-1',
+      model_catalog_id: null,
+      deploy_profile_path: null,
+      model_catalog_revision_id: null,
+    }
+    const dialog = mountDialog([event({ failed_replica: replica })])
+    await flushPromises()
+    expect(dialog.findAllComponents(RouterLinkStub)).toHaveLength(0)
+    expect(document.body.querySelector('[data-testid="timeline-event-failed-replica-event-1"]')?.textContent)
+      .toMatch(/Deploy profile\s*N\/A\s*Files as deployed\s*N\/A/)
+  })
+
   it('links the error report an event wrote', async () => {
     const dialog = mountDialog([event({ error_report_id: REPORT_ID })])
     await flushPromises()
@@ -133,6 +163,8 @@ function audit(overrides: Partial<TimelineAuditDetails> = {}): TimelineAuditDeta
     outcome_reason: null,
     deploy_profile_path: 'rtx6k/qwen38-27b',
     model_catalog_id: 'onprem-ai',
+    model_catalog_revision_id: 'c'.repeat(40),
+    deployed_profile_snapshot_digest: 'tree-___probe___',
     inference_service_id: 'svc-1',
     replicas: [
       {
@@ -165,6 +197,7 @@ describe('EventSegmentDetailDialog audit details', () => {
     expect(profileLink?.props('to')).toEqual({
       name: 'deploy-profile',
       params: { modelCatalogId: 'onprem-ai', deployProfilePath: ['rtx6k', 'qwen38-27b'] },
+      query: { revision: 'c'.repeat(40) },
     })
     expect(details?.textContent).toContain(`___probe___-node: ${GPU_UUID}`)
     const recordLink = dialog

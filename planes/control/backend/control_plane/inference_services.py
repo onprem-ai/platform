@@ -13,9 +13,7 @@ the desired state names them (``control_plane.deployment_plan_transfers``).
 """
 
 import asyncio
-import difflib
 import hashlib
-import posixpath
 import logging
 import uuid
 from typing import Any
@@ -24,11 +22,11 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import replaced_for_agents, shared_with_agents
+from control_plane.agent_reads import shared_with_agents
 from control_plane.atomicity import insert_if_absent
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -39,16 +37,12 @@ from control_plane.catalog import (
     DeployProfileNotFoundError,
     DeployProfileReference,
     LoadedAiDeployProfile,
-    deploy_profile_file_language,
     deployed_service_profile_reference,
     load_ai_deploy_profile,
     load_snapshot_profile,
     loaded_profile_from_files,
 )
 from control_plane.deployed_profile_snapshots import (
-    DeployedProfileSnapshotError,
-    read_catalog_profile_directory,
-    read_deployed_profile_snapshot,
     store_deployed_profile_snapshot,
 )
 from control_plane.deploy_profile_file_replacements import (
@@ -162,7 +156,6 @@ from control_plane.model_weights import (
     observed_progress_cache_of,
     require_inference_node,
 )
-from control_plane.ai_deploy_profiles import weights_sources
 from control_plane.models import (
     DEPLOY_PROFILE_PATH_MAX_LENGTH,
     ObservedInferenceNodeMaintenanceRow,
@@ -3800,6 +3793,7 @@ async def set_inference_service_replicas(
         parameters={
             "deploy_profile_path": inference_service.deploy_profile_path,
             "model_catalog_id": inference_service.model_catalog_id,
+            "model_catalog_revision_id": inference_service.model_catalog_revision_id,
             "deployed_profile_snapshot_digest": inference_service.deployed_profile_snapshot_digest,
             "added_replicas": replica_parameters,
             "removed_inference_service_replica_ids": leaving_ids,
@@ -4519,204 +4513,6 @@ async def wait_for_inference_service_replica_change(
 
     return await wait_for_change(
         read, wait_request.known_state, wait_request.wait_seconds, poll_seconds=_REPLICA_WAIT_POLL_SECONDS
-    )
-
-
-class RunningDeployProfileFileView(BaseModel):
-    """One file of the deploy profile an inference service runs."""
-
-    model_config = _STRICT
-
-    relative_path: str
-    size_bytes: int
-    sha256: str
-    # The file's text; None for a file content_paths does not name, and for one that is
-    # not UTF-8 text, which size_bytes and sha256 still identify.
-    content: str | None
-    # The editor language the file is shown in (as the catalog's file views name it, such
-    # as yaml or markdown); None for a file the editor shows as plain text.
-    language: str | None
-    # Whether the file differs from the same file of the catalog profile the service was
-    # deployed from (an operator replaced it at deploy); None when that catalog revision's
-    # content is no longer stored, so there is nothing to compare with.
-    differs_from_catalog_profile: bool | None
-    # What the operator changed, as a unified diff from the catalog profile's file, at
-    # most RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS; None when the file does not differ or
-    # one of the two is not text.
-    diff_from_catalog_profile: str | None
-
-
-class GetRunningDeployProfileRequest(BaseModel):
-    model_config = _STRICT
-
-    inference_service_id: str = Field(
-        min_length=1,
-        max_length=64,
-        description="The inference service, by its id from inference-services/list.",
-    )
-    content_paths: list[str] = Field(
-        default_factory=list,
-        max_length=200,
-        description=(
-            "Answer the content of these files, by relative_path; ['*'] = every file "
-            "(long: logo, licence, benchmarks). Omitted: no content; the diffs of edited "
-            "files are answered either way."
-        ),
-    )
-
-
-#: The most characters of one file's diff; a longer one is cut and says so.
-RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS = 5000
-
-
-def _unified_diff(path: str, catalog: bytes | None, running: bytes) -> str | None:
-    """What the running file changes in the catalog's, like ``diff -u``."""
-    try:
-        before = (catalog or b"").decode("utf-8").splitlines()
-        after = running.decode("utf-8").splitlines()
-    except UnicodeDecodeError:
-        return None
-    text = "\n".join(
-        difflib.unified_diff(before, after, f"catalog/{path}", f"running/{path}", lineterm="", n=1)
-    )
-    if len(text) <= RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS:
-        return text
-    return text[:RUNNING_PROFILE_DIFF_MAXIMUM_CHARACTERS] + "\n[diff shortened]"
-
-
-class RunningDeployProfileView(BaseModel):
-    """The deploy profile an inference service runs: its own copy, kept since its deploy."""
-
-    model_config = _STRICT
-
-    inference_service_id: str
-    model_catalog_id: str | None
-    model_catalog_revision_id: str | None
-    deploy_profile_path: str
-    # Whether an operator replaced files of the catalog profile at deploy.
-    deploy_profile_edited: bool
-    files: list[RunningDeployProfileFileView]
-
-
-@router.post(
-    "/get-running-deploy-profile",
-    **admin_ui(replaced_for_agents("inference_services.deployed_profiles_get")),
-)
-async def get_running_deploy_profile(
-    get_request: GetRunningDeployProfileRequest,
-    request: Request,
-    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
-    database_session: AsyncSession = Depends(get_session),
-) -> RunningDeployProfileView:
-    """The deploy profile one inference service runs: every file's path and size, and for
-    each file edited at deploy a diff from the catalog revision it was deployed from.
-    content_paths adds contents.
-
-    Reads only; changes nothing, and never contacts an inference node: the files are the
-    control plane's stored copy of the profile as it was deployed, the operator's file
-    replacements included (deploy_profile_file_replacements), which every replica's
-    deployment plan is rendered from and every replica added later runs. A stopped
-    service answers too. Each file says whether it differs from the catalog profile the
-    service was deployed from. Profile files hold no secrets: env files are not part of
-    a profile. Refused (404) when no inference service with that id is deployed.
-    """
-    service = await _require_inference_service(database_session, get_request.inference_service_id)
-    object_store = document_object_store_of(request)
-    try:
-        files = await read_deployed_profile_snapshot(
-            object_store, service.deployed_profile_snapshot_digest
-        )
-    except DeployedProfileSnapshotError as error:
-        # A snapshot the service names and object storage lacks is a defect: the 500
-        # writes the error report the message names.
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=(
-                f"The deploy profile inference service {service.inference_service_id} runs "
-                f"cannot be read. {error}"
-            ),
-        ) from error
-    edited = deploy_profile_edited(service)
-    catalog_files: dict[str, bytes] | None = None
-    # The profile's directory relative to the catalog's root, from the catalog's listing:
-    # a profile path is written from the repository's root, which differs from it when
-    # the catalog reads a subdirectory. A profile the catalog no longer lists, or a
-    # revision whose content is no longer stored, leaves nothing to compare with; so
-    # does a catalog whose state could not be built (its failure is reported, and the
-    # model list says so).
-    marker_path: str | None = None
-    if edited and service.model_catalog_id is not None and service.model_catalog_revision_id is not None:
-        from control_plane.model_catalog_built_state import model_catalog_built_states
-
-        listed = (
-            await model_catalog_built_states.deploy_profiles_of(
-                database_session, {service.model_catalog_id}, object_store, skip_failed=True, wait_for_current=False
-            )
-        ).get((service.model_catalog_id, service.deploy_profile_path))
-        marker_path = listed.marker_path if listed is not None else None
-    if (
-        marker_path is not None
-        and service.model_catalog_id is not None
-        and service.model_catalog_revision_id is not None
-    ):
-        catalog_files = (
-            await read_catalog_profile_directory(
-                object_store,
-                service.model_catalog_id,
-                service.model_catalog_revision_id,
-                posixpath.dirname(marker_path),
-            )
-            or None
-        )
-
-    def differs(path: str, content: bytes) -> bool | None:
-        if not edited:
-            return False
-        if catalog_files is None:
-            return None
-        return catalog_files.get(path) != content
-
-    wanted = set(get_request.content_paths)
-    unknown = sorted(wanted - set(files) - {"*"})
-    if unknown:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                f"The running deploy profile holds no file {', '.join(unknown)}. Its files: "
-                f"{', '.join(sorted(files))}."
-            ),
-        )
-
-    def text_of(path: str, content: bytes) -> str | None:
-        if "*" not in wanted and path not in wanted:
-            return None
-        try:
-            return content.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
-    return RunningDeployProfileView(
-        inference_service_id=service.inference_service_id,
-        model_catalog_id=service.model_catalog_id,
-        model_catalog_revision_id=service.model_catalog_revision_id,
-        deploy_profile_path=service.deploy_profile_path,
-        deploy_profile_edited=edited,
-        files=[
-            RunningDeployProfileFileView(
-                relative_path=path,
-                size_bytes=len(content),
-                sha256=hashlib.sha256(content).hexdigest(),
-                content=text_of(path, content),
-                language=deploy_profile_file_language(path),
-                differs_from_catalog_profile=differs(path, content),
-                diff_from_catalog_profile=(
-                    _unified_diff(path, catalog_files.get(path), content)
-                    if catalog_files is not None and differs(path, content)
-                    else None
-                ),
-            )
-            for path, content in sorted(files.items())
-        ],
     )
 
 

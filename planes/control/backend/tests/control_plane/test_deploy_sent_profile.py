@@ -61,9 +61,10 @@ async def test_a_sent_profile_runs_and_says_it_is_in_no_catalog(api: ServicesHar
         assert (await session.scalars(select(DesiredInferenceNodeCachedFileSetProfileRequestRow))).all() == []
 
     service_id = view["inference_service_id"]
-    running = await api.client.post(f"{SERVICES}/get-running-deploy-profile", json={"inference_service_id": service_id, "content_paths": ["*"]})
-    assert running.status_code == 200, running.text
-    assert running.json()["model_catalog_id"] is None
+    kept = await api.client.post(f"{SERVICES}/deployed-profiles/list-files", json={"deployed_profile": service_id})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["catalog_profile"] is None
+    assert "in no catalog" in kept.json()["not_compared_reason"]
     refused = await api.client.post(f"{SERVICES}/redeploy", json={"inference_service_id": service_id})
     assert refused.status_code == 409
     assert "save-running-deploy-profile" in refused.json()["detail"]

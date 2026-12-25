@@ -315,6 +315,26 @@
       />
     </div>
 
+    <!-- An address with a revision: which commit the files are from, and the way back. -->
+    <p
+      v-if="view === 'files' && modelCatalogRevisionId !== null"
+      class="flex flex-wrap items-center gap-x-1.5 rounded-md border bg-muted/40 px-3 py-2 text-sm"
+      data-testid="deploy-profile-pinned-revision"
+    >
+      <History class="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+      <span>Files at commit <span class="font-mono" :title="modelCatalogRevisionId">{{ modelCatalogRevisionId.slice(0, 7) }}</span>, read only.</span>
+      <Loader2 v-if="catalog === null && catalogFailure === null" class="h-3.5 w-3.5 animate-spin" />
+      <span v-else-if="catalog !== null">{{ catalog.current_model_catalog_revision_id === modelCatalogRevisionId
+        ? 'This is the catalog\'s current commit.'
+        : 'The catalog has moved on since.' }}</span>
+      <RouterLink
+        v-if="profilePath !== null"
+        :to="deployProfileFileRoute(modelCatalogId, profilePath)"
+        class="underline underline-offset-2"
+        data-testid="deploy-profile-open-current"
+      >Open the current deploy profile</RouterLink>
+    </p>
+
     <!-- The control plane's refusal of the listing, complete and selectable. -->
     <ApiFailureMessage
       v-if="view === 'files' && filesError"
@@ -323,116 +343,68 @@
       class="select-text whitespace-pre-wrap break-words rounded border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
     />
 
-    <div v-else-if="view === 'files'" class="flex flex-1 min-h-0 rounded-md border">
-      <!-- Left: the deploy profile directory as a file tree -->
-      <div class="w-72 flex-shrink-0 border-r overflow-y-auto py-2" data-testid="deploy-profile-file-tree">
-        <div v-if="loadingFiles" class="px-4 py-2 text-sm text-muted-foreground">
-          Loading...
-        </div>
-        <TreeRoot
-          v-else
-          v-slot="{ flattenItems }"
-          :items="files"
-          :get-key="(node: DeployProfileFileNode) => node.path"
-          :default-expanded="initiallyExpandedPaths"
-          :model-value="selectedNode"
-          class="list-none select-none text-sm"
-        >
-          <TreeItem
-            v-for="item in flattenItems"
-            :key="item._id"
-            v-slot="{ isExpanded }"
-            v-bind="item.bind"
-            :data-path="item.value.path"
-            :title="item.value.viewable || item.value.kind === 'directory'
-              ? item.value.path
-              : `${item.value.path} cannot be displayed`"
-            :style="{ paddingLeft: `${(item.level - 1) * 0.875 + 0.75}rem` }"
-            class="flex items-center gap-1.5 py-1 pr-3 cursor-pointer outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-ring data-[selected]:bg-accent data-[selected]:font-medium"
-            :class="{ 'text-muted-foreground cursor-default': item.value.kind === 'file' && !item.value.viewable }"
-            @select="onSelect($event, item.value)"
-          >
-            <template v-if="item.value.kind === 'directory'">
-              <ChevronRight class="h-3.5 w-3.5 flex-shrink-0 transition-transform" :class="{ 'rotate-90': isExpanded }" />
-              <FolderOpen v-if="isExpanded" class="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-              <Folder v-else class="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-            </template>
-            <template v-else>
-              <span class="w-3.5 flex-shrink-0" />
-              <FileText class="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-            </template>
-            <span class="truncate">{{ item.value.name }}</span>
-          </TreeItem>
-        </TreeRoot>
-      </div>
-
-      <!-- Right: the selected file, read-only; the editor fills the pane, a message
-           keeps a margin. -->
-      <div class="flex-1 min-w-0 flex flex-col" :class="fileContent && !loadingContent && !contentError ? '' : 'p-4'">
-        <div v-if="loadingContent" class="text-sm text-muted-foreground">
-          Loading...
-        </div>
-        <ApiFailureMessage
-          v-else-if="contentError"
-          :failure="contentError"
-          data-testid="deploy-profile-file-error"
-          class="select-text whitespace-pre-wrap break-words text-sm text-destructive"
+    <!-- The deploy profile's directory as a tree, and the selected file beside it. -->
+    <DeployProfileFileBrowser
+      v-else-if="view === 'files'"
+      :nodes="files"
+      :loading="loadingFiles"
+      :selected-path="selectedNode?.path ?? null"
+      :expanded-paths="initiallyExpandedPaths"
+      :content-loading="loadingContent"
+      :content-failure="contentError"
+      :content-ready="fileContent !== null"
+      @select="onSelect"
+    >
+      <template v-if="fileContent">
+        <CodeEditor
+          :key="fileContent.path"
+          v-model="editedContent"
+          :language="fileContent.language"
+          :readonly="editRefusal !== null"
+          class="min-h-0 min-w-0 flex-1 code-editor-borderless"
         />
-        <template v-else-if="fileContent">
-          <CodeEditor
-            :key="fileContent.path"
-            v-model="editedContent"
-            :language="fileContent.language"
-            :readonly="editRefusal !== null"
-            class="min-h-0 min-w-0 flex-1 code-editor-borderless"
-          />
-          <!-- Saving: the change is one commit on the catalog, imported before the
-               answer. Drawn always; read-only catalogs say why. -->
-          <form
-            class="flex flex-wrap items-center gap-2 border-t p-2"
-            data-testid="deploy-profile-save-bar"
-            @submit.prevent="saveOpenFile"
-          >
-            <span v-if="editRefusal !== null" class="flex items-center gap-1 text-xs text-muted-foreground" data-testid="deploy-profile-read-only">
-              Read only
-              <InfoHint :text="editRefusal" />
-            </span>
-            <template v-else>
-              <Input
-                v-model="commitMessage"
-                class="h-8 min-w-[12rem] flex-1 text-xs"
-                :placeholder="`Change ${fileContent.path}`"
-                aria-label="Commit message"
-                data-testid="deploy-profile-commit-message"
-              />
-              <Button type="button" variant="outline" size="sm" :disabled="!fileChanged || saving" @click="discardEdit">Discard</Button>
-              <Button type="submit" size="sm" :disabled="!fileChanged || saving" data-testid="deploy-profile-save">
-                <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
-                Save
-              </Button>
-            </template>
-            <p
-              v-if="saveFailure !== null"
-              class="basis-full select-text whitespace-pre-wrap break-words text-xs text-destructive"
-              data-testid="deploy-profile-save-error"
-            >{{ saveFailure }}</p>
-          </form>
-        </template>
-        <div v-else-if="!loadingFiles" class="text-sm text-muted-foreground">
-          Select a file to view it.
-        </div>
-      </div>
-    </div>
+        <!-- Saving: the change is one commit on the catalog, imported before the
+             answer. Drawn always; read-only catalogs say why. -->
+        <form
+          class="flex flex-wrap items-center gap-2 border-t p-2"
+          data-testid="deploy-profile-save-bar"
+          @submit.prevent="saveOpenFile"
+        >
+          <span v-if="editRefusal !== null" class="flex items-center gap-1 text-xs text-muted-foreground" data-testid="deploy-profile-read-only">
+            Read only
+            <InfoHint :text="editRefusal" />
+          </span>
+          <template v-else>
+            <Input
+              v-model="commitMessage"
+              class="h-8 min-w-[12rem] flex-1 text-xs"
+              :placeholder="`Change ${fileContent.path}`"
+              aria-label="Commit message"
+              data-testid="deploy-profile-commit-message"
+            />
+            <Button type="button" variant="outline" size="sm" :disabled="!fileChanged || saving" @click="discardEdit">Discard</Button>
+            <Button type="submit" size="sm" :disabled="!fileChanged || saving" data-testid="deploy-profile-save">
+              <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
+              Save
+            </Button>
+          </template>
+          <p
+            v-if="saveFailure !== null"
+            class="basis-full select-text whitespace-pre-wrap break-words text-xs text-destructive"
+            data-testid="deploy-profile-save-error"
+          >{{ saveFailure }}</p>
+        </form>
+      </template>
+    </DeployProfileFileBrowser>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { TreeItem, TreeRoot } from 'reka-ui'
-import type { TreeItemSelectEvent } from 'reka-ui'
-import { AlertTriangle, BadgeCheck, ChevronRight, CircleCheck, Copy, Download, EllipsisVertical, FilePlus, FileText, Folder, FolderOpen, History, LayoutDashboard, ListChecks, Loader2, Rocket, Trash2 } from 'lucide-vue-next'
+import { RouterLink, useRouter } from 'vue-router'
+import { AlertTriangle, BadgeCheck, CircleCheck, Copy, Download, EllipsisVertical, FilePlus, FileText, History, LayoutDashboard, ListChecks, Loader2, Rocket, Trash2 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
+import DeployProfileFileBrowser from '@/components/DeployProfileFileBrowser.vue'
 import DuplicateDeployProfileDialog from '@/components/DuplicateDeployProfileDialog.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import NewProfileFileDialog from '@/components/NewProfileFileDialog.vue'
@@ -477,6 +449,8 @@ import {
   type DeployProfileFileContent,
   type DeployProfileFileNode,
   type DeployProfileFiles,
+  directoriesHolding,
+  findFileNode,
 } from '@/utils/deployProfileFileCommands'
 
 // The page's address names the catalog and either the profile (the overview,
@@ -492,7 +466,10 @@ const props = withDefaults(defineProps<{
    * a file inside it. */
   repositoryPath?: string
   view?: 'overview' | 'files' | 'revisions'
-}>(), { deployProfilePath: undefined, repositoryPath: undefined, view: 'files' })
+  /** The catalog commit to show the files at (`?revision=`), read only; null shows the
+   * catalog's current revision. */
+  modelCatalogRevisionId?: string | null
+}>(), { deployProfilePath: undefined, repositoryPath: undefined, view: 'files', modelCatalogRevisionId: null })
 
 const router = useRouter()
 
@@ -676,6 +653,9 @@ const saveFailure = ref<string | null>(null)
 /** Why the profile's files cannot be changed here; null when they can. Read only until
  * the control plane said which catalog this is. */
 const editRefusal = computed<string | null>(() => {
+  if (props.modelCatalogRevisionId !== null) {
+    return 'These are the files at one commit of the catalog. Open the current deploy profile to change it.'
+  }
   if (catalog.value === null) return catalogFailure.value ?? 'Reading whether this catalog takes changes'
   if (catalog.value.source_location !== null) {
     return 'This catalog follows an upstream repository, so its files cannot be changed here: the next fetch would overwrite the change. Duplicate the deploy profile into a catalog without an upstream (More actions → Duplicate) and change it there.'
@@ -865,22 +845,15 @@ const requestedPath = computed(() => location.value?.filePath ?? null)
 /** Every directory starts collapsed, except the ones that hold the file the page opens
  * (a link to the file, or the file the control plane opens first): a selected file is never hidden in a closed folder. */
 const initiallyExpandedPaths = computed(() => {
-  const opened = requestedPath.value ?? listing.value?.default_open_path ?? ''
-  const segments = opened.split('/').slice(0, -1)
-  return segments.map((_, index) => segments.slice(0, index + 1).join('/'))
+  return directoriesHolding(requestedPath.value ?? listing.value?.default_open_path ?? '')
 })
 
-function findNode(nodes: DeployProfileFileNode[], path: string): DeployProfileFileNode | undefined {
-  for (const node of nodes) {
-    if (node.path === path) return node
-    const found = findNode(node.children, path)
-    if (found) return found
-  }
-  return undefined
-}
-
 function profileReference() {
-  return { modelCatalogId: props.modelCatalogId, deployProfilePath: profilePath.value ?? '' }
+  return {
+    modelCatalogId: props.modelCatalogId,
+    deployProfilePath: profilePath.value ?? '',
+    ...(props.modelCatalogRevisionId === null ? {} : { modelCatalogRevisionId: props.modelCatalogRevisionId }),
+  }
 }
 
 async function loadFiles() {
@@ -904,7 +877,7 @@ async function loadFiles() {
 
 /** Open the file at `path`: the one the address names, or by default the one the control plane chose. */
 async function openPath(path: string) {
-  const node = findNode(files.value, path)
+  const node = findFileNode(files.value, path)
   // The control plane serves only listed files; opening a path the tree does not hold
   // still asks, so its refusal -- with the next step -- is what the operator reads.
   await openFile(
@@ -942,14 +915,7 @@ async function openFile(node: DeployProfileFileNode) {
   }
 }
 
-function onSelect(event: TreeItemSelectEvent<DeployProfileFileNode>, node: DeployProfileFileNode) {
-  // A directory only expands and collapses, and a file the view cannot display is
-  // listed but never selected: neither replaces the file on the right.
-  if (node.kind !== 'file' || !node.viewable) {
-    event.preventDefault()
-    return
-  }
-  if (node.path === selectedNode.value?.path) return
+function onSelect(node: DeployProfileFileNode, event: Event) {
   // An unsaved edit is never dropped without the operator's word.
   if (fileChanged.value && !window.confirm(`Discard the unsaved change to ${selectedNode.value?.path}?`)) {
     event.preventDefault()
@@ -957,7 +923,9 @@ function onSelect(event: TreeItemSelectEvent<DeployProfileFileNode>, node: Deplo
   }
   // Replace, not push: Back returns to the model list, not through every file opened.
   if (profilePath.value !== null) {
-    void router.replace(deployProfileFileRoute(props.modelCatalogId, profilePath.value, node.path))
+    void router.replace(
+      deployProfileFileRoute(props.modelCatalogId, profilePath.value, node.path, props.modelCatalogRevisionId),
+    )
   }
 }
 
@@ -982,7 +950,7 @@ watch(
 )
 
 watch(
-  [() => props.modelCatalogId, profilePath],
+  [() => props.modelCatalogId, profilePath, () => props.modelCatalogRevisionId],
   ([, path]) => {
     if (path === null) return
     void loadFiles()

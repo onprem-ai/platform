@@ -247,10 +247,12 @@ def test_the_default_answers_stay_short_with_heavy_records() -> None:
         title="Inference node service keeps restarting", severity="critical", message="m" * 1000,
         routing_model_id="m" * 30, inference_node_id=str(uuid.uuid4()),
         inference_node_display_name="node-a", gpu_uuid=None, error_report_id=str(uuid.uuid4()),
+        failed_replica=None,
         audit=TimelineAuditDetails(
             audit_log_id=str(uuid.uuid4()), actor_kind="user", actor_username="a" * 20,
             client_ip=None, outcome="failed", outcome_reason=None, deploy_profile_path="p" * 70,
-            model_catalog_id=None, inference_service_id=None, replicas=[],
+            model_catalog_id=None, model_catalog_revision_id=None, deployed_profile_snapshot_digest=None,
+            inference_service_id=None, replicas=[],
         ),
     )
     answer = TimelineEventsResponse(

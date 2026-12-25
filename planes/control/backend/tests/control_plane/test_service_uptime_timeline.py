@@ -424,6 +424,8 @@ async def test_a_replica_that_failed_carries_the_nodes_error_report(harness) -> 
     assert "the engine exited with code 1" in event["message"]
     assert event["message"].startswith("Replica replica-gone (since removed) failed: ")
     assert event["routing_model_id"] is None
+    unknown = {"model_catalog_id": None, "deploy_profile_path": None, "model_catalog_revision_id": None}
+    assert event["failed_replica"] == {"inference_service_replica_id": "replica-gone", **unknown}
 
     # The deploy's audit record still names the model, also from before the window.
     await _seed(sessions, [deploy_record("replica-gone", model="___probe___-model")])
@@ -431,6 +433,7 @@ async def test_a_replica_that_failed_carries_the_nodes_error_report(harness) -> 
     [event] = payload["events"]
     assert event["message"].startswith("A replica of model ___probe___-model (since removed) failed: ")
     assert event["routing_model_id"] == "___probe___-model"
+    assert event["failed_replica"]["deploy_profile_path"] == "___probe___-hardware/___probe___-model"
     assert event["lane_ids"] == ["inference", "model:___probe___-model"]
     assert "model:___probe___-model" in [lane["lane_id"] for lane in payload["lanes"]]
 
@@ -523,6 +526,8 @@ async def test_a_deploy_marker_carries_its_audit_record(harness) -> None:
         parameters={
             "deploy_profile_path": "rtx6k/qwen38-27b",
             "model_catalog_id": "onprem-ai",
+            "model_catalog_revision_id": "c" * 40,
+            "deployed_profile_snapshot_digest": "tree-___probe___",
             "replicas": [
                 {
                     "inference_service_replica_id": "replica-1",
@@ -569,6 +574,8 @@ async def test_a_deploy_marker_carries_its_audit_record(harness) -> None:
         "outcome_reason": None,
         "deploy_profile_path": "rtx6k/qwen38-27b",
         "model_catalog_id": "onprem-ai",
+        "model_catalog_revision_id": "c" * 40,
+        "deployed_profile_snapshot_digest": "tree-___probe___",
         "inference_service_id": "svc-1",
         "replicas": [
             {

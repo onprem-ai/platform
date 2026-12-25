@@ -59,7 +59,7 @@ deployment of the profile was deployed from, and any applied revision can be dep
 - A service row (`desired_inference_services`) already records
   `model_catalog_revision_id` (the commit the profile was read at),
   `deploy_profile_digest` and `deployed_profile_snapshot_digest`. Only
-  `get-running-deploy-profile` answers the revision; the list
+  `deployed-profiles/get` answers the revision; the list
   (`InferenceServiceView`), the overview and the `inference_service_inventory` channel
   (`InferenceServiceReplicaView`, per node) do not.
 - The deploy page reads the profile through `inference-services/propose-replica-placement`

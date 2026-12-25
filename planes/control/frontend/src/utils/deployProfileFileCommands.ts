@@ -111,3 +111,19 @@ export async function findDeployProfileByPath(
   })
   return response.data
 }
+
+/** The node of one path in a file tree, or undefined when the tree does not hold it. */
+export function findFileNode(nodes: DeployProfileFileNode[], path: string): DeployProfileFileNode | undefined {
+  for (const node of nodes) {
+    if (node.path === path) return node
+    const found = findFileNode(node.children, path)
+    if (found) return found
+  }
+  return undefined
+}
+
+/** Every directory above a file, the outermost first. */
+export function directoriesHolding(path: string): string[] {
+  const segments = path.split('/').slice(0, -1)
+  return segments.map((_, index) => segments.slice(0, index + 1).join('/'))
+}

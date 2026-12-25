@@ -91,9 +91,11 @@
                     title="Show the deploy profile this model runs"
                     aria-label="Show the deploy profile this model runs"
                     :data-testid="`deployment-show-profile-${deployment.inferenceServiceId}`"
-                    @click="profileDialogDeployment = deployment"
+                    as-child
                   >
-                    <FileText class="h-4 w-4" />
+                    <RouterLink :to="deployedProfileRoute(deployment.inferenceServiceId)">
+                      <FileText class="h-4 w-4" />
+                    </RouterLink>
                   </Button>
                 </span>
                 <!-- The catalog revision the replicas were deployed at: each distinct
@@ -328,13 +330,6 @@
       </DialogContent>
     </Dialog>
 
-    <RunningDeployProfileDialog
-      v-if="profileDialogDeployment !== null"
-      :open="profileDialogDeployment !== null"
-      :inference-service-id="profileDialogDeployment.inferenceServiceId"
-      :title="deploymentName(profileDialogDeployment)"
-      @update:open="(open: boolean) => { if (!open) profileDialogDeployment = null }"
-    />
     <Dialog :open="pendingRedeploy !== null" @update:open="(open: boolean) => { if (!open && !busy) pendingRedeploy = null }">
       <DialogContent v-if="pendingRedeploy !== null" class="max-w-md">
         <DialogHeader>
@@ -389,12 +384,11 @@ import {
 import InfoHint from '@/components/InfoHint.vue'
 import DeploymentReplicaActions, { type ReplicaActionKind } from '@/components/DeploymentReplicaActions.vue'
 import DeployProfileMention from '@/components/DeployProfileMention.vue'
-import RunningDeployProfileDialog from '@/components/RunningDeployProfileDialog.vue'
 import ShortUuid from '@/components/ShortUuid.vue'
 import { RouteNames } from '@/router/route-names'
 import { serverPageLinkFor } from '@/utils/inferenceNodeStatus'
 import { useLiveStream } from '@/stores/liveStats'
-import { deployProfileRevisionsRoute } from '@/router/deploy-profile-routes'
+import { deployProfileRevisionsRoute, deployedProfileRoute } from '@/router/deploy-profile-routes'
 import { shortRevision } from '@/utils/deployProfileRevisions'
 import {
   deploymentName, deploymentsOf, describeReplicaAction, type Deployment, type DeploymentReplica,
@@ -501,7 +495,6 @@ const pendingActionScope = computed(() => {
 const redeployingId = ref<string | null>(null)
 const pendingRedeploy = ref<Deployment | null>(null)
 /** The deployment whose deploy profile the dialog shows; null when it is closed. */
-const profileDialogDeployment = ref<Deployment | null>(null)
 const redeployError = ref<string | null>(null)
 
 /** What Redeploy does for this deployment, or why it cannot. */

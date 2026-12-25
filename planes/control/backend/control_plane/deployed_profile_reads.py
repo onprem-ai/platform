@@ -16,8 +16,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
+from control_plane.admin_ui import admin_ui
 from control_plane.auth import require_permission
+from control_plane.catalog import (
+    MAX_VIEWABLE_DEPLOY_PROFILE_FILE_BYTES,
+    DeployProfileFileNode,
+    _default_open_path,
+    _deploy_profile_file_tree,
+    deploy_profile_file_language,
+)
 from control_plane.catalog_repository_files import RepositoryFileChangeError, read_repository_directory
 from control_plane.database import get_session
 from control_plane.deployed_profile_snapshots import (
@@ -116,6 +124,9 @@ class DeployedProfileAnswer(BaseModel):
     #: What change and diff compare with: "catalog", the other digest, or None.
     compared_with: str | None
     not_compared_reason: str | None
+    #: Why no catalog shows the profile these files came from now, such as its removal;
+    #: None when its catalog does.
+    catalog_profile_unavailable_reason: str | None
     files: list[DeployedProfileFile]
     files_total: int
     deploys_of_these_files: list[DeployOfTheseFiles]
@@ -275,11 +286,11 @@ def _change(before: bytes | None, after: bytes | None) -> str | None:
     return "added" if before is None else "removed" if after is None else "edited"
 
 
-def _diff(before: bytes | None, after: bytes | None) -> str | None:
+def _diff(before: bytes | None, after: bytes | None, context_lines: int = 1) -> str | None:
     old, new = _text(before), _text(after)
     if old is None or new is None:
         return None
-    lines = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=1)
+    lines = difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=context_lines)
     return "\n".join(list(lines)[2:])  # without the two file name lines: the row names it
 
 
@@ -314,6 +325,45 @@ def deployed_profile_files(
     return rows
 
 
+async def _deploys_of(database_session: AsyncSession, digest: str) -> list[_Deploy]:
+    """Every deploy that ran exactly these files, the newest first."""
+    running = set(await database_session.scalars(select(DesiredInferenceServiceRow.inference_service_id)))
+    return [
+        found
+        for row in await _records(
+            database_session, _DEPLOYS, ControlPlaneAuditLogRow.parameters, digest
+        )
+        if (found := _deploy_of(row, running)) is not None and found.digest == digest
+    ][::-1]
+
+
+def _edited_at_deploy(digest: str, deploys: list[_Deploy]) -> bool | None:
+    """None when no record says it."""
+    if not deploys or deploys[0].catalog_digest is None:
+        return None
+    return deploys[0].catalog_digest != digest
+
+
+async def _catalog_version(
+    database_session: AsyncSession,
+    object_store: DocumentObjectStore,
+    files: dict[str, bytes],
+    digest: str,
+    deploys: list[_Deploy],
+) -> tuple[dict[str, bytes] | None, str | None]:
+    """The catalog's version of the files the newest deploy ran, or why it is not known."""
+    if not deploys:
+        return None, "No audit record names the deploy, so the catalog's version is not known."
+    if deploys[0].row.model_catalog_id is None:
+        return None, "The files were sent with the deploy: they are in no catalog."
+    if _edited_at_deploy(digest, deploys) is False:
+        return files, None
+    compared = await _catalog_files(database_session, object_store, deploys[0])
+    if compared is None:
+        return None, "The catalog no longer holds the version that was deployed."
+    return compared, None
+
+
 @router.post("/get", **shared_with_agents())
 async def get_deployed_profile(
     get_request: GetDeployedProfileRequest,
@@ -322,56 +372,32 @@ async def get_deployed_profile(
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployedProfileAnswer:
     """The files a deploy ran, the operator's edits included; kept after the service is
-    removed. Each edited file with its diff from the catalog's version (- catalog, + deployed).
+    removed. Each edited file with its diff from the version it was deployed from (- catalog,
+    + deployed), or not_compared_reason. catalog_profile_unavailable_reason is null while the
+    catalog still shows the profile. content is null until content_paths names the file.
 
     Holds no secrets: env files are not part of a profile. deploys_of_these_files = every
     deploy that ran exactly these files, newest first.
     """
-    digest = await _digest_named(database_session, get_request.deployed_profile)
     object_store = document_object_store_of(request)
-    files = await _files_of(object_store, digest)
-    if files is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"The control plane keeps no deployed profile {digest!r}. Give the whole digest.",
-        )
+    digest, files = await _kept_files(database_session, object_store, get_request.deployed_profile)
     unknown = sorted(set(get_request.content_paths) - set(files))
     if unknown:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"It holds no file {', '.join(unknown)}. Its files: {', '.join(sorted(files))}.",
         )
-    running = set(await database_session.scalars(select(DesiredInferenceServiceRow.inference_service_id)))
-    deploys = [
-        found
-        for row in await _records(
-            database_session, _DEPLOYS, ControlPlaneAuditLogRow.parameters, digest
-        )
-        if (found := _deploy_of(row, running)) is not None and found.digest == digest
-    ][::-1]
-    newest = deploys[0] if deploys else None
-    edited = None if newest is None or newest.catalog_digest is None else newest.catalog_digest != digest
+    deploys = await _deploys_of(database_session, digest)
+    edited = _edited_at_deploy(digest, deploys)
     compared: dict[str, bytes] | None = None
     compared_with: str | None = None
     reason: str | None = None
     if get_request.compare_with is not None:
-        compared_with = await _digest_named(database_session, get_request.compare_with)
-        compared = await _files_of(object_store, compared_with)
-        if compared is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"The control plane keeps no deployed profile {compared_with!r}. Give the whole digest.",
-            )
-    elif newest is None:
-        reason = "No audit record names the deploy, so the catalog's version is not known."
-    elif newest.row.model_catalog_id is None:
-        reason = "The files were sent with the deploy: they are in no catalog."
+        compared_with, compared = await _kept_files(database_session, object_store, get_request.compare_with)
     else:
-        compared = files if edited is False else await _catalog_files(database_session, object_store, newest)
-        if compared is not None:
-            compared_with = "catalog"
-        else:
-            reason = "The catalog no longer holds the version that was deployed."
+        compared, reason = await _catalog_version(database_session, object_store, files, digest, deploys)
+        compared_with = "catalog" if compared is not None else None
+    catalog_profile = await _catalog_profile_of(database_session, deploys)
     rows = deployed_profile_files(files, compared, get_request.content_paths)
     shown = [row for index, row in enumerate(rows) if index < FILES_MAXIMUM_ROWS or row.content is not None]
     return DeployedProfileAnswer(
@@ -379,8 +405,230 @@ async def get_deployed_profile(
         edited_at_deploy=edited,
         compared_with=compared_with,
         not_compared_reason=reason,
+        catalog_profile_unavailable_reason=(
+            catalog_profile.unavailable_reason
+            if catalog_profile is not None
+            else "No record names a catalog these files came from."
+        ),
         files=shown,
         files_total=len(rows),
         deploys_of_these_files=[each.row for each in deploys[:DEPLOYS_MAXIMUM_ROWS]],
         deploys_of_these_files_total=len(deploys),
+    )
+
+
+class ListDeployedProfileFilesRequest(BaseModel):
+    model_config = _STRICT
+
+    deployed_profile: str = Field(
+        min_length=1,
+        max_length=80,
+        description="Its digest, or the id of an inference service or a replica that ran it.",
+    )
+
+
+class CatalogProfileOfDeploy(BaseModel):
+    """The deploy profile the files came from, at the commit they were deployed from."""
+
+    model_config = _STRICT
+
+    model_catalog_id: str
+    deploy_profile_path: str
+    #: None when the deploy's record does not hold it.
+    model_catalog_revision_id: str | None
+    #: Why the catalog cannot show the profile now, such as its removal; None when it can.
+    unavailable_reason: str | None
+
+
+class DeployedProfileFiles(BaseModel):
+    model_config = _STRICT
+
+    deployed_profile_snapshot_digest: str
+    edited_at_deploy: bool | None
+    #: Why there are no changes to show; None when the files were compared with the
+    #: catalog's version.
+    not_compared_reason: str | None
+    #: edited, added or removed, by path; a file it does not name is the catalog's.
+    changes: dict[str, str]
+    #: The first changed file the page can show, else the one a deploy profile opens with.
+    default_open_path: str
+    #: The files that ran, and those the operator removed.
+    files: list[DeployProfileFileNode]
+    #: None for files that came from no catalog, and when no record names the deploy.
+    catalog_profile: CatalogProfileOfDeploy | None
+    deploys_of_these_files: list[DeployOfTheseFiles]
+    deploys_of_these_files_total: int
+
+
+class ReadDeployedProfileFileRequest(BaseModel):
+    model_config = _STRICT
+
+    deployed_profile: str = Field(
+        min_length=1,
+        max_length=80,
+        description="Its digest, or the id of an inference service or a replica that ran it.",
+    )
+    path: str = Field(min_length=1, max_length=2048, description="A file's path, as list-files answers it.")
+
+
+class DeployedProfileFileContent(BaseModel):
+    model_config = _STRICT
+
+    path: str
+    language: str
+    #: The file as it ran; None for one the operator removed.
+    content: str | None
+    #: edited, added or removed; None when it is the catalog's file, and when there was
+    #: nothing to compare with (not_compared_reason).
+    change: str | None
+    #: The whole diff from the catalog's file (-) to the deployed one (+), like `diff -u`
+    #: without its two file name lines; None when change is.
+    diff: str | None
+    not_compared_reason: str | None
+
+
+#: The most deploys the page lists.
+PAGE_DEPLOYS_MAXIMUM_ROWS = 50
+
+
+async def _catalog_profile_of(
+    database_session: AsyncSession, deploys: list[_Deploy]
+) -> CatalogProfileOfDeploy | None:
+    """The profile the newest deploy came from, and whether its catalog still shows it."""
+    row = deploys[0].row if deploys else None
+    if row is None or row.model_catalog_id is None or row.deploy_profile_path is None:
+        return None
+    from control_plane.model_catalog_built_state import ModelCatalogBuildError, model_catalog_built_states
+
+    catalog = await database_session.get(ModelCatalogRow, row.model_catalog_id)
+    reason: str | None = None
+    if catalog is None:
+        reason = "Its model catalog was removed."
+    elif not catalog.enabled:
+        reason = "Its model catalog is disabled."
+    else:
+        try:
+            listed = await model_catalog_built_states.deploy_profiles_of(
+                database_session, {row.model_catalog_id}
+            )
+        except ModelCatalogBuildError as error:
+            reason = f"Its model catalog could not be read: {error}"
+        else:
+            if (row.model_catalog_id, row.deploy_profile_path) not in listed:
+                reason = "The profile was removed from its model catalog."
+    commit = row.model_catalog_revision_id
+    if commit is None:
+        # An older record lacks the commit; a service that still runs these files has it.
+        service = await database_session.get(DesiredInferenceServiceRow, row.inference_service_id)
+        if service is not None and service.deployed_profile_snapshot_digest == deploys[0].digest:
+            commit = service.model_catalog_revision_id
+    return CatalogProfileOfDeploy(
+        model_catalog_id=row.model_catalog_id,
+        deploy_profile_path=row.deploy_profile_path,
+        model_catalog_revision_id=commit,
+        unavailable_reason=reason,
+    )
+
+
+async def _kept_files(
+    database_session: AsyncSession, object_store: DocumentObjectStore, name: str
+) -> tuple[str, dict[str, bytes]]:
+    """The digest a name stands for, and the files kept under it; 404 when there are none."""
+    digest = await _digest_named(database_session, name)
+    files = await _files_of(object_store, digest)
+    if files is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"The control plane keeps no deployed profile {digest!r}. Give the whole digest.",
+        )
+    return digest, files
+
+
+def _first_viewable(nodes: list[DeployProfileFileNode], changes: Collection[str]) -> str | None:
+    """The first changed file the page can show, in the tree's order."""
+    for node in nodes:
+        if node.kind == "directory":
+            found = _first_viewable(node.children, changes)
+            if found is not None:
+                return found
+        elif node.viewable and node.path in changes:
+            return node.path
+    return None
+
+
+@router.post("/list-files", **admin_ui(replaced_for_agents("inference_services.deployed_profiles_get")))
+async def list_deployed_profile_files(
+    list_request: ListDeployedProfileFilesRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> DeployedProfileFiles:
+    """The files a deploy ran as a tree, which of them the operator changed, and whether
+    the deploy profile they came from is still in its catalog. Reads only; answers after
+    the service, the profile or the catalog is removed."""
+    object_store = document_object_store_of(request)
+    digest, files = await _kept_files(database_session, object_store, list_request.deployed_profile)
+    deploys = await _deploys_of(database_session, digest)
+    compared, reason = await _catalog_version(database_session, object_store, files, digest, deploys)
+    every = {**(compared or {}), **files}
+    changes = {
+        path: change
+        for path in sorted(every)
+        if compared is not None and (change := _change(compared.get(path), files.get(path))) is not None
+    }
+    tree = _deploy_profile_file_tree({path: len(content) for path, content in every.items()})
+    return DeployedProfileFiles(
+        deployed_profile_snapshot_digest=digest,
+        edited_at_deploy=_edited_at_deploy(digest, deploys),
+        not_compared_reason=reason,
+        changes=changes,
+        default_open_path=_first_viewable(tree, changes) or _default_open_path(tree, "ai-deploy.yaml"),
+        files=tree,
+        catalog_profile=await _catalog_profile_of(database_session, deploys),
+        deploys_of_these_files=[each.row for each in deploys[:PAGE_DEPLOYS_MAXIMUM_ROWS]],
+        deploys_of_these_files_total=len(deploys),
+    )
+
+
+@router.post("/read-file", **admin_ui(replaced_for_agents("inference_services.deployed_profiles_get")))
+async def read_deployed_profile_file(
+    read_request: ReadDeployedProfileFileRequest,
+    request: Request,
+    _authenticated_user: User = Depends(require_permission(Permission.INFERENCE_SERVICES_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> DeployedProfileFileContent:
+    """One file a deploy ran, whole, with its whole diff from the catalog's version. Reads only."""
+    object_store = document_object_store_of(request)
+    digest, files = await _kept_files(database_session, object_store, read_request.deployed_profile)
+    compared, reason = await _catalog_version(
+        database_session, object_store, files, digest, await _deploys_of(database_session, digest)
+    )
+    path = read_request.path
+    after, before = files.get(path), (compared or {}).get(path)
+    if after is None and before is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"The deployed profile holds no file {path!r}. Its files: {', '.join(sorted(files))}.",
+        )
+    language = deploy_profile_file_language(path)
+    size = max(len(after or b""), len(before or b""))
+    refusal: str | None = None
+    if language is None:
+        refusal = "is not a type this page displays; it shows YAML, JSON, Markdown and text files."
+    elif size > MAX_VIEWABLE_DEPLOY_PROFILE_FILE_BYTES:
+        refusal = f"is {size} bytes, more than the {MAX_VIEWABLE_DEPLOY_PROFILE_FILE_BYTES} bytes this page displays."
+    elif _text(after) is None or _text(before) is None:
+        refusal = "is not UTF-8 text, so this page cannot display it."
+    if language is None or refusal is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"The file {path!r} {refusal}"
+        )
+    change = _change(before, after) if compared is not None else None
+    return DeployedProfileFileContent(
+        path=path,
+        language=language,
+        content=_text(after) if after is not None else None,
+        change=change,
+        diff=_diff(before, after, context_lines=3) if change is not None else None,
+        not_compared_reason=reason,
     )

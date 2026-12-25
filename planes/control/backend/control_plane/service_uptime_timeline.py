@@ -354,8 +354,24 @@ class TimelineAuditDetails(BaseModel):
     outcome_reason: str | None
     deploy_profile_path: str | None
     model_catalog_id: str | None
+    #: The catalog commit and the kept files the action deployed; NULL for a restart or an
+    #: undeploy, and when the record does not hold them.
+    model_catalog_revision_id: str | None
+    deployed_profile_snapshot_digest: str | None
     inference_service_id: str | None
     replicas: list[TimelineReplicaPlacement]
+
+
+class TimelineFailedReplica(BaseModel):
+    """The replica a "Model failed" event is about, and the deploy profile it ran, as the
+    audit record of its deploy names it; its fields are NULL when no record does."""
+
+    model_config = _STRICT
+
+    inference_service_replica_id: str
+    model_catalog_id: str | None
+    deploy_profile_path: str | None
+    model_catalog_revision_id: str | None
 
 
 class TimelineEvent(BaseModel):
@@ -380,6 +396,8 @@ class TimelineEvent(BaseModel):
     gpu_uuid: str | None
     error_report_id: str | None
     audit: TimelineAuditDetails | None
+    #: NULL for every event but a replica's failure.
+    failed_replica: TimelineFailedReplica | None
 
 
 class TimelineResponse(BaseModel):
@@ -409,6 +427,7 @@ class _Event(BaseModel):
     gpu_uuid: str | None = None
     error_report_id: str | None = None
     audit: TimelineAuditDetails | None = None
+    failed_replica: TimelineFailedReplica | None = None
 
 
 def _text_or_none(value: object) -> str | None:
@@ -515,6 +534,8 @@ def audit_action_event(
             outcome_reason=row.outcome_reason,
             deploy_profile_path=_text_or_none(parameters.get("deploy_profile_path")),
             model_catalog_id=_text_or_none(parameters.get("model_catalog_id")),
+            model_catalog_revision_id=_text_or_none(parameters.get("model_catalog_revision_id")),
+            deployed_profile_snapshot_digest=_text_or_none(parameters.get("deployed_profile_snapshot_digest")),
             inference_service_id=inference_service_id,
             replicas=_replica_placements(row, node_names),
         ),
@@ -673,17 +694,14 @@ async def _replica_failure_events(
             .where(ObservedInferenceServiceReplicaEventRow.phase_to == FAILED_REPLICA_PHASE)
         )
     ).tuples().all()
-    removed_replicas_models = await deployed_models_of_replicas(
-        database_session,
-        {row.inference_service_replica_id for row, routing_model_id in rows if not routing_model_id},
+    deployed_models = await deployed_models_of_replicas(
+        database_session, {row.inference_service_replica_id for row, _ in rows}
     )
     events: list[_Event] = []
     for row, deployed_routing_model_id in rows:
         replica_id = row.inference_service_replica_id
-        routing_model_id = (
-            deployed_routing_model_id
-            or removed_replicas_models.get(replica_id, NO_DEPLOY_RECORD).routing_model_id
-        )
+        deployed_model = deployed_models.get(replica_id, NO_DEPLOY_RECORD)
+        routing_model_id = deployed_routing_model_id or deployed_model.routing_model_id
         occurred_at = as_utc(row.occurred_at)
         assert occurred_at is not None, "occurred_at is NOT NULL"
         error = row.error if isinstance(row.error, dict) else {}
@@ -708,6 +726,12 @@ async def _replica_failure_events(
                 routing_model_id=routing_model_id,
                 inference_node_id=str(row.inference_node_id),
                 error_report_id=row.error_report_id,
+                failed_replica=TimelineFailedReplica(
+                    inference_service_replica_id=replica_id,
+                    model_catalog_id=deployed_model.model_catalog_id,
+                    deploy_profile_path=deployed_model.deploy_profile_path,
+                    model_catalog_revision_id=deployed_model.model_catalog_revision_id,
+                ),
             )
         )
     return events
@@ -941,6 +965,7 @@ def _place(
                 gpu_uuid=event.gpu_uuid,
                 error_report_id=event.error_report_id,
                 audit=event.audit,
+                failed_replica=event.failed_replica,
             )
         )
     return placed

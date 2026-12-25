@@ -1,10 +1,10 @@
 # Deployed profiles: one reference for the files a deploy ran
 
-Status: the read and what it needs underneath are built (2026-12-25). The pages are not.
+Status: built (2026-12-25).
 
 Every deploy keeps a copy of its deploy profile's files, the operator's edits included.
-The copy outlives the service. Agents read it after the service is removed; on the pages
-an operator still sees today's catalog profile, not what ran.
+The copy outlives the service, its deploy profile and the catalog, and agents and the
+pages read it.
 
 ## Goals
 
@@ -40,13 +40,30 @@ an operator still sees today's catalog profile, not what ran.
   that one (`-`) to this one (`+`); without it, from the catalog's version.
 - `content_paths` (optional): also answer these files whole.
 
-The answer: `deployed_profile_snapshot_digest`, `edited_at_deploy`, `compared_with`, one
+The answer: `deployed_profile_snapshot_digest`, `edited_at_deploy`, `compared_with`,
+`catalog_profile_unavailable_reason` (the original profile or its catalog is removed), one
 row per file (`path`, `size_bytes`, `change`: edited, added, removed or null; `diff`), and
 `deploys_of_these_files`: when, service, model, catalog, path, revision, `removed`; the
 newest 3 and their total. At most 10,000 characters by default; a shortened diff says so.
 
-It replaces `get-running-deploy-profile`: for agents at once, for the Deployments page's
-dialog in the same change, and the old route goes.
+It replaces `get-running-deploy-profile`, which is gone. The page has reads of its own
+beside it, `list-files` (the tree, what changed, the original profile) and `read-file` (one
+file whole, with its whole diff): an agent's answer is shortened, a page's is not.
+
+## The page
+
+- The file tree and the open file are the same component as on the deploy profile's page
+  (`DeployProfileFileBrowser.vue`). Changed files are marked in the tree; the first one is
+  open.
+- A switch above the file: **File**, as it ran, and **Changes**, the diff from the
+  catalog's version. Both are always there; an unedited file says that it has no changes.
+- **The original can be gone.** The page names the profile and the commit it was deployed
+  from, and links to it only while its catalog still holds the profile; otherwise it says
+  what was removed. The files and the changes stay, because both versions are kept. For a
+  deploy older than the kept catalog version, the files stay and **Changes** says why it
+  cannot compare.
+- The id of a service or replica in the address opens what it ran; the page then puts the
+  digest there.
 
 ## What changes underneath
 
@@ -68,9 +85,9 @@ dialog in the same change, and the old route goes.
 - Where an agent stands without it, the text names the read: the skill
   `investigate-failing-model`, `replica_events_search`, `error_reports.detail`, and the
   refusal for a service that is not deployed.
-- Pages: the Status page's failure event shows the deploy profile (at its revision) and
-  "Files as deployed", with "Edited" when it was. The Deployments page and the audit
-  record link to the same page.
+- Pages: a failed replica and a deploy on the Status page link to the deploy profile at its
+  commit and to the files as deployed. The Deployments page and an audit record link to the
+  files.
 
 ## Permissions
 
@@ -143,5 +160,7 @@ answer shows it.
 |---|---|---|
 | The read with three optional ids, "give one of the three" | Correct, but Haiku filled all three, with placeholders for those it did not know. Four of eight asked which side of the diff is which, four about secrets | Fails. One argument takes any of the three; `-` and `+` are said |
 | The read as above | 12 of 12 wrote correct arguments for four jobs, knew what `deploys_of_these_files` lists and that nothing changes. Two asked about secrets in the files, one how long copies are kept | Passes with one gap: the description says that profiles hold none and that copies are kept |
+| The answer with `original_profile_unavailable_reason` | Removed: 16 of 16. Null as "still in the catalog": 3 of 8 | Fails |
+| The answer with `catalog_profile_unavailable_reason` | Removed: 16 of 16. Null: 6 of 8. Most asked which catalog version the diff is from, and why `content` is null | Passes with gaps: the description says all three. Read again: removed 24 of 24, null 11 of 11 |
 | The page addresses, with `?revision=` | 8 of 8: today's, the commit's, the deployed files; which ones are permanent | Passes |
 | The same with the commit inside the path, and `?deployed=` | 8 of 8 | Passes; not chosen, see "The two references" |

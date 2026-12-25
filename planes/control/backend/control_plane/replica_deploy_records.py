@@ -35,6 +35,10 @@ class DeployedModel(BaseModel):
 
     routing_model_id: str | None
     deploy_profile_path: str | None
+    #: The catalog and the commit the replica's profile came from; None when the record
+    #: does not hold them.
+    model_catalog_id: str | None = None
+    model_catalog_revision_id: str | None = None
 
 
 #: A replica no audit record names.
@@ -90,12 +94,11 @@ async def deployed_models_of_replicas(
     if not wanted:
         return {}
     service_of: dict[str, str] = {}
-    path_of: dict[str, str | None] = {}
+    created_with: dict[str, dict] = {}
     for targets, _, parameters in await _records_naming(database_session, _CREATING_ACTIONS, wanted):
-        path = (parameters or {}).get("deploy_profile_path")
         for replica_id in wanted.intersection(_target_ids(targets, _REPLICA_TARGET)):
             # The oldest record created the replica; a later one can name it as removed.
-            path_of.setdefault(replica_id, path if isinstance(path, str) else None)
+            created_with.setdefault(replica_id, parameters or {})
             for service_id in _target_ids(targets, _SERVICE_TARGET):
                 service_of.setdefault(replica_id, service_id)
     if not service_of:
@@ -107,7 +110,10 @@ async def deployed_models_of_replicas(
             model_of_service[service_id] = routing_model_id
     return {
         replica_id: DeployedModel(
-            routing_model_id=model_of_service.get(service_id), deploy_profile_path=path_of[replica_id]
+            routing_model_id=model_of_service.get(service_id),
+            deploy_profile_path=created_with[replica_id].get("deploy_profile_path"),
+            model_catalog_id=created_with[replica_id].get("model_catalog_id"),
+            model_catalog_revision_id=created_with[replica_id].get("model_catalog_revision_id"),
         )
         for replica_id, service_id in service_of.items()
     }

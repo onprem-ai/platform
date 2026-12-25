@@ -8,6 +8,11 @@
  *   address alone does not say where the profile's path ends; the control plane answers
  *   it (GET /api/v1/model-catalog/deploy-profiles/find-by-path).
  *
+ * `?revision=<commit>` on either shows the files as that commit of the catalog holds them.
+ *
+ * - `/deployed-profiles/<digest>`: the files a deploy ran, kept after its service is
+ *   removed; `?file=` opens one of them.
+ *
  * A path's slashes stay slashes in the address: the route parameter repeats one segment
  * per directory, and these helpers turn a path into that parameter and back.
  */
@@ -26,11 +31,26 @@ export function joinedPath(value: RouteParamValue | RouteParamValue[] | undefine
   return Array.isArray(value) ? value.join('/') : value
 }
 
-/** The overview of one deploy profile. */
-export function deployProfileRoute(modelCatalogId: string, deployProfilePath: string): RouteLocationRaw {
+/** The overview of one deploy profile; with a revision, its files at that commit. */
+export function deployProfileRoute(
+  modelCatalogId: string,
+  deployProfilePath: string,
+  modelCatalogRevisionId: string | null = null,
+): RouteLocationRaw {
   return {
     name: RouteNames.DeployProfile,
     params: { modelCatalogId, deployProfilePath: pathSegments(deployProfilePath) },
+    ...(modelCatalogRevisionId === null ? {} : { query: { revision: modelCatalogRevisionId } }),
+  }
+}
+
+/** The files a deploy ran: by their digest, or by the id of an inference service or a
+ * replica that ran them, which the page replaces by the digest. */
+export function deployedProfileRoute(deployedProfile: string, filePath: string | null = null): RouteLocationRaw {
+  return {
+    name: RouteNames.DeployedProfile,
+    params: { deployedProfile },
+    ...(filePath === null ? {} : { query: { file: filePath } }),
   }
 }
 
@@ -49,10 +69,12 @@ export function deployProfileFileRoute(
   modelCatalogId: string,
   deployProfilePath: string,
   filePath: string | null = null,
+  modelCatalogRevisionId: string | null = null,
 ): RouteLocationRaw {
   const repositoryPath = filePath ? `${deployProfilePath}/${filePath}` : deployProfilePath
   return {
     name: RouteNames.DeployProfileFile,
     params: { modelCatalogId, repositoryPath: pathSegments(repositoryPath) },
+    ...(modelCatalogRevisionId === null ? {} : { query: { revision: modelCatalogRevisionId } }),
   }
 }

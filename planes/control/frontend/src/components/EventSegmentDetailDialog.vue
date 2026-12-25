@@ -46,6 +46,32 @@
             <span v-else class="font-mono" title="No error report was written for this event">N/A</span>
           </p>
           <div
+            v-if="event.failed_replica !== null"
+            class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 rounded border bg-muted/20 p-2"
+            :data-testid="`timeline-event-failed-replica-${event.event_id}`"
+          >
+            <span class="text-muted-foreground">Deploy profile</span>
+            <span class="select-text">
+              <DeployProfileMention
+                v-if="event.failed_replica.deploy_profile_path !== null"
+                :model-catalog-id="event.failed_replica.model_catalog_id"
+                :deploy-profile-path="event.failed_replica.deploy_profile_path"
+                :model-catalog-revision-id="event.failed_replica.model_catalog_revision_id"
+              />
+              <span v-else title="No audit record names the deploy of this replica">N/A</span>
+            </span>
+            <span class="text-muted-foreground">Files as deployed</span>
+            <span>
+              <RouterLink
+                v-if="event.failed_replica.deploy_profile_path !== null"
+                :to="deployedProfileRoute(event.failed_replica.inference_service_replica_id)"
+                class="underline underline-offset-2"
+                title="Open the files this deploy ran, with what was edited"
+              >Open</RouterLink>
+              <span v-else title="No audit record names the deploy of this replica">N/A</span>
+            </span>
+          </div>
+          <div
             v-if="event.audit !== null"
             class="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-0.5 rounded border bg-muted/20 p-2"
             :data-testid="`timeline-event-audit-${event.event_id}`"
@@ -65,8 +91,19 @@
                 v-if="event.audit.deploy_profile_path !== null"
                 :model-catalog-id="event.audit.model_catalog_id"
                 :deploy-profile-path="event.audit.deploy_profile_path"
+                :model-catalog-revision-id="event.audit.model_catalog_revision_id"
               />
               <span v-else class="font-mono">N/A</span>
+            </span>
+            <span class="text-muted-foreground">Files as deployed</span>
+            <span :data-testid="`timeline-event-audit-files-${event.event_id}`">
+              <RouterLink
+                v-if="event.audit.deployed_profile_snapshot_digest !== null"
+                :to="deployedProfileRoute(event.audit.deployed_profile_snapshot_digest)"
+                class="underline underline-offset-2"
+                title="Open the files this deploy ran, with what was edited"
+              >Open</RouterLink>
+              <span v-else title="This action deployed no files, or its record does not name them">N/A</span>
             </span>
             <span class="text-muted-foreground">Inference nodes and GPUs</span>
             <span class="select-text" :data-testid="`timeline-event-audit-replicas-${event.event_id}`">
@@ -152,6 +189,7 @@ import {
 } from '@/composables/useStatus'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import { apiFailureOf, localFailure, type ApiFailure } from '@/utils/error'
+import { deployedProfileRoute } from '@/router/deploy-profile-routes'
 import { errorReportDetailPath } from '@/utils/errorReports'
 
 interface GpuReadingsState {

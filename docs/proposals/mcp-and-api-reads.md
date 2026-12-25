@@ -138,8 +138,8 @@ The last row was measured on the same five questions, after the changes for Qwen
 its end once, 5,267 characters for the same report. The median hides what the long reads
 cost, so the characters of all ten runs: Qwen4 376,331 to 143,777, Haiku 235,263 to 117,360,
 Sonnet 504,215 to 362,487. "How often did a replica become ready" was right in 6 of 6 runs.
-Which deploy profile a removed service ran is still expensive to find: `get` no longer knows
-the service, and agents read long pages of the audit log.
+Which files a removed service ran is answered by `inference_services.deployed_profiles_get`
+(`docs/proposals/deployed-profiles.md`).
 
 For the deploy profiles, a seventh question that no filter answers (which profiles are deprecated) was right in 6 of
 6 runs: the agents asked for pages of 100 and selected fields with `jmespath`.

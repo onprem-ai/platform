@@ -124,7 +124,7 @@ on that table then waits behind the update.
   begun, the slow part runs without a transaction, and a second short one records the
   result.
 - **A transaction that stays open is reported.** Each backend instance follows its own
-  transactions (`control_plane/long_transactions.py`). One that is open for 10 seconds
+  transactions (`control_plane/long_transactions.py`). One that is open for 30 seconds
   writes an error report with the code `database-transaction-open-too-long`, one report
   for each place in the code. It names the code that ran the last statement and the code
   that waits: end the transaction between the two. It does not see other database

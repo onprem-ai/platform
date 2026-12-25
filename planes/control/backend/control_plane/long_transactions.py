@@ -19,12 +19,13 @@ not the code, and the code is what has to change.
 
 import asyncio
 import logging
+import os
 import sys
 import time
 import weakref
 from collections.abc import Callable
 from pathlib import Path
-from types import CoroutineType, FrameType
+from types import CodeType, CoroutineType, FrameType
 
 import greenlet
 from sqlalchemy import Connection, event
@@ -38,11 +39,11 @@ logger = logging.getLogger(__name__)
 
 LONG_TRANSACTION_CODE = "database-transaction-open-too-long"
 
-#: Twice the 5 seconds a transaction may take by design (docs/architecture/updates.md),
-#: so a slow moment of the database is not reported as a defect of the code.
-REPORT_AFTER_SECONDS = 10.0
+#: Well above the 5 seconds a transaction may take by design
+#: (docs/architecture/updates.md), so that only the clear cases write an error report.
+REPORT_AFTER_SECONDS = 30.0
 
-CHECK_INTERVAL_SECONDS = 2.0
+CHECK_INTERVAL_SECONDS = 5.0
 
 #: Enough of a statement to recognise it by.
 STATEMENT_MAXIMUM_CHARACTERS = 500
@@ -58,7 +59,9 @@ class OpenTransaction:
         self.opened_at = opened_at
         self.task = weakref.ref(task) if task is not None else None
         self.last_statement: str | None = None
-        self.last_used_in: str | None = None
+        #: The code object and the line, made readable only for a report: this is set
+        #: on every statement.
+        self.last_used_in: tuple[CodeType, int] | None = None
         self.reported = False
 
 
@@ -73,7 +76,8 @@ class LongTransactionWatch:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._engine = database_engine.sync_engine
-        self._code_directory = code_directory
+        self._code_root = str(code_directory.parent) + os.sep
+        self._code_prefix = str(code_directory) + os.sep
         self._clock = clock
         # Weak: a session that is abandoned without a rollback takes its entry with it.
         self._open: weakref.WeakKeyDictionary[Connection, OpenTransaction] = (
@@ -118,8 +122,13 @@ class LongTransactionWatch:
 
     async def _report(self, transaction: OpenTransaction, open_seconds: float) -> str:
         context = {"open_seconds": str(round(open_seconds))}
-        if transaction.last_used_in is not None:
-            context["last_statement_in"] = transaction.last_used_in
+        last_used_in = (
+            self._readable(*transaction.last_used_in)
+            if transaction.last_used_in is not None
+            else None
+        )
+        if last_used_in is not None:
+            context["last_statement_in"] = last_used_in
         if transaction.last_statement is not None:
             context["last_statement"] = transaction.last_statement[:STATEMENT_MAXIMUM_CHARACTERS]
         waiting_in = self._waiting_in(transaction)
@@ -131,8 +140,8 @@ class LongTransactionWatch:
             # what a repeat is matched by. Without the line, which moves with every edit.
             operation="keep a database transaction open"
             + (
-                f" ({transaction.last_used_in.rsplit(':', 1)[0]})"
-                if transaction.last_used_in is not None
+                f" ({last_used_in.rsplit(':', 1)[0]})"
+                if last_used_in is not None
                 else ""
             ),
             error=ErrorDetailView(
@@ -161,7 +170,7 @@ class LongTransactionWatch:
             "statement in %s, waiting in %s",
             open_seconds,
             report_id,
-            transaction.last_used_in,
+            last_used_in,
             waiting_in,
         )
         return report_id
@@ -205,7 +214,7 @@ class LongTransactionWatch:
     def _on_end(self, connection: Connection) -> None:
         self._open.pop(connection, None)
 
-    def _calling_code(self) -> str | None:
+    def _calling_code(self) -> tuple[CodeType, int] | None:
         """The innermost place in the control plane's code that runs this statement.
 
         SQLAlchemy runs it in a greenlet, whose own frames are all SQLAlchemy's; the
@@ -213,9 +222,8 @@ class LongTransactionWatch:
         parent = greenlet.getcurrent().parent
         frame = parent.gr_frame if parent is not None else sys._getframe()
         while frame is not None:
-            place = self._place(frame)
-            if place is not None:
-                return place
+            if self._is_our_code(frame):
+                return frame.f_code, frame.f_lineno
             frame = frame.f_back
         return None
 
@@ -228,15 +236,15 @@ class LongTransactionWatch:
         place: str | None = None
         awaited: object = task.get_coro()
         while isinstance(awaited, CoroutineType):
-            if awaited.cr_frame is not None:
-                place = self._place(awaited.cr_frame) or place
+            frame = awaited.cr_frame
+            if frame is not None and self._is_our_code(frame):
+                place = self._readable(frame.f_code, frame.f_lineno)
             awaited = awaited.cr_await
         return place
 
-    def _place(self, frame: FrameType) -> str | None:
+    def _is_our_code(self, frame: FrameType) -> bool:
+        return frame.f_code.co_filename.startswith(self._code_prefix)
+
+    def _readable(self, code: CodeType, line: int) -> str:
         """``control_plane/<file> <function>:<line>`` for the control plane's own code."""
-        path = Path(frame.f_code.co_filename)
-        if not path.is_relative_to(self._code_directory):
-            return None
-        readable = path.relative_to(self._code_directory.parent).as_posix()
-        return f"{readable} {frame.f_code.co_qualname}:{frame.f_lineno}"
+        return f"{code.co_filename.removeprefix(self._code_root)} {code.co_qualname}:{line}"

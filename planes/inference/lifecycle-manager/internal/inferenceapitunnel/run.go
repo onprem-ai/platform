@@ -21,7 +21,46 @@ import (
 	"time"
 )
 
-// Run maintains the tunnel's connection to the API gateway until Stop is
+// Run maintains the tunnel until Stop is called, the context ends, or the
+// API gateway answers that this node was removed (ErrInferenceNodeRemoved).
+// Nothing else ends it: without the tunnel every model on this node answers
+// 503, and nobody but this process can open it again.
+func (c *TunnelClient) Run(ctx context.Context) error {
+	return c.keepRunning(ctx, c.runLoop)
+}
+
+// keepRunning starts the loop again whenever it ended without being told to.
+// Such an end is a defect: each one is logged and writes an error report.
+func (c *TunnelClient) keepRunning(ctx context.Context, loop func(context.Context) error) error {
+	backoff := transport.NewBackoff()
+	for {
+		err := loop(ctx)
+		if errors.Is(err, ErrInferenceNodeRemoved) || c.stopped() || ctx.Err() != nil {
+			return err
+		}
+		reason := "it gave no reason"
+		if err != nil {
+			reason = redaction.RedactSensitiveText(
+				fmt.Sprintf("%s: %v", errorClassName(err), err), redaction.DefaultTextLimit)
+		}
+		ended := fmt.Errorf(
+			"the loop that keeps this inference node connected to the API gateway ended without being told to; it starts again: %s",
+			reason)
+		c.logger.Error(ended.Error())
+		if c.failureRecorder != nil {
+			c.failureRecorder(ctx, ended, "inference API tunnel run loop")
+		}
+		select {
+		case <-time.After(backoff.Wait(ended)):
+		case <-c.stopRequested:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// runLoop maintains the tunnel's connection to the API gateway until Stop is
 // called or the context ends. With no endpoint the loop idles disconnected
 // and waits for the next Reconcile; with one it connects, serves the
 // stream to its end, and reconnects: immediately when the endpoint changed
@@ -34,7 +73,7 @@ import (
 // is the API gateway's INFERENCE_NODE_REMOVED (read from the refusal's
 // ErrorInfo reason, never its message): it reports the removal and returns
 // ErrInferenceNodeRemoved.
-func (c *TunnelClient) Run(ctx context.Context) error {
+func (c *TunnelClient) runLoop(ctx context.Context) error {
 	backoff := transport.NewBackoff()
 	var previous error
 	for {
@@ -60,17 +99,18 @@ func (c *TunnelClient) Run(ctx context.Context) error {
 		attemptStarted := time.Now()
 		connectError := c.connectOnce(ctx, endpoint)
 		if errors.Is(connectError, context.Canceled) || errors.Is(connectError, context.DeadlineExceeded) {
-			// The active connection was cancelled — by Stop, by a
-			// reconfigure, or by the caller's own context ending. A
-			// reconfigure reconnects at once with the new endpoint; the
-			// other two end the loop.
+			// Stop, the caller's context ending and a reconfigure cancel
+			// the active connection; an attempt's own time limit answers
+			// the same errors. What was asked for decides, never the
+			// error: a stop ends the loop, a reconfigure connects at once
+			// with the new endpoint, and everything else is a failed
+			// attempt for the failure branch below.
 			if c.stopped() || ctx.Err() != nil {
 				return nil //nolint:nilerr // a cancelled or deadlined connect is this loop's stop signal, not a failure to surface — Stop and the caller's context ending are answered with the loop's clean end, and every real failure keeps its own branch below
 			}
 			if c.drainConfigurationChange() {
 				continue
 			}
-			return nil
 		}
 		if refusal, ok := nodeidentity.RefusalOf(connectError); ok &&
 			refusal.Reason == nodeidentity.ReasonInferenceNodeRemoved {
@@ -274,7 +314,9 @@ func (c *TunnelClient) connectOnce(ctx context.Context, endpoint *GatewayEndpoin
 	// The node's forward proxy is the tunnel's own setting (SetOutboundProxy),
 	// whatever the credentials source carries.
 	credentials.Proxy = proxy
-	conn, err := credentials.Dialer(transport.ConnectionInferenceAPITunnel).DialContext(connectionCtx, endpoint.GRPCTarget)
+	dialer := credentials.Dialer(transport.ConnectionInferenceAPITunnel)
+	dialer.NetworkDial = c.networkDial
+	conn, err := dialer.DialContext(connectionCtx, endpoint.GRPCTarget)
 	if err != nil {
 		if connectionCtx.Err() != nil {
 			// This side ended the connection before it opened: a

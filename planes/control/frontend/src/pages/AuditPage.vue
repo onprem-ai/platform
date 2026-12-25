@@ -244,6 +244,16 @@
             class="whitespace-pre-wrap rounded bg-background p-2 font-mono text-[11px]"
           >{{ JSON.stringify(expandedRecord.parameters, null, 2) }}</pre>
           <p v-else class="text-muted-foreground italic">No parameters recorded.</p>
+          <p class="mt-2" data-testid="audit-files-as-deployed">
+            Files as deployed:
+            <RouterLink
+              v-if="deployedDigest !== null"
+              :to="deployedProfileRoute(deployedDigest)"
+              class="underline underline-offset-2"
+              title="Open the files this deploy ran, with what was edited"
+            >Open</RouterLink>
+            <span v-else title="This action deployed no files, or its record does not name them">N/A</span>
+          </p>
         </div>
         <div>
           <h4 class="mb-2 font-semibold">Targets</h4>
@@ -271,13 +281,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { ScrollText, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import JsonCodeView from '@/components/JsonCodeView.vue'
 import ShortUuid from '@/components/ShortUuid.vue'
 import InfoHint from '@/components/InfoHint.vue'
+import { deployedProfileRoute } from '@/router/deploy-profile-routes'
 import { errorReportDetailPath } from '@/utils/errorReports'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import { apiFailureOf, formatApiErrorWithReport, type ApiFailure } from '@/utils/error'
@@ -377,6 +388,12 @@ const actionsError = ref<string | null>(null)
 const expandedRecord = computed(() =>
   records.value.find(r => r.audit_log_id === expandedId.value) ?? null,
 )
+
+/** The kept files the expanded action deployed, by their digest. */
+const deployedDigest = computed(() => {
+  const digest = expandedRecord.value?.parameters?.deployed_profile_snapshot_digest
+  return typeof digest === 'string' ? digest : null
+})
 
 let refreshTimer: ReturnType<typeof setInterval> | null = null
 

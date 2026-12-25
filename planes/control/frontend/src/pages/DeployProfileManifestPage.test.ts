@@ -188,7 +188,8 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
         props: (route) => ({
           modelCatalogId: route.params.modelCatalogId,
           deployProfilePath: joinedPath(route.params.deployProfilePath),
-          view: route.query.tab === 'revisions' ? 'revisions' : 'overview',
+          view: route.query.tab === 'revisions' ? 'revisions' : route.query.revision ? 'files' : 'overview',
+          modelCatalogRevisionId: (route.query.revision as string | undefined) ?? null,
         }),
       },
       {
@@ -199,6 +200,7 @@ async function mountPage(file: string | null = null, view: 'overview' | 'files' 
           modelCatalogId: route.params.modelCatalogId,
           repositoryPath: joinedPath(route.params.repositoryPath),
           view: 'files',
+          modelCatalogRevisionId: (route.query.revision as string | undefined) ?? null,
         }),
       },
     ],
@@ -248,6 +250,27 @@ afterEach(() => {
 })
 
 describe('the deploy profile manifest page', () => {
+  it('shows the files at the commit its address names, read only, and keeps the commit from file to file', async () => {
+    const commit = 'c'.repeat(40)
+    const wrapper = await mountPage()
+    await router.push(`/models/builtin/tree/rtx6k/converted?revision=${commit}`)
+    await flushPromises()
+    const pinned = { modelCatalogId: 'builtin', deployProfilePath: 'rtx6k/converted', modelCatalogRevisionId: commit }
+    expect(vi.mocked(listDeployProfileFiles)).toHaveBeenLastCalledWith(pinned)
+    expect(wrapper.get('[data-testid="deploy-profile-pinned-revision"]').text()).toContain('ccccccc')
+    expect(wrapper.get('[data-testid="code-editor"]').attributes('data-readonly')).toBe('true')
+
+    await wrapper.get('[data-path="ai-deploy.yaml"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe(`/models/builtin/blob/rtx6k/converted/ai-deploy.yaml?revision=${commit}`)
+    expect(vi.mocked(readDeployProfileFile)).toHaveBeenLastCalledWith(pinned, 'ai-deploy.yaml')
+
+    await wrapper.get('[data-testid="deploy-profile-open-current"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(listDeployProfileFiles)).toHaveBeenLastCalledWith({ modelCatalogId: 'builtin', deployProfilePath: 'rtx6k/converted' })
+    expect(wrapper.find('[data-testid="deploy-profile-pinned-revision"]').exists()).toBe(false)
+  })
+
   it('lists the profile by the catalog and profile pair and opens the file the control plane chose', async () => {
     const wrapper = await mountPage()
 

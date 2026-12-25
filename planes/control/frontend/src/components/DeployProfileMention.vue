@@ -3,10 +3,12 @@
        its path) as a link to its overview, with the pair it is identified by on hover. -->
   <RouterLink
     v-if="modelCatalogId"
-    :to="deployProfileRoute(modelCatalogId, deployProfilePath)"
+    :to="deployProfileRoute(modelCatalogId, deployProfilePath, modelCatalogRevisionId)"
     class="underline underline-offset-2 hover:text-foreground"
     :class="{ 'font-mono': displayName === null }"
-    :title="`${modelCatalogId} / ${deployProfilePath}: open its overview`"
+    :title="modelCatalogRevisionId === null
+      ? `${modelCatalogId} / ${deployProfilePath}: open its overview`
+      : `${modelCatalogId} / ${deployProfilePath}: open its files at commit ${modelCatalogRevisionId}`"
     data-testid="deploy-profile-mention"
   >{{ displayName ?? deployProfilePath }}</RouterLink>
   <!-- Without its catalog the path alone could name another catalog's profile, so it is
@@ -41,7 +43,10 @@ withDefaults(defineProps<{
   deployProfilePath: string
   /** The profile's display name from its catalog; null shows the path. */
   displayName?: string | null
+  /** The catalog commit to open the profile's files at; null opens its overview. */
+  modelCatalogRevisionId?: string | null
 }>(), {
   displayName: null,
+  modelCatalogRevisionId: null,
 })
 </script>

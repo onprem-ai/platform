@@ -1,10 +1,10 @@
 # Deployed profiles: one reference for the files a deploy ran
 
-Status: the read and what it needs underneath are built (2026-12-25). The pages are not.
+Status: built (2026-12-25).
 
 Every deploy keeps a copy of its deploy profile's files, the operator's edits included.
-The copy outlives the service. Agents read it after the service is removed; on the pages
-an operator still sees today's catalog profile, not what ran.
+The copy outlives the service, its deploy profile and the catalog, and agents and the
+pages read it.
 
 ## Goals
 
@@ -45,8 +45,24 @@ row per file (`path`, `size_bytes`, `change`: edited, added, removed or null; `d
 `deploys_of_these_files`: when, service, model, catalog, path, revision, `removed`; the
 newest 3 and their total. At most 10,000 characters by default; a shortened diff says so.
 
-It replaces `get-running-deploy-profile`: for agents at once, for the Deployments page's
-dialog in the same change, and the old route goes.
+It replaces `get-running-deploy-profile`, which is gone. The page has reads of its own
+beside it, `list-files` (the tree, what changed, the original profile) and `read-file` (one
+file whole, with its whole diff): an agent's answer is shortened, a page's is not.
+
+## The page
+
+- The file tree and the open file are the same component as on the deploy profile's page
+  (`DeployProfileFileBrowser.vue`). Changed files are marked in the tree; the first one is
+  open.
+- A switch above the file: **File**, as it ran, and **Changes**, the diff from the
+  catalog's version. Both are always there; an unedited file says that it has no changes.
+- **The original can be gone.** The page names the profile and the commit it was deployed
+  from, and links to it only while its catalog still holds the profile; otherwise it says
+  what was removed. The files and the changes stay, because both versions are kept. For a
+  deploy older than the kept catalog version, the files stay and **Changes** says why it
+  cannot compare.
+- The id of a service or replica in the address opens what it ran; the page then puts the
+  digest there.
 
 ## What changes underneath
 
@@ -68,9 +84,9 @@ dialog in the same change, and the old route goes.
 - Where an agent stands without it, the text names the read: the skill
   `investigate-failing-model`, `replica_events_search`, `error_reports.detail`, and the
   refusal for a service that is not deployed.
-- Pages: the Status page's failure event shows the deploy profile (at its revision) and
-  "Files as deployed", with "Edited" when it was. The Deployments page and the audit
-  record link to the same page.
+- Pages: a failed replica and a deploy on the Status page link to the deploy profile at its
+  commit and to the files as deployed. The Deployments page and an audit record link to the
+  files.
 
 ## Permissions
 

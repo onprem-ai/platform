@@ -155,7 +155,10 @@ const router = createRouter({
       props: (route) => ({
         modelCatalogId: route.params.modelCatalogId,
         deployProfilePath: joinedPath(route.params.deployProfilePath),
-        view: route.query.tab === 'revisions' ? 'revisions' : 'overview',
+        // At a commit the page shows the files: the overview's figures are the current
+        // profile's.
+        view: route.query.tab === 'revisions' ? 'revisions' : queryValue(route.query.revision) !== null ? 'files' : 'overview',
+        modelCatalogRevisionId: queryValue(route.query.revision),
       }),
       meta: { title: 'Models', pageKey: 'deploy-profile-page' }
     },
@@ -170,8 +173,21 @@ const router = createRouter({
         modelCatalogId: route.params.modelCatalogId,
         repositoryPath: joinedPath(route.params.repositoryPath),
         view: 'files',
+        modelCatalogRevisionId: queryValue(route.query.revision),
       }),
       meta: { title: 'Models', pageKey: 'deploy-profile-page' }
+    },
+    {
+      // The files a deploy ran, the operator's edits included, by their digest; kept
+      // after the service, the deploy profile or its catalog is removed.
+      path: '/deployed-profiles/:deployedProfile',
+      name: RouteNames.DeployedProfile,
+      component: () => import('@/pages/DeployedProfilePage.vue'),
+      props: (route) => ({
+        deployedProfile: route.params.deployedProfile,
+        filePath: queryValue(route.query.file),
+      }),
+      meta: { title: 'Files as deployed', pageKey: 'deployed-profile-page' }
     },
     {
       // Deploy one deploy profile; the pair arrives as `?catalog=` and `?profile=` (a

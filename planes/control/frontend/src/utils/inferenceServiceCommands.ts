@@ -15,7 +15,6 @@
  */
 import axios from 'axios'
 import type { GpuVramView, HostRamView, InferenceServiceReplicaView } from '@/stores/liveStats'
-import type { CodeEditorLanguage } from '@/components/CodeEditor.vue'
 
 export const INFERENCE_SERVICES_COMMAND_PATH = '/api/v1/inference-services'
 
@@ -309,42 +308,6 @@ export async function proposeGpuMemoryEdit(
   const response = await axios.post<ProposeGpuMemoryEditResult>(
     `${INFERENCE_SERVICES_COMMAND_PATH}/propose-gpu-memory-edit`,
     command,
-  )
-  return response.data
-}
-
-/** Mirrors `RunningDeployProfileFileView`: one file of the profile a service runs. */
-export interface RunningDeployProfileFileView {
-  relative_path: string
-  size_bytes: number
-  sha256: string
-  /** The file's text; null only for a file that is not UTF-8 text. */
-  content: string | null
-  /** The editor language the control plane names; null shows the file as plain text. */
-  language: CodeEditorLanguage | null
-  /** Whether an operator replaced the file at deploy; null when the catalog revision it
-   * was deployed from is no longer stored, so nothing can be compared. */
-  differs_from_catalog_profile: boolean | null
-  /** The operator's change as a unified diff; null when the file does not differ. */
-  diff_from_catalog_profile: string | null
-}
-
-/** Mirrors `RunningDeployProfileView`: the control plane's stored copy of the profile
- * one service runs. */
-export interface RunningDeployProfileView {
-  inference_service_id: string
-  model_catalog_id: string | null
-  model_catalog_revision_id: string | null
-  deploy_profile_path: string
-  deploy_profile_edited: boolean
-  files: RunningDeployProfileFileView[]
-}
-
-/** Every file of the deploy profile one service runs. Reads only. */
-export async function getRunningDeployProfile(inferenceServiceId: string): Promise<RunningDeployProfileView> {
-  const response = await axios.post<RunningDeployProfileView>(
-    `${INFERENCE_SERVICES_COMMAND_PATH}/get-running-deploy-profile`,
-    { inference_service_id: inferenceServiceId, content_paths: ['*'] },
   )
   return response.data
 }

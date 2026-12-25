@@ -13,6 +13,7 @@ export const RouteNames = {
   Models: 'models',
   DeployProfile: 'deploy-profile',
   DeployProfileFile: 'deploy-profile-file',
+  DeployedProfile: 'deployed-profile',
   ModelCatalog: 'model-catalog',
   Deploy: 'deploy',
   Deployments: 'deployments',

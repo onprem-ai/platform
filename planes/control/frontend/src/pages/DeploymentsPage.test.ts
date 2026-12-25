@@ -449,6 +449,9 @@ describe('DeploymentsPage', () => {
     await flushPromises()
     const serviceId = SNAPSHOT.inference_nodes_by_id['node-a'].inference_service_replicas_by_id['replica-1'].inference_service_id
     expect(page.find(`[data-testid="deployment-profile-edited-${serviceId}"]`).exists()).toBe(false)
-    expect(page.find(`[data-testid="deployment-show-profile-${serviceId}"]`).exists()).toBe(true)
+    const files = page.findAllComponents(RouterLinkStub)
+      .map((link) => link.props('to'))
+      .filter((to) => typeof to === 'object' && to.name === 'deployed-profile')
+    expect(files).toEqual([{ name: 'deployed-profile', params: { deployedProfile: serviceId } }])
   })
 })

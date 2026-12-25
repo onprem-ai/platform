@@ -218,7 +218,8 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         # Added with the profile edit at deploy: an Operator who deploys chooses the GPU
         # memory a service books, and reads the profile a service runs.
         "/api/v1/inference-services/propose-gpu-memory-edit",
-        "/api/v1/inference-services/get-running-deploy-profile",
+        "/api/v1/inference-services/deployed-profiles/list-files",
+        "/api/v1/inference-services/deployed-profiles/read-file",
         "/api/v1/inference-services/deployed-profiles/get",
         "/api/v1/inference-services/begin-deploy",
         "/api/v1/inference-services/deploy",

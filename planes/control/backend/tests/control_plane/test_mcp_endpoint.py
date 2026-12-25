@@ -1254,8 +1254,8 @@ async def test_the_area_listing_names_the_overview_first_and_marks_where_to_star
     assert "Arguments: include_removed?, administrative_state?." in list_line
     assert "replicas[]{inference_service_replica_id," in services.splitlines()[0]
     assert "deploy_stage (" in services.splitlines()[0]
-    assert "Answers {error_reports: [{error_report_id," in errors.splitlines()[0]
-    assert "next_cursor" in errors.splitlines()[0]
+    assert "Answers {failures: [{plane, domain," in errors.splitlines()[0]
+    assert "older_reports_not_counted" in errors.splitlines()[0]
     # The tool's own short description names where to start.
     assert "Start: overview." in (tools["inference_nodes_read"].description or "")
     # A list that declares short rows is where an agent starts, marked by its own name,
@@ -1542,8 +1542,6 @@ MAXIMUM_DEFAULT_ANSWER_CHARACTERS = 10_000
 READS_WITH_A_LONGER_DEFAULT_ANSWER = frozenset(
     {
         "docs_index",
-        "error_reports_list",
-        "error_reports_overview",
         "inference_nodes_list",
         "inference_services_replica_events_list",
         "live_channels_snapshot_api_gateway_sparklines",

@@ -483,7 +483,7 @@ async def test_an_agents_refused_tool_call_writes_no_report(harness) -> None:
 
     async with _mcp_client(main, control_plane_api_key) as client:
         result = await client.call_tool(
-            "error_reports_read", {"operation": "list", "arguments": {}}
+            "error_reports_read", {"operation": "search", "arguments": {}}
         )
     await drain_seed_tasks()
 
@@ -495,13 +495,13 @@ async def test_an_agents_refused_tool_call_writes_no_report(harness) -> None:
     assert await _reports(sessions) == []
     (record,) = await _audit_rows(sessions, "request.refused")
     assert record.parameters["caller"] == "mcp"
-    assert record.parameters["path"] == "/api/v1/error-reports/list"
+    assert record.parameters["path"] == "/api/v1/error-reports/search"
     # The agent's tool call: through MCP, as this user, with this key.
     assert record.trigger_kind == "mcp"
     assert record.actor_username == OPERATOR_USERNAME
     assert record.actor_control_plane_api_key_id is not None
     assert refused_request_counter.counts() == {
-        ("mcp", "authenticated", "4xx", "/api/v1/error-reports/list"): 1
+        ("mcp", "authenticated", "4xx", "/api/v1/error-reports/search"): 1
     }
 
 

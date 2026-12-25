@@ -917,8 +917,9 @@ collection answers:
   the records.
 - The descriptions point at each other: the list names `get` for the full record,
   and `get` names the routes of its long parts.
-- Inference nodes, inference services, error reports and deploy profiles still answer
-  full records in `list`, with a short `overview` beside it. Each moves to this shape
+- Inference nodes and inference services still answer full records in `list`, with a
+  short `overview` beside it, and error reports full records in `list`, with reads made
+  for agents beside it. Each moves to this shape
   in the next change to that collection's reads: its `list` takes the overview's
   rows, its pages read `get` for one record, and the `overview` route is removed.
   Until then, `overview` is a read-only verb for the MCP endpoint

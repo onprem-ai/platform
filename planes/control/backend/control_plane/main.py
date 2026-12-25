@@ -146,6 +146,7 @@ from control_plane.llms_txt import router as llms_txt_router
 from control_plane.docs_content import DOCUMENTATION_DIRECTORY, check_documentation_directory
 from control_plane.env_files import router as env_files_router
 from control_plane.error_trace_policy_api import router as error_trace_policy_router
+from control_plane.error_reports.agent_reads import router as error_report_agent_reads_router
 from control_plane.error_reports.commands import router as error_reports_router
 from control_plane.error_reports.submit import router as error_report_submit_router
 from control_plane.api_gateway_service_account import apply_api_gateway_service_account
@@ -1343,6 +1344,7 @@ fastapi_app.include_router(hardware_fingerprint_router)
 fastapi_app.include_router(model_weights_router)
 fastapi_app.include_router(inference_services_router)
 fastapi_app.include_router(error_reports_router)
+fastapi_app.include_router(error_report_agent_reads_router)
 fastapi_app.include_router(error_report_submit_router)
 fastapi_app.include_router(error_trace_policy_router)
 fastapi_app.include_router(live_channels_router)

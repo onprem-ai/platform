@@ -181,6 +181,8 @@ _READ_ONLY_VERBS = frozenset(
         "list",
         # The short rows an agent reads first, next to a list (CLAUDE.md, overview methods).
         "overview",
+        # Reads the records its filters match, with the filters in the body.
+        "search",
         "inspect",
         "inspect-processes",
         "propose-replica-placement",
@@ -1063,7 +1065,7 @@ def _starts_here(operation: McpOperation, catalog: McpCatalog, *, hierarchical: 
     if _is_overview(operation):
         shape = _answer_shape(operation)
         answers = f" Answers {shape}." if shape else ""
-        return f"START HERE: one short row per record.{answers} "
+        return f"START HERE: short rows.{answers} "
     overview = _overview_of_list(operation, catalog)
     if overview is not None:
         return f"Full records, long: start with {_named(overview, hierarchical=hierarchical)}. "

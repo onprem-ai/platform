@@ -10,8 +10,15 @@ Bounded, in-memory work, so it is synchronous.
 """
 
 from datetime import UTC, datetime
+from typing import overload
 
 
+@overload
+def as_utc(value: datetime) -> datetime: ...
+@overload
+def as_utc(value: None) -> None: ...
+@overload
+def as_utc(value: datetime | None) -> datetime | None: ...
 def as_utc(value: datetime | None) -> datetime | None:
     """One stored moment as an aware UTC ``datetime``; ``None`` stays ``None``."""
     if value is None:

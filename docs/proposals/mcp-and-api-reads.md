@@ -105,7 +105,15 @@ Characters are the median an agent read per question.
 |---|---|---|---|---|---|
 | `model_catalog.deploy_profiles_search` | `deploy_profiles_list` (215,922 characters, cut at 200,000) | 35 of 36, 36 of 36 | 226,549 to 19,400 | 210,636 to 13,745 | 13,555 to 5,706 |
 
-A seventh question that no filter answers (which profiles are deprecated) was right in 6 of
+| `error_reports.overview`, `error_reports.search` | `list` (186,811 characters) and an `overview` of one row per report (35,854) | 25 of 27, 29 of 29 | 46,931 to 28,101 | 52,833 to 17,210 | 21,447 to 16,230 |
+
+The error reports were measured with five questions about one closed day, twice each; the
+runs in which opencode started without its MCP tools are not counted (3 before, 1 after).
+On `main` an agent that read one long page of reports missed failed replicas. What the
+agents still pay for is `get`, 33,000 characters for a replica's report: it answers the
+engine's log twice, in the report and in its support text.
+
+For the deploy profiles, a seventh question that no filter answers (which profiles are deprecated) was right in 6 of
 6 runs: the agents asked for pages of 100 and selected fields with `jmespath`.
 
 ## The cold reads
@@ -130,6 +138,23 @@ Verdict: `search`. `find` picks as well, but no reader expects it. "Which embedd
 fastest" went to `deploy_profiles_embedding_benchmarks_get` in 35 of 36 readings, whatever
 the candidate's name, so the search's description names embeddings. Nearly every reader
 expected a free-text argument, so it has `query`.
+
+**The names of the error report reads.** One row per failure, and the single reports behind
+it. Asked openly, no two models agreed (`summarize`, `aggregate`, `summary`,
+`list_groups`). With three jobs for each of the two reads:
+
+| Pair of names | One row per failure | Single reports, and `get` |
+|---|---|---|
+| `overview`, `list` | 24 of 24 | 24 of 24 |
+| `overview`, `search` | 19 of 21 | 20 of 21 |
+| `failures_overview`, `overview` | 22 of 24 | 17 of 24 |
+| `group_by_failure`, `overview` | 18 of 21 | 17 of 21 |
+| `failures`, `overview` | 19 of 24 | 17 of 24 |
+| `count_by_failure`, `overview` | 17 of 21 | 11 of 21 |
+| `summary`, `overview` | 13 of 24 | 12 of 24 |
+
+Verdict: `overview` and `search`. `list` reads a little better, but is the route the pages
+and scripts read in full, and `search` is the word the deploy profiles use.
 
 | Excerpt | Reading | Verdict and change |
 |---|---|---|

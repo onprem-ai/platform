@@ -3,8 +3,10 @@ import { mount, RouterLinkStub } from '@vue/test-utils'
 import axios from 'axios'
 import ControlPlaneSoftwareUpdateCard from '@/components/ControlPlaneSoftwareUpdateCard.vue'
 import type { ControlPlaneSoftwareUpdateStatus } from '@/utils/controlPlaneUpdateCommands'
+import { reloadPage } from '@/utils/loadPage'
 import type { ControlPlaneMachineView } from '@/utils/softwareComponents'
 
+vi.mock('@/utils/loadPage', () => ({ reloadPage: vi.fn(), loadPage: vi.fn() }))
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
 
 /** The update status answers each test sets on axios.get; the card's other read, the
@@ -69,6 +71,7 @@ function mountCard(machines?: ControlPlaneMachineView[] | null) {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   statusGet.mockReset()
+  vi.mocked(reloadPage).mockReset()
   vi.mocked(axios.get).mockReset()
   machinesAnswer = [machine()]
   vi.mocked(axios.get).mockImplementation((url: string) => {
@@ -291,6 +294,82 @@ describe('ControlPlaneSoftwareUpdateCard', () => {
       expect(wrapper.find('[data-testid="control-plane-update-restarting"]').exists()).toBe(false),
     )
     expect(wrapper.find('[data-testid="control-plane-update-error"]').exists()).toBe(false)
+  })
+
+  describe('when an update ends', () => {
+    const attempt = (outcome: string | null) => ({
+      control_plane_software_update_request_id: 'r1', from_version: '3.3.0-rc.1', target_version: '3.3.0-rc.2',
+      requested_by: null, requested_at: '2026-09-29T00:00:00Z', outcome, outcome_message: null,
+      finished_at: outcome === null ? null : '2026-09-29T00:05:00Z', error_report_id: null,
+    })
+    const running = () => status({
+      in_progress: {
+        control_plane_software_update_request_id: 'r1', phase: 'verifying',
+        message: '___probe___ waiting', updated_at: '2026-09-29T00:00:00Z',
+      },
+      attempts: [attempt(null)],
+    })
+
+    it('loads the page again for the new release\'s UI, once', async () => {
+      statusGet
+        .mockResolvedValueOnce({ data: running() })
+        .mockResolvedValue({ data: status({ installed_version: '3.3.0-rc.2', attempts: [attempt('healthy')] }) })
+      const wrapper = mountCard()
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(1))
+      expect(reloadPage).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(2000)
+      await vi.waitFor(() => expect(reloadPage).toHaveBeenCalledOnce())
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(reloadPage).toHaveBeenCalledOnce()
+      wrapper.unmount()
+    })
+
+    it('loads the page again also for an update started on the machine, which has no attempt', async () => {
+      statusGet
+        .mockResolvedValueOnce({ data: status({ in_progress: running().in_progress }) })
+        .mockResolvedValue({ data: status({ installed_version: '3.3.0-rc.2' }) })
+      const wrapper = mountCard()
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(2000)
+      await vi.waitFor(() => expect(reloadPage).toHaveBeenCalledOnce())
+      wrapper.unmount()
+    })
+
+    it('waits while the new release answers but the update still runs', async () => {
+      statusGet
+        .mockResolvedValueOnce({ data: running() })
+        .mockResolvedValue({ data: { ...running(), installed_version: '3.3.0-rc.2' } })
+      const wrapper = mountCard()
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(2000)
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(2))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reloadPage).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it.each(['rolled-back', 'failed'])('stays when the update ended as %s', async (outcome) => {
+      statusGet
+        .mockResolvedValueOnce({ data: running() })
+        .mockResolvedValue({ data: status({ attempts: [attempt(outcome)] }) })
+      const wrapper = mountCard()
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(2000)
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(2))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(reloadPage).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('stays when the update had already ended before the page opened', async () => {
+      statusGet.mockResolvedValue({ data: status({ attempts: [attempt('healthy')] }) })
+      const wrapper = mountCard()
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(1))
+      await vi.advanceTimersByTimeAsync(30000)
+      await vi.waitFor(() => expect(statusGet).toHaveBeenCalledTimes(2))
+      expect(reloadPage).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
   })
 
   it('shows an unexplained 502 as a failure when no update runs', async () => {

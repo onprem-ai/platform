@@ -159,7 +159,8 @@
  *
  * While an update runs this page loses its connection for the switch; the status poll
  * keeps asking, and the answer that comes back is the new version's (or the previous
- * one's, after a rollback). Whether an update can start, and why not, is the control
+ * one's, after a rollback). When the update ended well, the page is loaded again: this
+ * tab still holds the previous release's UI. Whether an update can start, and why not, is the control
  * plane's answer (`update_unavailable_reason`): this card shows it and computes nothing.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
@@ -183,6 +184,7 @@ import {
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import { apiFailureOf, controlPlaneDidNotAnswer, errorReportIdOf, showFailureToast, type ApiFailure } from '@/utils/error'
+import { reloadPage } from '@/utils/loadPage'
 import { errorReportDetailPath } from '@/utils/errorReports'
 import {
   controlPlaneUpdatePhaseLabel,
@@ -248,10 +250,25 @@ function lastUpdateOf(value: ControlPlaneSoftwareUpdateStatus | null): string {
   ])
 }
 
+/** The release this page's UI is taken to come from: the one installed when it first asked. */
+let loadedRelease: string | null = null
+
+/** Loads the page again once an update ended with another release installed: this tab
+ * still holds the previous release's UI. While the update runs it waits, because the new
+ * release may still go back. */
+function reloadForNewRelease(current: ControlPlaneSoftwareUpdateStatus): void {
+  if (current.in_progress !== null) return
+  const previousRelease = loadedRelease
+  loadedRelease = current.installed_version
+  if (previousRelease !== null && previousRelease !== loadedRelease) reloadPage()
+}
+
 async function refreshStatus(): Promise<void> {
   try {
     const previousUpdate = lastUpdateOf(status.value)
     status.value = await fetchControlPlaneSoftwareUpdateStatus()
+    loadedRelease ??= status.value.installed_version
+    reloadForNewRelease(status.value)
     // An update started, moved on or ended: the machines' rows changed with it. The
     // first status counts too: reading it may have recorded the end of an update the
     // machines were read without.

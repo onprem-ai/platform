@@ -50,6 +50,11 @@ vi.mock('socket.io-client', () => ({
   Socket: class {},
 }))
 
+// The store reads the control plane's version again after a reconnect.
+vi.mock('@/composables/useControlPlaneFacts', () => ({
+  useControlPlaneFacts: () => ({ readAgain: () => Promise.resolve() }),
+}))
+
 // The archive read is the one HTTP call the panel makes; the command module is
 // mocked so a test decides what the control plane answers.
 const { readConsoleLogArchive } = vi.hoisted(() => ({ readConsoleLogArchive: vi.fn() }))

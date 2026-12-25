@@ -187,9 +187,7 @@ under concurrent writers.
 
 - `POST /api/v1/audit-log/list`: filters `actor_user_id`, `actor_kind`, `trigger_kind`,
   `action`, `exclude_actions`, `inference_node_id`, `occurred_from`, `occurred_until`, `trigger_ref`,
-  `audit_log_id`; `limit` 1 to 500, default 25; newest first; rows
-  without `trigger`, `parameters` and `error_report_absent_reason`, which
-  `include_details: true` adds; `next_cursor` is the
+  `audit_log_id`; `limit` 1 to 500, default 100; newest first; `next_cursor` is the
   oldest record of the page, and a cursor naming no record is refused with 422. Each
   record names its key by id and by name (`actor_control_plane_api_key_id`,
   `actor_control_plane_api_key_name`); `trigger_kind: "mcp"` answers what agents did. The

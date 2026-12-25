@@ -1,7 +1,8 @@
 # MCP and API: one core, shared writes, reads made for their reader
 
 Status: accepted 2026-12-25, with R1 to R7. Q1 is open. Step 1 is built
-(`control_plane/agent_reads.py`); steps 2 and 3 are built ("The reads replaced").
+(`control_plane/agent_reads.py`); steps 2 and 3 are built ("The reads replaced"), and
+step 4 ("The API's answers").
 
 ## Why
 
@@ -152,6 +153,21 @@ went from 13 to 14 of 14 right answers, from 4.4 to 2.6 calls and from a median 
 8,539 characters; Haiku from 13,745 to 5,438 and Sonnet from 5,572 to 5,757, both 14 of 14
 before and after. The error report questions stayed right (10 of 10 each). Agents still guess
 the values of `sort_by` and `capabilities`; the refusal names the valid ones.
+
+## The API's answers
+
+A read that agents no longer share answers pages and scripts in full. No switch asks for
+the rest:
+
+| API read | Answers |
+|---|---|
+| `audit-log/list` | whole records, 100 a page |
+| `service-uptime/timeline` | the events, and the grid of lanes and segments |
+| `inference-services/replica-events/list` | 200 events a page |
+
+These stay short by default because agents share them, and each says what it left out and
+takes an argument for more: `logs/list`, `logs/read`, `time-series/list-names` and
+`usage/gateway/unsuccessful-requests-timeline`.
 
 ## The cold reads
 

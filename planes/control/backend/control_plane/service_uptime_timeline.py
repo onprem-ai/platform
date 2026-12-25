@@ -987,19 +987,11 @@ async def service_uptime_timeline(
             "with 422."
         ),
     ),
-    include_segments: bool = Query(
-        default=False,
-        description=(
-            "true: every lane also answers its segments, the grid the Status page draws "
-            "(long). false: only the grid is left out (each lane's days is []), never an "
-            "event."
-        ),
-    ),
     database_session: AsyncSession = Depends(get_session),
     _user: None = Depends(require_permission(Permission.SERVICE_UPTIME_READ)),
 ) -> TimelineResponse:
     """Every event newest first (outages, replica failures, connections, alerts, operator
-    actions), and its lanes; with include_segments the Status page's grid (long)."""
+    actions), and the Status page's grid of lanes and segments."""
     segment_minutes = resolve_segment_minutes_or_raise(days)
     now = datetime.now(UTC)
     since = now - timedelta(days=days)
@@ -1097,8 +1089,6 @@ async def service_uptime_timeline(
             for routing_model_id in model_ids
         ],
     ]
-    if not include_segments:
-        lanes = [lane.model_copy(update={"days": []}) for lane in lanes]
     return TimelineResponse(
         segment_minutes=segment_minutes, timezone=timezone, lanes=lanes, events=placed
     )

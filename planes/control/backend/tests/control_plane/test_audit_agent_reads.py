@@ -100,7 +100,7 @@ async def _answer(client: AsyncClient, method: str, **arguments) -> dict:
 
 
 async def test_the_search_pages_the_records_the_list_answers(audit_api) -> None:
-    listed = (await _answer(audit_api, "list", include_details=True))["records"]
+    listed = (await _answer(audit_api, "list"))["records"]
     walked: list[dict] = []
     cursor = None
     while True:

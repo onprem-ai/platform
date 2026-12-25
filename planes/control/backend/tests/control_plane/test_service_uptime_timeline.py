@@ -160,7 +160,7 @@ async def test_an_outage_and_its_recovery_land_on_the_model_and_inference_lanes(
             _check(start + timedelta(minutes=10), True),
         ]
     )
-    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     assert response.status_code == 200, response.text
     payload = response.json()
     titles = [event["title"] for event in payload["events"]]
@@ -195,7 +195,7 @@ async def test_failures_inside_a_restart_are_not_an_outage_but_the_restart_is_li
         ],
     )
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     assert [event["title"] for event in payload["events"]] == ["Restarted"]
     assert payload["events"][0]["severity"] == "action"
@@ -210,7 +210,7 @@ async def test_a_new_deployment_that_has_not_served_yet_is_never_an_outage(harne
         checks=[_check(now - timedelta(minutes=10 - minute), False) for minute in range(6)]
     )
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     assert payload["events"] == []
 
@@ -218,7 +218,7 @@ async def test_a_new_deployment_that_has_not_served_yet_is_never_an_outage(harne
 async def test_every_lane_is_drawn_and_says_why_when_the_alert_history_is_missing(harness) -> None:
     client, _application, _sessions = harness
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 3, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 3})
     ).json()
     assert payload["segment_minutes"] == 30
     lane_ids = [lane["lane_id"] for lane in payload["lanes"]]
@@ -239,7 +239,7 @@ async def test_a_failed_alert_read_carries_the_stores_reason(harness) -> None:
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(
         error=RuntimeError("VictoriaMetrics query failed: HTTP 422 too many points")
     )
-    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 30, "include_segments": True})
+    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 30})
     assert response.status_code == 200
     assert "HTTP 422 too many points" in _lane(response.json(), "gpu")["unavailable_reason"]
 
@@ -371,7 +371,7 @@ async def test_a_failed_connection_and_its_return_land_on_the_inference_nodes_la
         )
         await session.commit()
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     events = payload["events"]
     assert [event["title"] for event in events] == ["Connection restored", "Connection lost"]
@@ -416,7 +416,7 @@ async def test_a_replica_that_failed_carries_the_nodes_error_report(harness) -> 
         ],
     )
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     [event] = payload["events"]
     assert event["title"] == "Model failed"
@@ -444,7 +444,7 @@ async def test_a_failing_model_with_no_known_deploy_is_an_outage_not_a_start(har
         checks=[_check(now - timedelta(minutes=10 - minute), False) for minute in range(4)]
     )
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     assert [event["title"] for event in payload["events"]] == ["Outage started"]
 
@@ -460,7 +460,7 @@ async def test_a_deploy_before_the_window_that_served_since_makes_later_failures
     failures = [_check(now - timedelta(minutes=10 - minute), False) for minute in range(4)]
     application.state.victoria_metrics_queries = FakeVictoriaMetrics(checks=failures)
     deploying = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     assert deploying["events"] == [], "never served since the deploy: its start-up window"
 
@@ -468,7 +468,7 @@ async def test_a_deploy_before_the_window_that_served_since_makes_later_failures
         checks=[_check(now - timedelta(days=4), True), *failures]
     )
     served = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
     assert [event["title"] for event in served["events"]] == ["Outage started"]
 
@@ -497,7 +497,7 @@ async def test_the_timeline_aligns_to_the_stored_timezone(harness) -> None:
         ]
     )
 
-    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+    response = await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
 
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -551,7 +551,7 @@ async def test_a_deploy_marker_carries_its_audit_record(harness) -> None:
     )
 
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
 
     [event] = payload["events"]
@@ -601,7 +601,7 @@ async def test_a_refused_restart_is_drawn_with_its_reason_and_error_report(harne
     )
 
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
 
     [event] = payload["events"]
@@ -633,7 +633,7 @@ async def test_an_audit_record_without_a_model_and_other_actions_are_not_drawn(h
     )
 
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
 
     assert payload["events"] == []
@@ -650,7 +650,7 @@ async def test_an_undeploy_marker_needs_no_metrics_store(harness) -> None:
     )
 
     payload = (
-        await client.get("/api/v1/service-uptime/timeline", params={"days": 1, "include_segments": True})
+        await client.get("/api/v1/service-uptime/timeline", params={"days": 1})
     ).json()
 
     assert [event["title"] for event in payload["events"]] == ["Undeployed"]

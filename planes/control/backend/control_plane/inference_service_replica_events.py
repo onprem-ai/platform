@@ -113,12 +113,12 @@ class ListInferenceServiceReplicaEventsRequest(ReplicaEventFilters):
         ),
     )
     page_size: int = Field(
-        default=50,
+        default=200,
         ge=1,
         le=LIST_MAXIMUM_PAGE_SIZE,
         description=(
             f"Maximum number of events to return, newest first: 1 to "
-            f"{LIST_MAXIMUM_PAGE_SIZE}, default 50."
+            f"{LIST_MAXIMUM_PAGE_SIZE}, default 200."
         ),
     )
 

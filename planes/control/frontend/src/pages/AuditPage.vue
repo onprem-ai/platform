@@ -390,7 +390,6 @@ async function fetchRecords(cursor?: string) {
     }>('/api/v1/audit-log/list', {
       ...filters.value,
       limit: 100,
-      include_details: true,
       ...(cursor ? { cursor } : {}),
     })
     if (cursor) {

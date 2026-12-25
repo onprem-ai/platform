@@ -1,8 +1,8 @@
 """Which model a replica ran, also after the replica is removed.
 
 A removed replica's desired row is gone, and its events and its deployment log name only
-its id. The audit record of the action that created it stays: a deploy, a redeploy, or
-replicas added to a running service. It names the replica, its inference service and the
+its id. The audit record of the action that created it stays: a deploy, a redeploy (an
+operator's or the upgrade's), or replicas added to a running service. It names the replica, its inference service and the
 deploy profile; the service's deploy names the model.
 """
 
@@ -21,6 +21,7 @@ _DEPLOY_ACTION = "inference-service.deploy"
 _CREATING_ACTIONS = (
     _DEPLOY_ACTION,
     "inference-service.redeploy",
+    "inference-service.redeploy-renamed-model-weights",
     "inference-service.set-replicas",
 )
 _SERVICE_TARGET = "inference-service"

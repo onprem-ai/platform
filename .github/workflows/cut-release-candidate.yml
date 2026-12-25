@@ -1,0 +1,81 @@
+name: cut-release-candidate
+
+# Cuts a release candidate: creates the annotated tag vX.Y.Z-rc.N on a commit of
+# main, pushes it, and starts the publish workflow (publish.yml) at that tag,
+# which tests, builds and publishes the candidate
+# (docs/architecture/release-and-distribution.md, "Candidate, publish, promote").
+#
+# Two triggers:
+#
+#   push to main that changes VERSION.toml: the merge of a release's pull
+#     request (release/release.sh patch|minor|major opens it). The merge is the
+#     release decision. The run cuts the release's first candidate, rc.1, on the
+#     pushed commit. A push that changes VERSION.toml without declaring a new
+#     release cuts nothing and ends green with the reason: the declared release
+#     is promoted, or it has a candidate.
+#   workflow_dispatch, on main only: cut the next candidate, rc.N+1, of the
+#     release main declares, on main's newest commit. For a candidate whose
+#     publish run failed, or that needs a fix merged to main since.
+#     `gh workflow run cut-release-candidate.yml --ref main`
+#
+# Both fail, and cut nothing, when the state is inconsistent: VERSION.toml and
+# its copies disagree, main declares a release older than the newest promoted
+# one, or the operator notes file is refused. The message names the fix.
+#
+# The decisions are release/release.sh cut-release-candidate, not this file; its gate
+# is release/test-release.sh.
+#
+# A tag pushed with this workflow's own token starts no workflow, so the script
+# starts the publish workflow itself, by workflow_dispatch at the tag
+# (--start-publish-workflow). A candidate tag that a person pushes by hand still
+# starts the publish workflow by its push.
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION.toml]
+  workflow_dispatch:
+
+permissions: {}
+
+# One cut at a time: the candidate number comes from the existing tags.
+concurrency:
+  group: cut-release-candidate
+  cancel-in-progress: false
+
+jobs:
+  cut:
+    name: Cut the release candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Pushes the candidate tag.
+      contents: write
+      # Starts the publish workflow at the tag.
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # The tagger of the annotated tag.
+      GIT_COMMITTER_NAME: "github-actions[bot]"
+      GIT_COMMITTER_EMAIL: "41898282+github-actions[bot]@users.noreply.github.com"
+      # A push cuts only a release's first candidate; a run by hand cuts the next.
+      FIRST_ONLY: ${{ github.event_name == 'push' && '--first-only' || '' }}
+    steps:
+      - name: Refuse a run that is not on main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::This run is on ${{ github.ref }}, and a release candidate is cut only from main. Nothing was cut. Run it on main: gh workflow run cut-release-candidate.yml --ref main"
+          exit 1
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Every tag and the whole history: the candidate number comes from
+          # the existing tags, and the script checks that the commit is on main.
+          fetch-depth: 0
+      - name: Cut the candidate and start its publish run
+        shell: bash
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # FIRST_ONLY is one flag or nothing
+          release/release.sh cut-release-candidate $FIRST_ONLY --start-publish-workflow 2>&1 | tee "$RUNNER_TEMP/cut.log"
+          { echo "### Release candidate"; echo; echo '```'; cat "$RUNNER_TEMP/cut.log"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"

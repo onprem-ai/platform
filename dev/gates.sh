@@ -49,6 +49,7 @@ GATES=(
   "frontend-vitest|$FRONTEND|node npm|npm run test|vitest"
   "contracts-compatibility|$REPO_ROOT|git curl jq python3|./contracts/compatibility/test-check.sh|contracts/proto against the last stable release (buf breaking) and the part that never breaks"
   "release-notes|$REPO_ROOT|git|./release/test-release-notes.sh|the release notes renderer"
+  "release|$REPO_ROOT|git perl|./release/test-release.sh|the release script: a release's pull request and its candidate tags, against a scratch repository"
   "install|$REPO_ROOT|sh|./release/test-install.sh|the install bootstrap"
   "control-plane-compose|$REPO_ROOT|jq|./planes/control/deploy/test-render-compose.sh|the deployed control plane's compose renderer"
   "control-plane-edge|$REPO_ROOT|docker openssl python3|./planes/control/frontend/edge/test-edge.sh|the edge proxy's routing, TLS and image"

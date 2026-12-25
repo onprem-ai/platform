@@ -824,6 +824,21 @@ jobs:
       - name: Compare the schema copy with the published spec
         run: dev/check-spec-schemas.sh deployment-catalog
 
+  # The release script decides what a merge to main cuts and publishes
+  # (cut-release-candidate.yml runs it), so its gate runs on every change:
+  # release/test-release.sh, against a scratch repository with a local remote
+  # and a stub for gh. It needs git and perl only, and reaches no network.
+  release-script:
+    name: Release script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Open a release and cut its candidates in a scratch repository
+        run: release/test-release.sh
+
   cross-component-integration:
     name: Cross-component integration
     needs: [changes]

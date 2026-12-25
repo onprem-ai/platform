@@ -6,9 +6,15 @@ name: publish
 # Two modes, one file (the server's publisher policy pins this exact workflow
 # path, so the promote flow lives here rather than in a second workflow):
 #
-#   tag push (v*): publish a release. The vocabulary is exactly two forms --
+#   publish a release tag (mode "tag"). Two triggers start it, and the run is
+#     the same for both: a push of a v* tag, and a workflow_dispatch on a tag
+#     ref with no rc_tag input. The second is how the workflow
+#     cut-release-candidate starts this one, because a tag pushed with a
+#     workflow's own token starts no workflow; a candidate tag that a person
+#     pushes starts it by the push. The vocabulary is exactly two forms --
 #     a bare vX.Y.Z (stable, created only by the promote mode) or a
-#     vX.Y.Z-rc.N (candidate, cut with release.sh); any other tag is refused
+#     vX.Y.Z-rc.N (candidate, cut by the workflow cut-release-candidate with
+#     release.sh); any other tag is refused
 #     before anything runs. Candidates publish immutable versioned files
 #     only; a bare stable release additionally publishes the replaceable
 #     pointers (install.sh, and for a 5.7.x release latest.json, frozen on the
@@ -20,7 +26,8 @@ name: publish
 #     immutable server-side: a re-run against an already-published version is
 #     detected up front and verified green instead of re-uploading, and a
 #     version published from a different source revision fails loudly.
-#   workflow_dispatch (rc_tag): promote a tested candidate to stable. The
+#   workflow_dispatch with the input rc_tag (mode "promote"): promote a
+#     tested candidate to stable. The
 #     candidate's own bytes are downloaded from the public routes, verified
 #     against its manifest digests, and re-published under the stable prefix
 #     -- byte-identical, no rebuild -- then the stable tag is created (the only
@@ -49,8 +56,8 @@ name: publish
 # the stable tag to the same digests and copies the compose file byte for
 # byte, so a stable release runs exactly what its candidate was tested with.
 # Their suites gate every publish here (gate-control-plane), and also run in
-# the component-tests workflow on every push, including the bump commit each
-# release tag sits on.
+# the component-tests workflow on every push, including the commit of main
+# each release tag sits on.
 
 on:
   push:
@@ -58,8 +65,9 @@ on:
   workflow_dispatch:
     inputs:
       rc_tag:
-        description: "The release-candidate tag to promote, e.g. v3.1.0-rc.1"
-        required: true
+        description: "Promote: the release-candidate tag to promote to stable, e.g. v3.1.0-rc.1. Empty: publish the candidate tag this run is started on (the workflow cut-release-candidate starts it that way)"
+        required: false
+        default: ""
         type: string
 
 permissions:
@@ -100,7 +108,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+          # Three ways in: a dispatch with rc_tag promotes that candidate; a
+          # dispatch without it publishes the tag it runs on, exactly as the
+          # push of that tag does; a tag push publishes the pushed tag.
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -z "${{ inputs.rc_tag }}" && "${{ github.ref_type }}" != "tag" ]]; then
+            echo "::error::this run was started by hand on the ${{ github.ref_type }} $GITHUB_REF_NAME with no rc_tag input, so it names no release. To promote a tested candidate, give its tag: gh workflow run publish.yml --ref main -f rc_tag=vX.Y.Z-rc.N -- to publish a candidate tag that exists, start the run on the tag: gh workflow run publish.yml --ref vX.Y.Z-rc.N"
+            exit 1
+          fi
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.rc_tag }}" ]]; then
             tag="${{ inputs.rc_tag }}"
             if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
               echo "::error::the promote input must be an rc tag like v3.1.0-rc.1 (got '$tag'); stable vX.Y.Z tags are created by promotion, never by hand."
@@ -111,12 +126,13 @@ jobs:
             tag="${GITHUB_REF_NAME}"
             # The release vocabulary is exactly two forms: a bare stable
             # vX.Y.Z (created only by the promote mode) or a candidate
-            # vX.Y.Z-rc.N (created only by release.sh). Anything else -- a
-            # test, beta, mistyped, or suffixed tag -- names no release this
+            # vX.Y.Z-rc.N (created by release.sh cut-release-candidate).
+            # Anything else -- a test, beta, mistyped, or suffixed tag --
+            # names no release this
             # pipeline knows how to treat, so it is refused up front rather
             # than classified by a suffix heuristic.
             if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]; then
-              echo "::error::'$tag' is not a release tag this pipeline publishes: the vocabulary is vX.Y.Z (stable, created only by the promote mode) or vX.Y.Z-rc.N (candidate, cut with release/release.sh). Delete the tag; a mistagged push must never reach the publisher."
+              echo "::error::'$tag' is not a release tag this pipeline publishes: the vocabulary is vX.Y.Z (stable, created only by the promote mode) or vX.Y.Z-rc.N (candidate, cut by the workflow cut-release-candidate). Delete the tag; a mistagged push must never reach the publisher."
               exit 1
             fi
             mode=tag
@@ -125,7 +141,7 @@ jobs:
           version="${release%%-*}"
           declared="$(awk -F'"' '/^version = /{print $2; exit}' VERSION.toml)"
           if [[ "$declared" != "$version" ]]; then
-            echo "::error::the tag $tag does not match the declared release in VERSION.toml ($declared). The bump commit and its tag land together; if the tag is right, VERSION.toml is wrong -- fix it before publishing."
+            echo "::error::the tag $tag does not match the declared release in VERSION.toml ($declared). A release tag sits on a commit of main that declares its version; if the tag is right, VERSION.toml is wrong -- fix it before publishing."
             exit 1
           fi
           revision="$(git rev-parse HEAD)"
@@ -155,7 +171,7 @@ jobs:
                 already=true
                 echo "$release_key is already published from this same source revision; this run verifies and skips."
               else
-                echo "::error::$release_key is already published from source revision $published_revision, and versioned paths are immutable. A vX.Y.Z tag names one release forever; to ship this code again, cut the next release with release/release.sh."
+                echo "::error::$release_key is already published from source revision $published_revision, and versioned paths are immutable. A vX.Y.Z tag names one release forever; to ship this code again, open the next release with release/release.sh."
                 exit 1
               fi
             elif [[ "$code" != "404" ]]; then
@@ -834,7 +850,8 @@ jobs:
   #
   # Main runs the same test on every commit, and the test builds its own
   # releases with the version lines a release bump writes. The candidate's tag
-  # sits on its bump commit, so the run of the commit before it tested exactly
+  # sits on the commit of main that its release's pull request made (a merge
+  # commit or a squash), so the run of the commit before it tested exactly
   # this tree (release/e2e/machine-e2e-reuse.sh decides, line by line). That run
   # is reused: waited for while it runs, a failure of it fails this candidate,
   # and only when no run of main tested the tree does this run test it itself.
@@ -1748,7 +1765,7 @@ jobs:
             exit 0
           fi
           if [[ -z "$(git ls-remote --tags origin "$RC_TAG")" ]]; then
-            echo "::error::the candidate tag $RC_TAG does not exist on origin; push it before promoting."
+            echo "::error::the candidate tag $RC_TAG does not exist on origin, so there is nothing to promote. List the candidates: git ls-remote --tags origin 'v*-rc.*'"
             exit 1
           fi
           # A candidate is promoted only when its update from the newest promoted
@@ -1756,10 +1773,15 @@ jobs:
           # the machine-e2e-update jobs of the candidate's own publish run, which
           # take the update once its upload published it. A run without these
           # jobs did not test the update.
-          publish_run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --event push --branch "$RC_TAG" --limit 1 \
-            --json databaseId --jq '.[0].databaseId // empty')"
+          # The candidate's publish run is the newest run of this workflow on
+          # the candidate's tag: started by the tag's push, or by a dispatch on
+          # the tag (the workflow cut-release-candidate). This run is never it,
+          # also when a promotion is started on the tag itself.
+          publish_run="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --branch "$RC_TAG" --limit 20 \
+            --json databaseId,event \
+            --jq "[.[] | select((.event == \"push\" or .event == \"workflow_dispatch\") and .databaseId != $GITHUB_RUN_ID)][0].databaseId // empty")"
           if [[ -z "$publish_run" ]]; then
-            echo "::error::no publish run of $RC_TAG was found, so nothing says that its update from the newest promoted release passed. Push the candidate tag and let its publish run finish before promoting."
+            echo "::error::no publish run of $RC_TAG was found, so nothing says that its update from the newest promoted release passed. Start it (gh workflow run publish.yml --ref $RC_TAG) and let it finish before promoting."
             exit 1
           fi
           update_jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/$publish_run/jobs?per_page=100" \
@@ -1767,7 +1789,7 @@ jobs:
           # Only the update way counts: the called workflow also lists its
           # other way's job, which a publish run skips.
           if [[ -z "$update_jobs" ]]; then
-            echo "::error::the publish run $publish_run of $RC_TAG has no machine-e2e-update job, so its update from the newest promoted release was not tested. Cut the next candidate with release/release.sh: its publish run tests the update."
+            echo "::error::the publish run $publish_run of $RC_TAG has no machine-e2e-update job, so its update from the newest promoted release was not tested. Cut the next candidate (gh workflow run cut-release-candidate.yml --ref main): its publish run tests the update."
             exit 1
           fi
           if grep -qv ': success$' <<<"$update_jobs"; then

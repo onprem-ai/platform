@@ -304,6 +304,7 @@ pip-audit and govulncheck in CI enforce the known-malware half.
 - Control-plane backend to frontend real-time communication MUST use the existing unified Socket.IO/WebSocket layer.
 - Do not introduce Server-Sent Events or a second frontend real-time transport.
 - The MCP endpoint (`/mcp`, `control_plane/mcp_endpoint.py`) serves agent clients, not the frontend: MCP's streamable HTTP transport may use SSE-shaped response streams as part of its own protocol, and that is not a frontend real-time transport. The endpoint runs with JSON responses; the frontend's one real-time transport stays Socket.IO.
+- Socket.IO serves the frontend only. Add no live snapshot to MCP and point no skill at one: an agent gets a read of its own. `live_channels_read` stays until those reads replace it (`docs/proposals/mcp-and-api-reads.md`, R4).
 - Control-plane backend to inference-node communication MUST use gRPC over the inference node transport: HTTP/2 framing inside an inner TLS 1.3 connection that authenticates the inference node with its certificate, carried by a WebSocket over TLS on the inference port (`docs/architecture/inference-node-transport.md`).
 - Inference nodes initiate every connection outbound; the control plane does not initiate inbound connections to inference nodes. Inside an established connection either side may open streams.
 - Keep management gRPC, inference API tunneling, metrics transport, and frontend Socket.IO traffic as separate logical connections.
@@ -430,6 +431,20 @@ agents do. The reasons and the practice are in `docs/proposals/agent-first.md`.
   the MCP endpoint, `main` against the change, the answers compared with the truth. Tests
   and cold reads do not replace it. What could not be run is said in the pull request.
 
+## Non-negotiable: one core, reads made for their reader
+
+MCP, the API and Socket.IO call the same internal functions; the decisions are in
+`docs/proposals/mcp-and-api-reads.md` (R1 to R7).
+
+- Two answers may differ in shape, never in facts.
+- A write is one operation for MCP and the API: one permission, one audit record.
+- A read is shared when one answer suits agents and pages. Otherwise the agent gets a read
+  of its own that answers a question, as a route marked "agents only". Never shorten or
+  reshape an API answer only for agents.
+- An agent's default answer holds at most 10,000 characters; more comes on request.
+- Not built yet: the marks and their tests. Until then every read route in the OpenAPI
+  document is an MCP operation, so a new long read still fills an agent's context.
+
 ## Non-negotiable: everything is possible programmatically
 
 Everything a person can do in the browser must also be possible programmatically, via
@@ -437,7 +452,8 @@ the API, MCP or the CLI, so a deployment can be provisioned and operated by auto
 and agents from its first minute. The capability is what counts, not the gesture: a
 drag-and-drop editor needs no API for dragging, but the layout it saves is read and
 written programmatically. Pragmatically, one of the three paths is enough when the
-others would only repeat it (an API route is an MCP operation already). No route
+others would only repeat it (a write route is an MCP operation already; reads: "One core,
+reads made for their reader" above). No route
 accepts only a browser session: every route asks for its permission with
 `require_permission`, and a control plane API key is refused only for a permission its
 scopes do not include (`tests/control_plane/test_permissions.py` fails a route that
@@ -865,7 +881,7 @@ explicit, function-like method name. URL paths do not encode authorization:
 
 ### Non-negotiable: a list answers short rows, one record is its own read
 
-Every route is an MCP tool, and an agent's context is the scarce resource: a list
+An agent's context is the scarce resource, and agents read most lists: a list
 whose entries are long records (an inference node is tens of thousands of
 characters) fills it and makes the agent misread it (#338). A page pays the same
 cost: it reads, parses and holds every long record to draw one card per row. So a
@@ -887,8 +903,8 @@ collection answers:
 - Every row carries the id `get` takes, and every collection has a `get`.
 - A record whose parts are long (a benchmark file, a check report, a file tree)
   answers them by their own routes, one per kind of part, so a view reads only what
-  it shows. Everything the UI shows stays readable over the API and MCP: nothing
-  is reachable only by a page.
+  it shows. Everything the UI shows stays readable over the API, and every fact it
+  shows also over MCP: nothing is reachable only by a page.
 - The list is a typed response model (never `dict[str, Any]`), with `total`: the
   number of records it answers. A collection that grows without bound pages its list
   (`limit` and a cursor, as `audit-log/list` does).

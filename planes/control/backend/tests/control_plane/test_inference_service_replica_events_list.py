@@ -102,7 +102,7 @@ async def events_api(tmp_path: Path) -> AsyncIterator[tuple[AsyncClient, uuid.UU
                               "message": "the engine exited with code 1", "retryable": False,
                               "context": {}},
                        error_report_id="01a1c063-9294-7c8b-8f31-5f55fd51974e"),
-                deploy_record("replica-other", "replica-other-2", model="___probe___-model"),
+                deploy_record("replica-other", "replica-other-2", model="___probe___-model", service_id="service-b"),
                 deploy_record("replica-other", model="___probe___-refused", action="inference-service.undeploy"),
             ]
         )
@@ -250,6 +250,13 @@ async def test_the_search_pages_the_events_the_list_answers(events_api) -> None:
             assert row.pop("error_code") == error["code"]
             assert row.pop("error_message") == error["message"]
             assert row == {name: event[name] for name in row}
+
+
+async def test_the_search_finds_the_events_of_a_model(events_api) -> None:
+    client, _ = events_api
+    found = await _search(client, query="MODEL hardware")
+    assert [row["inference_service_id"] for row in found["replica_events"]] == ["service-b"]
+    assert (await _search(client, query="model nothing"))["total"] == 0
 
 
 async def test_the_search_finds_failures_by_phase(events_api) -> None:

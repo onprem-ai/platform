@@ -192,6 +192,7 @@ from control_plane.inference_nodes import (
 )
 from control_plane.inference_services import ReplicaPreparationServices
 from control_plane.inference_services import router as inference_services_router
+from control_plane.deployed_profile_reads import router as deployed_profile_reads_router
 from control_plane.model_weight_upgrade import redeploy_replicas_with_renamed_model_weights
 from control_plane.host_ram_allocation import fill_host_ram_allocated_from_snapshots
 from control_plane.license_keys import router as license_keys_router
@@ -1349,6 +1350,7 @@ fastapi_app.include_router(hardware_fingerprint_router)
 fastapi_app.include_router(model_weights_router)
 fastapi_app.include_router(inference_node_agent_reads_router)
 fastapi_app.include_router(inference_services_router)
+fastapi_app.include_router(deployed_profile_reads_router)
 fastapi_app.include_router(error_reports_router)
 fastapi_app.include_router(error_report_agent_reads_router)
 fastapi_app.include_router(error_report_submit_router)

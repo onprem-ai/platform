@@ -28,6 +28,7 @@ from control_plane.replica_deploy_records import (
     NO_DEPLOY_RECORD,
     DeployedModel,
     deployed_models_of_replicas,
+    services_deployed_as,
 )
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
@@ -243,6 +244,12 @@ _PHASE_PREFIX = "INFERENCE_SERVICE_REPLICA_PHASE_"
 
 
 class SearchReplicaEventsRequest(ReplicaEventFilters):
+    query: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        description="Words in the model or deploy profile, all of them, e.g. 'qwen'.",
+    )
     occurred_before: RequestMoment | None = Field(
         default=None, strict=False, description="Only before this moment (ISO 8601 with offset)."
     )
@@ -325,9 +332,13 @@ async def search_replica_events(
 
     total = all matches; more pages while next_cursor is set. kind events-lost: the node's
     history has a gap there. Why one failed: error_reports.detail with its error_report_id.
+    The files it ran: deployed_profiles_get with its inference_service_replica_id.
     """
     event = ObservedInferenceServiceReplicaEventRow
     query = _matching_events(search_request)
+    if search_request.query is not None:
+        services = await services_deployed_as(database_session, search_request.query)
+        query = query.where(event.inference_service_id.in_(services))
     if search_request.occurred_before is not None:
         query = query.where(event.occurred_at < search_request.occurred_before)
     if search_request.phase_to is not None:

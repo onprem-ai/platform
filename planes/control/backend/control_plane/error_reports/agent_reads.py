@@ -415,7 +415,8 @@ async def error_report_detail_for_agents(
     settings, stack trace.
 
     Long texts are shortened; shortened_texts names them with their full length, whole_text
-    answers one whole.
+    answers one whole. The profile files a replica ran, and what was edited:
+    inference_services.deployed_profiles_get.
     """
     record = await require_record(database_session, detail_request.error_report_id)
     stack_trace, absent_reason = await stack_trace_or_reason(record)

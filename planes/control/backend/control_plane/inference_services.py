@@ -28,7 +28,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.atomicity import insert_if_absent
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
@@ -2688,11 +2688,13 @@ async def _prepare_replicas(
         )
         for replica in replicas
     ]
+    catalog_profile_files: dict[str, bytes] | None = None
     if deploy_profile_file_replacements:
         if authenticated_user is None:
             raise ValueError("A deploy with file replacements needs the account that sent it")
         edited = await _edited_profile(loaded, deploy_profile_file_replacements, where)
         _require_profile_edit_permission(loaded, edited, authenticated_user)
+        catalog_profile_files = loaded.profile_files
         loaded = edited
     latest_telemetry = await read_latest_telemetry(services.telemetry_cache)
     ledgers = await read_gpu_vram_ledgers(
@@ -2822,6 +2824,10 @@ async def _prepare_replicas(
     if deployed_inference_service is None:
         try:
             await store_deployed_profile_snapshot(document_object_store, loaded.profile_files)
+            # What the operator edited stays readable when the catalog is gone: the
+            # catalog's version is kept beside the edited one, under its own digest.
+            if catalog_profile_files is not None:
+                await store_deployed_profile_snapshot(document_object_store, catalog_profile_files)
         except DocumentObjectStoreError as error:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -3153,6 +3159,7 @@ async def deploy_inference_service(
         parameters={
             "deploy_profile_path": deploy_request.deploy_profile_path,
             "model_catalog_id": model_catalog_id,
+            "model_catalog_revision_id": prepared.loaded.model_catalog_revision_id,
             "deploy_request_id": str(deploy_request.deploy_request_id),
             "deploy_profile_digest": prepared.loaded.reference.deploy_profile_digest,
             "deployed_profile_snapshot_digest": prepared.loaded.deployed_profile_snapshot_digest,
@@ -3778,6 +3785,7 @@ async def set_inference_service_replicas(
         inference_node_id=(
             affected_inference_node_ids[0] if len(affected_inference_node_ids) == 1 else None
         ),
+        routing_model_id=inference_service.routing_model_id,
         targets=[
             AuditTarget(kind="inference-service", id=inference_service.inference_service_id),
             *[
@@ -3792,6 +3800,7 @@ async def set_inference_service_replicas(
         parameters={
             "deploy_profile_path": inference_service.deploy_profile_path,
             "model_catalog_id": inference_service.model_catalog_id,
+            "deployed_profile_snapshot_digest": inference_service.deployed_profile_snapshot_digest,
             "added_replicas": replica_parameters,
             "removed_inference_service_replica_ids": leaving_ids,
             "kept_inference_service_replica_ids": kept_ids,
@@ -4270,7 +4279,11 @@ async def _require_inference_service(
     if inference_service is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Inference service {inference_service_id} is not deployed",
+            detail=(
+                f"Inference service {inference_service_id} is not deployed. If it was removed, the "
+                "files it ran (deployed-profiles/get) and its events (replica-events/search) "
+                "stay readable."
+            ),
         )
     return inference_service
 
@@ -4585,7 +4598,10 @@ class RunningDeployProfileView(BaseModel):
     files: list[RunningDeployProfileFileView]
 
 
-@router.post("/get-running-deploy-profile", **admin_ui(shared_with_agents()))
+@router.post(
+    "/get-running-deploy-profile",
+    **admin_ui(replaced_for_agents("inference_services.deployed_profiles_get")),
+)
 async def get_running_deploy_profile(
     get_request: GetRunningDeployProfileRequest,
     request: Request,

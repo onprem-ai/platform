@@ -1,10 +1,10 @@
 # Deployed profiles: one reference for the files a deploy ran
 
-Status: proposed (2026-12-25). Nothing of it is built.
+Status: the read and what it needs underneath are built (2026-12-25). The pages are not.
 
 Every deploy keeps a copy of its deploy profile's files, the operator's edits included.
-The copy outlives the service, but nothing reads it after the service is removed. When a
-replica failed, the operator and the agent see today's catalog profile, not what ran.
+The copy outlives the service. Agents read it after the service is removed; on the pages
+an operator still sees today's catalog profile, not what ran.
 
 ## Goals
 
@@ -38,12 +38,12 @@ replica failed, the operator and the agent see today's catalog profile, not what
   replica, running or removed. A service that was redeployed: what it ran last.
 - `compare_with` (optional): another one, named the same way. The diffs are then from
   that one (`-`) to this one (`+`); without it, from the catalog's version.
-- `content_paths` (optional): also answer these files whole; `["*"]` = all.
+- `content_paths` (optional): also answer these files whole.
 
 The answer: `deployed_profile_snapshot_digest`, `edited_at_deploy`, `compared_with`, one
 row per file (`path`, `size_bytes`, `change`: edited, added, removed or null; `diff`), and
 `deploys_of_these_files`: when, service, model, catalog, path, revision, `removed`; the
-newest 10 and their total. At most 10,000 characters by default; a shortened diff says so.
+newest 3 and their total. At most 10,000 characters by default; a shortened diff says so.
 
 It replaces `get-running-deploy-profile`: for agents at once, for the Deployments page's
 dialog in the same change, and the old route goes.
@@ -62,8 +62,12 @@ dialog in the same change, and the old route goes.
 
 ## Where the reference appears
 
-- Agents: `replica_events_search`, `logs.list`, `service_uptime.timeline_events` and
-  `inference_services.overview` answer the digest beside `deploy_profile_path`.
+- Agents: nowhere new. The rows of `replica_events_search`, `logs.list` and
+  `inference_services.overview` hold a replica or service id, and the read takes it. A
+  digest in each row is 69 characters more for the same call.
+- Where an agent stands without it, the text names the read: the skill
+  `investigate-failing-model`, `replica_events_search`, `error_reports.detail`, and the
+  refusal for a service that is not deployed.
 - Pages: the Status page's failure event shows the deploy profile (at its revision) and
   "Files as deployed", with "Edited" when it was. The Deployments page and the audit
   record link to the same page.
@@ -77,6 +81,33 @@ env files are not a part of a profile.
 
 - Deploying a saved copy again, or saving one of a removed service into a catalog.
 - Short digests in addresses.
+
+## The agent runs
+
+Qwen4 35B (opencode), Haiku 5.5 and Sonnet 5.6 on a live stack, each question twice: what
+was edited in the deploy that failed (service removed), what differs between two removed
+deploys, does the running model run its profile unedited.
+
+| | Right | Median characters read: Qwen4, Haiku, Sonnet |
+|---|---|---|
+| Before the read | 9 of 18 | 137,313 / 27,645 / 82,867 |
+| With it | 18 of 18 | 57,654 / 20,411 / 59,488 |
+| After the changes below | 18 of 18 | 33,833 / 23,542 / 26,151 |
+
+Before it, Qwen4 ran into the limit of 5 minutes in 3 of 4 runs on removed services. A
+fourth question that no change was made for, two other removed deploys, was then right in
+6 of 6.
+
+What the first runs changed:
+
+- `content_paths: ["*"]` is gone: Sonnet used it to read one file, 53,000 characters.
+- `replica_events_search` takes `query`, words of the model or profile. Without it agents
+  read every event of the hour, up to 37,000 characters, to find one replica.
+- Qwen4 found the read only after 100 seconds, from the audit log. The error report and
+  the refusal for a removed service now name it: 26 seconds.
+
+Left as it is: an agent that guesses `inference_service_id` as the argument is refused
+with the arguments there are, and is right on the next call.
 
 ## The cold reads
 

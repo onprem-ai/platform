@@ -58,7 +58,8 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 ## 4. Slow, not down
 
 - The overview says the profile was edited at deploy: read what was changed first
-  (`inference_services_read`, operation `get_running_deploy_profile`: a diff per file). A
+  (`inference_services_read`, operation `deployed_profiles_get`: a diff per file, also of a removed
+  model, and against another deploy that worked). A
   smaller KV cache or context is a common cause of waiting requests.
 - Requests that wait or are refused: docs:concepts/concurrency-and-overload.md.
 - Long requests and time limits: docs:concepts/long-requests-and-timeouts.md.

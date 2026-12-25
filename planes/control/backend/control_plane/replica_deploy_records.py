@@ -61,6 +61,27 @@ async def _records_naming(
     return list(rows.tuples())
 
 
+async def services_deployed_as(database_session: AsyncSession, query: str) -> set[str]:
+    """The inference services, removed ones included, whose model or deploy profile holds
+    every word of the query."""
+    words = query.lower().split()
+    audit = ControlPlaneAuditLogRow
+    rows = await database_session.execute(
+        select(audit.targets, audit.routing_model_id, audit.parameters).where(
+            audit.action == _DEPLOY_ACTION, audit.outcome == "succeeded"
+        )
+    )
+    return {
+        service_id
+        for targets, routing_model_id, parameters in rows.tuples()
+        for service_id in _target_ids(targets, _SERVICE_TARGET)
+        if all(
+            word in f"{routing_model_id} {(parameters or {}).get('deploy_profile_path')}".lower()
+            for word in words
+        )
+    }
+
+
 async def deployed_models_of_replicas(
     database_session: AsyncSession, replica_ids: Collection[str]
 ) -> dict[str, DeployedModel]:

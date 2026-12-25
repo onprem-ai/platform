@@ -110,8 +110,9 @@ Characters are the median an agent read per question.
 
 Also: `docs.overview` (4,599 characters) replaces `docs.index` (18,783),
 `inference_nodes.overview` replaces the full node list, `operator_surfaces.list` is not for
-agents (the tool list says the same), and `logs.list` answers 10 logs and their `total`. No
-read answers more than 10,000 characters by default on that stack.
+agents (the tool list says the same), and `logs.list` answers 10 logs and their `total`,
+and `logs.read` stops after 8 KiB of text until the caller says how many lines. No read
+answers more than 10,000 characters by default on that stack.
 
 The last two rows were measured on seven and six questions, twice each. All characters of
 the 14 runs: Qwen4 1,476,026 to 199,068, Haiku 1,980,448 to 150,294, Sonnet 561,895 to
@@ -122,8 +123,11 @@ the 14 runs: Qwen4 1,476,026 to 199,068, Haiku 1,980,448 to 150,294, Sonnet 561,
   right, with 312 to 2,244.
 - **The traffic chart misled**: it has points only where a gateway measured, and no units.
   Three of six runs answered wrong rates; `live_traffic` answers them, six of six right.
-- **Still expensive**: which deployments failed on a day (up to 148,992 characters). Agents
-  find the four logs at once, then read on for the cause.
+- **A removed replica had no name**: agents found the four failed deployments of a day at
+  once, then searched up to 148,992 characters of error reports, audit log and engine logs
+  for their model. The events and logs now name model and deploy profile, from the deploy's
+  audit record, and `logs.list` filters by `outcome` and `until`. All 9 runs right; median
+  Qwen4 110,921 to 19,389, Haiku 55,859 to 25,024, Sonnet 58,950 to 13,409.
 
 The error reports were measured with five questions about one closed day, twice each; the
 runs in which opencode started without its MCP tools are not counted (3 before, 1 after).

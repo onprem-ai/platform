@@ -62,6 +62,7 @@ from control_plane.document_object_store import (
 )
 from control_plane.models import ConsoleLogStreamRow, DesiredInferenceServiceReplicaRow
 from control_plane.permissions import Permission
+from control_plane.replica_deploy_records import NO_DEPLOY_RECORD, deployed_models_of_replicas
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
@@ -76,6 +77,9 @@ _STRICT = ConfigDict(extra="forbid", strict=True)
 LOG_READ_MAXIMUM_LINES = 2000
 #: The most text one answer holds, so an agent's answer stays inside its context.
 LOG_READ_MAXIMUM_TEXT_BYTES = 256 * 1024
+#: The most text of an answer that asks for no number of lines, so a whole engine log is
+#: never read by accident.
+LOG_READ_DEFAULT_TEXT_BYTES = 8 * 1024
 #: The most lines of context around one match, like ``grep -C``.
 LOG_READ_MAXIMUM_CONTEXT_LINES = 50
 #: The longest a pattern may take on one line before it is refused: a pattern that
@@ -97,6 +101,9 @@ LogKind = Literal[
     "model-image-cleanup",
 ]
 
+#: How an operation ended, as logs/list filters it.
+LogOutcome = Literal["succeeded", "failed", "interrupted"]
+
 #: Each kind of operation log, by the contract's source name, as it is listed.
 _KIND_OF_SOURCE: dict[str, LogKind] = {
     pb.ConsoleLogSource.Name(pb.CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_DEPLOYMENT): (
@@ -107,6 +114,12 @@ _KIND_OF_SOURCE: dict[str, LogKind] = {
     ),
     pb.ConsoleLogSource.Name(pb.CONSOLE_LOG_SOURCE_VERIFICATION_RUN): "verification-run",
     pb.ConsoleLogSource.Name(pb.CONSOLE_LOG_SOURCE_MODEL_IMAGE_CLEANUP): "model-image-cleanup",
+}
+
+_STORED_OUTCOME: dict[LogOutcome, str] = {
+    "succeeded": pb.ConsoleLogStreamOutcome.Name(pb.CONSOLE_LOG_STREAM_OUTCOME_SUCCEEDED),
+    "failed": pb.ConsoleLogStreamOutcome.Name(pb.CONSOLE_LOG_STREAM_OUTCOME_FAILED),
+    "interrupted": pb.ConsoleLogStreamOutcome.Name(pb.CONSOLE_LOG_STREAM_OUTCOME_INTERRUPTED),
 }
 
 _DESCRIPTION_OF_KIND: dict[LogKind, str] = {
@@ -205,6 +218,9 @@ class ListLogsRequest(BaseModel):
     kind: LogKind | None = Field(
         default=None, description="Only the logs of this kind of operation."
     )
+    outcome: LogOutcome | None = Field(
+        default=None, description="Only the logs of operations that ended this way."
+    )
     since: RequestMoment | None = Field(
         default=None,
         strict=False,
@@ -212,6 +228,11 @@ class ListLogsRequest(BaseModel):
             "Only logs whose operation started at or after this moment (RFC 3339, with "
             "an offset)."
         ),
+    )
+    until: RequestMoment | None = Field(
+        default=None,
+        strict=False,
+        description="Only logs whose operation started before this moment.",
     )
     limit: int = Field(
         default=10,
@@ -221,12 +242,13 @@ class ListLogsRequest(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _since_has_an_offset(self) -> ListLogsRequest:
-        if self.since is not None and self.since.tzinfo is None:
-            raise ValueError(
-                "since needs a time zone offset, such as 2026-11-08T14:00:00+01:00 or "
-                "2026-11-08T13:00:00Z"
-            )
+    def _moments_have_an_offset(self) -> ListLogsRequest:
+        for name, moment in (("since", self.since), ("until", self.until)):
+            if moment is not None and moment.tzinfo is None:
+                raise ValueError(
+                    f"{name} needs a time zone offset, such as 2026-11-08T14:00:00+01:00 or "
+                    "2026-11-08T13:00:00Z"
+                )
         return self
 
 
@@ -240,6 +262,15 @@ class ListedLog(BaseModel):
     inference_node_id: uuid.UUID = Field(description="The inference node that ran the operation.")
     inference_service_replica_id: str | None = Field(
         description="The replica a deployment log belongs to; null for the other kinds."
+    )
+    routing_model_id: str | None = Field(
+        description=(
+            "The model a deployment log's replica ran, also when it is removed; null for the "
+            "other kinds, and when no audit record names the deploy."
+        )
+    )
+    deploy_profile_path: str | None = Field(
+        description="The deploy profile that replica was deployed from; null like routing_model_id."
     )
     log_starts_at: datetime | None = Field(
         description="When the operation started; null when its start was not seen."
@@ -648,7 +679,10 @@ def _answer_of(
 ) -> ReadLogAnswer:
     """The one answer of a read, from its selection: bounded to the answer's size, with
     the reason it was cut when it was. Every kind of log answers through it."""
-    answered, cut_after = _bounded(selection.kept, set(selection.match_numbers))
+    maximum_text_bytes = _maximum_text_bytes(read_request)
+    answered, cut_after = _bounded(
+        selection.kept, set(selection.match_numbers), maximum_text_bytes
+    )
     reason = _truncation_reason(read_request, selection, cut_after, host_log_cropped)
     return ReadLogAnswer(
         log=read_request.log,
@@ -664,15 +698,24 @@ def _answer_of(
     )
 
 
-def _bounded(lines: list[_Line], match_numbers: set[int]) -> tuple[list[str], int | None]:
+def _maximum_text_bytes(request: ReadLogRequest) -> int:
+    """How much text the answer may hold: little, until the caller says how many lines."""
+    if request.head_lines is None and request.tail_lines is None:
+        return LOG_READ_DEFAULT_TEXT_BYTES
+    return LOG_READ_MAXIMUM_TEXT_BYTES
+
+
+def _bounded(
+    lines: list[_Line], match_numbers: set[int], maximum_text_bytes: int
+) -> tuple[list[str], int | None]:
     """The answer's lines within its size limit, written like ``grep -n``, and the number
-    of the last line answered when cut."""
+    of the last line answered when cut. One line is always answered, so reading on ends."""
     answered: list[str] = []
     last_number: int | None = None
     size = 0
     for line in lines:
         size += len(line.text.encode("utf-8")) + len(line.output_source or "") + 32
-        if len(answered) >= LOG_READ_MAXIMUM_LINES or size > LOG_READ_MAXIMUM_TEXT_BYTES:
+        if answered and (len(answered) >= LOG_READ_MAXIMUM_LINES or size > maximum_text_bytes):
             return answered, last_number
         separator = ":" if line.line_number in match_numbers else "-"
         source = f"[{line.output_source}] " if line.output_source else ""
@@ -703,7 +746,14 @@ def _truncation_reason(
             "until) to reach the older lines."
         )
     cut_after = cut_after if cut_after is not None else selection.cut_after_line_number
-    if cut_after is not None:
+    if cut_after is not None and request.head_lines is None and request.tail_lines is None:
+        reasons.append(
+            f"The answer stops after line {cut_after}: without head_lines or tail_lines it "
+            f"holds {LOG_READ_DEFAULT_TEXT_BYTES // 1024} KiB. The end of the log (a failure "
+            f"is there): tail_lines. The next lines: after_line_number {cut_after}. More in "
+            f"one answer: head_lines, at most {LOG_READ_MAXIMUM_LINES}."
+        )
+    elif cut_after is not None:
         reasons.append(
             f"The answer reached its limit of {LOG_READ_MAXIMUM_LINES} lines or "
             f"{LOG_READ_MAXIMUM_TEXT_BYTES // 1024} KiB after line {cut_after}: read on "
@@ -798,14 +848,29 @@ async def list_logs(
         )
     if list_request.since is not None:
         statement = statement.where(ConsoleLogStreamRow.started_at >= list_request.since)
+    if list_request.until is not None:
+        statement = statement.where(ConsoleLogStreamRow.started_at < list_request.until)
+    if list_request.outcome is not None:
+        statement = statement.where(
+            ConsoleLogStreamRow.outcome == _STORED_OUTCOME[list_request.outcome]
+        )
     total = await database_session.scalar(select(func.count()).select_from(statement.subquery()))
     statement = statement.order_by(ConsoleLogStreamRow.started_at.desc()).limit(list_request.limit)
     rows = (await database_session.execute(statement)).scalars().all()
+    models = await deployed_models_of_replicas(
+        database_session,
+        {
+            row.operation_reference
+            for row in rows
+            if _kind_of(row) == "inference-service-replica-deployment"
+        },
+    )
     listed: list[ListedLog] = []
     for row in rows:
         kind = _kind_of(row)
         if kind is None:
             continue
+        model = models.get(row.operation_reference, NO_DEPLOY_RECORD)
         started = row.started_at if row.start_observed else None
         unreadable = _unreadable_reason(row)
         listed.append(
@@ -820,6 +885,8 @@ async def list_logs(
                     if kind == "inference-service-replica-deployment"
                     else None
                 ),
+                routing_model_id=model.routing_model_id,
+                deploy_profile_path=model.deploy_profile_path,
                 log_starts_at=started,
                 log_ends_at=row.finished_at,
                 outcome=row.outcome,
@@ -848,7 +915,8 @@ async def read_log(
     (written `12-text`). "pattern": "error", "tail_lines": 20 is grep error | tail -n 20.
     A replica's output read without a pattern leaves out its answered health and metrics
     checks and counts them (health_check_lines_left_out).
-    An answer holds at most 2000 lines and 256 KiB of text; a longer one is cut,
+    Without head_lines or tail_lines an answer holds 8 KiB of text, with one of them at
+    most 2000 lines and 256 KiB; a longer one is cut,
     truncated is true and truncation_reason says how to read on (after_line_number).
     Secrets were removed on the inference node before a line left it, so a pattern never
     matches a secret.

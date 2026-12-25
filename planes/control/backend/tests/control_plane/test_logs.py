@@ -27,6 +27,8 @@ from control_plane.logs import (
 )
 from control_plane.models import ConsoleLogStreamRow
 from control_plane.permissions import Role
+from tests.control_plane.replica_deploy_record_test_support import deploy_record
+from tests.control_plane.test_mcp_endpoint import MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 from tests.control_plane.accounts import account
 from tests.control_plane.model_weight_test_support import add_connected_inference_node
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
@@ -78,6 +80,7 @@ class Harness:
         started_at: datetime | None = None,
         finished: bool = True,
         reason: str | None = None,
+        outcome: str = "SUCCEEDED",
     ) -> uuid.UUID:
         console_log_stream_id = uuid.uuid4()
         object_key = console_log_archive_object_key(console_log_stream_id)
@@ -95,7 +98,7 @@ class Harness:
                     started_at=started,
                     start_observed=True,
                     finished_at=started + timedelta(minutes=2) if finished else None,
-                    outcome="CONSOLE_LOG_STREAM_OUTCOME_SUCCEEDED" if finished else None,
+                    outcome=f"CONSOLE_LOG_STREAM_OUTCOME_{outcome}" if finished else None,
                     archive_object_key=object_key if data is not None else None,
                     archive_byte_size=len(data) if data is not None else None,
                     archive_sha256="a" * 64 if data is not None else None,
@@ -251,10 +254,11 @@ async def test_a_line_without_a_process_prefix_has_none(harness: Harness) -> Non
 
 
 async def test_a_long_answer_is_cut_and_after_line_number_reads_on(harness: Harness) -> None:
-    total = LOG_READ_MAXIMUM_LINES + 500
+    total = 300
     log = await harness.kept_log("".join(f"line {number}\n" for number in range(1, total + 1)))
     first = await harness.read(log)
-    assert len(first["lines"]) == LOG_READ_MAXIMUM_LINES
+    assert 0 < len(first["lines"]) < total
+    assert "tail_lines" in first["truncation_reason"]
     assert first["truncated"] is True
     last = _parts(first["lines"][-1])["line_number"]
     assert f"after_line_number {last}" in first["truncation_reason"]
@@ -264,6 +268,25 @@ async def test_a_long_answer_is_cut_and_after_line_number_reads_on(harness: Harn
     assert _parts(rest["lines"][0])["line_number"] == last + 1
     assert _parts(rest["lines"][-1])["text"] == f"line {total}"
     assert rest["truncated"] is False
+
+
+async def test_without_a_number_of_lines_the_answer_stays_short(harness: Harness) -> None:
+    log = await harness.kept_log("".join(f"{number} {'x' * 150}\n" for number in range(1, 5001)))
+    short = await harness.client.post(
+        "/api/v1/logs/read", json={"log": {"console_log_stream_id": str(log)}}
+    )
+    assert len(short.text) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+    asked = await harness.read(log, head_lines=1000)
+    assert len(asked["lines"]) == 1000 and asked["truncated"] is False
+    whole = await harness.read(log, head_lines=LOG_READ_MAXIMUM_LINES)
+    assert "256 KiB" in whole["truncation_reason"]
+
+
+async def test_a_line_longer_than_the_answer_is_still_answered(harness: Harness) -> None:
+    log = await harness.kept_log("x" * 20_000 + "\nlast\n")
+    first = await harness.read(log)
+    assert len(first["lines"]) == 1 and "after_line_number 1" in first["truncation_reason"]
+    assert _texts(await harness.read(log, after_line_number=1)) == ["last"]
 
 
 async def test_tail_of_a_long_log_reads_its_end(harness: Harness) -> None:
@@ -389,6 +412,30 @@ async def test_list_filters_by_replica_node_and_time(harness: Harness) -> None:
         "/api/v1/logs/list", json={"inference_node_id": str(uuid.uuid4())}
     )
     assert other_node.json()["logs"] == []
+
+
+async def test_list_finds_the_failed_deployments_of_a_day_with_their_models(harness: Harness) -> None:
+    day = datetime(2026, 1, 2, tzinfo=UTC)
+    failed = await harness.kept_log(VLLM_START, replica="replica-1", started_at=day, outcome="FAILED")
+    await harness.kept_log(VLLM_START, replica="replica-2", started_at=day)
+    await harness.kept_log(
+        VLLM_START, replica="replica-3", started_at=day + timedelta(days=1), outcome="FAILED"
+    )
+    async with harness.sessions() as session:
+        session.add(deploy_record("replica-1", model="___probe___-model"))
+        await session.commit()
+    response = await harness.client.post(
+        "/api/v1/logs/list",
+        json={
+            "outcome": "failed",
+            "since": day.isoformat(),
+            "until": (day + timedelta(days=1)).isoformat(),
+        },
+    )
+    [entry] = response.json()["logs"]
+    assert entry["log"]["console_log_stream_id"] == str(failed)
+    assert entry["routing_model_id"] == "___probe___-model"
+    assert entry["deploy_profile_path"] == "___probe___-hardware/___probe___-model"
 
 
 async def test_list_shows_a_log_that_was_not_kept_with_the_reason(harness: Harness) -> None:

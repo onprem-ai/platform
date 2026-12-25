@@ -24,6 +24,11 @@ from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.models import ObservedInferenceServiceReplicaEventRow
 from control_plane.permissions import Permission
+from control_plane.replica_deploy_records import (
+    NO_DEPLOY_RECORD,
+    DeployedModel,
+    deployed_models_of_replicas,
+)
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
 from control_plane.stored_moments import as_utc
@@ -233,7 +238,7 @@ async def list_inference_service_replica_events(
 #: What agents read (docs/proposals/mcp-and-api-reads.md, R3).
 SEARCH_DEFAULT_LIMIT = 10
 SEARCH_MAXIMUM_LIMIT = 100
-SEARCH_MESSAGE_CHARACTERS = 250
+SEARCH_MESSAGE_CHARACTERS = 230
 _PHASE_PREFIX = "INFERENCE_SERVICE_REPLICA_PHASE_"
 
 
@@ -254,11 +259,14 @@ class SearchReplicaEventsRequest(ReplicaEventFilters):
 
 class ReplicaEventSearchRow(BaseModel):
     """One event under the full event's names (``error_code`` and ``error_message`` are
-    ``error.code`` and ``error.message``)."""
+    ``error.code`` and ``error.message``), with the model its replica ran."""
 
     model_config = _STRICT
 
     occurred_at: datetime
+    #: Both null when no audit record names the replica's deploy.
+    routing_model_id: str | None
+    deploy_profile_path: str | None
     inference_service_id: str | None
     inference_service_replica_id: str
     inference_node_id: str
@@ -279,12 +287,16 @@ class SearchReplicaEventsResponse(BaseModel):
     next_cursor: str | None
 
 
-def replica_event_search_row(event: InferenceServiceReplicaEventView) -> ReplicaEventSearchRow:
+def replica_event_search_row(
+    event: InferenceServiceReplicaEventView, model: DeployedModel
+) -> ReplicaEventSearchRow:
     message = event.error.message if event.error is not None else None
     if message is not None and len(message) > SEARCH_MESSAGE_CHARACTERS:
         message = f"{message[: SEARCH_MESSAGE_CHARACTERS - 1].rstrip()}…"
     return ReplicaEventSearchRow(
         **event.model_dump(include=set(ReplicaEventSearchRow.model_fields) & set(InferenceServiceReplicaEventView.model_fields)),
+        routing_model_id=model.routing_model_id,
+        deploy_profile_path=model.deploy_profile_path,
         error_code=event.error.code if event.error is not None else None,
         error_message=message,
     )
@@ -309,7 +321,7 @@ async def search_replica_events(
     database_session: AsyncSession = Depends(get_session),
 ) -> SearchReplicaEventsResponse:
     """When replicas started, became ready, failed or stopped, removed replicas included:
-    one short row per phase change, newest first.
+    one short row per phase change, newest first, with the model, also of a removed one.
 
     total = all matches; more pages while next_cursor is set. kind events-lost: the node's
     history has a gap there. Why one failed: error_reports.detail with its error_report_id.
@@ -340,8 +352,16 @@ async def search_replica_events(
         )
     ).all()
     page = rows[: search_request.limit]
+    models = await deployed_models_of_replicas(
+        database_session, {row.inference_service_replica_id for row in page}
+    )
     return SearchReplicaEventsResponse(
-        replica_events=[replica_event_search_row(_view_of(row)) for row in page],
+        replica_events=[
+            replica_event_search_row(
+                _view_of(row), models.get(row.inference_service_replica_id, NO_DEPLOY_RECORD)
+            )
+            for row in page
+        ],
         total=total,
         next_cursor=page[-1].event_id if len(rows) > len(page) else None,
     )

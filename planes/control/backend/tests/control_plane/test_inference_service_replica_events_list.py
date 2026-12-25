@@ -26,6 +26,7 @@ from control_plane.inference_service_replica_events import (
     replica_event_search_row,
 )
 from control_plane.inference_service_replica_ingest import record_inference_service_replica_event
+from control_plane.replica_deploy_records import DeployedModel
 from control_plane.models import ObservedInferenceServiceReplicaEventRow
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
@@ -34,6 +35,7 @@ from tests.control_plane.model_weight_test_support import (
     add_connected_inference_node,
     add_desired_inference_service,
 )
+from tests.control_plane.replica_deploy_record_test_support import deploy_record
 from tests.control_plane.test_mcp_endpoint import MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
@@ -100,6 +102,8 @@ async def events_api(tmp_path: Path) -> AsyncIterator[tuple[AsyncClient, uuid.UU
                               "message": "the engine exited with code 1", "retryable": False,
                               "context": {}},
                        error_report_id="01a1c063-9294-7c8b-8f31-5f55fd51974e"),
+                deploy_record("replica-other", "replica-other-2", model="___probe___-model"),
+                deploy_record("replica-other", model="___probe___-refused", action="inference-service.undeploy"),
             ]
         )
         await session.commit()
@@ -240,6 +244,9 @@ async def test_the_search_pages_the_events_the_list_answers(events_api) -> None:
                 break
         for row, event in zip(walked, listed, strict=True):
             error = event["error"] or {"code": None, "message": None}
+            named = row["inference_service_replica_id"] == "replica-other"
+            assert row.pop("routing_model_id") == ("___probe___-model" if named else None)
+            assert (row.pop("deploy_profile_path") is not None) == named
             assert row.pop("error_code") == error["code"]
             assert row.pop("error_message") == error["message"]
             assert row == {name: event[name] for name in row}
@@ -249,7 +256,10 @@ async def test_the_search_finds_failures_by_phase(events_api) -> None:
     client, _ = events_api
     for phase in ("FAILED", "failed", "INFERENCE_SERVICE_REPLICA_PHASE_FAILED"):
         found = await _search(client, phase_to=phase)
-        assert [row["inference_service_replica_id"] for row in found["replica_events"]] == ["replica-other"]
+        [row] = found["replica_events"]
+        assert row["inference_service_replica_id"] == "replica-other"
+        assert row["routing_model_id"] == "___probe___-model"
+        assert row["deploy_profile_path"] == "___probe___-hardware/___probe___-model"
     url = "/api/v1/inference-services/replica-events/search"
     unknown = await client.post(url, json={"phase_to": "___probe___"})
     assert unknown.status_code == 422 and "DRAINING_VRAM" in unknown.json()["detail"]
@@ -276,8 +286,9 @@ def test_the_search_s_default_answer_stays_short_with_heavy_events() -> None:
         desired_state_revision=53,
         transition_id=str(uuid.uuid4()),
     )
+    model = DeployedModel(routing_model_id="m" * 60, deploy_profile_path="p" * 100)
     answer = SearchReplicaEventsResponse(
-        replica_events=[replica_event_search_row(event)] * SEARCH_DEFAULT_LIMIT,
+        replica_events=[replica_event_search_row(event, model)] * SEARCH_DEFAULT_LIMIT,
         total=5000,
         next_cursor=event.event_id,
     )

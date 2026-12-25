@@ -315,6 +315,9 @@ Designing a read:
   into `overview` is lost: GPU power there was found by 0 of 9 readers, as
   `gpu_power_and_energy` by 9 of 9.
 - Judge a name beside the area's other names, and beside the other tools.
+- Name things in the row, not only by id, also what was removed. Else the agent searches
+  everywhere for the name.
+- Offer the filters the question has: how it ended, from when, until when.
 - Use the words of the UI and the schema, never a third set.
 - Small models guess arguments. Take a free-text `query`; name the start read's
   arguments in the tool.

@@ -52,6 +52,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.agent_reads import replaced_for_agents, shared_with_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
+from control_plane.replica_deploy_records import NO_DEPLOY_RECORD, deployed_models_of_replicas
 from control_plane.database import get_session
 from control_plane.inference_service_replica_ingest import FAILED_REPLICA_PHASE
 from control_plane.error_reports.domain import INFERENCE_NODE_PLANE
@@ -651,7 +652,7 @@ async def _replica_failure_events(
 ) -> list[_Event]:
     """Every replica that entered FAILED in the window, under its model while its desired
     row exists -- a removed replica whose stop failed included, which is a failure the
-    operator should see -- and as "no longer deployed" once the row is gone."""
+    operator should see -- and after that under the model its deploy's audit record names."""
     rows = (
         await database_session.execute(
             sa.select(
@@ -672,17 +673,27 @@ async def _replica_failure_events(
             .where(ObservedInferenceServiceReplicaEventRow.phase_to == FAILED_REPLICA_PHASE)
         )
     ).tuples().all()
+    removed_replicas_models = await deployed_models_of_replicas(
+        database_session,
+        {row.inference_service_replica_id for row, routing_model_id in rows if not routing_model_id},
+    )
     events: list[_Event] = []
-    for row, routing_model_id in rows:
+    for row, deployed_routing_model_id in rows:
+        replica_id = row.inference_service_replica_id
+        routing_model_id = (
+            deployed_routing_model_id
+            or removed_replicas_models.get(replica_id, NO_DEPLOY_RECORD).routing_model_id
+        )
         occurred_at = as_utc(row.occurred_at)
         assert occurred_at is not None, "occurred_at is NOT NULL"
         error = row.error if isinstance(row.error, dict) else {}
         reason = error.get("message") or "the inference node reported no reason"
-        subject = (
-            f"model {routing_model_id}"
-            if routing_model_id
-            else f"replica {row.inference_service_replica_id} (no longer deployed)"
-        )
+        if deployed_routing_model_id:
+            subject = f"A replica of model {routing_model_id}"
+        elif routing_model_id:
+            subject = f"A replica of model {routing_model_id} (since removed)"
+        else:
+            subject = f"Replica {replica_id} (since removed)"
         lane_ids = [LANE_INFERENCE]
         if routing_model_id:
             lane_ids.append(model_lane_id(routing_model_id))
@@ -693,7 +704,7 @@ async def _replica_failure_events(
                 lane_ids=lane_ids,
                 title="Model failed",
                 severity="critical",
-                message=f"A replica of {subject} failed: {reason}",
+                message=f"{subject} failed: {reason}",
                 routing_model_id=routing_model_id,
                 inference_node_id=str(row.inference_node_id),
                 error_report_id=row.error_report_id,

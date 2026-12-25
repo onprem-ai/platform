@@ -54,6 +54,26 @@ Two variations:
 - **Competing candidates.** To choose between names, give each candidate to
   its own reader, never both to one, and compare the readings.
 
+### Choosing the name of an MCP operation
+
+The name comes from the route's path, so choose it before the route is
+built. Ask at least three models, a small one included, each several times:
+
+1. **Open.** The tool, two or three of its operations and an operator's
+   question, without any candidate: "which operation name would you expect,
+   and which arguments?" The names readers give join the candidates; the
+   arguments they expect are a check of the shape.
+2. **In place.** The tool's real list of operation names with one candidate
+   in it, shuffled, and a set of jobs: "which operation would you call
+   first?" Half of the jobs belong to the candidate, half to its neighbours.
+   One candidate per reader. Ask also what it answers without arguments.
+
+Count per candidate: its own jobs that reached it, and its neighbours' jobs
+it took away. The most right choices win; at a tie, the name more readers
+gave in the open question. A job that misses under every candidate is not
+the name's fault: a neighbour's name attracts it, so rename the neighbour
+or say in the new operation's description that it covers the job.
+
 ## 3. Compare
 
 You compare, not the reader: set each reading against what the interface

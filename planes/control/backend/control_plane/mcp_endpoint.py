@@ -427,6 +427,19 @@ def _checked_declaration(
     return declaration
 
 
+def _naming_the_replacement(value: Any, replaced_routes: Mapping[str, str]) -> Any:
+    """A description, or a schema with every description in it, that names the operation
+    agents have wherever it names the route of a replaced read."""
+    if isinstance(value, dict):
+        return {key: _naming_the_replacement(each, replaced_routes) for key, each in value.items()}
+    if isinstance(value, list):
+        return [_naming_the_replacement(each, replaced_routes) for each in value]
+    if isinstance(value, str):
+        for path, replacement in replaced_routes.items():
+            value = re.sub(rf"(?:GET\s+)?{re.escape(path)}(?![\w/-])", replacement, value)
+    return value
+
+
 def _route_operations(
     application: ControlPlaneApplication,
 ) -> tuple[list[McpOperation], dict[tuple[str, str], str]]:
@@ -441,6 +454,7 @@ def _route_operations(
     definitions = specification.get("components", {}).get("schemas", {})
     operations: list[McpOperation] = []
     replaced: dict[tuple[str, str], str] = {}
+    replaced_routes: dict[str, str] = {}
     for route_context in iter_route_contexts(application.router.routes):
         route = route_context.route
         if not isinstance(route, APIRoute) or not route.include_in_schema:
@@ -478,6 +492,7 @@ def _route_operations(
                 continue
             if isinstance(declaration, ReplacedForAgents):
                 replaced[(area, name)] = declaration.replacement
+                replaced_routes[path] = declaration.replacement
                 continue
             summary = (
                 specification_operation.get("description")
@@ -515,6 +530,16 @@ def _route_operations(
                     short_rows=bool((route.openapi_extra or {}).get(SHORT_ROWS_KEY)),
                 )
             )
+    if replaced_routes:
+        operations = [
+            operation.model_copy(
+                update={
+                    name: _naming_the_replacement(getattr(operation, name), replaced_routes)
+                    for name in ("summary", "description", "input_schema", "output_schema")
+                }
+            )
+            for operation in operations
+        ]
     return operations, replaced
 
 
@@ -1006,10 +1031,23 @@ def _arguments_of(operation: McpOperation) -> str:
     return f"Arguments: {', '.join(names)}. "
 
 
+def _takes_a_list(operation: McpOperation, argument: str) -> bool:
+    """Whether the operation's schema declares the argument as a list."""
+    schema = (operation.input_schema.get("properties") or {}).get(argument) or {}
+    return any(each.get("type") == "array" for each in (schema, *schema.get("anyOf", [])))
+
+
+def _reading_order(operation: McpOperation) -> tuple[bool, bool, str]:
+    """Overviews first, and of these the ones that need no argument: there a reader
+    without any id can start."""
+    overview = _is_overview(operation)
+    return not overview, overview and bool(operation.input_schema.get("required")), operation.operation
+
+
 def _overview_operations(area_operations: dict[str, McpOperation]) -> list[McpOperation]:
+    """The area's overviews, in reading order."""
     return sorted(
-        (each for each in area_operations.values() if _is_overview(each)),
-        key=lambda each: each.operation,
+        (each for each in area_operations.values() if _is_overview(each)), key=_reading_order
     )
 
 
@@ -1210,7 +1248,7 @@ def _area_listing(area: str, catalog: McpCatalog) -> str:
         lines = "\n".join(
             _listing_line(operation, catalog)
             for operation in sorted(
-                operations, key=lambda each: (not _is_overview(each), each.operation)
+                operations, key=_reading_order
             )
         )
         parts.append(f"## {_area_tool_name(area, kind)}\n\n{lines}")
@@ -1243,7 +1281,7 @@ def _hierarchical_tools(catalog: McpCatalog) -> list[types.Tool]:
                 examples = [
                     (each.operation, example)
                     for each in sorted(
-                        operations, key=lambda each: (not _is_overview(each), each.operation)
+                        operations, key=_reading_order
                     )
                     if (example := _example_from_schema(each.output_schema)) is not None
                 ]
@@ -2081,7 +2119,13 @@ class ControlPlaneMcpServer:
             )
         else:
             query = {
-                key: (json.dumps(value) if isinstance(value, (dict, list)) else value)
+                # A list goes as the argument repeated, the way the route reads a list.
+                key: (
+                    json.dumps(value)
+                    if isinstance(value, dict)
+                    or (isinstance(value, list) and not _takes_a_list(operation, key))
+                    else value
+                )
                 for key, value in arguments.items()
                 if value is not None
             }

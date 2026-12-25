@@ -72,9 +72,13 @@ def replaced_for_agents(replacement: str) -> dict[str, Any]:
     return _declared("replaced", replacement=replacement)
 
 
-def agents_only() -> dict[str, Any]:
-    """The route metadata that declares a read made for agents."""
-    return _declared("agents_only")
+def agents_only(*declarations: dict[str, Any]) -> dict[str, Any]:
+    """The route metadata that declares a read made for agents, together with the
+    route's other metadata, as ``admin_ui`` takes it."""
+    declared = _declared("agents_only")
+    for declaration in declarations:
+        declared["openapi_extra"].update(declaration["openapi_extra"])
+    return declared
 
 
 def not_for_agents(reason: str) -> dict[str, Any]:

@@ -189,12 +189,12 @@ async def test_the_list_the_record_and_a_benchmark_file_answer_over_mcp(
         )
 
     async with _mcp_client(main, control_plane_api_key) as client:
-        listed = await call("deploy_profiles_list")
-        first_page = json.loads(_text_of(await call("deploy_profiles_list", {"limit": 2})))
-        second_page = json.loads(
-            _text_of(await call("deploy_profiles_list", {"limit": 2, "cursor": first_page["next_cursor"]}))
+        replaced = await call("deploy_profiles_list")
+        searched = json.loads(_text_of(await call("deploy_profiles_search", {"query": "gpt oss"})))
+        by_capabilities = json.loads(
+            _text_of(await call("deploy_profiles_search", {"capabilities": ["tools", "tools"], "limit": 1}))
         )
-        unknown_cursor = await call("deploy_profiles_list", {"cursor": "___probe___"})
+        unknown_product = await call("deploy_profiles_search", {"gpu_product": "___probe___"})
         record = await call(
             "deploy_profiles_get", {"model_catalog_id": TEST_MODEL_CATALOG_ID, "deploy_profile_path": PROFILE}
         )
@@ -223,13 +223,20 @@ async def test_the_list_the_record_and_a_benchmark_file_answer_over_mcp(
                 "path": performance_entry["path"],
             },
         )
+    list_path = "/api/v1/model-catalog/deploy-profiles/list"
+    listed = await browser.get(list_path)
+    first_page = (await browser.get(list_path, params={"limit": 2})).json()
+    second_page = (
+        await browser.get(list_path, params={"limit": 2, "cursor": first_page["next_cursor"]})
+    ).json()
+    unknown_cursor = await browser.get(list_path, params={"cursor": "___probe___"})
     document = await browser.get(
         "/api/v1/model-catalog/deploy-profiles/document/get",
         params={"model_catalog_id": TEST_MODEL_CATALOG_ID, "deploy_profile_path": PROFILE},
     )
 
-    assert not listed.is_error, _text_of(listed)
-    answered = json.loads(_text_of(listed))
+    assert listed.status_code == 200, listed.text
+    answered = listed.json()
     assert answered["total"] == 3 and answered["next_cursor"] is None
     assert [status["status"] for status in answered["catalogs"]] == ["current"]
     rows = {row["deploy_profile_path"]: row for row in answered["deploy_profiles"]}
@@ -241,7 +248,18 @@ async def test_the_list_the_record_and_a_benchmark_file_answer_over_mcp(
     assert len(first_page["deploy_profiles"]) == 2 and first_page["next_cursor"]
     assert second_page["next_cursor"] is None
     assert first_page["deploy_profiles"] + second_page["deploy_profiles"] == answered["deploy_profiles"]
-    assert unknown_cursor.is_error and json.loads(_text_of(unknown_cursor))["status"] == 422
+    assert unknown_cursor.status_code == 422
+
+    # Agents search instead: the same facts, and the list names its replacement.
+    assert replaced.is_error and "deploy_profiles_search" in _text_of(replaced)
+    assert searched["total"] == 1 and searched["next_cursor"] is None
+    assert searched["catalogs_not_current"] == {}
+    assert searched["unreadable_deploy_profile_paths"] == []
+    assert searched["deploy_profiles"][0]["deploy_profile_path"] == PROFILE
+    assert searched["deploy_profiles"][0]["figures"]["tps_decode"] == rows[PROFILE]["tps_decode"]
+    assert by_capabilities["total"] == sum("tools" in row["capabilities"] for row in rows.values())
+    assert unknown_product.is_error
+    assert "nvidia-rtx-pro-6000-blackwell" in _text_of(unknown_product)
 
     # The record: the row's fields unchanged, every file in short, the stored check.
     assert not record.is_error, _text_of(record)

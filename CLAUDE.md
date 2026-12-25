@@ -426,6 +426,9 @@ agents do. The reasons and the practice are in `docs/proposals/agent-first.md`.
   the HTTP API), generated from the code. No tool description, instruction, skill or
   guide repeats an operation's arguments, types or values: a copy drifts. A skill names
   the tool and the operation, and the agent looks the schema up before its first call.
+- **Cold reads choose an operation's name**, before its route is built: fresh agents of
+  several models say which name they expect and which one they pick (the `cold-read`
+  skill, "Choosing the name of an MCP operation").
 - **Proven by fresh agents before it is called ready.** A change to MCP, the API or a
   skill runs on a live stack: operator tasks with checkable facts, agents that have only
   the MCP endpoint, `main` against the change, the answers compared with the truth. Tests

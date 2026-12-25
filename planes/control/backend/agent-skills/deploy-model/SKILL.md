@@ -34,7 +34,7 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   needs inference-services:write; deploying changed profile files needs
   model-catalog:write too. When one is missing, tell the operator now: only a new key
   has it.
-- The deploy profile: `model_catalog_read`, operation `deploy_profiles_list` (the
+- The deploy profile: `model_catalog_read`, operation `deploy_profiles_search` (the
   catalog and the path that name it), and `model_catalog_read`, operation
   `deploy_profiles_get` for what one replica needs (GPU product and count, GPU memory).
 - Whether the model already runs: `inference_services_read`, operation `overview`. To

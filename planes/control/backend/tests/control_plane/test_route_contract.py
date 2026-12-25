@@ -41,6 +41,7 @@ def test_canonical_and_removed_paths(tmp_path: Path, monkeypatch: pytest.MonkeyP
         ("GET", "/api/v1/control-plane/software-updates/status"),
         ("POST", "/api/v1/control-plane/request-software-update"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/list"),
+        ("GET", "/api/v1/model-catalog/deploy-profiles/search"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/get"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/performance-benchmarks/get"),
         ("GET", "/api/v1/model-catalog/deploy-profiles/embedding-benchmarks/get"),

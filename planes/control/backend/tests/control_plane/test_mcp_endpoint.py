@@ -1244,7 +1244,7 @@ async def test_the_area_listing_names_the_overview_first_and_marks_where_to_star
     assert "}], total}." in first_line
     # Each area's jmespath example is over that area's own answers.
     catalog_jmespath = tools["model_catalog_read"].input_schema["properties"]["jmespath"]
-    assert "for deploy_profiles_list" in catalog_jmespath["description"]
+    assert "for deploy_profiles_search" in catalog_jmespath["description"]
     assert ": deploy_profiles[].{" in catalog_jmespath["description"]
     list_line = next(line for line in listing.splitlines() if line.startswith("- list:"))
     assert "start with operation `overview`" in list_line
@@ -1260,7 +1260,7 @@ async def test_the_area_listing_names_the_overview_first_and_marks_where_to_star
     assert "Start: overview." in (tools["inference_nodes_read"].description or "")
     # A list that declares short rows is where an agent starts, marked by its own name,
     # and points at no overview.
-    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_list: START HERE")
+    assert catalog_listing.splitlines()[0].startswith("- deploy_profiles_search: START HERE")
     assert "deploy_profiles_overview" not in catalog_listing
     # An area without an overview names none.
     assert "Start" not in (tools["agent_skills_read"].description or "")
@@ -1535,7 +1535,7 @@ async def test_the_tool_list_stays_small(harness) -> None:
 #: R6). More comes on request.
 MAXIMUM_DEFAULT_ANSWER_CHARACTERS = 10_000
 
-#: The fifteen longest reads of 2026-12-24, 18,711 to 200,459 characters, on a development
+#: The longest reads of 2026-12-24, 18,711 to 200,459 characters, on a development
 #: stack with one inference node and one model. The list only gets shorter: each answers
 #: less by default, or a read made for agents replaces it
 #: (https://github.com/onprem-ai/platform/issues/195).
@@ -1550,7 +1550,6 @@ READS_WITH_A_LONGER_DEFAULT_ANSWER = frozenset(
         "live_channels_snapshot_error_report_inventory",
         "live_channels_snapshot_inference_node_inventory",
         "live_channels_snapshot_inference_node_usage_history",
-        "model_catalog_deploy_profiles_list",
         "operator_surfaces_list",
         "service_uptime_daily_uptime",
         "service_uptime_timeline",
@@ -1972,7 +1971,7 @@ async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None
     async with _mcp_client(main, control_plane_api_key) as client:
         one = await client.call_tool(
             "describe_operation",
-            {"area": "model_catalog_read", "operation": "deploy_profiles_list"},
+            {"area": "model_catalog_read", "operation": "deploy_profiles_search"},
         )
         listing = await client.call_tool(
             "describe_operation", {"area": "inference_services_change"}
@@ -1980,7 +1979,7 @@ async def test_describe_operation_takes_a_tool_name_as_the_area(harness) -> None
         unknown = await client.call_tool("describe_operation", {"area": "no_such_read"})
 
     assert not one.is_error, _text_of(one)
-    assert "deploy_profiles_list" in _text_of(one)
+    assert "deploy_profiles_search" in _text_of(one)
     assert not listing.is_error, _text_of(listing)
     assert "deploy" in _text_of(listing)
     assert unknown.is_error

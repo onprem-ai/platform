@@ -15,8 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
 from control_plane.admin_ui import admin_ui
+from control_plane.agent_reads import agents_only, replaced_for_agents, shared_with_agents
+from control_plane.ai_deploy_profiles import Capability
 from control_plane.auth import require_permission
 from control_plane.catalog import (
     DeployProfileFilterOptions,
@@ -38,6 +39,15 @@ from control_plane.deploy_profile_rows import (
     deploy_profile_benchmark_file,
     deploy_profile_list_row,
     deploy_profile_record,
+)
+from control_plane.deploy_profile_search import (
+    DEPLOY_PROFILE_SEARCH_DEFAULT_LIMIT,
+    DEPLOY_PROFILE_SEARCH_MAXIMUM_LIMIT,
+    DeployProfileSearchResponse,
+    DeployProfileSortKey,
+    UnknownFilterValueError,
+    deploy_profile_search_row,
+    matching_deploy_profiles,
 )
 from control_plane.model_catalog_built_state import ModelCatalogBuildStatus
 from control_plane.permissions import Permission
@@ -82,7 +92,31 @@ def _cursor_of(row: DeployProfileListRow) -> str:
     return f"{row.model_catalog_id}:{row.deploy_profile_path}"
 
 
-@router.get("/list", **admin_ui(short_rows(), shared_with_agents()))
+def _page_of(
+    rows: list[DeployProfileListRow], cursor: str | None, limit: int | None
+) -> tuple[list[DeployProfileListRow], str | None]:
+    """The rows after ``cursor``, at most ``limit``, and the next page's cursor."""
+    start = 0
+    if cursor is not None:
+        keys = [_cursor_of(row) for row in rows]
+        if cursor not in keys:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=(
+                    f"The cursor {cursor!r} names no deploy profile of this list: pass the "
+                    "next_cursor of the previous page with the same filters, or omit it for "
+                    "the first page."
+                ),
+            )
+        start = keys.index(cursor) + 1
+    page = rows[start:] if limit is None else rows[start : start + limit]
+    more = limit is not None and start + limit < len(rows)
+    return page, _cursor_of(page[-1]) if more and page else None
+
+
+@router.get(
+    "/list", **admin_ui(short_rows(), replaced_for_agents("model_catalog.deploy_profiles_search"))
+)
 async def list_deploy_profiles(
     request: Request,
     hardware: str | None = Query(
@@ -151,28 +185,86 @@ async def list_deploy_profiles(
     )
     filter_options = await deploy_profile_filter_options(database_session, entries)
     rows = [deploy_profile_list_row(entry) for entry in entries]
-    start = 0
-    if cursor is not None:
-        keys = [_cursor_of(row) for row in rows]
-        if cursor not in keys:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=(
-                    f"The cursor {cursor!r} names no deploy profile of this list: pass the "
-                    "next_cursor of the previous page with the same filters, or omit it for "
-                    "the first page."
-                ),
-            )
-        start = keys.index(cursor) + 1
-    page = rows[start:] if limit is None else rows[start : start + limit]
-    more = limit is not None and start + limit < len(rows)
+    page, next_cursor = _page_of(rows, cursor, limit)
     return DeployProfileListResponse(
         deploy_profiles=page,
         total=len(rows),
-        next_cursor=_cursor_of(page[-1]) if more and page else None,
+        next_cursor=next_cursor,
         catalogs=catalog_statuses,
         errors=errors,
         filter_options=filter_options,
+    )
+
+
+@router.get("/search", **agents_only(short_rows()))
+async def search_deploy_profiles(
+    request: Request,
+    query: str | None = Query(
+        default=None, description="Words of the model's or profile's name, e.g. 'qwen4 35b'."
+    ),
+    gpu_product: str | None = Query(
+        default=None, description="GPU it is tested on, e.g. 'RTX PRO 6000' or nvidia-h200."
+    ),
+    gpu_count: int | None = Query(default=None, ge=0, description="Exactly this many GPUs."),
+    min_context_length: int | None = Query(default=None, ge=1, description="Tokens."),
+    capabilities: list[Capability] | None = Query(
+        default=None, description="Has all of these. vision = reads images."
+    ),
+    license: str | None = Query(default=None, description="SPDX id, e.g. MIT."),
+    sort_by: DeployProfileSortKey | None = Query(
+        default=None,
+        description=(
+            "Best first (fastest, longest, newest model), unmeasured last. tps_decode = writing "
+            "speed, tps_prefill = reading speed, tokens/s, one user."
+        ),
+    ),
+    model_catalog_id: str | None = Query(default=None, description="Only this catalog."),
+    limit: int = Query(
+        default=DEPLOY_PROFILE_SEARCH_DEFAULT_LIMIT,
+        ge=1,
+        le=DEPLOY_PROFILE_SEARCH_MAXIMUM_LIMIT,
+        description="Rows per page.",
+    ),
+    cursor: str | None = Query(default=None, description="next_cursor of the previous page."),
+    _user: User = Depends(require_permission(Permission.MODEL_CATALOG_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> DeployProfileSearchResponse:
+    """Find, compare, rank deploy profiles by GPU, context, capability, license,
+    measured speed (embeddings, OCR too).
+
+    No filter = all. total = all matches; more pages while next_cursor is set. figures:
+    missing = not measured. unreadable_deploy_profile_paths: broken files, never in the
+    results; deploy_profiles_check answers why.
+    """
+    entries, errors, catalog_statuses = await _listed_deploy_profiles(
+        request, database_session, None, model_catalog_id
+    )
+    try:
+        rows = matching_deploy_profiles(
+            [deploy_profile_list_row(entry) for entry in entries],
+            query=query,
+            gpu_product=gpu_product,
+            gpu_count=gpu_count,
+            min_context_length=min_context_length,
+            capabilities=capabilities,
+            license=license,
+            sort_by=sort_by,
+        )
+    except UnknownFilterValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error)
+        ) from error
+    page, next_cursor = _page_of(rows, cursor, limit)
+    return DeployProfileSearchResponse(
+        deploy_profiles=[deploy_profile_search_row(row) for row in page],
+        total=len(rows),
+        next_cursor=next_cursor,
+        catalogs_not_current={
+            each.model_catalog_id: each.status
+            for each in catalog_statuses
+            if each.status != "current"
+        },
+        unreadable_deploy_profile_paths=sorted({error.deploy_profile_path for error in errors}),
     )
 
 

@@ -1,7 +1,7 @@
 # MCP and API: one core, shared writes, reads made for their reader
 
 Status: accepted 2026-12-25, with R1 to R7. Q1 is open. Step 1 is built
-(`control_plane/agent_reads.py`); every read still starts as shared.
+(`control_plane/agent_reads.py`); step 2 has begun ("The reads replaced").
 
 ## Why
 
@@ -95,6 +95,42 @@ Changed together with this proposal:
   log records which changes came through MCP, so it can be checked per installation. It
   changes the priority of the steps, not the rules.
 
-## Before it is built
+## The reads replaced
 
-The declaration of R5 and each new read pass the cold-read test. None has run yet.
+Each measured on a development stack with the deployment catalog's 101 profiles: Qwen4 35B
+in opencode, Haiku 5.5 and Sonnet 5.6 in Claude Code, six operator questions twice each.
+Characters are the median an agent read per question.
+
+| For agents | Replaces | Right answers, before and after | Qwen4 | Haiku | Sonnet |
+|---|---|---|---|---|---|
+| `model_catalog.deploy_profiles_search` | `deploy_profiles_list` (215,922 characters, cut at 200,000) | 35 of 36, 36 of 36 | 226,549 to 19,400 | 210,636 to 13,745 | 13,555 to 5,706 |
+
+A seventh question that no filter answers (which profiles are deprecated) was right in 6 of
+6 runs: the agents asked for pages of 100 and selected fields with `jmespath`.
+
+## The cold reads
+
+Each by a fresh agent (Qwen4 35B, Haiku 5.5, Sonnet 5.6, Opus 5.6) shown only the excerpt.
+The declaration of R5 has not been cold read.
+
+**The name of the deploy profile search.** Asked openly which operation they expect, 5 of 12
+readers said `deploy_profiles_list`, 4 `deploy_profiles_get`, 3 `deploy_profiles_search`; it
+was the second choice of 3 more, and nobody said `find`. In the area's real list of names,
+with one candidate each and six jobs for it:
+
+| Candidate | Its own jobs that reached it | The same without the embedding job |
+|---|---|---|
+| `deploy_profiles_search` | 35 of 42 | 35 of 35 |
+| `deploy_profiles_find` | 39 of 48 | 39 of 40 |
+| `deploy_profiles_query` | 39 of 48 | 38 of 40 |
+| `deploy_profiles_filter` | 33 of 42 | 33 of 35 |
+| `deploy_profiles_overview` | 24 of 36 | 24 of 30 |
+
+Verdict: `search`. `find` picks as well, but no reader expects it. "Which embedding model is
+fastest" went to `deploy_profiles_embedding_benchmarks_get` in 35 of 36 readings, whatever
+the candidate's name, so the search's description names embeddings. Nearly every reader
+expected a free-text argument, so it has `query`.
+
+| Excerpt | Reading | Verdict and change |
+|---|---|---|
+| `describe_operation` of `deploy_profiles_search` | All four: read-only, filters combine, sorted best first, missing figure = not measured; all four wrote correct arguments for a new task. Two asked whether "newest" is the model's or the profile's date | Passes with one gap: `sort_by` says "newest model" |

@@ -68,7 +68,8 @@ async def _rows(browser: AsyncClient) -> list[dict]:
 async def test_every_served_operator_route_is_one_http_row(signed_in) -> None:
     main, browser = signed_in
     rows = await _rows(browser)
-    specification = main.fastapi_app.openapi()
+    specification = main.fastapi_app.complete_openapi()
+    public_paths = main.fastapi_app.openapi()["paths"]
     served = {
         f"{method.upper()} {path}"
         for path, operations in specification["paths"].items()
@@ -78,10 +79,13 @@ async def test_every_served_operator_route_is_one_http_row(signed_in) -> None:
 
     http_operations = [row["operation"] for row in rows if row["group"] == "http"]
     assert sorted(http_operations) == sorted(served)
-    assert all(row["openapi"] for row in rows if row["group"] == "http")
+    # A read made for agents is in no public document and is no command.
+    for row in rows:
+        if row["group"] == "http":
+            public = row["operation"].split(" ", 1)[1] in public_paths
+            assert (row["openapi"], row["cli"]) == (public, public), row["operation"]
     # `onprem-ai-ctl api METHOD PATH` sends any route; a live channel is a
     # subscription, not a route.
-    assert all(row["cli"] for row in rows if row["group"] == "http")
     assert not any(row["cli"] for row in rows if row["group"] == "websocket")
 
 

@@ -290,7 +290,10 @@ Per task and agent:
    refused calls, guessed arguments, detours, shell commands around the
    platform.
 3. Developers fix the most frequent kind first, in the interface itself (a
-   field, an answer, an operation, a page), checked with a cold read. A fix
+   field, an answer, an operation, a page), checked with a cold read. A new
+   operation's name is chosen by cold reads before its route is built
+   (`.claude/skills/cold-read/SKILL.md`, "Choosing the name of an MCP
+   operation"), never by the developer's taste. A fix
    that only adds instruction text does not count, because the next agent
    may not read it.
 4. Every new incident adds a task.

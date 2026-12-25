@@ -39,7 +39,7 @@ def _application() -> ControlPlaneApplication:
 
     @application.get("/api/v1/usage/totals", **admin_ui(shared_with_agents()))
     async def totals(_user=Depends(require_user)) -> EveryRow:
-        """The totals."""
+        """The totals. Every row: GET /api/v1/usage/everything; not /everything-else."""
         return EveryRow(rows=["total"])
 
     @application.get("/api/v1/usage/everything", **admin_ui(replaced_for_agents("usage.verdict")))
@@ -105,6 +105,11 @@ def test_the_openapi_document_leaves_out_the_reads_made_for_agents() -> None:
         return EveryRow(rows=[])
 
     assert "/api/v1/usage/later" in application.openapi()["paths"]
+
+
+def test_a_description_names_the_replacement_of_a_replaced_route() -> None:
+    summary = generate_mcp_catalog(_application()).by_area["usage"]["totals"].summary
+    assert summary == "The totals. Every row: usage.verdict; not /everything-else."
 
 
 async def test_an_agent_calls_a_read_made_for_it() -> None:

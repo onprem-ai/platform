@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -251,9 +252,46 @@ func (c Command) Validate(ctx context.Context, release Release) error {
 
 // PullImages downloads the release's images.
 func (c Command) PullImages(ctx context.Context, release Release, output io.Writer) error {
-	_, err := c.compose(ctx, release, output, "pull", "--quiet")
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := fmt.Errorf("the image download did not move for %s", pullStallLimit)
+	silence := time.AfterFunc(pullStallLimit, func() { cancel(stalled) })
+	defer silence.Stop()
+	_, err := c.compose(ctx, release, &pullProgress{silence: silence, output: output}, "pull")
+	if err != nil && errors.Is(context.Cause(ctx), stalled) {
+		return stalled
+	}
 	return err
 }
+
+// pullStallLimit is how long an image download may report nothing. It bounds the
+// silence, never the whole download: compose reports each layer every moment while
+// it downloads and unpacks it, however slowly.
+const pullStallLimit = 10 * time.Minute
+
+// pullProgress restarts the silence timer with everything compose reports, and
+// hands on what is not a layer's progress.
+type pullProgress struct {
+	silence *time.Timer
+	output  io.Writer
+}
+
+func (p *pullProgress) Write(text []byte) (int, error) {
+	p.silence.Reset(pullStallLimit)
+	if p.output != nil {
+		for line := range strings.Lines(string(text)) {
+			if !layerProgress.MatchString(line) {
+				if _, err := io.WriteString(p.output, line); err != nil {
+					return 0, err
+				}
+			}
+		}
+	}
+	return len(text), nil
+}
+
+// layerProgress is one layer's line of compose's image download.
+var layerProgress = regexp.MustCompile(`^\s*\S+ (Pulling fs layer|Waiting|Downloading|Download complete|Verifying Checksum|Extracting|Pull complete|Already exists)\b`)
 
 // ReleaseImages answers the image references compose reads from the
 // release's stack definition, one per line of `compose config --images`.
@@ -767,7 +805,7 @@ func Reason(text string) string {
 	var kept []string
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
-		progress := line == ""
+		progress := line == "" || layerProgress.MatchString(line)
 		for _, word := range progressWords {
 			if strings.HasSuffix(" "+line, word) {
 				progress = true

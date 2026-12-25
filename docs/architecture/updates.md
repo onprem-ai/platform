@@ -391,6 +391,15 @@ change on the release server. Every installation gets it the next time it asks.
   weights stay unless `--remove-data` is given. The only rollback is the automatic one
   of a failed update, back to the release the node ran before it.
 
+### The browser after a control plane update
+
+An open browser tab still holds the previous release's UI. The Updates page loads itself
+again once the update has ended and another release is installed. An update ends well only
+after every service of the new release, the UI included, is healthy. After a rollback or a failure it stays. Any
+other open tab reads the version again when its live connection comes back, so the version
+in the menu is the running one, and it loads the new UI when the next page is opened. It
+does not reload at once: that would lose what somebody is typing there.
+
 ## What the platform still checks
 
 The platform holds no update rule and compares no releases as older or newer. It checks:

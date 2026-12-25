@@ -20,6 +20,8 @@ export interface SoftwareComponentView {
   update_available_reason: string | null
   /** The update's state in operator words; null when never updated from here. */
   status: string | null
+  /** What happened and the next step, for an update that did not reach its release. */
+  status_message: string | null
   /** Why Update cannot run now; null when it can. */
   update_unavailable_reason: string | null
 }

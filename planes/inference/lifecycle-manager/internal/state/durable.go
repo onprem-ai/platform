@@ -582,6 +582,41 @@ func (s *Store) AcknowledgeNodeEventsUpTo(ctx context.Context, payloadKind strin
 	})
 }
 
+// ContinueNodeEventsAbove moves one stream's numbering above a sequence the
+// control plane holds from a database this node no longer has: every retained
+// event keeps its order and gets a number above it, and waits for delivery
+// again, because the control plane's cursor never spoke of these events. The
+// next event is numbered after them. A set-aside event stays set aside.
+func (s *Store) ContinueNodeEventsAbove(ctx context.Context, payloadKind string, eventSequence int64) error {
+	return s.RunInTransaction(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		// The sequence is above every number the stream assigned, so no moved
+		// row meets one that has not moved yet.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE node_events
+			SET event_sequence = event_sequence + ?,
+				acknowledged = CASE WHEN set_aside_at IS NULL THEN 0 ELSE acknowledged END
+			WHERE payload_kind = ?`,
+			eventSequence, payloadKind,
+		); err != nil {
+			return fmt.Errorf("could not number the %s events on above %d in %s: %w",
+				payloadKind, eventSequence, s.databasePath, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE node_event_streams
+			SET highest_appended_event_sequence = highest_appended_event_sequence + ?,
+				highest_discarded_event_sequence = CASE
+					WHEN highest_discarded_event_sequence > 0 THEN highest_discarded_event_sequence + ?
+					ELSE 0 END
+			WHERE payload_kind = ?`,
+			eventSequence, eventSequence, payloadKind,
+		); err != nil {
+			return fmt.Errorf("could not number the %s event stream on above %d in %s: %w",
+				payloadKind, eventSequence, s.databasePath, err)
+		}
+		return nil
+	})
+}
+
 // HighestDiscardedNodeEventSequence is the highest sequence retention ever
 // deleted from one stream; 0 when it never deleted one.
 func (s *Store) HighestDiscardedNodeEventSequence(ctx context.Context, payloadKind string) (int64, error) {

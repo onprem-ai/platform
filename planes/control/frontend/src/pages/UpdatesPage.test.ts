@@ -48,6 +48,7 @@ function node(id: string, overrides: Partial<InferenceNodeSoftwareView> = {}): I
     update_available: '3.3.0',
     update_available_reason: null,
     status: null,
+    status_message: null,
     update_unavailable_reason: null,
     connection_status: 'connected',
     operator_connection_status: {
@@ -282,6 +283,28 @@ describe('UpdatesPage', () => {
     liveStats.softwareUpdateNotices = [{ inference_node_id: 'node-a' }]
     await flushPromises()
     expect(vi.mocked(axios.get).mock.calls.length).toBeGreaterThan(reads)
+    wrapper.unmount()
+  })
+
+  it('reads them again for every notice, also when the store holds its most', async () => {
+    answering([node('node-a')])
+    liveStats.softwareUpdateNotices = Array.from({ length: 100 }, () => ({ inference_node_id: 'node-a' }))
+    const wrapper = mountPage()
+    await flushPromises()
+    const reads = vi.mocked(axios.get).mock.calls.length
+    liveStats.softwareUpdateNotices = [...liveStats.softwareUpdateNotices.slice(-99), { inference_node_id: 'node-a' }]
+    await flushPromises()
+    expect(vi.mocked(axios.get).mock.calls.length).toBeGreaterThan(reads)
+    wrapper.unmount()
+  })
+
+  it('explains an update that did not finish beside its status', async () => {
+    answering([node('node-a', { status: 'Not finished', status_message: '___probe___ made no progress' })])
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="inference-node-software-row-node-a"]').text()).toContain('Not finished')
+    expect(wrapper.get('[data-testid="inference-node-software-status-message-node-a"]').attributes('aria-label'))
+      .toBe('___probe___ made no progress')
     wrapper.unmount()
   })
 

@@ -199,7 +199,9 @@ async function loadNodes(): Promise<void> {
 onMounted(() => {
   void loadNodes()
 })
-watch(() => liveStats.softwareUpdateNotices.length, () => void loadNodes())
+// The list itself, not its length: the store keeps the newest 100, so its length stops
+// changing. The store replaces the list with every notice.
+watch(() => liveStats.softwareUpdateNotices, () => void loadNodes())
 watch(() => liveStats.inferenceNodeInventory?.generated_at, () => void loadNodes())
 
 /** The update channel dialog, opened from the page menu. */

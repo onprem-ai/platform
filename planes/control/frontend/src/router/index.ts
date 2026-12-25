@@ -3,6 +3,7 @@ import { RouteNames } from './route-names'
 import { joinedPath } from './deploy-profile-routes'
 import { featureFlagGuard } from '@/router/feature-flag-guard'
 import { authenticationGuard } from './authentication-guard'
+import { newReleaseGuard } from './new-release-guard'
 import InfrastructurePage from '@/pages/InfrastructurePage.vue'
 import ErrorReportsPage from '@/pages/ErrorReportsPage.vue'
 import ErrorReportPage from '@/pages/ErrorReportPage.vue'
@@ -319,5 +320,6 @@ const router = createRouter({
 
 router.beforeEach(authenticationGuard)
 router.beforeEach(featureFlagGuard)
+router.beforeEach(newReleaseGuard)
 
 export default router

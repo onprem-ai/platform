@@ -81,6 +81,9 @@
               {{ new Date(attempt.requested_at).toLocaleString() }} ·
               {{ attempt.phases.length }} phase{{ attempt.phases.length === 1 ? '' : 's' }}
             </div>
+            <div v-if="attempt.outcome_message !== null" class="select-text whitespace-pre-wrap break-words text-muted-foreground">
+              {{ attempt.outcome_message }}
+            </div>
           </div>
         </div>
       </div>
@@ -215,7 +218,9 @@ watch(
   { immediate: true },
 )
 
-const unavailableReason = computed(() => props.unavailableReason ?? null)
+const unavailableReason = computed(
+  () => props.unavailableReason ?? offer.value?.update_unavailable_reason ?? null,
+)
 
 const confirm = async (acceptMaintenance: boolean): Promise<void> => {
   if (!offer.value || unavailableReason.value !== null) return

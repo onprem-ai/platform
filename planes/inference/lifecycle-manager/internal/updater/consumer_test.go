@@ -25,10 +25,11 @@ type recordingNotices struct {
 	entries []string
 }
 
-func (r *recordingNotices) emit(_ context.Context, revision uint64, phase, message string) {
+func (r *recordingNotices) emit(_ context.Context, revision uint64, phase, message string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.entries = append(r.entries, fmt.Sprintf("%d/%s: %s", revision, phase, message))
+	return nil
 }
 
 func (r *recordingNotices) lines() []string {
@@ -609,7 +610,7 @@ func TestTheUpdateAttemptWritesItsLedgerRows(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string) error { return nil },
 		Restart:        func(string) {},
 	}
 
@@ -633,7 +634,7 @@ func TestAFailedAttemptWritesItsFailedRowAndNothingMore(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string) error { return nil },
 	}
 	// An unpublished release: the expected refusal, row and notice, no
 	// switch, and the pin's origin is the desired-state revision.
@@ -672,7 +673,7 @@ func TestTheWatchWritesItsTerminalRows(t *testing.T) {
 		Executor:       executor,
 		Recorder:       recorder,
 		RunningVersion: mustVersion(t, "3.1.0"),
-		EmitNotice:     func(context.Context, uint64, string, string) {},
+		EmitNotice:     func(context.Context, uint64, string, string) error { return nil },
 		Restart:        func(string) {},
 	}
 	health := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -716,7 +717,7 @@ func TestTheSurvivingReaderReportsEachBootRecordVerdict(t *testing.T) {
 			Executor:       executor,
 			DataDirectory:  dataDirectory,
 			RunningVersion: target,
-			EmitNotice:     func(context.Context, uint64, string, string) {},
+			EmitNotice:     func(context.Context, uint64, string, string) error { return nil },
 			Restart:        func(string) {},
 			ReportUnexpected: func(err error) {
 				reports = err.Error()

@@ -9,6 +9,7 @@ package state
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -330,4 +331,65 @@ func SnapshotExists(databasePath string) bool {
 		filepath.Dir(databasePath), "state-backups",
 		"pre-migration-"+filepath.Base(databasePath)+"-*.db"))
 	return err == nil && len(existing) > 0
+}
+
+// RestoreFromNewerRelease restores the pre-migration snapshot over a database a
+// newer release migrated, for the release that takes over after a rollback, before
+// it opens the database: this release does not know the newer schema. A database
+// this release can run on is left alone, so the snapshot of an earlier, healthy
+// update never replaces what the node recorded since. The events of the restored
+// database number on above the replaced one's, whose numbers the control plane may
+// hold. It answers whether it restored.
+func RestoreFromNewerRelease(ctx context.Context, databasePath string) (bool, error) {
+	if _, err := os.Stat(databasePath); err != nil || !SnapshotExists(databasePath) {
+		return false, nil //nolint:nilerr // no database, or no snapshot: nothing to restore; opening the database reports its own failure
+	}
+	replaced, err := Open(databasePath)
+	if err != nil {
+		return false, err
+	}
+	version, err := replaced.userVersion(ctx)
+	if err != nil || version <= schemaVersion {
+		return false, errors.Join(err, replaced.Close())
+	}
+	highestAppended, countersError := replaced.highestAppendedEventSequences(ctx)
+	if err := replaced.Close(); err != nil {
+		return false, err
+	}
+	restored, err := RestoreSnapshot(databasePath)
+	if err != nil || !restored {
+		return restored, err
+	}
+	if countersError != nil {
+		return true, fmt.Errorf("restored the database, but could not read how far the replaced one numbered its events: %w", countersError)
+	}
+	store, err := Open(databasePath)
+	if err != nil {
+		return true, err
+	}
+	defer func() { _ = store.Close() }()
+	for payloadKind, sequence := range highestAppended {
+		if _, err := store.db.ExecContext(ctx,
+			`UPDATE node_event_streams
+			SET highest_appended_event_sequence = max(highest_appended_event_sequence, ?)
+			WHERE payload_kind = ?`, sequence, payloadKind); err != nil {
+			return true, fmt.Errorf("restored the database, but could not number its %s events on: %w", payloadKind, err)
+		}
+	}
+	return true, nil
+}
+
+// highestAppendedEventSequences is how far each event stream numbered its events.
+func (s *Store) highestAppendedEventSequences(ctx context.Context) (map[string]int64, error) {
+	streams, err := s.NodeEventStreamStatistics(ctx)
+	if err != nil {
+		return nil, err
+	}
+	highest := make(map[string]int64, len(streams))
+	for _, stream := range streams {
+		if highest[stream.PayloadKind], err = s.HighestAppendedNodeEventSequence(ctx, stream.PayloadKind); err != nil {
+			return nil, err
+		}
+	}
+	return highest, nil
 }

@@ -118,6 +118,8 @@ type switchMarker struct {
 	Target   version.ReleaseVersion
 	Previous version.ReleaseVersion
 	At       time.Time
+	// Starts counts the starts of the target since the switch.
+	Starts int `json:",omitempty"`
 }
 
 // Failure is a classified updater failure: Code is stable vocabulary,
@@ -167,6 +169,11 @@ type Executor struct {
 	OutboundProxy *outboundproxy.Proxy
 	// Progress, when set, receives the stage lines.
 	Progress progress
+	// stallLimit is how long a download may send no data before it fails;
+	// zero is downloadStallLimit. retryDelay is the first wait before a
+	// download is tried again; zero is two seconds. Tests shorten both.
+	stallLimit time.Duration
+	retryDelay time.Duration
 }
 
 // RuntimeTarget is this process's build target in the distribution
@@ -525,19 +532,19 @@ func (e *Executor) Switch(target version.ReleaseVersion) error {
 		return err
 	}
 	marker := switchMarker{Target: target, Previous: previous, At: time.Now().UTC()}
-	markerBytes, err := json.Marshal(marker)
-	if err != nil {
-		return fmt.Errorf("could not record the version switch: %w", err)
-	}
-	if err := atomicWrite(filepath.Join(e.InstallRoot, markerFile), markerBytes, 0o644); err != nil {
-		return directoryFailure(e.InstallRoot, "software directory", err,
-			fmt.Errorf("could not record the version switch marker at %s: %w", filepath.Join(e.InstallRoot, markerFile), err))
-	}
-	if err := e.placeVmagent(target); err != nil {
+	if err := e.writeMarker(marker); err != nil {
 		return err
 	}
+	// A switch that fails here leaves nothing pending: the active version is
+	// still the previous one.
+	if err := e.placeVmagent(target); err != nil {
+		return errors.Join(err, e.clearMarker())
+	}
 	e.report("switching", fmt.Sprintf("switching to %s (previous: %s)", target.Exact(), orNone(previous)))
-	return e.flipSymlink(target.Exact())
+	if err := e.flipSymlink(target.Exact()); err != nil {
+		return errors.Join(err, e.clearMarker())
+	}
+	return nil
 }
 
 // placeVmagent puts the vmagent staged in one version's directory in place
@@ -847,32 +854,15 @@ func (e *Executor) download(ctx context.Context, url, what string, maxBytes int6
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return nil, fmt.Errorf("could not request %s: %w", what, err)
-		}
-		response, err := e.httpClient().Do(request)
+		// A failed attempt keeps its bounded detail: an error answer that
+		// explains itself must not be reduced to its status code. fetch reads
+		// one byte past the bound, which detects a response that ran past it.
+		status, body, err := e.fetch(ctx, url, maxBytes)
 		if err != nil {
 			lastErr = err
 			if attempt < 3 {
 				e.progressf("downloading", "downloading %s failed (%v); retrying", what, err)
-				sleepBounded(ctx, time.Duration(attempt)*2*time.Second)
-				continue
-			}
-			break
-		}
-		// The retryable failures read their bounded detail before the body
-		// closes: an error answer that explains itself must not be reduced
-		// to its status code, the exact reduction the transparency rule
-		// forbids. The sentinel byte detects a response that ran past the
-		// bound.
-		body, readErr := io.ReadAll(io.LimitReader(response.Body, maxBytes+1))
-		_ = response.Body.Close()
-		if readErr != nil {
-			lastErr = readErr
-			if attempt < 3 {
-				e.progressf("downloading", "downloading %s failed (%v); retrying", what, readErr)
-				sleepBounded(ctx, time.Duration(attempt)*2*time.Second)
+				sleepBounded(ctx, e.retryWait(attempt))
 				continue
 			}
 			break
@@ -884,26 +874,35 @@ func (e *Executor) download(ctx context.Context, url, what string, maxBytes int6
 					"contact support with the error report id",
 				what, url, maxBytes)
 		}
-		if response.StatusCode >= 500 || response.StatusCode == 429 {
+		if status >= 500 || status == 429 {
 			detail := boundedBodyDetail(body)
-			lastErr = fmt.Errorf("HTTP %d: %s", response.StatusCode, detail)
+			lastErr = fmt.Errorf("HTTP %d: %s", status, detail)
 			if attempt < 3 {
-				e.progressf("downloading", "the download of %s answered HTTP %d (%s); retrying", what, response.StatusCode, detail)
-				sleepBounded(ctx, time.Duration(attempt)*2*time.Second)
+				e.progressf("downloading", "the download of %s answered HTTP %d (%s); retrying", what, status, detail)
+				sleepBounded(ctx, e.retryWait(attempt))
 				continue
 			}
 			break
 		}
-		if response.StatusCode != http.StatusOK {
+		if status != http.StatusOK {
 			return nil, expectedFailure("download-not-available",
 				"could not download %s from %s (HTTP %d). If the version is right, the release may not be published yet or the network is down; check the address and retry; if a mirror is in use, its base URL is the DISTRIBUTION_BASE_URL setting.",
-				what, url, response.StatusCode)
+				what, url, status)
 		}
 		return body, nil
 	}
 	return nil, expectedFailure("download-failed",
 		"could not download %s from %s after three attempts (%v). Check the network and retry; if it keeps failing, the distribution service is down; its status page is the place to look.",
 		what, url, lastErr)
+}
+
+// retryWait is the wait before a download is tried again, longer each time.
+func (e *Executor) retryWait(attempt int) time.Duration {
+	delay := e.retryDelay
+	if delay <= 0 {
+		delay = 2 * time.Second
+	}
+	return time.Duration(attempt) * delay
 }
 
 // boundedBodyDetail is the response body's own explanation, bounded to a
@@ -1171,29 +1170,6 @@ func orNone(active version.ReleaseVersion) string {
 		return "none"
 	}
 	return active.Exact()
-}
-
-// PendingSwitch reads the pending-switch marker for one install root: the
-// target and the rollback-previous of a switch whose switched-to release
-// has not yet proven healthy. The survivor's startup reads it before
-// opening the state store -- a marker whose target is not the release this
-// process runs from, together with a pre-migration snapshot, is the
-// restore-on-failure case the audit-and-reporting proposal defines.
-func PendingSwitch(installRoot string) (target, previous version.ReleaseVersion, exists bool, err error) {
-	executor := &Executor{InstallRoot: installRoot}
-	marker, err := executor.readMarker()
-	if err != nil || marker == nil {
-		return version.ReleaseVersion{}, version.ReleaseVersion{}, false, err
-	}
-	return marker.Target, marker.Previous, true, nil
-}
-
-// CurrentVersionOf reads the release the current symlink names for one
-// install root -- the active install, the node's identity -- without
-// constructing an executor.
-func CurrentVersionOf(installRoot string) (version.ReleaseVersion, error) {
-	executor := &Executor{InstallRoot: installRoot}
-	return executor.CurrentVersion()
 }
 
 // latestPointer is the stable pointer at platform/latest.json: the stable

@@ -79,6 +79,8 @@ class FakeUpdateSidecar:
         self.status: dict[str, Any] = {"installed": None, "update_status": None, "update_job": None}
         self.started: list[tuple[str, str, uuid.UUID]] = []
         self.start_error: str | None = None
+        # True: the updater took the request and did not answer in time.
+        self.start_still_working = False
         self.read_error: str | None = None
         # False: nothing answered at all (refused, timed out), as while it restarts.
         self.read_error_answered = True
@@ -90,7 +92,7 @@ class FakeUpdateSidecar:
 
     async def start_update_job(self, target_release: str, manifest_sha256: str, update_request_id: uuid.UUID) -> dict[str, Any]:
         if self.start_error is not None:
-            raise UpdateSidecarUnavailable(self.start_error)
+            raise UpdateSidecarUnavailable(self.start_error, still_working=self.start_still_working)
         self.started.append((target_release, manifest_sha256, update_request_id))
         return {"update_job_container_id": "aaaaaaaaaaaa1111"}
 
@@ -340,6 +342,63 @@ async def test_an_update_job_that_could_not_start_is_recorded_as_failed_with_the
         row = (await session.scalars(select(ControlPlaneSoftwareUpdateRequestRow))).one()
         assert row.outcome == "failed"
         assert "___probe___ Docker refused" in (row.outcome_message or "")
+
+
+async def test_a_slow_start_stays_open_and_refuses_a_second_update(api) -> None:
+    """The machine downloads the program that runs the update for longer than the
+    control plane waits: the update starts later, so it is not recorded as failed."""
+    client, session_factory, sidecar, _ = api
+    sidecar.start_error = "___probe___ no answer in time"
+    sidecar.start_still_working = True
+    body = {"version": TARGET, "manifest_sha256": TARGET_SHA256}
+    response = await client.post("/api/v1/control-plane/request-software-update", json=body)
+    assert response.status_code == 202, response.text
+    assert response.json()["outcome"] is None
+
+    status = (await client.get("/api/v1/control-plane/software-updates/status")).json()
+    assert status["in_progress"]["phase"] == "queued"
+    assert "is running" in status["update_unavailable_reason"]
+    second = await client.post("/api/v1/control-plane/request-software-update", json=body)
+    assert second.status_code == 409, second.text
+    async with session_factory() as session:
+        row = (await session.scalars(select(ControlPlaneSoftwareUpdateRequestRow))).one()
+        assert row.outcome is None
+
+
+async def test_an_unreadable_status_file_says_how_to_go_on(api) -> None:
+    client, _session_factory, sidecar, _ = api
+    sidecar.status = {
+        "installed": None, "update_status": None, "update_job": None,
+        "update_status_error": "update-status.json in the state directory is not readable: ___probe___",
+    }
+    response = await client.get("/api/v1/control-plane/software-updates/status")
+    assert response.status_code == 200, response.text
+    reason = response.json()["update_unavailable_reason"]
+    assert "___probe___" in reason and "state/update-status.json" in reason and "Fix:" in reason
+    refused = await client.post(
+        "/api/v1/control-plane/request-software-update",
+        json={"version": TARGET, "manifest_sha256": TARGET_SHA256},
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == reason
+
+
+@pytest.mark.parametrize(("minutes", "warned"), [(5, False), (45, True)])
+async def test_a_database_update_that_takes_too_long_is_a_warning_not_a_stop(api, minutes, warned) -> None:
+    client, _session_factory, sidecar, _ = api
+    request_id = uuid.uuid4()
+    sidecar.status = {
+        "installed": None,
+        "update_status": {
+            "update_request_id": str(request_id), "phase": "migrating", "message": "___probe___ updating",
+            "updated_at": (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(),
+        },
+        "update_job": {"update_request_id": str(request_id), "running": True, "exit_code": None},
+    }
+    progress = (await client.get("/api/v1/control-plane/software-updates/status")).json()["in_progress"]
+    assert progress["phase"] == "migrating"
+    assert ("sudo onprem-ai-ctl doctor" in progress["message"]) is warned
+    assert progress["message"].startswith("___probe___ updating")
 
 
 async def test_the_status_shows_progress_and_records_the_outcome_once(api, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -605,7 +664,7 @@ async def test_a_request_no_job_ever_ran_for_is_closed_with_its_reason(
     session_factory_only, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_factory = session_factory_only
-    request_id = await _request_row(session_factory, minutes_ago=10)
+    request_id = await _request_row(session_factory, minutes_ago=13)
 
     async def fake_report(**kwargs: Any) -> str:
         return "01aaaaaa-0000-7000-8000-000000000003"

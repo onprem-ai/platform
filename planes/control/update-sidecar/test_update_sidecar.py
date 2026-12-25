@@ -282,14 +282,16 @@ class UpdateSidecarTest(unittest.TestCase):
         status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
         self.assertEqual(
             (status, answer),
-            (200, {"installed": None, "update_status": None, "update_job": None, "update_log_tail": None}),
+            (200, {"installed": None, "update_status": None, "update_status_error": None, "update_job": None, "update_log_tail": None}),
         )
 
     def test_an_unreadable_status_file_is_said_so(self) -> None:
         (self.state / "update-status.json").write_text("{not json")
         status, answer = self.request("GET", "/api/v1/control-plane-updates/read-status")
-        self.assertEqual(status, 500)
-        self.assertIn("update-status.json in the state directory is not readable", answer["message"])
+        # The rest of the answer stays readable, so the page can say how to go on.
+        self.assertEqual(status, 200)
+        self.assertIsNone(answer["update_status"])
+        self.assertIn("update-status.json in the state directory is not readable", answer["update_status_error"])
 
 
 if __name__ == "__main__":

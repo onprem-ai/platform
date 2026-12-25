@@ -77,6 +77,7 @@ import { io, Socket } from 'socket.io-client'
 import { isAuthError } from '@/utils/authRedirect'
 import type { ModelCatalogView } from '@/utils/modelCatalogSources'
 import { useAuthStore } from '@/stores/auth'
+import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
 
 import type {
   TimeSeriesPoint,
@@ -1243,8 +1244,12 @@ export const useLiveStatsStore = defineStore('liveStats', () => {
   // The DevOps agent thread this tab's chat shows (followDevopsAgentThread).
   let followedDevopsAgentThreadId: string | null = null
 
+  let connectedBefore = false
   socket.on('connect', () => {
     connected.value = true
+    // A reconnect may be the end of a control plane update: another release answers now.
+    if (connectedBefore) void useControlPlaneFacts().readAgain()
+    connectedBefore = true
     error.value = null
     console.warn(`[liveStats] connected (sid=${socket.id})`)
     // Reconnect = new sid on the server side, which means empty rooms. Any

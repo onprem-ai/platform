@@ -33,7 +33,10 @@ from control_plane.software_updates.compatibility import (
     control_plane_update_required_message,
     judge_version_compatibility,
 )
-from control_plane.software_updates.ingest import SoftwareUpdateIngester
+from control_plane.software_updates.ingest import (
+    SoftwareUpdateIngester,
+    occurred_on_the_control_planes_clock,
+)
 from control_plane.deployment_plan_transfers import (
     DEPLOYMENT_PLAN_FETCH_FAILED_CODE,
     DeploymentPlanTransfers,
@@ -1832,11 +1835,13 @@ class InferenceManagementService(pb_grpc.InferenceManagementServiceServicer):
         self, message: pb.InferenceNodeMessage, state: _InboundStreamState
     ) -> None:
         if self._software_update_ingester is not None:
-            occurred_at = datetime.now(UTC)
-            if message.event.occurred_at is not None and (
-                message.event.occurred_at.seconds or message.event.occurred_at.nanos
-            ):
-                occurred_at = message.event.occurred_at.ToDatetime()
+            occurred_at = occurred_on_the_control_planes_clock(
+                message.event.occurred_at.ToDatetime(tzinfo=UTC)
+                if message.event.HasField("occurred_at")
+                else None,
+                message.sent_at.ToDatetime(tzinfo=UTC) if message.HasField("sent_at") else None,
+                datetime.now(UTC),
+            )
             withdrawn = await self._software_update_ingester.record_software_update_notice(
                 inference_node_id=state.inference_node_id,
                 inference_node_session_id=state.inference_node_session_id,

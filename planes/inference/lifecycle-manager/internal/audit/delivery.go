@@ -80,6 +80,16 @@ func (d deliveryStore) SetAside(ctx context.Context, sequence int64, reason stri
 	return d.backend.SetAsideAuditRecord(ctx, sequence, reason)
 }
 
+// ContinueAbove refuses: a record's delivery sequence is part of the ledger,
+// and the ledger is append-only, so its records are never numbered again. The
+// refusal acknowledges nothing, so no record counts as delivered that is not.
+func (d deliveryStore) ContinueAbove(_ context.Context, sequence int64) error {
+	return fmt.Errorf(
+		"the audit log cannot be delivered from cursor %d: it is above every record this inference node's audit log "+
+			"holds, so it belongs to an audit log this node no longer has, and the records of an audit log are never numbered again",
+		sequence)
+}
+
 // NewDeliveryStream builds the ledger's stream over the unified
 // sequenced-delivery machinery: the cursor guard, the replay assembly, and
 // the delivery loop (sequenceddelivery.Deliver) all run over it, exactly as

@@ -104,6 +104,16 @@ func (m *memoryStore) SetAside(_ context.Context, sequence int64, reason string)
 	return fmt.Errorf("no record at %d to set aside", sequence)
 }
 
+func (m *memoryStore) ContinueAbove(_ context.Context, sequence int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for index := range m.records {
+		m.records[index].sequence += sequence
+	}
+	m.nextSequence += sequence
+	return nil
+}
+
 func (m *memoryStore) setAsideReasons() map[int64]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -624,51 +634,33 @@ func TestDeliverStopsWhenTheContextEnds(t *testing.T) {
 	}
 }
 
-// TestDeliverClampsTheSendMarkToTheHighestAssignedSequence: a cursor above
-// everything the producer ever assigned names a stream its database no
-// longer has; the send mark starts clamped to the highest so the next
-// appended record is still delivered.
-func TestDeliverClampsTheSendMarkToTheHighestAssignedSequence(t *testing.T) {
+// TestACursorAboveEverythingAssignedSendsWhatIsRetainedAndNumbersOn: the
+// cursor speaks of a store this producer no longer has, so it acknowledges
+// nothing, the retained record is sent, and so is the next one appended.
+func TestACursorAboveEverythingAssignedSendsWhatIsRetainedAndNumbersOn(t *testing.T) {
 	store := newMemoryStore()
 	stream := testStream(store, false)
 	appendPayloads(t, stream, "one")
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	recorder := &loopRecorder{}
-	// The loop's own wait is the signal that the clamping round has run: the
-	// first WaitForAppend call happens after the cursor was clamped to the
-	// highest assigned sequence, so the test knows the mark is settled
-	// before it appends -- the sleep this replaces hoped the round had
-	// happened by 20 milliseconds in, and a slow runner could beat it,
-	// leaving the append clamped away too (the mark would settle at the new
-	// record's own sequence, and nothing would ever deliver).
-	firstRoundSettled := make(chan struct{})
-	var firstRoundOnce sync.Once
 	go Deliver(ctx, stream, 99, Loop[sequencedRecord]{
-		Send: recorder.send,
-		WaitForAppend: func(context.Context) error {
-			firstRoundOnce.Do(func() { close(firstRoundSettled) })
-			return nil
-		},
-		RetryDelay: time.Millisecond,
+		Send:          recorder.send,
+		WaitForAppend: func(context.Context) error { return nil },
+		RetryDelay:    time.Millisecond,
 	})
-
-	select {
-	case <-firstRoundSettled:
-	case <-time.After(30 * time.Second):
-		t.Fatal("the loop never reached its wait after the clamping round")
-	}
-	if payloads := recorder.sentPayloads(); len(payloads) != 0 {
-		t.Fatalf("the loop sent %v above a cursor past everything appended, want nothing", payloads)
-	}
+	testwait.Eventually(t, func() bool {
+		payloads := recorder.sentPayloads()
+		return len(payloads) == 1 && payloads[0] == "one"
+	}, "the retained record to be delivered")
 	appendPayloads(t, stream, "two")
 	testwait.Eventually(t, func() bool {
 		payloads := recorder.sentPayloads()
-		return len(payloads) == 1 && payloads[0] == "two"
-	}, "the record appended after the clamped mark to be delivered")
-	cancel()
-	if payloads := recorder.sentPayloads(); len(payloads) != 1 || payloads[0] != "two" {
-		t.Fatalf("the loop sent %v, want the record appended after the clamped mark", payloads)
+		return len(payloads) == 2 && payloads[1] == "two"
+	}, "the record appended next to be delivered")
+	if store.acknowledgedTo != 0 {
+		t.Fatalf("acknowledged up to %d, want nothing: the consumer holds none of these records", store.acknowledgedTo)
 	}
 }
 

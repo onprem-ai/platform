@@ -189,6 +189,7 @@ type nodeEventStore interface {
 	ListNodeEventsAbove(ctx context.Context, payloadKind string, eventSequence int64) ([]state.NodeEventRow, error)
 	AcknowledgeNodeEventsUpTo(ctx context.Context, payloadKind string, eventSequence int64, retention int) error
 	SetAsideNodeEvent(ctx context.Context, payloadKind string, eventSequence int64, reason string) error
+	ContinueNodeEventsAbove(ctx context.Context, payloadKind string, eventSequence int64) error
 	CountUnacknowledgedNodeEvents(ctx context.Context) (int, error)
 	NodeEventStreamStatistics(ctx context.Context) ([]state.NodeEventStreamStatistics, error)
 	HighestDiscardedNodeEventSequence(ctx context.Context, payloadKind string) (int64, error)
@@ -312,6 +313,11 @@ func (a streamStore) SetAside(ctx context.Context, sequence int64, reason string
 	return a.store.SetAsideNodeEvent(ctx, a.payloadKind, sequence, reason)
 }
 
+// ContinueAbove numbers this stream's events on above the sequence.
+func (a streamStore) ContinueAbove(ctx context.Context, sequence int64) error {
+	return a.store.ContinueNodeEventsAbove(ctx, a.payloadKind, sequence)
+}
+
 // eventStream is one payload kind's stream and its delivery health, which
 // outlives any one connection: a failure that persists across reconnects is
 // one failure, reported once.
@@ -392,9 +398,9 @@ func newOutbox(store nodeEventStore, inferenceNodeID string, retention int, logg
 					CursorAboveHighest: func(cursor, highest uint64) {
 						logger.WarnContext(context.Background(),
 							"the control plane resumes one of this inference node's event streams from a "+
-								"cursor above the highest sequence this node has ever appended to it; either "+
-								"this node's local database was rebuilt, or the cursor belongs to a different "+
-								"node. Nothing is replayed above the highest appended sequence",
+								"cursor above the highest sequence this node has ever appended to it: this "+
+								"node's local database was rebuilt. Every event the node holds is sent again, "+
+								"numbered above that cursor; the control plane ignores the ones it already has",
 							"payload_kind", kindName,
 							"last_received_event_sequence", cursor,
 							"highest_appended_event_sequence", highest,

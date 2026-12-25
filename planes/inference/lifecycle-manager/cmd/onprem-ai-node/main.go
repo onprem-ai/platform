@@ -379,6 +379,11 @@ var runRemovedFlags = removedFlags{
 
 // runNode starts the inference node service and returns when it stops.
 func runNode(args []string) error {
+	// First of all, before anything that can fail: a release an update switched
+	// to that keeps crashing goes back to the previous one.
+	if err := rollBackCrashingRelease(updater.DefaultInstallRoot()); err != nil {
+		return err
+	}
 	settings, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
@@ -470,31 +475,22 @@ func runNode(args []string) error {
 	// it: a refused file is named once here, with its reason.
 	machineroots.Machine().Log(logger)
 
-	// The survivor's restore-on-failure (the audit-and-reporting
-	// proposal): a pending-switch marker whose target is not the release
-	// this process runs from means this process is the survivor of a
-	// failed switch -- and a pre-migration snapshot beside the database
-	// means the failed release migrated the schema, so the database is
-	// restored to the state before that migration before anything opens
-	// it. Unconditional by design: the update failed, so the data returns
-	// with the code.
+	// The survivor's restore-on-failure: this process took over from a
+	// release that failed (its watch rolled back, it kept crashing, or the
+	// symlink was set back by hand). A database that release migrated is
+	// restored to the state before the migration, before anything opens it:
+	// this release does not know the newer schema.
 	restoredFromFailedRelease := ""
 	restoreFailure := ""
 	if installRoot := updater.DefaultInstallRoot(); installRoot != "" && !settings.DevelopmentCheckout {
-		if active, activeErr := updater.CurrentVersionOf(installRoot); activeErr == nil && !active.IsZero() {
-			if target, _, exists, markerErr := updater.PendingSwitch(installRoot); markerErr == nil && exists && target != active {
-				if state.SnapshotExists(settings.InferenceNodeDatabasePath) {
-					restored, restoreErr := state.RestoreSnapshot(settings.InferenceNodeDatabasePath)
-					switch {
-					case restoreErr != nil:
-						boot.StepError("database-restore", restoreErr)
-						restoreFailure = "the pre-migration database restore failed: " + restoreErr.Error()
-					case restored:
-						boot.StepOK("database-restore")
-						restoredFromFailedRelease = target.Exact()
-					}
-				}
-			}
+		failed, restored, restoreErr := restoreAfterFailedRelease(ctx, installRoot, settings.InferenceNodeDatabasePath)
+		if restored {
+			boot.StepOK("database-restore")
+			restoredFromFailedRelease = failed
+		}
+		if restoreErr != nil {
+			boot.StepError("database-restore", restoreErr)
+			restoreFailure = "the pre-migration database restore failed: " + restoreErr.Error()
 		}
 	}
 
@@ -598,7 +594,7 @@ func runNode(args []string) error {
 	// installation state.
 	// One software update notice onto the node's durable event stream: the
 	// update's progress, and a development checkout's refusal.
-	emitSoftwareUpdateNotice := func(ctx context.Context, revision uint64, phase, message string) {
+	emitSoftwareUpdateNotice := func(ctx context.Context, revision uint64, phase, message string) error {
 		occurredAt := time.Now().UTC()
 		nodeEvent := &platformv1.NodeEvent{
 			EventId:               uuid.NewString(),
@@ -611,7 +607,9 @@ func runNode(args []string) error {
 		if _, err := outbox.Append(ctx, nodeEvent, nodeevents.PayloadKindSoftwareUpdate, occurredAt); err != nil {
 			logger.WarnContext(ctx, "could not record a software update notice",
 				"phase", phase, "error", err.Error())
+			return err
 		}
+		return nil
 	}
 	activeRelease := version.ReleaseVersion{}
 	var updateConsumer *updater.Consumer
@@ -671,9 +669,11 @@ func runNode(args []string) error {
 				}
 				return true, nil
 			},
-			// A failed answer from the machine's root updater is reported here,
-			// so the update's notice names the report.
+			// A failure no operator action fixes is reported here, so the
+			// update's notice names the report.
 			ReportUpdateFailure: func(err error) string {
+				logger.Error("the software update failed unexpectedly",
+					"error_code", "software-update-failed", "error", err.Error())
 				return errorreports.RecordUnexpectedException(ctx, err, errorreports.Site{
 					Domain:    errorreports.DomainInferenceNodes,
 					Operation: "software update",
@@ -686,6 +686,7 @@ func runNode(args []string) error {
 			Restart: func(reason string) {
 				logger.Info("restarting for a software update", "reason", reason)
 				terminateSelfForRestart(logger)
+				exitWhenTheStopHangs(logger, restartStopLimit, os.Exit)
 			},
 		}
 		// The pending-switch watch starts once the node's maintenance is
@@ -1643,7 +1644,7 @@ func runNode(args []string) error {
 	// the persisted state at startup and reconciles on every message. A
 	// reconciler's failure rides the RECONCILING result with its complete
 	// reason; the last failure wins.
-	developmentRefusals := &refusedPins{}
+	refusals := &refusedPins{}
 	client.SetDesiredStateObserver(func(ctx context.Context, desiredState *platformv1.DesiredState) *managementstream.ApplyError {
 		// The software update pin resolves first, and a switch ends this
 		// observer's work for the revision: the new version re-applies the
@@ -1653,15 +1654,22 @@ func runNode(args []string) error {
 		// pin never gates the revision's reconciliation result — a failed
 		// update falls through and the node reconciles normally.
 		if pin := desiredState.GetLifecycleManagerRelease(); pin != nil && settings.DevelopmentCheckout &&
-			developmentRefusals.refuseOnce(pin.GetVersion()) {
+			refusals.refuseOnce(pin.GetVersion()) {
 			// Told once per pinned release -- the pin rides every later
 			// revision -- and the node reconciles the revision normally.
 			logger.WarnContext(ctx, "refused a software update: this inference node runs as a development checkout",
 				"error_code", "software-update-development-checkout", "pinned_version", pin.GetVersion())
-			emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), "failed",
+			_ = emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), "failed",
 				fmt.Sprintf("This inference node runs from a development checkout, not an installed release, so it "+
 					"did not update to %s: nothing would start it again afterwards. It keeps running its current "+
 					"version; restart its development session to run newer code.", pin.GetVersion()))
+		}
+		if pin := desiredState.GetLifecycleManagerRelease(); pin != nil && updateConsumer == nil &&
+			!settings.DevelopmentCheckout && refusals.refuseOnce(pin.GetVersion()) {
+			_ = emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), "failed",
+				fmt.Sprintf("This inference node did not update to %s: it does not run from an installed release, so it "+
+					"cannot replace its own software. Reinstall it: on its machine, run the install command from "+
+					"Servers, Add Inference Node with --if-installed reinstall.", pin.GetVersion()))
 		}
 		if desiredState.GetLifecycleManagerRelease() == nil && updateConsumer != nil {
 			// No update is wanted any more: one that waited for the node's
@@ -1678,10 +1686,15 @@ func runNode(args []string) error {
 			if parseErr != nil {
 				logger.Error("the software update pin carried a malformed version",
 					"error_code", "software-update-pin-malformed", "error", parseErr.Error())
-				errorreports.RecordUnexpectedException(ctx, parseErr, errorreports.Site{
+				reportID := errorreports.RecordUnexpectedException(ctx, parseErr, errorreports.Site{
 					Domain:    errorreports.DomainInferenceNodes,
 					Operation: "software update",
 				})
+				if refusals.refuseOnce(pin.GetVersion()) {
+					_ = emitSoftwareUpdateNotice(ctx, desiredState.GetDesiredStateRevision(), "failed",
+						fmt.Sprintf("The control plane asked for the release %q, which is not a release version, so nothing "+
+							"was changed. This is a defect; contact support with the error report id %s", pin.GetVersion(), reportID))
+				}
 			} else {
 				handled := updater.Pin{
 					Version: pinnedRelease, ManifestSHA256: pin.GetManifestSha256(),
@@ -2160,7 +2173,7 @@ func eventStreamStates(ctx context.Context, outbox *nodeevents.Outbox) ([]teleme
 	return rendered, nil
 }
 
-// refusedPins remembers the last release pin a development checkout refused,
+// refusedPins remembers the last release pin this node refused,
 // so the refusal is told once per pinned release rather than once per
 // desired state revision that carries the same pin.
 type refusedPins struct {

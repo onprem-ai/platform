@@ -46,6 +46,11 @@ vi.mock('socket.io-client', () => ({
   Socket: class {},
 }))
 
+const readFactsAgain = vi.fn(() => Promise.resolve())
+vi.mock('@/composables/useControlPlaneFacts', () => ({
+  useControlPlaneFacts: () => ({ readAgain: readFactsAgain }),
+}))
+
 async function freshStore() {
   setActivePinia(createPinia())
   socketHandlers.clear()
@@ -65,6 +70,18 @@ describe('the alerts_summary channel', () => {
     expect(emitted).toEqual([{ event: 'subscribe', channel: 'alerts_summary' }])
     store.unsubscribe('alerts_summary')
     expect(emitted[1]).toEqual({ event: 'unsubscribe', channel: 'alerts_summary' })
+  })
+})
+
+describe('a reconnect', () => {
+  it('asks for the control plane version again, because an update restarts the control plane', async () => {
+    await freshStore()
+    readFactsAgain.mockClear()
+    socketHandlers.get('connect')?.(undefined)
+    expect(readFactsAgain).not.toHaveBeenCalled()
+    socketHandlers.get('disconnect')?.('transport close')
+    socketHandlers.get('connect')?.(undefined)
+    expect(readFactsAgain).toHaveBeenCalledOnce()
   })
 })
 

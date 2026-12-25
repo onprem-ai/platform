@@ -153,6 +153,15 @@ async def _software_updates_api(
 
     application.state.inference_management_service = FakeManagementService()
 
+    class FakeNotificationBus:
+        def __init__(self) -> None:
+            self.published: list[tuple[str, uuid.UUID]] = []
+
+        async def publish_inference_node_state_changed(self, *, event_type, inference_node_id):
+            self.published.append((event_type, inference_node_id))
+
+    application.state.control_plane_notification_bus = FakeNotificationBus()
+
     async with AsyncClient(
         transport=ASGITransport(app=application), base_url="http://test"
     ) as client:
@@ -221,6 +230,7 @@ async def test_available_offer_carries_the_manifest_digest(
         "update_method": "in-place",
         "maintenance_for_update_reason": None,
         "reinstall_reason": None,
+        "update_unavailable_reason": None,
     }
 
 
@@ -831,6 +841,69 @@ async def test_the_offer_asks_on_the_configured_channel(
 
 
 @pytest.mark.asyncio
+async def test_a_pin_is_announced_to_the_instance_that_holds_the_nodes_connection(software_updates_api):
+    """The request may reach a backend instance without the node's connection: the
+    others learn of it on the notification bus."""
+    client, _session_factory, _pushed = software_updates_api
+    application = client._transport.app
+    response = await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )
+    assert response.status_code == 200, response.text
+    assert application.state.control_plane_notification_bus.published == [
+        ("inference_node.desired_state_revision_created", NODE_ID)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_the_offer_says_that_an_update_is_running(software_updates_api):
+    client, _session_factory, _pushed = software_updates_api
+    path = "/api/v1/inference-nodes/software-updates/available"
+    before = await client.get(path, params={"inference_node_id": str(NODE_ID)})
+    assert before.json()["update_unavailable_reason"] is None
+    assert (await client.post(
+        "/api/v1/inference-nodes/request-software-update", json=_pin_request()
+    )).status_code == 200
+    after = await client.get(path, params={"inference_node_id": str(NODE_ID)})
+    assert "is running" in after.json()["update_unavailable_reason"]
+
+
+@pytest.mark.asyncio
+async def test_the_history_ends_every_attempt(software_updates_api):
+    """An attempt whose last notice is no end: the newest by the version the node
+    reports, an older one as not finished, because a later request replaced it."""
+    client, session_factory, _ = software_updates_api
+    now = datetime.now(UTC)
+    async with session_factory() as session:
+        for minutes, version in ((60, "3.0.9"), (30, CURRENT_VERSION)):
+            session.add(InferenceNodeSoftwareUpdateRequestRow(
+                inference_node_id=NODE_ID, version=version, manifest_sha256="a" * 64,
+                requested_by_user_id=None, requested_at=now - timedelta(minutes=minutes),
+            ))
+        await session.commit()
+    attempts = (await client.get(
+        "/api/v1/inference-nodes/software-updates/history", params={"inference_node_id": str(NODE_ID)}
+    )).json()["attempts"]
+    assert [attempt["outcome"] for attempt in attempts] == ["healthy", "unfinished"]
+    assert "later" in attempts[1]["outcome_message"]
+
+
+def test_a_notice_is_placed_on_the_control_planes_clock():
+    """The node's clock is an hour behind; it held the notice back for 10 minutes. Only
+    the wait is taken from its clock."""
+    from control_plane.software_updates.ingest import occurred_on_the_control_planes_clock
+
+    received = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    sent = received - timedelta(hours=1)
+    held = sent - timedelta(minutes=10)
+    assert occurred_on_the_control_planes_clock(held, sent, received) == received - timedelta(minutes=10)
+    # Its clock was set back in between: the notice is never in the future.
+    assert occurred_on_the_control_planes_clock(sent + timedelta(hours=2), sent, received) == received
+    # A moment the node did not send.
+    assert occurred_on_the_control_planes_clock(None, sent, received) == received
+
+
+@pytest.mark.asyncio
 async def test_a_second_pin_request_updates_the_existing_pin(software_updates_rc_api):
     """The update path of the pin request: a pin that already exists is
     updated, not duplicated, and the operator who changed it is recorded.
@@ -843,6 +916,17 @@ async def test_a_second_pin_request_updates_the_existing_pin(software_updates_rc
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
     )
     assert first.status_code == 200, first.text
+    second = await client.post(
+        "/api/v1/inference-nodes/request-software-update",
+        json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},
+    )
+    # The first is still under way: the API refuses as the Updates page does.
+    assert second.status_code == 409, second.text
+    assert "is running" in second.json()["detail"]
+    async with session_factory() as session:
+        for row in await session.scalars(select(InferenceNodeSoftwareUpdateRequestRow)):
+            row.requested_at = datetime.now(UTC) - timedelta(hours=1)
+        await session.commit()
     second = await client.post(
         "/api/v1/inference-nodes/request-software-update",
         json={"inference_node_id": str(uuid.UUID(int=1)), "version": RC_VERSION, "manifest_sha256": RC_MANIFEST_SHA256},

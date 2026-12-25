@@ -31,7 +31,9 @@ What each replica stage and availability means is in docs:guides/models-and-depl
 ## 2. What the control plane recorded
 
 - Error reports for the model's service and replicas: `error_reports_read`, operation
-  `search`, then `error_reports_read`, operation `get` for one report.
+  `search`, then `error_reports_read`, operation `detail` for one report.
+- When its replicas started, failed or stopped, removed ones included:
+  `inference_services_read`, operation `replica_events_search`.
 - What changed just before it broke (a deploy, a restart, a settings change):
   `audit_log_read`, operation `list`.
 

@@ -18,6 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.auth import require_user
 from control_plane.database import get_session
+from control_plane.error_detail import ErrorDetailView
+from control_plane.inference_service_replica_events import (
+    SEARCH_DEFAULT_LIMIT,
+    InferenceServiceReplicaEventView,
+    SearchReplicaEventsResponse,
+    replica_event_search_row,
+)
 from control_plane.inference_service_replica_ingest import record_inference_service_replica_event
 from control_plane.models import ObservedInferenceServiceReplicaEventRow
 from onprem_ai.platform.v1 import inference_management_pb2 as pb
@@ -27,6 +34,7 @@ from tests.control_plane.model_weight_test_support import (
     add_connected_inference_node,
     add_desired_inference_service,
 )
+from tests.control_plane.test_mcp_endpoint import MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 STOPPING_AT = datetime(2026, 11, 9, 12, 58, 33, 475000, tzinfo=UTC)
@@ -202,6 +210,78 @@ async def test_paging_skips_no_event_that_shares_its_moment(tmp_path: Path) -> N
             }
     assert seen == ["e-a", "e-b", "e-c"]
     await engine.dispose()
+
+
+async def _search(client: AsyncClient, **arguments) -> dict:
+    response = await client.post("/api/v1/inference-services/replica-events/search", json=arguments)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_the_search_pages_the_events_the_list_answers(events_api) -> None:
+    client, inference_node_id = events_api
+    for filters in (
+        {},
+        {"inference_service_id": "service-a"},
+        {"inference_service_replica_id": "replica-removed"},
+        {"inference_node_id": str(inference_node_id)},
+        {"occurred_after": (STOPPING_AT - timedelta(minutes=30)).isoformat()},
+        {"occurred_before": STOPPING_AT.isoformat()},
+    ):
+        listed = await _list(client, **filters)
+        walked: list[dict] = []
+        cursor = None
+        while True:
+            page = await _search(client, **filters, limit=1, cursor=cursor)
+            assert page["total"] == len(listed), filters
+            walked += page["replica_events"]
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+        for row, event in zip(walked, listed, strict=True):
+            error = event["error"] or {"code": None, "message": None}
+            assert row.pop("error_code") == error["code"]
+            assert row.pop("error_message") == error["message"]
+            assert row == {name: event[name] for name in row}
+
+
+async def test_the_search_finds_failures_by_phase(events_api) -> None:
+    client, _ = events_api
+    for phase in ("FAILED", "failed", "INFERENCE_SERVICE_REPLICA_PHASE_FAILED"):
+        found = await _search(client, phase_to=phase)
+        assert [row["inference_service_replica_id"] for row in found["replica_events"]] == ["replica-other"]
+    url = "/api/v1/inference-services/replica-events/search"
+    unknown = await client.post(url, json={"phase_to": "___probe___"})
+    assert unknown.status_code == 422 and "DRAINING_VRAM" in unknown.json()["detail"]
+    lost = await client.post(url, json={"cursor": "___probe___"})
+    assert lost.status_code == 422 and "names no replica event" in lost.json()["detail"]
+
+
+def test_the_search_s_default_answer_stays_short_with_heavy_events() -> None:
+    """Every row a failure with a long message and the engine's log beside it."""
+    event = InferenceServiceReplicaEventView(
+        event_id=str(uuid.uuid4()),
+        occurred_at=STOPPING_AT,
+        inference_node_id=str(uuid.uuid4()),
+        inference_service_id=str(uuid.uuid4()),
+        inference_service_replica_id=str(uuid.uuid4()),
+        kind="cancelled-by-newer-revision",
+        phase_from="INFERENCE_SERVICE_REPLICA_PHASE_DEPENDENCIES_LOADING",
+        phase_to="INFERENCE_SERVICE_REPLICA_PHASE_FAILED",
+        error=ErrorDetailView(
+            code="inference-service-replica-engine-log-declared-failure",
+            message="m" * 5000, retryable=False, context={"log_output": "l" * 10_000},
+        ),
+        error_report_id=str(uuid.uuid4()),
+        desired_state_revision=53,
+        transition_id=str(uuid.uuid4()),
+    )
+    answer = SearchReplicaEventsResponse(
+        replica_events=[replica_event_search_row(event)] * SEARCH_DEFAULT_LIMIT,
+        total=5000,
+        next_cursor=event.event_id,
+    )
+    assert len(answer.model_dump_json()) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
 
 
 async def test_an_unknown_filter_is_refused_with_its_name(events_api) -> None:

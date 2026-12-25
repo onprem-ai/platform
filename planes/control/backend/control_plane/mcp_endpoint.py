@@ -183,6 +183,8 @@ _READ_ONLY_VERBS = frozenset(
         "overview",
         # Reads the records its filters match, with the filters in the body.
         "search",
+        # One record made for agents, by an id in the body.
+        "detail",
         "inspect",
         "inspect-processes",
         "propose-replica-placement",

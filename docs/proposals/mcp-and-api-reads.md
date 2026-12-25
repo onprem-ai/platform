@@ -105,12 +105,19 @@ Characters are the median an agent read per question.
 |---|---|---|---|---|---|
 | `model_catalog.deploy_profiles_search` | `deploy_profiles_list` (215,922 characters, cut at 200,000) | 35 of 36, 36 of 36 | 226,549 to 19,400 | 210,636 to 13,745 | 13,555 to 5,706 |
 | `error_reports.overview`, `error_reports.search` | `list` (186,811 characters) and an `overview` of one row per report (35,854) | 25 of 27, 29 of 29 | 46,931 to 28,101 | 52,833 to 17,210 | 21,447 to 16,230 |
+| `error_reports.detail`, `inference_services.replica_events_search` | `get` (34,044 characters for a replica's report) and `replica_events_list` (up to 125,428) | 30 of 30, 30 of 30 | 37,923 to 13,407 | 13,812 to 13,435 | 15,020 to 17,377 |
 
 The error reports were measured with five questions about one closed day, twice each; the
 runs in which opencode started without its MCP tools are not counted (3 before, 1 after).
-On `main` an agent that read one long page of reports missed failed replicas. What the
-agents still pay for is `get`, 33,000 characters for a replica's report: it answers the
-engine's log twice, in the report and in its support text.
+On `main` an agent that read one long page of reports missed failed replicas.
+
+The last row was measured on the same five questions, after the changes for Qwen4 below.
+`get` answers the engine's log twice, in the report and in its support text; `detail` answers
+its end once, 5,267 characters for the same report. The median hides what the long reads
+cost, so the characters of all ten runs: Qwen4 376,331 to 143,777, Haiku 235,263 to 117,360,
+Sonnet 504,215 to 362,487. "How often did a replica become ready" was right in 6 of 6 runs.
+Which deploy profile a removed service ran is still expensive to find: `get` no longer knows
+the service, and agents read long pages of the audit log.
 
 For the deploy profiles, a seventh question that no filter answers (which profiles are deprecated) was right in 6 of
 6 runs: the agents asked for pages of 100 and selected fields with `jmespath`.
@@ -163,6 +170,27 @@ it. Asked openly, no two models agreed (`summarize`, `aggregate`, `summary`,
 
 Verdict: `overview` and `search`. `list` reads a little better, but is the route the pages
 and scripts read in full, and `search` is the word the deploy profiles use.
+
+**The names of the single error report and the replica events.** Asked openly, all 8 readers
+said `get` (or `get_report`) for the report and most a list for the events. Both are the
+pages' and scripts' full answers. With the area's other names beside them:
+
+| Name | Its own jobs and the others' |
+|---|---|
+| `detail` | 32 of 32 |
+| `get_summary` | 31 of 32 |
+| `read` | 30 of 32 |
+| `get_short` | 29 of 32 |
+| `diagnose` | 27 of 32 |
+| `explain` | 26 of 28 |
+| `replica_events_history` | 39 of 40 |
+| `replica_events_search`, `replica_events_recent` | 38 of 40 |
+| `replica_events_overview` | 37 of 40 |
+| `replica_events_timeline` | 36 of 40 |
+
+Verdict: `detail`, and `replica_events_search`, the word of the other searches. Four readers
+of each finished operation read it as it is: read-only, long texts shortened, more pages.
+None could name the engine's log for `whole_text`, so its description says `log_output`.
 
 **The deploy profile search's filters.** Eight jobs, three readings by each model; a reply
 that was no JSON is not counted.

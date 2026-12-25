@@ -2,8 +2,8 @@
 
 ``overview`` answers "what is failing": one row per failure, however many reports it
 wrote. ``search`` answers the single reports in short rows. Both read the same rows with
-the same filters as ``list``, which the pages and scripts read, and ``get`` answers one
-report in full.
+the same filters as ``list``, which the pages and scripts read. ``detail`` answers one
+report: every fact of ``get``, its long texts shortened and named, each whole on request.
 """
 
 import re
@@ -18,13 +18,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from control_plane.agent_reads import agents_only
 from control_plane.auth import require_permission
 from control_plane.database import get_session
-from control_plane.error_reports.commands import ErrorReportFilters
-from control_plane.error_reports.domain import ErrorReportView
+from control_plane.error_reports.commands import (
+    ErrorReportFilters,
+    require_record,
+    stack_trace_or_reason,
+)
+from control_plane.error_reports.domain import ErrorReportView, crop_log_text, crop_text
 from control_plane.error_reports.store import (
     ErrorReportFailureFacts,
     newest_failure_facts,
     page_error_reports,
 )
+from control_plane.error_reports.support_text import build_support_text
+from control_plane.known_errors import LOG_OUTPUT, known_error
 from control_plane.permissions import Permission
 from control_plane.request_moments import RELATIVE_MOMENT_HINT, RequestMoment
 from control_plane.schemas import User
@@ -38,7 +44,7 @@ SEARCH_DEFAULT_LIMIT = 8
 MAXIMUM_LIMIT = 100
 #: The newest reports an overview counts; the answer says how many older ones it left out.
 OVERVIEW_MAXIMUM_REPORTS = 10_000
-#: The characters of a message a row carries; ``get`` answers it whole.
+#: The characters of a message a row carries; ``detail`` answers it whole.
 MESSAGE_MAXIMUM_CHARACTERS = 250
 
 #: What differs between two reports of one failure: ids, numbers, moments, addresses.
@@ -238,8 +244,8 @@ async def search_error_reports(
     """Single error reports, newest first, with the ids of what they concern (replica, node).
 
     How often, which kinds: error_reports.overview counts, do not add up rows. total = all
-    matches; more pages while next_cursor is set. Whole message, log, stack trace:
-    error_reports.get.
+    matches; more pages while next_cursor is set. Why one failed, its log:
+    error_reports.detail.
     """
     filters = search_request.model_dump(exclude={"query", "limit", "cursor"})
     try:
@@ -265,4 +271,165 @@ async def search_error_reports(
     )
 
 
-__all__ = ["error_report_search_row", "failures_of", "router"]
+#: The parts of a report that are no context value and can be asked for whole.
+_STACK_TRACE = "stack_trace"
+_SUPPORT_TEXT = "support_text"
+#: The characters a detail answers of each text when it is not asked for whole.
+DETAIL_LOG_CHARACTERS = 1500
+DETAIL_STACK_TRACE_CHARACTERS = 1500
+DETAIL_MESSAGE_CHARACTERS = 1000
+#: What the context values take together, the engine's log aside: each is cropped at the
+#: largest of these limits that keeps them within it.
+DETAIL_CONTEXT_CHARACTERS = 3500
+_CONTEXT_VALUE_LIMITS = (1000, 600, 300, 150, 80)
+
+
+class ErrorReportDetailRequest(BaseModel):
+    model_config = _STRICT
+
+    error_report_id: uuid.UUID = Field(strict=False, description="From overview or search.")
+    whole_text: str | None = Field(
+        default=None,
+        max_length=128,
+        description=(
+            "Answer this one text whole: a name in shortened_texts (the engine's log is "
+            "'log_output'), or 'support_text', the report as Markdown to send to support."
+        ),
+    )
+
+
+class ErrorReportDetailResponse(BaseModel):
+    """One report under the full report's names (``error_code``, ``error_message``,
+    ``retryable`` and ``context`` are the fields of ``error``)."""
+
+    model_config = _STRICT
+
+    error_report_id: str
+    occurred_at: datetime
+    last_occurred_at: datetime
+    occurrence_count: int
+    plane: str
+    domain: str
+    operation: str
+    error_code: str
+    #: The known error's name; null for a code without one.
+    headline: str | None
+    error_message: str
+    retryable: bool
+    involved_object_ids: dict[str, str]
+    #: What was recorded at the failure: the engine's error line, command, log, GPUs.
+    context: dict[str, str]
+    stack_trace: str | None
+    stack_trace_absent_reason: str | None
+    support_text: str | None
+    #: The texts above that are not whole, with their full length in characters.
+    shortened_texts: dict[str, int]
+    package_location: str
+    package_state: str
+    package_state_reason: str | None
+    package_file_count: int
+
+
+def _short_context(context: dict[str, str], whole_text: str | None) -> dict[str, str]:
+    """The context with its long values cropped: the log keeps its end, where the cause
+    is, every other value its beginning."""
+    others = {
+        name: value for name, value in context.items() if name not in (LOG_OUTPUT, whole_text)
+    }
+    limit = next(
+        (
+            each
+            for each in _CONTEXT_VALUE_LIMITS
+            if sum(min(len(value), each) for value in others.values()) <= DETAIL_CONTEXT_CHARACTERS
+        ),
+        _CONTEXT_VALUE_LIMITS[-1],
+    )
+    return {
+        name: value
+        if name == whole_text
+        else crop_log_text(value, DETAIL_LOG_CHARACTERS)[0]
+        if name == LOG_OUTPUT
+        else crop_text(value, limit)[0]
+        for name, value in context.items()
+    }
+
+
+def error_report_detail(
+    report: ErrorReportView,
+    stack_trace: str | None,
+    stack_trace_absent_reason: str | None,
+    whole_text: str | None = None,
+) -> ErrorReportDetailResponse:
+    row = error_report_search_row(report)
+    known = known_error(report.error.code)
+    message = report.error.message
+    whole = {"error_message": message, _STACK_TRACE: stack_trace or "", **report.error.context}
+    if whole_text is not None and whole_text not in (*whole, _SUPPORT_TEXT):
+        raise LookupError(
+            f"This error report has no text {whole_text!r}. It has: "
+            f"{', '.join(sorted((*whole, _SUPPORT_TEXT)))}."
+        )
+    context = _short_context(dict(report.error.context), whole_text)
+    if whole_text != "error_message":
+        message = crop_text(message, DETAIL_MESSAGE_CHARACTERS)[0]
+    shown_trace = stack_trace
+    if stack_trace is not None and whole_text != _STACK_TRACE:
+        shown_trace = crop_log_text(stack_trace, DETAIL_STACK_TRACE_CHARACTERS)[0]
+    shown = {"error_message": message, _STACK_TRACE: shown_trace or "", **context}
+    return ErrorReportDetailResponse(
+        error_report_id=report.error_report_id,
+        occurred_at=report.occurred_at,
+        last_occurred_at=report.last_occurred_at,
+        occurrence_count=report.occurrence_count,
+        plane=report.plane,
+        domain=report.domain,
+        operation=report.operation,
+        error_code=report.error.code,
+        headline=known.headline if known is not None else None,
+        error_message=message,
+        retryable=report.error.retryable,
+        involved_object_ids=row.involved_object_ids,
+        context=context,
+        stack_trace=shown_trace,
+        stack_trace_absent_reason=stack_trace_absent_reason,
+        support_text=build_support_text(report, stack_trace, stack_trace_absent_reason)[0]
+        if whole_text == _SUPPORT_TEXT
+        else None,
+        shortened_texts={
+            name: len(text) for name, text in whole.items() if shown[name] != text
+        },
+        package_location=report.package_location.value,
+        package_state=report.package_state.value,
+        package_state_reason=report.package_state_reason,
+        package_file_count=len(report.package_files),
+    )
+
+
+@router.post("/detail", **agents_only())
+async def error_report_detail_for_agents(
+    detail_request: ErrorReportDetailRequest,
+    _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
+    database_session: AsyncSession = Depends(get_session),
+) -> ErrorReportDetailResponse:
+    """Why one error report's failure happened: message, engine error line, end of the log,
+    settings, stack trace.
+
+    Long texts are shortened; shortened_texts names them with their full length, whole_text
+    answers one whole.
+    """
+    record = await require_record(database_session, detail_request.error_report_id)
+    stack_trace, absent_reason = await stack_trace_or_reason(record)
+    try:
+        return error_report_detail(
+            ErrorReportView(**record.model_dump()),
+            stack_trace,
+            absent_reason,
+            detail_request.whole_text,
+        )
+    except LookupError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(error.args[0])
+        ) from error
+
+
+__all__ = ["error_report_detail", "error_report_search_row", "failures_of", "router"]

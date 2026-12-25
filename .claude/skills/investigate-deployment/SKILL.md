@@ -62,7 +62,7 @@ memory.
 - A failed replica: `inference_services_read` `list` or `get` (the replica's
   `error`, with its exit code and the last log lines), then the error report it
   names.
-- An error report: `error_reports_read` `overview`, `search`, `get`, `retrieve_package`.
+- An error report: `error_reports_read` `overview`, `search`, `detail`, `retrieve_package`.
 - A container: `inference_nodes_containers_read` `inspect` (the container
   runtime's inspect, its processes and mounts);
   `console_log_streams_read` `read_archive` for its log.

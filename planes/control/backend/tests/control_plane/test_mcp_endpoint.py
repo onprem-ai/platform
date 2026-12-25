@@ -1547,7 +1547,6 @@ READS_WITH_A_LONGER_DEFAULT_ANSWER = frozenset(
     {
         "docs_index",
         "inference_nodes_list",
-        "inference_services_replica_events_list",
         "live_channels_snapshot_api_gateway_sparklines",
         "live_channels_snapshot_error_report_inventory",
         "live_channels_snapshot_inference_node_inventory",

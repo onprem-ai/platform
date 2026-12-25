@@ -16,6 +16,7 @@ from control_plane.error_reports.agent_reads import (
     SEARCH_DEFAULT_LIMIT,
     FailureOverviewResponse,
     SearchErrorReportsResponse,
+    error_report_detail,
     error_report_search_row,
     failures_of,
 )
@@ -154,6 +155,45 @@ def test_a_search_row_states_the_facts_of_the_full_report() -> None:
     assert row.pop("error_code") == full.error.code
     assert row.pop("error_message") == full.error.message
     assert row == {name: getattr(full, name) for name in row}
+
+
+def test_a_detail_states_the_facts_of_the_full_report_and_names_what_it_shortened() -> None:
+    full = _view_of(_heavy_record(new_error_report_id()))
+    trace = "\n".join(f"  frame {index}" for index in range(400))
+    detail = error_report_detail(full, trace, None)
+    answered = detail.model_dump()
+    same = set(type(full).model_fields) & set(answered) - {"involved_object_ids"}
+    assert {name: answered[name] for name in same} == {name: getattr(full, name) for name in same}
+    assert detail.involved_object_ids.items() >= full.involved_object_ids.items()
+    assert (detail.error_code, detail.retryable) == (full.error.code, full.error.retryable)
+    assert detail.package_file_count == len(full.package_files)
+
+    assert set(detail.context) == set(full.error.context)
+    whole = {"error_message": full.error.message, "stack_trace": trace, **full.error.context}
+    shown = {"error_message": detail.error_message, "stack_trace": detail.stack_trace, **detail.context}
+    assert detail.shortened_texts == {
+        name: len(text) for name, text in whole.items() if shown[name] != text
+    }
+    # A log and a trace keep their end, where the cause is.
+    assert detail.context["log_output"].endswith(full.error.context["log_output"][-500:])
+    assert detail.stack_trace is not None and detail.stack_trace.endswith("frame 399")
+
+    for name, text in whole.items():
+        asked = error_report_detail(full, trace, None, whole_text=name)
+        answers = {"error_message": asked.error_message, "stack_trace": asked.stack_trace, **asked.context}
+        assert answers[name] == text and name not in asked.shortened_texts
+    assert detail.support_text is None
+    support = error_report_detail(full, trace, None, whole_text="support_text").support_text
+    assert support is not None and full.error_report_id in support
+
+
+def test_a_detail_stays_short_with_every_text_at_its_longest() -> None:
+    heavy = _heavy_record(new_error_report_id())
+    context = {f"evidence_{index}": "e" * 2000 for index in range(20)} | {"log_output": "l" * 10_000}
+    error = heavy.error.model_copy(update={"message": "m" * 5000, "context": context})
+    detail = error_report_detail(_view_of(heavy.model_copy(update={"error": error})), "t" * 5000, None)
+    assert _answered_size(detail) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS
+    assert len(detail.shortened_texts) == 23
 
 
 def test_reports_that_differ_only_in_ids_and_numbers_are_one_failure() -> None:
@@ -311,10 +351,20 @@ async def test_an_agent_goes_from_the_overview_to_the_reports_to_one(harness) ->
 
         failure = (await call("overview", {}))["failures"][0]
         found = await call("search", {name: failure[name] for name in ("domain", "error_code")})
-        full = await call("get", {"error_report_id": failure["newest_error_report_id"]})
+        one = {"error_report_id": failure["newest_error_report_id"]}
+        detail = await call("detail", one)
+        whole = await call("detail", one | {"whole_text": "log_output"})
+        refused = await client.call_tool(
+            "error_reports_read", {"operation": "detail", "arguments": one | {"whole_text": "___none___"}}
+        )
+        replaced = await client.call_tool("error_reports_read", {"operation": "get", "arguments": one})
         listed = await client.call_tool("error_reports_read", {"operation": "list"})
 
     assert found["total"] == failure["report_count"]
     assert found["error_reports"][0]["error_report_id"] == failure["newest_error_report_id"]
-    assert full["error_report"]["error"]["code"] == failure["error_code"]
+    assert detail["error_code"] == failure["error_code"]
+    assert len(whole["context"]["log_output"]) == detail["shortened_texts"]["log_output"]
+    assert "log_output" not in whole["shortened_texts"]
+    assert refused.is_error and "support_text" in _text_of(refused)
+    assert replaced.is_error and "detail" in _text_of(replaced)
     assert listed.is_error and "search" in _text_of(listed)

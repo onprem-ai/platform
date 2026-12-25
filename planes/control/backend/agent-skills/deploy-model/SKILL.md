@@ -88,7 +88,7 @@ docs:guides/models-and-deployments/deploying-models.md. Read the section for the
   answered until its progress is finished or failed. Downloads can take hours: say so,
   and stop following when the operator does not need to wait.
 - A replica that is Blocked or Failed: read its reason and its error report
-  (`error_reports_read`, operation `get`), then follow the skill
+  (`error_reports_read`, operation `detail`), then follow the skill
   `investigate-failing-model`.
 - A profile deployed here for the first time, or redeployed on another revision: offer to
   run the capability tests (`inference_services_change`, operation `capability_tests_run`),

@@ -255,7 +255,7 @@ async def list_error_reports_command(
     )
 
 
-async def _require_record(
+async def require_record(
     database_session: AsyncSession, error_report_id: uuid.UUID
 ) -> ErrorReportRecord:
     record = await get_error_report_record(database_session, str(error_report_id))
@@ -337,14 +337,29 @@ async def _read_stack_trace(
         return None, f"The stack trace could not be read from object storage: {exc}", True
 
 
-@router.post("/get", **admin_ui(shared_with_agents()))
+@router.post("/get", **admin_ui(replaced_for_agents("error_reports.detail")))
 async def get_error_report_command(
     get_request: GetErrorReportRequest,
     _administrator: User = Depends(require_permission(Permission.ERROR_REPORTS_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> GetErrorReportResponse:
     """One report, with the frames from its package when the package is on this plane."""
-    record = await _require_record(database_session, get_request.error_report_id)
+    record = await require_record(database_session, get_request.error_report_id)
+    stack_trace, absent_reason = await stack_trace_or_reason(record)
+    view = ErrorReportView(**record.model_dump())
+    support_text, support_text_cropped = build_support_text(view, stack_trace, absent_reason)
+    return GetErrorReportResponse(
+        error_report=view,
+        stack_trace=stack_trace,
+        stack_trace_absent_reason=absent_reason,
+        support_text=support_text,
+        support_text_cropped=support_text_cropped,
+        context_labels=context_labels(dict(view.error.context)),
+    )
+
+
+async def stack_trace_or_reason(record: ErrorReportRecord) -> tuple[str | None, str | None]:
+    """The report's stack trace, or in an operator's words why it cannot be shown here."""
     stack_trace: str | None = None
     absent_reason: str | None = None
     if record.package_location is not PackageLocation.CONTROL_PLANE:
@@ -368,16 +383,7 @@ async def get_error_report_command(
         absent_reason = "The error report package is still being collected."
     else:
         stack_trace, absent_reason = await _stack_trace_of(record)
-    view = ErrorReportView(**record.model_dump())
-    support_text, support_text_cropped = build_support_text(view, stack_trace, absent_reason)
-    return GetErrorReportResponse(
-        error_report=view,
-        stack_trace=stack_trace,
-        stack_trace_absent_reason=absent_reason,
-        support_text=support_text,
-        support_text_cropped=support_text_cropped,
-        context_labels=context_labels(dict(view.error.context)),
-    )
+    return stack_trace, absent_reason
 
 
 class RetrieveErrorReportPackageRequest(BaseModel):
@@ -444,7 +450,7 @@ async def retrieve_error_report_package_command(
     Accepted, not done: the node zips the package and uploads it on its own connection,
     and the row moves to RETRIEVED when the bytes are here and verified.
     """
-    record = await _require_record(database_session, retrieve_request.error_report_id)
+    record = await require_record(database_session, retrieve_request.error_report_id)
     if record.package_location is not PackageLocation.INFERENCE_NODE:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -661,7 +667,7 @@ async def download_error_report_package(
     file, streamed, and the file is deleted once the response has gone out. Nothing is
     served out of a directory: no control-plane backend instance has one.
     """
-    record = await _require_record(database_session, error_report_id)
+    record = await require_record(database_session, error_report_id)
     if record.package_location is not PackageLocation.CONTROL_PLANE:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

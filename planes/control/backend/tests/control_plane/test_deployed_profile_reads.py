@@ -120,12 +120,14 @@ async def test_it_says_why_nothing_is_compared(
     unedited, _ = await api.deployed()
     answer = await _get(api, unedited["inference_service_id"])
     assert (answer["edited_at_deploy"], answer["compared_with"]) == (False, "catalog")
+    assert answer["catalog_profile_unavailable_reason"] is None
     assert {each["change"] for each in answer["files"]} == {None}
     await _forget_the_services(api)
 
     sent, _ = await api.deployed(**_sent())
     answer = await _get(api, sent["inference_service_id"])
     assert answer["compared_with"] is None and "in no catalog" in answer["not_compared_reason"]
+    assert "No record names a catalog" in answer["catalog_profile_unavailable_reason"]
     await _forget_the_services(api)
 
     edited, _ = await api.deployed(deploy_profile_file_replacements=[_gpu_memory_replacement(12)])
@@ -225,7 +227,11 @@ async def test_the_page_still_works_when_the_original_is_removed(
             await session.execute(text("PRAGMA foreign_keys=ON"))
 
     listed = await _page(api, "/list-files", digest)
-    assert f"{removed} was removed" in listed["catalog_profile"]["unavailable_reason"]
+    reason = listed["catalog_profile"]["unavailable_reason"]
+    assert f"{removed} was removed" in reason
+    # An agent reads the same, and the changes too.
+    answer = await _get(api, digest)
+    assert (answer["catalog_profile_unavailable_reason"], answer["compared_with"]) == (reason, "catalog")
     # The pin stays, and so do the changes: the catalog's version was kept with the deploy.
     assert listed["catalog_profile"]["model_catalog_revision_id"] == view["model_catalog_revision_id"]
     assert listed["changes"] == {"ai-deploy.yaml": "edited"}
@@ -264,7 +270,7 @@ def test_the_default_answer_stays_short_with_heavy_profiles() -> None:
     )
     answer = DeployedProfileAnswer.model_construct(
         deployed_profile_snapshot_digest="t" * 69, edited_at_deploy=True, compared_with="t" * 69,
-        not_compared_reason=None, files=rows[:FILES_MAXIMUM_ROWS], files_total=len(rows),
+        not_compared_reason=None, catalog_profile_unavailable_reason="r" * 100, files=rows[:FILES_MAXIMUM_ROWS], files_total=len(rows),
         deploys_of_these_files=[deploy] * DEPLOYS_MAXIMUM_ROWS, deploys_of_these_files_total=50,
     )
     assert len(answer.model_dump_json(warnings=False)) <= MAXIMUM_DEFAULT_ANSWER_CHARACTERS

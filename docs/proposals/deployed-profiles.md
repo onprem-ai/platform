@@ -40,7 +40,8 @@ pages read it.
   that one (`-`) to this one (`+`); without it, from the catalog's version.
 - `content_paths` (optional): also answer these files whole.
 
-The answer: `deployed_profile_snapshot_digest`, `edited_at_deploy`, `compared_with`, one
+The answer: `deployed_profile_snapshot_digest`, `edited_at_deploy`, `compared_with`,
+`catalog_profile_unavailable_reason` (the original profile or its catalog is removed), one
 row per file (`path`, `size_bytes`, `change`: edited, added, removed or null; `diff`), and
 `deploys_of_these_files`: when, service, model, catalog, path, revision, `removed`; the
 newest 3 and their total. At most 10,000 characters by default; a shortened diff says so.
@@ -159,5 +160,7 @@ answer shows it.
 |---|---|---|
 | The read with three optional ids, "give one of the three" | Correct, but Haiku filled all three, with placeholders for those it did not know. Four of eight asked which side of the diff is which, four about secrets | Fails. One argument takes any of the three; `-` and `+` are said |
 | The read as above | 12 of 12 wrote correct arguments for four jobs, knew what `deploys_of_these_files` lists and that nothing changes. Two asked about secrets in the files, one how long copies are kept | Passes with one gap: the description says that profiles hold none and that copies are kept |
+| The answer with `original_profile_unavailable_reason` | Removed: 16 of 16. Null as "still in the catalog": 3 of 8 | Fails |
+| The answer with `catalog_profile_unavailable_reason` | Removed: 16 of 16. Null: 6 of 8. Most asked which catalog version the diff is from, and why `content` is null | Passes with gaps: the description says all three. Read again: removed 24 of 24, null 11 of 11 |
 | The page addresses, with `?revision=` | 8 of 8: today's, the commit's, the deployed files; which ones are permanent | Passes |
 | The same with the commit inside the path, and `?deployed=` | 8 of 8 | Passes; not chosen, see "The two references" |

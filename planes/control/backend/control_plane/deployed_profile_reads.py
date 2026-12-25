@@ -124,6 +124,9 @@ class DeployedProfileAnswer(BaseModel):
     #: What change and diff compare with: "catalog", the other digest, or None.
     compared_with: str | None
     not_compared_reason: str | None
+    #: Why no catalog shows the profile these files came from now, such as its removal;
+    #: None when its catalog does.
+    catalog_profile_unavailable_reason: str | None
     files: list[DeployedProfileFile]
     files_total: int
     deploys_of_these_files: list[DeployOfTheseFiles]
@@ -369,7 +372,9 @@ async def get_deployed_profile(
     database_session: AsyncSession = Depends(get_session),
 ) -> DeployedProfileAnswer:
     """The files a deploy ran, the operator's edits included; kept after the service is
-    removed. Each edited file with its diff from the catalog's version (- catalog, + deployed).
+    removed. Each edited file with its diff from the version it was deployed from (- catalog,
+    + deployed), or not_compared_reason. catalog_profile_unavailable_reason is null while the
+    catalog still shows the profile. content is null until content_paths names the file.
 
     Holds no secrets: env files are not part of a profile. deploys_of_these_files = every
     deploy that ran exactly these files, newest first.
@@ -392,6 +397,7 @@ async def get_deployed_profile(
     else:
         compared, reason = await _catalog_version(database_session, object_store, files, digest, deploys)
         compared_with = "catalog" if compared is not None else None
+    catalog_profile = await _catalog_profile_of(database_session, deploys)
     rows = deployed_profile_files(files, compared, get_request.content_paths)
     shown = [row for index, row in enumerate(rows) if index < FILES_MAXIMUM_ROWS or row.content is not None]
     return DeployedProfileAnswer(
@@ -399,6 +405,11 @@ async def get_deployed_profile(
         edited_at_deploy=edited,
         compared_with=compared_with,
         not_compared_reason=reason,
+        catalog_profile_unavailable_reason=(
+            catalog_profile.unavailable_reason
+            if catalog_profile is not None
+            else "No record names a catalog these files came from."
+        ),
         files=shown,
         files_total=len(rows),
         deploys_of_these_files=[each.row for each in deploys[:DEPLOYS_MAXIMUM_ROWS]],

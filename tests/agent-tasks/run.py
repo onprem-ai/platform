@@ -51,6 +51,8 @@ class Task:
     question: str
     source: str
     facts: str
+    #: The name of the file under tasks/ that holds it.
+    group: str
     known_defect: str | None = None
 
 
@@ -77,7 +79,7 @@ def load_tasks() -> list[Task]:
                 raise SystemExit(f"{file.name}: {entry.get('id')}: unknown keys {sorted(unknown)}")
             if not callable(getattr(fact_functions, entry["facts"], None)):
                 raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {entry['facts']}")
-            tasks.append(Task(**entry))
+            tasks.append(Task(**entry, group=file.stem))
     twice = [name for name, count in Counter(task.id for task in tasks).items() if count > 1]
     if twice:
         raise SystemExit(f"Two tasks have the same id: {twice}")
@@ -193,6 +195,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--list", action="store_true", help="list the tasks and stop")
     parser.add_argument("--dry-run", action="store_true", help="print each question and its facts, start no agent")
     parser.add_argument("--task", action="append", default=[], help="a task id; repeat for more (default: all)")
+    parser.add_argument("--group", action="append", default=[], help="a group of tasks: the name of a file under tasks/; repeat for more")
     parser.add_argument("--agent", action="append", default=[], help="client:model, such as claude:claude-haiku-5-5 or opencode:<a model this platform serves>; repeat for more")
     parser.add_argument("--runs", type=int, default=2, help="runs per task and agent (default 2)")
     parser.add_argument("--day", type=dt.date.fromisoformat, help="the UTC day to ask about (default: the newest of the last 14 full days that fits the task)")
@@ -214,10 +217,21 @@ def main() -> None:
     order = list(by_id)
     if unknown := set(arguments.task) - set(order):
         raise SystemExit(f"No such task: {sorted(unknown)}. --list shows them all.")
-    chosen = [task for task in tasks if not arguments.task or task.id in arguments.task]
+    groups = {task.group for task in tasks}
+    if unknown := set(arguments.group) - groups:
+        raise SystemExit(f"No such group: {sorted(unknown)}. There are {sorted(groups)}.")
+    everything = not arguments.task and not arguments.group
+    chosen = [
+        task
+        for task in tasks
+        if everything or task.id in arguments.task or task.group in arguments.group
+    ]
     if arguments.list:
-        for task in chosen:
-            print(f"{task.id}: {task.question.strip()}")
+        for group in sorted({task.group for task in chosen}):
+            print(f"{group}:")
+            for task in chosen:
+                if task.group == group:
+                    print(f"  {task.id}: {task.question.strip()}")
         return
     for agent in arguments.agent:
         if agent.split(":", 1)[0] not in CLIENTS or ":" not in agent:

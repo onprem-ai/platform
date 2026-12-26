@@ -39,8 +39,9 @@ tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
   --task failed-replicas-of-a-day --runs 2
 ```
 
-- `--task` and `--agent` can be repeated. Without `--task` all tasks run. `--runs` is 2 unless
-  you say otherwise.
+- `--group failures` runs one group: the tasks of one file under `tasks/`. `--task` runs one
+  task. Both can be repeated and combined, and so can `--agent`. Without a
+  group or a task, all tasks run. `--runs` is 2 unless you say otherwise.
 - `--day 2026-01-31` sets the UTC day that `{day}` stands for. Without it, each task takes the
   newest of the last 14 full days that has something to ask about.
 - `KEY` is a file with a control plane API key; the development stack writes one to
@@ -72,7 +73,7 @@ of your keys, not the keys.
 
 ## A task
 
-One entry in a file under `tasks/`, a file per area:
+One entry in a file under `tasks/`, a file per group:
 
 ```yaml
 - id: failed-replicas-of-a-day

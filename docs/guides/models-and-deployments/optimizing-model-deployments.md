@@ -10,6 +10,7 @@ A model's speed on a GPU depends on its checkpoint, its engine and the engine's 
 
 - **Work in a draft.** Change the profile in a draft of a catalog without an upstream (see [Catalogs](./catalogs.md), "Try changes in a draft"). To tune a profile of a catalog that follows an upstream, duplicate it into a catalog without one first. Everyone else keeps deploying the published profile while you work.
 - **Give the draft its own model name.** The API gateway sends a model's requests to every inference service with that model name. A test service that keeps the published name receives real clients' requests: your measurements are wrong, and a setting under test answers real clients. In the draft, change `api.routing_model_id` in `ai-deploy.yaml` (for example add `-tuning`), and the engine's served model name in `compose.yaml` to the same value. Set both back before you publish.
+- **A setting never adds a download at start.** A script you change from round to round goes into `container-files/`; a fork, an overlay, a package or data goes into the image: [Adding a new model](./adding-a-new-model.md), "Nothing is downloaded when a model starts".
 - **Use a GPU like the one the model runs on.** A result on another GPU model, or another number of GPUs, does not carry over.
 - **Agree on the plan with the operator first**: the model, the GPUs, the goal (one user, many users, long context, or a balance), the time budget and the options to try. Every round redeploys the test service.
 

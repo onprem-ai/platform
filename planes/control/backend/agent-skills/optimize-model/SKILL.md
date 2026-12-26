@@ -19,6 +19,13 @@ docs:guides/models-and-deployments/adding-a-new-model.md; workloads in
 docs:guides/models-and-deployments/measuring-model-performance.md. A guided search, not a
 grid: one lever per round, a short probe each, one full benchmark at the end.
 
+**Never download at start.** Replica start = no outside access (air-gapped). Everything
+stored before. `container-files/`: scripts and templates only, for fast iteration. Image
+(digest): anything larger = fork, overlay, package, data. Cached file sets (revision): too
+big for an image = weights, large data. No `pip install`, `git clone`, `curl`, `urlopen` in
+`command`, `entrypoint` or their scripts, checksum or not, experimental or not. Image
+cannot be built or pushed: stop, tell the operator what is missing. Never work around it.
+
 ## 0. Plan and clock
 
 - What your key may do: `control_plane_read`, operation `api_keys_get_own`. This work
@@ -52,7 +59,7 @@ Most of the result is decided here, by reading. "Research" in docs:guides/models
   whether the publisher ships an image or plugin; confirm support inside the exact pinned
   image; use the publisher's reasoning and tool-call parsers.
 - **Performance first:** a setting that needs a missing package or plugin: build the image
-  rather than take a weaker setting; tell the operator.
+  rather than take a weaker setting, never install at start; tell the operator.
 - List the levers in expected order: speculative length, KV cache and context, scheduler
   limits, kernels and backends, load-adaptive options.
 
@@ -151,7 +158,8 @@ per-user speed (they repeat closely), not on throughput inside the noise. Per le
   hints `readme.sections` and `readme.checkpoint-revision` name gaps.
 - Published model name back in both files; commit; check
   (`model_catalog_read`, operation `deploy_profiles_check`).
-- **Final review.** Read this skill again from the top. Per step: done as written? Each
+- **Final review.** Read this skill again from the top. Per step: done as written?
+  `compose.yaml`, its scripts, start-up log: nothing downloaded or installed at start? Each
   rule-set value (GPU memory, reservations, limits, `hardware.memory.host_bytes`):
   recompute from its rule (GPU memory: the skill `measure-gpu-memory`; the rest: the CPU and
   memory guide's table) and the measurement. Same journal entry, section "Final review": one

@@ -79,3 +79,30 @@
   source: README.md
   todo: >-
     write the facts from the installation guides
+
+- id: node-back-after-half-a-year
+  question: >-
+    This is about another installation than the one you are connected to. An inference node was
+    switched off for half a year. Can I just switch it on again, or does it no longer get in?
+    What do I do then?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/shutdown_and_renewal.yaml#the-certificate-renews-at-two-thirds-of-its-lifetime
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: removed-node-comes-back
+  question: >-
+    This is about another installation than the one you are connected to. I removed an inference
+    node from the platform, and now I want it back. Its machine still runs and does not connect.
+    Why, and what do I do?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/connection.yaml#a-removed-node-stops-retrying-and-says-so
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: second-control-plane-address-fails
+  question: >-
+    This is about another installation than the one you are connected to. Our control plane runs
+    on two machines, and one of them fails. What do the inference nodes do, how do I see it, and
+    do I have to do anything?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/connection.yaml#a-refused-address-is-skipped-for-one-that-answers
+  todo: >-
+    write the facts from the guides and the scenario

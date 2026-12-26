@@ -70,3 +70,12 @@
   todo: >-
     needs unused test weights on the node and a runner that may remove them; then write the
     facts
+
+- id: replace-a-model-on-its-gpu
+  question: >-
+    I want to replace the model {model} by another one on the same GPU. When exactly does the
+    old one stop answering, how long is the gap, and what happens if the download of the new one
+    fails?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/gpus.yaml#a-predecessor-keeps-serving-until-the-successors-dependencies-are-ready
+  todo: >-
+    write the facts from the guides and the scenario

@@ -96,6 +96,9 @@ def _origin(source: str) -> str:
     """The source as a link, when it is an issue or a file of this repository."""
     if source.startswith("https://"):
         return _short(source)
+    path, _, scenario = source.partition("#")
+    if scenario:
+        return f"[scenario]({'../../' + path}): {scenario.replace('-', ' ')}"
     if source.endswith(".md"):
         kind = "learning" if source.startswith("docs/learnings/") else "guide"
         return f"[{'README' if source == 'README.md' else kind}](../../{source})"

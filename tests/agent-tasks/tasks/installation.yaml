@@ -17,3 +17,20 @@
   source: https://github.com/onprem-ai/platform/issues/54
   todo: >-
     write the facts as they are today; the issue changes them
+
+- id: control-plane-off-for-two-hours
+  question: >-
+    This is about another installation than the one you are connected to. I have to switch off
+    the machine of our only control plane for two hours. Inference nodes are on other machines.
+    Do the models keep running, can our apps still use them, and what happens when it is back?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/desired_state.yaml#events-recorded-while-disconnected-are-delivered-after-the-handshake
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: models-during-a-node-update
+  question: >-
+    I want to update the software of an inference node during the day. Do its models keep
+    answering meanwhile, or do I need a maintenance window?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/restarts.yaml#a-ready-replica-survives-a-restart-without-a-second-start
+  todo: >-
+    write the facts from the guides and the scenario

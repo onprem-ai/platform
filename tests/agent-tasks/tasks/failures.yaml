@@ -39,3 +39,51 @@
   source: README.md
   todo: >-
     write the facts from the error report
+
+- id: will-it-start-again-by-itself
+  question: >-
+    The model {model} crashed a few times. Does the platform start it again by itself, when is
+    the next try, and can I make it try now?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/automatic-restart.yaml#a-replica-that-keeps-dying-waits-15-minutes-then-an-hour-with-one-report
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: out-of-service-with-a-running-container
+  question: >-
+    The model {model} is out of service, but its container is still running. Why was it taken
+    out, and does it come back by itself?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/health.yaml#a-ready-replica-that-fails-six-observed-checks-is-demoted
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: waits-and-never-starts
+  question: >-
+    The model {model} has been waiting for an hour and does not start, but it does not fail
+    either. What is it waiting for, and what do I do?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/dependencies.yaml#a-replica-whose-every-unready-dependency-failed-is-blocked-until-one-moves
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: large-model-runs-out-of-time
+  question: >-
+    Our large model {model} fails at every start after the same time, while it is still loading.
+    What limit is that, and how do I give it more time?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/model_loading.yaml#model-loading-past-its-time-limit-fails-the-replica
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: gpu-memory-never-gets-free
+  question: >-
+    The new model waits for GPU memory, the old one is already stopped, and now neither answers.
+    What still holds the memory, and how do I get a model running again?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/gpus.yaml#a-drain-that-never-frees-the-gpu-fails-after-its-timeout-with-the-predecessor-stopped
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: what-happened-while-disconnected
+  question: >-
+    An inference node had no connection to the control plane for a while on {day} (UTC). What
+    happened to its models in that time? Is the record of it complete?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/desired_state.yaml#events-recorded-while-disconnected-are-delivered-after-the-handshake
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts

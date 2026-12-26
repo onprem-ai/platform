@@ -85,6 +85,10 @@ def test_every_measurement_belongs_to_a_task() -> None:
 
 def test_a_source_in_this_repository_exists() -> None:
     root = results.HERE.parents[1]
-    files = [task.source for task in run.load_tasks() if task.source.endswith(".md")]
+    sources = [task.source for task in run.load_tasks()]
+    files = [source for source in sources if source != "a user" and "://" not in source]
     assert files
-    assert [file for file in files if not (root / file).is_file()] == []
+    for source in files:
+        path, _, scenario = source.partition("#")
+        assert (root / path).is_file(), source
+        assert scenario in (root / path).read_text(), source

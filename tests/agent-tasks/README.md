@@ -5,7 +5,8 @@ agents do the tasks with the MCP endpoint and nothing else; a script compares th
 with the platform's own facts. A test says what the code must do. A task says whether an
 agent gets there, and what it costs: calls, characters read, tokens, seconds.
 
-The newest results are in [`results.md`](results.md).
+[`results.md`](results.md) shows which tasks the platform was optimized for, what that
+brought, and which come next.
 
 ## When to run them
 
@@ -49,7 +50,8 @@ tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
   `.dev-runtime/tmp/control-plane-root.pem`.
 - `opencode:MODEL` uses a model this platform serves, with an API gateway key.
 - For a platform on another machine, add `--control-plane` and `--inference-api`.
-- `--record` writes the results into `results.md`. Without it nothing in the repository
+- `--record` adds the results to `results.jsonl` and writes `results.md` from it. `--commit`
+  names the platform's commit with them. Without `--record` nothing in the repository
   changes.
 
 **It costs tokens.** One run of one task usually takes 5 to 40 seconds and 20,000 to 300,000
@@ -60,6 +62,21 @@ tokens. A small model that loses its way takes more.
 something, except what a task names in `allowed_changes`. A model asked through `opencode` does count as usage of the gateway key. The full
 answers and calls go to `runs/`, which git ignores: they hold the names of your machines and
 of your keys, not the keys.
+
+## Optimize a task
+
+1. Take one from the top of "Optimize next" in `results.md`.
+2. Measure it as it is, with `--record`. A task without a measurement from before the change
+   can never show what the change brought.
+3. Read the answers and calls in `runs/`: which calls were refused, repeated or not needed?
+4. Change the platform: a read, a name, a description, a skill, a guide.
+5. Measure again with `--record`, the same agents and the same `--day`.
+6. Add the change to the task's `optimized` list and run `run.py --write-page`.
+
+`results.jsonl` keeps every recorded measurement: add lines, never change the figures of an old
+one, also when a change made things worse. When a person has judged the answers "to read", move
+them to `right` in its line, or leave them out of both. New words in a question start a new
+history, because answers to another question do not compare.
 
 ## Verdicts
 
@@ -95,6 +112,9 @@ One entry in a file under `tasks/`, a file per group:
 - `allowed_changes` (optional): the changes the agent may really make, each as
   `<tool> <operation>`. Only what does no harm on any platform and needs no cleaning up, such as
   a join token. All other changes stay refused.
+- `optimized` (optional): the changes of the platform made so that agents do this task better,
+  each with `date`, `change` (the pull request) and `what`. Without it the task counts as not
+  optimized yet.
 - `later` (optional): what is missing before the task can run: a ticket's URL, a guide, a part
   of the runner. Such a task is listed and never run, and needs no `facts`. Whoever adds the
   missing part removes the key and writes the facts.

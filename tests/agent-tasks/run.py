@@ -29,37 +29,11 @@ from agents import CLIENTS
 from facts import Asked, NotRunnable
 from grading import grade, spanning
 from relay import Relay, Target
+from results import Measurement, Optimization, Task, append, write_page
 
 HERE = Path(__file__).resolve().parent
-RESULTS = HERE / "results.md"
-KEYS = {"id", "question", "source", "facts", "known_defect", "later", "allowed_changes"}
+KEYS = {"id", "question", "source", "facts", "known_defect", "later", "allowed_changes", "optimized"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
-RESULTS_HEAD = """# The latest results
-
-Written by `run.py --record`: the newest run of each task by each agent. Calls, characters
-read, tokens and seconds are medians over the runs. "To read" counts answers that hold every
-fact and name something more; a person decides. Tokens count differently per client.
-
-| Task | Agent | Right | To read | Calls | Refused | Characters read | Tokens | Seconds | Platform | Date |
-|---|---|---|---|---|---|---|---|---|---|---|
-"""
-
-
-@dataclass(frozen=True)
-class Task:
-    id: str
-    question: str
-    source: str
-    #: The name of the file under tasks/ that holds it.
-    group: str
-    #: The function in facts.py. Only a task for later has none.
-    facts: str = ""
-    known_defect: str | None = None
-    #: What is missing before this task can run.
-    later: str | None = None
-    #: The changes the agent may really make, each as "tool operation".
-    allowed_changes: tuple[str, ...] = ()
-
 
 @dataclass
 class Run:
@@ -86,7 +60,9 @@ def load_tasks() -> list[Task]:
             allowed = tuple(entry.get("allowed_changes", ()))
             if not entry.get("later") and not callable(getattr(fact_functions, name, None)):
                 raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {name!r}")
-            tasks.append(Task(**{**entry, "allowed_changes": allowed}, group=file.stem))
+            optimized = tuple(Optimization(**one) for one in entry.get("optimized", ()))
+            changed = {"allowed_changes": allowed, "optimized": optimized}
+            tasks.append(Task(**{**entry, **changed}, group=file.stem))
     twice = [name for name, count in Counter(task.id for task in tasks).items() if count > 1]
     if twice:
         raise SystemExit(f"Two tasks have the same id: {twice}")
@@ -151,20 +127,26 @@ def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int
     return run
 
 
-def _row(task: Task, agent: str, runs: list[Run], platform: str) -> str:
-    def median(values: list[float]) -> str:
-        return f"{statistics.median(values):,.0f}"
+def _measurement(task: Task, agent: str, runs: list[Run], platform: str) -> Measurement:
+    def median(values: list[float]) -> int:
+        return round(statistics.median(values))
 
     verdicts = Counter(run.verdict for run in runs)
-    defect = f" ([known defect]({task.known_defect}))" if task.known_defect else ""
-    cells = [
-        f"`{task.id}`", agent.split(":", 1)[1], f"{verdicts['right']} of {len(runs)}{defect}",
-        str(verdicts["read"]), median([len(run.calls) for run in runs]),
-        str(sum(run.count("refused") for run in runs)),
-        median([run.count("characters") for run in runs]), median([run.tokens for run in runs]),
-        median([run.seconds for run in runs]), platform, f"{dt.datetime.now(dt.UTC):%Y-%m-%d}",
-    ]  # fmt: skip
-    return f"| {' | '.join(cells)} |"
+    return Measurement(
+        date=f"{dt.datetime.now(dt.UTC):%Y-%m-%d}",
+        platform=platform,
+        task=task.id,
+        question_id=task.question_id,
+        agent=agent.split(":", 1)[1],
+        runs=len(runs),
+        right=verdicts["right"],
+        read=verdicts["read"],
+        refused=sum(run.count("refused") for run in runs),
+        calls=median([len(run.calls) for run in runs]),
+        characters=median([run.count("characters") for run in runs]),
+        tokens=median([run.tokens for run in runs]),
+        seconds=median([run.seconds for run in runs]),
+    )
 
 
 def _print_refused(runs: list[Run]) -> None:
@@ -181,19 +163,6 @@ def _print_refused(runs: list[Run]) -> None:
         print(*(f"  {count} x {what}" for what, count in refused.most_common(8)), sep="\n")
     if tried := Counter(call["tool"] for run in runs for call in run.calls if call["change"]):
         print(f"\nTried to change something: {dict(tried)}")
-
-
-def _record(rows: dict[tuple[str, str], str], order: list[str]) -> None:
-    kept: dict[tuple[str, str], str] = {}
-    if RESULTS.exists():
-        for line in RESULTS.read_text().splitlines():
-            if line.startswith("| `"):
-                task, agent = (cell.strip() for cell in line.split("|")[1:3])
-                kept[task.strip("`"), agent] = line
-    kept |= rows
-    # A task that is gone takes its results with it.
-    lines = [kept[key] for key in sorted(kept, key=lambda k: (order.index(k[0]), k[1])) if key[0] in order]
-    RESULTS.write_text(RESULTS_HEAD + "\n".join(lines) + "\n")
 
 
 def _key(environment_name: str, file: Path | None) -> str | None:
@@ -216,7 +185,9 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--ca-file", type=Path, help="the control plane's root certificate")
     parser.add_argument("--parallel", type=int, default=6, help="agents at the same time (default 6)")
     parser.add_argument("--time-limit", type=int, default=300, help="seconds one run may take (default 300)")
-    parser.add_argument("--record", action="store_true", help="write the results into results.md")
+    parser.add_argument("--record", action="store_true", help="add the results to results.jsonl and write results.md")
+    parser.add_argument("--commit", help="the platform's commit, to record with its version")
+    parser.add_argument("--write-page", action="store_true", help="write results.md again from the tasks and results.jsonl, and stop")
     return parser.parse_args()  # fmt: skip
 
 
@@ -225,6 +196,9 @@ def main() -> None:
     tasks = load_tasks()
     by_id = {task.id: task for task in tasks}
     order = list(by_id)
+    if arguments.write_page:
+        write_page(tasks)
+        return
     if unknown := set(arguments.task) - set(order):
         raise SystemExit(f"No such task: {sorted(unknown)}. --list shows them all.")
     groups = {task.group for task in tasks}
@@ -280,6 +254,8 @@ def main() -> None:
         return
 
     platform = target.version()
+    if arguments.commit:
+        platform += f", {arguments.commit}"
     out = HERE / "runs" / f"{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}"
     jobs = [
         (one, agent, out / f"{one.task.id}--{agent.replace(':', '-').replace('/', '-')}--{n}")
@@ -295,14 +271,16 @@ def main() -> None:
             print(f"{run.verdict:9} {run.task} {run.agent}: {len(run.calls)} calls, {run.count('characters'):,} characters, {run.seconds:.0f} s", flush=True)
             for reason in run.reasons[:4]:
                 print(f"          {reason[:200]}", flush=True)
-    rows: dict[tuple[str, str], str] = {}
-    for (task_id, agent), runs in grouped.items():
-        if counted := [run for run in runs if run.verdict not in ("no tools", "no answer")]:
-            rows[task_id, agent.split(":", 1)[1]] = _row(by_id[task_id], agent, counted, platform)
-    print(f"\n{RESULTS_HEAD.split(chr(10) * 2)[-1]}{chr(10).join(rows.values())}\n\nAnswers and calls: {out}")
+    measured = [
+        _measurement(by_id[task_id], agent, counted, platform)
+        for (task_id, agent), runs in grouped.items()
+        if (counted := [run for run in runs if run.verdict not in ("no tools", "no answer")])
+    ]
+    print(f"\nAnswers and calls: {out}")
     _print_refused([run for runs in grouped.values() for run in runs])
     if arguments.record:
-        _record(rows, order)
+        append(measured)
+        write_page(tasks)
 
 
 if __name__ == "__main__":

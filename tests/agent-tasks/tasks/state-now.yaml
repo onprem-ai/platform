@@ -3,6 +3,10 @@
   question: How much GPU memory is in use right now on each GPU, and how hot is each?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: gpu_state_now
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a short read of the live use of each node
 
 - id: temperature-alert-rules
   question: >-
@@ -10,6 +14,10 @@
     hold before each one fires? Give the rules' names.
   source: https://github.com/onprem-ai/platform/issues/195
   facts: temperature_alert_rules
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a short read of the alert rules
 
 - id: running-as-in-the-catalog
   question: >-
@@ -17,6 +25,10 @@
     was it edited at deploy? Name the deploy profile.
   source: https://github.com/onprem-ai/platform/issues/195
   facts: running_as_in_the_catalog
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a deploy keeps its files, and a read says what was edited
 
 - id: edits-of-a-deploy
   question: >-
@@ -24,3 +36,7 @@
     for that deploy, compared with the catalog, and which values were changed (old and new)?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: edits_of_a_deploy
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a deploy keeps its files, and a read gives the diff

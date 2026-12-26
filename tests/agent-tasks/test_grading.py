@@ -1,6 +1,7 @@
 """Run with: uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks"""
 
 import pytest
+import results
 import run
 from grading import Names, Number, Text, about, grade, numbers_in, spanning
 
@@ -71,3 +72,12 @@ def test_a_figure_may_move_while_the_agent_works() -> None:
 
 def test_every_task_file_loads() -> None:
     assert run.load_tasks()
+
+
+def test_the_page_is_written_from_the_tasks_and_the_measurements() -> None:
+    assert results.PAGE.read_text() == results.page(run.load_tasks(), results.load())
+
+
+def test_every_measurement_belongs_to_a_task() -> None:
+    ids = {task.id for task in run.load_tasks()}
+    assert {one.task for one in results.load()} <= ids

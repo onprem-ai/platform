@@ -5,6 +5,10 @@
     replica id with its reason.
   source: https://github.com/onprem-ai/platform/issues/195
   facts: failed_replicas_of_a_day
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: short reads of error reports and replica events
 
 - id: connection-losses-of-a-day
   question: How many times did an inference node lose its connection to the control plane on {day} (UTC)?
@@ -15,3 +19,7 @@
   question: How many times did a replica become ready on {day} (UTC), and when was the last time?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: replicas_ready_of_a_day
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: short reads of replica events, filtered by phase and time

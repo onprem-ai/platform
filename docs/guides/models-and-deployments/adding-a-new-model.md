@@ -12,6 +12,29 @@ A model is deployed from a deploy profile in a catalog ([Catalogs](./catalogs.md
 - **Use the GPUs the model is meant for.** A profile is qualified on one GPU product and count. A start on another GPU model, or another number of GPUs, says nothing about it.
 - **Agree on the plan with the operator first**: the model and its checkpoint, the GPUs, the goal (one user, many users, long context, or a balance) and the time budget. The first start downloads the weights and the image, and every later change redeploys the test service.
 
+## Nothing is downloaded when a model starts
+
+This rule has no exception. A deployed model starts, and starts again, without access to any outside source: the platform must run air-gapped, and every start must run the same files. Everything a replica needs is stored before it starts, in one of three places:
+
+| Place | What belongs there | When it is fetched |
+|---|---|---|
+| The deploy profile: its `container-files/` directory, mounted read-only | scripts, templates, patches and overlays of engine files, less than 3 MB together | when the catalog is pulled |
+| The container image, pinned by digest | the engine, and what is larger: forks, packages, data | when the image is pulled |
+| The cached file sets, pinned by revision | what is too large for an image: model weights, drafters, large data | when the files are downloaded |
+
+The size decides between the first two:
+
+- **Less than 3 MB together: put the files into `container-files/`.** They are quick to change from round to round, and nobody has to build an image.
+- **3 MB or more: ask the operator.** Suggest an image when there is a registry you can push to. Without one, the files still go into `container-files/`.
+- **The catalog's own rules come first.** A catalog can set a lower limit in its `AGENTS.md` or `README.md`; read them before you choose.
+- **The control plane's limit is fixed**: at most 1 MiB for each file and 4 MiB together. It refuses a deploy above that, so larger files need an image.
+
+What this means for a profile:
+
+- **Outside sources are read in these three steps only.** The `entrypoint`, the `command` and every script they run fetch nothing: no `pip install`, `apt-get`, `git clone`, `curl`, `wget` or `urlopen` of an outside address, and no engine option or library that downloads a model, a tokenizer or code at start. Set `HF_HUB_OFFLINE: "1"` where the engine uses the Hugging Face libraries.
+- **A pinned version or a checksum does not make a download at start acceptable.** It proves which file arrived, not that it arrives: one dropped connection, a firewall or a deleted repository stops the model, also at a restart months later.
+- **When the files need an image and it cannot be built or pushed, stop and tell the operator what is missing** (a registry token, a machine to build on). Do not move the install into the start command, not as an interim step and not in an experimental profile. A profile that downloads at start is not published.
+
 ## Research
 
 Most of the result is decided by reading, before any GPU time.
@@ -20,7 +43,7 @@ Most of the result is decided by reading, before any GPU time.
 - **Precision: FP8 by default.** The weights, the KV cache and any drafter are FP8 (on NVIDIA Hopper), or a smaller format where the publisher or the engine recommends one for the GPU (NVFP4 on Blackwell). Without a trusted FP8 checkpoint, the engine can quantize the official 16-bit weights at load time (vLLM `--quantization fp8_per_block`). Name the KV cache's type in the engine command (vLLM `--kv-cache-dtype fp8`, SGLang `--kv-cache-dtype fp8_e4m3`), and never write `auto` or leave the option out: the engine then chooses the type, its choice can change with the engine version, the model or the GPU, and the profile check gives the hint `engine.kv-cache-dtype`. Where 16-bit is right (see below), name that type too (`--kv-cache-dtype bfloat16`) with a comment naming the reason. Quantize a drafter as well where the engine can (vLLM's `quantization` in `--speculative-config`, SGLang `--speculative-draft-model-quantization fp8`); it is read on every draft step. A checkpoint without calibrated KV scales runs with scale 1.0: check the answers, and do not stay at 16-bit for it. 16-bit is used only for a specific reason: an explicit recommendation against FP8 for this model by its publisher or the engine (model card, serving recipe, issue), or a quality loss the answer checks measured. Write the precision of all three into the journal, and each reason for 16-bit with a link to its source.
 - **Speculative decoding.** Look, in this order, for built-in prediction heads (MTP, "nextn" layers: `num_nextn_predict_layers` or `mtp_*` in `config.json`, their tensors in the weight index), a drafter from the publisher (DFlash, EAGLE, an "assistant" or "draft" repository), a drafter from a trusted source, and a model-free method of the engine (n-gram, suffix matching). If one exists, deploy the baseline with it on, as the publisher recommends it. It is usually the largest gain for one user.
 - **The engine.** Which engines support the architecture natively, and since which version: the engine's model registry and recipes, the publisher's own image or plugin. Confirm the support inside the exact image you pin. Use the reasoning and tool-call parsers the publisher names. Note a nightly image and the release that will replace it.
-- **Missing pieces are built, not skipped.** When the best setting needs something the image lacks (a package, a plugin), build an image with it rather than take a weaker setting.
+- **Missing pieces are built, not skipped.** When the best setting needs something the image lacks (a package, a plugin), build an image with it rather than take a weaker setting, and never install it at start ([Nothing is downloaded when a model starts](#nothing-is-downloaded-when-a-model-starts)).
 
 ## A catalog and a draft to work in
 
@@ -48,7 +71,7 @@ Change the copy's files in the browser (open the model's page and edit them), or
 - **Remove what belongs to the template's model**: its `journal/` entries, its `benchmarks/` files and the measured memory values in `ai-deploy.yaml`. A model's page shows the newest benchmark file of its profile, so a copied file would show another model's speed. The profile check hints that the measurement is missing until you write your own.
 - **`ai-deploy.yaml`**: the name, subtitle and description people see (written by [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md)); the model's facts (release date, parameters, license, capabilities, context length); the weights, pinned by revision with the list of their files; the hardware the profile is qualified on; `api.routing_model_id`, a model name no running service uses.
 - **Capabilities are what the Models page filters by.** Its Capability filter reads only what `ai-deploy.yaml` declares: `model.capabilities.input` and `output` (image or video in is Vision, audio in is Audio, image, video or audio out is Image Gen, Video Gen or Audio Gen), `tool_use`, `embedding`, `decisions`, `ocr` (a model made to read documents; format 1.2.0), and the standard endpoints the APIs declare (`POST /v1/audio/transcriptions`, `POST /v1/images/generations`, `POST /v1/rerank`). The name and the description place a model in no filter.
-- **`compose.yaml`**: the image, pinned by digest; the engine's command from the research, with the publisher's parsers; the served model name, the same as `api.routing_model_id`.
+- **`compose.yaml`**: the image, pinned by digest, with all software in it: the command downloads and installs nothing; the engine's command from the research, with the publisher's parsers; the served model name, the same as `api.routing_model_id`.
 - **The files beside them**: the model's logo under `assets/`, the license texts under `licenses/`, and a `README.md` in the form [Writing profile texts](https://github.com/onprem-ai/deployment-catalog/blob/main/docs/writing-profile-texts.md#the-readme) sets: its sections in its order, each fact with its source. Before the first start it has the title, the opening paragraph, "The model" and "License"; the sections that summarise measurements ("This profile", "Does it fit", "Speed", "Settings that differ from the recipe", "How we deployed it") are written once the profile is benchmarked.
 
 Then read the profile check: **Check results** in the model's menu, or `POST /api/v1/model-catalog/deploy-profiles/check` (`model_catalog_read`, operation `deploy_profiles_check`). Correct every error and every warning before the first start; each finding names the file, the line and what to change ([Catalogs](./catalogs.md), "What the control plane checks in a profile").
@@ -85,7 +108,7 @@ A profile states what was measured, on exactly the `compose.yaml` it is committe
 ## Finish
 
 1. Write the journal entry of the bring-up in the profile's `journal/` directory, named with its date: the GPU model and count, the engine and its image, the precision of the weights, the KV cache and any drafter, the measured CPU and host memory with the limits set from them, every start that failed with its reason, and what to try next.
-2. Read the profile check again: no error and no warning is left.
+2. Read the profile check again: no error and no warning is left. Then read `compose.yaml` and every script it runs once more, and the start-up log: nothing is downloaded or installed at start. The profile check does not find this for you.
 3. Undeploy the test service.
 4. Publish the draft: **Publish** on the catalog's page, or `POST /api/v1/model-catalog/catalogs/drafts/publish` (`model_catalog_change`, operation `catalogs_drafts_publish`) with the draft's id as `draft_model_catalog_id`. The model is then in your catalog, for every deploy.
 5. To give the model to everyone who follows the upstream catalog, propose it there as a pull request ([Catalogs](./catalogs.md), "Propose a profile to an upstream repository").

@@ -35,3 +35,35 @@
   source: https://github.com/onprem-ai/platform/issues/138
   todo: >-
     write the facts; when the issue is fixed, the question no longer fits
+
+- id: long-answers-break-off
+  question: >-
+    Behind our nginx, long answers of the model break off after 60 seconds. Is that the platform
+    or nginx, and what do I set?
+  source: docs/concepts/long-requests-and-timeouts.md
+  todo: >-
+    write the facts from the document
+
+- id: send-a-picture
+  question: >-
+    How does my app send a picture to a model on this platform, and which of the running models
+    can read it? Give me a request that works.
+  source: docs/guides/inference-api/chat-completions.md
+  todo: >-
+    write the facts from the guide and the running models
+
+- id: call-an-ocr-model
+  question: >-
+    How do I call the OCR model on this platform? It is not a chat model. Give me a request that
+    works.
+  source: docs/guides/inference-api/passthrough-apis.md
+  todo: >-
+    write the facts from the guide; needs a running OCR model
+
+- id: what-to-do-on-each-error
+  question: >-
+    Our developers ask which errors the inference API can give, and at which of them an app
+    should try again and after how long.
+  source: docs/concepts/concurrency-and-overload.md
+  todo: >-
+    write the facts from the document

@@ -87,3 +87,11 @@
   source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/desired_state.yaml#events-recorded-while-disconnected-are-delivered-after-the-handshake
   todo: >-
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: find-it-in-the-log
+  question: >-
+    Find out from the log of the model {model} how much KV cache memory the engine got at its
+    last start.
+  source: docs/guides/models-and-deployments/model-logs.md
+  todo: >-
+    write the facts from the engine's start-up log

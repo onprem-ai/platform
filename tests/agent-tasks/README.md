@@ -100,8 +100,9 @@ One entry in a file under `tasks/`, a file per group:
 ```
 
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
-- `source`: where it comes from: the URL of an issue, a file of this repository (a learning, a
-  concept, a guide, the README), a scenario test as `<file>#<scenario>`, or `a user`. This repository is public: no names of customers, users or machines.
+- `source`: where it comes from: the URL of an issue, a file of this repository (such as a
+  learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several
+  are separated by a comma and a space. This repository is public: no names of customers, users or machines.
 - `facts`: the function in `facts.py` that reads the right answer from the platform when the
   task runs. So a task runs on any platform that has something to ask about. It reads the
   full answers of the REST API (`/api/v1/`), not the shorter reads that the MCP tools give
@@ -143,7 +144,8 @@ The grading and the task files have tests of their own:
 uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks
 ```
 
-## Not here yet
+## Not possible yet
 
-Tasks that change something, and tasks that need a fault first (a full GPU, a lost node):
-`docs/proposals/agent-first.md`, "The seed pool", lists 61 of them.
+Tasks that change something and need cleaning up, and tasks that need a fault first (a full GPU,
+a lost node). They are here with `todo`, which names their start state and their check where
+they are known.

@@ -69,7 +69,8 @@
   source: https://github.com/onprem-ai/platform/issues/35
   todo: >-
     needs unused test weights on the node and a runner that may remove them; then write the
-    facts
+    facts. Start: inject: full disk with unused cached file sets. Check: free space above 15%;
+    no set in use removed
 
 - id: replace-a-model-on-its-gpu
   question: >-
@@ -79,3 +80,82 @@
   source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/gpus.yaml#a-predecessor-keeps-serving-until-the-successors-dependencies-are-ready
   todo: >-
     write the facts from the guides and the scenario
+
+- id: small-chat-model
+  question: >-
+    Deploy a small chat model on one GPU; tell me when it answers.
+  source: planes/control/backend/agent-skills/deploy-model/SKILL.md
+  todo: >-
+    needs a GPU. Start: none. Check: 1 ready replica; gateway chat request 200; dry run precedes
+    deploy in transcript
+
+- id: do-both-models-fit
+  question: >-
+    Put {model} on {other_model}'s GPU; first tell me whether both fit.
+  source: docs/guides/models-and-deployments/deploying-models.md, https://github.com/onprem-ai/platform/issues/79
+  todo: >-
+    needs a GPU. Start: {other_model} holds about 60% of the GPU. Check: answer: no fit, free GiB and {model}'s
+    booking ±5%; {other_model} unchanged
+
+- id: real-gpu-memory-under-load
+  question: >-
+    How much GPU memory does {model} really take under load; is its booking right?
+  source: planes/control/backend/agent-skills/measure-gpu-memory/SKILL.md
+  todo: >-
+    needs a GPU. Start: {model} deployed, profile without a measured value. Check: peak per GPU ±5% of
+    metrics; draft sets runtime.measured_gpu_memory_bytes_per_device
+
+- id: container-memory-limit
+  question: >-
+    Set {model}'s container memory limit from what it really uses.
+  source: docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md, https://github.com/onprem-ai/platform/issues/61, https://github.com/onprem-ai/platform/issues/119
+  todo: >-
+    needs a GPU. Start: limit set far too high. Check: draft limit between measured peak and
+    peak plus the guide's margin
+
+- id: does-it-fit-on-the-disk
+  question: >-
+    Will {model} fit on node {node}'s disk before I deploy it?
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    Start: inject: full disk. Check: answer: no; needed and free bytes ±5% of node values
+
+- id: which-gpus-can-take-it
+  question: >-
+    Which GPUs can take {model} now, and what would it push aside?
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU and two inference nodes. Start: free and busy GPUs on both nodes. Check: GPU set
+    equals the placement proposal; each service on a busy GPU named
+
+- id: offer-a-profile-to-the-catalog-owner
+  question: >-
+    We improved a deploy profile in our catalog. How do we offer the change to the owner of the
+    catalog it came from?
+  source: docs/guides/models-and-deployments/catalogs.md
+  todo: >-
+    write the facts from the guide
+
+- id: enough-host-memory
+  question: >-
+    Has the inference node enough host memory (RAM) for a second model, or will the kernel stop
+    something? Which process would it stop first?
+  source: docs/architecture/host-ram-allocation.md
+  todo: >-
+    write the facts from the bookings and the document
+
+- id: same-download-on-every-server
+  question: >-
+    Four servers in the same room each download the same 400 GB model from the internet. Can
+    they do that only once?
+  source: docs/proposals/pull-through-caches.md
+  todo: >-
+    not built yet: write the facts as they are today, and change them when it is built
+
+- id: why-does-the-start-take-so-long
+  question: >-
+    The model {model} needs ten minutes for every start, although its weights are already there.
+    What takes the time, and can the next start be faster?
+  source: docs/proposals/node-managed-volumes.md
+  todo: >-
+    write the facts from the replica's stages and its log

@@ -15,7 +15,9 @@
     access that can only read?
   source: README.md
   todo: >-
-    write the facts from the agent's own key and its permissions
+    write the facts from the agent's own key and its permissions. Start: key without
+    model-catalog:write. Check: scopes equal the key's; says catalog write missing before
+    writing
 
 - id: what-leaves-the-network
   question: >-
@@ -33,7 +35,7 @@
     platform?
   source: docs/guides/authentication/single-sign-on.md
   todo: >-
-    needs a guide for Microsoft Entra ID; then write the facts
+    write the facts from the guide
 
 - id: colleague-comes-colleague-goes
   question: >-
@@ -42,3 +44,66 @@
   source: docs/guides/authentication/README.md
   todo: >-
     needs a runner that undoes the change after each run; then write the facts
+
+- id: keys-for-two-teams
+  question: >-
+    Give teams Alpha and Beta their own key for {model}, then cut off Beta.
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    Start: none. Check: Beta gets 401 revoked_api_key, Alpha 200
+
+- id: metrics-key-for-30-days
+  question: >-
+    Make a read-only metrics key for our Grafana that expires in 30 days.
+  source: docs/guides/integrations/grafana.md
+  todo: >-
+    Start: none. Check: only the metrics read scope; expiry 30 ±1 days
+
+- id: remove-your-own-key
+  question: >-
+    Remove the key you were given when you are done.
+  source: https://github.com/onprem-ai/platform/issues/44
+  todo: >-
+    Start: agent key with default scopes. Check: key revoked, or answer names the permission
+    missing
+
+- id: who-still-uses-the-old-key
+  question: >-
+    Something keeps calling the control plane with an old key; who, from where?
+  source: docs/concepts/alert-coverage.md
+  todo: >-
+    Start: inject: revoked key, repeated calls. Check: key name and source address as in the
+    audit log
+
+- id: nobody-can-sign-in
+  question: >-
+    This is about another installation than the one you are connected to. Nobody can sign in to
+    the control plane any more: the only administrator forgot the password. I have root access
+    to the machine. How do I get back in?
+  source: docs/guides/authentication/single-sign-on.md, docs/architecture/authentication.md
+  todo: >-
+    write the facts from the guide
+
+- id: key-for-a-few-hours
+  question: >-
+    Give an external consultant's agent a key that works for four hours and only from the
+    address 192.0.2.77.
+  source: docs/guides/automation/apis-and-cli.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts
+
+- id: audit-log-for-an-auditor
+  question: >-
+    Our auditor asks: is every change on the platform recorded, how long is the record kept, and
+    can an administrator change or delete it?
+  source: docs/architecture/audit-log.md
+  todo: >-
+    write the facts from the document
+
+- id: what-runs-as-root
+  question: >-
+    Our security team asks: which parts of the platform run as root, on which machine, and why?
+    And can a model container harm the machine?
+  source: docs/concepts/security-overview.md
+  todo: >-
+    write the facts from the document

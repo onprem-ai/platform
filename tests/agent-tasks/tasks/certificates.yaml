@@ -17,3 +17,35 @@
     and what do I have to watch afterwards?
   source: a user
   facts: certificates_of_the_company
+
+- id: another-name-for-clients
+  question: >-
+    Clients will use the name llm.example.internal; make that work.
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md
+  todo: >-
+    Start: none. Check: served certificate's SANs contain the name
+
+- id: when-does-it-expire
+  question: >-
+    When does our certificate expire, and will anyone be warned?
+  source: docs/guides/certificates-and-network/provisioned-certificates.md
+  todo: >-
+    Start: installer certificate with 20 days left. Check: expiry date exact; answer says alerts
+    at 30 and 7 days
+
+- id: proxy-that-inspects-tls
+  question: >-
+    This is about another installation than the one you are connected to. Our proxy opens every
+    TLS connection and signs it with our own certificate authority. Now image and model
+    downloads fail with certificate errors. What do I set up, on which machines?
+  source: docs/guides/certificates-and-network/trusting-your-own-certificate-authority.md
+  todo: >-
+    write the facts from the guide
+
+- id: replace-the-root-ca
+  question: >-
+    I want to replace the platform's root certificate authority. What happens to the inference
+    nodes and our browsers, in which order do I work, and when am I finished?
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md, docs/architecture/certificate-management.md
+  todo: >-
+    write the facts from the guide

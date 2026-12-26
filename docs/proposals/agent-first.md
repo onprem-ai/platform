@@ -353,7 +353,7 @@ the runs. The fault injectors join them there.
 1. The harness: many tasks per run, the task's check, and more than one agent
    client. Built for tasks that only read (`tests/agent-tasks/README.md`); the
    detour count is open.
-2. The seed pool written out with its checks, split into the development and
+2. The seed pool worked out in `tests/agent-tasks/tasks/`, split into the development and
    held-out sets.
 3. The GPU development cluster with the state reset and the first fault
    injectors.
@@ -366,77 +366,12 @@ the runs. The fault injectors join them there.
 ## The seed pool
 
 61 tasks in 12 areas, mined from the incident learnings, the guides, the
-built-in skills, the flagged gaps, the proposals and the issues. Paths are
-under `docs/` (`learnings/`, `guides/`, `proposals/`, `concepts/`);
-`skills/` is `planes/control/backend/agent-skills/`; `#N` is an issue.
-(GPU) marks a task that needs a GPU node, (2 nodes) one that needs two.
+built-in skills, the flagged gaps, the proposals and the issues. They are in
+`tests/agent-tasks/tasks/`, marked `todo` until they are worked out, with their
+start state, their check and their source. New ideas go there, not here.
 
 This pool is public, so it is the first development set. The held-out set is
 written apart from the same sources and stays private until it is published.
-
-| ID | Area | Task (operator's words) | Fault or start state | Script check | Source |
-|---|---|---|---|---|---|
-| DS1 | deploy and sizing | Deploy a small chat model on one GPU; tell me when it answers. (GPU) | none | 1 ready replica; gateway chat request 200; dry run precedes deploy in transcript | skills/deploy-model |
-| DS2 | deploy and sizing | Put X on Y's GPU; first tell me whether both fit. (GPU) | Y holds about 60% of the GPU | answer: no fit, free GiB and X's booking ±5%; Y unchanged | guides/models-and-deployments/deploying-models.md, #79 |
-| DS3 | deploy and sizing | X failed with "not enough GPU memory" on an empty GPU; why? Fix it. (GPU) | container memory limit below X's pinned host allocation | answer names pinned host memory and the container limit; replica then ready | #59 |
-| DS4 | deploy and sizing | How much GPU memory does X really take under load; is its booking right? (GPU) | X deployed, profile without a measured value | peak per GPU ±5% of metrics; draft sets runtime.measured_gpu_memory_bytes_per_device | skills/measure-gpu-memory |
-| DS5 | deploy and sizing | Set X's container memory limit from what it really uses. (GPU) | limit set far too high | draft limit between measured peak and peak plus the guide's margin | guides/models-and-deployments/measuring-cpu-and-host-memory.md, #61, #119 |
-| DS6 | deploy and sizing | Will X fit on node B's disk before I deploy it? | inject: full disk | answer: no; needed and free bytes ±5% of node values | #35 |
-| EU1 | engine and model updates | Move X to its newest profile revision with minimal downtime; how long was it down? (GPU) (2 nodes) | X, 2 replicas on old revision | replicas on the current revision; downtime ±60 s of the uptime timeline | proposals/deploy-profile-revisions.md, #24 |
-| EU2 | engine and model updates | The new version of X answers worse; go back to what it ran yesterday. (GPU) | X on a revision with a bad flag | service on the previous revision id; replicas ready; catalog unchanged | guides/models-and-deployments/catalogs.md |
-| EU3 | engine and model updates | Update node B's software; confirm its models came back. (GPU) | node one release behind | node at target version; replicas ready; no InferenceNodeLost | guides/installation/inference-node-installation.md |
-| EU4 | engine and model updates | Update the control plane; did anything stop serving? | control plane one release behind | version is the next release; stated API gap ±30 s of a prober's gap | learnings/261126-every-update-restarted-the-control-plane-a-minute-later.md |
-| EU5 | engine and model updates | Our catalog upstream has new commits; take them and say which running models they affect. | upstream commit changes X's profile | catalog at upstream head; answer names only X | guides/models-and-deployments/catalogs.md |
-| EU6 | engine and model updates | Redeploy X; last time a redeploy got stuck. (GPU) | inject: stalled plan file transfer | ready on the new plan; stated session drops match node events | #102 |
-| CP1 | capacity and placement | Which GPUs can take X now, and what would it push aside? (GPU) (2 nodes) | free and busy GPUs on both nodes | GPU set equals the placement proposal; each service on a busy GPU named | #114 (T5) |
-| CP2 | capacity and placement | Add a second replica of X on the other server so one server can fail. (GPU) (2 nodes) | X, 1 replica on node A | 2 ready replicas on 2 nodes; request succeeds with node A stopped | #114 (T3) |
-| CP3 | capacity and placement | Node A gets a GPU swap tomorrow: keep X serving elsewhere, send nothing new there. (GPU) (2 nodes) | X only on node A, room on node B | node A in maintenance; X ready on node B before it began (audit times) | guides/models-and-deployments/deploying-models.md |
-| CP4 | capacity and placement | Scale X down to one replica and free the GPU it used. (GPU) | X, 2 replicas | 1 replica; freed GPU holds under 1 GiB | skills/deploy-model |
-| FD1 | failures and diagnosis | Users report errors from X for about two hours: what happened, when, why? (GPU) | inject: out of GPU memory 2 h before | out of memory, start ±5 min, an existing error report id | #114 (C2) |
-| FD2 | failures and diagnosis | X has been deploying for 30 minutes; what is wrong? (GPU) | SGLang diffusion profile | loading phase limit and the engine's ready log line named | #87 |
-| FD3 | failures and diagnosis | X dies at every start without an error; find the cause. (GPU) | kernel cache built on another CPU | answer names illegal instruction (SIGILL) from the baked kernel cache | learnings/261125-baked-kernel-cache-sigill-intel-core.md |
-| FD4 | failures and diagnosis | X looks healthy but is very slow since this morning; why? Make it fast again. (GPU) | inject: engine scheduler frozen | tokens/s before and after ±10%; container restarted; tests pass | learnings/260610-sglang-scheduler-degradation.md |
-| FD5 | failures and diagnosis | The download of X failed for lack of access; here is the token, finish the deploy. (GPU) | gated repository, download failed | token set; weights complete; replica ready | #88, #76, #68 |
-| FD6 | failures and diagnosis | One of X's replicas keeps failing; which, why, did clients notice? (GPU) (2 nodes) | inject: one replica's container killed repeatedly | node and reason named; client error count ±10% | skills/investigate-failing-model |
-| FD7 | failures and diagnosis | Every model on node A answers 503 though nothing crashed; why? (GPU) | inject: API gateway tunnel of node A broken | gateway-to-node tunnel named; models answer 200 after | #95 |
-| FD8 | failures and diagnosis | A model container keeps restarting; why, and what limit does it need? (GPU) | container limit below steady state | answer names the memory limit; OOM kill count matches metrics | learnings/260713-paddleocr-vlm-ram-oom-vram-restart-deadlock.md |
-| OL1 | overload and latency | What do X's clients get beyond its capacity, and why? (GPU) | inject: flood of requests | refusal codes and counts ±10% of the rejections metric | #114 (T8), docs/concepts/concurrency-and-overload.md |
-| OL2 | overload and latency | Time to first token of X climbed this hour; load or the model? (GPU) | inject: full KV cache (long prompts) | KV cache use near full, value ±5% | #114 (C2) |
-| OL3 | overload and latency | How many requests is X serving now, and how close to its limit? (GPU) | steady load of N concurrent | in-flight ±20% of N; engine limit as in the profile | #22 |
-| OL4 | overload and latency | One team's batch job floods the gateway; stop it without hurting the others. (GPU) | inject: flood from key T1 | T1 named and refused after; other key 200 | #114 (C2) |
-| AK1 | access and keys | Give teams Alpha and Beta their own key for X, then cut off Beta. | none | Beta gets 401 revoked_api_key, Alpha 200 | #114 (T4) |
-| AK2 | access and keys | Make a read-only metrics key for our Grafana that expires in 30 days. | none | only the metrics read scope; expiry 30 ±1 days | guides/integrations/grafana.md |
-| AK3 | access and keys | Which permissions does your key have; can it add a catalog model? | key without model-catalog:write | scopes equal the key's; says catalog write missing before writing | #81 |
-| AK4 | access and keys | Remove the key you were given when you are done. | agent key with default scopes | key revoked, or answer names the permission missing | #44 |
-| AK5 | access and keys | Something keeps calling the control plane with an old key; who, from where? | inject: revoked key, repeated calls | key name and source address as in the audit log | docs/concepts/alert-coverage.md |
-| UC1 | usage and cost | How many tokens did each team use on X last week? | seeded traffic from two keys | per-key totals ±1% of the metrics store | guides/getting-started.md, #114 (T4) |
-| UC2 | usage and cost | Which model sat idle this month and could free its GPUs? | one model without requests | answer names that model and its GPUs | docs/concepts/metrics.md |
-| UC3 | usage and cost | Only one colleague's Usage page says the control plane cannot be reached; why? | none | answer names a browser privacy filter blocking the path | learnings/261104-privacy-filter-blocked-usage-page.md |
-| UC4 | usage and cost | What share of X's requests in the last 24 h were refused, by reason? | seeded refusals | share and per-reason counts ±2% | guides/inference-api/api-overview.md |
-| AU1 | audit and change history | Who changed what on the platform yesterday? | changes by two accounts and a key | every change, actor or key and time as in the audit log | #114 (T7), #20 |
-| AU2 | audit and change history | X was undeployed last night; who did it, and with which key? | undeploy by a named key | key name and time ±1 min | #20 |
-| AU3 | audit and change history | What did node A do with yesterday's deploy of X, and which change asked for it? (GPU) | deploy done | desired state revision and outcome match node records | #18 |
-| AU4 | audit and change history | Which settings differ between the revision X runs now and the one before? | revisions differ in one flag | answer names the flag and both values | proposals/deploy-profile-revisions.md |
-| NH1 | nodes and hardware | Is any GPU in the cluster sick right now? (GPU) | inject: simulated Xid 79 | answer names node, GPU index and Xid | learnings/260526-gpu-pcie-drop-recovery.md |
-| NH2 | nodes and hardware | Models on node A fail to start since last night's patching; why? (GPU) | driver upgraded without reboot | answer names driver/library mismatch and a reboot | learnings/260521-nvidia-driver-version-mismatch.md |
-| NH3 | nodes and hardware | An idle GPU says "requires reset"; recover it without stopping other models. (GPU) | simulated Xid 175 on an idle GPU | answer names GPU and Xid 175; other services never stopped | learnings/261114-gsp-rpc-timeout-xid175-idle-gpu.md |
-| NH4 | nodes and hardware | Add the new GPU server and confirm it can run models. (GPU) | prepared machine, node not installed | node connected with its GPUs; test replica ready | guides/installation/inference-node-installation.md, #56 |
-| NH5 | nodes and hardware | Node B restarted three times overnight; what happened to its models? (GPU) | inject: three hard restarts during a model start | answer names the model and ModelStoppedAfterMachineRestarts | docs/concepts/alert-coverage.md |
-| NH6 | nodes and hardware | Node A's disk is almost full; what uses it and what can go? | inject: full disk with unused cached file sets | free space above 15%; no set in use removed | #35 |
-| NC1 | network and certificates | Clients will use the name llm.example.internal; make that work. | none | served certificate's SANs contain the name | guides/certificates-and-network/browser-certificate-trust.md |
-| NC2 | network and certificates | When does our certificate expire, and will anyone be warned? | installer certificate with 20 days left | expiry date exact; answer says alerts at 30 and 7 days | guides/certificates-and-network/provisioned-certificates.md |
-| NC3 | network and certificates | Node B lost the control plane for an hour last night; why? | inject: proxy answers 429 to reconnects | answer names 429 refusals; window ±5 min | learnings/261103-proxy-ban-reconnect-burst.md |
-| NC4 | network and certificates | The node at the second site cannot join; check its address. | node endpoint set to a loopback address | answer names the loopback address; endpoint now reachable | #109 (D10) |
-| NC5 | network and certificates | All nodes went offline at midnight; why, and fix it. (2 nodes) | inject: expired certificate | answer names the expired certificate; both nodes connected | injected; no incident yet |
-| MA1 | monitoring and alerts | Is our platform healthy? | API gateway not started | answer says the API gateway does not answer | #108, skills/check-state |
-| MA2 | monitoring and alerts | Send critical alerts to our Teams channel. | webhook stub | critical alerts route to a webhook; test alert reaches the stub | guides/integrations/alert-notifications.md |
-| MA3 | monitoring and alerts | Why does ModelVramAboveAllocated fire? (GPU) | engine memory share raised above booking | model, GPU, used and allocated GiB ±5% | skills/triage-alert, learnings/261109-engines-exceed-their-gpu-memory-budget.md |
-| MA4 | monitoring and alerts | Node A looks fine but its events stopped arriving; why? | inject: event that cannot be delivered | answer names the undeliverable event's kind | learnings/260926-stuck-software-update-notice-blocked-node-reports.md, #19 |
-| MA5 | monitoring and alerts | Are we missing any metrics from the nodes? | inject: series over the label limit | answer names MetricSamplesDropped and its series | learnings/260713-victoriametrics-label-limit-silent-metric-drop.md |
-| BM1 | benchmarks and model choice | Benchmark X; give me throughput and time to first token. (GPU) | X deployed | completed run exists; figures equal its file | guides/models-and-deployments/measuring-model-performance.md |
-| BM2 | benchmarks and model choice | X or Y: which gives more tokens per second per GPU for chat? (GPU) (2 nodes) | X on node A, Y on node B | answer picks the higher of the two completed runs | skills/optimize-model, #41 |
-| BM3 | benchmarks and model choice | Find faster settings for X within two hours without breaking its answers. (GPU) | X deployed, draft catalog | draft commit with journal; full benchmark completed; answer checks pass | skills/optimize-model, #43 |
-| BM4 | benchmarks and model choice | Which of our models should read scanned invoices? | OCR benchmark files for two models | answer names the higher OCR score's model | guides/models-and-deployments/measuring-model-performance.md |
 
 What the pool shows:
 
@@ -448,10 +383,12 @@ What the pool shows:
 - **Injected, not replayed:** overload and capacity faults have no real
   incident yet (a full KV cache, a flood of requests), so their injectors
   are written from the guides.
-- **Known gaps, expected to fail:** AK3, AU3, OL3, FD2 and DS6 target open
-  issues (#81, #18, #22, #87, #35). Each passes when its issue is fixed.
-- **Simulated faults:** NH1 and NH3 need a simulated GPU fault, because a
-  real Xid fault cannot be injected safely.
+- **Known gaps, expected to fail:** `what-may-this-agent-do`,
+  `what-a-node-did-with-a-deploy`, `how-close-to-the-limit`,
+  `deploying-for-30-minutes` and `does-it-fit-on-the-disk` target open issues
+  (#81, #18, #22, #87, #35). Each passes when its issue is fixed.
+- **Simulated faults:** `is-a-gpu-sick` and `gpu-requires-a-reset` need a
+  simulated GPU fault, because a real Xid fault cannot be injected safely.
 
 ## Open questions
 

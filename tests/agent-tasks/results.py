@@ -101,7 +101,10 @@ def _origin(source: str) -> str:
         return f"[scenario]({'../../' + path}): {scenario.replace('-', ' ')}"
     if source.endswith(".md"):
         folder = source.split("/")[1] if source.startswith("docs/") else ""
-        kind = {"learnings": "learning", "concepts": "concept"}.get(folder, "guide")
+        kind = {
+            "learnings": "learning", "concepts": "concept", "architecture": "architecture",
+            "proposals": "proposal", "": "skill",
+        }.get(folder, "guide")  # fmt: skip
         return f"[{'README' if source == 'README.md' else kind}](../../{source})"
     return source
 
@@ -224,14 +227,15 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         parts += ["## Waiting", _table(["Task", "What is missing"], rows)]
     if ideas:
         rows = [
-            [f"`{task.id}`", " ".join(task.question.split()), _origin(task.source),
+            [f"`{task.id}`", task.group, " ".join(task.question.split()),
+             ", ".join(_origin(one) for one in task.source.split(", ")),
              " ".join((task.todo or "").split())]
             for task in ideas
         ]  # fmt: skip
         parts += [
             "## To do",
             "Ideas for tasks that nobody has worked out yet.",
-            _table(["Task", "Question", "Origin", "What is to do"], rows),
+            _table(["Task", "Group", "Question", "Origin", "What is to do"], rows),
         ]
     return "\n\n".join(parts) + "\n"
 

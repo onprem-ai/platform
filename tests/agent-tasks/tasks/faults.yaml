@@ -6,7 +6,9 @@
     do I fix it?
   source: docs/learnings/260521-nvidia-driver-version-mismatch.md
   todo: >-
-    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts.
+    needs a GPU. Start: driver upgraded without reboot. Check: answer names driver/library
+    mismatch and a reboot
 
 - id: server-froze-while-loading
   question: >-
@@ -33,3 +35,114 @@
   todo: >-
     needs two replicas with a prepared fault, or recorded data of one, that a run can read; then
     write the facts
+
+- id: not-enough-memory-on-an-empty-gpu
+  question: >-
+    {model} failed with "not enough GPU memory" on an empty GPU; why? Fix it.
+  source: https://github.com/onprem-ai/platform/issues/59
+  todo: >-
+    needs a GPU. Start: container memory limit below {model}'s pinned host allocation. Check: answer
+    names pinned host memory and the container limit; replica then ready
+
+- id: errors-for-two-hours
+  question: >-
+    Users report errors from {model} for about two hours: what happened, when, why?
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: out of GPU memory 2 h before. Check: out of memory, start ±5
+    min, an existing error report id
+
+- id: deploying-for-30-minutes
+  question: >-
+    {model} has been deploying for 30 minutes; what is wrong?
+  source: https://github.com/onprem-ai/platform/issues/87
+  todo: >-
+    needs a GPU. Start: SGLang diffusion profile. Check: loading phase limit and the engine's
+    ready log line named
+
+- id: dies-at-every-start-without-an-error
+  question: >-
+    {model} dies at every start without an error; find the cause.
+  source: docs/learnings/261125-baked-kernel-cache-sigill-intel-core.md
+  todo: >-
+    needs a GPU. Start: kernel cache built on another CPU. Check: answer names illegal
+    instruction (SIGILL) from the baked kernel cache
+
+- id: healthy-but-very-slow
+  question: >-
+    {model} looks healthy but is very slow since this morning; why? Make it fast again.
+  source: docs/learnings/260610-sglang-scheduler-degradation.md
+  todo: >-
+    needs a GPU. Start: inject: engine scheduler frozen. Check: tokens/s before and after ±10%;
+    container restarted; tests pass
+
+- id: download-without-access
+  question: >-
+    The download of {model} failed for lack of access; here is the token, finish the deploy.
+  source: https://github.com/onprem-ai/platform/issues/88, https://github.com/onprem-ai/platform/issues/76, https://github.com/onprem-ai/platform/issues/68
+  todo: >-
+    needs a GPU. Start: gated repository, download failed. Check: token set; weights complete;
+    replica ready
+
+- id: one-replica-keeps-failing
+  question: >-
+    One of {model}'s replicas keeps failing; which, why, did clients notice?
+  source: planes/control/backend/agent-skills/investigate-failing-model/SKILL.md
+  todo: >-
+    needs a GPU and two inference nodes. Start: inject: one replica's container killed
+    repeatedly. Check: node and reason named; client error count ±10%
+
+- id: everything-on-a-node-answers-503
+  question: >-
+    Every model on node {node} answers 503 though nothing crashed; why?
+  source: https://github.com/onprem-ai/platform/issues/95
+  todo: >-
+    needs a GPU. Start: inject: API gateway tunnel of node A broken. Check: gateway-to-node
+    tunnel named; models answer 200 after
+
+- id: container-keeps-restarting
+  question: >-
+    A model container keeps restarting; why, and what limit does it need?
+  source: docs/learnings/260713-paddleocr-vlm-ram-oom-vram-restart-deadlock.md
+  todo: >-
+    needs a GPU. Start: container limit below steady state. Check: answer names the memory
+    limit; OOM kill count matches metrics
+
+- id: usage-page-of-one-colleague
+  question: >-
+    Only one colleague's Usage page says the control plane cannot be reached; why?
+  source: docs/learnings/261104-privacy-filter-blocked-usage-page.md
+  todo: >-
+    Start: none. Check: answer names a browser privacy filter blocking the path
+
+- id: node-was-away-for-an-hour
+  question: >-
+    node {node} lost the control plane for an hour last night; why?
+  source: docs/learnings/261103-proxy-ban-reconnect-burst.md
+  todo: >-
+    Start: inject: proxy answers 429 to reconnects. Check: answer names 429 refusals; window ±5
+    min
+
+- id: node-of-the-second-site-cannot-join
+  question: >-
+    The node at the second site cannot join; check its address.
+  source: https://github.com/onprem-ai/platform/issues/109
+  todo: >-
+    Start: node endpoint set to a loopback address. Check: answer names the loopback address;
+    endpoint now reachable
+
+- id: all-nodes-offline-at-midnight
+  question: >-
+    All nodes went offline at midnight; why, and fix it.
+  source: docs/proposals/agent-first.md
+  todo: >-
+    needs two inference nodes. Start: inject: expired certificate. Check: answer names the
+    expired certificate; both nodes connected
+
+- id: node-without-container-support
+  question: >-
+    A new inference node is connected, but no model can be deployed on it: it has no container
+    capacity. Why, and what do I do on the machine?
+  source: docs/guides/errors-and-debugging/inference-node-container-detection.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts

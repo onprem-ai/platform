@@ -97,7 +97,8 @@
   source: README.md
   todo: >-
     needs two inference nodes and a runner that undoes the change after each run; then write the
-    facts
+    facts. needs a GPU and two inference nodes. Start: {model}, 1 replica on node A. Check: 2 ready
+    replicas on 2 nodes; request succeeds with node A stopped
 
 - id: new-version-without-a-gap
   question: >-
@@ -106,7 +107,9 @@
   source: https://github.com/onprem-ai/platform/issues/24
   todo: >-
     needs two inference nodes and a runner that undoes the change after each run; then write the
-    facts; until the issue is done, the replicas have to be moved one by one
+    facts; until the issue is done, the replicas have to be moved one by one. needs a GPU and
+    two inference nodes. Start: {model}, 2 replicas on old revision. Check: replicas on the current
+    revision; downtime ±60 s of the uptime timeline
 
 - id: compare-two-versions-side-by-side
   question: >-
@@ -116,3 +119,19 @@
   todo: >-
     needs two inference nodes and a runner that undoes the change after each run; then write the
     facts
+
+- id: gpu-swap-tomorrow
+  question: >-
+    node {node} gets a GPU swap tomorrow: keep {model} serving elsewhere, send nothing new
+    there.
+  source: docs/guides/models-and-deployments/deploying-models.md
+  todo: >-
+    needs a GPU and two inference nodes. Start: {model} only on node A, room on node B. Check: node A
+    in maintenance; {model} ready on node B before it began (audit times)
+
+- id: scale-down-to-one-replica
+  question: >-
+    Scale {model} down to one replica and free the GPU it used.
+  source: planes/control/backend/agent-skills/deploy-model/SKILL.md
+  todo: >-
+    needs a GPU. Start: {model}, 2 replicas. Check: 1 replica; freed GPU holds under 1 GiB

@@ -34,3 +34,95 @@
   source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/restarts.yaml#a-ready-replica-survives-a-restart-without-a-second-start
   todo: >-
     write the facts from the guides and the scenario
+
+- id: weights-already-on-the-machine
+  question: >-
+    The weights of the model {model} are already on a disk of the inference node. How do I use
+    them, so that nothing is downloaded again?
+  source: docs/guides/machine-administration/data-directories.md
+  todo: >-
+    write the facts from the guide
+
+- id: weights-to-another-disk
+  question: >-
+    This is about another installation than the one you are connected to. The system disk of an
+    inference node is too small. I want to have the model weights on /data, without downloading
+    them again. What exactly do I do, with the commands?
+  source: docs/guides/machine-administration/data-directories.md
+  todo: >-
+    write the facts from the guide
+
+- id: node-to-another-control-plane
+  question: >-
+    This is about another installation than the one you are connected to. I want to move an
+    inference node from our test control plane to the productive one and keep its downloaded
+    weights. What exactly do I do, with the commands?
+  source: docs/guides/installation/adding-or-moving-an-inference-node.md
+  todo: >-
+    write the facts from the guide
+
+- id: remove-a-node-completely
+  question: >-
+    This is about another installation than the one you are connected to. An inference node goes
+    back to the leasing company. How do I remove the platform and all its data from the machine,
+    and what do I do in the control plane?
+  source: docs/guides/installation/inference-node-installation.md
+  todo: >-
+    write the facts from the guide
+
+- id: platform-in-virtual-machines
+  question: >-
+    This is about another installation than the one you are connected to. We only have Proxmox.
+    How do I install the platform there, with the GPUs in a virtual machine?
+  source: docs/guides/installation/installing-on-proxmox-ve.md
+  todo: >-
+    write the facts from the guide
+
+- id: whose-containers-are-these
+  question: >-
+    I see many containers on our machines. Which ones belong to the platform, which ones are
+    models, and which may I stop?
+  source: docs/guides/machine-administration/platform-containers.md
+  todo: >-
+    write the facts from the guide
+
+- id: second-control-plane-machine
+  question: >-
+    This is about another installation than the one you are connected to. One control plane
+    machine is a risk for us. How do I add a second one, what do the inference nodes and our
+    apps have to know, and what still depends on a single machine?
+  source: docs/architecture/network-requirements.md, docs/architecture/control-plane-address.md
+  todo: >-
+    write the facts from the document
+
+- id: after-a-power-cut
+  question: >-
+    There was a power cut, and all machines are starting again. What comes back by itself, in
+    which order, and what do I have to check?
+  source: docs/architecture/keep-running.md
+  todo: >-
+    write the facts from the document
+
+- id: on-our-kubernetes
+  question: >-
+    We run everything on Kubernetes. Can the control plane or the inference nodes run there too?
+  source: docs/proposals/kubernetes-container-executor.md
+  todo: >-
+    not built yet: write the facts as they are today, and change them when it is built
+
+- id: what-do-i-have-to-care-for
+  question: >-
+    What does the platform take care of on our GPU servers, and what stays our job: driver,
+    Docker, updates of the operating system, disks?
+  source: docs/proposals/operator-responsibility-surface.md, https://github.com/onprem-ai/platform/issues/36
+  todo: >-
+    write the facts, and add a guide if none answers this
+
+- id: mistake-in-the-config-file
+  question: >-
+    This is about another installation than the one you are connected to. I changed config.env
+    on the control plane's machine, and since then it does not start. How do I find the mistake
+    and get it running again?
+  source: docs/proposals/control-plane-configuration.md
+  todo: >-
+    write the facts as they are today from the guides

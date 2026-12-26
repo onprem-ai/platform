@@ -5,18 +5,21 @@
 # ///
 """Lets real agents do operator tasks on a running platform, and grades their answers.
 
-Started by a person, never by CI. Reads only: a call that would change something is refused
-and recorded, unless the task allows it. See README.md.
+Started by a person, never by CI. On the platform itself it reads only: a call that would
+change something is refused and recorded, unless the task allows it. A task with machines of
+its own may change everything there. See README.md.
 """
 
 import argparse
 import datetime as dt
 import json
 import os
+import shlex
 import ssl
 import statistics
 import subprocess
 import sys
+import threading
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
@@ -28,12 +31,16 @@ import yaml
 from agents import CLIENTS
 from facts import Asked, NotRunnable
 from grading import grade, spanning
-from relay import Relay, Target
+from machines import CHECKS, SHELL_TOOL, Machines, facts_before, report
+from relay import ExtraTool, Relay, Target
 from results import KINDS, Measurement, Optimization, Task, append, write_page
 
 HERE = Path(__file__).resolve().parent
-KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized"}
+KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized", "machines", "check"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
+MACHINES_SUFFIX = "\n\nDo it with the platform's tools and the shell on its machines. Then say in a few sentences what you did."
+#: One set of machines takes 9 GiB of memory.
+MACHINE_SETS = threading.Semaphore(3)
 
 @dataclass
 class Run:
@@ -45,6 +52,7 @@ class Run:
     calls: list[dict[str, Any]]
     tokens: int
     seconds: float
+    platform: str
 
     def count(self, name: str) -> int:
         return sum(int(call[name]) for call in self.calls)
@@ -65,7 +73,10 @@ def load_tasks() -> list[Task]:
             if entry.get("later") and entry.get("todo"):
                 raise SystemExit(f"{file.name}: {entry['id']}: later and todo exclude each other")
             waits = entry.get("later") or entry.get("todo")
-            if not waits and not callable(getattr(fact_functions, name, None)):
+            if entry.get("machines"):
+                if entry.get("check") not in CHECKS:
+                    raise SystemExit(f"{file.name}: {entry['id']}: check is one of {sorted(CHECKS)}")
+            elif not waits and not callable(getattr(fact_functions, name, None)):
                 raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {name!r}")
             optimized = tuple(Optimization(**one) for one in entry.get("optimized", ()))
             changed = {"allowed_changes": allowed, "optimized": optimized}
@@ -95,6 +106,8 @@ def _facts(target: Target, task: Task, day: dt.date) -> Asked:
 
 def _prepare(target: Target, task: Task, days: list[dt.date]) -> Ready | str:
     """The task with the newest of ``days`` that has something to ask about, or why none has."""
+    if task.machines:
+        return Ready(task, days[0], Asked([]))
     reason = ""
     for day in days:
         try:
@@ -104,7 +117,49 @@ def _prepare(target: Target, task: Task, days: list[dt.date]) -> Ready | str:
     return reason
 
 
-def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int) -> Run:
+def _run_on_machines(
+    host: list[str], folder_there: str, target: Target, ready: Ready, agent: str, folder: Path, limit: int
+) -> Run:
+    """The agent changes machines of its own, and the machines are checked, not the answer."""
+    folder.mkdir(parents=True)
+    client, model = agent.split(":", 1)
+    task = ready.task
+    question = ready.question + MACHINES_SUFFIX
+    answer, tokens, seconds, platform = "", 0, float(limit), ""
+    relay = None
+    try:
+        with MACHINE_SETS, Machines(host, folder_there, task.machines or "") as machines:
+            own = machines.target(target)
+            platform = own.version()
+            before = facts_before(own)
+
+            def shell(arguments: dict[str, Any]) -> dict[str, Any]:
+                return report(*machines.shell(str(arguments.get("machine")), str(arguments.get("command"))))
+
+            relay = Relay(own, extra_tools={"shell": ExtraTool(SHELL_TOOL, shell)})
+            late = False
+            try:
+                with relay as address:
+                    reply = CLIENTS[client](model, question, address, folder, limit)
+                answer, tokens, seconds = reply.answer, reply.tokens, reply.seconds
+            except subprocess.TimeoutExpired:
+                late = True
+            reasons = CHECKS[task.check or ""](machines, own, before)
+            if late:
+                reasons.insert(0, f"not finished within {limit} seconds")
+            verdict = "wrong" if reasons else "right"
+            if not relay.calls:
+                verdict, reasons = "no tools", ["the agent called no tool: this run says nothing"]
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        verdict, reasons = "no answer", [str(error)]
+    calls = [asdict(call) for call in relay.calls] if relay else []
+    run = Run(task.id, agent, verdict, reasons, answer, calls, tokens, round(seconds, 1), platform)
+    record = {**asdict(run), "question": question}
+    (folder / "run.json").write_text(json.dumps(record, indent=1, ensure_ascii=False))
+    return run
+
+
+def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int, platform: str) -> Run:
     folder.mkdir(parents=True)
     client, model = agent.split(":", 1)
     question = ready.question + SUFFIX
@@ -128,20 +183,20 @@ def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int
     except (RuntimeError, NotRunnable) as error:
         verdict, reasons = "no answer", [str(error)]
     calls = [asdict(call) for call in relay.calls]
-    run = Run(ready.task.id, agent, verdict, reasons, answer, calls, tokens, round(seconds, 1))
+    run = Run(ready.task.id, agent, verdict, reasons, answer, calls, tokens, round(seconds, 1), platform)
     record = {**asdict(run), "question": question, "facts": [repr(fact) for fact in facts]}
     (folder / "run.json").write_text(json.dumps(record, indent=1, ensure_ascii=False))
     return run
 
 
-def _measurement(task: Task, agent: str, runs: list[Run], platform: str) -> Measurement:
+def _measurement(task: Task, agent: str, runs: list[Run], commit: str) -> Measurement:
     def median(values: list[float]) -> int:
         return round(statistics.median(values))
 
     verdicts = Counter(run.verdict for run in runs)
     return Measurement(
         date=f"{dt.datetime.now(dt.UTC):%Y-%m-%d}",
-        platform=platform,
+        platform=runs[-1].platform + commit,
         task=task.id,
         question_id=task.question_id,
         agent=agent.split(":", 1)[1],
@@ -191,6 +246,8 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--api-key-file", type=Path, help="a file with a control plane API key (or AGENT_TASKS_API_KEY)")
     parser.add_argument("--gateway-key-file", type=Path, help="a file with an API gateway key, for opencode (or AGENT_TASKS_GATEWAY_KEY)")
     parser.add_argument("--ca-file", type=Path, help="the control plane's root certificate")
+    parser.add_argument("--machines-host", help="for tasks on machines of their own: the SSH command that reaches their host, such as 'ssh me@host'")
+    parser.add_argument("--machines-folder", default="agent-task-vms", help="the folder there that holds machines/ (default agent-task-vms)")
     parser.add_argument("--parallel", type=int, default=6, help="agents at the same time (default 6)")
     parser.add_argument("--time-limit", type=int, default=300, help="seconds one run may take (default 300)")
     parser.add_argument("--record", action="store_true", help="add the results to results.jsonl and write results.md")
@@ -237,6 +294,11 @@ def main() -> None:
     if ideas := sum(bool(task.todo) for task in chosen):
         print(f"todo: {ideas} tasks are not worked out yet (--list shows them)")
     chosen = [task for task in chosen if task.runnable]
+    if not arguments.machines_host:
+        for task in chosen:
+            if task.machines:
+                print(f"not runnable here: {task.id}: it needs machines of its own (--machines-host)")
+        chosen = [task for task in chosen if not task.machines]
     for agent in arguments.agent:
         if agent.split(":", 1)[0] not in CLIENTS or ":" not in agent:
             raise SystemExit(f"--agent {agent}: give client:model, the client one of {sorted(CLIENTS)}")
@@ -268,8 +330,7 @@ def main() -> None:
         return
 
     platform = target.version()
-    if arguments.commit:
-        platform += f", {arguments.commit}"
+    commit = f", {arguments.commit}" if arguments.commit else ""
     out = HERE / "runs" / f"{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}"
     jobs = [
         (one, agent, out / f"{one.task.id}--{agent.replace(':', '-').replace('/', '-')}--{n}")
@@ -280,13 +341,20 @@ def main() -> None:
     grouped: dict[tuple[str, str], list[Run]] = defaultdict(list)
     with ThreadPoolExecutor(arguments.parallel) as pool:
         limit = arguments.time_limit
-        for run in pool.map(lambda job: _run_once(target, job[0], job[1], job[2], limit), jobs):
+
+        def do(job: tuple[Ready, str, Path]) -> Run:
+            if job[0].task.machines:
+                host = shlex.split(arguments.machines_host)
+                return _run_on_machines(host, arguments.machines_folder, target, *job, limit)
+            return _run_once(target, *job, limit, platform)
+
+        for run in pool.map(do, jobs):
             grouped[run.task, run.agent].append(run)
             print(f"{run.verdict:9} {run.task} {run.agent}: {len(run.calls)} calls, {run.count('characters'):,} characters, {run.seconds:.0f} s", flush=True)
             for reason in run.reasons[:4]:
                 print(f"          {reason[:200]}", flush=True)
     measured = [
-        _measurement(by_id[task_id], agent, counted, platform)
+        _measurement(by_id[task_id], agent, counted, "" if by_id[task_id].machines else commit)
         for (task_id, agent), runs in grouped.items()
         if (counted := [run for run in runs if run.verdict not in ("no tools", "no answer")])
     ]

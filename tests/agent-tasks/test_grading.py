@@ -92,3 +92,11 @@ def test_a_source_in_this_repository_exists() -> None:
         path, _, scenario = source.partition("#")
         assert (root / path).is_file(), source
         assert scenario in (root / path).read_text(), source
+
+
+def test_the_machines_of_a_task_have_a_state_that_is_built() -> None:
+    script = (results.HERE / "machines" / "machines.sh").read_text()
+    for task in run.load_tasks():
+        if task.machines:
+            assert f'echo "{task.machines}: ready"' in script, task.id
+            assert task.check, task.id

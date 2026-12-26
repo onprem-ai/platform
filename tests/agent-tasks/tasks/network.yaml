@@ -1,16 +1,15 @@
-# Addresses, ports and proxies. The operator changes them on the machines, so the agent is
-# asked for the steps.
+# Addresses, ports and proxies. The operator changes them on the machines: where a task has no
+# machines of its own yet, the agent is asked for the steps.
 
 - id: control-plane-new-ip-address
   kind: act
-  steps_only: true
   question: >-
-    This is about another installation than the one you are connected to. The control plane's
-    machine got another fixed IP address, 192.0.2.20. The old address no longer exists. An
-    inference node on another machine was connected through the old one and is now disconnected.
-    What exactly do I do, with the commands, so that it connects again and keeps its models?
+    The control plane's machine got another fixed IP address: 192.0.2.20, no longer 192.0.2.10.
+    Since then the inference node on the machine 192.0.2.40 is disconnected. Make it connect
+    again, as the same inference node and without losing its data.
   source: a user
-  facts: node_follows_a_lost_address
+  machines: new-address
+  check: node_is_back
 
 - id: inference-node-new-ip-address
   kind: act

@@ -1,6 +1,6 @@
 # How well agents work with this platform
 
-Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts ([README.md](README.md)). This page is written by `run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
+Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
 **179 tasks: 17 optimized, 13 not yet, 5 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
 
@@ -10,11 +10,11 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
-| **act**: change something, and leave it as the operator wants it | 75 | 12 | 12 | 0 | 69 of 72 |
+| **act**: change something, and leave it as the operator wants it | 75 | 12 | 11 | 0 | 68 of 72 |
 | **explore**: find something out on the live platform | 72 | 18 | 0 | 17 | 107 of 108 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
-Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task.
+Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `control-plane-new-ip-address`.
 
 ## Before and now
 
@@ -33,10 +33,10 @@ Not optimized yet, the least right answers first, then the most tokens.
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `api-gateway-port-with-a-connected-node` | act | network | 4 of 6 | 44 | 4 | 620,340 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
+| `control-plane-new-ip-address` | act | network | 5 of 6 | 65 | 1 | 861,991 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | certificates | 5 of 6 | 12 | 0 | 159,999 |  |
 | `own-certificates` | act | certificates | 6 of 6 | 31 | 1 | 427,798 |  |
-| `control-plane-new-ip-address` | act | network | 6 of 6 | 24 | 0 | 362,337 |  |
 | `inference-node-new-ip-address` | act | network | 6 of 6 | 21 | 3 | 332,946 |  |
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
@@ -273,9 +273,9 @@ Not measured before the change with this question.
 | `fastest-embedding-query` | claude-haiku-5-5 | 2 of 2 | 0 | 3 | 0 | 14,834 | 61,376 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `fastest-embedding-query` | claude-sonnet-5-6 | 2 of 2 | 0 | 9 | 1 | 15,870 | 108,946 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `fastest-embedding-query` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 14,016 | 42,266 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
-| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 6 | 0 | 42,993 | 86,908 | 20 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 0 | 65,467 | 173,464 | 27 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `control-plane-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 8 | 0 | 56,295 | 101,965 | 42 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 17 | 0 | 50,381 | 346,870 | 60 | 5.10.8 | 2026-12-26 |
+| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 14 | 0 | 75,810 | 248,683 | 54 | 5.10.8 | 2026-12-26 |
+| `control-plane-new-ip-address` | qwen4-35b-a3b | 1 of 2 | 0 | 34 | 1 | 117,438 | 266,438 | 191 | 5.10.8 | 2026-12-26 |
 | `inference-node-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 5 | 0 | 42,290 | 78,694 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `inference-node-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 40,150 | 65,346 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `inference-node-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 12 | 3 | 72,390 | 188,906 | 43 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |

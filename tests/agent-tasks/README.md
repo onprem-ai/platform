@@ -2,7 +2,8 @@
 
 What an agent must be able to find out on a running platform, in an operator's words. Real
 agents do the tasks with the MCP endpoint and nothing else; a script compares their answers
-with the platform's own facts. A test says what the code must do. A task says whether an
+with the platform's own facts. Tasks on machines of their own (below) add a shell, and the
+script checks the machines. A test says what the code must do. A task says whether an
 agent gets there, and what it costs: calls, characters read, tokens, seconds.
 
 [`results.md`](results.md) shows which tasks the platform was optimized for, what that
@@ -64,6 +65,30 @@ something, except what a task names in `allowed_changes`. A model asked through 
 answers and calls go to `runs/`, which git ignores: they hold the names of your machines and
 of your keys, not the keys.
 
+## Tasks on machines of their own
+
+A task of kind `act` with `machines` runs on virtual machines: a control plane and an inference
+node, one set for each run. The agent gets the MCP endpoint of that control plane and a tool
+`shell` that runs commands on these two machines, and may change everything there. A script then
+checks the machines, not the answer. Every run starts from the same saved state, and the set is
+removed after it.
+
+The host is a Linux machine with Docker and `/dev/kvm`; nothing is installed on it. A set takes
+9 GiB of memory, and up to 3 sets run at the same time. Once, and again for a new release:
+
+```bash
+scp -r tests/agent-tasks/machines me@host:agent-task-vms
+ssh me@host bash agent-task-vms/machines.sh build
+```
+
+Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU, so no model runs
+on them. They run the newest release, not this checkout.
+
+`machines/machines.sh` lists the states. To add a task: give it `machines: <state>` and
+`check: <function>`, and write the function in `machines.py`: it answers what is wrong with the
+machines, and nothing when the task is done. Check what the operator wants, not the way to it,
+and that nothing else was lost.
+
 ## Optimize a task
 
 1. Take one from the top of "Optimize next" in `results.md`.
@@ -107,6 +132,7 @@ One entry in a file under `tasks/`, a file per group:
 - `steps_only` (optional, for `act`): `true` when the agent only names the steps and its answer
   is checked for them. An `act` task proves something only when the system is checked after the
   agent changed it.
+- `machines`, `check` (for `act`, instead of `facts`): see "Tasks on machines of their own".
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
 - `source`: where it comes from: the URL of an issue, a file of this repository (such as a
   learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several
@@ -138,7 +164,8 @@ read the answer yourself once.
 
 - **Ask about a closed day where you can.** The truth about "now" or "the last 3 days" moves
   between runs; the runner reads such facts again after each run and accepts both.
-- **For work on the machines, ask for the steps.** An agent has no shell there. The facts are
+- **For work on the machines, give the task machines of its own.** Where that is not possible,
+  ask for the steps (`steps_only`): the agent has no shell on the platform you test. The facts are
   then the settings and commands that the operator guides name. Say that the question is
   about another installation, or the agent argues with the state of the one it sees.
 - **Ask one thing that has one answer.** If two readings are right, change the question.

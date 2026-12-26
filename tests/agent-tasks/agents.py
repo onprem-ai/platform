@@ -1,5 +1,5 @@
 """The agents that do the tasks: how each client starts, with the platform's MCP endpoint
-and nothing else, and how its answer and tokens are read.
+and nothing else (on machines of its own the relay adds a shell), and how its answer and tokens are read.
 
 Every client runs in an empty folder, without memory, skills, plugins or tools of its own,
 and reaches the platform only through the relay (relay.py), so no key reaches it.

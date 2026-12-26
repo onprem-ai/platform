@@ -84,3 +84,4 @@ $RECYCLE.BIN/
 .superpowers/
 .claude/worktrees/
 tests/agent-tasks/runs/
+tests/agent-tasks/machines/images/

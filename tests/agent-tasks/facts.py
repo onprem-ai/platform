@@ -327,16 +327,6 @@ _NODE_GETS_THE_ADDRESS = _says(
 )
 
 
-def node_follows_a_lost_address(_platform: Platform, _day: dt.date) -> Asked:
-    return Asked(
-        [
-            _NODE_GETS_THE_ADDRESS,
-            _says("the new address", "192.0.2.20"),
-            _says("on the node", "onprem-ai-node", "onprem-ai-inference-node"),
-        ]
-    )
-
-
 def node_with_a_new_address(_platform: Platform, _day: dt.date) -> Asked:
     """An inference node opens every connection itself, so nothing holds its address."""
     nothing = ["nothing", "no change", "n't change anything", "not change anything", "not have to change", "n't have to change"]

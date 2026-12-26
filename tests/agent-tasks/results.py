@@ -40,6 +40,10 @@ class Task:
     #: The function in facts.py. A task that cannot run yet has none.
     facts: str = ""
     known_defect: str | None = None
+    #: The state of the virtual machines the task starts from (machines/machines.sh), and the
+    #: check in machines.py that looks at them afterwards.
+    machines: str | None = None
+    check: str | None = None
     #: What is missing before this task can run.
     later: str | None = None
     #: An idea nobody has worked out yet: what is to do before it can run.
@@ -153,7 +157,8 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
     parts = [
         "# How well agents work with this platform",
         ("Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. "
-        "A script checks their answers against the platform's own facts "
+        "A script checks their answers against the platform's own facts. On machines of their own "
+        "they also get a shell there, and the script checks the machines "
         "([README.md](README.md)). This page is written by `run.py --record` from "
         "[`results.jsonl`](results.jsonl), which keeps every recorded measurement."),
         (f"**{len(tasks)} tasks: {len(optimized)} optimized, "
@@ -180,7 +185,9 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         "## By kind",
         _table(["Kind", "Tasks", "Can run", "Of these, steps only", "Optimized", "Right"], kinds),
         ("Steps only: the agent names the steps and a script checks those. Nothing is changed, so "
-        "it is no proof yet that an agent can do the task."),
+        "it is no proof yet that an agent can do the task. On machines of their own, the agent really "
+        "changes them: "
+        + (", ".join(f"`{task.id}`" for task in runnable if task.machines) or "none yet") + "."),
     ]
     if pairs:
         compared = len({task for task, _ in pairs})

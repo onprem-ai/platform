@@ -8,6 +8,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
@@ -22,6 +23,8 @@ class Target:
     api_key: str
     gateway_key: str | None
     tls: ssl.SSLContext
+    #: Trust for the inference API, when another platform than this one serves the model.
+    inference_tls: ssl.SSLContext | None = None
 
     def _answer(self, path: str, body: Any | None) -> Any:
         request = urllib.request.Request(
@@ -64,11 +67,20 @@ class Call:
     change: bool = False
 
 
+@dataclass(frozen=True)
+class ExtraTool:
+    description: dict[str, Any]
+    answer: Callable[[dict[str, Any]], dict[str, Any]]
+
+
 @dataclass
 class Relay:
     target: Target
     #: The changes this task may really make, each as "tool operation".
     allowed: frozenset[str] = frozenset()
+    #: Tools beside the platform's own, answered here. With one, every change is allowed: the
+    #: platform is then a throwaway one.
+    extra_tools: dict[str, "ExtraTool"] = field(default_factory=dict)
     calls: list[Call] = field(default_factory=list)
     #: When a request last came in or its answer last moved.
     active_at: float = field(default_factory=time.monotonic)
@@ -130,17 +142,24 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
                 relay.calls.append(call)
                 call.change = call.tool.endswith("_change")
                 operation = f"{call.tool} {call.arguments.get('operation')}"
-                if call.change and operation not in relay.allowed:
+                if extra := relay.extra_tools.get(call.tool):
+                    result = extra.answer(call.arguments)
+                    call.characters = sum(len(c["text"]) for c in result["content"])
+                    answered = {"jsonrpc": "2.0", "id": message.get("id"), "result": result}
+                    self._send(200, json.dumps(answered).encode())
+                    return
+                if call.change and not relay.extra_tools and operation not in relay.allowed:
                     call.refused = True
                     self._send(200, _refusal(message.get("id")))
                     return
-            answer = self._forward(f"{target.control_plane}/mcp", target.api_key, body)
+            listing = message.get("method") == "tools/list"
+            answer = self._forward(f"{target.control_plane}/mcp", target.api_key, body, listing)
             if call is not None and answer is not None:
                 result = json.loads(answer).get("result") or {}
                 call.characters = sum(len(c.get("text", "")) for c in result.get("content", []))
                 call.refused = bool(result.get("isError", not result))
 
-        def _forward(self, url: str, key: str, body: bytes) -> bytes | None:
+        def _forward(self, url: str, key: str, body: bytes, listing: bool = False) -> bytes | None:
             """Passes a request on. A model's stream goes through as it comes and answers
             None; everything else answers its body."""
             accept = self.headers.get("Accept", "application/json, text/event-stream")
@@ -149,7 +168,9 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
                 url, data=body, headers={**headers, "Content-Type": "application/json"}
             )
             try:
-                answer = urllib.request.urlopen(request, context=target.tls, timeout=300)
+                own = url.startswith(target.control_plane)
+                tls = target.tls if own else target.inference_tls or target.tls
+                answer = urllib.request.urlopen(request, context=tls, timeout=300)
             except urllib.error.HTTPError as error:
                 self._send(error.code, error.read())
                 return None
@@ -157,6 +178,11 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
                 kind = answer.headers.get("Content-Type", "application/json")
                 if self.path == "/mcp":
                     whole = answer.read()
+                    if listing and relay.extra_tools:
+                        tools = json.loads(whole)
+                        extra = [tool.description for tool in relay.extra_tools.values()]
+                        tools["result"]["tools"] += extra
+                        whole = json.dumps(tools).encode()
                     self._send(answer.status, whole, kind)
                     return whole
                 self.send_response(answer.status)

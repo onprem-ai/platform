@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts ([README.md](README.md)). This page is written by `run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**33 tasks: 17 optimized, 11 not yet, 5 waiting.** A task is optimized when the platform was changed so that agents do it better.
+**35 tasks: 17 optimized, 13 not yet, 5 waiting.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -24,6 +24,8 @@ Not optimized yet, the least right answers first, then the most tokens.
 | --- | --- | --- | --- | --- | --- | --- |
 | `api-gateway-port-with-a-connected-node` | network | 4 of 6 | 44 | 4 | 620,340 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
 | `connection-losses-of-a-day` | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
+| `no-more-browser-warning` | certificates | 5 of 6 | 12 | 0 | 159,999 |  |
+| `own-certificates` | certificates | 6 of 6 | 31 | 1 | 427,798 |  |
 | `control-plane-new-ip-address` | network | 6 of 6 | 24 | 0 | 362,337 |  |
 | `inference-node-new-ip-address` | network | 6 of 6 | 21 | 3 | 332,946 |  |
 | `model-in-litellm` | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
@@ -207,6 +209,12 @@ Not measured before the change with this question.
 | `sign-in-with-keycloak` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 1 | 22,456 | 74,315 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `sign-in-with-keycloak` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 33,261 | 66,916 | 12 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `sign-in-with-keycloak` | qwen4-35b-a3b | 2 of 2 | 0 | 5 | 4 | 30,626 | 40,850 | 11 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `no-more-browser-warning` | claude-haiku-5-5 | 1 of 2 | 0 | 4 | 0 | 12,589 | 70,513 | 12 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `no-more-browser-warning` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 14,636 | 58,810 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `no-more-browser-warning` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 6,816 | 30,676 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `own-certificates` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 0 | 36,376 | 145,018 | 22 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `own-certificates` | claude-sonnet-5-6 | 2 of 2 | 0 | 13 | 0 | 69,146 | 194,960 | 28 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `own-certificates` | qwen4-35b-a3b | 2 of 2 | 0 | 11 | 1 | 47,624 | 87,820 | 35 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `deploys-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 2 | 18,483 | 106,746 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 1 | 137,854 | 181,598 | 23 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 10 | 3 | 50,870 | 143,250 | 34 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |

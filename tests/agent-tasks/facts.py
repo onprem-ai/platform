@@ -23,6 +23,7 @@ class NotRunnable(Exception):
 
 class Platform(Protocol):
     def get(self, path: str, /, **query: Any) -> Any: ...
+    def get_unversioned(self, path: str, /) -> Any: ...
     def post(self, path: str, /, **body: Any) -> Any: ...
 
 
@@ -441,3 +442,31 @@ def sign_in_with_keycloak(_platform: Platform, _day: dt.date) -> Asked:
             _says("a group per role", "viewer"),
         ]
     )
+
+
+# Certificates
+
+
+def trust_the_root_on_a_mac(platform: Platform, _day: dt.date) -> Asked:
+    fingerprint = platform.get_unversioned("certificates/ca-info")["sha256_fingerprint"].lower()
+    pairs = ":".join(re.findall("..", fingerprint))
+    return Asked([
+        _says("the root CA is what to install", "root ca", "root certificate", "onprem-ai-root-ca"),
+        _says("the keychain", "keychain"),
+        _says("trust it", "always trust", "add-trusted-cert"),
+        # A checksum of the file is not the fingerprint of the certificate in it.
+        Text("this control plane's fingerprint", [fingerprint, pairs], ["shasum", "sha256sum"]),
+    ])  # fmt: skip
+
+
+def certificates_of_the_company(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked([
+        _says("where to set it", "upload", "TLS_CERTIFICATE_FILE"),
+        _says("the complete chain", "chain", "intermediate"),
+        _says("every address must be named", "every address", "all addresses", "each address",
+              "subject alternative name", "SANs"),
+        _says("the inference nodes must trust the certificate authority", "trust store",
+              "update-ca-certificates", "update-ca-trust", "trusted-certificate-authorities",
+              "already trust"),
+        _says("the platform does not renew it", "renew"),
+    ])  # fmt: skip

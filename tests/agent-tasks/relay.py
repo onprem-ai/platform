@@ -39,6 +39,10 @@ class Target:
     def get(self, path: str, /, **query: Any) -> Any:
         return self._answer(f"v1/{path}?{urlencode(query)}" if query else f"v1/{path}", None)
 
+    def get_unversioned(self, path: str, /) -> Any:
+        """A route that is not part of the versioned API."""
+        return self._answer(path, None)
+
     def post(self, path: str, /, **body: Any) -> Any:
         return self._answer(f"v1/{path}", body)
 

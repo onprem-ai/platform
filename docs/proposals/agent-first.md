@@ -240,6 +240,33 @@ Two rules keep the measurement honest while the product is improved from it:
   operator or an agent hits a problem in a real installation, the task that
   would have caught it joins the pool.
 
+### Real agents on real machines
+
+A task is a few lines of YAML: what the operator wants, the starting state, the check.
+Real agents do it on machines of their own, and a script checks the machines, not the
+answer. One run serves three purposes:
+
+- **Simulate the real world.** A changed address, a lost node, an expired certificate:
+  every run starts from the same saved state and may break everything.
+- **Find product bugs.** An agent follows our guides and errors to the letter. Where
+  they are wrong, it fails or finds a way around; both show the bug.
+- **Optimize for agents.** The same task before and after a change: right or wrong,
+  calls, characters, tokens, time.
+
+An answer that sounds right proves nothing. First example (2026-12-26): the control plane
+got a new IP address and an inference node lost it. Asked only for the steps, agents were
+counted right in 11 of 12 runs, and all 11 named the command from our guide. On real
+machines that command refuses, and its error suggests one that deletes the node's data
+(https://github.com/onprem-ai/platform/issues/212). With a shell on these machines, agents
+repaired the node in 5 of 6 runs, by a setting that no guide names for this case.
+
+So:
+
+- Whatever changes the system is checked on the system. Asking for the steps is a stopgap.
+- Check what the operator wants, not the way to it, and that nothing else was lost.
+- Test the check first: it fails on untouched machines and passes after a known fix.
+- Read the way of the successful runs too. A detour that works is still a finding.
+
 ### The cluster
 
 A GPU development cluster with two inference nodes, running the platform at
@@ -346,13 +373,15 @@ structures" and needs its own decision.
 The tasks, the runner, the grading and the newest results live in this
 repository, in `tests/agent-tasks/`, beside the tests: a change to what agents
 read and the tasks that measure it go through one pull request. A person starts
-the runs. The fault injectors join them there.
+the runs. The virtual machines for tasks that change something are built there too
+(`tests/agent-tasks/machines/`). The fault injectors join them.
 
 ## Steps
 
 1. The harness: many tasks per run, the task's check, and more than one agent
-   client. Built for tasks that only read (`tests/agent-tasks/README.md`); the
-   detour count is open.
+   client. Built (`tests/agent-tasks/README.md`), also for tasks that change
+   something, on virtual machines without a GPU; the first of these runs. The detour
+   count is open.
 2. The seed pool worked out in `tests/agent-tasks/tasks/`, split into the development and
    held-out sets.
 3. The GPU development cluster with the state reset and the first fault

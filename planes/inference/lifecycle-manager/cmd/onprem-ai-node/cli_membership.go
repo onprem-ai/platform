@@ -39,7 +39,10 @@ import (
 )
 
 const (
-	connectUsage = "Usage: onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]]\n" +
+	connectUsage = "Usage: onprem-ai-node connect --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] [--dry-run]\n" +
+		"           Connects this inference node through another address of its control plane. It needs no join token\n" +
+		"           and keeps everything it holds.\n" +
+		"       onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]]\n" +
 		"           [--remove-data [--reset-identity]] [--dry-run] [--yes]\n" +
 		"       onprem-ai-node connect --join-token-file PATH [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [--yes]"
 	disconnectUsage = "Usage: onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [--yes]"
@@ -331,7 +334,9 @@ func (c *membershipCommand) disconnect(args []string) (int, error) {
 // the control plane that identity belongs to comes back as the same
 // inference node, proving it with its key; one without an identity, or
 // joining another control plane after --remove-data, joins as a new
-// inference node. --dry-run prints what the command would do; it reads no
+// inference node. A node its control plane still lists joins nothing: only its
+// addresses change, and without a join token that is all connect does
+// (changeAddresses). --dry-run prints what the command would do; it reads no
 // join token file, because reading one deletes it.
 func (c *membershipCommand) connect(args []string) (int, error) {
 	flags := flag.NewFlagSet("onprem-ai-node connect", flag.ContinueOnError)
@@ -357,12 +362,15 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
-	if credentials == nil {
+	if credentials == nil && (*wipe || strings.TrimSpace(*controlPlaneAddress) == "") {
 		return installFailureExit(c.stderr, notJoinedFailure("onprem-ai-node connect"))
 	}
 	run, code, err := c.prepare(options)
 	if run == nil {
 		return code, err
+	}
+	if credentials == nil {
+		return c.changeAddresses(run, *controlPlaneAddress)
 	}
 	// Refused before anything on the node changes: an unusable address, and
 	// an address of another control plane.
@@ -418,6 +426,13 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		HTTPSProxy: c.settings.OutboundProxy.HTTPSProxySetting(),
 		NoProxy:    c.settings.OutboundProxy.NoProxy(),
 	}, c.stdout, c.stderr)
+	if !*wipe && isStillMember(err) {
+		// The control plane still lists this node, so there is nothing to
+		// join: only its addresses change.
+		_, _ = fmt.Fprintf(c.stdout, "==> This machine is still inference node %s of this control plane: its addresses change, "+
+			"its data stays, and the join token was not used\n", run.inventory.inferenceNodeID)
+		inferenceNodeID, err = run.inventory.inferenceNodeID, nil
+	}
 	if err != nil {
 		code, reportable := installFailureExit(c.stderr, err)
 		if !*wipe {
@@ -431,6 +446,14 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		}
 		return code, reportable
 	}
+	return c.startConnected(ctx, run, inferenceNodeID, address, addresses, leave)
+}
+
+// startConnected points the stopped node at its control plane's addresses,
+// starts it and waits for its connection.
+func (c *membershipCommand) startConnected(
+	ctx context.Context, run *uninstallRun, inferenceNodeID, address string, addresses []string, leave *leaveOutcome,
+) (int, error) {
 	if err := run.pointAtControlPlane(ctx, addresses); err != nil {
 		return installFailureExit(c.stderr, err)
 	}
@@ -450,6 +473,71 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 			inferenceNodeID, address)
 	}
 	return 0, nil
+}
+
+// isStillMember says whether the control plane refused a join because it holds
+// this node as an active member.
+func isStillMember(err error) bool {
+	var failure *installer.Failure
+	return errors.As(err, &failure) && failure.Code == nodeidentity.CodeInferenceNodeStillMember
+}
+
+// changeAddresses is connect without a join token: the node stays a member of
+// its control plane and reaches it through other addresses. They are checked
+// against the roots the node trusts already, so an address of another control
+// plane, or one that does not answer, changes nothing.
+func (c *membershipCommand) changeAddresses(run *uninstallRun, addressFlag string) (int, error) {
+	material, err := nodeidentity.In(run.inventory.rootedDataDirectory).Load()
+	if errors.Is(err, nodeidentity.ErrNoCertificate) {
+		return installFailureExit(c.stderr, notJoinedFailure("onprem-ai-node connect"))
+	}
+	if err != nil {
+		return installFailureExit(c.stderr, err)
+	}
+	addresses, err := parseControlPlaneFlag(addressFlag)
+	if err != nil {
+		return installFailureExit(c.stderr, err)
+	}
+	ctx := context.Background()
+	address, err := c.memberAddress(ctx, material, addresses)
+	if err != nil {
+		return installFailureExit(c.stderr, err)
+	}
+	if run.options.dryRun {
+		_, _ = fmt.Fprintf(c.stdout, "This writes %s into %s and restarts the inference node service. The node stays inference node %s and keeps its data.\n"+
+			"Dry run: nothing was changed.\n", strings.Join(addresses, ", "), run.layout.EnvFile, material.InferenceNodeID)
+		return 0, nil
+	}
+	if code, err := run.stopService(); code != 0 || err != nil {
+		return code, err
+	}
+	return c.startConnected(ctx, run, material.InferenceNodeID, address, addresses, nil)
+}
+
+// memberAddress is the first address that presents a certificate of a root the
+// node trusts. While the control plane's root is being replaced the node trusts
+// two, and an address may present either.
+func (c *membershipCommand) memberAddress(ctx context.Context, material *nodeidentity.Material, addresses []string) (string, error) {
+	_, _ = fmt.Fprintln(c.stdout, "==> Checking that the address belongs to this inference node's control plane")
+	var refusal error
+	for _, root := range material.TrustBundleCertificates {
+		check := controlPlaneAddressesCheck{addresses: addresses, pinnedRootFingerprint: nodeidentity.Fingerprint(root),
+			proxy: c.settings.OutboundProxy, nothingChanged: "Nothing was changed.", stdout: c.stdout, stderr: c.stderr}
+		checks := checkControlPlaneAddresses(ctx, addresses, check.pinnedRootFingerprint, check.proxy)
+		if foreign := check.foreignAddressesRefusal(checks); foreign != nil {
+			refusal = foreign
+			continue
+		}
+		for _, one := range checks {
+			if one.err == nil {
+				return one.address, nil
+			}
+		}
+		refusal = &installer.Failure{Code: "control-plane-address-does-not-answer", Expected: true, Message: fmt.Sprintf(
+			"Could not reach this inference node's control plane at %s (%s). Nothing was changed. Check the address and "+
+				"that this machine can reach that port.", checks[0].address, strings.TrimRight(checks[0].err.Error(), ". "))}
+	}
+	return "", refusal
 }
 
 // connectAddresses are the control-plane addresses connect joins through and
@@ -474,12 +562,15 @@ func (c *membershipCommand) connectDryRun(join joinFlags, options uninstallOptio
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
-	if joinFrom == "" {
+	if joinFrom == "" && (wipe || strings.TrimSpace(addressFlag) == "") {
 		return installFailureExit(c.stderr, notJoinedFailure("onprem-ai-node connect"))
 	}
 	run, code, err := c.prepare(options)
 	if run == nil {
 		return code, err
+	}
+	if joinFrom == "" {
+		return c.changeAddresses(run, addressFlag)
 	}
 	addresses, err := c.connectAddresses(addressFlag)
 	if err != nil {

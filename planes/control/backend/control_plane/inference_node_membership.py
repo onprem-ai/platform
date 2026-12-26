@@ -416,9 +416,13 @@ async def _removed_inference_node(
             f"This machine asks to come back as inference node {previous_node.display_name} "
             f"({previous_inference_node_id}), which is still a member of this control "
             f"plane ({previous_node.administrative_state}), so it cannot join again. Only a "
-            "removed inference node can be added back: remove it under Servers first, or "
-            f"add this machine as a new inference node from {_ADD_INFERENCE_NODE}.",
-            {"inference_node_id": str(previous_inference_node_id)},
+            "removed inference node can be added back. When only the address of this control "
+            "plane changed, run on that machine: sudo onprem-ai-node connect "
+            "--control-plane-gateway-address <the new address>. It keeps its data.",
+            {
+                "inference_node_id": str(previous_inference_node_id),
+                "administrative_state": str(previous_node.administrative_state),
+            },
         )
     return previous_node
 

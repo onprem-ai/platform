@@ -195,11 +195,14 @@ func (e *enrollmentService) EnrollInferenceNode(
 ) (*platformv1.EnrollInferenceNodeResponse, error) {
 	m := e.membership
 	m.mu.Lock()
-	refuse := func(code codes.Code, reason nodeidentity.Reason, message string) (*platformv1.EnrollInferenceNodeResponse, error) {
+	refuseWith := func(code codes.Code, reason nodeidentity.Reason, message string, metadata map[string]string) (*platformv1.EnrollInferenceNodeResponse, error) {
 		m.enrollments = append(m.enrollments, recordedEnrollment(request, string(reason)))
 		m.mu.Unlock()
 		m.wake()
-		return nil, nodeidentity.RefusalStatus(code, reason, message, nil)
+		return nil, nodeidentity.RefusalStatus(code, reason, message, metadata)
+	}
+	refuse := func(code codes.Code, reason nodeidentity.Reason, message string) (*platformv1.EnrollInferenceNodeResponse, error) {
+		return refuseWith(code, reason, message, nil)
 	}
 	inferenceNodeID, known := m.joinTokens[request.GetJoinToken()]
 	switch {
@@ -210,8 +213,9 @@ func (e *enrollmentService) EnrollInferenceNode(
 	}
 	if previous := request.GetPreviousInferenceNodeId(); previous != "" {
 		if !m.removed[previous] {
-			return refuse(codes.FailedPrecondition, nodeidentity.ReasonPreviousInferenceNodeNotRemoved,
-				"Inference node "+previous+" is not removed.")
+			return refuseWith(codes.FailedPrecondition, nodeidentity.ReasonPreviousInferenceNodeNotRemoved,
+				"Inference node "+previous+" is not removed.",
+				map[string]string{"inference_node_id": previous, "administrative_state": "active"})
 		}
 		if err := m.verifyRejoinProof(request); err != nil {
 			return refuse(codes.PermissionDenied, nodeidentity.ReasonPreviousInferenceNodeProofInvalid, err.Error())

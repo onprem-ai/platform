@@ -176,6 +176,16 @@ The command stops the inference node, joins the control plane under the inferenc
 
 If the machine no longer holds its identity (it was uninstalled, or its data was removed with `--reset-identity`), the command is refused with "this machine cannot prove it is that node". Add it as a new inference node instead, with the install command from **Servers**, **Add Inference Node**; if the **Servers** page then shows that it matches the removed inference node's hardware, confirm the match there and its history comes back.
 
+## When the control plane has another address
+
+An inference node that is connected while the address changes learns the new one by itself. One that lost the control plane, because its machine got another IP address or its inference port changed, needs the new address once. Run this on the inference node:
+
+```sh
+sudo onprem-ai-node connect --control-plane-gateway-address <host[:port]>
+```
+
+It needs no join token. It checks that the address belongs to the control plane the inference node is a member of, writes it into the configuration, restarts the inference node and waits up to a minute for the connection. The models, the data and the identity stay. An address that does not answer, or that belongs to another control plane, changes nothing.
+
 ## Moving an inference node to another control plane
 
 The step-by-step guide for both jobs, adding a machine and moving one, with the one fix for every refusal on the way, is **Adding or moving an inference node**. This section is the commands themselves.

@@ -521,6 +521,79 @@ func TestConnectBringsARemovedNodeBackUnderItsId(t *testing.T) {
 	}
 }
 
+// movedControlPlane is the fixture's control plane under another address: a fake
+// with the same root certificate. The old one no longer answers.
+func (f *membershipFixture) movedControlPlane(t *testing.T) *fakecontrolplane.Server {
+	t.Helper()
+	moved := startJoinFake(t)
+	if moved.Authority().Fingerprint() != f.fake.Authority().Fingerprint() {
+		t.Fatal("the fakes do not share their root certificate")
+	}
+	f.fake.Stop()
+	f.connected = true
+	return moved
+}
+
+func (f *membershipFixture) assertOnlyTheAddressChanged(t *testing.T, address string) {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(f.root, f.layout.EnvFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="+address+"\n") {
+		t.Fatalf("configuration:\n%s", content)
+	}
+	if f.persistedID(t) != f.nodeID {
+		t.Fatal("the node's identity changed")
+	}
+	if !f.runner.has("systemctl enable --now onprem-ai-inference-node.service") {
+		t.Fatalf("the node was not started again: %v", f.runner.calls)
+	}
+}
+
+// TestConnectWithoutATokenChangesTheAddress: the control plane's machine got
+// another address, and its nodes know only the old one.
+func TestConnectWithoutATokenChangesTheAddress(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-gateway-address", moved.Address()); code != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+	fixture.assertOnlyTheAddressChanged(t, moved.Address())
+	if enrollments := moved.Enrollments(); len(enrollments) != 0 {
+		t.Fatalf("the node joined again: %+v", enrollments)
+	}
+}
+
+// TestConnectWithATokenKeepsANodeThatIsStillAMember: the command of Add
+// Inference Node, run on a node the control plane still lists.
+func TestConnectWithATokenKeepsANodeThatIsStillAMember(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(),
+		"--control-plane-gateway-address", moved.Address()); code != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+	fixture.assertOnlyTheAddressChanged(t, moved.Address())
+	if !strings.Contains(fixture.stdout.String(), "the join token was not used") {
+		t.Fatalf("stdout:\n%s", fixture.stdout.String())
+	}
+}
+
+// TestConnectToAnAddressThatDoesNotAnswerChangesNothing: without a join token
+// the node is not even stopped.
+func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-gateway-address", "127.0.0.1:1"); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || len(fixture.runner.calls) != 0 {
+		t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+	}
+}
+
 // TestConnectMovesTheNodeToAnotherControlPlane: the address goes into the
 // configuration file and the database; the operator's other lines stay.
 // A node that does not connect within the wait still exits 0.

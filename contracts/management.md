@@ -203,7 +203,7 @@ Clients branch on `(domain, reason)` and the status code only. A refusal without
 | `JOIN_TOKEN_EXPIRED` | `FAILED_PRECONDITION` | `EnrollInferenceNode` | |
 | `JOIN_TOKEN_USED` | `FAILED_PRECONDITION` | `EnrollInferenceNode` | |
 | `JOIN_TOKEN_WRONG_PURPOSE` | `PERMISSION_DENIED` | `EnrollInferenceNode` | |
-| `PREVIOUS_INFERENCE_NODE_NOT_REMOVED` | `INVALID_ARGUMENT` or `FAILED_PRECONDITION` | `EnrollInferenceNode` | `inference_node_id` (the previous one) |
+| `PREVIOUS_INFERENCE_NODE_NOT_REMOVED` | `INVALID_ARGUMENT` or `FAILED_PRECONDITION` | `EnrollInferenceNode` | `inference_node_id` (the previous one); `administrative_state` (`active`) when that node is still a member, absent when this control plane does not know it |
 | `PREVIOUS_INFERENCE_NODE_PROOF_INVALID` | `PERMISSION_DENIED` | `EnrollInferenceNode` | `inference_node_id` (the previous one) |
 | `CERTIFICATE_SIGNING_REQUEST_INVALID` | `INVALID_ARGUMENT` | `EnrollInferenceNode` and the inference node certificate renewal | |
 | `CONTROL_PLANE_UPDATE_REQUIRED` | `FAILED_PRECONDITION` | `Connect`: the node's major version is newer than the control plane's; updating the control plane resolves it, and the node keeps retrying with its normal backoff | `inference_node_id`, `inference_node_version`, `control_plane_version` |

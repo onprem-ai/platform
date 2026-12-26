@@ -107,7 +107,7 @@ The control plane comes back with its accounts, keys, inference nodes, deploymen
 
 ### On a machine with a new address
 
-The inference nodes connect to the address they were installed with and to the addresses the control plane announced to them since. When the restored control plane has another address, give the new machine the old address if you can. Otherwise move each inference node to the new address: make a join token under **Servers**, **Add Inference Node**, and run `sudo onprem-ai-node connect --join-token <token> --control-plane-root-certificate-sha256 <fingerprint> --control-plane-gateway-address <new address>` on it; it comes back as the same inference node, with its history. Certificates the control plane makes name the new machine's addresses from its first start; certificates you provide (`tls/`) must name them.
+The inference nodes connect to the address they were installed with and to the addresses the control plane announced to them since. When the restored control plane has another address, give the new machine the old address if you can. Otherwise run `sudo onprem-ai-node connect --control-plane-gateway-address <new address>` on each inference node. It needs no join token, and the inference node keeps its models, its data and its history. Certificates the control plane makes name the new machine's addresses from its first start; certificates you provide (`tls/`) must name them.
 
 ## Restoring an inference node
 

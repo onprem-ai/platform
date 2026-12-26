@@ -100,7 +100,8 @@ def _origin(source: str) -> str:
     if scenario:
         return f"[scenario]({'../../' + path}): {scenario.replace('-', ' ')}"
     if source.endswith(".md"):
-        kind = "learning" if source.startswith("docs/learnings/") else "guide"
+        folder = source.split("/")[1] if source.startswith("docs/") else ""
+        kind = {"learnings": "learning", "concepts": "concept"}.get(folder, "guide")
         return f"[{'README' if source == 'README.md' else kind}](../../{source})"
     return source
 

@@ -1,0 +1,118 @@
+# One model on several GPUs and servers: how requests are spread, what the prompt cache brings,
+# and what happens when a part fails.
+
+- id: how-a-replica-is-chosen
+  question: >-
+    We run the same model on four GPUs in two servers. Which of them answers a request, and why
+    is that better than taking turns?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: prompts-that-use-the-cache
+  question: >-
+    Our assistant sends a long system prompt, tool definitions and today's date with every
+    request. The model runs with several replicas. How must we build the prompt so that answers
+    start fast?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: balancer-in-front-of-the-replicas
+  question: >-
+    We want to put our own load balancer, nginx or LiteLLM, in front of the replicas of a model
+    and spread the requests evenly. Is that a good idea here?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: embeddings-over-replicas
+  question: >-
+    We added a second replica of our embedding model. How are its requests spread, and does the
+    prompt cache help there?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: model-larger-than-one-server
+  question: >-
+    A model does not fit into the GPUs of one server. Can this platform run it across two
+    servers? What are my options?
+  source: README.md
+  todo: >-
+    write the facts: what one replica can use today, and what several replicas do not solve
+
+- id: is-the-cache-routing-working
+  question: >-
+    Does the routing by prompt cache really help the model {model}? Show me the figures for each
+    replica.
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: repeated-prompts-got-slower
+  question: >-
+    Since this morning, repeated prompts to the model {model} are slow, although all its
+    replicas run. What is wrong?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a routing component that fails on purpose, or recorded data of it; then write the
+    facts
+
+- id: load-is-uneven
+  question: >-
+    One replica of the model {model} has much more to do than the others. Is that a fault or
+    intended?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: second-replica-or-second-model
+  question: >-
+    The model {model} is at its limit. Does a second replica help, where would it fit, and how
+    much more load can we then take?
+  source: docs/concepts/concurrency-and-overload.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: which-replica-answered
+  question: >-
+    One user gets strange answers from the model {model}. How do I find out which replica
+    answered, and ask each replica on its own?
+  source: docs/guides/inference-api/one-service-or-replica.md
+  todo: >-
+    write the facts from the guide and the running replicas
+
+- id: one-server-fails-under-load
+  question: >-
+    The model {model} runs on two servers. What do our clients notice when one of them fails in
+    the middle of answers, and is a request sent again by itself?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the gateway's retry settings and the guides
+
+- id: replicas-over-two-servers
+  question: >-
+    Run the model {model} so that one server can fail without an outage, and prove it to me.
+  source: README.md
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts
+
+- id: new-version-without-a-gap
+  question: >-
+    Move the model {model}, which has two replicas, to the newest version of its profile without
+    an outage.
+  source: https://github.com/onprem-ai/platform/issues/24
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts; until the issue is done, the replicas have to be moved one by one
+
+- id: compare-two-versions-side-by-side
+  question: >-
+    Let the new version of the model {model} run next to the old one, send only my test requests
+    to the new one, and tell me which is faster.
+  source: docs/guides/inference-api/one-service-or-replica.md
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts

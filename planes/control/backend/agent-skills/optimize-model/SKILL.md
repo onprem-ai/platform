@@ -19,12 +19,13 @@ docs:guides/models-and-deployments/adding-a-new-model.md; workloads in
 docs:guides/models-and-deployments/measuring-model-performance.md. A guided search, not a
 grid: one lever per round, a short probe each, one full benchmark at the end.
 
-**Never download at start.** Replica start = no outside access (air-gapped). Everything
-stored before. `container-files/`: scripts and templates only, for fast iteration. Image
-(digest): anything larger = fork, overlay, package, data. Cached file sets (revision): too
-big for an image = weights, large data. No `pip install`, `git clone`, `curl`, `urlopen` in
-`command`, `entrypoint` or their scripts, checksum or not, experimental or not. Image
-cannot be built or pushed: stop, tell the operator what is missing. Never work around it.
+**Never download at start.** Replica start = no outside access (air-gapped): start command
+and its scripts install, clone, fetch nothing, checksum or not, experimental or not. Files
+under 3 MB together: the profile's container-files directory. From 3 MB: ask the operator,
+suggest an image if a registry takes your push, else still container-files (hard limit:
+1 MiB per file, 4 MiB together). The catalog's own rules (its AGENTS.md) come first. Weights,
+large data: cached file sets. Image needed but not possible: stop, tell the operator what is
+missing. Never install at start instead.
 
 ## 0. Plan and clock
 

@@ -18,15 +18,22 @@ This rule has no exception. A deployed model starts, and starts again, without a
 
 | Place | What belongs there | When it is fetched |
 |---|---|---|
-| The deploy profile: its `container-files/` directory, mounted read-only | scripts and other small text files only, so that you can change them quickly from round to round: a chat template, a parser, a middleware, a patch script (at most 1 MiB each, 4 MiB together) | when the catalog is pulled |
-| The container image, pinned by digest | everything larger: the engine, a fork, an overlay of engine files, packages, plugins, compiled kernels, data | when the image is pulled |
+| The deploy profile: its `container-files/` directory, mounted read-only | scripts, templates, patches and overlays of engine files, less than 3 MB together | when the catalog is pulled |
+| The container image, pinned by digest | the engine, and what is larger: forks, packages, data | when the image is pulled |
 | The cached file sets, pinned by revision | what is too large for an image: model weights, drafters, large data | when the files are downloaded |
 
-Choose the first place that fits, from the top. The size limit is not the test: an overlay of an engine or a package belongs in the image also when it would fit into `container-files/`.
+The size decides between the first two:
+
+- **Less than 3 MB together: put the files into `container-files/`.** They are quick to change from round to round, and nobody has to build an image.
+- **3 MB or more: ask the operator.** Suggest an image when there is a registry you can push to. Without one, the files still go into `container-files/`.
+- **The catalog's own rules come first.** A catalog can set a lower limit in its `AGENTS.md` or `README.md`; read them before you choose.
+- **The control plane's limit is fixed**: at most 1 MiB for each file and 4 MiB together. It refuses a deploy above that, so larger files need an image.
+
+What this means for a profile:
 
 - **Outside sources are read in these three steps only.** The `entrypoint`, the `command` and every script they run fetch nothing: no `pip install`, `apt-get`, `git clone`, `curl`, `wget` or `urlopen` of an outside address, and no engine option or library that downloads a model, a tokenizer or code at start. Set `HF_HUB_OFFLINE: "1"` where the engine uses the Hugging Face libraries.
 - **A pinned version or a checksum does not make a download at start acceptable.** It proves which file arrived, not that it arrives: one dropped connection, a firewall or a deleted repository stops the model, also at a restart months later.
-- **When the image cannot be built or pushed, stop and tell the operator what is missing** (a registry token, a machine to build on). Do not move the install into the start command, not as an interim step and not in an experimental profile. A profile that downloads at start is not published.
+- **When the files need an image and it cannot be built or pushed, stop and tell the operator what is missing** (a registry token, a machine to build on). Do not move the install into the start command, not as an interim step and not in an experimental profile. A profile that downloads at start is not published.
 
 ## Research
 

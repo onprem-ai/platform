@@ -23,7 +23,7 @@ Not optimized yet, the least right answers first, then the most tokens.
 | Task | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- |
 | `api-gateway-port-with-a-connected-node` | network | 4 of 6 | 44 | 4 | 620,340 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
-| `connection-losses-of-a-day` | failures | 5 of 6 | 20 | 3 | 310,942 |  |
+| `connection-losses-of-a-day` | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `control-plane-new-ip-address` | network | 6 of 6 | 24 | 0 | 362,337 |  |
 | `inference-node-new-ip-address` | network | 6 of 6 | 21 | 3 | 332,946 |  |
 | `model-in-litellm` | integrations | 6 of 6 | 24 | 2 | 254,937 |  |

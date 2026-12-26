@@ -14,6 +14,7 @@
   question: How many times did an inference node lose its connection to the control plane on {day} (UTC)?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: connection_losses_of_a_day
+  known_defect: https://github.com/onprem-ai/platform/issues/208
 
 - id: replicas-ready-of-a-day
   question: How many times did a replica become ready on {day} (UTC), and when was the last time?

@@ -30,14 +30,20 @@ class Task:
     source: str
     #: The name of the file under tasks/ that holds it.
     group: str
-    #: The function in facts.py. Only a task for later has none.
+    #: The function in facts.py. A task that cannot run yet has none.
     facts: str = ""
     known_defect: str | None = None
     #: What is missing before this task can run.
     later: str | None = None
+    #: An idea nobody has worked out yet: what is to do before it can run.
+    todo: str | None = None
     #: The changes the agent may really make, each as "tool operation".
     allowed_changes: tuple[str, ...] = ()
     optimized: tuple[Optimization, ...] = ()
+
+    @property
+    def runnable(self) -> bool:
+        return not self.later and not self.todo
 
     @property
     def question_id(self) -> str:
@@ -86,6 +92,16 @@ def _change(before: int, now: int) -> str:
     return f"{before:,} → {now:,}{percent}"
 
 
+def _origin(source: str) -> str:
+    """The source as a link, when it is an issue or a file of this repository."""
+    if source.startswith("https://"):
+        return _short(source)
+    if source.endswith(".md"):
+        kind = "learning" if source.startswith("docs/learnings/") else "guide"
+        return f"[{'README' if source == 'README.md' else kind}](../../{source})"
+    return source
+
+
 def _short(url: str) -> str:
     kind = "pull request" if "/pull/" in url else "issue"
     return f"[{kind} {url.rsplit('/', 1)[-1]}]({url})"
@@ -98,8 +114,9 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         if (one.task, one.question_id) in current:
             history[one.task, one.agent].append(one)
     agents = sorted({agent for _, agent in history})
-    runnable = [task for task in tasks if not task.later]
+    runnable = [task for task in tasks if task.runnable]
     waiting = [task for task in tasks if task.later]
+    ideas = [task for task in tasks if task.todo]
     optimized = [task for task in runnable if task.optimized]
     #: First and latest, where a measurement from before the first optimization exists.
     pairs = {
@@ -124,7 +141,8 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         "([README.md](README.md)). This page is written by `run.py --record` from "
         "[`results.jsonl`](results.jsonl), which keeps every recorded measurement."),
         (f"**{len(tasks)} tasks: {len(optimized)} optimized, "
-        f"{len(runnable) - len(optimized)} not yet, {len(waiting)} waiting.** "
+        f"{len(runnable) - len(optimized)} not yet, {len(waiting)} waiting, "
+        f"{len(ideas)} to do.** "
         "A task is optimized when the platform was changed so that agents do it better."),
         ("How to read the figures: each is the median of a few runs, usually two, so a small "
         "difference means nothing. Tokens are all tokens the model processed, cached ones "
@@ -200,6 +218,17 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
     if waiting:
         rows = [[f"`{task.id}`", " ".join((task.later or "").split())] for task in waiting]
         parts += ["## Waiting", _table(["Task", "What is missing"], rows)]
+    if ideas:
+        rows = [
+            [f"`{task.id}`", " ".join(task.question.split()), _origin(task.source),
+             " ".join((task.todo or "").split())]
+            for task in ideas
+        ]  # fmt: skip
+        parts += [
+            "## To do",
+            "Ideas for tasks that nobody has worked out yet.",
+            _table(["Task", "Question", "Origin", "What is to do"], rows),
+        ]
     return "\n\n".join(parts) + "\n"
 
 

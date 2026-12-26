@@ -100,8 +100,8 @@ One entry in a file under `tasks/`, a file per group:
 ```
 
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
-- `source`: where it comes from: an issue, an incident, a guide, or `a user`. This
-  repository is public: no names of customers, users or machines.
+- `source`: where it comes from: the URL of an issue, a file of this repository (a learning, a
+  guide, the README), or `a user`. This repository is public: no names of customers, users or machines.
 - `facts`: the function in `facts.py` that reads the right answer from the platform when the
   task runs. So a task runs on any platform that has something to ask about. It reads the
   full answers of the REST API (`/api/v1/`), not the shorter reads that the MCP tools give
@@ -118,6 +118,9 @@ One entry in a file under `tasks/`, a file per group:
 - `later` (optional): what is missing before the task can run: a ticket's URL, a guide, a part
   of the runner. Such a task is listed and never run, and needs no `facts`. Whoever adds the
   missing part removes the key and writes the facts.
+- `todo` (optional, not together with `later`): an idea that nobody has worked out yet, with
+  what is to do before it can run. It is listed and never run, and needs no `facts`; its
+  question may still change. Whoever works it out removes the key and writes the facts.
 - `known_defect` (optional): the URL of the issue that makes the task fail today. The task
   still runs, and `results.md` links the issue. The change that fixes the issue removes the key.
 

@@ -11,3 +11,27 @@
   question: Add the running model {model} to the opencode configuration on my machine.
   source: a user
   later: needs a guide for opencode, and an agent that may write files on its machine
+
+- id: metrics-in-grafana
+  question: >-
+    I want to see this platform's metrics in our own Grafana. What do I set up on both sides,
+    and with which permissions?
+  source: docs/guides/integrations/grafana.md
+  todo: >-
+    write the facts from the guide
+
+- id: app-with-an-sdk
+  question: >-
+    Our app uses the OpenAI Python SDK, another one the Anthropic SDK. What do I change in each
+    so that they use the model {model} on this platform?
+  source: docs/guides/inference-api/api-overview.md
+  todo: >-
+    write the facts from the guide and the running models
+
+- id: codex-gets-a-400
+  question: >-
+    Codex gets error 400 from our model {model}, while other apps work with it. Why, and what
+    can I do?
+  source: https://github.com/onprem-ai/platform/issues/138
+  todo: >-
+    write the facts; when the issue is fixed, the question no longer fits

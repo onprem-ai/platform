@@ -28,3 +28,45 @@
   question: Benchmark the running model {model} and add the results to its deploy profile.
   source: a user
   later: needs a runner that may start a benchmark and commit to a draft catalog
+
+- id: private-git-catalog
+  question: >-
+    Add our private git repository {repository} as a catalog, and tell me how it stays up to
+    date.
+  source: docs/guides/models-and-deployments/catalogs.md
+  todo: >-
+    needs a private test repository and a runner that undoes the change after each run; then
+    write the facts
+
+- id: longer-context-in-a-draft
+  question: >-
+    Raise the context of the model {model} to 128k tokens. Leave the original profile as it is,
+    and tell me first whether it fits into the GPU's memory.
+  source: docs/guides/models-and-deployments/catalogs.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts
+
+- id: secret-for-a-model
+  question: >-
+    The model {model} needs the variable {variable} with a secret value. Give it to the model so
+    that the value is in no profile.
+  source: docs/guides/models-and-deployments/env-files.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts
+
+- id: tool-calls-and-pictures-work
+  question: >-
+    Check that tool calls and picture input really work on the running model {model}, and tell
+    me what fails.
+  source: docs/guides/models-and-deployments/capability-tests.md
+  todo: >-
+    needs a runner that may start capability tests; then write the facts
+
+- id: free-disk-space
+  question: >-
+    The disk of our inference node is filling up. Remove the model weights that nothing uses,
+    and tell me how much space that gave back.
+  source: https://github.com/onprem-ai/platform/issues/35
+  todo: >-
+    needs unused test weights on the node and a runner that may remove them; then write the
+    facts

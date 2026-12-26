@@ -1,0 +1,35 @@
+# Something is broken on purpose, or was recorded when it broke: the agent finds the cause.
+
+- id: no-model-starts-after-a-driver-update
+  question: >-
+    Since last night's updates of the machine's packages no model starts any more. Why, and how
+    do I fix it?
+  source: docs/learnings/260521-nvidia-driver-version-mismatch.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: server-froze-while-loading
+  question: >-
+    The inference node froze while a model was loading, and we had to switch it off and on. What
+    happened, and how do I prevent it?
+  source: docs/learnings/260925-host-test-memory-exhaustion-thrash-crash.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: hangs-at-start-on-two-gpus
+  question: >-
+    The model {model} runs on two GPUs and hangs at the start: both GPUs are at 100%, nothing
+    moves and there is no error. Why, and how do I fix it?
+  source: docs/learnings/260718-amd-vi-iommu-nccl-p2p-hang.md
+  todo: >-
+    needs two GPUs with a prepared fault, or recorded data of one, that a run can read; then
+    write the facts
+
+- id: one-replica-hangs
+  question: >-
+    Some requests to the model {model} never get an answer, others work. Which replica is it,
+    and what do I do?
+  source: https://github.com/onprem-ai/platform/issues/182
+  todo: >-
+    needs two replicas with a prepared fault, or recorded data of one, that a run can read; then
+    write the facts

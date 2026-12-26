@@ -32,7 +32,7 @@ from relay import Relay, Target
 from results import Measurement, Optimization, Task, append, write_page
 
 HERE = Path(__file__).resolve().parent
-KEYS = {"id", "question", "source", "facts", "known_defect", "later", "allowed_changes", "optimized"}
+KEYS = {"id", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 
 @dataclass
@@ -58,7 +58,10 @@ def load_tasks() -> list[Task]:
                 raise SystemExit(f"{file.name}: {entry.get('id')}: unknown keys {sorted(unknown)}")
             name = entry.get("facts", "")
             allowed = tuple(entry.get("allowed_changes", ()))
-            if not entry.get("later") and not callable(getattr(fact_functions, name, None)):
+            if entry.get("later") and entry.get("todo"):
+                raise SystemExit(f"{file.name}: {entry['id']}: later and todo exclude each other")
+            waits = entry.get("later") or entry.get("todo")
+            if not waits and not callable(getattr(fact_functions, name, None)):
                 raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {name!r}")
             optimized = tuple(Optimization(**one) for one in entry.get("optimized", ()))
             changed = {"allowed_changes": allowed, "optimized": optimized}
@@ -218,11 +221,15 @@ def main() -> None:
                     print(f"  {task.id}: {task.question.strip()}")
                     if task.later:
                         print(f"    later: {task.later.strip()}")
+                    if task.todo:
+                        print(f"    todo: {task.todo.strip()}")
         return
     for task in chosen:
         if task.later:
             print(f"later: {task.id}: {task.later.strip()}")
-    chosen = [task for task in chosen if not task.later]
+    if ideas := sum(bool(task.todo) for task in chosen):
+        print(f"todo: {ideas} tasks are not worked out yet (--list shows them)")
+    chosen = [task for task in chosen if task.runnable]
     for agent in arguments.agent:
         if agent.split(":", 1)[0] not in CLIENTS or ":" not in agent:
             raise SystemExit(f"--agent {agent}: give client:model, the client one of {sorted(CLIENTS)}")

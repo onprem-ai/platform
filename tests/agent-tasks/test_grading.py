@@ -81,3 +81,10 @@ def test_the_page_is_written_from_the_tasks_and_the_measurements() -> None:
 def test_every_measurement_belongs_to_a_task() -> None:
     ids = {task.id for task in run.load_tasks()}
     assert {one.task for one in results.load()} <= ids
+
+
+def test_a_source_in_this_repository_exists() -> None:
+    root = results.HERE.parents[1]
+    files = [task.source for task in run.load_tasks() if task.source.endswith(".md")]
+    assert files
+    assert [file for file in files if not (root / file).is_file()] == []

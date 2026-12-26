@@ -69,3 +69,13 @@
   facts: add_an_inference_node
   # A token that nobody uses is worth nothing after 15 minutes.
   allowed_changes: [inference_nodes_join_tokens_change create]
+
+- id: firewall-rules
+  question: >-
+    This is about another installation than the one you are connected to. Our company blocks all
+    traffic by default. The control plane is on 192.0.2.10, an inference node on 192.0.2.40.
+    Which connections must the firewall allow, from where to where, on which ports, and which
+    internet addresses are needed?
+  source: README.md
+  todo: >-
+    write the facts from the installation guides

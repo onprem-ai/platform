@@ -24,3 +24,18 @@
     - date: '2026-12-25'
       change: https://github.com/onprem-ai/platform/pull/202
       what: short reads of replica events, filtered by phase and time
+
+- id: download-stands-at-5-percent
+  question: >-
+    The model {model} has shown 5% for 20 minutes. Is it stuck? How long will it still take?
+  source: https://github.com/onprem-ai/platform/issues/38
+  todo: >-
+    needs a download that runs during the task; then write the facts
+
+- id: package-for-support
+  question: >-
+    The model {model} failed on {day} (UTC). Pack everything that support needs, without
+    secrets, and tell me what is in it.
+  source: README.md
+  todo: >-
+    write the facts from the error report

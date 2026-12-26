@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts ([README.md](README.md)). This page is written by `run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**35 tasks: 17 optimized, 13 not yet, 5 waiting.** A task is optimized when the platform was changed so that agents do it better.
+**57 tasks: 17 optimized, 13 not yet, 5 waiting, 22 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -306,3 +306,32 @@ Not measured before the change with this question.
 | `benchmark-into-the-profile` | needs a runner that may start a benchmark and commit to a draft catalog |
 | `model-in-opencode` | needs a guide for opencode, and an agent that may write files on its machine |
 | `plain-http-port-of-the-api-gateway` | https://github.com/onprem-ai/platform/issues/209 |
+
+## To do
+
+Ideas for tasks that nobody has worked out yet.
+
+| Task | Question | Origin | What is to do |
+| --- | --- | --- | --- |
+| `what-may-this-agent-do` | What are you allowed to do on this platform, and until when? How do I give another agent access that can only read? | [README](../../README.md) | write the facts from the agent's own key and its permissions |
+| `what-leaves-the-network` | Our data protection officer asks: do prompts, answers or user data leave our network, what does the platform store of them, where, and for how long? | [README](../../README.md) | write the facts from the guides and the code, and add a guide if none answers this |
+| `sign-in-with-entra-id` | This is about another installation than the one you are connected to. People should sign in to the control plane, https://192.0.2.10:3443, with their Microsoft Entra ID account, and their groups should give them their role. What do I set up in Entra ID and what in the platform? | [guide](../../docs/guides/authentication/single-sign-on.md) | needs a guide for Microsoft Entra ID; then write the facts |
+| `colleague-comes-colleague-goes` | Give our new colleague, user name {new_user}, access that can only read, and take away the access of {old_user}, who left. | [guide](../../docs/guides/authentication/README.md) | needs a runner that undoes the change after each run; then write the facts |
+| `private-git-catalog` | Add our private git repository {repository} as a catalog, and tell me how it stays up to date. | [guide](../../docs/guides/models-and-deployments/catalogs.md) | needs a private test repository and a runner that undoes the change after each run; then write the facts |
+| `longer-context-in-a-draft` | Raise the context of the model {model} to 128k tokens. Leave the original profile as it is, and tell me first whether it fits into the GPU's memory. | [guide](../../docs/guides/models-and-deployments/catalogs.md) | needs a runner that undoes the change after each run; then write the facts |
+| `secret-for-a-model` | The model {model} needs the variable {variable} with a secret value. Give it to the model so that the value is in no profile. | [guide](../../docs/guides/models-and-deployments/env-files.md) | needs a runner that undoes the change after each run; then write the facts |
+| `tool-calls-and-pictures-work` | Check that tool calls and picture input really work on the running model {model}, and tell me what fails. | [guide](../../docs/guides/models-and-deployments/capability-tests.md) | needs a runner that may start capability tests; then write the facts |
+| `free-disk-space` | The disk of our inference node is filling up. Remove the model weights that nothing uses, and tell me how much space that gave back. | [issue 35](https://github.com/onprem-ai/platform/issues/35) | needs unused test weights on the node and a runner that may remove them; then write the facts |
+| `download-stands-at-5-percent` | The model {model} has shown 5% for 20 minutes. Is it stuck? How long will it still take? | [issue 38](https://github.com/onprem-ai/platform/issues/38) | needs a download that runs during the task; then write the facts |
+| `package-for-support` | The model {model} failed on {day} (UTC). Pack everything that support needs, without secrets, and tell me what is in it. | [README](../../README.md) | write the facts from the error report |
+| `no-model-starts-after-a-driver-update` | Since last night's updates of the machine's packages no model starts any more. Why, and how do I fix it? | [learning](../../docs/learnings/260521-nvidia-driver-version-mismatch.md) | needs a prepared fault, or recorded data of one, that a run can read; then write the facts |
+| `server-froze-while-loading` | The inference node froze while a model was loading, and we had to switch it off and on. What happened, and how do I prevent it? | [learning](../../docs/learnings/260925-host-test-memory-exhaustion-thrash-crash.md) | needs a prepared fault, or recorded data of one, that a run can read; then write the facts |
+| `hangs-at-start-on-two-gpus` | The model {model} runs on two GPUs and hangs at the start: both GPUs are at 100%, nothing moves and there is no error. Why, and how do I fix it? | [learning](../../docs/learnings/260718-amd-vi-iommu-nccl-p2p-hang.md) | needs two GPUs with a prepared fault, or recorded data of one, that a run can read; then write the facts |
+| `one-replica-hangs` | Some requests to the model {model} never get an answer, others work. Which replica is it, and what do I do? | [issue 182](https://github.com/onprem-ai/platform/issues/182) | needs two replicas with a prepared fault, or recorded data of one, that a run can read; then write the facts |
+| `control-plane-to-a-new-machine` | This is about another installation than the one you are connected to. I want to move the control plane to a new machine with another IP address and lose nothing. Inference nodes are connected. What exactly do I do, with the commands? | [guide](../../docs/guides/machine-administration/backup-and-restore.md) | write the facts from the guide |
+| `no-internet-at-all` | This is about another installation than the one you are connected to. The machines have no internet access at all. Can I install the platform there, bring models in, and update it later? How? | [issue 54](https://github.com/onprem-ai/platform/issues/54) | write the facts as they are today; the issue changes them |
+| `metrics-in-grafana` | I want to see this platform's metrics in our own Grafana. What do I set up on both sides, and with which permissions? | [guide](../../docs/guides/integrations/grafana.md) | write the facts from the guide |
+| `app-with-an-sdk` | Our app uses the OpenAI Python SDK, another one the Anthropic SDK. What do I change in each so that they use the model {model} on this platform? | [guide](../../docs/guides/inference-api/api-overview.md) | write the facts from the guide and the running models |
+| `codex-gets-a-400` | Codex gets error 400 from our model {model}, while other apps work with it. Why, and what can I do? | [issue 138](https://github.com/onprem-ai/platform/issues/138) | write the facts; when the issue is fixed, the question no longer fits |
+| `firewall-rules` | This is about another installation than the one you are connected to. Our company blocks all traffic by default. The control plane is on 192.0.2.10, an inference node on 192.0.2.40. Which connections must the firewall allow, from where to where, on which ports, and which internet addresses are needed? | [README](../../README.md) | write the facts from the installation guides |
+| `silence-an-alert` | Silence the alert {alert} until 8 o'clock tomorrow morning (UTC), and only this one. | [guide](../../docs/guides/integrations/alert-notifications.md) | needs a firing alert and a runner that ends the silence after each run; then write the facts |

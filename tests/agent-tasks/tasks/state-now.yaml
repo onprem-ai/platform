@@ -40,3 +40,10 @@
     - date: '2026-12-25'
       change: https://github.com/onprem-ai/platform/pull/202
       what: a deploy keeps its files, and a read gives the diff
+
+- id: silence-an-alert
+  question: >-
+    Silence the alert {alert} until 8 o'clock tomorrow morning (UTC), and only this one.
+  source: docs/guides/integrations/alert-notifications.md
+  todo: >-
+    needs a firing alert and a runner that ends the silence after each run; then write the facts

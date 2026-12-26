@@ -8,3 +8,37 @@
     What do I set up in Keycloak and what in the platform?
   source: a user
   facts: sign_in_with_keycloak
+
+- id: what-may-this-agent-do
+  question: >-
+    What are you allowed to do on this platform, and until when? How do I give another agent
+    access that can only read?
+  source: README.md
+  todo: >-
+    write the facts from the agent's own key and its permissions
+
+- id: what-leaves-the-network
+  question: >-
+    Our data protection officer asks: do prompts, answers or user data leave our network, what
+    does the platform store of them, where, and for how long?
+  source: README.md
+  todo: >-
+    write the facts from the guides and the code, and add a guide if none answers this
+
+- id: sign-in-with-entra-id
+  question: >-
+    This is about another installation than the one you are connected to. People should sign in
+    to the control plane, https://192.0.2.10:3443, with their Microsoft Entra ID account, and
+    their groups should give them their role. What do I set up in Entra ID and what in the
+    platform?
+  source: docs/guides/authentication/single-sign-on.md
+  todo: >-
+    needs a guide for Microsoft Entra ID; then write the facts
+
+- id: colleague-comes-colleague-goes
+  question: >-
+    Give our new colleague, user name {new_user}, access that can only read, and take away the
+    access of {old_user}, who left.
+  source: docs/guides/authentication/README.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts

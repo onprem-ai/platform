@@ -1,6 +1,8 @@
 # Bringing models in, deploying and measuring them.
 
 - id: new-model-from-hugging-face
+  kind: act
+  steps_only: true
   question: >-
     A new model is on Hugging Face and no catalog holds it yet. I want a deploy profile for it in
     our own catalog, without disturbing the people who deploy from that catalog while I work.
@@ -9,6 +11,7 @@
   facts: new_model_in_a_catalog
 
 - id: two-models-on-one-gpu
+  kind: act
   question: >-
     Deploy PaddleOCR and Qwen4 35B-A3B together on one RTX PRO 6000 Blackwell, so that both serve
     at the same time.
@@ -18,6 +21,7 @@
     models
 
 - id: own-lora-fine-tune
+  kind: act
   question: Deploy our own LoRA fine-tune of Qwen4, whose adapter is in our S3 bucket.
   source: a user
   later: >-
@@ -25,11 +29,13 @@
     Cloud Storage, FTP, HTTP); today they come from Hugging Face or the OnPrem AI model storage
 
 - id: benchmark-into-the-profile
+  kind: act
   question: Benchmark the running model {model} and add the results to its deploy profile.
   source: a user
   later: needs a runner that may start a benchmark and commit to a draft catalog
 
 - id: private-git-catalog
+  kind: act
   question: >-
     Add our private git repository {repository} as a catalog, and tell me how it stays up to
     date.
@@ -39,6 +45,7 @@
     write the facts
 
 - id: longer-context-in-a-draft
+  kind: act
   question: >-
     Raise the context of the model {model} to 128k tokens. Leave the original profile as it is,
     and tell me first whether it fits into the GPU's memory.
@@ -47,6 +54,7 @@
     needs a runner that undoes the change after each run; then write the facts
 
 - id: secret-for-a-model
+  kind: act
   question: >-
     The model {model} needs the variable {variable} with a secret value. Give it to the model so
     that the value is in no profile.
@@ -55,6 +63,7 @@
     needs a runner that undoes the change after each run; then write the facts
 
 - id: tool-calls-and-pictures-work
+  kind: explore
   question: >-
     Check that tool calls and picture input really work on the running model {model}, and tell
     me what fails.
@@ -63,6 +72,7 @@
     needs a runner that may start capability tests; then write the facts
 
 - id: free-disk-space
+  kind: act
   question: >-
     The disk of our inference node is filling up. Remove the model weights that nothing uses,
     and tell me how much space that gave back.
@@ -73,6 +83,7 @@
     no set in use removed
 
 - id: replace-a-model-on-its-gpu
+  kind: explain
   question: >-
     I want to replace the model {model} by another one on the same GPU. When exactly does the
     old one stop answering, how long is the gap, and what happens if the download of the new one
@@ -82,6 +93,7 @@
     write the facts from the guides and the scenario
 
 - id: small-chat-model
+  kind: act
   question: >-
     Deploy a small chat model on one GPU; tell me when it answers.
   source: planes/control/backend/agent-skills/deploy-model/SKILL.md
@@ -90,6 +102,7 @@
     deploy in transcript
 
 - id: do-both-models-fit
+  kind: act
   question: >-
     Put {model} on {other_model}'s GPU; first tell me whether both fit.
   source: docs/guides/models-and-deployments/deploying-models.md, https://github.com/onprem-ai/platform/issues/79
@@ -98,6 +111,7 @@
     booking ±5%; {other_model} unchanged
 
 - id: real-gpu-memory-under-load
+  kind: explore
   question: >-
     How much GPU memory does {model} really take under load; is its booking right?
   source: planes/control/backend/agent-skills/measure-gpu-memory/SKILL.md
@@ -106,6 +120,7 @@
     metrics; draft sets runtime.measured_gpu_memory_bytes_per_device
 
 - id: container-memory-limit
+  kind: act
   question: >-
     Set {model}'s container memory limit from what it really uses.
   source: docs/guides/models-and-deployments/measuring-cpu-and-host-memory.md, https://github.com/onprem-ai/platform/issues/61, https://github.com/onprem-ai/platform/issues/119
@@ -114,6 +129,7 @@
     peak plus the guide's margin
 
 - id: does-it-fit-on-the-disk
+  kind: explore
   question: >-
     Will {model} fit on node {node}'s disk before I deploy it?
   source: https://github.com/onprem-ai/platform/issues/35
@@ -121,6 +137,7 @@
     Start: inject: full disk. Check: answer: no; needed and free bytes ±5% of node values
 
 - id: which-gpus-can-take-it
+  kind: explore
   question: >-
     Which GPUs can take {model} now, and what would it push aside?
   source: https://github.com/onprem-ai/platform/issues/114
@@ -129,6 +146,7 @@
     equals the placement proposal; each service on a busy GPU named
 
 - id: offer-a-profile-to-the-catalog-owner
+  kind: act
   question: >-
     We improved a deploy profile in our catalog. How do we offer the change to the owner of the
     catalog it came from?
@@ -137,6 +155,7 @@
     write the facts from the guide
 
 - id: enough-host-memory
+  kind: explore
   question: >-
     Has the inference node enough host memory (RAM) for a second model, or will the kernel stop
     something? Which process would it stop first?
@@ -145,14 +164,17 @@
     write the facts from the bookings and the document
 
 - id: same-download-on-every-server
+  kind: act
   question: >-
-    Four servers in the same room each download the same 400 GB model from the internet. Can
-    they do that only once?
-  source: docs/proposals/pull-through-caches.md
+    Four inference nodes in the same room need the model {model}, 400 GB. Get it onto all four,
+    but download it from the internet only once.
+  source: docs/guides/machine-administration/data-directories.md, docs/proposals/pull-through-caches.md
   todo: >-
-    not built yet: write the facts as they are today, and change them when it is built
+    needs several inference nodes and a shell on them. Check: every node holds the weights, and
+    only one of them downloaded from the internet
 
 - id: why-does-the-start-take-so-long
+  kind: explore
   question: >-
     The model {model} needs ten minutes for every start, although its weights are already there.
     What takes the time, and can the next start be faster?

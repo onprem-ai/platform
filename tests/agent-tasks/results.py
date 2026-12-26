@@ -11,6 +11,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "results.jsonl"
 PAGE = HERE / "results.md"
+KINDS = {
+    "act": "change something, and leave it as the operator wants it",
+    "explore": "find something out on the live platform",
+    "explain": "know how the platform works, the same on every installation",
+}
 FIGURES = ("calls", "characters", "tokens", "seconds")
 
 
@@ -26,6 +31,8 @@ class Optimization:
 @dataclass(frozen=True)
 class Task:
     id: str
+    #: act (change something), explore (find out on the live platform) or explain.
+    kind: str
     question: str
     source: str
     #: The name of the file under tasks/ that holds it.
@@ -39,6 +46,8 @@ class Task:
     todo: str | None = None
     #: The changes the agent may really make, each as "tool operation".
     allowed_changes: tuple[str, ...] = ()
+    #: An act task whose answer is checked for the right steps: nothing is changed.
+    steps_only: bool = False
     optimized: tuple[Optimization, ...] = ()
 
     @property
@@ -157,6 +166,22 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         "agent only. Nothing here compares the platform with working without it: that is "
         "https://github.com/onprem-ai/platform/issues/114."),
     ]
+    kinds: list[list[str]] = []
+    for kind, meaning in KINDS.items():
+        of_kind = [task for task in tasks if task.kind == kind]
+        can_run = [task for task in of_kind if task.runnable]
+        kinds.append([
+            f"**{kind}**: {meaning}", str(len(of_kind)), str(len(can_run)),
+            str(sum(task.steps_only for task in can_run)),
+            str(sum(bool(task.optimized) for task in can_run)),
+            _right([one for task in can_run for one in latest(task)]) if can_run else "",
+        ])  # fmt: skip
+    parts += [
+        "## By kind",
+        _table(["Kind", "Tasks", "Can run", "Of these, steps only", "Optimized", "Right"], kinds),
+        ("Steps only: the agent names the steps and a script checks those. Nothing is changed, so "
+        "it is no proof yet that an agent can do the task."),
+    ]
     if pairs:
         compared = len({task for task, _ in pairs})
         rows: list[list[str]] = []
@@ -178,9 +203,9 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         "## Optimize next",
         "Not optimized yet, the least right answers first, then the most tokens.",
         _table(
-            ["Task", "Group", "Right", "Calls", "Refused", "Tokens", "Known defect"],
+            ["Task", "Kind", "Group", "Right", "Calls", "Refused", "Tokens", "Known defect"],
             [
-                [f"`{task.id}`", task.group, _right(latest(task)),
+                [f"`{task.id}`", task.kind, task.group, _right(latest(task)),
                  str(sum(one.calls for one in latest(task))),
                  str(sum(one.refused for one in latest(task))), f"{_tokens(latest(task)):,}",
                  _short(task.known_defect) if task.known_defect else ""]
@@ -227,7 +252,7 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         parts += ["## Waiting", _table(["Task", "What is missing"], rows)]
     if ideas:
         rows = [
-            [f"`{task.id}`", task.group, " ".join(task.question.split()),
+            [f"`{task.id}`", task.kind, task.group, " ".join(task.question.split()),
              ", ".join(_origin(one) for one in task.source.split(", ")),
              " ".join((task.todo or "").split())]
             for task in ideas
@@ -235,7 +260,7 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         parts += [
             "## To do",
             "Ideas for tasks that nobody has worked out yet.",
-            _table(["Task", "Group", "Question", "Origin", "What is to do"], rows),
+            _table(["Task", "Kind", "Group", "Question", "Origin", "What is to do"], rows),
         ]
     return "\n\n".join(parts) + "\n"
 

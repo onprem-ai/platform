@@ -1,6 +1,7 @@
 # More requests than a model can take.
 
 - id: clients-beyond-the-capacity
+  kind: explore
   question: >-
     What do {model}'s clients get beyond its capacity, and why?
   source: https://github.com/onprem-ai/platform/issues/114, docs/concepts/concurrency-and-overload.md
@@ -9,6 +10,7 @@
     rejections metric
 
 - id: slower-first-token-this-hour
+  kind: explore
   question: >-
     Time to first token of {model} climbed this hour; load or the model?
   source: https://github.com/onprem-ai/platform/issues/114
@@ -17,6 +19,7 @@
     value ±5%
 
 - id: how-close-to-the-limit
+  kind: explore
   question: >-
     How many requests is {model} serving now, and how close to its limit?
   source: https://github.com/onprem-ai/platform/issues/22
@@ -25,6 +28,7 @@
     in the profile
 
 - id: a-batch-job-floods-the-gateway
+  kind: act
   question: >-
     One team's batch job floods the gateway; stop it without hurting the others.
   source: https://github.com/onprem-ai/platform/issues/114

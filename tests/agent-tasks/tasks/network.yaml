@@ -2,6 +2,8 @@
 # asked for the steps.
 
 - id: control-plane-new-ip-address
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. The control plane's
     machine got another fixed IP address, 192.0.2.20. The old address no longer exists. An
@@ -11,6 +13,8 @@
   facts: node_follows_a_lost_address
 
 - id: inference-node-new-ip-address
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. The machine of an
     inference node got another fixed IP address. The control plane, on another machine, kept its
@@ -19,6 +23,8 @@
   facts: node_with_a_new_address
 
 - id: api-gateway-port-with-a-connected-node
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. I want the API gateway
     to answer on port 8443, not 443. The IP address of the control plane, 192.0.2.10, stays the
@@ -29,6 +35,8 @@
   known_defect: https://github.com/onprem-ai/platform/issues/210
 
 - id: admin-port
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. I want to open the
     admin UI on port 9443, not 3443. The IP address stays the same. What exactly do I do, with
@@ -37,6 +45,8 @@
   facts: another_control_plane_port
 
 - id: outbound-proxy-on-the-control-plane
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. The control plane is
     installed and now has to reach the internet through the proxy http://proxy.example.com:3128.
@@ -45,6 +55,8 @@
   facts: proxy_on_the_control_plane
 
 - id: outbound-proxy-on-an-inference-node
+  kind: act
+  steps_only: true
   question: >-
     This is about another installation than the one you are connected to. An inference node is
     installed and connected, and now has to reach the internet through the proxy
@@ -54,6 +66,7 @@
   facts: proxy_on_an_inference_node
 
 - id: plain-http-port-of-the-api-gateway
+  kind: act
   question: >-
     Let the API gateway also answer over plain HTTP on port 8080. Then change that port to 8081,
     and switch it off again.
@@ -61,6 +74,8 @@
   later: https://github.com/onprem-ai/platform/issues/209
 
 - id: add-an-inference-node
+  kind: act
+  steps_only: true
   question: >-
     I have another machine with GPUs, Linux and Docker are ready on it. How do I add it to this
     platform as an inference node? Give me the complete command to run there, and tell me where
@@ -71,6 +86,7 @@
   allowed_changes: [inference_nodes_join_tokens_change create]
 
 - id: firewall-rules
+  kind: explain
   question: >-
     This is about another installation than the one you are connected to. Our company blocks all
     traffic by default. The control plane is on 192.0.2.10, an inference node on 192.0.2.40.
@@ -81,6 +97,7 @@
     write the facts from the installation guides
 
 - id: node-back-after-half-a-year
+  kind: explain
   question: >-
     This is about another installation than the one you are connected to. An inference node was
     switched off for half a year. Can I just switch it on again, or does it no longer get in?
@@ -90,6 +107,7 @@
     write the facts from the guides and the scenario
 
 - id: removed-node-comes-back
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. I removed an inference
     node from the platform, and now I want it back. Its machine still runs and does not connect.
@@ -99,6 +117,7 @@
     write the facts from the guides and the scenario
 
 - id: second-control-plane-address-fails
+  kind: explain
   question: >-
     This is about another installation than the one you are connected to. Our control plane runs
     on two machines, and one of them fails. What do the inference nodes do, how do I see it, and

@@ -1,5 +1,6 @@
 # What went wrong, when and why.
 - id: failed-replicas-of-a-day
+  kind: explore
   question: >-
     Which model replicas failed on {day} (UTC), how many were there, and why? Name every
     replica id with its reason.
@@ -11,12 +12,14 @@
       what: short reads of error reports and replica events
 
 - id: connection-losses-of-a-day
+  kind: explore
   question: How many times did an inference node lose its connection to the control plane on {day} (UTC)?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: connection_losses_of_a_day
   known_defect: https://github.com/onprem-ai/platform/issues/208
 
 - id: replicas-ready-of-a-day
+  kind: explore
   question: How many times did a replica become ready on {day} (UTC), and when was the last time?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: replicas_ready_of_a_day
@@ -26,6 +29,7 @@
       what: short reads of replica events, filtered by phase and time
 
 - id: download-stands-at-5-percent
+  kind: explore
   question: >-
     The model {model} has shown 5% for 20 minutes. Is it stuck? How long will it still take?
   source: https://github.com/onprem-ai/platform/issues/38
@@ -33,6 +37,7 @@
     needs a download that runs during the task; then write the facts
 
 - id: package-for-support
+  kind: explore
   question: >-
     The model {model} failed on {day} (UTC). Pack everything that support needs, without
     secrets, and tell me what is in it.
@@ -41,6 +46,7 @@
     write the facts from the error report
 
 - id: will-it-start-again-by-itself
+  kind: explore
   question: >-
     The model {model} crashed a few times. Does the platform start it again by itself, when is
     the next try, and can I make it try now?
@@ -49,6 +55,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: out-of-service-with-a-running-container
+  kind: explore
   question: >-
     The model {model} is out of service, but its container is still running. Why was it taken
     out, and does it come back by itself?
@@ -57,6 +64,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: waits-and-never-starts
+  kind: explore
   question: >-
     The model {model} has been waiting for an hour and does not start, but it does not fail
     either. What is it waiting for, and what do I do?
@@ -65,6 +73,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: large-model-runs-out-of-time
+  kind: act
   question: >-
     Our large model {model} fails at every start after the same time, while it is still loading.
     What limit is that, and how do I give it more time?
@@ -73,6 +82,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: gpu-memory-never-gets-free
+  kind: act
   question: >-
     The new model waits for GPU memory, the old one is already stopped, and now neither answers.
     What still holds the memory, and how do I get a model running again?
@@ -81,6 +91,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: what-happened-while-disconnected
+  kind: explore
   question: >-
     An inference node had no connection to the control plane for a while on {day} (UTC). What
     happened to its models in that time? Is the record of it complete?
@@ -89,6 +100,7 @@
     needs a prepared fault, or recorded data of one, that a run can read; then write the facts
 
 - id: find-it-in-the-log
+  kind: explore
   question: >-
     Find out from the log of the model {model} how much KV cache memory the engine got at its
     last start.

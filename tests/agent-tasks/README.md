@@ -40,6 +40,7 @@ tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
   --task failed-replicas-of-a-day --runs 2
 ```
 
+- `--kind explore` runs one kind of task (see `kind` below).
 - `--group failures` runs one group: the tasks of one file under `tasks/`. `--task` runs one
   task. Both can be repeated and combined, and so can `--agent`. Without a
   group or a task, all tasks run. `--runs` is 2 unless you say otherwise.
@@ -94,11 +95,18 @@ One entry in a file under `tasks/`, a file per group:
 
 ```yaml
 - id: failed-replicas-of-a-day
+  kind: explore
   question: Which model replicas failed on {day} (UTC), how many were there, and why?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: failed_replicas_of_a_day
 ```
 
+- `kind`: `act`, `explore` or `explain`. When the operator wants something changed, it is `act`.
+  Otherwise ask: would the right answer differ on another installation? Yes: `explore`, and the
+  live platform decides what is right. No: `explain`, and the documentation does.
+- `steps_only` (optional, for `act`): `true` when the agent only names the steps and its answer
+  is checked for them. An `act` task proves something only when the system is checked after the
+  agent changed it.
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
 - `source`: where it comes from: the URL of an issue, a file of this repository (such as a
   learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several

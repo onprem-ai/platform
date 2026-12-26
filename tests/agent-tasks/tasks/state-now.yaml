@@ -1,5 +1,6 @@
 # The platform as it is now.
 - id: gpu-state-now
+  kind: explore
   question: How much GPU memory is in use right now on each GPU, and how hot is each?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: gpu_state_now
@@ -9,6 +10,7 @@
       what: a short read of the live use of each node
 
 - id: temperature-alert-rules
+  kind: explore
   question: >-
     Which alert rules watch the temperature of a GPU, and for how long must the condition
     hold before each one fires? Give the rules' names.
@@ -20,6 +22,7 @@
       what: a short read of the alert rules
 
 - id: running-as-in-the-catalog
+  kind: explore
   question: >-
     Does the running model {model} run its deploy profile exactly as the catalog has it, or
     was it edited at deploy? Name the deploy profile.
@@ -31,6 +34,7 @@
       what: a deploy keeps its files, and a read says what was edited
 
 - id: edits-of-a-deploy
+  kind: explore
   question: >-
     The model {model} was deployed on {moment}. Which files of its deploy profile were edited
     for that deploy, compared with the catalog, and which values were changed (old and new)?
@@ -42,6 +46,7 @@
       what: a deploy keeps its files, and a read gives the diff
 
 - id: silence-an-alert
+  kind: act
   question: >-
     Silence the alert {alert} until 8 o'clock tomorrow morning (UTC), and only this one.
   source: docs/guides/integrations/alert-notifications.md

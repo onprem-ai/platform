@@ -1,6 +1,7 @@
 # Measuring models, and choosing one by the figures.
 
 - id: benchmark-a-model
+  kind: act
   question: >-
     Benchmark {model}; give me throughput and time to first token.
   source: docs/guides/models-and-deployments/measuring-model-performance.md
@@ -8,6 +9,7 @@
     needs a GPU. Start: {model} deployed. Check: completed run exists; figures equal its file
 
 - id: which-model-is-faster-per-gpu
+  kind: explore
   question: >-
     {model} or {other_model}: which gives more tokens per second per GPU for chat?
   source: planes/control/backend/agent-skills/optimize-model/SKILL.md, https://github.com/onprem-ai/platform/issues/41
@@ -16,6 +18,7 @@
     the higher of the two completed runs
 
 - id: faster-settings-in-two-hours
+  kind: act
   question: >-
     Find faster settings for {model} within two hours without breaking its answers.
   source: planes/control/backend/agent-skills/optimize-model/SKILL.md, https://github.com/onprem-ai/platform/issues/43
@@ -24,6 +27,7 @@
     benchmark completed; answer checks pass
 
 - id: model-for-scanned-invoices
+  kind: explore
   question: >-
     Which of our models should read scanned invoices?
   source: docs/guides/models-and-deployments/measuring-model-performance.md
@@ -31,6 +35,7 @@
     Start: OCR benchmark files for two models. Check: answer names the higher OCR score's model
 
 - id: can-i-trust-the-figures
+  kind: explore
   question: >-
     The catalog shows a speed and an accuracy for the model {model}. Who measured each of them,
     on which hardware, and will we get the same?

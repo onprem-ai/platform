@@ -29,10 +29,10 @@ from agents import CLIENTS
 from facts import Asked, NotRunnable
 from grading import grade, spanning
 from relay import Relay, Target
-from results import Measurement, Optimization, Task, append, write_page
+from results import KINDS, Measurement, Optimization, Task, append, write_page
 
 HERE = Path(__file__).resolve().parent
-KEYS = {"id", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized"}
+KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 
 @dataclass
@@ -56,6 +56,10 @@ def load_tasks() -> list[Task]:
         for entry in yaml.safe_load(file.read_text()):
             if unknown := set(entry) - KEYS:
                 raise SystemExit(f"{file.name}: {entry.get('id')}: unknown keys {sorted(unknown)}")
+            if entry.get("kind") not in KINDS:
+                raise SystemExit(f"{file.name}: {entry['id']}: kind is one of {sorted(KINDS)}")
+            if entry.get("steps_only") and entry["kind"] != "act":
+                raise SystemExit(f"{file.name}: {entry['id']}: steps_only is for kind act")
             name = entry.get("facts", "")
             allowed = tuple(entry.get("allowed_changes", ()))
             if entry.get("later") and entry.get("todo"):
@@ -178,6 +182,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="print each question and its facts, start no agent")
     parser.add_argument("--task", action="append", default=[], help="a task id; repeat for more (default: all)")
     parser.add_argument("--group", action="append", default=[], help="a group of tasks: the name of a file under tasks/; repeat for more")
+    parser.add_argument("--kind", action="append", default=[], choices=list(KINDS), help="only tasks of this kind; repeat for more")
     parser.add_argument("--agent", action="append", default=[], help="client:model, such as claude:claude-haiku-5-5 or opencode:<a model this platform serves>; repeat for more")
     parser.add_argument("--runs", type=int, default=2, help="runs per task and agent (default 2)")
     parser.add_argument("--day", type=dt.date.fromisoformat, help="the UTC day to ask about (default: the newest of the last 14 full days that fits the task)")
@@ -213,12 +218,14 @@ def main() -> None:
         for task in tasks
         if everything or task.id in arguments.task or task.group in arguments.group
     ]
+    if arguments.kind:
+        chosen = [task for task in chosen if task.kind in arguments.kind]
     if arguments.list:
         for group in sorted({task.group for task in chosen}):
             print(f"{group}:")
             for task in chosen:
                 if task.group == group:
-                    print(f"  {task.id}: {task.question.strip()}")
+                    print(f"  {task.id} ({task.kind}): {task.question.strip()}")
                     if task.later:
                         print(f"    later: {task.later.strip()}")
                     if task.todo:

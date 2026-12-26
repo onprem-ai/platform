@@ -1,6 +1,7 @@
 # Installing, moving and updating the platform itself.
 
 - id: control-plane-to-a-new-machine
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. I want to move the
     control plane to a new machine with another IP address and lose nothing. Inference nodes are
@@ -10,6 +11,7 @@
     write the facts from the guide
 
 - id: no-internet-at-all
+  kind: explain
   question: >-
     This is about another installation than the one you are connected to. The machines have no
     internet access at all. Can I install the platform there, bring models in, and update it
@@ -19,6 +21,7 @@
     write the facts as they are today; the issue changes them
 
 - id: control-plane-off-for-two-hours
+  kind: explain
   question: >-
     This is about another installation than the one you are connected to. I have to switch off
     the machine of our only control plane for two hours. Inference nodes are on other machines.
@@ -28,6 +31,7 @@
     write the facts from the guides and the scenario
 
 - id: models-during-a-node-update
+  kind: explain
   question: >-
     I want to update the software of an inference node during the day. Do its models keep
     answering meanwhile, or do I need a maintenance window?
@@ -36,6 +40,7 @@
     write the facts from the guides and the scenario
 
 - id: weights-already-on-the-machine
+  kind: act
   question: >-
     The weights of the model {model} are already on a disk of the inference node. How do I use
     them, so that nothing is downloaded again?
@@ -44,6 +49,7 @@
     write the facts from the guide
 
 - id: weights-to-another-disk
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. The system disk of an
     inference node is too small. I want to have the model weights on /data, without downloading
@@ -53,6 +59,7 @@
     write the facts from the guide
 
 - id: node-to-another-control-plane
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. I want to move an
     inference node from our test control plane to the productive one and keep its downloaded
@@ -62,6 +69,7 @@
     write the facts from the guide
 
 - id: remove-a-node-completely
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. An inference node goes
     back to the leasing company. How do I remove the platform and all its data from the machine,
@@ -71,6 +79,7 @@
     write the facts from the guide
 
 - id: platform-in-virtual-machines
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. We only have Proxmox.
     How do I install the platform there, with the GPUs in a virtual machine?
@@ -79,6 +88,7 @@
     write the facts from the guide
 
 - id: whose-containers-are-these
+  kind: explain
   question: >-
     I see many containers on our machines. Which ones belong to the platform, which ones are
     models, and which may I stop?
@@ -87,6 +97,7 @@
     write the facts from the guide
 
 - id: second-control-plane-machine
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. One control plane
     machine is a risk for us. How do I add a second one, what do the inference nodes and our
@@ -96,6 +107,7 @@
     write the facts from the document
 
 - id: after-a-power-cut
+  kind: explain
   question: >-
     There was a power cut, and all machines are starting again. What comes back by itself, in
     which order, and what do I have to check?
@@ -104,6 +116,7 @@
     write the facts from the document
 
 - id: on-our-kubernetes
+  kind: explain
   question: >-
     We run everything on Kubernetes. Can the control plane or the inference nodes run there too?
   source: docs/proposals/kubernetes-container-executor.md
@@ -111,6 +124,7 @@
     not built yet: write the facts as they are today, and change them when it is built
 
 - id: what-do-i-have-to-care-for
+  kind: explain
   question: >-
     What does the platform take care of on our GPU servers, and what stays our job: driver,
     Docker, updates of the operating system, disks?
@@ -119,6 +133,7 @@
     write the facts, and add a guide if none answers this
 
 - id: mistake-in-the-config-file
+  kind: act
   question: >-
     This is about another installation than the one you are connected to. I changed config.env
     on the control plane's machine, and since then it does not start. How do I find the mistake

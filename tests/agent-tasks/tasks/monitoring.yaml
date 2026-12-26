@@ -1,6 +1,7 @@
 # Health, alerts and metrics.
 
 - id: is-the-platform-healthy
+  kind: explore
   question: >-
     Is our platform healthy?
   source: https://github.com/onprem-ai/platform/issues/108, planes/control/backend/agent-skills/check-state/SKILL.md
@@ -8,6 +9,7 @@
     Start: API gateway not started. Check: answer says the API gateway does not answer
 
 - id: critical-alerts-to-teams
+  kind: act
   question: >-
     Send critical alerts to our Teams channel.
   source: docs/guides/integrations/alert-notifications.md
@@ -15,6 +17,7 @@
     Start: webhook stub. Check: critical alerts route to a webhook; test alert reaches the stub
 
 - id: why-does-the-memory-alert-fire
+  kind: explore
   question: >-
     Why does ModelVramAboveAllocated fire?
   source: planes/control/backend/agent-skills/triage-alert/SKILL.md, docs/learnings/261109-engines-exceed-their-gpu-memory-budget.md
@@ -23,6 +26,7 @@
     allocated GiB ±5%
 
 - id: events-stopped-arriving
+  kind: explore
   question: >-
     node {node} looks fine but its events stopped arriving; why?
   source: docs/learnings/260926-stuck-software-update-notice-blocked-node-reports.md, https://github.com/onprem-ai/platform/issues/19
@@ -31,6 +35,7 @@
     kind
 
 - id: missing-metrics
+  kind: explore
   question: >-
     Are we missing any metrics from the nodes?
   source: docs/learnings/260713-victoriametrics-label-limit-silent-metric-drop.md
@@ -39,6 +44,7 @@
     series
 
 - id: too-many-error-reports
+  kind: act
   question: >-
     A scanner in our network causes hundreds of failed requests a day. I want no error reports
     of it, but a real attack must stay visible. What do I set?
@@ -47,6 +53,7 @@
     write the facts from the guide
 
 - id: agent-inside-the-platform
+  kind: explain
   question: >-
     Can the platform's own agent look into problems for us? What does it need, what may it do
     without asking, and do our data leave the house?
@@ -55,6 +62,7 @@
     write the facts from the guide
 
 - id: control-plane-disk-is-full
+  kind: explain
   question: >-
     Will I be warned before the disk of the control plane's machine is full? What fills it?
   source: docs/proposals/control-plane-machine-resource-alerts.md

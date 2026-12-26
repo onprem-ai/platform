@@ -1,5 +1,6 @@
 # Choosing a model: what the model catalog holds.
 - id: image-generation-profiles
+  kind: explore
   question: Which deploy profiles can generate images?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: image_generation_profiles
@@ -9,6 +10,7 @@
       what: a profile search with filters and short rows
 
 - id: video-input-profiles
+  kind: explore
   question: Which deploy profiles can watch a video, so take video as input?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: video_input_profiles
@@ -18,6 +20,7 @@
       what: a profile search with filters and short rows
 
 - id: deprecated-profiles
+  kind: explore
   question: Which deploy profiles are marked deprecated? Name all of them.
   source: https://github.com/onprem-ai/platform/issues/195
   facts: deprecated_profiles
@@ -27,6 +30,7 @@
       what: a profile search with filters and short rows
 
 - id: million-tokens-on-one-gpu
+  kind: explore
   question: Which deploy profiles offer at least 1 million tokens of context on one single GPU? Name all of them.
   source: https://github.com/onprem-ai/platform/issues/195
   facts: million_tokens_on_one_gpu
@@ -36,6 +40,7 @@
       what: a profile search with filters and short rows
 
 - id: fastest-embedding-query
+  kind: explore
   question: Which embedding model answers a single query fastest?
   source: https://github.com/onprem-ai/platform/issues/195
   facts: fastest_embedding_query

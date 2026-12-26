@@ -26,16 +26,16 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-import facts as fact_functions
+import checks
 import yaml
 from agents import CLIENTS
-from facts import Asked, NotRunnable
+from checks import Asked, NotRunnable
 from grading import grade, spanning
-from machines import CHECKS, SHELL_TOOL, Machines, facts_before, report
+from machines import SHELL_TOOL, Machines, facts_before, report
 from relay import ExtraTool, Relay, Target
-from results import KINDS, Measurement, Optimization, Task, append, write_page
+from results import KINDS, Measurement, Optimization, Task, append, keep_results, write_page
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent
 KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized", "machines", "check"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 MACHINES_SUFFIX = "\n\nDo it with the platform's tools and the shell on its machines. Then say in a few sentences what you did."
@@ -61,6 +61,7 @@ class Run:
 def load_tasks() -> list[Task]:
     tasks: list[Task] = []
     for file in sorted((HERE / "tasks").glob("*.yaml")):
+        module = checks.load(file.stem)
         for entry in yaml.safe_load(file.read_text()):
             if unknown := set(entry) - KEYS:
                 raise SystemExit(f"{file.name}: {entry.get('id')}: unknown keys {sorted(unknown)}")
@@ -68,16 +69,17 @@ def load_tasks() -> list[Task]:
                 raise SystemExit(f"{file.name}: {entry['id']}: kind is one of {sorted(KINDS)}")
             if entry.get("steps_only") and entry["kind"] != "act":
                 raise SystemExit(f"{file.name}: {entry['id']}: steps_only is for kind act")
-            name = entry.get("facts", "")
             allowed = tuple(entry.get("allowed_changes", ()))
             if entry.get("later") and entry.get("todo"):
                 raise SystemExit(f"{file.name}: {entry['id']}: later and todo exclude each other")
             waits = entry.get("later") or entry.get("todo")
-            if entry.get("machines"):
-                if entry.get("check") not in CHECKS:
-                    raise SystemExit(f"{file.name}: {entry['id']}: check is one of {sorted(CHECKS)}")
-            elif not waits and not callable(getattr(fact_functions, name, None)):
-                raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {name!r}")
+            if ("machines" in entry) != ("check" in entry) or ("facts" in entry and "check" in entry):
+                raise SystemExit(f"{file.name}: {entry['id']}: give facts, or machines and check")
+            name = entry.get("facts") or entry.get("check")
+            if name or not waits:
+                if not callable(getattr(module, name or "", None)):
+                    raise SystemExit(f"{file.name}: {entry['id']}: {file.stem}.py has no {name!r}")
+                entry["check_id"] = checks.check_id(file.stem, name, entry.get("machines"))
             optimized = tuple(Optimization(**one) for one in entry.get("optimized", ()))
             changed = {"allowed_changes": allowed, "optimized": optimized}
             tasks.append(Task(**{**entry, **changed}, group=file.stem))
@@ -101,7 +103,7 @@ class Ready:
 
 
 def _facts(target: Target, task: Task, day: dt.date) -> Asked:
-    return getattr(fact_functions, task.facts)(target, day)
+    return getattr(checks.load(task.group), task.facts)(target, day)
 
 
 def _prepare(target: Target, task: Task, days: list[dt.date]) -> Ready | str:
@@ -144,7 +146,7 @@ def _run_on_machines(
                 answer, tokens, seconds = reply.answer, reply.tokens, reply.seconds
             except subprocess.TimeoutExpired:
                 late = True
-            reasons = CHECKS[task.check or ""](machines, own, before)
+            reasons = getattr(checks.load(task.group), task.check or "")(machines, own, before)
             if late:
                 reasons.insert(0, f"not finished within {limit} seconds")
             verdict = "wrong" if reasons else "right"
@@ -199,6 +201,7 @@ def _measurement(task: Task, agent: str, runs: list[Run], commit: str) -> Measur
         platform=runs[-1].platform + commit,
         task=task.id,
         question_id=task.question_id,
+        check_id=task.check_id,
         agent=agent.split(":", 1)[1],
         runs=len(runs),
         right=verdicts["right"],
@@ -253,6 +256,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--record", action="store_true", help="add the results to results.jsonl and write results.md")
     parser.add_argument("--commit", help="the platform's commit, to record with its version")
     parser.add_argument("--write-page", action="store_true", help="write results.md again from the tasks and results.jsonl, and stop")
+    parser.add_argument("--keep-results", action="append", default=[], metavar="TASK", help="after a change of its check that changed nothing about what is right: keep the task's results, and stop; repeat for more")
     return parser.parse_args()  # fmt: skip
 
 
@@ -264,8 +268,13 @@ def main() -> None:
     if arguments.write_page:
         write_page(tasks)
         return
-    if unknown := set(arguments.task) - set(order):
+    if unknown := {*arguments.task, *arguments.keep_results} - set(order):
         raise SystemExit(f"No such task: {sorted(unknown)}. --list shows them all.")
+    if arguments.keep_results:
+        for name in arguments.keep_results:
+            print(f"{name}: {keep_results(by_id[name])} results moved to the check as it is now")
+        write_page(tasks)
+        return
     groups = {task.group for task in tasks}
     if unknown := set(arguments.group) - groups:
         raise SystemExit(f"No such group: {sorted(unknown)}. There are {sorted(groups)}.")

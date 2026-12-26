@@ -1,4 +1,4 @@
-# Bringing models in, deploying and measuring them.
+# Bringing models in, deploying and changing them.
 
 - id: new-model-from-hugging-face
   kind: act
@@ -8,7 +8,7 @@
     our own catalog, without disturbing the people who deploy from that catalog while I work.
     What are the steps, from the first to the published profile, and which operations do them?
   source: a user
-  facts: new_model_in_a_catalog
+  facts: new_model_from_hugging_face
 
 - id: two-models-on-one-gpu
   kind: act
@@ -181,3 +181,27 @@
   source: docs/proposals/node-managed-volumes.md
   todo: >-
     write the facts from the replica's stages and its log
+
+- id: running-as-in-the-catalog
+  kind: explore
+  question: >-
+    Does the running model {model} run its deploy profile exactly as the catalog has it, or
+    was it edited at deploy? Name the deploy profile.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: running_as_in_the_catalog
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a deploy keeps its files, and a read says what was edited
+
+- id: edits-of-a-deploy
+  kind: explore
+  question: >-
+    The model {model} was deployed on {moment}. Which files of its deploy profile were edited
+    for that deploy, compared with the catalog, and which values were changed (old and new)?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: edits_of_a_deploy
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a deploy keeps its files, and a read gives the diff

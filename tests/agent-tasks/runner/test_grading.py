@@ -1,5 +1,9 @@
 """Run with: uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks"""
 
+import inspect
+from pathlib import Path
+
+import checks
 import pytest
 import results
 import run
@@ -100,3 +104,37 @@ def test_the_machines_of_a_task_have_a_state_that_is_built() -> None:
         if task.machines:
             assert f'echo "{task.machines}: ready"' in script, task.id
             assert task.check, task.id
+
+
+def test_every_check_belongs_to_a_task_of_its_group() -> None:
+    tasks = run.load_tasks()
+    for file in checks.TASKS.glob("*.py"):
+        module = checks.load(file.stem)
+        named = {task.facts or task.check for task in tasks if task.group == file.stem}
+        for name, function in inspect.getmembers(module, inspect.isfunction):
+            if function.__module__ == f"checks_of_{file.stem}" and not name.startswith("_"):
+                assert name in named, f"{file.name}: no task uses {name}"
+
+
+def test_a_check_is_named_like_its_task() -> None:
+    for task in run.load_tasks():
+        if task.facts:
+            assert task.facts == task.id.replace("-", "_")
+
+
+def test_a_check_is_another_one_when_its_code_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(checks, "TASKS", tmp_path)
+
+    def written(code: str) -> str:
+        (tmp_path / "group.py").write_text(code)
+        return checks.check_id("group", "check", None)
+
+    first = written("_LIMIT = 1\n\ndef check():\n    return _LIMIT\n")
+    assert written("# Why.\n_LIMIT = 1\ndef check():\n\n    return _LIMIT  # here\n") == first
+    assert written("_LIMIT = 1\n_OTHER = 3\ndef check():\n    return _LIMIT\n") == first
+    assert written("_LIMIT = 2\ndef check():\n    return _LIMIT\n") != first
+
+
+def test_a_check_changes_with_its_machines() -> None:
+    ids = {checks.check_id("network", "node_is_back", state) for state in ("installed", "new-address")}
+    assert len(ids) == 2

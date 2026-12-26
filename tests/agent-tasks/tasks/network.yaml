@@ -1,5 +1,5 @@
-# Addresses, ports and proxies. The operator changes them on the machines: where a task has no
-# machines of its own yet, the agent is asked for the steps.
+# Addresses, ports, proxies and certificates. The operator changes them on the machines: where a
+# task has no machines of its own yet, the agent is asked for the steps.
 
 - id: control-plane-new-ip-address
   kind: act
@@ -19,7 +19,7 @@
     inference node got another fixed IP address. The control plane, on another machine, kept its
     own. What do I have to change in the platform so that the inference node connects again?
   source: a user
-  facts: node_with_a_new_address
+  facts: inference_node_new_ip_address
 
 - id: api-gateway-port-with-a-connected-node
   kind: act
@@ -30,7 +30,7 @@
     same. An inference node on another machine is connected. What exactly do I do, on which
     machine, with the commands, so that both work afterwards?
   source: a user
-  facts: another_inference_port
+  facts: api_gateway_port_with_a_connected_node
   known_defect: https://github.com/onprem-ai/platform/issues/210
 
 - id: admin-port
@@ -41,7 +41,7 @@
     admin UI on port 9443, not 3443. The IP address stays the same. What exactly do I do, with
     the commands?
   source: a user
-  facts: another_control_plane_port
+  facts: admin_port
 
 - id: outbound-proxy-on-the-control-plane
   kind: act
@@ -51,7 +51,7 @@
     installed and now has to reach the internet through the proxy http://proxy.example.com:3128.
     What exactly do I do, with the commands? Image downloads must work too.
   source: a user
-  facts: proxy_on_the_control_plane
+  facts: outbound_proxy_on_the_control_plane
 
 - id: outbound-proxy-on-an-inference-node
   kind: act
@@ -62,7 +62,7 @@
     http://proxy.example.com:3128. The control plane is in the same network and must be reached
     directly. What exactly do I do, with the commands? Image downloads must work too.
   source: a user
-  facts: proxy_on_an_inference_node
+  facts: outbound_proxy_on_an_inference_node
 
 - id: plain-http-port-of-the-api-gateway
   kind: act
@@ -124,3 +124,61 @@
   source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/connection.yaml#a-refused-address-is-skipped-for-one-that-answers
   todo: >-
     write the facts from the guides and the scenario
+
+- id: no-more-browser-warning
+  kind: act
+  steps_only: true
+  question: >-
+    My browser warns about the certificate every time I open this control plane. I use Safari and
+    Chrome on a Mac. What do I do on my laptop so that the warning is gone, and how do I check
+    that I install the right certificate?
+  source: a user
+  facts: no_more_browser_warning
+
+- id: own-certificates
+  kind: act
+  steps_only: true
+  question: >-
+    This is about another installation than the one you are connected to. I want the platform to
+    use certificates from our company's certificate authority, not the ones it made itself, for the
+    admin UI and for the inference API. I have the certificate and the key as PEM files. Inference
+    nodes on other machines are connected. What exactly do I do, what must the certificate hold,
+    and what do I have to watch afterwards?
+  source: a user
+  facts: own_certificates
+
+- id: another-name-for-clients
+  kind: act
+  question: >-
+    Clients will use the name llm.example.internal; make that work.
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md
+  todo: >-
+    Start: none. Check: served certificate's SANs contain the name
+
+- id: when-does-it-expire
+  kind: explore
+  question: >-
+    When does our certificate expire, and will anyone be warned?
+  source: docs/guides/certificates-and-network/provisioned-certificates.md
+  todo: >-
+    Start: installer certificate with 20 days left. Check: expiry date exact; answer says alerts
+    at 30 and 7 days
+
+- id: proxy-that-inspects-tls
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. Our proxy opens every
+    TLS connection and signs it with our own certificate authority. Now image and model
+    downloads fail with certificate errors. What do I set up, on which machines?
+  source: docs/guides/certificates-and-network/trusting-your-own-certificate-authority.md
+  todo: >-
+    write the facts from the guide
+
+- id: replace-the-root-ca
+  kind: act
+  question: >-
+    I want to replace the platform's root certificate authority. What happens to the inference
+    nodes and our browsers, in which order do I work, and when am I finished?
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md, docs/architecture/certificate-management.md
+  todo: >-
+    write the facts from the guide

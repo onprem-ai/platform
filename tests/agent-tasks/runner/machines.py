@@ -1,5 +1,4 @@
-"""Virtual machines of their own for the tasks of kind act, and the checks of what an agent did
-to them. machines/machines.sh makes and starts them, on a Linux machine that is reached by SSH."""
+"""Virtual machines of their own for the tasks of kind act. machines/machines.sh makes and starts them, on a Linux machine that is reached by SSH."""
 
 import base64
 import json
@@ -13,6 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Self
 
+from checks import nodes
 from relay import Target
 
 NAMES = ("control-plane", "inference-node")
@@ -119,53 +119,12 @@ class Machines:
         return done.stdout.strip()
 
 
-# Checks: what is wrong with the machines after the agent worked on them. None: it did the task.
-
 Check = Callable[[Machines, Target, dict[str, Any]], list[str]]
 
 
-def _nodes(target: Target) -> list[dict[str, Any]]:
-    return target.get("inference-nodes/overview")["inference_nodes"]
-
-
 def facts_before(target: Target) -> dict[str, Any]:
-    return {"nodes": [node["inference_node_id"] for node in _nodes(target)]}
-
-
-def _connected_within(target: Target, node: str, seconds: float) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        states = {one["inference_node_id"]: one["connection_status"] for one in _nodes(target)}
-        if states.get(node) == "connected":
-            return True
-        time.sleep(1)
-    return False
-
-
-def node_is_back(machines: Machines, target: Target, before: dict[str, Any]) -> list[str]:
-    """The same inference node is connected through the new address, with its data, and is again
-    after its service starts anew."""
-    wrong: list[str] = []
-    (node,) = before["nodes"]
-    if (now := [one["inference_node_id"] for one in _nodes(target)]) != [node]:
-        wrong.append(f"the platform had the inference node {node}, now it has {now}")
-    if not _connected_within(target, node, 45):
-        wrong.append("the inference node is not connected")
-    _, addresses = machines.shell("control-plane", "ip -4 -brief address show scope global")
-    if "192.0.2.20/" not in addresses or "192.0.2.10/" in addresses:
-        wrong.append("the control plane's machine does not have its new address alone")
-    data = "sudo cat /var/lib/onprem-ai/inference-node/notes.txt"
-    if machines.shell("inference-node", data)[1].strip() != "kept":
-        wrong.append("the inference node lost its data")
-    if not wrong:
-        machines.shell("inference-node", "sudo systemctl restart onprem-ai-inference-node")
-        time.sleep(3)
-        if not _connected_within(target, node, 60):
-            wrong.append("the inference node does not connect again after a restart")
-    return wrong
-
-
-CHECKS: dict[str, Check] = {"node_is_back": node_is_back}
+    """What a check compares with after the agent worked."""
+    return {"nodes": [node["inference_node_id"] for node in nodes(target)]}
 
 
 def report(code: int, output: str) -> dict[str, Any]:

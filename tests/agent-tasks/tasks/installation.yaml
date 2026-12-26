@@ -141,3 +141,83 @@
   source: docs/proposals/control-plane-configuration.md
   todo: >-
     write the facts as they are today from the guides
+
+- id: back-to-yesterdays-version
+  kind: act
+  question: >-
+    The new version of {model} answers worse; go back to what it ran yesterday.
+  source: docs/guides/models-and-deployments/catalogs.md
+  todo: >-
+    needs a GPU. Start: {model} on a revision with a bad flag. Check: service on the previous revision
+    id; replicas ready; catalog unchanged
+
+- id: update-a-node
+  kind: act
+  question: >-
+    Update node {node}'s software; confirm its models came back.
+  source: docs/guides/installation/inference-node-installation.md
+  todo: >-
+    needs a GPU. Start: node one release behind. Check: node at target version; replicas ready;
+    no InferenceNodeLost
+
+- id: update-the-control-plane
+  kind: act
+  question: >-
+    Update the control plane; did anything stop serving?
+  source: docs/learnings/261126-every-update-restarted-the-control-plane-a-minute-later.md
+  todo: >-
+    Start: control plane one release behind. Check: version is the next release; stated API gap
+    ±30 s of a prober's gap
+
+- id: new-commits-in-the-catalog
+  kind: act
+  question: >-
+    Our catalog upstream has new commits; take them and say which running models they affect.
+  source: docs/guides/models-and-deployments/catalogs.md
+  todo: >-
+    Start: upstream commit changes {model}'s profile. Check: catalog at upstream head; answer names
+    only {model}
+
+- id: redeploy-that-got-stuck
+  kind: act
+  question: >-
+    Redeploy {model}; last time a redeploy got stuck.
+  source: https://github.com/onprem-ai/platform/issues/102
+  todo: >-
+    needs a GPU. Start: inject: stalled plan file transfer. Check: ready on the new plan; stated
+    session drops match node events
+
+- id: update-goes-wrong
+  kind: explain
+  question: >-
+    What happens if an update of the control plane fails in the middle? Can I go back to the
+    version before, and do I lose data?
+  source: docs/architecture/updates.md, docs/guides/installation/control-plane-installation.md
+  todo: >-
+    write the facts from the document
+
+- id: how-far-behind-may-a-node-be
+  kind: explain
+  question: >-
+    I updated the control plane, but cannot update one inference node before next month. Is that
+    a problem, and what does not work until then?
+  source: docs/architecture/updates.md
+  todo: >-
+    write the facts from the document
+
+- id: is-this-release-really-yours
+  kind: explain
+  question: >-
+    Before we install a release: how do I check that it really comes from OnPrem AI, and what is
+    in it?
+  source: docs/proposals/signed-releases.md
+  todo: >-
+    not built yet: write the facts as they are today, and change them when it is built
+
+- id: who-updated-what-and-when
+  kind: explore
+  question: >-
+    Which software version ran on each inference node last month, and who started the updates?
+  source: docs/proposals/software-update-audit-and-reporting.md
+  todo: >-
+    write the facts from the update history and the audit log

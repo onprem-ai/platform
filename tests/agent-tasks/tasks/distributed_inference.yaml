@@ -1,5 +1,5 @@
 # One model on several GPUs and servers: how requests are spread, what the prompt cache brings,
-# and what happens when a part fails.
+# what happens when a part fails, and more requests than a model can take.
 
 - id: how-a-replica-is-chosen
   kind: explain
@@ -151,3 +151,39 @@
   source: planes/control/backend/agent-skills/deploy-model/SKILL.md
   todo: >-
     needs a GPU. Start: {model}, 2 replicas. Check: 1 replica; freed GPU holds under 1 GiB
+
+- id: clients-beyond-the-capacity
+  kind: explore
+  question: >-
+    What do {model}'s clients get beyond its capacity, and why?
+  source: https://github.com/onprem-ai/platform/issues/114, docs/concepts/concurrency-and-overload.md
+  todo: >-
+    needs a GPU. Start: inject: flood of requests. Check: refusal codes and counts ±10% of the
+    rejections metric
+
+- id: slower-first-token-this-hour
+  kind: explore
+  question: >-
+    Time to first token of {model} climbed this hour; load or the model?
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: full KV cache (long prompts). Check: KV cache use near full,
+    value ±5%
+
+- id: how-close-to-the-limit
+  kind: explore
+  question: >-
+    How many requests is {model} serving now, and how close to its limit?
+  source: https://github.com/onprem-ai/platform/issues/22
+  todo: >-
+    needs a GPU. Start: steady load of N concurrent. Check: in-flight ±20% of N; engine limit as
+    in the profile
+
+- id: a-batch-job-floods-the-gateway
+  kind: act
+  question: >-
+    One team's batch job floods the gateway; stop it without hurting the others.
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: flood from key T1. Check: T1 named and refused after; other key
+    200

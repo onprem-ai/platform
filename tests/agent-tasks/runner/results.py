@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = Path(__file__).resolve().parent.parent
 DATA = HERE / "results.jsonl"
 PAGE = HERE / "results.md"
 KINDS = {
@@ -37,11 +37,13 @@ class Task:
     source: str
     #: The name of the file under tasks/ that holds it.
     group: str
-    #: The function in facts.py. A task that cannot run yet has none.
+    #: The function in tasks/<group>.py that reads the facts. A task that cannot run yet has none.
     facts: str = ""
+    #: Changes with the code that decides what is right: results of another check do not compare.
+    check_id: str = ""
     known_defect: str | None = None
     #: The state of the virtual machines the task starts from (machines/machines.sh), and the
-    #: check in machines.py that looks at them afterwards.
+    #: function in tasks/<group>.py that looks at them afterwards.
     machines: str | None = None
     check: str | None = None
     #: What is missing before this task can run.
@@ -72,6 +74,7 @@ class Measurement:
     platform: str
     task: str
     question_id: str
+    check_id: str
     agent: str
     runs: int
     right: int
@@ -93,6 +96,20 @@ def append(measurements: Iterable[Measurement]) -> None:
     with DATA.open("a") as data:
         for one in measurements:
             data.write(json.dumps(dataclasses.asdict(one)) + "\n")
+
+
+def keep_results(task: Task) -> int:
+    """Moves the results of the task's question to its check as it is now, for a change of the
+    check that changed nothing about what is right. Answers how many."""
+    kept = load()
+    moved = [
+        dataclasses.replace(one, check_id=task.check_id)
+        if (one.task, one.question_id) == (task.id, task.question_id)
+        else one
+        for one in kept
+    ]
+    DATA.write_text("".join(json.dumps(dataclasses.asdict(one)) + "\n" for one in moved))
+    return sum(old != new for old, new in zip(kept, moved, strict=True))
 
 
 def _table(head: Sequence[str], rows: Iterable[Sequence[str]]) -> str:
@@ -129,9 +146,9 @@ def _short(url: str) -> str:
 
 def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
     history: dict[tuple[str, str], list[Measurement]] = defaultdict(list)
-    current = {(task.id, task.question_id) for task in tasks}
+    current = {(task.id, task.question_id, task.check_id) for task in tasks}
     for one in measurements:
-        if (one.task, one.question_id) in current:
+        if (one.task, one.question_id, one.check_id) in current:
             history[one.task, one.agent].append(one)
     agents = sorted({agent for _, agent in history})
     runnable = [task for task in tasks if task.runnable]
@@ -159,7 +176,7 @@ def page(tasks: Sequence[Task], measurements: Sequence[Measurement]) -> str:
         ("Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. "
         "A script checks their answers against the platform's own facts. On machines of their own "
         "they also get a shell there, and the script checks the machines "
-        "([README.md](README.md)). This page is written by `run.py --record` from "
+        "([README.md](README.md)). This page is written by `runner/run.py --record` from "
         "[`results.jsonl`](results.jsonl), which keeps every recorded measurement."),
         (f"**{len(tasks)} tasks: {len(optimized)} optimized, "
         f"{len(runnable) - len(optimized)} not yet, {len(waiting)} waiting, "

@@ -242,7 +242,8 @@ Two rules keep the measurement honest while the product is improved from it:
 
 ### Real agents on real machines
 
-A task is a few lines of YAML: what the operator wants, the starting state, the check.
+A task is a few lines of YAML: what the operator wants, the starting state, the check. Its
+check is a function in a file beside it.
 Real agents do it on machines of their own, and a script checks the machines, not the
 answer. One run serves three purposes:
 

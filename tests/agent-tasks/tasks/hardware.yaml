@@ -71,3 +71,13 @@
   source: docs/proposals/gpu-partitioning-mig.md
   todo: >-
     not built yet: write the facts as they are today, and change them when it is built
+
+- id: gpu-state-now
+  kind: explore
+  question: How much GPU memory is in use right now on each GPU, and how hot is each?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: gpu_state_now
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a short read of the live use of each node

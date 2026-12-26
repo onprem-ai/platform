@@ -1,4 +1,4 @@
-# Who may sign in, and how.
+# Who may sign in, with which key, and what they may do.
 
 - id: sign-in-with-keycloak
   kind: act

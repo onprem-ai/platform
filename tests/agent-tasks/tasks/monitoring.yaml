@@ -68,3 +68,23 @@
   source: docs/proposals/control-plane-machine-resource-alerts.md
   todo: >-
     not built yet: write the facts as they are today, and change them when it is built
+
+- id: temperature-alert-rules
+  kind: explore
+  question: >-
+    Which alert rules watch the temperature of a GPU, and for how long must the condition
+    hold before each one fires? Give the rules' names.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: temperature_alert_rules
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a short read of the alert rules
+
+- id: silence-an-alert
+  kind: act
+  question: >-
+    Silence the alert {alert} until 8 o'clock tomorrow morning (UTC), and only this one.
+  source: docs/guides/integrations/alert-notifications.md
+  todo: >-
+    needs a firing alert and a runner that ends the silence after each run; then write the facts

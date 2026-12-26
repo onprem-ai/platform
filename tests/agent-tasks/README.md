@@ -9,6 +9,27 @@ agent gets there, and what it costs: calls, characters read, tokens, seconds.
 [`results.md`](results.md) shows which tasks the platform was optimized for, what that
 brought, and which come next.
 
+## Where what is
+
+```
+tasks/<group>.yaml      what an operator wants, where it comes from, what was optimized for it
+tasks/<group>.py        the checks of these tasks: what a right answer or a right system is
+results.jsonl           every recorded measurement
+results.md              the overview, written from both
+runner/                 starts the agents, records their calls, grades, writes the overview
+machines/               builds the virtual machines
+```
+
+**A group is the part of the platform that a task is about**, such as `network` or `usage`:
+never its kind, its state or how it is tested, which are fields of the task. A task that fits
+two groups goes where the operator would look first. Moving it to another group keeps its
+results: they belong to its `id`, so never change that.
+
+A result compares only with results of the same question and the same check. Both are recorded
+with it, as a short code: new words in the question, or new code in the check or in what builds
+its machines, start a new history. Comments and layout do not count. When a change to a check
+changed nothing about what is right, `runner/run.py --keep-results TASK` keeps the results.
+
 ## When to run them
 
 A person starts them; CI never does. Run them:
@@ -30,12 +51,12 @@ after a few deploys will do. A task that finds nothing to ask about is skipped.
 
 ```bash
 # From the repository's root:
-tests/agent-tasks/run.py --list
+tests/agent-tasks/runner/run.py --list
 
 # Each question with its facts, no agent started:
-tests/agent-tasks/run.py --dry-run --api-key-file KEY --ca-file ROOT.pem
+tests/agent-tasks/runner/run.py --dry-run --api-key-file KEY --ca-file ROOT.pem
 
-tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
+tests/agent-tasks/runner/run.py --api-key-file KEY --ca-file ROOT.pem \
   --agent claude:claude-haiku-5-5 \
   --agent opencode:MODEL --gateway-key-file GATEWAY_KEY \
   --task failed-replicas-of-a-day --runs 2
@@ -60,7 +81,7 @@ tests/agent-tasks/run.py --api-key-file KEY --ca-file ROOT.pem \
 tokens. A small model that loses its way takes more.
 
 **It changes no setting and no model.** The agents reach the platform through a relay on your machine
-(`relay.py`), which adds the keys, records each call and refuses every tool that changes
+(`runner/relay.py`), which adds the keys, records each call and refuses every tool that changes
 something, except what a task names in `allowed_changes`. A model asked through `opencode` does count as usage of the gateway key. The full
 answers and calls go to `runs/`, which git ignores: they hold the names of your machines and
 of your keys, not the keys.
@@ -85,7 +106,7 @@ Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU, s
 on them. They run the newest release, not this checkout.
 
 `machines/machines.sh` lists the states. To add a task: give it `machines: <state>` and
-`check: <function>`, and write the function in `machines.py`: it answers what is wrong with the
+`check: <function>`, and write the function in `tasks/<group>.py`: it answers what is wrong with the
 machines, and nothing when the task is done. Check what the operator wants, not the way to it,
 and that nothing else was lost.
 
@@ -97,12 +118,11 @@ and that nothing else was lost.
 3. Read the answers and calls in `runs/`: which calls were refused, repeated or not needed?
 4. Change the platform: a read, a name, a description, a skill, a guide.
 5. Measure again with `--record`, the same agents and the same `--day`.
-6. Add the change to the task's `optimized` list and run `run.py --write-page`.
+6. Add the change to the task's `optimized` list and run `runner/run.py --write-page`.
 
 `results.jsonl` keeps every recorded measurement: add lines, never change the figures of an old
 one, also when a change made things worse. When a person has judged the answers "to read", move
-them to `right` in its line, or leave them out of both. New words in a question start a new
-history, because answers to another question do not compare.
+them to `right` in its line, or leave them out of both.
 
 ## Verdicts
 
@@ -116,7 +136,7 @@ history, because answers to another question do not compare.
 
 ## A task
 
-One entry in a file under `tasks/`, a file per group:
+One entry in `tasks/<group>.yaml`:
 
 ```yaml
 - id: failed-replicas-of-a-day
@@ -137,11 +157,11 @@ One entry in a file under `tasks/`, a file per group:
 - `source`: where it comes from: the URL of an issue, a file of this repository (such as a
   learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several
   are separated by a comma and a space. This repository is public: no names of customers, users or machines.
-- `facts`: the function in `facts.py` that reads the right answer from the platform when the
+- `facts`: the function in `tasks/<group>.py`, named like the task, that reads the right answer from the platform when the
   task runs. So a task runs on any platform that has something to ask about. It reads the
   full answers of the REST API (`/api/v1/`), not the shorter reads that the MCP tools give
   agents, whose mistakes it would repeat. It returns `Asked(facts, values)`: the facts, of the
-  types in `grading.py` (`Names`, `Number`, `Text`), and the values for the question's `{...}`.
+  types in `runner/grading.py` (`Names`, `Number`, `Text`), and the values for the question's `{...}`.
   The runner fills in `{day}`. It raises `NotRunnable` when there is nothing to ask about, or
   no single answer, such as a tie.
 - `allowed_changes` (optional): the changes the agent may really make, each as
@@ -177,6 +197,8 @@ The grading and the task files have tests of their own:
 
 ```bash
 uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks
+uv run --no-project --with pyright --with pytest --with pyyaml --python 3.13 pyright -p tests/agent-tasks
+uv run --no-project --with ruff ruff check --line-length 110 tests/agent-tasks
 ```
 
 ## Not possible yet

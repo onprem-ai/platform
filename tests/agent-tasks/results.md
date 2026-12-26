@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**179 tasks: 17 optimized, 13 not yet, 5 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
+**179 tasks: 17 optimized, 14 not yet, 4 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -10,11 +10,11 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
-| **act**: change something, and leave it as the operator wants it | 75 | 12 | 11 | 0 | 68 of 72 |
+| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 0 | 70 of 73 |
 | **explore**: find something out on the live platform | 72 | 18 | 0 | 17 | 107 of 108 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
-Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `control-plane-new-ip-address`.
+Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
 ## Before and now
 
@@ -32,18 +32,19 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `api-gateway-port-with-a-connected-node` | act | network | 4 of 6 | 44 | 4 | 620,340 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
-| `control-plane-new-ip-address` | act | network | 5 of 6 | 65 | 1 | 861,991 |  |
+| `api-gateway-port-with-a-connected-node` | act | network | 5 of 6 | 84 | 3 | 1,378,693 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
+| `add-an-inference-node` | act | network | 5 of 6 | 49 | 0 | 619,434 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 5 of 6 | 12 | 0 | 159,999 |  |
-| `own-certificates` | act | network | 6 of 6 | 31 | 1 | 427,798 |  |
-| `inference-node-new-ip-address` | act | network | 6 of 6 | 21 | 3 | 332,946 |  |
+| `inference-node-new-ip-address` | act | network | 6 of 6 | 56 | 1 | 1,233,720 |  |
+| `outbound-proxy-on-the-control-plane` | act | network | 6 of 6 | 64 | 9 | 1,200,926 |  |
+| `plain-http-port-of-the-api-gateway` | act | network | 6 of 6 | 47 | 0 | 858,631 | [issue 209](https://github.com/onprem-ai/platform/issues/209) |
+| `own-certificates` | act | network | 2 of 2 | 47 | 0 | 830,785 |  |
+| `control-plane-new-ip-address` | act | network | 6 of 6 | 49 | 0 | 790,233 |  |
+| `admin-port` | act | network | 5 of 5 | 52 | 5 | 767,084 |  |
+| `outbound-proxy-on-an-inference-node` | act | network | 6 of 6 | 39 | 1 | 724,136 |  |
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
-| `outbound-proxy-on-an-inference-node` | act | network | 6 of 6 | 16 | 3 | 219,338 |  |
-| `admin-port` | act | network | 6 of 6 | 16 | 3 | 213,948 |  |
-| `outbound-proxy-on-the-control-plane` | act | network | 6 of 6 | 14 | 1 | 198,396 |  |
-| `add-an-inference-node` | act | network | 6 of 6 | 14 | 0 | 189,874 |  |
 | `sign-in-with-keycloak` | act | access | 6 of 6 | 13 | 5 | 182,081 |  |
 
 Calls, refused calls and tokens are sums over the agents.
@@ -261,33 +262,35 @@ Not measured before the change with this question.
 | `temperature-alert-rules` | claude-haiku-5-5 | 2 of 2 | 0 | 2 | 0 | 8,846 | 66,274 | 9 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `temperature-alert-rules` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 15,870 | 80,553 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `temperature-alert-rules` | qwen4-35b-a3b | 2 of 2 | 0 | 3 | 0 | 8,326 | 34,528 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
-| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 17 | 0 | 50,381 | 346,870 | 60 | 5.10.8 | 2026-12-26 |
-| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 14 | 0 | 75,810 | 248,683 | 54 | 5.10.8 | 2026-12-26 |
-| `control-plane-new-ip-address` | qwen4-35b-a3b | 1 of 2 | 0 | 34 | 1 | 117,438 | 266,438 | 191 | 5.10.8 | 2026-12-26 |
-| `inference-node-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 5 | 0 | 42,290 | 78,694 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `inference-node-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 40,150 | 65,346 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `inference-node-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 12 | 3 | 72,390 | 188,906 | 43 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | claude-haiku-5-5 | 2 of 2 | 0 | 10 | 1 | 51,301 | 161,292 | 28 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 16 | 0 | 100,246 | 215,992 | 33 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | qwen4-35b-a3b | 0 of 2 | 0 | 18 | 3 | 85,242 | 243,056 | 107 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `admin-port` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 2 | 12,809 | 76,621 | 11 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `admin-port` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 17,597 | 87,214 | 15 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `admin-port` | qwen4-35b-a3b | 2 of 2 | 0 | 6 | 1 | 29,946 | 50,113 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | claude-haiku-5-5 | 2 of 2 | 0 | 5 | 0 | 30,438 | 87,696 | 13 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 28,605 | 64,346 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | qwen4-35b-a3b | 2 of 2 | 0 | 5 | 1 | 27,854 | 46,354 | 12 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 0 | 41,780 | 110,074 | 21 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 1 | 24,266 | 62,168 | 15 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 2 | 25,815 | 47,096 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `add-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 0 | 8,934 | 76,440 | 13 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `add-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 18,439 | 82,614 | 15 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `add-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 7,768 | 30,820 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 11 | 0 | 47,878 | 187,786 | 44 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 14 | 0 | 55,071 | 232,892 | 89 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `control-plane-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 0 | 40,600 | 369,555 | 112 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `inference-node-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 35,086 | 256,198 | 96 | 5.10.8 | 2026-12-26 |
+| `inference-node-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 17 | 0 | 36,692 | 308,686 | 199 | 5.10.8 | 2026-12-26 |
+| `inference-node-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 27 | 1 | 47,712 | 668,836 | 232 | 5.10.8 | 2026-12-26 |
+| `api-gateway-port-with-a-connected-node` | claude-haiku-5-5 | 2 of 2 | 0 | 20 | 0 | 75,140 | 472,454 | 134 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `api-gateway-port-with-a-connected-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 26 | 0 | 98,464 | 489,285 | 159 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `api-gateway-port-with-a-connected-node` | qwen4-35b-a3b | 1 of 2 | 0 | 38 | 3 | 100,280 | 416,954 | 274 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `admin-port` | claude-haiku-5-5 | 2 of 2 | 0 | 16 | 2 | 27,792 | 244,604 | 76 | 5.10.8 | 2026-12-26 |
+| `admin-port` | claude-sonnet-5-6 | 2 of 2 | 0 | 15 | 2 | 68,580 | 257,976 | 67 | 5.10.8 | 2026-12-26 |
+| `admin-port` | qwen4-35b-a3b | 1 of 1 | 0 | 21 | 1 | 55,093 | 264,504 | 73 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-the-control-plane` | claude-haiku-5-5 | 2 of 2 | 0 | 20 | 6 | 48,619 | 432,990 | 157 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-the-control-plane` | claude-sonnet-5-6 | 2 of 2 | 0 | 18 | 3 | 56,322 | 335,900 | 148 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-the-control-plane` | qwen4-35b-a3b | 2 of 2 | 0 | 26 | 0 | 161,154 | 432,036 | 148 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 48,367 | 239,614 | 51 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 9 | 0 | 41,500 | 166,424 | 43 | 5.10.8 | 2026-12-26 |
+| `outbound-proxy-on-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 18 | 1 | 43,726 | 318,098 | 88 | 5.10.8 | 2026-12-26 |
+| `plain-http-port-of-the-api-gateway` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 29,089 | 182,424 | 41 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `plain-http-port-of-the-api-gateway` | claude-sonnet-5-6 | 2 of 2 | 0 | 11 | 0 | 42,682 | 188,484 | 35 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `plain-http-port-of-the-api-gateway` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 0 | 63,706 | 487,723 | 107 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
+| `add-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 17 | 0 | 49,402 | 315,732 | 94 | 5.10.8 | 2026-12-26 |
+| `add-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 0 | 52,933 | 187,452 | 28 | 5.10.8 | 2026-12-26 |
+| `add-an-inference-node` | qwen4-35b-a3b | 1 of 2 | 0 | 22 | 0 | 62,594 | 116,250 | 191 | 5.10.8 | 2026-12-26 |
 | `no-more-browser-warning` | claude-haiku-5-5 | 1 of 2 | 0 | 4 | 0 | 12,589 | 70,513 | 12 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `no-more-browser-warning` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 14,636 | 58,810 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `no-more-browser-warning` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 6,816 | 30,676 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `own-certificates` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 0 | 36,376 | 145,018 | 22 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `own-certificates` | claude-sonnet-5-6 | 2 of 2 | 0 | 13 | 0 | 69,146 | 194,960 | 28 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `own-certificates` | qwen4-35b-a3b | 2 of 2 | 0 | 11 | 1 | 47,624 | 87,820 | 35 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `own-certificates` | claude-haiku-5-5 | 1 of 1 | 0 | 20 | 0 | 45,880 | 379,518 | 114 | 5.10.8 | 2026-12-26 |
+| `own-certificates` | claude-sonnet-5-6 | 1 of 1 | 0 | 27 | 0 | 78,823 | 451,267 | 151 | 5.10.8 | 2026-12-26 |
 | `deploys-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 2 | 18,483 | 106,746 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 1 | 137,854 | 181,598 | 23 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 10 | 3 | 50,870 | 143,250 | 34 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
@@ -315,7 +318,6 @@ Not measured before the change with this question.
 | `own-lora-fine-tune` | needs a guide for LoRA adapters and more sources for model weights (S3, Azure Blob, Google Cloud Storage, FTP, HTTP); today they come from Hugging Face or the OnPrem AI model storage |
 | `benchmark-into-the-profile` | needs a runner that may start a benchmark and commit to a draft catalog |
 | `model-in-opencode` | needs a guide for opencode, and an agent that may write files on its machine |
-| `plain-http-port-of-the-api-gateway` | https://github.com/onprem-ai/platform/issues/209 |
 
 ## To do
 

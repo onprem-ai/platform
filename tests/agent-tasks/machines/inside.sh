@@ -1,8 +1,11 @@
 #!/bin/sh
 # Runs in the container: its network 192.0.2.0/24, and the virtual machines on it.
-#   inside.sh network CONTROL_PLANE_ADDRESS
+#   inside.sh network
+#   inside.sh only-proxy           no way to the internet but the proxy http://192.0.2.1:3128
 #   inside.sh start NAME ADDRESS MEMORY_MIB CPUS
-#   inside.sh ssh ADDRESS COMMAND
+#   inside.sh ssh NAME COMMAND
+#   inside.sh door                 carries one connection to the control plane's admin port
+# An agent may change addresses and ports, so ssh and door try each one that a task can lead to.
 # /images holds what every set shares, /set the disks of this one.
 set -eu
 case "$1" in
@@ -12,8 +15,19 @@ network)
   ip link set br0 up
   iptables -P FORWARD ACCEPT
   iptables -t nat -A POSTROUTING -s 192.0.2.0/24 ! -d 192.0.2.0/24 -j MASQUERADE
-  iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 3443 -j DNAT --to-destination "$2:3443"
-  iptables -t nat -A POSTROUTING -d "$2" -p tcp --dport 3443 -j MASQUERADE
+  printf 'Port 3128\nListen 192.0.2.1\nTimeout 600\nMaxClients 200\nLogLevel Connect\nLogFile "/set/proxy.log"\nAllow 192.0.2.0/24\nConnectPort 443\n' > /set/proxy.conf
+  touch /set/proxy.log && chmod 666 /set/proxy.log
+  tinyproxy -c /set/proxy.conf
+  socat TCP-LISTEN:3443,fork,reuseaddr EXEC:"sh /machines/inside.sh door" 2>/dev/null &
+  ;;
+only-proxy)
+  iptables -P FORWARD DROP
+  iptables -A FORWARD -i br0 -o br0 -j ACCEPT
+  ;;
+door)
+  for at in 192.0.2.10:3443 192.0.2.20:3443 192.0.2.10:9443; do
+    nc -z -w 1 "${at%:*}" "${at#*:}" 2>/dev/null && exec nc "${at%:*}" "${at#*:}"
+  done
   ;;
 start)
   name=$2 address=$3 memory=$4 cpus=$5
@@ -57,7 +71,15 @@ N
     -device "virtio-net-pci,netdev=lan,mac=$mac"
   ;;
 ssh)
+  case "$2" in
+  control-plane) addresses='192.0.2.10 192.0.2.20' ;;
+  inference-node) addresses='192.0.2.40 192.0.2.41' ;;
+  esac
+  for address in $addresses; do
+    if nc -z -w 1 "$address" 22 2>/dev/null; then found=$address; break; fi
+  done
+  [ -n "${found:-}" ] || { echo "the machine $2 does not answer" >&2; exit 255; }
   exec ssh -q -i /images/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-    -o ConnectTimeout=3 "sysadmin@$2" "$3"
+    -o ConnectTimeout=3 "sysadmin@$found" "$3"
   ;;
 esac

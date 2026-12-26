@@ -143,7 +143,9 @@ def check_id(group: str, name: str, machines: str | None) -> str:
     parts = [_code(known[one][1]) for one in sorted(used)]
     if machines:
         parts.append(machines)
-        for file in ("Dockerfile", "inside.sh", "machines.sh"):
-            lines = (MACHINES / file).read_text().splitlines()
+        for file in sorted(MACHINES.iterdir()):
+            if not file.is_file():
+                continue
+            lines = file.read_text().splitlines()
             parts += [line.strip() for line in lines if line.strip() and line.strip()[0] != "#"]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:8]

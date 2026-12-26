@@ -1,6 +1,7 @@
 """Run with: uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks"""
 
 import inspect
+import re
 from pathlib import Path
 
 import checks
@@ -8,6 +9,7 @@ import pytest
 import results
 import run
 from grading import Names, Number, Text, about, grade, numbers_in, spanning
+from machines import Machines
 
 
 @pytest.mark.parametrize(
@@ -102,7 +104,7 @@ def test_the_machines_of_a_task_have_a_state_that_is_built() -> None:
     script = (results.HERE / "machines" / "machines.sh").read_text()
     for task in run.load_tasks():
         if task.machines:
-            assert f'echo "{task.machines}: ready"' in script, task.id
+            assert re.search(rf"(?m)^#   {task.machines} ", script), task.id
             assert task.check, task.id
 
 
@@ -138,3 +140,14 @@ def test_a_check_is_another_one_when_its_code_changes(tmp_path: Path, monkeypatc
 def test_a_check_changes_with_its_machines() -> None:
     ids = {checks.check_id("network", "node_is_back", state) for state in ("installed", "new-address")}
     assert len(ids) == 2
+
+
+def test_a_lost_connection_to_the_machines_is_no_answer_of_an_agent() -> None:
+    lost = Machines(["sh", "-c", "exit 255"], "", "installed")
+    with pytest.raises(RuntimeError, match="was not reached"):
+        lost.shell("control-plane", "true")
+    assert lost.lost
+    # The host was reached, and the script there failed.
+    reached = Machines(["sh", "-c"], "/nowhere", "installed")
+    assert reached.shell("control-plane", "true")[0] not in (0, 255)
+    assert not reached.lost

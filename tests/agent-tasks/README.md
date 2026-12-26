@@ -95,15 +95,20 @@ checks the machines, not the answer. Every run starts from the same saved state,
 removed after it.
 
 The host is a Linux machine with Docker and `/dev/kvm`; nothing is installed on it. A set takes
-9 GiB of memory, and up to 3 sets run at the same time. Once, and again for a new release:
+9 GiB of memory, and up to 4 sets run at the same time. Once, and again for a new release:
 
 ```bash
 scp -r tests/agent-tasks/machines me@host:agent-task-vms
 ssh me@host bash agent-task-vms/machines.sh build
 ```
 
-Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU, so no model runs
-on them. They run the newest release, not this checkout.
+They run the newest release, not this checkout. To measure a change before it is released, copy
+the folder a second time and give `build` the source tree of the change on that host: `bash
+agent-task-branch/machines.sh build platform`. The run then takes `--machines-folder
+agent-task-branch --machines-build <branch or commit>`, so the results say what they measured.
+
+Then add `--machines-host 'ssh me@host'` to the run. The machines have no GPU, so no model runs on
+them.
 
 `machines/machines.sh` lists the states. To add a task: give it `machines: <state>` and
 `check: <function>`, and write the function in `tasks/<group>.py`: it answers what is wrong with the

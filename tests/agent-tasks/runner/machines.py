@@ -6,6 +6,7 @@ import shlex
 import socket
 import ssl
 import subprocess
+import sys
 import time
 import uuid
 from collections.abc import Callable
@@ -48,13 +49,21 @@ class Machines:
     folder: str
     state: str
     name: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
+    #: Why the host could not be reached at some moment: the run then says nothing.
+    lost: str = ""
 
     def _script(self, *arguments: str, seconds: float) -> subprocess.CompletedProcess[str]:
+        # 255 is left to ssh itself: it did not reach the host.
         command = shlex.join(["bash", f"{self.folder}/machines.sh", *arguments])
-        return subprocess.run(
+        command += "; code=$?; [ $code != 255 ] || code=254; exit $code"
+        done = subprocess.run(
             [*self.host, command],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=seconds, check=False,
         )  # fmt: skip
+        if done.returncode == 255:
+            self.lost = f"the machines' host was not reached: {done.stderr.strip()[-300:]}"
+            raise RuntimeError(self.lost)
+        return done
 
     def __enter__(self) -> Self:
         try:
@@ -71,7 +80,10 @@ class Machines:
         if tunnel := getattr(self, "_tunnel", None):
             tunnel.kill()
             tunnel.wait(10)
-        self._script("down", self.name, seconds=60)
+        try:
+            self._script("down", self.name, seconds=60)
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            print(f"The machines {self.name} may still run on the host: {error}", file=sys.stderr)
 
     def _forward(self, port: int) -> None:
         with socket.socket() as probe:
@@ -104,13 +116,18 @@ class Machines:
     def target(self, served_by: Target) -> Target:
         """The control plane on these machines. The model of an opencode agent still comes from
         the platform that serves it."""
+        trust = self._read("cat", f"{self.folder}/images/root.pem")
+        if self.state == "company-certificate":
+            trust += "\n" + self.shell("control-plane", "cat certificates/root-ca.pem")[1]
         key = self._read("cat", f"{self.folder}/images/api.key")
-        root = self._read("cat", f"{self.folder}/images/root.pem")
-        tls = ssl.create_default_context(cadata=root)
+        tls = ssl.create_default_context(cadata=trust)
         return Target(
             f"https://127.0.0.1:{self._port}", served_by.inference_api, key, served_by.gateway_key,
             tls, served_by.tls,
         )  # fmt: skip
+
+    def proxy_log(self) -> str:
+        return self._script("proxy-log", self.name, seconds=30).stdout
 
     def _read(self, *command: str) -> str:
         done = subprocess.run(

@@ -40,7 +40,7 @@ KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 MACHINES_SUFFIX = "\n\nDo it with the platform's tools and the shell on its machines. Then say in a few sentences what you did."
 #: One set of machines takes 9 GiB of memory.
-MACHINE_SETS = threading.Semaphore(3)
+MACHINE_SETS = threading.Semaphore(4)
 
 @dataclass
 class Run:
@@ -150,7 +150,9 @@ def _run_on_machines(
             if late:
                 reasons.insert(0, f"not finished within {limit} seconds")
             verdict = "wrong" if reasons else "right"
-            if not relay.calls:
+            if machines.lost:
+                verdict, reasons = "no answer", [machines.lost]
+            elif not relay.calls:
                 verdict, reasons = "no tools", ["the agent called no tool: this run says nothing"]
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
         verdict, reasons = "no answer", [str(error)]
@@ -251,6 +253,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--ca-file", type=Path, help="the control plane's root certificate")
     parser.add_argument("--machines-host", help="for tasks on machines of their own: the SSH command that reaches their host, such as 'ssh me@host'")
     parser.add_argument("--machines-folder", default="agent-task-vms", help="the folder there that holds machines/ (default agent-task-vms)")
+    parser.add_argument("--machines-build", help="what the machines run when it is not the published release (machines.sh build TREE), to record with its version, such as a branch or a commit")
     parser.add_argument("--parallel", type=int, default=6, help="agents at the same time (default 6)")
     parser.add_argument("--time-limit", type=int, default=300, help="seconds one run may take (default 300)")
     parser.add_argument("--record", action="store_true", help="add the results to results.jsonl and write results.md")
@@ -340,6 +343,7 @@ def main() -> None:
 
     platform = target.version()
     commit = f", {arguments.commit}" if arguments.commit else ""
+    machines_build = f", {arguments.machines_build}" if arguments.machines_build else ""
     out = HERE / "runs" / f"{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}"
     jobs = [
         (one, agent, out / f"{one.task.id}--{agent.replace(':', '-').replace('/', '-')}--{n}")
@@ -363,7 +367,7 @@ def main() -> None:
             for reason in run.reasons[:4]:
                 print(f"          {reason[:200]}", flush=True)
     measured = [
-        _measurement(by_id[task_id], agent, counted, "" if by_id[task_id].machines else commit)
+        _measurement(by_id[task_id], agent, counted, machines_build if by_id[task_id].machines else commit)
         for (task_id, agent), runs in grouped.items()
         if (counted := [run for run in runs if run.verdict not in ("no tools", "no answer")])
     ]

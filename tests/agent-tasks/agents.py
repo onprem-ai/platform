@@ -91,11 +91,25 @@ def opencode(model: str, question: str, relay: str, folder: Path, limit: int) ->
         port = probe.getsockname()[1]
 
     def ask(text: str, seconds: float) -> str:
-        return subprocess.run(
-            [program, "run", "--server", f"http://127.0.0.1:{port}", "--format", "json", text],
-            cwd=folder, env=environment, capture_output=True, text=True, timeout=seconds,
-            stdin=subprocess.DEVNULL, check=False,
-        ).stdout  # fmt: skip
+        """The events of one question. The program sometimes stays after its last step, so a
+        finished answer ends the wait too."""
+        command = [program, "run", "--server", f"http://127.0.0.1:{port}", "--format", "json", text]
+        events = folder / "transcript.jsonl"
+        with events.open("w") as out:
+            client = subprocess.Popen(
+                command, cwd=folder, env=environment, stdout=out, stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+            )  # fmt: skip
+        deadline = time.monotonic() + seconds
+        try:
+            while client.poll() is None and not _finished(events.read_text()):
+                if time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(command[:2], seconds)
+                time.sleep(0.3)
+        finally:
+            client.kill()
+            client.wait(10)
+        return events.read_text()
 
     with (folder / "opencode-server.log").open("w") as log:
         server = subprocess.Popen(
@@ -111,7 +125,6 @@ def opencode(model: str, question: str, relay: str, folder: Path, limit: int) ->
         finally:
             server.terminate()
             server.wait(10)
-    (folder / "transcript.jsonl").write_text(output)
     answer, tokens = "", 0
     for event in _events(output):
         part = event.get("part") or {}
@@ -125,6 +138,12 @@ def opencode(model: str, question: str, relay: str, folder: Path, limit: int) ->
     if not answer:
         raise RuntimeError(f"opencode gave no answer: {output[-400:]}")
     return Reply(answer, tokens, seconds)
+
+
+def _finished(output: str) -> bool:
+    """Whether opencode's last step ended with an answer, not with a tool call."""
+    ends = [e["part"] for e in _events(output) if e.get("type") == "step_finish" and "part" in e]
+    return bool(ends) and ends[-1].get("reason") == "stop"
 
 
 def _wait_for_port(port: int) -> None:

@@ -1,10 +1,11 @@
 """Stands between an agent and the platform: adds the keys, records every tool call, and
-refuses each one that would change something."""
+refuses each one that would change something, unless the task allows it."""
 
 import http.server
 import json
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -55,14 +56,21 @@ class Call:
     arguments: dict[str, Any]
     characters: int = 0
     refused: bool = False
-    #: A call of a tool that changes something: refused here, never sent.
+    #: A call of a tool that changes something: sent only when the task allows it.
     change: bool = False
 
 
 @dataclass
 class Relay:
     target: Target
+    #: The changes this task may really make, each as "tool operation".
+    allowed: frozenset[str] = frozenset()
     calls: list[Call] = field(default_factory=list)
+    #: When a request last came in or its answer last moved.
+    active_at: float = field(default_factory=time.monotonic)
+
+    def quiet_seconds(self) -> float:
+        return time.monotonic() - self.active_at
 
     def __enter__(self) -> str:
         self._server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _handler(self))
@@ -100,6 +108,7 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
             self._send(405 if self.path == "/mcp" else 404, b"{}")
 
         def do_POST(self) -> None:
+            relay.active_at = time.monotonic()
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             if self.path == "/mcp":
                 self._mcp(body)
@@ -115,8 +124,10 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
                 asked = message.get("params") or {}
                 call = Call(str(asked.get("name")), asked.get("arguments") or {})
                 relay.calls.append(call)
-                if call.tool.endswith("_change"):
-                    call.refused = call.change = True
+                call.change = call.tool.endswith("_change")
+                operation = f"{call.tool} {call.arguments.get('operation')}"
+                if call.change and operation not in relay.allowed:
+                    call.refused = True
                     self._send(200, _refusal(message.get("id")))
                     return
             answer = self._forward(f"{target.control_plane}/mcp", target.api_key, body)
@@ -150,6 +161,7 @@ def _handler(relay: Relay) -> type[http.server.BaseHTTPRequestHandler]:
                 self.end_headers()
                 self.close_connection = True
                 while chunk := answer.read1(65536):
+                    relay.active_at = time.monotonic()
                     self.wfile.write(chunk)
                     self.wfile.flush()
                 return None

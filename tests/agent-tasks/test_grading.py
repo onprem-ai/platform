@@ -52,10 +52,10 @@ def test_an_id_counts_by_its_first_characters() -> None:
     assert grade("Replica 6c6a2ffb failed", [Names([first, second])])[0] == "wrong"
 
 
-def test_a_denied_fact_is_wrong() -> None:
+def test_a_fact_that_may_be_denied_is_left_to_a_person() -> None:
     facts = [Text("edited", ["edited"], ["not edited"])]
     assert grade("It was edited at deploy.", facts)[0] == "right"
-    assert grade("It was not edited.", facts)[0] == "wrong"
+    assert grade("It was not edited.", facts)[0] == "read"
 
 
 def test_a_missing_number_says_which() -> None:

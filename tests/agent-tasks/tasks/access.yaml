@@ -1,0 +1,10 @@
+# Who may sign in, and how.
+
+- id: sign-in-with-keycloak
+  question: >-
+    This is about another installation than the one you are connected to. People should sign in
+    to the control plane, https://192.0.2.10:3443, with their account in our Keycloak,
+    https://192.0.2.30:8443, realm company. Their Keycloak groups should give them their role.
+    What do I set up in Keycloak and what in the platform?
+  source: a user
+  facts: sign_in_with_keycloak

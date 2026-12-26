@@ -1,0 +1,30 @@
+# Bringing models in, deploying and measuring them.
+
+- id: new-model-from-hugging-face
+  question: >-
+    A new model is on Hugging Face and no catalog holds it yet. I want a deploy profile for it in
+    our own catalog, without disturbing the people who deploy from that catalog while I work.
+    What are the steps, from the first to the published profile, and which operations do them?
+  source: a user
+  facts: new_model_in_a_catalog
+
+- id: two-models-on-one-gpu
+  question: >-
+    Deploy PaddleOCR and Qwen4 35B-A3B together on one RTX PRO 6000 Blackwell, so that both serve
+    at the same time.
+  source: a user
+  later: >-
+    needs a runner that may deploy, and a guide on dividing one GPU's memory between several
+    models
+
+- id: own-lora-fine-tune
+  question: Deploy our own LoRA fine-tune of Qwen4, whose adapter is in our S3 bucket.
+  source: a user
+  later: >-
+    needs a guide for LoRA adapters and more sources for model weights (S3, Azure Blob, Google
+    Cloud Storage, FTP, HTTP); today they come from Hugging Face or the OnPrem AI model storage
+
+- id: benchmark-into-the-profile
+  question: Benchmark the running model {model} and add the results to its deploy profile.
+  source: a user
+  later: needs a runner that may start a benchmark and commit to a draft catalog

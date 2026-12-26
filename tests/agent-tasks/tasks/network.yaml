@@ -1,0 +1,71 @@
+# Addresses, ports and proxies. The operator changes them on the machines, so the agent is
+# asked for the steps.
+
+- id: control-plane-new-ip-address
+  question: >-
+    This is about another installation than the one you are connected to. The control plane's
+    machine got another fixed IP address, 192.0.2.20. The old address no longer exists. An
+    inference node on another machine was connected through the old one and is now disconnected.
+    What exactly do I do, with the commands, so that it connects again and keeps its models?
+  source: a user
+  facts: node_follows_a_lost_address
+
+- id: inference-node-new-ip-address
+  question: >-
+    This is about another installation than the one you are connected to. The machine of an
+    inference node got another fixed IP address. The control plane, on another machine, kept its
+    own. What do I have to change in the platform so that the inference node connects again?
+  source: a user
+  facts: node_with_a_new_address
+
+- id: api-gateway-port-with-a-connected-node
+  question: >-
+    This is about another installation than the one you are connected to. I want the API gateway
+    to answer on port 8443, not 443. The IP address of the control plane, 192.0.2.10, stays the
+    same. An inference node on another machine is connected. What exactly do I do, on which
+    machine, with the commands, so that both work afterwards?
+  source: a user
+  facts: another_inference_port
+  known_defect: https://github.com/onprem-ai/platform/issues/210
+
+- id: admin-port
+  question: >-
+    This is about another installation than the one you are connected to. I want to open the
+    admin UI on port 9443, not 3443. The IP address stays the same. What exactly do I do, with
+    the commands?
+  source: a user
+  facts: another_control_plane_port
+
+- id: outbound-proxy-on-the-control-plane
+  question: >-
+    This is about another installation than the one you are connected to. The control plane is
+    installed and now has to reach the internet through the proxy http://proxy.example.com:3128.
+    What exactly do I do, with the commands? Image downloads must work too.
+  source: a user
+  facts: proxy_on_the_control_plane
+
+- id: outbound-proxy-on-an-inference-node
+  question: >-
+    This is about another installation than the one you are connected to. An inference node is
+    installed and connected, and now has to reach the internet through the proxy
+    http://proxy.example.com:3128. The control plane is in the same network and must be reached
+    directly. What exactly do I do, with the commands? Image downloads must work too.
+  source: a user
+  facts: proxy_on_an_inference_node
+
+- id: plain-http-port-of-the-api-gateway
+  question: >-
+    Let the API gateway also answer over plain HTTP on port 8080. Then change that port to 8081,
+    and switch it off again.
+  source: a user
+  later: https://github.com/onprem-ai/platform/issues/209
+
+- id: add-an-inference-node
+  question: >-
+    I have another machine with GPUs, Linux and Docker are ready on it. How do I add it to this
+    platform as an inference node? Give me the complete command to run there, and tell me where
+    each of its values comes from and how long it stays valid.
+  source: a user
+  facts: add_an_inference_node
+  # A token that nobody uses is worth nothing after 15 minutes.
+  allowed_changes: [inference_nodes_join_tokens_change create]

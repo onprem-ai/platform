@@ -40,7 +40,8 @@ class Number:
 
 @dataclass(frozen=True)
 class Text:
-    """One of several ways to write a fact, such as a time, and no way to deny it."""
+    """One of several ways to write a fact, such as a time. With a phrase of ``none_of``, which may
+    deny it, a person decides."""
 
     what: str
     any_of: list[str]
@@ -120,7 +121,7 @@ def grade(answer: str, facts: Sequence[Fact]) -> tuple[str, list[str]]:
             case Text(what, any_of, none_of):
                 if not any(text.lower() in answer.lower() for text in any_of):
                     missing.append(f"{what}: none of {any_of}")
-                missing += [f"{what}: says {t}" for t in none_of if t.lower() in answer.lower()]
+                extra += [f"{what}: also says {t}" for t in none_of if t.lower() in answer.lower()]
     if missing:
         return "wrong", missing + extra
     return ("read", extra) if extra else ("right", [])

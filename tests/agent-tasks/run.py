@@ -6,7 +6,7 @@
 """Lets real agents do operator tasks on a running platform, and grades their answers.
 
 Started by a person, never by CI. Reads only: a call that would change something is refused
-and recorded. See README.md.
+and recorded, unless the task allows it. See README.md.
 """
 
 import argparse
@@ -32,7 +32,7 @@ from relay import Relay, Target
 
 HERE = Path(__file__).resolve().parent
 RESULTS = HERE / "results.md"
-KEYS = {"id", "question", "source", "facts", "known_defect"}
+KEYS = {"id", "question", "source", "facts", "known_defect", "later", "allowed_changes"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 RESULTS_HEAD = """# The latest results
 
@@ -50,10 +50,15 @@ class Task:
     id: str
     question: str
     source: str
-    facts: str
     #: The name of the file under tasks/ that holds it.
     group: str
+    #: The function in facts.py. Only a task for later has none.
+    facts: str = ""
     known_defect: str | None = None
+    #: What is missing before this task can run.
+    later: str | None = None
+    #: The changes the agent may really make, each as "tool operation".
+    allowed_changes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -77,9 +82,11 @@ def load_tasks() -> list[Task]:
         for entry in yaml.safe_load(file.read_text()):
             if unknown := set(entry) - KEYS:
                 raise SystemExit(f"{file.name}: {entry.get('id')}: unknown keys {sorted(unknown)}")
-            if not callable(getattr(fact_functions, entry["facts"], None)):
-                raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {entry['facts']}")
-            tasks.append(Task(**entry, group=file.stem))
+            name = entry.get("facts", "")
+            allowed = tuple(entry.get("allowed_changes", ()))
+            if not entry.get("later") and not callable(getattr(fact_functions, name, None)):
+                raise SystemExit(f"{file.name}: {entry['id']}: facts.py has no {name!r}")
+            tasks.append(Task(**{**entry, "allowed_changes": allowed}, group=file.stem))
     twice = [name for name, count in Counter(task.id for task in tasks).items() if count > 1]
     if twice:
         raise SystemExit(f"Two tasks have the same id: {twice}")
@@ -119,7 +126,7 @@ def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int
     client, model = agent.split(":", 1)
     question = ready.question + SUFFIX
     facts = ready.asked.facts
-    relay = Relay(target)
+    relay = Relay(target, frozenset(ready.task.allowed_changes))
     answer, tokens, seconds = "", 0, float(limit)
     try:
         before = _facts(target, ready.task, ready.day).facts
@@ -132,6 +139,9 @@ def _run_once(target: Target, ready: Ready, agent: str, folder: Path, limit: int
             verdict, reasons = "no tools", ["the agent called no tool: this run says nothing"]
     except subprocess.TimeoutExpired:
         verdict, reasons = "wrong", [f"no answer within {limit} seconds"]
+        # opencode's model answers through the relay too: a long silence is a stuck program.
+        if client == "opencode" and relay.quiet_seconds() > 60:
+            verdict, reasons = "no answer", ["opencode stopped without an answer"]
     except (RuntimeError, NotRunnable) as error:
         verdict, reasons = "no answer", [str(error)]
     calls = [asdict(call) for call in relay.calls]
@@ -232,7 +242,13 @@ def main() -> None:
             for task in chosen:
                 if task.group == group:
                     print(f"  {task.id}: {task.question.strip()}")
+                    if task.later:
+                        print(f"    later: {task.later.strip()}")
         return
+    for task in chosen:
+        if task.later:
+            print(f"later: {task.id}: {task.later.strip()}")
+    chosen = [task for task in chosen if not task.later]
     for agent in arguments.agent:
         if agent.split(":", 1)[0] not in CLIENTS or ":" not in agent:
             raise SystemExit(f"--agent {agent}: give client:model, the client one of {sorted(CLIENTS)}")

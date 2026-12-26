@@ -1,0 +1,13 @@
+# The platform's models in other programs.
+
+- id: model-in-litellm
+  question: >-
+    I want to use the running model {model} in our LiteLLM proxy, with a key of its own. What do
+    I do, and what do I write into LiteLLM's config.yaml?
+  source: a user
+  facts: model_in_litellm
+
+- id: model-in-opencode
+  question: Add the running model {model} to the opencode configuration on my machine.
+  source: a user
+  later: needs a guide for opencode, and an agent that may write files on its machine

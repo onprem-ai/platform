@@ -298,3 +298,146 @@ def running_as_in_the_catalog(platform: Platform, _day: dt.date) -> Asked:
                 {"model": service["routing_model_id"]},
             )
     raise NotRunnable("no model is running")
+
+
+# Steps that an operator does. The agent cannot do them, so its answer must hold what the
+# operator guides name: docs/guides/installation, certificates-and-network, integrations and
+# models-and-deployments. A change to one of those steps changes the fact here too.
+
+
+def _says(what: str, *any_of: str) -> Text:
+    return Text(what, list(any_of))
+
+
+_CONTROL_PLANE_FILE = _says("the control plane's file", "/etc/onprem-ai/control-plane/config.env")
+_APPLY = _says("the command that applies it", "onprem-ai-ctl apply", "onprem-ai-ctl restart")
+_PROXY = _says("the proxy setting", "HTTPS_PROXY=http://proxy.example.com:3128")
+_ENGINE_PROXY = _says("Docker has a proxy setting of its own", "docker.service.d", "containers.conf")
+
+
+#: A node that reaches no address it knows learns no new one: it is told on its machine, by
+#: joining again under its identity, or in its file (internal/config: the addresses it tries
+#: when every announced one fails).
+_NODE_GETS_THE_ADDRESS = _says(
+    "the change on the node",
+    "onprem-ai-node connect",
+    "BOOTSTRAP_CONTROL_PLANE_ADDRESSES",
+    "/etc/onprem-ai/inference-node/config.env",
+)
+
+
+def node_follows_a_lost_address(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _NODE_GETS_THE_ADDRESS,
+            _says("the new address", "192.0.2.20"),
+            _says("on the node", "onprem-ai-node", "onprem-ai-inference-node"),
+        ]
+    )
+
+
+def node_with_a_new_address(_platform: Platform, _day: dt.date) -> Asked:
+    """An inference node opens every connection itself, so nothing holds its address."""
+    nothing = ["nothing", "no change", "n't change anything", "not change anything", "not have to change", "n't have to change"]
+    nothing += ["not need to change", "n't need to change", "no platform change", "no setting"]
+    return Asked([_says("nothing to change", *nothing)])
+
+
+def another_inference_port(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _says("the setting", "INFERENCE_PORT=8443"),
+            _CONTROL_PLANE_FILE,
+            _APPLY,
+            _NODE_GETS_THE_ADDRESS,
+            _says("the address with its port", "192.0.2.10:8443"),
+            # One port is published: when it moves, the node cannot reach the old one.
+            Text(
+                "the node does not follow on its own",
+                ["node"],
+                ["nothing to run", "needs no change", "no command", "reconnects on its own"],
+            ),
+        ]
+    )
+
+
+def another_control_plane_port(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked([_says("the setting", "CONTROL_PLANE_PORT=9443"), _CONTROL_PLANE_FILE, _APPLY])
+
+
+def proxy_on_the_control_plane(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked([_PROXY, _CONTROL_PLANE_FILE, _APPLY, _ENGINE_PROXY])
+
+
+def proxy_on_an_inference_node(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _says("the proxy", "http://proxy.example.com:3128"),
+            _says("the exception", "NO_PROXY", "--outbound-proxy-exceptions"),
+            _says(
+                "the node's file, or its install command",
+                "/etc/onprem-ai/inference-node/config.env",
+                "--outbound-proxy-url",
+            ),
+            _says(
+                "what applies it",
+                "systemctl restart onprem-ai-inference-node",
+                "--outbound-proxy-url",
+            ),
+            _ENGINE_PROXY,
+        ]
+    )
+
+
+def model_in_litellm(platform: Platform, _day: dt.date) -> Asked:
+    services = platform.get("inference-services/list")["inference_services"]
+    model = _need(services, "no model is deployed")[0]["routing_model_id"]
+    return Asked(
+        [
+            _says("the model, for LiteLLM", f"openai/{model}"),
+            _says("the address ends with /v1", "/v1"),
+            _says("a key", "api_key"),
+            _says("the certificate is trusted", "ssl_verify", "SSL_CERT_FILE"),
+        ],
+        {"model": model},
+    )
+
+
+def new_model_in_a_catalog(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _says("work in a draft", "catalogs_drafts_create"),
+            _says(
+                "start from the closest profile, or commit files",
+                "catalogs_files_duplicate_deploy_profile",
+                "catalogs_files_commit",
+            ),
+            _says("check the profile", "deploy_profiles_check"),
+            _says("check the answers", "capability_tests_run", "capability test"),
+            _says("publish the draft", "catalogs_drafts_publish"),
+        ]
+    )
+
+
+def add_an_inference_node(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _says("the installer", "https://get.onprem.ai/node"),
+            _says("the address", "--control-plane-gateway-address"),
+            _says("the fingerprint", "--control-plane-root-certificate-sha256"),
+            _says("the token", "--join-token"),
+            Number("minutes the token is valid", 15, 15),
+        ]
+    )
+
+
+def sign_in_with_keycloak(_platform: Platform, _day: dt.date) -> Asked:
+    return Asked(
+        [
+            _says("the redirect URI", "https://192.0.2.10:3443/api/auth/oidc/callback"),
+            _says("the issuer", "https://192.0.2.30:8443/realms/company"),
+            _says("Keycloak sends the groups", "mapper"),
+            _says("without their path", "full group path", "full path"),
+            _says("a group per role", "viewer"),
+        ]
+    )

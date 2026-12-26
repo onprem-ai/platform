@@ -57,7 +57,7 @@ tokens. A small model that loses its way takes more.
 
 **It changes no setting and no model.** The agents reach the platform through a relay on your machine
 (`relay.py`), which adds the keys, records each call and refuses every tool that changes
-something. A model asked through `opencode` does count as usage of the gateway key. The full
+something, except what a task names in `allowed_changes`. A model asked through `opencode` does count as usage of the gateway key. The full
 answers and calls go to `runs/`, which git ignores: they hold the names of your machines and
 of your keys, not the keys.
 
@@ -68,7 +68,7 @@ of your keys, not the keys.
 | `right` | The answer holds every fact. |
 | `wrong` | A fact is missing or differs, or no answer came in time (`--time-limit`, 300 seconds). Read the answer before you blame the agent: the check may be too strict. |
 | `read` | It holds every fact and names something more. That is wrong when it is offered as an answer, and right when it says "not this one, because". A person decides; `results.md` counts it apart. |
-| `no tools`, `no answer` | The agent's program failed. Not counted in `results.md`. |
+| `no tools`, `no answer` | The agent's program failed or got stuck. Not counted in `results.md`. |
 | `not runnable here` | This platform holds nothing to ask about, such as a failed replica. No agent starts. |
 
 ## A task
@@ -92,6 +92,12 @@ One entry in a file under `tasks/`, a file per group:
   types in `grading.py` (`Names`, `Number`, `Text`), and the values for the question's `{...}`.
   The runner fills in `{day}`. It raises `NotRunnable` when there is nothing to ask about, or
   no single answer, such as a tie.
+- `allowed_changes` (optional): the changes the agent may really make, each as
+  `<tool> <operation>`. Only what does no harm on any platform and needs no cleaning up, such as
+  a join token. All other changes stay refused.
+- `later` (optional): what is missing before the task can run: a ticket's URL, a guide, a part
+  of the runner. Such a task is listed and never run, and needs no `facts`. Whoever adds the
+  missing part removes the key and writes the facts.
 - `known_defect` (optional): the URL of the issue that makes the task fail today. The task
   still runs, and `results.md` links the issue. The change that fixes the issue removes the key.
 
@@ -100,6 +106,9 @@ read the answer yourself once.
 
 - **Ask about a closed day where you can.** The truth about "now" or "the last 3 days" moves
   between runs; the runner reads such facts again after each run and accepts both.
+- **For work on the machines, ask for the steps.** An agent has no shell there. The facts are
+  then the settings and commands that the operator guides name. Say that the question is
+  about another installation, or the agent argues with the state of the one it sees.
 - **Ask one thing that has one answer.** If two readings are right, change the question.
 - **A wrong record stays unseen.** When the platform stores a wrong value, the facts and the
   agent both repeat it. The other tests must find that.

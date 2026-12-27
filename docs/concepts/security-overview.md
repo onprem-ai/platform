@@ -289,9 +289,8 @@ promises nothing that is not delivered.
   (`release/README.md`, Software bills of materials). The first release built with this
   workflow publishes them.
 - Air-gapped installation: today through a mirror of the distribution service and of the
-  image registry (the control plane's setting `DISTRIBUTION_BASE_URL`, and
-  `--software-release-url` of the one-line installer and of the inference node's
-  install); an offline bundle per release is not in place yet.
+  image registry (`--software-release-url` of both installs, the setting
+  `SOFTWARE_RELEASE_URL` afterwards); an offline bundle per release is not in place yet.
 
 ## Keeping this document true
 

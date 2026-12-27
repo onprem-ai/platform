@@ -78,9 +78,8 @@ type updateJobConfiguration struct {
 	// Each is "name:address", validated at startup.
 	ExtraHosts []string
 	// HTTPSProxy and NoProxy are the operator's forward proxy, the HTTPS_PROXY
-	// and NO_PROXY settings the compose stack read from .env (onprem-ai-ctl
-	// install's --outbound-proxy-url and --outbound-proxy-exceptions, issue
-	// #348) into this service's own environment, handed on to the update-job:
+	// and NO_PROXY settings of the control plane's config file, which compose
+	// gives this service in its own environment, handed on to the update-job:
 	// the job is no compose service, so its environment is the description
 	// this proxy writes. NO_PROXY arrives with the loopback addresses and
 	// every compose service already in it. An empty HTTPS_PROXY is no proxy.

@@ -88,7 +88,11 @@ once on the machine.
    - the operator stopped the plane: it reports ready and only watches the records;
    - an update is recorded as running but no update's process runs: the update died.
      It is closed as described below, then the stack is converged;
-   - otherwise it brings the stack to the installed release (`StartAndWaitHealthy`).
+   - otherwise it brings the stack to the installed release (`StartAndWaitHealthy`). When
+     no service of the stack runs, as after a reboot, this is a start and applies the
+     config file (below). A stack that runs in part is repaired with the settings in
+     effect, because a repair must not take an edit nobody applied. A stack that runs
+     whole is left alone.
 2. **Every 30 seconds,** under the lock (skipping the round while someone else holds
    it), it reads the records again and lists the services (`ListServices`):
    - a service that is missing or stopped is started again, alone and without pulling
@@ -121,10 +125,19 @@ on Podman, which ignores `max-file`).
 
 | Command | What it does |
 |---|---|
-| `sudo onprem-ai-ctl start` | removes the stop record, installs the unit when it is missing, enables and starts it, and waits until the stack is healthy; names the service that is not, with its log command. It downloads nothing but an image the machine lacks |
+| `sudo onprem-ai-ctl start` | removes the stop record, installs the unit when it is missing, enables and starts it, and applies the config file, and waits until the stack is healthy; names the service that is not, with its log command. It downloads nothing but an image the machine lacks |
 | `sudo onprem-ai-ctl stop` | writes the stop record and stops the stack's containers in order, removing none, the API gateway included; the unit keeps running so `status` still answers, and after a reboot the stack stays stopped |
-| `sudo onprem-ai-ctl restart` | `stop`, then `start` |
+| `sudo onprem-ai-ctl restart` | checks the config file, and stops nothing when it has a mistake; then `stop` and `start` |
 | `onprem-ai-ctl status` | the release, whether the plane is kept running or stopped by an operator, each service's state, and the keeper's last repairs; changes nothing |
+
+**Every start applies the config file.** An administrator expects it of a Linux service: a
+service reads its configuration when it starts. So `config.env` is applied by
+`onprem-ai-ctl config apply`, by `start`, and by the keeper's start after a reboot
+(`GenerateForStart`, `settingsStart`). A file with a mistake never keeps the control plane
+down: it starts with the last settings that worked, `start` ends with exit status 1 and the
+mistake, and `status` shows it. The same holds for settings with which the control plane
+does not become healthy: the ones before are put back. An update applies no edit; it says
+which ones wait.
 
 `doctor` names `start` as the fix for a stopped service and checks that the unit is
 enabled. The inference node has the same verbs (`onprem-ai-node start`, `stop`).

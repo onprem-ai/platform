@@ -132,8 +132,8 @@ The gateway load-balances only across replicas it has acknowledged as routable.
 
 The control plane switches the tunnel on in desired state
 (`DesiredState.connections.inference_api_tunnel_enabled`), once any control-plane machine
-has an address for inference nodes in effect (Configuration, Network, Inference node
-endpoints: detected or set, per machine). The desired state names no address: the node connects to the control-plane machine
+has an address for inference nodes in effect (detected, or `NODE_CONNECT_ADDRESS`, per
+machine). The desired state names no address: the node connects to the control-plane machine
 its management stream is connected to, on its inference port, so every connection moves
 together ([`network-requirements.md`](network-requirements.md), R6). The node reports the
 endpoint it dials as `grpcs://<host>:<port>` in its connection status, the value the card

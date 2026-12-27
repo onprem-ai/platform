@@ -253,6 +253,7 @@ func usage(output *os.File) {
                          [--join-token-file PATH] [--release X.Y.Z[-rc.N] [--release-manifest-sha256 DIGEST]] [--software-release-url URL]
                          [--if-installed restart|reinstall|reset] [-y|--yes]
   onprem-ai-node run [--replace-running] [--join-token-file PATH]
+  onprem-ai-node connect --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] [--dry-run]
   onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN | --join-token-file PATH
                          [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
   onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
@@ -307,8 +308,11 @@ history), or to move it to the control plane at
 --control-plane-addresses (one address or several, comma-separated, each
 checked against the root certificate first, as 'install' does). It stops the
 service, joins, writes the addresses into the configuration file, starts the
-service, and waits up to a minute for the connection. With --remove-data it first tells the current
-control plane the node is leaving and removes what 'remove-data' removes.
+service, and waits up to a minute for the connection. With --remove-data it
+first tells the current control plane the node is leaving and removes what
+'remove-data' removes. When only the control plane's address changed,
+--control-plane-addresses alone is enough: no join token, and the node keeps
+everything it holds.
 
 'disconnect' removes this inference node from its control plane, as root, and
 stops the service. The node's data stays, so a later 'connect' brings it back

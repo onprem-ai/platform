@@ -173,7 +173,7 @@ async def test_the_view_shows_the_proxy_with_its_sign_in_redacted_and_the_operat
         "cp_backend_instance_id": str(settings.cp_backend_instance_id),
         "proxy_url": "http://[REDACTED]@10.0.0.9:3128",
         "proxy_exceptions": ["mirror.example.test", ".internal.example.test"],
-        "change_command": "sudo onprem-ai-ctl apply",
+        "change_command": "sudo onprem-ai-ctl config apply",
     }
     # The sign-in never reaches any surface: not in the answer, not in the log.
     assert "secret" not in response.text
@@ -188,7 +188,7 @@ async def test_the_view_without_a_proxy_answers_null_and_an_empty_list(
     body = response.json()
     assert body["proxy_url"] is None
     assert body["proxy_exceptions"] == []
-    assert body["change_command"] == "sudo onprem-ai-ctl apply"
+    assert body["change_command"] == "sudo onprem-ai-ctl config apply"
 
 
 async def test_the_view_redacts_a_proxy_address_written_without_a_scheme(
@@ -301,7 +301,7 @@ async def test_a_proxy_that_requires_a_sign_in_names_the_install_command(
         "write HTTPS_PROXY=http://user:password@<host>:<port> in "
         "/etc/onprem-ai/control-plane/config.env" in license_server["message"]
     )
-    assert "Run sudo onprem-ai-ctl apply" in license_server["message"]
+    assert "Run sudo onprem-ai-ctl config apply" in license_server["message"]
     assert "--outbound-proxy-url" not in license_server["message"]
     assert "Report:" not in license_server["message"]
     # The proxy's sign-in is never shown, not even in the reason it refused.

@@ -458,7 +458,7 @@ class Settings(BaseSettings):
     )
     @classmethod
     def _blank_minimum_tls_version_is_unset(cls, value: object) -> object:
-        """``MINIMUM_TLS_VERSION_...=`` (a compose file's ``${...:-}``) is not set: the
+        """``API_MINIMUM_TLS_VERSION=`` (a compose file's ``${...:-}``) is not set: the
         Configuration page's value applies."""
         if isinstance(value, str) and not value.strip():
             return None

@@ -1248,7 +1248,7 @@ session_cookie="$(awk '$6 == "onprem_ai_session" { cookie = $6 "=" $7 } END { pr
 [[ -n "$session_cookie" ]] || fail "no session cookie in $COOKIES to open the admin UI under another name"
 for host in admin.example.test "$lan_address"; do
   answer="$(api -H "Host: $host" -H "Cookie: $session_cookie" "$CONTROL_PLANE_URL/api/gateway/endpoints")"
-  [[ "$(jq -r .api_gateway_lan_base_url_detected <<<"$answer")" == "https://$lan_address" ]] ||
+  [[ "$(jq -r '.control_plane_machines[0].lan_api_urls[0]' <<<"$answer")" == "https://$lan_address" ]] ||
     fail "the LAN URL opened as $host is not https://$lan_address: $answer"
 done
 
@@ -1311,7 +1311,7 @@ profiles_before="$(catalog_profiles)"
 if sudo test -f "$DATA_DIRECTORY/config.generated.env"; then
   sudo sed -i '/^CONTROL_PLANE_DATA_DIRECTORY=/d' "$DATA_DIRECTORY/config.generated.env"
 fi
-sudo grep -qE '^[[:space:]]*DISTRIBUTION_BASE_URL=' /etc/onprem-ai/control-plane/config.env ||
+sudo grep -qE '^[[:space:]]*SOFTWARE_RELEASE_URL=' /etc/onprem-ai/control-plane/config.env ||
   fail "/etc/onprem-ai/control-plane/config.env does not name the software release URL the install was given: $(sudo grep -vE '^[[:space:]]*(#|$)' /etc/onprem-ai/control-plane/config.env 2>&1 | cut -d= -f1 | tr '\n' ' ')"
 
 # E2E_DATA_IN_INSTALL_DIRECTORY=1: the machine keeps its data in the install

@@ -24,7 +24,7 @@ Model weights are almost always the largest thing on the node — a single model
 
 ## Where the control plane keeps error report packages
 
-The debugging material collected for a failure — the error report package — is kept in **object storage**, an S3-compatible store you run beside the control plane. How many bytes of packages to keep is a setting in the Configuration page's "Error reports" section; where they go is an installation setting in `/etc/onprem-ai/control-plane/config.env`: change it there, then run `sudo onprem-ai-ctl apply`. Which failed requests write an error report at all is the error trace policy (see "Error reports for failed requests").
+The debugging material collected for a failure — the error report package — is kept in **object storage**, an S3-compatible store you run beside the control plane. How many bytes of packages to keep is a setting in the Configuration page's "Error reports" section; where they go is an installation setting in `/etc/onprem-ai/control-plane/config.env`: change it there, then run `sudo onprem-ai-ctl config apply`. Which failed requests write an error report at all is the error trace policy (see "Error reports for failed requests").
 
 | What | Variable |
 |---|---|

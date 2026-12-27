@@ -418,7 +418,11 @@ async def _removed_inference_node(
             f"plane ({previous_node.administrative_state}), so it cannot join again. Only a "
             "removed inference node can be added back. When only the address of this control "
             "plane changed, run on that machine: sudo onprem-ai-node connect "
-            "--control-plane-addresses <the new address>. It keeps its data.",
+            "--control-plane-addresses <the new address>. It keeps its data. With "
+            "inference node software before release 5.11, set "
+            "BOOTSTRAP_CONTROL_PLANE_ADDRESSES to the new address in "
+            "/etc/onprem-ai/inference-node/config.env instead, then run: sudo systemctl "
+            "restart onprem-ai-inference-node.",
             {
                 "inference_node_id": str(previous_inference_node_id),
                 "administrative_state": str(previous_node.administrative_state),

@@ -43,7 +43,7 @@ relies on nothing else; how the license server finds a location is its own
 business.
 
 ```
-POST <DISTRIBUTION_BASE_URL>/v1/network/get-address-locations
+POST <SOFTWARE_RELEASE_URL>/v1/network/get-address-locations
 Authorization: Bearer <license key>    when one is stored
 {"addresses": ["203.0.113.7", "10.0.0.5"]}            1 to 100 addresses
 

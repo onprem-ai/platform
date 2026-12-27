@@ -170,6 +170,9 @@ describe('the add-inference-node dialog', () => {
     expect(text()).toContain('confirm the match')
     expect(text()).toContain(FIRST.connect_command)
     expect(text()).not.toContain(FIRST.install_command)
+    // An inference node up to 3 minor releases behind can be added back, with its own option.
+    expect(text()).toContain('before release 5.11')
+    expect(text()).toContain('--control-plane-gateway-address')
 
     buttonNamed('Copy').click()
     await settle()

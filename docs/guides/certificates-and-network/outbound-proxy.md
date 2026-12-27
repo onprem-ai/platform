@@ -65,7 +65,7 @@ Every connection trusts the machine's own trust store. When your company's certi
 | Set the proxy in Docker or Podman on each machine, and keep it the same as the platform's | Compares it with its own before the first image download, and stops with the line to paste when the engine has none. Writes the folder's certificates into the engine's `certs.d` for each registry. It never changes the engine's proxy setting |
 | Restart Docker after a change to the machine's trust store | Names the cause and the fix when a download fails, with both proxy settings, and writes an error report |
 | Set the proxy variables in the shell you install from | Prints the proxy it takes and where it came from, tests it before it saves it, and keeps the traffic between its own services on a machine away from the proxy |
-| Change the proxy when it changes: edit the config file, then `sudo onprem-ai-ctl apply` on the control plane's machine | Shows the saved proxy and checks the connections through it: **Configuration → Network → Outbound proxy**, `sudo onprem-ai-ctl doctor`, `sudo onprem-ai-node doctor` |
+| Change the proxy when it changes: edit the config file, then `sudo onprem-ai-ctl config apply` on the control plane's machine, or `sudo onprem-ai-node config apply` on an inference node | Shows the saved proxy and checks the connections through it: **Configuration → Network → Outbound proxy**, `sudo onprem-ai-ctl doctor`, `sudo onprem-ai-node doctor` |
 
 The platform changes nothing on the machine outside its own folders and its own `certs.d` files. The engine's proxy and the machine's trust store stay yours: your configuration management can own them.
 
@@ -173,7 +173,7 @@ Each inference node, with the command from **Servers**, **Add Inference Node**:
 
 ```sh
 curl -fsSL https://get.onprem.ai/node | sh -s -- \
-  --control-plane-gateway-address 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 
@@ -194,16 +194,16 @@ Only a proxy that answers inside that connection with its own certificate, or th
 
 ## Changing the proxy
 
-- The control plane: edit `HTTPS_PROXY` and `NO_PROXY` in `/etc/onprem-ai/control-plane/config.env` (the spellings above all work), then run `sudo onprem-ai-ctl apply`. Remove the lines to remove the proxy. A reboot and `onprem-ai-ctl start` do not read the file; `apply` and `onprem-ai-ctl restart` do. `sudo onprem-ai-ctl update` and the updates on the Configuration page take the proxy of the file.
-- An inference node: edit `HTTPS_PROXY` and `NO_PROXY` in `/etc/onprem-ai/inference-node/config.env` (the old path `/etc/onprem-ai/inference-node.env` is still read) and run `sudo systemctl restart onprem-ai-inference-node`. Running the install command again keeps what the file says.
+- The control plane: edit `HTTPS_PROXY` and `NO_PROXY` in `/etc/onprem-ai/control-plane/config.env` (the spellings above all work), then run `sudo onprem-ai-ctl config apply`. Remove the lines to remove the proxy. Every start of the control plane applies the file too, also after a reboot. `sudo onprem-ai-ctl update` and the updates on the Configuration page take the proxy of the file.
+- An inference node: edit `HTTPS_PROXY` and `NO_PROXY` in `/etc/onprem-ai/inference-node/config.env` (the old path `/etc/onprem-ai/inference-node.env` is still read) and run `sudo onprem-ai-node config apply`. Running the install command again keeps what the file says.
 - Docker or Podman: change their setting as in Step 2. The platform does not change it.
 
-A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl doctor` names the files that hold them.
+A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl config show` lists them.
 
 ## Check the result
 
 - **Configuration → Network → Outbound proxy** shows the saved proxy and the exceptions. **Check connections** tests the connections through it: the software release server, the license server and model storage.
-- `sudo onprem-ai-ctl doctor` on the control plane's machine: the proxy in effect, the edits that wait for `apply`, one request through it, Docker's proxy compared with the platform's, the trusted certificate authorities, and the image download certificates.
+- `sudo onprem-ai-ctl doctor` on the control plane's machine: the proxy in effect, the edits that are not applied yet, one request through it, Docker's proxy compared with the platform's, the trusted certificate authorities, and the image download certificates.
 - `sudo onprem-ai-node doctor` on each inference node machine: the proxy, whether the control plane can be reached through it, and the trusted certificate authorities.
 - `docker info` on each machine: the engine's own proxy, under `HTTPS Proxy`.
 

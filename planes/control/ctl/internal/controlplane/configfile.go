@@ -14,9 +14,8 @@ import (
 )
 
 // The administrator's config file for the control plane on this machine,
-// /etc/onprem-ai/control-plane/config.env (docs/proposals/
-// control-plane-configuration.md, Step 1). It holds today's variable names. Its
-// syntax is a systemd EnvironmentFile's, with two differences: a line systemd
+// /etc/onprem-ai/control-plane/config.env (docs/architecture/installation.md,
+// Where a setting lives). Its syntax is a systemd EnvironmentFile's, with two differences: a line systemd
 // would skip silently is skipped with a warning, and a name set twice is
 // refused. onprem-ai-ctl reads it at install, config apply and every start.
 

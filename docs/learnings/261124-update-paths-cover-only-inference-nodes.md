@@ -18,7 +18,7 @@
 > names the next release for the control plane and for each inference node, with the same
 > rules for both, and the records are frozen as published
 > (`docs/architecture/updates.md`). Found while planning the FHS layout of the control
-> plane (`docs/proposals/control-plane-configuration.md`, step 2).
+> plane (`docs/architecture/control-plane-file-layout.md`).
 
 **Date:** 2026-11-24
 **Release:** 5.7.0

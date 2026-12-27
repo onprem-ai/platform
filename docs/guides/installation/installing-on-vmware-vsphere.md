@@ -188,7 +188,7 @@ sudo docker info --format '{{json .Runtimes}}'
 
    ```sh
    curl -fsSL https://get.onprem.ai/node | sh -s -- \
-     --control-plane-gateway-address 10.20.0.10 \
+     --control-plane-addresses 10.20.0.10 \
      --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
    ```
 

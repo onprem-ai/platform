@@ -419,9 +419,9 @@ The platform holds no update rule and compares no releases as older or newer. It
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only
   place of the settings, so the release would run without it. The refusal names each
   setting, the command that prints its line, and the steps (write the line into the
-  config file, `sudo onprem-ai-ctl apply`, start the update again). A setting with its
-  default value is none, and neither is an edit in the config file that waits for
-  `apply` (`SettingsOutsideTheConfigFile`).
+  config file, `sudo onprem-ai-ctl config apply`, start the update again). A setting
+  with its default value is none, and neither is an edit in the config file that is not
+  applied yet (`SettingsOutsideTheConfigFile`).
 - **A target release protects its own data.** Its update job refuses to start when a
   folder it must write is not mounted into it, with the fact and no release name.
 - **An answer that cannot be fetched or read** offers no update, to the control plane

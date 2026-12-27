@@ -20,19 +20,23 @@ operators' page of the same folders is the guide
 ### The administrator's folder: not versioned, like a URL
 
 `/etc/onprem-ai/control-plane/` holds `config.env`, the files its lines name, and
-`config-help.env`;
-`/etc/onprem-ai/trusted-certificate-authorities/` holds the machine's own certificate
-authorities, read by the control plane and the inference node on the same machine.
-The platform writes neither: a new install creates `config.env` only when none
-exists, from the settings the environment names
+`config-help.env`; `/etc/onprem-ai/trusted-certificate-authorities/` holds the machine's
+own certificate authorities, read by the control plane and the inference node on the
+same machine. They are the administrator's: a new install creates `config.env` only when
+none exists, from its options and the outbound proxy's variables
 (`cmd/onprem-ai-ctl/install.go`, `newInstallSettings`), and the trusted certificate
-authorities folder only when it is missing (`ensureTrustedCertificateAuthoritiesDirectory`).
-No update, `apply`, install, variable or page changes them afterwards, and an
-uninstall, also with `--remove-data`, leaves them.
+authorities folder only when it is missing
+(`ensureTrustedCertificateAuthoritiesDirectory`). No install, `config apply`, start,
+variable or page changes them afterwards, and an uninstall, also with `--remove-data`,
+leaves them. One update writes into `config.env`: a machine whose addresses a release
+before 5.11.0 kept in the database gets them as lines of the file, once, because the
+file is their only home (`addresses_from_update.go`). The update job's container cannot
+write the file, so it leaves the lines in `addresses-from-update.env` in the data
+folder, and the keeper of the new release writes them.
 
 `config.env` holds only the settings somebody set; a setting it does not name has
 its default. `config-help.env` beside it is the platform's: every setting as a
-commented example with its explanation. Nothing reads it, and `install`, `apply`,
+commented example with its explanation. Nothing reads it, and `install`, `config apply`,
 `restart` and `start` write it again when this release's content differs
 (`WriteConfigHelpFile`).
 
@@ -44,22 +48,20 @@ it changes anything and names each setting and how to write it into `config.env`
 (`RefuseSettingsOutsideTheConfigFile`). So a machine reaches this release only with
 every setting in `config.env`, or with none but the defaults.
 
-Settings have one way in at the install: the one-line installer takes a setting as an
-environment variable of the same name. `install.sh` asks the release's own program
-which variables are settings (`onprem-ai-ctl install --print-settings-from-environment`),
-because the program owns the list of names, and hands them to the install as its
-environment. Only a new install reads them; `apply`, `restart`, `start` and an update
-read the file alone, so a variable in somebody's shell never changes a machine that
-runs.
+Only a new install takes settings from its options and its environment
+([installation.md](installation.md), Settings at an install); `config apply`, `restart`,
+`start` and an update read the file alone, so a variable in somebody's shell never changes
+a machine that runs.
 
 Because the platform never migrates this folder, any release must read any
 `config.env`:
 
 - A setting name of an earlier release keeps working as its new name, with a warning
-  that names the new name, for good
-  ([control-plane-configuration.md](../proposals/control-plane-configuration.md), Decisions 11 and 12).
+  that names the new name, for good (`renamedSettings`, `configfile.go`). Both names with
+  the same value are accepted; with different values the file is refused, because nothing
+  says which one the administrator means.
 - An unknown name warns, with the closest known name, and the rest of the file is
-  applied (Decision 15; `configfile.go`, `unknownNameWarning`).
+  applied (`configfile.go`, `unknownNameWarning`).
 
 ### The data folder: belongs to the release that wrote it
 
@@ -86,7 +88,7 @@ that wrote it, and that release owns the folder:
   folder (`releaseInstallFolderLock`). 5.8.0-rc.2 moved the file with the data: the
   keeper made a new one, took it, and started the release before from a folder
   without its data while the update started the new release.
-- **The generated files are written whole, never patched.** Every install, `apply`,
+- **The generated files are written whole, never patched.** Every install, `config apply`,
   `start` and update writes `config.generated.env` from three inputs, each with one
   owner (`generate.go`, `ComposeEnvironmentFor`):
   - the layout's folders, which the release owns: the install directory and the folder
@@ -133,7 +135,7 @@ Owner root unless the table names another. Modes are the ones the code sets.
 |---|---|---|---|
 | `/etc/onprem-ai/control-plane/` | 0755 | the config file and the files it names | a new install creates it when missing; then the administrator |
 | `/etc/onprem-ai/control-plane/config.env` | 0600 | the administrator's settings | a new install, when none exists; then the administrator |
-| `/etc/onprem-ai/control-plane/config-help.env` | 0644 | every setting as a commented example; nothing reads it | `install`, `apply`, `restart` and `start`, when its content differs |
+| `/etc/onprem-ai/control-plane/config-help.env` | 0644 | every setting as a commented example; nothing reads it | `install`, `config apply`, `restart` and `start`, when its content differs |
 | `/etc/onprem-ai/trusted-certificate-authorities/` | 0755 | the machine's own certificate authorities | the install creates it when missing; then the administrator. The reader refuses it when others may write it |
 | `/opt/onprem-ai/` | 0755 | the install folders of both parts | the install, when missing |
 | `/opt/onprem-ai/control-plane/` | 0755, so a person runs the program without root | the release | every install and update |
@@ -141,8 +143,8 @@ Owner root unless the table names another. Modes are the ones the code sets.
 | `compose.yaml`, `compose.previous.yaml`, `compose.next.yaml` | 0644 | the installed release, the one before, the one an update switches to | every install and update |
 | `.env`, `compose.override.yaml` | 0644 | placeholders: a comment that points to the config file; Docker Compose reads both by itself when run by hand in this folder | the install |
 | `/var/lib/onprem-ai/control-plane/` | 0755 | everything below | the install or the data move |
-| `config.generated.env` | 0600 | the compose variables, passed with `--env-file` | every install, `apply` and update |
-| `backend.generated.env` | 0600 | what the services read (compose `env_file`) | every install, `apply` and update |
+| `config.generated.env` | 0600 | the compose variables, passed with `--env-file` | every install, `config apply`, start and update |
+| `backend.generated.env` | 0600 | what the services read (compose `env_file`) | every install, `config apply`, start and update |
 | `machine-identity.generated.env` | 0644 | `CONTROL_PLANE_NODE_ID` and the container engine; no secret | the first install only |
 | `secrets/` | 0700 | each secret, 0400, owned by the user id that reads it (1000, or 70 for the database) | the first install; an update adds a secret a newer release needs |
 | `tls/` | uid 1000, 0700 | the certificate files given to the install, 0400 | the install |
@@ -187,7 +189,7 @@ volumes in `planes/control/deploy/compose.template.yaml`, `postgres-data` and
 
 - `/etc/onprem-ai/`: the administrator's settings and certificate authorities.
 - From the data folder: `secrets/`, `tls/` and `machine-identity.generated.env`. The
-  generated settings files are written again by the install and `apply`; the release
+  generated settings files are written again by the install and `config apply`; the release
   record names the release a restore installs.
 - The volumes `postgres-data` and `object-storage-data`, today by a database dump and a
   `tar` of the object storage volume, close together in time and with the secrets,

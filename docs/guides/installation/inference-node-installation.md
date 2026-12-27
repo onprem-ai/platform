@@ -10,14 +10,14 @@ An inference node is a machine with GPUs that runs models for the control plane.
 
 ```sh
 curl -fsSL https://get.onprem.ai/node | sh -s -- \
-  --control-plane-gateway-address 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 
 Run it as your own user. The installer checks the arguments and downloads and checks the software as your user. Before the steps that need root (the system directories, the service account, the service definition and the programs that run as root), it prints what it installs as root and why, and asks for `sudo` once. Run as root, it asks for nothing, so `| sudo sh` also works, for scripts that run as root. With no terminal and no root, it stops and asks you to run it as root.
 
-- `--control-plane-gateway-address` is the address that inference nodes connect to, for each machine of your control plane: an IP address or a name. A control plane on several machines has one address per machine, separated by commas (`--control-plane-gateway-address 10.0.0.5,10.0.0.6:8443,[fd00::10]`); the command the control plane gives you names all of them. One address is enough to join, and every address is more robust: the install works when one machine is down. When a machine uses another inference port than 443, the port follows its address (`--control-plane-gateway-address 192.168.0.250:8444`). An IPv6 address is written as it is (`--control-plane-gateway-address fd00::250`), and in brackets when a port follows it (`--control-plane-gateway-address [fd00::250]:8444`).
-- `--control-plane-root-certificate-sha256` is the fingerprint of your control plane's root certificate, in hexadecimal (colons are optional). Before the machine sends anything, it checks the certificate the control plane presents: it must name the address it dialled from `--control-plane-gateway-address`, and it must come from this root certificate (or from a certificate authority the machine already trusts, when you gave the control plane a certificate of your own). A machine in between cannot pose as your control plane.
+- `--control-plane-addresses` lists the machines of your control plane that the inference node connects to: an IP address or a name each. A control plane on several machines has one address per machine, separated by commas (`--control-plane-addresses 10.0.0.5,10.0.0.6:8443,[fd00::10]`); the command the control plane gives you names all of them. One address is enough to join, and every address is more robust: the install works when one machine is down. When a machine uses another inference port than 443, the port follows its address (`--control-plane-addresses 192.168.0.250:8444`). An IPv6 address is written as it is (`--control-plane-addresses fd00::250`), and in brackets when a port follows it (`--control-plane-addresses [fd00::250]:8444`).
+- `--control-plane-root-certificate-sha256` is the fingerprint of your control plane's root certificate, in hexadecimal (colons are optional). Before the machine sends anything, it checks the certificate the control plane presents: it must name the address it dialled from `--control-plane-addresses`, and it must come from this root certificate (or from a certificate authority the machine already trusts, when you gave the control plane a certificate of your own). A machine in between cannot pose as your control plane.
 - `--join-token` is the control plane's permission to add one inference node. It works once and for 15 minutes; opening **Add Inference Node** again gives a new one without cancelling earlier ones.
 - `--release 5.7.1` installs one exact release. The command from **Servers**, **Add Inference Node** already names the control plane's own release: an inference node runs its control plane's release or an older one, never a newer one.
 
@@ -44,19 +44,19 @@ An inference node runs in a virtual machine when the hypervisor passes the GPUs 
 
 ### The address in the install command
 
-The install command names the address of every control-plane machine that inference nodes connect to, set under **Configuration → Network → Inference node endpoints**: one section per machine, each saved on its own. With **Detect automatically** (the default), a machine's address is its own network address: the address of the network interface its default route goes through, never the address your browser opened the page on. The API gateway public URL is for API clients only, and changing it moves no inference node. When inference nodes reach a machine on another address (through a router, or by a name), clear **Detect automatically** for that machine and enter the address. Each machine takes its new address within 10 seconds.
+The install command names the address of every control-plane machine that inference nodes connect to, shown under **Configuration → Network → Inference node endpoints**, one section per machine. Without a choice, a machine's address is its own network address: the address of the network interface its default route goes through, never the address your browser opened the page on. The address for API clients (`API_ADDRESS`) moves no inference node. When inference nodes reach a machine on another address (through a router, or by a name), set `NODE_CONNECT_ADDRESS` in `/etc/onprem-ai/control-plane/config.env` on that machine, then run `sudo onprem-ai-ctl config apply` there.
 
 Before the inference node joins, the install checks every address against the root certificate in the command. An address of another control plane stops the install before anything is installed, with "`<address>` belongs to a different control plane: its certificate is issued by another root ... Nothing was installed.": remove or correct that address, or copy a fresh install command from **Servers**, **Add Inference Node**. An address of some other server with its own certificate (a router, for example) stops the install the same way, with "`<address>` is not this control plane". An address the install cannot check (a machine that is down) only gives a warning and stays in the configuration; the inference node joins through the first address that passed. A running inference node reports a certificate of another control plane the same way, as "`<address>` belongs to a different control plane", with the address to remove or correct.
 
 Every inference node receives a changed address. The previous address of that machine stays in use, and in the control plane's certificates, until every inference node can reach the new one, also the inference nodes that are offline: an offline inference node learns the new address when it connects through the previous one. Until then the card names each inference node it waits for and why: it cannot reach the new address (with the reason and when it checked), it has not checked it yet, or it is offline (since when). Keep the previous address reachable until the list is empty: the control plane then stops using it by itself. Remove an inference node you no longer use, and the control plane stops waiting for it; a removed inference node must join again to come back. With no inference node registered, the control plane uses the new address at once.
 
-Each address after `--control-plane-gateway-address` must be one the certificate of that machine names. The control plane's own certificates name every IP address of their machine and that machine's address for inference nodes on the Configuration page, so an IP address works with nothing to set up. When you use a DNS name, or an address the machine does not have itself (a virtual IP, a load balancer's address), add it first under **Configuration → Security → Certificates**, **Edit names**. When the control plane presents a certificate of your own (uploaded, or from files), every machine presents that one certificate, so it must name the address of every machine.
+Each address after `--control-plane-addresses` must be one the certificate of that machine names. The control plane's own certificates name every IP address of their machine and the addresses its config file names, so an IP address works with nothing to set up. When you use another DNS name, or an address the machine does not have itself (a virtual IP, a load balancer's address), add it first under **Configuration → Security → Certificates**, **Edit names**. When the control plane presents a certificate of your own (uploaded, or from files), every machine presents that one certificate, so it must name the address of every machine.
 
 If it does not, the install stops before the machine joins and says which address it dialled and which names the certificate holds. Add the address under **Edit names** (or use a certificate that names it), wait 30 seconds, and run the install command again.
 
 ### Several control planes behind one shared address
 
-Several control planes can share one public address behind a router that forwards each connection, still encrypted, to the control plane whose name it was dialled with. Each control plane then has its own DNS name, and the install command names it (`--control-plane-gateway-address cp-a.example.com`); add that name under **Edit names** on that control plane. To let the control plane see each inference node's own address rather than the router's, the router must send the PROXY protocol header, and the control plane's machine names the router's addresses in `TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT` in its `.env` file (see **Installing the control plane**). The inference port stays the same.
+Several control planes can share one public address behind a router that forwards each connection, still encrypted, to the control plane whose name it was dialled with. Each control plane then has its own DNS name, and the install command names it (`--control-plane-addresses cp-a.example.com`); add that name under **Edit names** on that control plane. To let the control plane see each inference node's own address rather than the router's, the router must send the PROXY protocol header, and the control plane's machine names the router's addresses in `API_TRUSTED_PROXY_ADDRESSES` in its config file (see **Installing and updating the control plane**, Behind a shared router). The inference port stays the same.
 
 ### Through a proxy server (optional)
 
@@ -65,7 +65,7 @@ Where the machine reaches the internet and the control plane only through a prox
 ```sh
 export HTTPS_PROXY=http://proxy.example.com:3128 NO_PROXY=192.168.0.0/16
 curl -fsSL https://get.onprem.ai/node | sh -s -- \
-  --control-plane-gateway-address 192.168.0.250 \
+  --control-plane-addresses 192.168.0.250 \
   --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 
@@ -106,7 +106,7 @@ The guide [Files and folders on the machine](../machine-administration/files-and
 |---|---|---|---|
 | `/opt/onprem-ai/inference-node/` | `/Library/Application Support/onprem.ai/versions/` | the inference node's account | The installed software: the running version and the one before it |
 | `/opt/onprem-ai/libexec/` | (none) | root | The small programs that run as root: the one that gives the inference node its limited access to Docker, the one that reads the machine's serial numbers at boot, and the one that installs the others during an update from the control plane |
-| `/etc/onprem-ai/inference-node/config.env` | `/Library/Application Support/onprem.ai/inference-node.env` | root | The configuration. Change a value, then restart the inference node: `sudo systemctl restart onprem-ai-inference-node`. The old path `/etc/onprem-ai/inference-node.env` is still read |
+| `/etc/onprem-ai/inference-node/config.env` | `/Library/Application Support/onprem.ai/inference-node.env` | root | The settings. Change a value, then apply it: `sudo onprem-ai-node config apply`. The old path `/etc/onprem-ai/inference-node.env` is still read |
 | `/var/lib/onprem-ai/inference-node/` | `/Library/Application Support/onprem.ai/state/inference-node/` | the inference node's account | Its data: its database, its identity, its error reports, and by default its model weights (see **Data directories**) |
 | `/var/cache/onprem-ai/inference-node/` | `/Library/Caches/onprem.ai/inference-node/` | the inference node's account | Downloaded software updates. It may be emptied at any time; an update downloads what it needs again |
 | `/run/onprem-ai/` | (none) | root, readable by the inference node's account | Created at every boot: the machine's serial numbers, the inference node's connection to Docker, and a copy of the end of the newest kernel crash log (`/var/crash`) |
@@ -128,6 +128,9 @@ Everything you do with an inference node after the install you can do from the c
 | Command | What it does |
 |---|---|
 | `sudo onprem-ai-node doctor` | Checks the GPUs, Docker, the configuration and the connection to the control plane (the address in use and why, and the proxy server, when there is one), and says what is wrong |
+| `sudo onprem-ai-node config apply` | Applies the settings file after you changed it: checks it, then restarts the inference node with it. The models keep running; for some seconds the inference node takes no requests |
+| `sudo onprem-ai-node config check` | Checks the settings file and shows what `config apply` would change. Changes nothing |
+| `sudo onprem-ai-node config show` | Every setting in effect, where it comes from, and the edits that are not applied yet. Changes nothing |
 | `sudo onprem-ai-node error-reports list` | Lists the error reports this inference node wrote; `error-reports export ID` copies one into the current directory, to send to support |
 | `sudo onprem-ai-node audit-log list` | Lists what the inference node did, newest first |
 | `sudo onprem-ai-node connect` | Joins the control plane again, or another one (below) |
@@ -182,10 +185,12 @@ If the machine no longer holds its identity (it was uninstalled, or its data was
 An inference node that is connected while the address changes learns the new one by itself. One that lost the control plane, because its machine got another IP address or its inference port changed, needs the new address once. Run this on the inference node:
 
 ```sh
-sudo onprem-ai-node connect --control-plane-gateway-address <host[:port]>
+sudo onprem-ai-node connect --control-plane-addresses <host[:port]>
 ```
 
 It needs no join token. It checks that the address belongs to the control plane the inference node is a member of, writes it into the configuration, restarts the inference node and waits up to a minute for the connection. The models, the data and the identity stay. An address that does not answer, or that belongs to another control plane, changes nothing.
+
+Inference node software before release 5.11 takes no address without a join token. There, set `BOOTSTRAP_CONTROL_PLANE_ADDRESSES` to the new address in `/etc/onprem-ai/inference-node/config.env`, then run `sudo systemctl restart onprem-ai-inference-node`.
 
 ## Moving an inference node to another control plane
 
@@ -195,12 +200,12 @@ Three commands change which control plane an inference node belongs to. Each run
 
 | Command | What it does |
 |---|---|
-| `sudo onprem-ai-node connect --control-plane-gateway-address <host[:port],...> --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>` | Joins the control plane at those addresses (one per control-plane machine, separated by commas; port 443 unless an address names another) and keeps everything the inference node holds. Like the install, it first checks every address and changes nothing when one belongs to a different control plane. The addresses are written into the configuration |
+| `sudo onprem-ai-node connect --control-plane-addresses <host[:port],...> --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>` | Joins the control plane at those addresses (one per control-plane machine, separated by commas; port 443 unless an address names another) and keeps everything the inference node holds. Like the install, it first checks every address and changes nothing when one belongs to a different control plane. The addresses are written into the configuration |
 | `sudo onprem-ai-node connect --remove-data ...` | First removes the inference node from its current control plane and removes everything it holds (as `onprem-ai-node remove-data` does), then joins the other control plane as a new inference node |
 | `sudo onprem-ai-node disconnect` | Removes the inference node from its current control plane and stops it. Its data stays, so a later `onprem-ai-node connect` brings it back as the same inference node. `--remove-data` also removes everything it holds except its identity |
 | `sudo onprem-ai-node remove-data` | Removes everything the inference node holds except its identity and leaves it stopped. The software stays installed, and the control plane keeps listing the inference node |
 
-Take the join token and the fingerprint for `onprem-ai-node connect` from the other control plane's **Servers**, **Add Inference Node**.
+Take the join token and the fingerprint for `onprem-ai-node connect` from the other control plane's **Servers**, **Add Inference Node**. Inference node software before release 5.11 knows `--control-plane-addresses` as `--control-plane-gateway-address`.
 
 "Everything the inference node holds" is the models it runs and their containers, the model container images, the model weights, and its data: its database (what the control plane wants it to run, its audit log and its history), its error reports, its logs and its caches. The installed software, the configuration, the service and its account stay, and so does **the inference node's identity** (its key and certificate), so it can come back as the same inference node:
 

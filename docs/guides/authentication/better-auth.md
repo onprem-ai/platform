@@ -113,7 +113,7 @@ Do this on the Configuration page, or from the deployment. The values are the sa
 
 ### From the deployment
 
-On the control plane's machine, as root: write the client secret into `/var/lib/onprem-ai/control-plane/secrets/oidc_client_secret` (owner 1000, mode 0400, as **Single sign-on** shows), add these lines to `/etc/onprem-ai/control-plane/config.env`, and apply them with `sudo onprem-ai-ctl apply`:
+On the control plane's machine, as root: write the client secret into `/var/lib/onprem-ai/control-plane/secrets/oidc_client_secret` (owner 1000, mode 0400, as **Single sign-on** shows), add these lines to `/etc/onprem-ai/control-plane/config.env`, and apply them with `sudo onprem-ai-ctl config apply`:
 
 ```
 LOGIN_METHODS=local,oidc

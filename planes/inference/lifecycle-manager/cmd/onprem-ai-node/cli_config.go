@@ -36,7 +36,8 @@ const (
       show each setting in effect, where it comes from, and the edits that are
       not applied yet; changes nothing
 
-  Every start of the service takes the config file too, also after a reboot.
+  Every start of the service takes the config file too, also after a reboot. On
+  macOS only 'config apply' and 'onprem-ai-node start' take an edit.
   'onprem-ai-node config COMMAND --help' explains one command.`
 
 	configApplyUsage = `Usage: onprem-ai-node config apply

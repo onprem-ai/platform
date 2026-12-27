@@ -29,7 +29,7 @@ Deploying an older revision does not change the catalog: other deploys still run
 
 A catalog's profiles decide what runs on your inference nodes, so only administrators add, update and remove catalogs. A control plane API key does it only when its scopes name `model-catalog:write`: the default scope leaves it out.
 
-`/etc/onprem-ai/control-plane/config.env` holds two settings for catalogs. After you change them, run `sudo onprem-ai-ctl apply`:
+`/etc/onprem-ai/control-plane/config.env` holds two settings for catalogs. After you change them, run `sudo onprem-ai-ctl config apply`:
 
 | Setting | What it does |
 |---|---|

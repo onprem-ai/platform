@@ -15,19 +15,20 @@ One certificate serves both: the control plane (port 3443) and the inference por
 - The certificate file: your server certificate, followed by its intermediate certificates, and the root unless it is a public certificate authority's (the usual `fullchain.pem`), PEM.
 - The key file: the certificate's private key, PEM, without a passphrase. ECDSA P-256 or P-384, or RSA of 2048 bits or more.
 
-The certificate must name every address clients and inference nodes use, as IP addresses for the addresses they dial by IP, including the address inference nodes use for each control-plane machine when it is chosen (at install with the setting `CONTROL_PLANE_ADDRESS`, or under **Configuration → Network → Inference node endpoints**) and the addresses in every inference node's install command, and stay valid for at least 7 more days. A machine's own network address, which the control plane detects when no address is chosen for that machine, is not required: a certificate that does not name it is accepted with a warning that names the machine and says inference nodes cannot connect to it through this certificate. An inference node checks it against the certificate authorities its machine trusts: a public certificate authority's certificate works as it is; one from your company's certificate authority needs that root installed on the inference node's machine.
+The certificate must name every address clients and inference nodes use, as IP addresses for the addresses they dial by IP, including the address inference nodes use for each control-plane machine when it is chosen (the setting `NODE_CONNECT_ADDRESS`) and the addresses in every inference node's install command, and stay valid for at least 7 more days. A machine's own network address, which the control plane detects when no address is chosen for that machine, is not required: a certificate that does not name it is accepted with a warning that names the machine and says inference nodes cannot connect to it through this certificate. An inference node checks it against the certificate authorities its machine trusts: a public certificate authority's certificate works as it is; one from your company's certificate authority needs that root installed on the inference node's machine.
 
 ## Installing with them
 
-Name the two files as variables before `sh`:
+Name the two files as options of the install:
 
 ```sh
-curl -fsSL https://get.onprem.ai/control-plane | TLS_CERTIFICATE_FILE=/etc/pki/onprem-ai/fullchain.pem TLS_PRIVATE_KEY_FILE=/etc/pki/onprem-ai/privkey.pem sh
+curl -fsSL https://get.onprem.ai/control-plane | sh -s -- \
+  --tls-certificate-file /etc/pki/onprem-ai/fullchain.pem --tls-private-key-file /etc/pki/onprem-ai/privkey.pem
 ```
 
-A new install writes the two variables as settings into `/etc/onprem-ai/control-plane/config.env`. The settings carry paths, never the content of the files. On a machine where the control plane is installed, a variable changes nothing: set `TLS_CERTIFICATE_FILE` and `TLS_PRIVATE_KEY_FILE` in `config.env`, then run `sudo onprem-ai-ctl install`. That run hands over the files the same way.
+A new install writes them as `TLS_CERTIFICATE_FILE` and `TLS_PRIVATE_KEY_FILE` into `/etc/onprem-ai/control-plane/config.env`. The settings carry paths, never the content of the files. On a machine where the control plane is installed, set the two in `config.env`, then run `sudo onprem-ai-ctl config apply`. It hands over the files the same way.
 
-A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl doctor` names the files that hold them.
+A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl config show` lists them.
 
 The installer:
 
@@ -39,12 +40,14 @@ The installer:
 A machine reached through a router or a DNS name, with a certificate for that name (a wildcard such as `*.example.com`), has its own private network address, which no public certificate names. Name the address inference nodes use when you install:
 
 ```sh
-curl -fsSL https://get.onprem.ai/control-plane | TLS_CERTIFICATE_FILE=/etc/pki/onprem-ai/fullchain.pem TLS_PRIVATE_KEY_FILE=/etc/pki/onprem-ai/privkey.pem API_GATEWAY_PUBLIC_BASE_URL=https://platform.example.com CONTROL_PLANE_ADDRESS=platform.example.com sh
+curl -fsSL https://get.onprem.ai/control-plane | sh -s -- \
+  --tls-certificate-file /etc/pki/onprem-ai/fullchain.pem --tls-private-key-file /etc/pki/onprem-ai/privkey.pem \
+  --api-address platform.example.com --node-connect-address platform.example.com
 ```
 
-`CONTROL_PLANE_ADDRESS` takes a hostname or an IP address. `API_GATEWAY_PUBLIC_BASE_URL` takes `https://` and that address, with `:<port>` when the inference port is not 443 (an IPv6 address in brackets); set `INFERENCE_PORT` to that port then. The control plane takes `API_GATEWAY_PUBLIC_BASE_URL` as the API gateway's public address when it starts for the first time, and `CONTROL_PLANE_ADDRESS` as this machine's address for inference nodes when this machine first registers; the installer checks that the certificate names it, and every inference node's install command names it. After that, the address inference nodes use for this machine changes under **Configuration → Network → Inference node endpoints**, and the API clients' address under **Configuration → Network → API Gateway endpoints**.
+Each address is a host name or an IP address, without `https://` and without a port. API clients use `--api-address`, and inference nodes connect to this machine at `--node-connect-address`: the install checks that the certificate names it, and every inference node's install command names it. Both are settings of `config.env` afterwards, `API_ADDRESS` and `NODE_CONNECT_ADDRESS`; for another port than 443, set `API_HTTPS_PORT` (`--api-https-port` at the install).
 
-Every run of `sudo onprem-ai-ctl install` on a machine whose `config.env` names the files copies them again: running the install again is one way to hand over a renewed certificate. A run on a machine whose `config.env` names none leaves `tls/` as it is.
+Every run of `sudo onprem-ai-ctl install` on a machine whose `config.env` names the files copies them again: running the install again is one way to hand over a renewed certificate. `config apply` and a start copy them only when `config.env` names other paths than before. On a machine whose `config.env` names none, `tls/` stays as it is.
 
 ## Renewals
 
@@ -54,7 +57,7 @@ The control plane cannot renew the certificate itself. It raises an alert 30 day
 
 ## On the Configuration page
 
-Under **Configuration → Security → Certificates, Public certificate**, the **Certificate source** of both surfaces reads **Installer files**: "Managed by the installer: this certificate follows the files given at install", with when they were last read. The page shows the source, not the files: to use other files, name them in `config.env` and run `sudo onprem-ai-ctl install`, as in "Installing with them" above. The info icon beside **Certificate source** explains each source and links to this guide.
+Under **Configuration → Security → Certificates, Public certificate**, the **Certificate source** of both surfaces reads **Installer files**: "Managed by the installer: this certificate follows the files given at install", with when they were last read. The page shows the source, not the files: to use other files, name them in `config.env` and run `sudo onprem-ai-ctl config apply`, as in "Installing with them" above. The info icon beside **Certificate source** explains each source and links to this guide.
 
 **Taking over:** choosing **Built-in** or **Uploaded** stops using the installer's files for that surface. Renewals your provisioner writes are then ignored, and the card says so when the files change ("Installer files changed: ... not in use"). Running the installer again does not take the certificate back.
 

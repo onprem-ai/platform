@@ -1442,7 +1442,7 @@ async def update_api_gateway_retry_settings(
 #: applies the config file, where the proxy settings are the lines HTTPS_PROXY (the
 #: proxy address, with user:password@ before the host when the proxy requires
 #: sign-in) and NO_PROXY (the destinations reached without it).
-_OUTBOUND_PROXY_CHANGE_COMMAND = "sudo onprem-ai-ctl apply"
+_OUTBOUND_PROXY_CHANGE_COMMAND = "sudo onprem-ai-ctl config apply"
 
 #: Where the proxy settings are changed, in the Fix steps that name one of them.
 _OUTBOUND_PROXY_SETTINGS_FILE = "/etc/onprem-ai/control-plane/config.env"

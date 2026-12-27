@@ -34,7 +34,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => authState }))
 
 // Not sentences the card could compose: the card must show the control plane's words.
 const CHANGE_COMMAND =
-  'sudo onprem-ai-ctl apply'
+  'sudo onprem-ai-ctl config apply'
 // Ids the shape the control plane mints, unmistakably non-real (the shared test-UUID
 // pattern), shown by their distinguishing part: the complete id is one hover or one
 // copy away, the id is what an operator sends to support.
@@ -44,7 +44,7 @@ const LICENSE_SERVER_FAILURE = [
   '___probe___ The control plane could not reach the license server through the proxy.',
   'Cause:   ___probe___ the proxy requires a sign-in (407)',
   'Fix:     1. Add the proxy\'s user name and password: write HTTPS_PROXY=http://user:password@<host>:<port> in /etc/onprem-ai/control-plane/config.env',
-  '         2. Run sudo onprem-ai-ctl apply',
+  '         2. Run sudo onprem-ai-ctl config apply',
   `Report:  ${LICENSE_SERVER_REPORT_ID}`,
 ].join('\n')
 

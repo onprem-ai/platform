@@ -123,7 +123,7 @@ On the control plane's machine, as root, in `/var/lib/onprem-ai/control-plane`:
    OIDC_ACCOUNT_URL=https://192.168.0.63:8443/realms/company/account
    ```
 
-3. Apply them with `sudo onprem-ai-ctl apply`.
+3. Apply them with `sudo onprem-ai-ctl config apply`.
 4. Check what is in effect with `sudo onprem-ai-ctl recovery show-sign-in`. It shows `Login methods: local, oidc (from the deployment settings)`, the issuer URL, the client ID and `Client secret: set`.
 
 ## Step 6: Check that it works

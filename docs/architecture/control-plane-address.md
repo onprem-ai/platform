@@ -31,26 +31,23 @@ shows it.
 
 ## Where the address comes from
 
-Every control-plane machine has its own address for inference nodes. It is a setting of
-the machine, on its row in `control_plane_nodes`: `control_plane_address_mode` and
-`control_plane_address`, set on the Configuration page (Network, Inference node
-endpoints, one section per machine, each saved on its own) or through
-`PUT /api/config/inference-node-endpoints` with the machine's `control_plane_node_id`:
+Every control-plane machine has its own address for inference nodes, a setting of that
+machine's config file (`/etc/onprem-ai/control-plane/config.env`):
 
-- **automatic** (the default): the machine's own LAN address, as its
-  `machine-address-detector` found it (below). Nothing else: the API gateway's public
-  base URL is never an address for inference nodes. It is one name for every machine,
-  for API clients, and changing it moves no inference node.
-- **manual**: the address the operator entered for that machine, or the
-  `CONTROL_PLANE_ADDRESS` in the machine's environment, which the machine adopts as its
-  manual address when it first registers and never reads again. A new install seeds
-  it with settings of `/etc/onprem-ai/control-plane/config.env`:
-  `CONTROL_PLANE_ADDRESS=HOST`, `API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT]`, and
-  `INFERENCE_PORT=PORT` for another port than 443. With the one-line installer they
-  are variables before `sh`. Before the machine registers (the installer's
-  certificate check runs before the first start) the seed is the address in effect as
-  it is. The control plane adopts the two addresses at its first start only: the
-  Configuration page is where they change afterwards.
+- **automatic**, without the setting `NODE_CONNECT_ADDRESS` (the default): the machine's
+  own LAN address, as its `machine-address-detector` found it (below). Nothing else: the
+  address API clients use (`API_ADDRESS`) is never an address for inference nodes, and
+  changing it moves none.
+- **manual**: the address in `NODE_CONNECT_ADDRESS`, a host name or an IP address without
+  a protocol and without a port. A new install takes it as `--node-connect-address HOST`;
+  the port is `API_HTTPS_PORT`.
+
+A machine reads its config file at every start and reports what it runs with into its own
+row of `control_plane_nodes` (`record_config_file_addresses`): `control_plane_address_mode`
+and `control_plane_address`, `api_address`, `api_https_port`, `admin_address` and
+`admin_https_port`. So any control-plane backend instance answers for every machine, and
+the file stays the only home of the setting: no page and no API route changes it
+(`docs/architecture/installation.md`, Where a setting lives).
 
 The address in effect, and where it came from (`manual` or `machine-lan-address`), is
 decided in one place (`control_plane/control_plane_address.py`).
@@ -83,10 +80,11 @@ no new privileges; it needs none, because reading routes and interfaces is allow
 anyone. The control plane and the edge certificate writer read the file, mounted read
 only.
 
-**Each machine reports what its detector found.** The volume is local to its machine,
-so each machine writes its detected LAN address into its own row when it registers and
-at every heartbeat when the answer changed: `lan_address_detected`, or the reason there
-is none in `lan_address_detection_unavailable_reason` (cropped to 1000 characters), with
+**Each machine reports what its detector found.** The volume is local to its machine, so
+each machine writes its detected LAN address into its own row when it registers and at
+every heartbeat when the answer changed: `lan_address_detected`, the IP addresses of its
+other interfaces in `other_lan_addresses_detected`, or the reason there is none in
+`lan_address_detection_unavailable_reason` (cropped to 1000 characters), with
 `lan_address_reported_at`. Any control-plane backend instance therefore answers for
 every machine. Without a detected address, automatic mode has no address and says why
 (`control_plane_address_detection_unavailable_reason`), and a machine that has not
@@ -94,7 +92,8 @@ reported yet says so; it never falls back to a guess.
 
 **A certificate must name a chosen address, never a guessed one.** An operator's
 certificate (uploaded, or the installer's files) is shared by every machine, so it
-must name the address of every machine whose address someone chose (manual mode). The
+must name `NODE_CONNECT_ADDRESS` of every machine that sets it, and for the inference API
+every `API_ADDRESS`, for the admin surface every `ADMIN_ADDRESS`. The
 LAN address a machine detected is not required: a public certificate authority does
 not sign a private address, and a machine behind a router is reached by another name.
 A certificate that does not name it is accepted with a warning that names the machine,
@@ -126,7 +125,7 @@ Each machine's address in effect reaches three places, and each follows it on it
    (`management_addresses`: `control_plane_node_id`, `hostname`, `management_address`,
    `address_source`), the machine that created it first, then by hostname. The install
    and connect commands name them all, comma-separated, in that order:
-   `--control-plane-gateway-address 10.0.0.5,10.0.0.6:8443,[fd00::10]` (the port only
+   `--control-plane-addresses 10.0.0.5,10.0.0.6:8443,[fd00::10]` (the port only
    when it is not 443, an IPv6 address bracketed). Before joining, the inference node
    checks every address against the root the command pins
    (`inference-mesh-connectivity.md`, Control-plane endpoint registry).
@@ -138,15 +137,13 @@ control-plane backend instance builds the same desired state.
 
 Who moves a machine's address:
 
-- **A save** (`PUT /api/config/inference-node-endpoints` for one machine) stores that
-  machine's setting. When the request reached that machine, it adds the endpoint row of
-  the new address at once, announces it, and pushes every connected inference node a new
-  desired state. A save for another machine stores only the setting; that machine
-  follows it at its next heartbeat, within 10 seconds.
+- **`onprem-ai-ctl config apply`** on that machine, or its next start, after an edit of
+  `NODE_CONNECT_ADDRESS`: the machine starts with the new address, adds its endpoint row
+  and announces it.
 - **The heartbeat** of every control-plane backend instance (every 10 seconds): reports
-  the machine's detected LAN address, reads its address in effect again, so a new
-  setting or a detected address that changed (a new DHCP lease, a moved machine) gets
-  its row and is announced, and decides whether the machine's previous addresses can be
+  the machine's detected LAN address, reads its address in effect again, so a detected
+  address that changed (a new DHCP lease, a moved machine) gets its row and is
+  announced, and decides whether the machine's previous addresses can be
   retired (below). A failed announcement is due again at the next heartbeat until it
   succeeds, and the streak of failures writes one error report
   (`control-plane-address-follow-failed`).
@@ -161,10 +158,10 @@ addresses as they are.
 
 ### 1. The new address is added beside the old one
 
-The machine, at the save it handles or at its heartbeat, enables the new address's
-endpoint row and leaves the rows the inference nodes use enabled. The topology revision advances, the certificates name
-both addresses within 30 seconds, and every connected inference node receives the
-topology with its next desired state.
+The machine, at its start or at its heartbeat, enables the new address's endpoint row
+and leaves the rows the inference nodes use enabled. The topology revision advances, the
+certificates name both addresses within 30 seconds, and every connected inference node
+receives the topology with its next desired state.
 
 ### 2. Every inference node checks every announced address
 
@@ -188,11 +185,11 @@ connection report (`management_connection.recovery_fallback.announced_endpoint_c
 
 ### 3. The old address is retired when every inference node reaches the new one
 
-At every heartbeat of the machine, and right after a save it handles, the machine asks
-one question: has every inference node that is not removed reported a check of the new
-address that passed after the change started? A check from before the change does not count: the
-same address may have been announced in an earlier change, and a check then proves
-nothing about the certificates and the network now.
+At every heartbeat, the machine asks one question: has every inference node that is not
+removed reported a check of the new address that passed after the change started? A
+check from before the change does not count: the same address may have been announced in
+an earlier change, and a check then proves nothing about the certificates and the
+network now.
 
 - **Yes**: the machine's previous rows are disabled in one transaction, the topology
   revision advances, and its certificates drop the previous addresses within 30
@@ -238,7 +235,8 @@ progress as `address_change`, null when only its address in effect is announced:
   announced addresses whose latest check passed; null when it has reported no checks).
 
 The Inference node endpoints card on the Configuration page shows one section per
-machine, each with its own save, and in each the same: an amber box naming the new and
+machine, read-only, with the setting and the config file that change its address, and in
+each the same: an amber box naming the new and
 the previous address, the instruction to keep the previous one reachable, and one line
 per waiting inference node: it cannot reach the new address (with the reason and when it
 checked), it has not checked it yet, or it is offline (since when), with the pointer to
@@ -279,9 +277,10 @@ that stopped accepting), it is shown, not hidden:
 
 | Fact | Home |
 |---|---|
-| Each machine's address setting and its mode | `control_plane_nodes.control_plane_address`, `control_plane_address_mode` |
+| Each machine's addresses and ports, as settings | that machine's `/etc/onprem-ai/control-plane/config.env` |
+| What each machine runs with, as it reported it | `control_plane_nodes`: `control_plane_address`, `control_plane_address_mode`, `api_address`, `api_https_port`, `admin_address`, `admin_https_port` |
 | The machine's detected addresses, on the machine | the `machine-addresses` volume, written by `machine-address-detector` |
-| Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
+| Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `other_lan_addresses_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
 | The addresses each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
 | The topology revision | `control_plane_topology.topology_revision` |
 | What the certificates name | `issued_certificates` (each certificate with its subject alternative names) |
@@ -310,10 +309,9 @@ machine's address change.
   others): the waiting list, offline and removed inference nodes, checks from before the
   change, the retirement and its topology revision, the certificate names during and
   after a change, the topology on every desired state push, two machines with two
-  different addresses, a save for another machine that changes only its setting and
-  leaves its endpoint rows to it, and the upgrade of a deployment whose inference nodes used the API
-  gateway's public URL host (`test_migration_0101.py`: that host becomes every
-  machine's manual address, so no inference node moves).
+  different addresses, and the addresses of a database that are taken into a machine's
+  config file by its update (`test_addresses_for_config_file.py`), so no inference node
+  moves.
 - **The install command's check** (`cmd/onprem-ai-node/control_plane_address_check_test.go`):
   an address of another control plane refuses the command
   (`control-plane-address-of-another-control-plane`), an address of another server with

@@ -29,6 +29,7 @@
   source: a user
   machines: installed
   check: api_gateway_on_another_port
+  time_limit: 600
 
 - id: admin-port
   kind: act

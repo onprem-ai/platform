@@ -134,7 +134,7 @@ them to `right` in its line, or leave them out of both.
 | Verdict | Meaning |
 |---|---|
 | `right` | The answer holds every fact. |
-| `wrong` | A fact is missing or differs, or no answer came in time (`--time-limit`, 300 seconds). Read the answer before you blame the agent: the check may be too strict. |
+| `wrong` | A fact is missing or differs, or no answer came in time (the task's `time_limit`). Read the answer before you blame the agent: the check may be too strict. |
 | `read` | It holds every fact and names something more. That is wrong when it is offered as an answer, and right when it says "not this one, because". A person decides; `results.md` counts it apart. |
 | `no tools`, `no answer` | The agent's program failed or got stuck. Not counted in `results.md`. |
 | `not runnable here` | This platform holds nothing to ask about, such as a failed replica. No agent starts. |
@@ -158,6 +158,9 @@ One entry in `tasks/<group>.yaml`:
   is checked for them. An `act` task proves something only when the system is checked after the
   agent changed it.
 - `machines`, `check` (for `act`, instead of `facts`): see "Tasks on machines of their own".
+- `time_limit` (optional): the seconds one run may take, 300 when it is not given. When the
+  platform itself takes minutes to finish the change, add them: an agent that waits and checks
+  the end is not slow.
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
 - `source`: where it comes from: the URL of an issue, a file of this repository (such as a
   learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several

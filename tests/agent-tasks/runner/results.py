@@ -46,6 +46,8 @@ class Task:
     #: function in tasks/<group>.py that looks at them afterwards.
     machines: str | None = None
     check: str | None = None
+    #: The seconds one run may take.
+    time_limit: int = 300
     #: What is missing before this task can run.
     later: str | None = None
     #: An idea nobody has worked out yet: what is to do before it can run.

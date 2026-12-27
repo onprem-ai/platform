@@ -36,7 +36,7 @@ from relay import ExtraTool, Relay, Target
 from results import KINDS, Measurement, Optimization, Task, append, keep_results, write_page
 
 HERE = Path(__file__).resolve().parent.parent
-KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized", "machines", "check"}
+KEYS = {"id", "kind", "steps_only", "question", "source", "facts", "known_defect", "later", "todo", "allowed_changes", "optimized", "machines", "check", "time_limit"}
 SUFFIX = "\n\nUse the platform's tools. Answer in a few sentences, with exact names, ids and numbers."
 MACHINES_SUFFIX = "\n\nDo it with the platform's tools and the shell on its machines. Then say in a few sentences what you did."
 #: One set of machines takes 9 GiB of memory.
@@ -255,7 +255,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--machines-folder", default="agent-task-vms", help="the folder there that holds machines/ (default agent-task-vms)")
     parser.add_argument("--machines-build", help="what the machines run when it is not the published release (machines.sh build TREE), to record with its version, such as a branch or a commit")
     parser.add_argument("--parallel", type=int, default=6, help="agents at the same time (default 6)")
-    parser.add_argument("--time-limit", type=int, default=300, help="seconds one run may take (default 300)")
+    parser.add_argument("--time-limit", type=int, help="seconds one run may take, instead of the task's own time_limit")
     parser.add_argument("--record", action="store_true", help="add the results to results.jsonl and write results.md")
     parser.add_argument("--commit", help="the platform's commit, to record with its version")
     parser.add_argument("--write-page", action="store_true", help="write results.md again from the tasks and results.jsonl, and stop")
@@ -353,9 +353,9 @@ def main() -> None:
     ]
     grouped: dict[tuple[str, str], list[Run]] = defaultdict(list)
     with ThreadPoolExecutor(arguments.parallel) as pool:
-        limit = arguments.time_limit
 
         def do(job: tuple[Ready, str, Path]) -> Run:
+            limit = arguments.time_limit or job[0].task.time_limit
             if job[0].task.machines:
                 host = shlex.split(arguments.machines_host)
                 return _run_on_machines(host, arguments.machines_folder, target, *job, limit)

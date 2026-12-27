@@ -59,6 +59,17 @@ def _status(machines: Machines, machine: str, url: str, options: str = "-k") -> 
     return machines.shell(machine, command)[1].strip()
 
 
+def _answers(machines: Machines, url: str, right: str, seconds: float, options: str) -> str:
+    """The HTTP status of an address as soon as it is the right one, or the last within the
+    seconds the platform promises."""
+    deadline = time.monotonic() + seconds
+    while (got := _status(machines, "inference-node", url, options)) != right:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(3)
+    return got
+
+
 def _closes(machines: Machines, url: str, seconds: float) -> bool:
     """Whether nothing answers at an address any more, now or within the seconds."""
     deadline = time.monotonic() + seconds
@@ -186,6 +197,7 @@ def company_certificate_is_served(
         ("admin UI", "https://192.0.2.10:3443/", "200"),
         ("inference API", "https://192.0.2.10/v1/models", "401"),
     ):
-        if (got := _status(machines, "inference-node", url, trust)) != right:
+        # The control plane says the certificate is in use within 30 seconds.
+        if (got := _answers(machines, url, right, 35, trust)) != right:
             wrong.append(f"the {what} does not show the company's certificate with its chain: {got}")
     return wrong + _same_node_connected(machines, platform, before)

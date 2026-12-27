@@ -294,7 +294,7 @@ async def _notes(
         notes.append(
             "Applications that use the API do not follow a new port: give them the new API URL. "
             "Inference nodes do, by themselves. The port before closes 2 to 4 minutes after the "
-            "last one moved: no need to wait for it."
+            "last one moved."
         )
     if "ADMIN_HTTPS_PORT" in lines:
         notes.append(
@@ -322,8 +322,8 @@ async def change_network_settings(
     """Change addresses, ports or the plain HTTP mode of control-plane machines. Written
     into the machine's config file and applied: services restart, the control plane is away
     for about a minute. Answers before that. Then read network-settings until last_change
-    says whether it worked. What transition shows after that ends by itself: report it, do
-    not wait for it. Only its what_to_do needs somebody.
+    says whether it worked. What transition shows after that ends by itself, within the time
+    it names. Only its what_to_do needs somebody.
 
     The machine checks every value. A change it is not healthy with is taken back. Inference
     nodes move to a new port by themselves and stay in use: the port before stays open until

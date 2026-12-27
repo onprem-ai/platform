@@ -256,8 +256,8 @@ async def _inference_node_steps(
             state=state,
             now=f"port {previous_port} open"
             + (" for inference nodes too" if for_nodes else "")
-            # Said here, where it is read: agents waited minutes for a port that closes alone.
-            + (", ends by itself: no need to wait" if by_itself else ""),
+            # Said here, where it is read: an agent then looks once at the right time.
+            + (", closes by itself 2 to 4 minutes after the last move" if by_itself else ""),
             target=(
                 f"port {previous_port} open for the API only"
                 if for_nodes

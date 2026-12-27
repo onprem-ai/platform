@@ -1253,7 +1253,10 @@ func TestTheHandlingOfEveryMessageIsWrappedInTheUnexpectedExceptionCapture(t *te
 	)
 	store, nodeID, _ := openStoreWithEndpoints(t, fake.Address())
 	capture := &recordingCapture{}
-	client, cancel, _ := startClient(t, store, testSettings(nodeID))
+	settings := testSettings(nodeID)
+	// No second connection, which would handle the message again.
+	settings.ReconnectInitialSeconds, settings.ReconnectMaxSeconds = 60, 60
+	client, cancel, _ := startClient(t, store, settings)
 	client.SetUnexpectedExceptionCapture(capture.capture)
 
 	testwait.Eventually(t, func() bool {

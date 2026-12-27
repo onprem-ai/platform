@@ -95,7 +95,7 @@ type SettingsAnswer struct {
 	ConfigFile       string    `json:"config_file"`
 	ConfigFileExists bool      `json:"config_file_exists"`
 	// Settings are RequestableSettings as the config file sets them; one
-	// without a line is absent.
+	// without a line, or with a value it cannot have, is absent.
 	Settings map[string]string `json:"settings"`
 	// Mistakes, LinesWithoutEffect and EditsNotApplied are as in SettingsReport.
 	Mistakes           []string `json:"mistakes"`
@@ -113,6 +113,9 @@ type SettingsAnswer struct {
 // PrepareSettingsRequestDirectories creates the folders that the control plane
 // and the keeper share, before the stack mounts them.
 func (m Machine) PrepareSettingsRequestDirectories(layout Layout) error {
+	if err := m.Directory(layout.SettingsExchangeDirectory(), 0o700); err != nil {
+		return err
+	}
 	if err := m.Directory(layout.SettingsAnswerDirectory(), 0o755); err != nil {
 		return err
 	}
@@ -167,7 +170,9 @@ func (k *Keeper) answerSettings(change *SettingsChange) error {
 		Settings: map[string]string{}, Mistakes: report.Mistakes, LinesWithoutEffect: report.LinesWithoutEffect,
 		EditsNotApplied: report.NotAppliedNames(), Change: change}
 	for _, name := range RequestableSettings {
-		if value := settings.Values[name]; value != "" {
+		// A value that is none of an address, a port or a mode is a mistake, and
+		// Mistakes says so: it can hold anything, also a password.
+		if value := settings.Values[name]; value != "" && requestableValue.MatchString(value) {
 			answer.Settings[name] = value
 		}
 	}

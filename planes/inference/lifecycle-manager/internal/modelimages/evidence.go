@@ -10,7 +10,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
@@ -139,23 +138,18 @@ func proxyInUseEvidence(facts containers.DaemonFacts) (text string, ok bool) {
 	return text, true
 }
 
-// proxySettingText is one proxy setting without its credentials, or "empty":
-// a URL keeps its scheme, host and port, its user information removed (and
-// said so); a setting that does not parse as a URL goes through the node's
-// proxy setting redaction.
+// proxySettingText is one proxy setting without its credentials (and said so), or
+// "empty". No marker stands where they were: the redaction of the whole report
+// would take the address with it.
 func proxySettingText(value string) string {
 	if value == "" {
 		return "empty"
 	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	address, signsIn := outboundproxy.WithoutSignIn(value)
+	if !signsIn {
 		return outboundproxy.RedactSetting(value)
 	}
-	if parsed.User == nil {
-		return parsed.String()
-	}
-	parsed.User = nil
-	return parsed.String() + " (credentials removed)"
+	return outboundproxy.RedactSetting(address) + " (credentials removed)"
 }
 
 // dockerDiskSpaceEvidence is the free space on Docker's data root: the path

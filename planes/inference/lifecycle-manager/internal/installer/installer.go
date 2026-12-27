@@ -579,6 +579,9 @@ func (i *Installer) WaitHealthy(ctx context.Context, endpoint HealthEndpoint, at
 type Readiness struct {
 	ManagementConnected bool   `json:"management_connected"`
 	ControlPlaneAddress string `json:"control_plane_address"`
+	// Membership is why the control plane does not take this node as its member,
+	// nil otherwise. The node cannot connect until the operator acts.
+	Membership *diagnostics.Membership `json:"membership"`
 }
 
 // WaitControlPlaneConnection polls the readiness endpoint for up to

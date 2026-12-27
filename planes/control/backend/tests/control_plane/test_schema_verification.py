@@ -120,8 +120,8 @@ async def test_verify_database_schema_exits_with_the_message_on_drift() -> None:
             await connection.execute(
                 sa.text("ALTER TABLE desired_inference_services DROP COLUMN routing_model_id")
             )
-        with pytest.raises(SystemExit) as system_exit:
-            await verify_database_schema(engine)
+            with pytest.raises(SystemExit) as system_exit:
+                await verify_database_schema(connection)
         assert "routing_model_id" in str(system_exit.value)
     finally:
         await engine.dispose()
@@ -132,7 +132,7 @@ async def test_verify_database_schema_passes_on_a_matching_schema() -> None:
     try:
         async with engine.begin() as connection:
             await connection.run_sync(Base.metadata.create_all)
-        await verify_database_schema(engine)
+            await verify_database_schema(connection)
     finally:
         await engine.dispose()
 

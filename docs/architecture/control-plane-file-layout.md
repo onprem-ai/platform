@@ -34,7 +34,7 @@ web UI or through MCP writes these lines, on the administrator's request and by 
 or MCP); every other line and every comment stays as it is, except
 the platform's own unedited header of an earlier release, which today's replaces
 (`withCurrentHeader`). And one update: a machine whose addresses a release
-before 5.11.0 kept in the database gets them as lines of the file, once, because the
+before 5.10.9 kept in the database gets them as lines of the file, once, because the
 file is their only home (`addresses_from_update.go`). The update job's container cannot
 write the file, so it leaves the lines in `addresses-from-update.env` in the data
 folder, and the keeper of the new release writes them.
@@ -160,8 +160,9 @@ Owner root unless the table names another. Modes are the ones the code sets.
 | `state/operator-stop.json` | 0644 | the record that keeps the control plane stopped until `onprem-ai-ctl start` | `onprem-ai-ctl stop` |
 | `state/updates/` | 0755 | each update's log and working files | updates |
 | `state/error-reports/`, `state/keeper.json` | | the error reports and the record of `onprem-ai-ctl run`, the unit that keeps the control plane running | `onprem-ai-ctl run` |
-| `state/settings-request/` | uid 1000, 0700 | a change of the addresses and ports that the web UI or MCP asked for, until the keeper has taken it; the only folder here the backend can write | the backend |
-| `state/settings-answer/` | 0755 | what the config file says about addresses and ports, the edits not applied, and how the last change ended; the backend reads it | `onprem-ai-ctl run` |
+| `state/settings-exchange/` | root, 0700 | the two folders below; only root opens it, because uid 1000 can be a person's account on the machine | the platform |
+| `state/settings-exchange/request/` | uid 1000, 0700 | a change of the addresses and ports that the web UI or MCP asked for, until the keeper has taken it; the only folder here the backend can write | the backend |
+| `state/settings-exchange/answer/` | 0755 | what the config file says about addresses and ports, the edits not applied, and how the last change ended; the backend reads it | `onprem-ai-ctl run` |
 | `state/engine-client/` | | the container engine client's settings (`DOCKER_CONFIG`) | `onprem-ai-ctl` |
 
 A machine installed before release 5.7.0 also has `.env`, `settings.env` and `machine.env` in

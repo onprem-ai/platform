@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/grpctransport"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/managementstream/fakecontrolplane"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/nodeidentity"
@@ -96,7 +97,9 @@ func TestEveryAddressIsClassifiedAgainstThePinnedRoot(t *testing.T) {
 	for index, testCase := range cases {
 		addresses[index] = testCase.address
 	}
-	checks := checkControlPlaneAddresses(context.Background(), addresses, pinned.Fingerprint(), nil)
+	checks := checkControlPlaneAddresses(context.Background(), addresses, func(ctx context.Context, address string) error {
+		return grpctransport.CheckControlPlaneAgainstPinnedRoot(ctx, address, pinned.Fingerprint(), nil)
+	})
 	for index, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			check := checks[index]

@@ -24,16 +24,21 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
+	transport "github.com/onprem-ai/platform/contracts/transport/go"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/grpctransport"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/nodeidentity"
 )
@@ -397,9 +402,22 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		if code, err := run.refuseBeforeWipe(); code != 0 || err != nil {
 			return code, err
 		}
+		// Data is removed only for a join the control plane takes. Asked last: a
+		// join token can expire while the question above waits.
+		if err := checkJoin(ctx, address, *credentials, c.settings.OutboundProxy); err != nil {
+			return installFailureExit(c.stderr, err)
+		}
 	}
-	if code, err := run.stopService(); code != 0 || err != nil {
-		return code, err
+	outliveTheTerminal()
+	if *wipe {
+		if code, err := run.stopService(); code != 0 || err != nil {
+			return code, err
+		}
+	} else {
+		_, _ = fmt.Fprintln(c.stdout, "==> Stopping the inference node service")
+		if err := run.install.PauseService(ctx); err != nil {
+			return installFailureExit(c.stderr, err)
+		}
 	}
 	var leave *leaveOutcome
 	if *wipe {
@@ -424,11 +442,18 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		// forward proxy the node's configuration names.
 		OutboundProxy: proxyStepInputOf(c.settings.OutboundProxy),
 	}, c.stdout, c.stderr)
-	if !*wipe && isStillMember(err) {
+	stillMember := isStillMember(err)
+	if material, loadErr := nodeidentity.In(run.inventory.rootedDataDirectory).Load(); stillMember && loadErr == nil {
+		// Listed, but it cannot connect as that node any more.
+		if problem := expiredCertificate(material); problem != nil {
+			stillMember, err = false, &installer.Failure{Code: problem.Code, Expected: true, Message: problem.Message}
+		}
+	}
+	if stillMember {
 		// The control plane still lists this node, so there is nothing to
-		// join: only its addresses change.
-		_, _ = fmt.Fprintf(c.stdout, "==> This machine is still inference node %s of this control plane: its addresses change, "+
-			"its data stays, and the join token was not used\n", run.inventory.inferenceNodeID)
+		// join: it connects as the node it is.
+		_, _ = fmt.Fprintf(c.stdout, "==> This machine is still inference node %s of this control plane: it connects as that node, "+
+			"and the join token was not used\n", run.inventory.inferenceNodeID)
 		inferenceNodeID, err = run.inventory.inferenceNodeID, nil
 	}
 	if err != nil {
@@ -437,24 +462,37 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 			// Nothing changed on the node: it goes back to running as it
 			// did before the command, with its previous membership.
 			_, _ = fmt.Fprintln(c.stdout, "==> Starting the inference node service again; nothing was changed")
-			if startErr := run.install.StartService(ctx); startErr != nil {
-				_, _ = fmt.Fprintf(c.stderr, "Error: the inference node service did not start again: %v. Start it with: %s\n",
-					startErr, run.layout.RestartCommand)
-			}
+			c.startAgain(ctx, run)
 		}
 		return code, reportable
 	}
-	return c.startConnected(ctx, run, inferenceNodeID, address, addresses, leave)
+	if err := run.pointAtControlPlane(ctx, addresses, stillMember); err != nil {
+		code, reportable := installFailureExit(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stdout, "==> Starting the inference node service again")
+		c.startAgain(ctx, run)
+		return code, reportable
+	}
+	return c.startConnected(ctx, run, inferenceNodeID, address, leave)
 }
 
-// startConnected points the stopped node at its control plane's addresses,
-// starts it and waits for its connection.
-func (c *membershipCommand) startConnected(
-	ctx context.Context, run *uninstallRun, inferenceNodeID, address string, addresses []string, leave *leaveOutcome,
-) (int, error) {
-	if err := run.pointAtControlPlane(ctx, addresses); err != nil {
-		return installFailureExit(c.stderr, err)
+// startAgain starts the service a failed command stopped.
+func (c *membershipCommand) startAgain(ctx context.Context, run *uninstallRun) {
+	if err := run.install.StartService(ctx); err != nil {
+		_, _ = fmt.Fprintf(c.stderr, "Error: the inference node service did not start again: %v. Start it with: %s\n",
+			err, run.layout.RestartCommand)
 	}
+}
+
+// outliveTheTerminal lets the command finish after the terminal it was typed in
+// is gone: the address of the machine may be what is changing, and the service
+// must not stay stopped.
+func outliveTheTerminal() { signal.Ignore(syscall.SIGHUP, syscall.SIGPIPE) }
+
+// startConnected starts the node, or restarts it when it runs, and waits for its
+// connection.
+func (c *membershipCommand) startConnected(
+	ctx context.Context, run *uninstallRun, inferenceNodeID, address string, leave *leaveOutcome,
+) (int, error) {
 	_, _ = fmt.Fprintln(c.stdout, "==> Starting the inference node service")
 	if err := run.install.StartService(ctx); err != nil {
 		return installFailureExit(c.stderr, err)
@@ -464,9 +502,13 @@ func (c *membershipCommand) startConnected(
 	if leave != nil {
 		run.printLeaveOutcome(*leave)
 	}
-	if readiness.ManagementConnected {
-		_, _ = fmt.Fprintf(c.stdout, "Connected: inference node %s is connected to the control plane at %s.\n", inferenceNodeID, address)
-	} else {
+	switch {
+	case readiness.ManagementConnected:
+		_, _ = fmt.Fprintf(c.stdout, "Connected: inference node %s is connected to the control plane at %s.\n",
+			inferenceNodeID, cmp.Or(readiness.ControlPlaneAddress, address))
+	case readiness.Membership != nil:
+		return installFailureExit(c.stderr, &installer.Failure{Code: readiness.Membership.Code, Expected: true, Message: readiness.Membership.Message})
+	default:
 		_, _ = fmt.Fprintf(c.stdout, "Joined: inference node %s joined the control plane at %s and is still connecting; it keeps retrying on its own, and onprem-ai-node doctor shows its state.\n",
 			inferenceNodeID, address)
 	}
@@ -481,9 +523,10 @@ func isStillMember(err error) bool {
 }
 
 // changeAddresses is connect without a join token: the node stays a member of
-// its control plane and reaches it through other addresses. They are checked
-// against the roots the node trusts already, so an address of another control
-// plane, or one that does not answer, changes nothing.
+// its control plane and reaches it through other addresses. One of them must take
+// this node's own connection before anything changes. The node runs until it is
+// restarted with the new addresses, and the ones it connected through before stay
+// behind them.
 func (c *membershipCommand) changeAddresses(run *uninstallRun, addressFlag string) (int, error) {
 	material, err := nodeidentity.In(run.inventory.rootedDataDirectory).Load()
 	if errors.Is(err, nodeidentity.ErrNoCertificate) {
@@ -496,8 +539,11 @@ func (c *membershipCommand) changeAddresses(run *uninstallRun, addressFlag strin
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
+	if problem := expiredCertificate(material); problem != nil {
+		return installFailureExit(c.stderr, &installer.Failure{Code: problem.Code, Expected: true, Message: problem.Message + " Nothing was changed."})
+	}
 	ctx := context.Background()
-	address, err := c.memberAddress(ctx, material, addresses)
+	address, err := c.memberAddress(ctx, run, material, addresses)
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
@@ -506,36 +552,39 @@ func (c *membershipCommand) changeAddresses(run *uninstallRun, addressFlag strin
 			"Dry run: nothing was changed.\n", strings.Join(addresses, ", "), run.layout.EnvFile, material.InferenceNodeID)
 		return 0, nil
 	}
-	if code, err := run.stopService(); code != 0 || err != nil {
-		return code, err
+	outliveTheTerminal()
+	if err := run.pointAtControlPlane(ctx, addresses, true); err != nil {
+		return installFailureExit(c.stderr, err)
 	}
-	return c.startConnected(ctx, run, material.InferenceNodeID, address, addresses, nil)
+	return c.startConnected(ctx, run, material.InferenceNodeID, address, nil)
 }
 
-// memberAddress is the first address that presents a certificate of a root the
-// node trusts. While the control plane's root is being replaced the node trusts
-// two, and an address may present either.
-func (c *membershipCommand) memberAddress(ctx context.Context, material *nodeidentity.Material, addresses []string) (string, error) {
+// memberAddress is the first address that takes this node's management
+// connection: the control plane proves itself with its own root there, and the node
+// with its certificate. A certificate this machine trusts is not enough, because
+// any web server can have one.
+func (c *membershipCommand) memberAddress(
+	ctx context.Context, run *uninstallRun, material *nodeidentity.Material, addresses []string,
+) (string, error) {
 	_, _ = fmt.Fprintln(c.stdout, "==> Checking that the address belongs to this inference node's control plane")
-	var refusal error
-	for _, root := range material.TrustBundleCertificates {
-		check := controlPlaneAddressesCheck{addresses: addresses, pinnedRootFingerprint: nodeidentity.Fingerprint(root),
-			proxy: c.settings.OutboundProxy, nothingChanged: "Nothing was changed.", stdout: c.stdout, stderr: c.stderr}
-		checks := checkControlPlaneAddresses(ctx, addresses, check.pinnedRootFingerprint, check.proxy)
-		if foreign := check.foreignAddressesRefusal(checks); foreign != nil {
-			refusal = foreign
-			continue
-		}
-		for _, one := range checks {
-			if one.err == nil {
-				return one.address, nil
-			}
-		}
-		refusal = &installer.Failure{Code: "control-plane-address-does-not-answer", Expected: true, Message: fmt.Sprintf(
-			"Could not reach this inference node's control plane at %s (%s). Nothing was changed. Check the address and "+
-				"that this machine can reach that port.", checks[0].address, strings.TrimRight(checks[0].err.Error(), ". "))}
+	dialer := grpctransport.ConnectionDialer(transport.ConnectionManagement,
+		nodeidentity.In(run.inventory.rootedDataDirectory), c.settings.OutboundProxy)
+	checks := checkControlPlaneAddresses(ctx, addresses, func(ctx context.Context, address string) error {
+		return openAndClose(ctx, dialer, address)
+	})
+	check := controlPlaneAddressesCheck{nothingChanged: "Nothing was changed."}
+	if len(material.TrustBundleCertificates) > 0 {
+		check.pinnedRootFingerprint = nodeidentity.Fingerprint(material.TrustBundleCertificates[0])
 	}
-	return "", refusal
+	if refusal := check.foreignAddressesRefusal(checks); refusal != nil {
+		return "", refusal
+	}
+	address, answered := firstThatPassed(checks)
+	if !answered {
+		return "", noAddressAnswered(checks, check.nothingChanged)
+	}
+	warnOfUncheckedAddresses(c.stderr, checks, address, "now")
+	return address, nil
 }
 
 // connectAddresses are the control-plane addresses connect joins through and
@@ -776,17 +825,18 @@ func emptyDirectory(directory, keep string) error {
 	return nil
 }
 
-// pointAtControlPlane makes the joined control plane the node's only one:
-// the configuration file's addresses (root's file in /etc), and the
-// database's endpoints, written as the service account (the endpoints the
-// previous control plane announced are forgotten). Both keep the given order.
-func (r *uninstallRun) pointAtControlPlane(ctx context.Context, addresses []string) error {
-	if err := r.install.SetControlPlaneAddresses(addresses); err != nil {
+// pointAtControlPlane writes the control plane's addresses into the database, as
+// the service account, and into the configuration file (root's file in /etc). The
+// endpoints of before are forgotten: they are another control plane's. With
+// sameControlPlane they stay behind the given ones. The database comes first: a
+// failure in between leaves a node that knows more addresses, not fewer.
+func (r *uninstallRun) pointAtControlPlane(ctx context.Context, addresses []string, sameControlPlane bool) error {
+	if err := runServiceAccountStep(ctx, r.install, stepReplaceControlPlaneAddresses, controlPlaneAddressesStepInput{
+		DatabasePath: r.install.Path(r.inventory.databasePath), Addresses: addresses, KeepKnown: sameControlPlane,
+	}, nil, r.stdout, r.stderr); err != nil {
 		return err
 	}
-	return runServiceAccountStep(ctx, r.install, stepReplaceControlPlaneAddresses, controlPlaneAddressesStepInput{
-		DatabasePath: r.install.Path(r.inventory.databasePath), Addresses: addresses,
-	}, nil, r.stdout, r.stderr)
+	return r.install.SetControlPlaneAddresses(addresses)
 }
 
 // keptIdentityPlan is how the plans and summaries name a kept identity.

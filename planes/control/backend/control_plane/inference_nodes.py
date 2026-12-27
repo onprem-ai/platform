@@ -2482,7 +2482,7 @@ class InferenceNodeJoinTokenResponse(BaseModel):
     connect_command: str = Field(
         description=(
             "Joins an inference node that is already installed on its machine. It keeps "
-            "the outbound proxy saved there. Node software before release 5.11 knows "
+            "the outbound proxy saved there. Node software before release 5.10.9 knows "
             "--control-plane-addresses as --control-plane-gateway-address: write that "
             "name in its place."
         )

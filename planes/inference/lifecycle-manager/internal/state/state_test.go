@@ -376,7 +376,7 @@ func TestReplaceControlPlaneAddressesForgetsThePreviousControlPlane(t *testing.T
 	if err := store.RecordSuccessfulConnection(ctx, "old.example.com:8451"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReplaceControlPlaneAddresses(ctx, []string{"new.example.com:8451"}); err != nil {
+	if err := store.ReplaceControlPlaneAddresses(ctx, []string{"new.example.com:8451"}, false); err != nil {
 		t.Fatal(err)
 	}
 	candidates, err := store.ControlPlaneConnectionCandidates(ctx)

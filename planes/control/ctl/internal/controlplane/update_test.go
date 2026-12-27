@@ -470,11 +470,12 @@ func TestABusyDatabaseShowsTheAttemptWhileTheUpdateWaits(t *testing.T) {
 func TestADatabaseThatStayedBusyFailsWithItsOwnMessageOnly(t *testing.T) {
 	updater, machine, docker, sha := installedForUpdate(t)
 	const stayedBusy = "The database stayed busy, so its update was not applied. Nothing was changed.\nCause: ___probe___-session\nFix: 1. Start the update again."
+	answer := docker.Answer
 	docker.Answer = func(operation string) string {
 		if operation == "run init" {
 			return busyLine + "\n" + stayedBusy
 		}
-		return ""
+		return answer(operation)
 	}
 	docker.Fail = func(operation string) error {
 		if strings.HasPrefix(operation, "run init") {
@@ -647,6 +648,67 @@ func TestAnUpdateRefusesAMachineWithSettingsTheConfigFileDoesNotName(t *testing.
 	}
 	if after := machine.read(t, updater.Layout.EnvironmentFile()); !strings.Contains(after, "API_TRUSTED_PROXY_ADDRESSES=10.0.0.10\n") {
 		t.Errorf("the update lost the router's address:\n%s", after)
+	}
+}
+
+// TestTheRefusalNamesTheSettingsAsTheReleaseBeforeWritesThem: that release runs
+// the fix, and it knows neither the names of today in its config file nor finds
+// them in its generated files.
+func TestTheRefusalNamesTheSettingsAsTheReleaseBeforeWritesThem(t *testing.T) {
+	updater, machine, _, sha := installedForUpdate(t)
+	layout := updater.Layout
+	if err := machine.WriteFile(layout.EnvironmentFile(), []byte("INFERENCE_PORT=8443\nCONTROL_PLANE_PORT=3443\nTRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.10\nDISTRIBUTION_BASE_URL="+
+		updater.Distribution.BaseURL+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.WriteFile(layout.SettingsFile(), []byte("DATABASE_URL=___probe___\nMINIMUM_TLS_VERSION_INFERENCE_PORT=1.3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machine.withConfigFile(t, layout, "DISTRIBUTION_BASE_URL="+updater.Distribution.BaseURL+"\n")
+	err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+	var failure *UpdateFailure
+	if !errors.As(err, &failure) || failure.Cause != CauseExpected {
+		t.Fatalf("want the refusal, got %v", err)
+	}
+	for _, want := range []string{"INFERENCE_PORT, MINIMUM_TLS_VERSION_INFERENCE_PORT, TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT",
+		"grep -hE '^(INFERENCE_PORT|MINIMUM_TLS_VERSION_INFERENCE_PORT|TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT)='"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, failure.Message)
+		}
+	}
+	if strings.Contains(failure.Message, "API_") {
+		t.Errorf("the refusal has a name the installed release does not know:\n%s", failure.Message)
+	}
+}
+
+// TestPlainHTTPOnItsDefaultPortIsNoSettingOutsideTheConfigFile: allow-http alone
+// opens port 80, which the generated file names.
+func TestPlainHTTPOnItsDefaultPortIsNoSettingOutsideTheConfigFile(t *testing.T) {
+	updater, machine, _, _ := installedForUpdate(t)
+	layout := updater.Layout
+	machine.withConfigFile(t, layout, machine.read(t, layout.AdministratorConfigFile())+"API_TLS_MODE=allow-http\n")
+	if _, err := machine.generate(layout, true, closeAdminPortBefore, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	if environment := machine.read(t, layout.EnvironmentFile()); !strings.Contains(environment, "\nAPI_HTTP_PORT=80\n") {
+		t.Fatalf("the generated file:\n%s", environment)
+	}
+	if names, _, err := machine.SettingsOutsideTheConfigFile(layout); err != nil || len(names) != 0 {
+		t.Fatalf("want none, got %v %v", names, err)
+	}
+
+	// Switched off in the file, and not applied yet: the port of before is no
+	// setting that the update would lose.
+	config := machine.read(t, layout.AdministratorConfigFile())
+	machine.withConfigFile(t, layout, strings.Replace(config, "API_TLS_MODE=allow-http", "API_TLS_MODE=https-only", 1))
+	if names, _, err := machine.SettingsOutsideTheConfigFile(layout); err != nil || len(names) != 0 {
+		t.Fatalf("want none, got %v %v", names, err)
+	}
+	// The line is gone: the port alone would not keep plain HTTP open.
+	machine.withConfigFile(t, layout, strings.Replace(config, "API_TLS_MODE=allow-http\n", "", 1))
+	if err := machine.RefuseSettingsOutsideTheConfigFile(layout, "4.5.1"); err == nil ||
+		!strings.Contains(err.Error(), "To keep plain HTTP, write API_TLS_MODE=allow-http beside API_HTTP_PORT.") {
+		t.Fatalf("the refusal: %v", err)
 	}
 }
 

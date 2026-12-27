@@ -111,6 +111,45 @@ func Enroll(ctx context.Context, request EnrollRequest) (*EnrollResult, error) {
 			return nil, err
 		}
 	}
+	response, err := callEnroll(ctx, request, &platformv1.EnrollInferenceNodeRequest{
+		JoinToken:                           request.JoinToken,
+		CertificateSigningRequestPem:        signingRequest,
+		PreviousInferenceNodeId:             previousInferenceNodeID,
+		PreviousInferenceNodeCertificatePem: previousCertificatePEM,
+		PreviousInferenceNodeProof:          previousProof,
+	})
+	if err != nil {
+		return nil, err
+	}
+	result, err := verifiedEnrollment(key, response, request.PinnedRootFingerprint)
+	if err != nil {
+		return nil, &Failure{Code: codeEnrollmentResponseInvalid, Message: fmt.Sprintf(
+			"the control plane at %s answered the join with material this inference node cannot use: %v. "+
+				"This is a defect, not something to fix on this machine", request.ControlPlaneAddress, err)}
+	}
+	return result, nil
+}
+
+// CheckEnrollment asks the control plane whether it would take this join, and
+// changes nothing there: the call carries the join token and no certificate
+// request, so the control plane checks the token, refuses the call for the missing
+// request and leaves the token unused. nil when it does so: its services run and
+// the token is good. Any other refusal is the one the join would get.
+func CheckEnrollment(ctx context.Context, request EnrollRequest) error {
+	_, err := callEnroll(ctx, request, &platformv1.EnrollInferenceNodeRequest{JoinToken: request.JoinToken})
+	var refusal *Failure
+	if errors.As(err, &refusal) && refusal.Code == CodeCertificateSigningRequestInvalid {
+		return nil
+	}
+	if err == nil {
+		return fmt.Errorf("the control plane at %s took a join without a certificate request", request.ControlPlaneAddress)
+	}
+	return err
+}
+
+// callEnroll makes one EnrollInferenceNode call. The control plane proves itself
+// before anything is sent (rootPin).
+func callEnroll(ctx context.Context, request EnrollRequest, call *platformv1.EnrollInferenceNodeRequest) (*platformv1.EnrollInferenceNodeResponse, error) {
 	pin := &rootPin{fingerprint: request.PinnedRootFingerprint, address: request.ControlPlaneAddress,
 		explain: request.ExplainCertificateRefusal}
 	target := request.Target
@@ -125,27 +164,14 @@ func Enroll(ctx context.Context, request EnrollRequest) (*EnrollResult, error) {
 		return nil, fmt.Errorf("could not prepare the connection to the control plane at %s: %w", request.ControlPlaneAddress, err)
 	}
 	defer func() { _ = connection.Close() }()
-	response, err := platformv1.NewInferenceNodeEnrollmentServiceClient(connection).EnrollInferenceNode(ctx,
-		&platformv1.EnrollInferenceNodeRequest{
-			JoinToken:                           request.JoinToken,
-			CertificateSigningRequestPem:        signingRequest,
-			PreviousInferenceNodeId:             previousInferenceNodeID,
-			PreviousInferenceNodeCertificatePem: previousCertificatePEM,
-			PreviousInferenceNodeProof:          previousProof,
-		}, grpc.WaitForReady(false))
+	response, err := platformv1.NewInferenceNodeEnrollmentServiceClient(connection).EnrollInferenceNode(ctx, call, grpc.WaitForReady(false))
 	if refused := pin.mismatch(); refused != nil {
 		return nil, refused
 	}
 	if err != nil {
-		return nil, enrollmentRefusal(request.ControlPlaneAddress, previousInferenceNodeID, err)
+		return nil, enrollmentRefusal(request.ControlPlaneAddress, call.GetPreviousInferenceNodeId(), err)
 	}
-	result, err := verifiedEnrollment(key, response, request.PinnedRootFingerprint)
-	if err != nil {
-		return nil, &Failure{Code: codeEnrollmentResponseInvalid, Message: fmt.Sprintf(
-			"the control plane at %s answered the join with material this inference node cannot use: %v. "+
-				"This is a defect, not something to fix on this machine", request.ControlPlaneAddress, err)}
-	}
-	return result, nil
+	return response, nil
 }
 
 // rootPin verifies one joining handshake and remembers why it refused, so

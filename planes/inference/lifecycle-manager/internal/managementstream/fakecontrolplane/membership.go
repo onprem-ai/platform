@@ -84,6 +84,8 @@ type membership struct {
 	// streamRefusal, when set, refuses every stream with it.
 	scriptedStreamRefusal error
 	streamRefusals        int
+	// enrollmentDown answers every join as the edge does while the backend is down.
+	enrollmentDown bool
 	// signal latches one wake token when anything is recorded, so a test
 	// waits on the fact instead of polling.
 	signal chan struct{}
@@ -204,12 +206,21 @@ func (e *enrollmentService) EnrollInferenceNode(
 	refuse := func(code codes.Code, reason nodeidentity.Reason, message string) (*platformv1.EnrollInferenceNodeResponse, error) {
 		return refuseWith(code, reason, message, nil)
 	}
+	if m.enrollmentDown {
+		m.mu.Unlock()
+		return nil, status.Error(codes.Unavailable, "___probe___ the control plane's services do not run")
+	}
 	inferenceNodeID, known := m.joinTokens[request.GetJoinToken()]
 	switch {
 	case m.usedTokens[request.GetJoinToken()]:
 		return refuse(codes.FailedPrecondition, nodeidentity.ReasonJoinTokenUsed, "This join token was already used.")
 	case !known:
 		return refuse(codes.InvalidArgument, nodeidentity.ReasonJoinTokenUnknown, "The control plane does not know this join token.")
+	}
+	if request.GetCertificateSigningRequestPem() == "" {
+		// The check before a join (nodeidentity.CheckEnrollment), which is no join.
+		m.mu.Unlock()
+		return nil, nodeidentity.RefusalStatus(codes.InvalidArgument, nodeidentity.ReasonCertificateSigningRequestInvalid, "no certificate request", nil)
 	}
 	if previous := request.GetPreviousInferenceNodeId(); previous != "" {
 		if !m.removed[previous] {
@@ -321,6 +332,14 @@ func (l *enrollmentService) LeaveInferenceNode(
 // inference node.
 func (s *Server) AddJoinToken(joinToken string) {
 	s.AddJoinTokenFor(joinToken, "")
+}
+
+// StopEnrollment answers every later join as the edge does while the backend
+// behind it does not run: the TLS connection still opens.
+func (s *Server) StopEnrollment() {
+	s.membership.mu.Lock()
+	defer s.membership.mu.Unlock()
+	s.membership.enrollmentDown = true
 }
 
 // AddJoinTokenFor makes a join token valid for one join that becomes the

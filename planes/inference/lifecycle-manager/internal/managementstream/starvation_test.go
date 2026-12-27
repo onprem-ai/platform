@@ -200,7 +200,9 @@ func TestHeartbeatsAreNotedWhileTheNodeDatabaseIsBusy(t *testing.T) {
 			close(release)
 		}
 	})
-	testwait.Eventually(t, func() bool { return len(fake.SessionIDs()) == 1 }, "the node to connect")
+	// Not at the session's start: the node still records the connection in its
+	// database then, and would wait there for the hold below.
+	testwait.Eventually(t, func() bool { return len(fake.ReceivedHeartbeats()) > 0 }, "the node's first heartbeat")
 	// Hold the node's database the way a long transaction does: every write
 	// of the heartbeat's cursors waits behind it.
 	go func() {

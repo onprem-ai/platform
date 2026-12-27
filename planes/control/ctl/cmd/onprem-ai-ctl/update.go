@@ -26,8 +26,8 @@ const updateUsage = `Usage: onprem-ai-ctl update [--dry-run] [--json] [--softwar
   downloads the release and checks it against its release manifest, downloads its images while the control plane
   keeps serving, updates the database, switches, and waits until the new
   release is healthy. When it is not, it goes back to the previous release,
-  which serves again (the database keeps the update's additions, which it
-  ignores). It then replaces this program with the release's.
+  which serves again with the database as it was before the update. It then
+  replaces this program with the release's.
 
   The control plane's own Updates page does the same, from the control plane:
   use this on the machine when that page cannot be reached. The update's status
@@ -67,7 +67,7 @@ const (
 	updateJobDataDirectory      = "CONTROL_PLANE_DATA_DIRECTORY"
 	updateJobSoftwareReleaseURL = "SOFTWARE_RELEASE_URL"
 	// The container-admission-control of the release that is updated starts
-	// this release's job: releases before 5.11 name the URL so.
+	// this release's job: releases before 5.10.9 name the URL so.
 	updateJobEarlierSoftwareReleaseURL = "DISTRIBUTION_BASE_URL"
 )
 

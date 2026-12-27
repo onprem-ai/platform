@@ -263,8 +263,10 @@ def _join_commands_tail(ca_sha256: str, join_token: SecretStr) -> str:
     )
 
 
-#: The address the inference node's installer is served at: the one start
-#: every install command names. The script fetches everything after its start
+#: The address the inference node's installer is served at. ``/v<release>`` after it
+#: is that release's own script, which every release publishes, a candidate too; the
+#: address alone is the newest stable release's, which can be older than this control
+#: plane and then refuses its options. The script fetches everything after its start
 #: from the software release URL (``SOFTWARE_RELEASE_URL``), which the command
 #: names only when it is not the default.
 INFERENCE_NODE_INSTALLER_URL = "https://get.onprem.ai/node"
@@ -289,7 +291,10 @@ def install_command(
     from control_plane.software_updates.compatibility import release_of_build
 
     release = release_of_build(installed_build_version())
-    release_option = f"--release {shlex.quote(release.exact)} " if release is not None else ""
+    installer_url, release_option = INFERENCE_NODE_INSTALLER_URL, ""
+    if release is not None:
+        installer_url = f"{INFERENCE_NODE_INSTALLER_URL}/v{release.exact}"
+        release_option = f"--release {shlex.quote(release.exact)} "
     release_url = software_release_url.rstrip("/")
     mirror = (
         f"--software-release-url {shlex.quote(release_url)} "
@@ -297,7 +302,7 @@ def install_command(
         else ""
     )
     return (
-        f"curl -fsSL {INFERENCE_NODE_INSTALLER_URL} | sh -s -- "
+        f"curl -fsSL {shlex.quote(installer_url)} | sh -s -- "
         f"{release_option}{mirror}--control-plane-addresses {shlex.quote(management_address)} "
         f"{_join_commands_tail(ca_sha256, join_token)}"
     )
@@ -419,7 +424,7 @@ async def _removed_inference_node(
             "removed inference node can be added back. When only the address of this control "
             "plane changed, run on that machine: sudo onprem-ai-node connect "
             "--control-plane-addresses <the new address>. It keeps its data. With "
-            "inference node software before release 5.11, set "
+            "inference node software before release 5.10.9, set "
             "BOOTSTRAP_CONTROL_PLANE_ADDRESSES to the new address in "
             "/etc/onprem-ai/inference-node/config.env instead, then run: sudo systemctl "
             "restart onprem-ai-inference-node.",

@@ -77,7 +77,7 @@ async def test_an_empty_database_is_brought_to_head_and_says_so(
     assert revision == head
     messages = [record.getMessage() for record in caplog.records]
     assert any(message.startswith("Applying ") and "an empty database" in message for message in messages)
-    assert f"The database schema is now at revision {head}." in messages
+    assert f"The database schema is at revision {head}." in messages
 
 
 @needs_postgresql
@@ -105,7 +105,7 @@ async def test_a_database_already_at_head_applies_nothing(
         "columns it reads."
     )
     assert messages[3].startswith("The control plane's root certificate is ")
-    assert messages[4:] == []
+    assert messages[4:] == [f"The database schema is at revision {head}."]
 
 
 @needs_postgresql
@@ -294,48 +294,27 @@ def test_the_pending_list_is_oldest_first_from_the_database_revision() -> None:
         initialize.current_revision = original  # type: ignore[assignment]
 
 
-class _RecordingPostgresConnection:
-    """Records the statements the lock wrapper issues; a PostgreSQL dialect by name only."""
-
-    def __init__(self, failure: Exception | None = None) -> None:
-        self.dialect = type("Dialect", (), {"name": "postgresql"})()
-        self.events: list[str] = []
-        self.failure = failure
-
-    def execute(self, statement: sa.TextClause, parameters: dict[str, int]) -> None:
-        assert parameters == {"key": initialize.MIGRATION_ADVISORY_LOCK_KEY}
-        self.events.append(str(statement))
-
-    def commit(self) -> None:
-        self.events.append("commit")
-
-    def rollback(self) -> None:
-        self.events.append("rollback")
-
-
-def test_the_migrations_run_inside_the_advisory_lock_and_release_it_on_failure(
-    monkeypatch: pytest.MonkeyPatch,
+@needs_postgresql
+@pytest.mark.parametrize("step", ["verify_database_schema", "ensure_root"])
+async def test_a_step_that_fails_after_the_migrations_leaves_the_database_as_it_was(
+    empty_database: AsyncEngine, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    connection = _RecordingPostgresConnection()
+    """The control plane's updater leaves the previous release running then, and that one
+    refuses a migrated database at its next start."""
+    await _migrate_to(empty_database, "0128_deploy_profile_digest")
 
-    def failing_migrate(
-        migrating_connection: object, config: object, lock_timeout_milliseconds: int | None
-    ) -> None:
-        connection.events.append("migrate")
-        raise RuntimeError("___probe___ the migration failed")
+    async def failing(*_: object) -> None:
+        raise RuntimeError("___probe___ the step failed")
 
-    monkeypatch.setattr(initialize, "migrate", failing_migrate)
-    with pytest.raises(RuntimeError, match="___probe___ the migration failed"):
-        initialize.migrate_under_lock(connection, initialize.alembic_config())  # type: ignore[arg-type]
+    with monkeypatch.context() as patched:
+        patched.setattr(initialize, step, failing)
+        with pytest.raises(RuntimeError, match="___probe___ the step failed"):
+            await initialize.run(empty_database)
 
-    assert connection.events == [
-        "SELECT pg_advisory_lock(:key)",
-        "commit",
-        "migrate",
-        "rollback",
-        "SELECT pg_advisory_unlock(:key)",
-        "commit",
-    ]
+    assert await _revision(empty_database) == "0128_deploy_profile_digest"
+    # The advisory lock is free again.
+    await initialize.run(empty_database)
+    assert await _revision(empty_database) == _script().get_current_head()
 
 
 # -- a database in use while it is migrated (issue 171) --------------------------------
@@ -498,10 +477,15 @@ async def _roots(sessions) -> list:
         return list(await session.scalars(sa.select(CertificateAuthorityRow)))
 
 
+async def _make_the_root(sessions) -> None:
+    async with sessions() as session, session.begin():
+        await initialize.prepare_certificates(await session.connection())
+
+
 async def test_the_init_step_makes_the_root_once(certificate_sessions) -> None:
-    await initialize.prepare_certificates(certificate_sessions)
+    await _make_the_root(certificate_sessions)
     first = await _roots(certificate_sessions)
-    await initialize.prepare_certificates(certificate_sessions)
+    await _make_the_root(certificate_sessions)
     second = await _roots(certificate_sessions)
 
     assert len(first) == 1 and first[0].state == "active"

@@ -204,19 +204,9 @@ func joinControlPlane(ctx context.Context, request joinRequest) (string, error) 
 	}
 	enrollContext, cancel := context.WithTimeout(ctx, enrollmentTimeout)
 	defer cancel()
-	result, err := nodeidentity.Enroll(enrollContext, nodeidentity.EnrollRequest{
-		ControlPlaneAddress:   request.controlPlaneAddress,
-		JoinToken:             request.credentials.joinToken,
-		PinnedRootFingerprint: request.credentials.pinnedRootFingerprint,
-		Previous:              previous,
-		Dial: func(verifyOuter func(tls.ConnectionState) error) []grpc.DialOption {
-			dialer := grpctransport.EnrollmentDialer(request.credentials.pinnedRootFingerprint, request.outboundProxy)
-			dialer.VerifyOuter = verifyOuter
-			return dialer.DialOptions()
-		},
-		Target:                    grpctransport.Target(request.controlPlaneAddress),
-		ExplainCertificateRefusal: request.outboundProxy.ExplainServerCertificateRefusal,
-	})
+	enrollment := enrollRequest(request.controlPlaneAddress, request.credentials, request.outboundProxy)
+	enrollment.Previous = previous
+	result, err := nodeidentity.Enroll(enrollContext, enrollment)
 	if err != nil {
 		return "", asInstallFailure(err)
 	}
@@ -235,6 +225,34 @@ func joinControlPlane(ctx context.Context, request joinRequest) (string, error) 
 	}
 	_, _ = fmt.Fprintf(request.stdout, "==> Joined: this machine is inference node %s\n", result.InferenceNodeID)
 	return result.InferenceNodeID, nil
+}
+
+// enrollRequest is a join as a new inference node through address.
+func enrollRequest(address string, credentials joinCredentials, proxy *outboundproxy.Proxy) nodeidentity.EnrollRequest {
+	return nodeidentity.EnrollRequest{
+		ControlPlaneAddress:   address,
+		JoinToken:             credentials.joinToken,
+		PinnedRootFingerprint: credentials.pinnedRootFingerprint,
+		Dial: func(verifyOuter func(tls.ConnectionState) error) []grpc.DialOption {
+			dialer := grpctransport.EnrollmentDialer(credentials.pinnedRootFingerprint, proxy)
+			dialer.VerifyOuter = verifyOuter
+			return dialer.DialOptions()
+		},
+		Target:                    grpctransport.Target(address),
+		ExplainCertificateRefusal: proxy.ExplainServerCertificateRefusal,
+	}
+}
+
+// checkJoin asks the control plane whether it takes this join, and changes nothing.
+func checkJoin(ctx context.Context, address string, credentials joinCredentials, proxy *outboundproxy.Proxy) error {
+	ctx, cancel := context.WithTimeout(ctx, enrollmentTimeout)
+	defer cancel()
+	err := nodeidentity.CheckEnrollment(ctx, enrollRequest(address, credentials, proxy))
+	var refusal *nodeidentity.Failure
+	if errors.As(err, &refusal) {
+		refusal.Message += " Nothing was changed."
+	}
+	return asInstallFailure(err)
 }
 
 // previousIdentity is the identity this join asks to come back as: the kept
@@ -371,9 +389,10 @@ func refuseIdentityOfAnotherControlPlane(dataDirectory, pinnedRootFingerprint st
 		material.InferenceNodeID, nodeidentity.In(dataDirectory).Path())}
 }
 
-// replaceControlPlaneAddresses makes the addresses the database's only
-// control-plane endpoints, as bootstrap endpoints.
-func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addresses []string) error {
+// replaceControlPlaneAddresses makes the addresses the database's bootstrap
+// endpoints: its only ones, or with keepKnown the ones dialled first, before the
+// addresses the node connected through already.
+func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addresses []string, keepKnown bool) error {
 	if err := refuseUnsafeDatabase(databasePath); err != nil {
 		return err
 	}
@@ -382,7 +401,7 @@ func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addr
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	return store.ReplaceControlPlaneAddresses(ctx, addresses)
+	return store.ReplaceControlPlaneAddresses(ctx, addresses, keepKnown)
 }
 
 // joinAsServiceAccount runs the join as the service account: the identity

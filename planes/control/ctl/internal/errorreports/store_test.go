@@ -30,14 +30,14 @@ func TestTheReportsAreKeptInThePersonsOwnStateDirectory(t *testing.T) {
 func TestRedactionRemovesTheSecretShapesAndKeepsTheRest(t *testing.T) {
 	text := "POST https://10.0.4.10:3443/api/v1/x?signature=abc failed: Authorization: Bearer sk-secret " +
 		"api_key=sk-other password='hunter2' -----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY----- " +
-		"https://user:pass@10.0.4.10/ status=500"
+		"https://user:pass@10.0.4.10/ HTTP://user:p@@ss@w0rd@10.0.4.11/ status=500"
 	redacted := RedactText(text, MessageLimit)
-	for _, secret := range []string{"sk-secret", "sk-other", "hunter2", "MIIE", "signature=abc", "user:pass"} {
+	for _, secret := range []string{"sk-secret", "sk-other", "hunter2", "MIIE", "signature=abc", "user:pass", "w0rd"} {
 		if strings.Contains(redacted, secret) {
 			t.Errorf("%q survived: %s", secret, redacted)
 		}
 	}
-	for _, kept := range []string{"https://10.0.4.10:3443/api/v1/x", "failed", "status=500"} {
+	for _, kept := range []string{"https://10.0.4.10:3443/api/v1/x", "failed", "status=500", "10.0.4.11"} {
 		if !strings.Contains(redacted, kept) {
 			t.Errorf("the non-secret %q was lost: %s", kept, redacted)
 		}

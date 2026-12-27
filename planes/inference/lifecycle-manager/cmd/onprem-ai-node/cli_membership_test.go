@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelweights"
@@ -32,12 +33,14 @@ type membershipFixture struct {
 	fake      *fakecontrolplane.Server
 	readiness *httptest.Server
 	connected bool
+	// membership is the readiness answer's refusal of this node; null for none.
+	membership string
 }
 
 func newMembershipFixture(t *testing.T) *membershipFixture {
 	t.Helper()
 	fake := startJoinFake(t)
-	fixture := &membershipFixture{uninstallFixture: newUninstallFixture(t), fake: fake}
+	fixture := &membershipFixture{uninstallFixture: newUninstallFixture(t), fake: fake, membership: "null"}
 	fixture.pointAt(t, fake.Address())
 	authority, err := fakecontrolplane.TestAuthority()
 	if err != nil {
@@ -48,7 +51,7 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 	}
 	// The node's own readiness endpoint, as the restarted service answers.
 	fixture.readiness = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(w, `{"management_connected":%v,"control_plane_address":%q}`, fixture.connected, fake.Address())
+		_, _ = fmt.Fprintf(w, `{"management_connected":%v,"control_plane_address":%q,"membership":%s}`, fixture.connected, fake.Address(), fixture.membership)
 	}))
 	t.Cleanup(fixture.readiness.Close)
 	envPath := filepath.Join(fixture.root, fixture.layout.EnvFile)
@@ -511,10 +514,13 @@ func TestConnectBringsARemovedNodeBackUnderItsId(t *testing.T) {
 	if err != nil || material.InferenceNodeID != fixture.nodeID {
 		t.Fatalf("the new certificate: %v (%v)", material, err)
 	}
-	for _, step := range []string{"systemctl disable --now onprem-ai-inference-node.service", "systemctl enable --now onprem-ai-inference-node.service"} {
+	for _, step := range []string{"systemctl stop onprem-ai-inference-node.service", "systemctl enable --now onprem-ai-inference-node.service"} {
 		if !fixture.runner.has(step) {
 			t.Fatalf("connect skipped %q: %v", step, fixture.runner.calls)
 		}
+	}
+	if fixture.runner.has("systemctl disable") {
+		t.Fatalf("a restart of the machine during the join would leave the node off: %v", fixture.runner.calls)
 	}
 	if !strings.Contains(fixture.stdout.String(), "Connected: inference node "+fixture.nodeID) {
 		t.Fatalf("summary:\n%s", fixture.stdout.String())
@@ -582,6 +588,24 @@ func TestConnectWithATokenKeepsANodeThatIsStillAMember(t *testing.T) {
 	}
 }
 
+// TestConnectWithATokenNamesTheExpiredCertificateOfAMember: the control plane still
+// lists the node, but takes no connection from it: no success.
+func TestConnectWithATokenNamesTheExpiredCertificateOfAMember(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	if _, err := moved.Authority().NodeIdentityValid(fixture.rootedDataDirectory(), fixture.nodeID,
+		time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(),
+		"--control-plane-addresses", moved.Address()); code != 1 ||
+		!strings.Contains(fixture.stderr.String(), "certificate expired at") || !strings.Contains(fixture.stderr.String(), "remove it there first") {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+}
+
 // TestConnectToAnAddressThatDoesNotAnswerChangesNothing: without a join token
 // the node is not even stopped.
 func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {
@@ -591,6 +615,192 @@ func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {
 	}
 	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || len(fixture.runner.calls) != 0 {
 		t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+	}
+}
+
+// TestConnectWithoutATokenNeedsThisNodesOwnControlPlane: a server with a
+// certificate the node trusts is not enough. A company's web server has one, and
+// so has a port of the control plane that takes no inference nodes.
+func TestConnectWithoutATokenNeedsThisNodesOwnControlPlane(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	certificate, err := fixture.fake.Authority().ServerCertificate("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	address := server.Listener.Addr().String()
+	for _, arguments := range [][]string{
+		{"--control-plane-addresses", address, "--dry-run"}, {"--control-plane-addresses", address},
+	} {
+		if code := fixture.runCommand(t, runConnectCommandWith, arguments...); code != 1 {
+			t.Fatalf("%v: exit %d, want 1\n%s", arguments, code, fixture.stdout.String())
+		}
+		if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || !strings.Contains(fixture.stderr.String(), address) ||
+			len(fixture.runner.calls) != 0 {
+			t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+		}
+	}
+}
+
+// TestConnectWithoutATokenKeepsTheWayBack: the new address comes first, the
+// ones the node connected through before stay behind it, and the service is
+// never disabled, so a lost terminal or a reboot in between leaves a node that
+// runs.
+func TestConnectWithoutATokenKeepsTheWayBack(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	database := filepath.Join(fixture.rootedDataDirectory(), "inference-node.sqlite")
+	before := fixture.fake.Address()
+	store, err := state.Open(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Initialize(context.Background(), fixture.nodeID, []string{before}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordSuccessfulConnection(context.Background(), before); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	moved := fixture.movedControlPlane(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", moved.Address()+",127.0.0.1:1"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
+	}
+	if !strings.Contains(fixture.stderr.String(), "Warning: Could not check 127.0.0.1:1") {
+		t.Errorf("the address that did not answer is not named:\n%s", fixture.stderr.String())
+	}
+	for _, call := range fixture.runner.calls {
+		if strings.Contains(call, " disable ") || strings.Contains(call, " stop ") {
+			t.Errorf("the service was stopped: %s", call)
+		}
+	}
+	if store, err = state.Open(database); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	candidates, err := store.ControlPlaneConnectionCandidates(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	announced := map[string]bool{}
+	for _, endpoint := range candidates.Announced {
+		announced[endpoint.ControlPlaneAddress] = true
+	}
+	if !announced[moved.Address()] || announced[before] || len(candidates.Recovery) != 1 || candidates.Recovery[0].ControlPlaneAddress != before {
+		t.Fatalf("endpoints = %+v, want the new address first and %s to go back to", candidates, before)
+	}
+}
+
+// TestConnectStartsTheNodeAgainWhenTheAddressIsNotWritten: with a join token
+// the service is stopped for the join, so every failure after it starts it again.
+func TestConnectStartsTheNodeAgainWhenTheAddressIsNotWritten(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	// The new file is written beside the old one, and a folder is in its place.
+	if err := os.Mkdir(filepath.Join(fixture.root, fixture.layout.EnvFile+".incoming"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(), "--control-plane-addresses", moved.Address()); code != 1 {
+		t.Fatalf("exit %d, want 1\n%s", code, fixture.stdout.String())
+	}
+	if !fixture.runner.has("systemctl enable --now onprem-ai-inference-node.service") {
+		t.Fatalf("the node stays stopped: %v", fixture.runner.calls)
+	}
+}
+
+// TestConnectWithWipeNeedsAnAddressThatAnswers: nothing is removed for a control
+// plane that this machine cannot reach.
+func TestConnectWithWipeNeedsAnAddressThatAnswers(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", fixture.fake.Authority().Fingerprint(), "--control-plane-addresses", "127.0.0.1:1"); code != 1 {
+		t.Fatalf("exit %d, want 1\n%s", code, fixture.stdout.String())
+	}
+	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || !strings.Contains(fixture.stderr.String(), "127.0.0.1:1") ||
+		len(fixture.runner.calls) != 0 || len(fixture.fake.Leaves()) != 0 {
+		t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+	}
+	if fixture.persistedID(t) != fixture.nodeID {
+		t.Fatal("the node's data was removed")
+	}
+}
+
+// TestConnectWithWipeRemovesNothingForAJoinThatWouldFail: the connection opens,
+// and what is behind it, or the token, does not take the join.
+func TestConnectWithWipeRemovesNothingForAJoinThatWouldFail(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		prepare func(*fakecontrolplane.Server)
+		want    string
+	}{
+		"the control plane's services do not run": {func(fake *fakecontrolplane.Server) {
+			fake.AddJoinToken("___probe___token")
+			fake.StopEnrollment()
+		}, "Could not reach the control plane at"},
+		"the token is not known": {func(*fakecontrolplane.Server) {}, "does not know this join token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newMembershipFixture(t)
+			scenario.prepare(fixture.fake)
+			if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
+				"--control-plane-root-certificate-sha256", fixture.fake.Authority().Fingerprint()); code != 1 {
+				t.Fatalf("exit %d, want 1\n%s", code, fixture.stdout.String())
+			}
+			if stderr := fixture.stderr.String(); !strings.Contains(stderr, scenario.want) || !strings.Contains(stderr, "Nothing was changed.") ||
+				strings.Contains(stderr, "___probe___token") || len(fixture.runner.calls) != 0 || len(fixture.fake.Leaves()) != 0 {
+				t.Fatalf("stderr:\n%s\ncalls: %v", stderr, fixture.runner.calls)
+			}
+			if fixture.persistedID(t) != fixture.nodeID {
+				t.Fatal("the node's data was removed")
+			}
+		})
+	}
+}
+
+// TestConnectWithWipeOfANodeThatIsStillListedConnectsAsThatNode: its old address
+// is gone, so the control plane was not told that it leaves.
+func TestConnectWithWipeOfANodeThatIsStillListedConnectsAsThatNode(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(), "--control-plane-addresses", moved.Address()); code != 0 {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+	fixture.assertOnlyTheAddressChanged(t, moved.Address())
+	fixture.assertDatabaseFresh(t)
+	if !strings.Contains(fixture.stdout.String(), "it connects as that node, and the join token was not used") {
+		t.Fatalf("stdout:\n%s", fixture.stdout.String())
+	}
+}
+
+// TestConnectSaysThatTheControlPlaneRefusesTheNode: an address that takes the
+// connection of a node it removed is no success.
+func TestConnectSaysThatTheControlPlaneRefusesTheNode(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	fixture.membership = `{"code":"inference-node-removed","message":"___probe___ removed"}`
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", fixture.fake.Address()); code != 1 ||
+		!strings.Contains(fixture.stderr.String(), "___probe___ removed") || strings.Contains(fixture.stdout.String(), "Joined") {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+}
+
+// TestConnectWithoutATokenRefusesAnExpiredCertificate: no address can help it.
+func TestConnectWithoutATokenRefusesAnExpiredCertificate(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	if _, err := fixture.fake.Authority().NodeIdentityValid(fixture.rootedDataDirectory(), fixture.nodeID,
+		time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", fixture.fake.Address()); code != 1 ||
+		!strings.Contains(fixture.stderr.String(), "certificate expired at") || !strings.Contains(fixture.stderr.String(), "Nothing was changed.") ||
+		len(fixture.runner.calls) != 0 {
+		t.Fatalf("exit %d\nstderr:\n%s\ncalls: %v", code, fixture.stderr.String(), fixture.runner.calls)
 	}
 }
 

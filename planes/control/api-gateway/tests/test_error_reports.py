@@ -121,6 +121,8 @@ def test_the_report_carries_the_frame_and_no_key() -> None:
         f"{{'authorization': 'Bearer {CLIENT_KEY}'}}",
         f"key {GATEWAY_KEY} used",
         "postgresql://gateway:___probe___secret@postgres:5432/onprem_ai",
+        "postgresql://gateway:a@___probe___secret@postgres:5432/onprem_ai",
+        f"postgresql://gateway:{'a' * 600}___probe___secret@postgres:5432/onprem_ai",
         "password=___probe___secret&next=1",
     ],
 )

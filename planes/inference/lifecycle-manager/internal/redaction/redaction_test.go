@@ -399,6 +399,10 @@ func TestRedactSensitiveTextIsPinnedByteForByte(t *testing.T) {
 			expect: "https://[REDACTED]@example.test/write failed",
 		},
 		{
+			input:  "HTTP://user:p@@ss@word@10.0.0.9:3128 refused",
+			expect: "http://[REDACTED]@10.0.0.9:3128 refused",
+		},
+		{
 			input: "GET https://storage.test/model.bin?X-Amz-Signature=abc123" +
 				"&X-Amz-Credential=cred456&sig=zzz&region=eu-central-1 returned HTTP 403",
 			expect: "GET https://storage.test/model.bin?X-Amz-Signature=[REDACTED]" +

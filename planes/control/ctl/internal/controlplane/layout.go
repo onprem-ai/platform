@@ -298,11 +298,19 @@ func (l Layout) KeeperErrorReportsDirectory() string {
 	return filepath.Join(l.StateDirectory(), "error-reports")
 }
 
+// SettingsExchangeDirectory holds the two folders through which the control plane
+// and the keeper speak. Only root opens it: ControlPlaneUID can be the number of a
+// person's account on this machine too, and the control plane sees its folders
+// through its own mounts.
+func (l Layout) SettingsExchangeDirectory() string {
+	return filepath.Join(l.StateDirectory(), "settings-exchange")
+}
+
 // SettingsRequestDirectory is where the control plane, which runs as
 // ControlPlaneUID, writes what it asks the keeper for, and the only folder it
 // shares with it for writing (settings_request.go).
 func (l Layout) SettingsRequestDirectory() string {
-	return filepath.Join(l.StateDirectory(), "settings-request")
+	return filepath.Join(l.SettingsExchangeDirectory(), "request")
 }
 
 // SettingsRequestFile holds the last requested change of the config file.
@@ -319,7 +327,7 @@ func (l Layout) WebUIReachedFile() string {
 // SettingsAnswerDirectory is where the keeper answers: the control plane mounts
 // it read-only.
 func (l Layout) SettingsAnswerDirectory() string {
-	return filepath.Join(l.StateDirectory(), "settings-answer")
+	return filepath.Join(l.SettingsExchangeDirectory(), "answer")
 }
 
 // SettingsAnswerFile holds the config file's state and what became of the last

@@ -1,6 +1,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -8,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -161,6 +163,23 @@ func (m Machine) ReadAdministratorConfig(layout Layout) (settings AdministratorC
 	return settings, true, err
 }
 
+// settingNameShape is what a name before the equals sign looks like. Anything else is
+// a line somebody wrote another way, and it can hold the password of a proxy: no
+// message repeats it.
+var settingNameShape = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+// settingNamedBy says which setting a line that is not NAME=value begins with.
+func settingNamedBy(line string) string {
+	name := line
+	if end := strings.IndexFunc(line, func(r rune) bool { return r != '_' && !unicode.IsLetter(r) && !unicode.IsDigit(r) }); end >= 0 {
+		name = line[:end]
+	}
+	if _, known := AdministratorConfigNames[settingOf(name)]; known {
+		return fmt.Sprintf(": write %s=...", name)
+	}
+	return ""
+}
+
 // ParseAdministratorConfig reads a config file's content.
 func ParseAdministratorConfig(path, content string) (AdministratorConfig, error) {
 	settings := AdministratorConfig{Path: path, Values: map[string]string{}, Lines: map[string]int{}}
@@ -184,12 +203,12 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 		}
 		name, value, hasEquals := strings.Cut(trimmed, "=")
 		name = strings.TrimSpace(name)
-		if !hasEquals || name == "" {
-			settings.Warnings = append(settings.Warnings, fmt.Sprintf("line %d is not NAME=value and is skipped: %q", number, trimmed))
+		if exported, isExported := strings.CutPrefix(name, "export "); hasEquals && isExported && settingNameShape.MatchString(strings.TrimSpace(exported)) {
+			settings.Warnings = append(settings.Warnings, fmt.Sprintf("line %d starts with \"export\", which this file does not use: it is skipped. Write %s=... without export.", number, strings.TrimSpace(exported)))
 			continue
 		}
-		if strings.HasPrefix(name, "export ") {
-			settings.Warnings = append(settings.Warnings, fmt.Sprintf("line %d starts with \"export\", which this file does not use: it is skipped. Write %s=... without export.", number, strings.TrimSpace(strings.TrimPrefix(name, "export "))))
+		if !hasEquals || !settingNameShape.MatchString(name) {
+			settings.Warnings = append(settings.Warnings, fmt.Sprintf("line %d is not NAME=value and is skipped%s", number, settingNamedBy(trimmed)))
 			continue
 		}
 		value = unquote(strings.TrimSpace(value))
@@ -354,7 +373,7 @@ func (s AdministratorConfig) Check() error {
 	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
 		parsed, err := url.Parse(value)
 		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-			mistake("SOFTWARE_RELEASE_URL", fmt.Sprintf("SOFTWARE_RELEASE_URL=%s is not an address: write https://HOST", value))
+			mistake("SOFTWARE_RELEASE_URL", fmt.Sprintf("SOFTWARE_RELEASE_URL=%s is not an address: write https://HOST", redactProxySetting(value)))
 		}
 	}
 	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
@@ -692,6 +711,11 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 		if value == "" || value == settingDefaults[name] {
 			continue
 		}
+		// The port that plain HTTP has without a line of its own, and the port of a
+		// plain HTTP that the file switches off.
+		if name == "API_HTTP_PORT" && (value == strconv.Itoa(settings.apiHTTPPort()) || named("API_TLS_MODE") && settings.apiHTTPPort() == 0) {
+			continue
+		}
 		// HTTPS_PROXY carries ALL_PROXY's address when the file names only
 		// ALL_PROXY (ApplyToCompose).
 		if name == "HTTPS_PROXY" && named("ALL_PROXY") {
@@ -712,17 +736,41 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 		}
 		found[name], fromServices = true, true
 	}
-	for name := range found {
-		names = append(names, name)
-	}
-	sort.Strings(names)
 	if fromCompose {
 		files = append(files, layout.EnvironmentFile())
 	}
 	if fromServices {
 		files = append(files, layout.SettingsFile())
 	}
+	written, err := m.namesWrittenIn(files)
+	if err != nil {
+		return nil, nil, err
+	}
+	for name := range found {
+		names = append(names, cmp.Or(written[name], name))
+	}
+	sort.Strings(names)
 	return names, files, nil
+}
+
+// namesWrittenIn gives each setting of the generated files the name it stands
+// there under, when that is an earlier one only: the release that wrote it knows
+// no other name, neither in these files nor in the config file.
+func (m Machine) namesWrittenIn(files []string) (map[string]string, error) {
+	written := map[string]string{}
+	for _, file := range files {
+		content, err := m.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.Lines(string(content)) {
+			name, _, isSetting := strings.Cut(strings.TrimSpace(line), "=")
+			if setting := settingOf(name); isSetting && (setting == name || written[setting] == "") {
+				written[setting] = name
+			}
+		}
+	}
+	return written, nil
 }
 
 // RefuseSettingsOutsideTheConfigFile stops an update before it changes
@@ -739,13 +787,18 @@ func (m Machine) RefuseSettingsOutsideTheConfigFile(layout Layout, release strin
 		return nil
 	}
 	file := layout.AdministratorConfigFile()
+	keepPlainHTTP := ""
+	if slices.Contains(names, "API_HTTP_PORT") {
+		// The port alone opens nothing, and the mode is in no generated file.
+		keepPlainHTTP = " To keep plain HTTP, write API_TLS_MODE=" + apiTLSModeAllowHTTP + " beside API_HTTP_PORT."
+	}
 	return Expected("settings-outside-config-file", fmt.Sprintf(
 		"The update to %s was not started. Nothing was changed.\n"+
 			"Cause: these settings are in effect on this machine and are not in %s: %s. From %s on, that file is the only place of the settings, so the update would reset them to their defaults.\n"+
 			"Fix:\n"+
 			"  1. Print the lines: sudo grep -hE '^(%s)=' %s\n"+
-			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.\n"+
+			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.%s\n"+
 			"  3. Run "+applyOnTheReleaseBefore+".\n"+
 			"  4. Start the update again.",
-		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file))
+		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file, keepPlainHTTP))
 }

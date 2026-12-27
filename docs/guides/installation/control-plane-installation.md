@@ -18,8 +18,9 @@ The install chooses Podman when Docker does not run and Podman is installed. It 
 ```sh
 curl -fsSL https://get.onprem.ai/platform | sh                       # the control plane and an inference node
 curl -fsSL https://get.onprem.ai/control-plane | sh              # the control plane only
-curl -fsSL https://get.onprem.ai/node | sh                       # an inference node only
 ```
+
+For a machine that is an inference node only, copy the command from **Servers**, **Add Inference Node** ([Installing an inference node](inference-node-installation.md)).
 
 The installer runs as your user for the checks and the downloads. Before the steps that need root (installing the control plane, and the inference node with its service account and service definition), it prints what it installs as root and why, and asks for `sudo` once; type your password there. Run as root, it asks for nothing, so `| sudo sh` also works, for scripts that run as root (cloud-init, CI). With no terminal and no root, it stops and asks you to run it as root; with no `sudo` on the machine, it stops and says so.
 

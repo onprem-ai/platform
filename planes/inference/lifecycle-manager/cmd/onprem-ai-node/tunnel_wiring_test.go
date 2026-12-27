@@ -320,6 +320,17 @@ func TestTheTunnelNamesTheMachineThatAnsweredTheManagementStream(t *testing.T) {
 	}, "the tunnel's hello to name the machine that answered")
 }
 
+// TestTheTunnelNamesNoMachineOnAnAddressNoTopologyNamed: a load balancer leads to
+// every machine, so another one than the management stream's may take the tunnel.
+func TestTheTunnelNamesNoMachineOnAnAddressNoTopologyNamed(t *testing.T) {
+	machine := startControlPlaneMachine(t)
+	runFollowedNode(t, desiredStateSwitching(true, false), machine.address())
+	testwait.Eventually(t, func() bool { return len(machine.gateway.Hellos()) >= 1 }, "the tunnel to connect")
+	if named := machine.gateway.Hellos()[0].GetDialedControlPlaneNodeId(); named != "" {
+		t.Fatalf("the tunnel's hello names machine %q, want none", named)
+	}
+}
+
 // TestADisabledTunnelStaysDisconnectedOnTheCurrentMachine: the desired
 // state's switch decides whether the tunnel connects at all; with it off
 // the tunnel idles disconnected whatever machine the stream is on, and

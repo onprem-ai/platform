@@ -1533,6 +1533,27 @@ func (c *Client) run(ctx context.Context) error {
 	}
 }
 
+// machineBehind is the control_plane_node_id the inference API tunnel's hello says
+// it meant to reach on an address: the machine that answered there, when a topology
+// named the address, because such an address belongs to one machine. "" for any
+// other one: a load balancer's leads to every machine, and each of them may take
+// the tunnel. "" too when the store cannot be read, which is logged.
+func (c *Client) machineBehind(ctx context.Context, address, answered string) string {
+	candidates, err := c.store.ControlPlaneConnectionCandidates(ctx)
+	if err != nil {
+		c.log.WarnContext(ctx, "could not read whether an address belongs to one control-plane machine; "+
+			"the inference API tunnel dials it without naming the machine",
+			"address", address, "error", err.Error())
+		return ""
+	}
+	for _, endpoint := range slices.Concat(candidates.Announced, candidates.Recovery) {
+		if endpoint.ControlPlaneAddress == address && endpoint.ControlPlaneNodeID != "" {
+			return answered
+		}
+	}
+	return ""
+}
+
 // announcedAddresses is the announced list's addresses, in the store's order.
 func announcedAddresses(candidates state.ConnectionCandidates) []string {
 	addresses := make([]string, 0, len(candidates.Announced))
@@ -2139,9 +2160,10 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 	c.setStatusConnected(controlPlaneAddress, confirmation)
 	// This is the one place the control-plane machine is decided: the
 	// inference API tunnel and the metrics writes move to the machine that
-	// answered the management stream, by the id it says in its hello.
+	// answered the management stream (machineBehind).
 	if c.settings.ControlPlaneMachine != nil {
-		c.settings.ControlPlaneMachine.Set(controlPlaneAddress, confirmation.GetControlPlaneNodeId())
+		c.settings.ControlPlaneMachine.Set(controlPlaneAddress,
+			c.machineBehind(ctx, controlPlaneAddress, confirmation.GetControlPlaneNodeId()))
 	}
 	c.clearRefusal()
 	c.mu.Lock()

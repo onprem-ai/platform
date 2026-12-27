@@ -88,7 +88,7 @@ type GatewayEndpoint struct {
 	GRPCTarget string
 	// DialedControlPlaneNodeID is the control-plane machine that answered the
 	// management stream on this address, which the hello says it meant to
-	// reach (TunnelHello.dialed_control_plane_node_id).
+	// reach (TunnelHello.dialed_control_plane_node_id); "" when any may answer.
 	DialedControlPlaneNodeID string
 }
 

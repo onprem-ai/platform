@@ -250,6 +250,7 @@ var baselineSchemaStatements = []string{
 
 // Endpoint is one usable control-plane endpoint row.
 type Endpoint struct {
+	ControlPlaneNodeID  string // empty for an address that no topology named
 	ControlPlaneAddress string
 	Source              string // 'bootstrap' or 'discovered'
 	// Connected reports whether this node ever connected through the
@@ -538,7 +539,7 @@ func (s *Store) ControlPlaneConnectionCandidates(ctx context.Context) (Connectio
 
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT control_plane_address, endpoint_source,
+		`SELECT control_plane_node_id, control_plane_address, endpoint_source,
 			topology_revision, last_successful_connection_at
 		FROM control_plane_endpoints
 		WHERE enabled = 1
@@ -555,11 +556,12 @@ func (s *Store) ControlPlaneConnectionCandidates(ctx context.Context) (Connectio
 	var neverConnectedBootstrap []Endpoint
 	for rows.Next() {
 		var endpoint Endpoint
-		var lastSuccess sql.NullString
+		var nodeID, lastSuccess sql.NullString
 		var topologyRevision sql.NullInt64
-		if err := rows.Scan(&endpoint.ControlPlaneAddress, &endpoint.Source, &topologyRevision, &lastSuccess); err != nil {
+		if err := rows.Scan(&nodeID, &endpoint.ControlPlaneAddress, &endpoint.Source, &topologyRevision, &lastSuccess); err != nil {
 			return ConnectionCandidates{}, fmt.Errorf("could not read a control-plane endpoint row from %s: %w", s.databasePath, err)
 		}
+		endpoint.ControlPlaneNodeID = nodeID.String
 		endpoint.Connected = lastSuccess.Valid
 		announced := endpoint.Source == "bootstrap"
 		if acceptedRevision.Valid {

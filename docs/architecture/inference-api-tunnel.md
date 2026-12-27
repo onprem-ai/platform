@@ -178,7 +178,9 @@ is [`contracts/inference-node-transport.md`](../../contracts/inference-node-tran
   one the API gateway runs on is refused with `FAILED_PRECONDITION` and the reason
   `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`, before any route is registered; an
   empty one is not checked. The node names the machine that answered its management stream,
-  by the id that machine says in its `ControlHello`.
+  by the id that machine says in its `ControlHello`. On an address that no topology named
+  (an install address, a load balancer in front of several machines) it names none, and
+  any of them takes the tunnel.
 - The check is repeated after every refresh for every open tunnel: a tunnel whose
   certificate was revoked or expired, or whose node was removed, is ended with the same
   status and code, and its routes leave the routing table. A connection lives at most 28

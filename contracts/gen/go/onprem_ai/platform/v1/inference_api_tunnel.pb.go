@@ -226,9 +226,10 @@ type TunnelHello struct {
 	LifecycleManagerVersion string                 `protobuf:"bytes,2,opt,name=lifecycle_manager_version,json=lifecycleManagerVersion,proto3" json:"lifecycle_manager_version,omitempty"`
 	// The API gateway the inference node meant to reach, by the control-plane machine it
 	// runs on: the `control_plane_node_id` of the `ControlHello` that opened the node's
-	// management stream. Empty when the node knows none. An API gateway on another machine
-	// refuses the tunnel with `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`: the
-	// address led elsewhere (a virtual IP, a router, an address moved to another machine).
+	// management stream. Empty on an address that no topology named, because it can lead to
+	// several machines (a load balancer). An API gateway on another machine refuses the
+	// tunnel with `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`: the address led
+	// elsewhere (a router, an address moved to another machine).
 	DialedControlPlaneNodeId string `protobuf:"bytes,3,opt,name=dialed_control_plane_node_id,json=dialedControlPlaneNodeId,proto3" json:"dialed_control_plane_node_id,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache

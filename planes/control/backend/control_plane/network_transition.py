@@ -68,7 +68,10 @@ class NetworkTransitionStep(BaseModel):
         description="Steps, machines, inference nodes (each with its reason) or a sign-in."
     )
     ends_by: datetime | None = Field(
-        description="Latest end when nothing goes wrong. null = no limit, or not begun."
+        description=(
+            "Latest end when nothing goes wrong, usually it ends earlier. null = no limit, "
+            "or not begun."
+        )
     )
     what_to_do: str | None = Field(description="null = nothing, it goes on by itself.")
 

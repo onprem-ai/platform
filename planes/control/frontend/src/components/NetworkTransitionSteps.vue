@@ -12,7 +12,7 @@
       </p>
       <div class="space-y-0.5 pl-5 text-muted-foreground">
         <p class="select-text break-words">Now: {{ step.now }}. Target: {{ step.target }}.</p>
-        <p v-if="step.ends_by !== null">Ends by {{ formatTimestamp(step.ends_by) }}</p>
+        <p v-if="step.ends_by !== null">Ends {{ formatTimestamp(step.ends_by) }} at the latest</p>
         <template v-if="step.waits_for.length > 0">
           <p>Waits for:</p>
           <ul class="list-disc pl-4">

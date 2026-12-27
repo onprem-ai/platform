@@ -586,6 +586,26 @@ async def test_an_operation_that_needs_no_body_takes_a_call_without_one(harness)
             assert json.loads(_text_of(result))["status"] == 403, _text_of(result)
 
 
+async def test_an_areas_tool_answers_describe_operation_too(harness) -> None:
+    """An agent took the tool describe_operation for an operation of every area's tool, and was
+    refused in half of its tasks."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    named = {"operation": "upload"}
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        for arguments in (named, {"area": "certificates_change", **named}, {}):
+            asked = await client.call_tool(
+                "certificates_change", {"operation": "describe_operation", "arguments": arguments}
+            )
+            operation = {"operation": "upload"} if arguments else {}
+            right = await client.call_tool(
+                "describe_operation", {"area": "certificates", **operation}
+            )
+            assert not asked.is_error, _text_of(asked)
+            assert _text_of(asked) == _text_of(right)
+
+
 async def test_an_unknown_tool_is_refused_with_where_to_look(harness) -> None:
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)

@@ -146,20 +146,20 @@ func TestTheRefusalNamesEveryAddressOfAnotherControlPlane(t *testing.T) {
 		{"one address, install", []string{passing, firstForeign}, "Nothing was installed.", codeControlPlaneAddressOfAnotherControlPlane, []string{
 			firstForeign + " belongs to a different control plane: its certificate is issued by another root (SHA-256 " +
 				foreign.Fingerprint() + "), not by the root this command pins (" + pinned.Fingerprint() + "). Nothing was installed. " +
-				"Remove " + firstForeign + " from --control-plane-gateway-address or correct it, or copy a fresh install command " +
+				"Remove " + firstForeign + " from --control-plane-addresses or correct it, or copy a fresh install command " +
 				"from Servers, Add Inference Node.",
 		}},
 		{"another server's root is not called a control plane", []string{passing, otherServer}, "Nothing was installed.",
 			codeControlPlaneAddressNotThisControlPlane, []string{
 				otherServer + " is not this control plane: its certificate is issued by another root (SHA-256 " +
 					privateAuthority.Fingerprint() + "), not by the root this command pins (" + pinned.Fingerprint() + ").",
-				"Remove " + otherServer + " from --control-plane-gateway-address",
+				"Remove " + otherServer + " from --control-plane-addresses",
 			}},
 		{"two addresses, connect", []string{firstForeign, passing, secondForeign}, "Nothing was changed.", codeControlPlaneAddressOfAnotherControlPlane, []string{
 			firstForeign + " and " + secondForeign + " belong to a different control plane",
 			firstForeign + ": SHA-256 " + foreign.Fingerprint(), secondForeign + ": SHA-256 " + third.Fingerprint(),
 			"not by the root this command pins (" + pinned.Fingerprint() + "). Nothing was changed.",
-			"Remove " + firstForeign + " and " + secondForeign + " from --control-plane-gateway-address",
+			"Remove " + firstForeign + " and " + secondForeign + " from --control-plane-addresses",
 			"Servers, Add Inference Node",
 		}},
 	}
@@ -200,7 +200,7 @@ func TestInstallWithAnAddressOfAnotherControlPlaneInstallsNothing(t *testing.T) 
 	foreign := startJoinFake(t, fakecontrolplane.WithAuthority(foreignRoot))
 	foreign.AddJoinToken("___probe___join-token")
 	fixture := newInstallFixture(t, "3.2.0")
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address()+","+foreign.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address()+","+foreign.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint())
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
@@ -208,7 +208,7 @@ func TestInstallWithAnAddressOfAnotherControlPlaneInstallsNothing(t *testing.T) 
 	for _, want := range []string{
 		"Error: " + foreign.Address() + " belongs to a different control plane: its certificate is issued by another root (SHA-256 " +
 			foreignRoot.Fingerprint() + "), not by the root this command pins (" + fake.Authority().Fingerprint() + ").",
-		"Nothing was installed.", "Remove " + foreign.Address() + " from --control-plane-gateway-address",
+		"Nothing was installed.", "Remove " + foreign.Address() + " from --control-plane-addresses",
 	} {
 		if !strings.Contains(fixture.stderr.String(), want) {
 			t.Fatalf("stderr lacks %q:\n%s", want, fixture.stderr.String())
@@ -243,7 +243,7 @@ func TestInstallKeepsAnAddressItCouldNotCheckAndJoinsThroughTheNext(t *testing.T
 	unreachable := closedAddress(t)
 	fixture := newInstallFixture(t, "3.2.0")
 	fixture.node.set(true, true)
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", unreachable+","+fake.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", unreachable+","+fake.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint())
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
@@ -264,7 +264,7 @@ func TestInstallKeepsAnAddressItCouldNotCheckAndJoinsThroughTheNext(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="+unreachable+","+fake.Address()+"\n") {
+	if !strings.Contains(string(content), "CONTROL_PLANE_ADDRESSES="+unreachable+","+fake.Address()+"\n") {
 		t.Fatalf("the configuration lacks both addresses in the given order:\n%s", content)
 	}
 }
@@ -276,7 +276,7 @@ func TestInstallWhereNoAddressPassesFailsAsTheJoinDoes(t *testing.T) {
 	unreachable := closedAddress(t)
 	fixture := newInstallFixture(t, "3.2.0")
 	pinned := newTestAuthority(t, "onprem.ai control plane root ___probe___ pinned")
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", unreachable,
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", unreachable,
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", pinned.Fingerprint())
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstderr:\n%s", code, fixture.stderr.String())
@@ -305,7 +305,7 @@ func TestConnectWithAnAddressOfAnotherControlPlaneChangesNothing(t *testing.T) {
 	}
 	code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
 		"--control-plane-root-certificate-sha256", fixture.fake.Authority().Fingerprint(),
-		"--control-plane-gateway-address", foreign.Address()+","+fixture.fake.Address())
+		"--control-plane-addresses", foreign.Address()+","+fixture.fake.Address())
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
@@ -341,14 +341,14 @@ func TestConnectWritesEveryAddress(t *testing.T) {
 	second := net.JoinHostPort("localhost", port)
 	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
 		"--control-plane-root-certificate-sha256", fixture.fake.Authority().Fingerprint(),
-		"--control-plane-gateway-address", fixture.fake.Address()+","+second); code != 0 {
+		"--control-plane-addresses", fixture.fake.Address()+","+second); code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
 	content, err := os.ReadFile(filepath.Join(fixture.root, fixture.layout.EnvFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="+fixture.fake.Address()+","+second+"\n") {
+	if !strings.Contains(string(content), "CONTROL_PLANE_ADDRESSES="+fixture.fake.Address()+","+second+"\n") {
 		t.Fatalf("configuration:\n%s", content)
 	}
 	recorded, err := readNodeDatabase(context.Background(), filepath.Join(fixture.rootedDataDirectory(), "inference-node.sqlite"))

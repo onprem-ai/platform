@@ -189,10 +189,10 @@ func newTestExecutor(t *testing.T, fake *fakeDistribution) (*Executor, string, s
 	installRoot := t.TempDir()
 	cacheRoot := t.TempDir()
 	executor := &Executor{
-		DistributionBaseURL: fake.server.URL,
-		InstallRoot:         installRoot,
-		CacheDirectory:      cacheRoot,
-		Target:              RuntimeTarget(),
+		SoftwareReleaseURL: fake.server.URL,
+		InstallRoot:        installRoot,
+		CacheDirectory:     cacheRoot,
+		Target:             RuntimeTarget(),
 	}
 	return executor, installRoot, cacheRoot
 }

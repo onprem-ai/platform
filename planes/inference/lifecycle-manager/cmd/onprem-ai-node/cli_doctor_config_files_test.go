@@ -36,7 +36,7 @@ func TestDoctorReportsBothSettingsFilesAndWhatTheNewOneShadows(t *testing.T) {
 	text := strings.Join(doctorConfigFilesLines(row), "\n")
 	for _, want := range []string{"/etc/onprem-ai/inference-node/config.env", "/etc/onprem-ai/inference-node.env",
 		"The older file's value is ignored for: DISPLAY, HTTPS_PROXY", "Cause:", "Fix:",
-		"sudo rm /etc/onprem-ai/inference-node.env", "sudo systemctl restart onprem-ai-inference-node"} {
+		"sudo rm /etc/onprem-ai/inference-node.env", "sudo onprem-ai-node config apply"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the finding lacks %q:\n%s", want, text)
 		}

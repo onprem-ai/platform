@@ -46,6 +46,7 @@ import (
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
@@ -98,7 +99,7 @@ func (s Source) again() string {
 	if s == Shell {
 		return "run the command again"
 	}
-	return "restart the inference node"
+	return "run " + operatormessage.ConfigApplyCommand
 }
 
 // New validates the two settings source holds. An empty
@@ -169,7 +170,7 @@ func (s Source) lastStep() string {
 	if s == Shell {
 		return "Run the command again."
 	}
-	return "Restart the inference node: sudo systemctl restart onprem-ai-inference-node"
+	return "Apply it: " + operatormessage.ConfigApplyCommand
 }
 
 // parseAddress reads a proxy address, one without a scheme as http://.

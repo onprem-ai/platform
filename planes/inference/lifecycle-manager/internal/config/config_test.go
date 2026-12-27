@@ -24,8 +24,8 @@ func TestLoadDefaults(t *testing.T) {
 	if settings.ConfiguredInferenceNodeID != "" {
 		t.Fatalf("configured id = %q, want empty", settings.ConfiguredInferenceNodeID)
 	}
-	if got, want := len(settings.BootstrapControlPlaneAddresses), 1; got != want {
-		t.Fatalf("bootstrap addresses = %v, want one default", settings.BootstrapControlPlaneAddresses)
+	if got, want := len(settings.ControlPlaneAddresses), 1; got != want {
+		t.Fatalf("control plane addresses = %v, want one default", settings.ControlPlaneAddresses)
 	}
 	if got, want := settings.Version, version.StableReleaseVersion; got != want {
 		t.Fatalf("version = %q, want the compiled-in release identity %q", got, want)
@@ -146,9 +146,9 @@ func TestLoadRefusesInvalidConfiguredIdentity(t *testing.T) {
 	}
 }
 
-func TestLoadParsesBootstrapAddresses(t *testing.T) {
+func TestLoadParsesControlPlaneAddresses(t *testing.T) {
 	settings, err := Load(func(env string) string {
-		if env == "BOOTSTRAP_CONTROL_PLANE_ADDRESSES" {
+		if env == "CONTROL_PLANE_ADDRESSES" {
 			return "127.0.0.1, 10.0.0.5:8443 ,,fd00::250,[fd00::251]:9443"
 		}
 		return ""
@@ -158,33 +158,33 @@ func TestLoadParsesBootstrapAddresses(t *testing.T) {
 	}
 	// Each a machine on its inference port: 443 unless named, IPv6 bracketed.
 	want := []string{"127.0.0.1:443", "10.0.0.5:8443", "[fd00::250]:443", "[fd00::251]:9443"}
-	if strings.Join(settings.BootstrapControlPlaneAddresses, "|") != strings.Join(want, "|") {
-		t.Fatalf("bootstrap addresses = %v, want %v", settings.BootstrapControlPlaneAddresses, want)
+	if strings.Join(settings.ControlPlaneAddresses, "|") != strings.Join(want, "|") {
+		t.Fatalf("control plane addresses = %v, want %v", settings.ControlPlaneAddresses, want)
 	}
 }
 
-func TestLoadRefusesABootstrapAddressWithAScheme(t *testing.T) {
+func TestLoadRefusesAControlPlaneAddressWithAScheme(t *testing.T) {
 	_, err := Load(func(env string) string {
-		if env == "BOOTSTRAP_CONTROL_PLANE_ADDRESSES" {
+		if env == "CONTROL_PLANE_ADDRESSES" {
 			return "https://192.168.0.250"
 		}
 		return ""
 	})
-	if err == nil || !strings.Contains(err.Error(), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES") ||
+	if err == nil || !strings.Contains(err.Error(), "CONTROL_PLANE_ADDRESSES") ||
 		!strings.Contains(err.Error(), "without a scheme") {
 		t.Fatalf("error = %v, want the address refusal naming the setting", err)
 	}
 }
 
-func TestLoadRefusesEmptyBootstrapAddresses(t *testing.T) {
+func TestLoadRefusesEmptyControlPlaneAddresses(t *testing.T) {
 	_, err := Load(func(env string) string {
-		if env == "BOOTSTRAP_CONTROL_PLANE_ADDRESSES" {
+		if env == "CONTROL_PLANE_ADDRESSES" {
 			return " , ,"
 		}
 		return ""
 	})
 	if err == nil || !strings.Contains(err.Error(), "must not be empty") {
-		t.Fatalf("error = %v, want an empty-bootstrap refusal", err)
+		t.Fatalf("error = %v, want the refusal of an empty list", err)
 	}
 }
 
@@ -226,7 +226,7 @@ func TestLoadDistributionSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v, want nil", err)
 	}
-	if got, want := settings.DistributionBaseURL, DefaultDistributionBaseURL; got != want {
+	if got, want := settings.SoftwareReleaseURL, DefaultSoftwareReleaseURL; got != want {
 		t.Fatalf("distribution base URL default = %q, want %q", got, want)
 	}
 	if settings.LifecycleManagerInstallRoot != "" {
@@ -235,7 +235,7 @@ func TestLoadDistributionSettings(t *testing.T) {
 
 	settings, err = Load(func(env string) string {
 		switch env {
-		case "DISTRIBUTION_BASE_URL":
+		case "SOFTWARE_RELEASE_URL":
 			return "https://mirror.example.com "
 		case "LIFECYCLE_MANAGER_INSTALL_ROOT":
 			return "/opt/onprem-ai/inference-node"
@@ -245,7 +245,7 @@ func TestLoadDistributionSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() with overrides error = %v, want nil", err)
 	}
-	if got, want := settings.DistributionBaseURL, "https://mirror.example.com"; got != want {
+	if got, want := settings.SoftwareReleaseURL, "https://mirror.example.com"; got != want {
 		t.Fatalf("distribution base URL override = %q, want %q (trimmed)", got, want)
 	}
 	if got, want := settings.LifecycleManagerInstallRoot, "/opt/onprem-ai/inference-node"; got != want {
@@ -253,12 +253,12 @@ func TestLoadDistributionSettings(t *testing.T) {
 	}
 
 	_, err = Load(func(env string) string {
-		if env == "DISTRIBUTION_BASE_URL" {
+		if env == "SOFTWARE_RELEASE_URL" {
 			return "not-a-url"
 		}
 		return ""
 	})
-	if err == nil || !strings.Contains(err.Error(), "DISTRIBUTION_BASE_URL") {
+	if err == nil || !strings.Contains(err.Error(), "SOFTWARE_RELEASE_URL") {
 		t.Fatalf("a malformed distribution base URL must be refused with the setting named, got %v", err)
 	}
 }
@@ -470,7 +470,7 @@ func TestAnUnrecognizedDevelopmentCheckoutValueIsRefused(t *testing.T) {
 			return ""
 		})
 		if err == nil || !strings.Contains(err.Error(), "must be 1 or unset") ||
-			!strings.Contains(err.Error(), "remove it from the service configuration") {
+			!strings.Contains(err.Error(), "remove it from the configuration file") {
 			t.Fatalf("INFERENCE_NODE_DEVELOPMENT_CHECKOUT=%q: error = %v, want the refusal with its next step", value, err)
 		}
 	}
@@ -520,14 +520,14 @@ func TestLoadReadsTheForwardProxyInBothSpellings(t *testing.T) {
 // default, the same releases; a mirror is read as it is.
 func TestTheRetiredDefaultDownloadAddressReadsAsTheCurrentOne(t *testing.T) {
 	for stored, want := range map[string]string{
-		"":                                DefaultDistributionBaseURL,
-		"https://license.api.onprem.ai":   DefaultDistributionBaseURL,
-		"https://license.api.onprem.ai/":  DefaultDistributionBaseURL,
+		"":                                DefaultSoftwareReleaseURL,
+		"https://license.api.onprem.ai":   DefaultSoftwareReleaseURL,
+		"https://license.api.onprem.ai/":  DefaultSoftwareReleaseURL,
 		"https://mirror.example.internal": "https://mirror.example.internal",
 	} {
-		got, err := ResolveDistributionBaseURL(func(string) string { return stored })
+		got, err := ResolveSoftwareReleaseURL(func(string) string { return stored })
 		if err != nil || got != want {
-			t.Fatalf("ResolveDistributionBaseURL(%q) = %q, %v; want %q", stored, got, err, want)
+			t.Fatalf("ResolveSoftwareReleaseURL(%q) = %q, %v; want %q", stored, got, err, want)
 		}
 	}
 }

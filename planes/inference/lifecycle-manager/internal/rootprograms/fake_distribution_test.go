@@ -167,7 +167,7 @@ func (f *fakeDistribution) dropsProgram(t *testing.T, name string) {
 // the address it is supposed to find on its own, so a test writes the same line root
 // writes and this program reads the address from the file.
 func (f *fakeDistribution) configuration() string {
-	return "DISTRIBUTION_BASE_URL=" + f.server.URL + "\n"
+	return "SOFTWARE_RELEASE_URL=" + f.server.URL + "\n"
 }
 
 // client is the HTTP client to fetch this service with.

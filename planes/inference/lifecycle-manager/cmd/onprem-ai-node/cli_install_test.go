@@ -72,6 +72,10 @@ type scriptedRunner struct {
 	serviceActive bool
 	groupExists   bool
 	userExists    bool
+	// mainPID is the service's process as systemd names it; empty is none.
+	mainPID string
+	// serviceDisabled is a service onprem-ai-node stop stopped.
+	serviceDisabled bool
 	// fileContextRules are the machine's persistent local SELinux
 	// file-context rules, spec to label type, which semanage lists, records
 	// and deletes in its own words.
@@ -136,6 +140,12 @@ func (r *scriptedRunner) Run(_ context.Context, name string, args ...string) (st
 	case "systemctl":
 		if len(args) == 1 && args[0] == "--version" {
 			return "systemd 252", nil
+		}
+		if args[0] == "show" {
+			return r.mainPID, nil
+		}
+		if args[0] == "is-enabled" && r.serviceDisabled {
+			return "", errors.New("exit status 1")
 		}
 		if args[0] == "is-active" && !r.serviceActive {
 			return "", errors.New("exit status 3")
@@ -299,7 +309,7 @@ func newJoinedInstallFixture(t *testing.T, release string) *installFixture {
 
 func (f *installFixture) run(t *testing.T, args ...string) int {
 	t.Helper()
-	return f.runWith(t, config.Settings{DistributionBaseURL: f.distribution.URL, Version: "0.0.0-test"}, args...)
+	return f.runWith(t, config.Settings{SoftwareReleaseURL: f.distribution.URL, Version: "0.0.0-test"}, args...)
 }
 
 func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ...string) int {
@@ -355,7 +365,7 @@ func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ..
 func TestInstallLaysDownTheReleaseAndReportsSuccess(t *testing.T) {
 	fixture := newJoinedInstallFixture(t, "3.2.0")
 	fixture.node.set(true, true)
-	if code := fixture.run(t, "--control-plane-gateway-address", "cp.example.com:8451"); code != 0 {
+	if code := fixture.run(t, "--control-plane-addresses", "cp.example.com:8451"); code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
 	out := fixture.stdout.String()
@@ -469,7 +479,7 @@ func TestInstallRefusesABadVersionAndANonRootCaller(t *testing.T) {
 		t.Fatalf("exit %d, stderr %s", code, fixture.stderr.String())
 	}
 	fixture.stderr.Reset()
-	settings := config.Settings{DistributionBaseURL: fixture.distribution.URL}
+	settings := config.Settings{SoftwareReleaseURL: fixture.distribution.URL}
 	code := runInstallCommandWith(settings, nil, installSeams{isRoot: func() bool { return false }, stderr: &fixture.stderr, stdout: &fixture.stdout, layout: &fixture.layout, fsRoot: fixture.root, runner: fixture.runner})
 	if code != 1 || !strings.Contains(fixture.stderr.String(), "must run as root") ||
 		!strings.Contains(fixture.stderr.String(), "sudo onprem-ai-node install") ||
@@ -489,7 +499,7 @@ func TestInstallPinnedVersionVerifiesTheManifestAgainstThePublishedDigest(t *tes
 	}
 }
 
-// TestTheControlPlaneFlagTakesOneAddressOrSeveral: --control-plane-gateway-address
+// TestTheControlPlaneFlagTakesOneAddressOrSeveral: --control-plane-addresses
 // names one control-plane machine or several, comma-separated, each with the
 // port 443 when it names none and an IPv6 address bracketed, in the given
 // order: the dialable addresses every connection uses.
@@ -552,7 +562,7 @@ func TestTheControlPlaneFlagNamesTheUnusableEntry(t *testing.T) {
 // before anything is downloaded, naming where the right command comes from.
 func TestInstallRefusesAControlPlaneAddressThatIsNotAMachine(t *testing.T) {
 	fixture := newJoinedInstallFixture(t, "3.2.0")
-	if code := fixture.run(t, "--control-plane-gateway-address", "https://192.168.0.250"); code != 1 {
+	if code := fixture.run(t, "--control-plane-addresses", "https://192.168.0.250"); code != 1 {
 		t.Fatalf("exit %d, want 1\nstderr:\n%s", code, fixture.stderr.String())
 	}
 	stderr := fixture.stderr.String()
@@ -571,7 +581,7 @@ func TestInstallRefusesAControlPlaneAddressThatIsNotAMachine(t *testing.T) {
 func TestInstallRefusesSnapDockerBeforeItChangesAnything(t *testing.T) {
 	fixture := newInstallFixture(t, "3.2.0")
 	fixture.lookPath = func(string) (string, error) { return "/snap/bin/docker", nil }
-	code := fixture.run(t, "--control-plane-gateway-address", "cp.example.com:8451",
+	code := fixture.run(t, "--control-plane-addresses", "cp.example.com:8451",
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", strings.Repeat("ab", 32))
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
@@ -604,7 +614,7 @@ func TestInstallRefusesAnImageBasedSystemBeforeItChangesAnything(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(fixture.root, "run", "ostree-booted"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code := fixture.run(t, "--control-plane-gateway-address", "cp.example.com:8451",
+	code := fixture.run(t, "--control-plane-addresses", "cp.example.com:8451",
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", strings.Repeat("ab", 32))
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())

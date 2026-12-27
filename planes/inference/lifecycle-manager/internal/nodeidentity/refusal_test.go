@@ -59,7 +59,7 @@ func TestAStillActiveNodeIsToldHowToKeepItsData(t *testing.T) {
 	err := RefusalStatus(codes.FailedPrecondition, ReasonPreviousInferenceNodeNotRemoved, "is active",
 		map[string]string{"administrative_state": "active"})
 	failure := enrollmentRefusal("192.0.2.20:443", "00000000-0000-4000-8000-000000000001", err)
-	if failure.Code != CodeInferenceNodeStillMember || !strings.Contains(failure.Message, "--control-plane-gateway-address") ||
+	if failure.Code != CodeInferenceNodeStillMember || !strings.Contains(failure.Message, "--control-plane-addresses") ||
 		strings.Contains(failure.Message, "--remove-data") {
 		t.Fatalf("failure = %+v", failure)
 	}

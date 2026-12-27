@@ -118,7 +118,7 @@ func TestRunAnswersARequestItCouldNotCarryOutWithTheCompleteReason(t *testing.T)
 	if written.Release.Exact() != "3.2.0" {
 		t.Fatalf("the answer lost the release the request named: %q", written.Release.Exact())
 	}
-	for _, want := range []string{trial.layout.EnvFile, "DISTRIBUTION_BASE_URL"} {
+	for _, want := range []string{trial.layout.EnvFile, "SOFTWARE_RELEASE_URL"} {
 		if !strings.Contains(written.Message, want) {
 			t.Fatalf("the reason (%q) lost %q, which is what the operator needs to fix on this machine",
 				written.Message, want)

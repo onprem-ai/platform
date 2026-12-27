@@ -345,8 +345,8 @@ func TestScenarioTheRemovedInstallFlagsAreRefusedWithTheirReplacement(t *testing
 		"-v":                      "--release X.Y.Z",
 		"--manifest-sha256":       "--release-manifest-sha256 DIGEST",
 		"--base-url":              "--software-release-url URL",
-		"--control-plane-address": "--control-plane-gateway-address HOST[:PORT]",
-		"-cp":                     "--control-plane-gateway-address HOST[:PORT]",
+		"--control-plane-address": "--control-plane-addresses HOST[:PORT]",
+		"-cp":                     "--control-plane-addresses HOST[:PORT]",
 		"--ca-sha256":             "--control-plane-root-certificate-sha256 HEX",
 	} {
 		t.Run(flag, func(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"fmt"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 )
 
 const (
@@ -26,8 +27,10 @@ const (
 		"  the model images and the node's data stay. Runs as root."
 	startUsage = "Usage: onprem-ai-node start\n" +
 		"  Starts the inference node service and the services beside it after onprem-ai-node stop, and starts them\n" +
-		"  again at every restart of this machine. It starts its models again from the configuration the control\n" +
-		"  plane last sent, also while the control plane cannot be reached, and connects to it when it can. Runs as root."
+		"  again at every restart of this machine. It takes the node's config file as it is now; a file with a mistake\n" +
+		"  starts nothing, and the command names the line. The node starts its models again from the configuration the\n" +
+		"  control plane last sent, also while the control plane cannot be reached, and connects to it when it can.\n" +
+		"  Runs as root."
 )
 
 func runStopCommand(settings config.Settings, args []string) int {
@@ -38,12 +41,14 @@ func runStopCommandWith(settings config.Settings, args []string, seams uninstall
 	return runMembershipCommand("stop", stopUsage, settings, args, seams, (*membershipCommand).stop)
 }
 
-func runStartCommand(settings config.Settings, args []string) int {
-	return runStartCommandWith(settings, args, uninstallSeams{})
+func runStartCommand(args []string) int {
+	return runStartCommandWith(args, uninstallSeams{})
 }
 
-func runStartCommandWith(settings config.Settings, args []string, seams uninstallSeams) int {
-	return runMembershipCommand("start", startUsage, settings, args, seams, (*membershipCommand).start)
+// runStartCommandWith runs start without loading the settings first: a mistake
+// in the configuration file is start's own answer.
+func runStartCommandWith(args []string, seams uninstallSeams) int {
+	return runCommandWithoutSettings("start", startUsage, args, seams, (*membershipCommand).start)
 }
 
 // stop is `onprem-ai-node stop`.
@@ -86,16 +91,25 @@ func (c *membershipCommand) start(args []string) (int, error) {
 		return code, err
 	}
 	ctx := context.Background()
+	report, err := install.SettingsReport(ctx)
+	if err != nil {
+		return installFailureExit(c.stderr, err)
+	}
+	if len(report.Mistakes) > 0 {
+		return c.refuse(operatormessage.Message{
+			What:  fmt.Sprintf("Nothing was started: the settings in %s cannot be used.", report.ConfigFile),
+			Cause: report.Mistakes,
+			Fix:   []string{"Correct the file", "Start the inference node: sudo onprem-ai-node start"},
+		}), nil
+	}
 	_, _ = fmt.Fprintln(c.stdout, "==> Starting the inference node services")
+	if err := install.RefreshServiceDefinition(); err != nil {
+		return installFailureExit(c.stderr, err)
+	}
 	if err := install.StartService(ctx); err != nil {
 		return installFailureExit(c.stderr, err)
 	}
-	_, _ = fmt.Fprintln(c.stdout, "==> Waiting for the inference node to answer its health endpoint")
-	if !install.WaitHealthy(ctx, install.ConfiguredHealthEndpoint(), 30) {
-		_, _ = fmt.Fprintf(c.stderr, "Error: the inference node service started but did not become healthy in time. The service log has the complete reason:\n%s",
-			install.ServiceLogExcerpt(ctx))
-		_, _ = fmt.Fprintf(c.stderr, "Error: check the log, fix the configuration at %s if it names a setting, and restart the service: sudo %s\n",
-			layout.EnvFile, layout.RestartCommand)
+	if !c.waitHealthy(ctx, install, layout) {
 		return 1, nil
 	}
 	_, _ = fmt.Fprintln(c.stdout, "Started: the inference node is running and healthy, and it starts again after a restart of this machine. "+

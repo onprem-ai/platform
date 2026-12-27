@@ -40,14 +40,14 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
 )
 
-const installUsage = "Usage: onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN\n" +
+const installUsage = "Usage: onprem-ai-node install --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN\n" +
 	"           [--release X.Y.Z[-rc.N] [--release-manifest-sha256 DIGEST]] [--software-release-url URL]\n" +
 	"           [--if-installed restart|reinstall|reset] [-y|--yes]\n" +
-	"       onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --join-token-file PATH [...]\n" +
+	"       onprem-ai-node install --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] --join-token-file PATH [...]\n" +
 	"  A run over a node that already joined a control plane needs no join token.\n" +
 	"  Over an installed node it asks what to do; --if-installed answers without asking.\n" +
 	"  An outbound proxy is given in the usual variables, HTTPS_PROXY and NO_PROXY. A first install saves them in the\n" +
-	"  configuration file; afterwards that file is where they change."
+	"  configuration file; afterwards they change there, and sudo onprem-ai-node config apply applies the change."
 
 // installRemovedFlags are the flags install no longer takes.
 var installRemovedFlags = joinRemovedFlags.with(removedFlags{
@@ -72,12 +72,12 @@ const (
 	softwareReleaseURLUsage = "where this inference node's software and its release manifests come from (a mirror); " +
 		"kept in the configuration file for later updates. License checks, model weights and Docker images do not use it " +
 		"(default https://get.onprem.ai)"
-	gatewayAddressUsage = "the control plane's gateway addresses that this inference node dials, one per control-plane machine, " +
+	controlPlaneAddressesUsage = "the addresses of the control plane that this inference node connects to, one per control-plane machine, " +
 		"comma-separated: HOST[:PORT][,HOST[:PORT]...], port 443 when none is given, an IPv6 address in brackets. " +
 		"Before joining, every address is checked against the root certificate the command pins: an address of " +
 		"another control plane stops the command before anything changes, and an address that cannot be reached " +
 		"is kept with a warning. The join goes through the first address that passes, and all of them are " +
-		"written to the configuration file as BOOTSTRAP_CONTROL_PLANE_ADDRESSES"
+		"written to the configuration file as CONTROL_PLANE_ADDRESSES"
 )
 
 // installSeams are the effects the install command's tests replace: the
@@ -145,7 +145,7 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	versionFlag := flags.String("release", "", releaseUsage)
 	manifestShaFlag := flags.String("release-manifest-sha256", "", releaseManifestSHA256Usage)
 	baseURLFlag := flags.String("software-release-url", "", softwareReleaseURLUsage)
-	controlPlaneFlag := flags.String("control-plane-gateway-address", "", gatewayAddressUsage)
+	controlPlaneFlag := flags.String("control-plane-addresses", "", controlPlaneAddressesUsage)
 	actionFlag := flags.String("if-installed", "", "what to do when an inference node is already installed here, without asking: "+
 		"restart (restart the service, change nothing else), "+
 		"reinstall (install the release again over the installed one, keeping its data), or "+
@@ -178,7 +178,7 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	if isRoot == nil {
 		isRoot = func() bool { return os.Geteuid() == 0 }
 	}
-	baseURL := settings.DistributionBaseURL
+	baseURL := settings.SoftwareReleaseURL
 	if *baseURLFlag != "" {
 		baseURL = *baseURLFlag
 	}
@@ -332,12 +332,12 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	if newExecutor == nil {
 		newExecutor = func(baseURL, installRoot, cacheDirectory string) *updater.Executor {
 			return &updater.Executor{
-				OutboundProxy:       outboundProxy,
-				DistributionBaseURL: baseURL,
-				InstallRoot:         installRoot,
-				CacheDirectory:      cacheDirectory,
-				Target:              target,
-				Progress:            func(stage, detail string) { _, _ = fmt.Fprintf(stdout, "==> %s: %s\n", stage, detail) },
+				OutboundProxy:      outboundProxy,
+				SoftwareReleaseURL: baseURL,
+				InstallRoot:        installRoot,
+				CacheDirectory:     cacheDirectory,
+				Target:             target,
+				Progress:           func(stage, detail string) { _, _ = fmt.Fprintf(stdout, "==> %s: %s\n", stage, detail) },
 			}
 		}
 	}

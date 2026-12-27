@@ -431,10 +431,10 @@ func TestProbeReportsAnAdmissionControlThatDoesNotAnswerAsNotRunning(t *testing.
 
 // TestTheBypassedReasonNamesTheOverrideToRemove: a node whose resolved socket
 // is not its admission control's is told which settings go around it and how
-// to restart, not that a service is stopped.
+// to apply the change, not that a service is stopped.
 func TestTheBypassedReasonNamesTheOverrideToRemove(t *testing.T) {
 	next := OperatorNextStep(reasonAdmissionControlBypassed)
-	for _, want := range []string{"DOCKER_HOST", "DOCKER_API_SOCKET_PATH", "restart"} {
+	for _, want := range []string{"DOCKER_HOST", "DOCKER_API_SOCKET_PATH"} {
 		if !strings.Contains(next, want) {
 			t.Fatalf("next step = %q, want it to name %q", next, want)
 		}
@@ -444,7 +444,7 @@ func TestTheBypassedReasonNamesTheOverrideToRemove(t *testing.T) {
 	}
 	// The node's unit is onprem-ai-inference-node; onprem-ai-node is the
 	// command, and no unit has that name.
-	if !strings.Contains(next, "systemctl restart onprem-ai-inference-node`") ||
+	if !strings.Contains(next, "sudo onprem-ai-node config apply`") ||
 		!strings.Contains(next, "/etc/onprem-ai/inference-node/config.env") {
 		t.Fatalf("next step = %q, want the node's real unit and its config file", next)
 	}

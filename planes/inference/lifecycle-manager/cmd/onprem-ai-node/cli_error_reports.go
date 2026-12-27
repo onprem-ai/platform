@@ -225,7 +225,7 @@ func buildCLIErrorReportWriter(
 		return nil, nil, err
 	}
 	inferenceNodeID, err := store.Initialize(
-		context.Background(), settings.ConfiguredInferenceNodeID, settings.BootstrapControlPlaneAddresses)
+		context.Background(), settings.ConfiguredInferenceNodeID, settings.ControlPlaneAddresses)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err

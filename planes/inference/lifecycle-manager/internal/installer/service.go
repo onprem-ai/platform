@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 )
 
 // configurationLine is one setting an installed inference node needs. A
@@ -31,9 +32,9 @@ const admissionControlSetting = "CONTAINER_ADMISSION_CONTROL_SOCKET_PATH"
 // requiredConfiguration is every setting an installed inference node needs,
 // derived from the layout: the one list both a new configuration file and
 // an existing one are written from, so a setting a later release needs is
-// never missing from a file an earlier release wrote. distributionBaseURL is
+// never missing from a file an earlier release wrote. softwareReleaseURL is
 // the download source this install used; the default service needs no line.
-func (i *Installer) requiredConfiguration(distributionBaseURL string) []configurationLine {
+func (i *Installer) requiredConfiguration(softwareReleaseURL string) []configurationLine {
 	lines := []configurationLine{
 		{key: "INFERENCE_NODE_DATA_DIRECTORY", value: i.layout.DataDirectory},
 		{key: "INFERENCE_NODE_CACHE_DIRECTORY", value: i.layout.CacheDirectory},
@@ -57,11 +58,11 @@ func (i *Installer) requiredConfiguration(distributionBaseURL string) []configur
 		}
 		lines = append(lines, configurationLine{key: "CONTAINER_ENGINE", value: string(engine)})
 	}
-	if resolved, _ := config.ResolveDistributionBaseURL(func(string) string { return distributionBaseURL }); resolved != config.DefaultDistributionBaseURL {
+	if resolved, _ := config.ResolveSoftwareReleaseURL(func(string) string { return softwareReleaseURL }); resolved != config.DefaultSoftwareReleaseURL {
 		// A mirror the node was installed from is where its later updates
 		// come from too; without the line they would go to the public
 		// service, which a site that needs a mirror cannot reach.
-		lines = append(lines, configurationLine{key: "DISTRIBUTION_BASE_URL", value: distributionBaseURL})
+		lines = append(lines, configurationLine{key: "SOFTWARE_RELEASE_URL", value: softwareReleaseURL})
 	}
 	return lines
 }
@@ -72,19 +73,19 @@ func (i *Installer) requiredConfiguration(distributionBaseURL string) []configur
 // setting it lacks is added, so a node installed by an earlier release gets
 // the settings this release needs. The one value an install replaces is the
 // control plane addresses, and only when the operator passed them
-// (--control-plane-gateway-address): the operator is stating where the node
+// (--control-plane-addresses): the operator is stating where the node
 // connects, and a stale address in the file is exactly what they correct.
 // The addresses are written comma-separated, in the given order, as
-// BOOTSTRAP_CONTROL_PLANE_ADDRESSES. proxyVariables are the proxy variables of
+// CONTROL_PLANE_ADDRESSES (SetControlPlaneAddresses). proxyVariables are the proxy variables of
 // the operator's shell, by upper-case name: a new file gets them, and an
 // existing one never does, because its proxy is the one in use. The return
 // says whether those addresses are now the file's.
-func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distributionBaseURL string, proxyVariables map[string]string) (applied bool, err error) {
+func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, softwareReleaseURL string, proxyVariables map[string]string) (applied bool, err error) {
 	if err := i.adoptLegacyConfiguration(); err != nil {
 		return false, err
 	}
 	path := i.path(i.layout.EnvFile)
-	required := i.requiredConfiguration(distributionBaseURL)
+	required := i.requiredConfiguration(softwareReleaseURL)
 	content, readErr := os.ReadFile(path) //nolint:gosec // the node's own configuration file, named by the layout
 	if readErr == nil {
 		i.say("Keeping the existing configuration at %s", i.layout.EnvFile)
@@ -106,14 +107,16 @@ func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distribut
 		return false, fmt.Errorf("could not create the configuration directory %s: %w", filepath.Dir(i.layout.EnvFile), err)
 	}
 	var b strings.Builder
-	b.WriteString("# The inference node service reads this file at startup.\n")
-	b.WriteString("# Change a value, then restart the service:\n")
-	fmt.Fprintf(&b, "#   %s\n\n", i.layout.RestartCommand)
+	b.WriteString("# The settings of the inference node on this machine. Change a value, then apply it:\n")
+	fmt.Fprintf(&b, "#   %s\n", operatormessage.ConfigApplyCommand)
+	b.WriteString("# Show every setting, also the ones that are not in this file:\n")
+	b.WriteString("#   sudo onprem-ai-node config show\n\n")
+	b.WriteString("# The control plane machines this inference node connects to, HOST[:PORT], comma-separated.\n")
+	b.WriteString("# The port is 443 when none is given.\n")
 	if len(controlPlaneAddresses) > 0 {
-		fmt.Fprintf(&b, "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=%s\n", strings.Join(controlPlaneAddresses, ","))
+		fmt.Fprintf(&b, "CONTROL_PLANE_ADDRESSES=%s\n", strings.Join(controlPlaneAddresses, ","))
 	} else {
-		b.WriteString("# The control plane machines this inference node connects to, comma-separated:\n")
-		b.WriteString("BOOTSTRAP_CONTROL_PLANE_ADDRESSES=192.168.0.250\n")
+		b.WriteString("CONTROL_PLANE_ADDRESSES=192.168.0.250\n")
 	}
 	for _, line := range required {
 		fmt.Fprintf(&b, "%s=%s\n", line.key, line.value)
@@ -141,26 +144,26 @@ func (i *Installer) addMissingConfiguration(path, content string, required []con
 			continue
 		}
 		if key, _, found := strings.Cut(trimmed, "="); found {
-			present[strings.TrimSpace(key)] = index
+			present[config.SettingOf(strings.TrimSpace(key))] = index
 		}
 	}
 	var added []string
-	retiredAddressRemoved := false
-	// A DISTRIBUTION_BASE_URL naming the retired default download address
+	retiredAddressRemoved := ""
+	// A SOFTWARE_RELEASE_URL naming the retired default download address
 	// goes: the node reads a missing line as the current default, and an
 	// address the operator meant as a mirror is any other one, kept.
-	if index, found := present["DISTRIBUTION_BASE_URL"]; found {
+	if index, found := present["SOFTWARE_RELEASE_URL"]; found {
 		_, value, _ := strings.Cut(strings.TrimSpace(lines[index]), "=")
-		if strings.TrimRight(strings.TrimSpace(value), "/") == config.RetiredDistributionBaseURL {
+		if strings.TrimRight(strings.TrimSpace(value), "/") == config.RetiredSoftwareReleaseURL {
+			retiredAddressRemoved = strings.TrimSpace(lines[index])
 			lines = append(lines[:index], lines[index+1:]...)
 			present = map[string]int{}
 			for position, existing := range lines {
 				trimmed := strings.TrimSpace(existing)
 				if key, _, found := strings.Cut(trimmed, "="); found && trimmed != "" && !strings.HasPrefix(trimmed, "#") {
-					present[strings.TrimSpace(key)] = position
+					present[config.SettingOf(strings.TrimSpace(key))] = position
 				}
 			}
-			retiredAddressRemoved = true
 		}
 	}
 	for _, line := range required {
@@ -169,7 +172,7 @@ func (i *Installer) addMissingConfiguration(path, content string, required []con
 			added = append(added, line.key)
 		}
 	}
-	if len(added) == 0 && !retiredAddressRemoved {
+	if len(added) == 0 && retiredAddressRemoved == "" {
 		return nil
 	}
 	if err := writeConfigurationFile(path, strings.Join(lines, "\n")+"\n"); err != nil {
@@ -178,10 +181,10 @@ func (i *Installer) addMissingConfiguration(path, content string, required []con
 	if len(added) > 0 {
 		i.say("Added the settings this release needs to %s: %s", i.layout.EnvFile, strings.Join(added, ", "))
 	}
-	if retiredAddressRemoved {
-		i.say("Removed DISTRIBUTION_BASE_URL=%s from %s: this inference node downloads its updates from %s, "+
-			"the same releases at their current address", config.RetiredDistributionBaseURL, i.layout.EnvFile,
-			config.DefaultDistributionBaseURL)
+	if retiredAddressRemoved != "" {
+		i.say("Removed %s from %s: this inference node downloads its updates from %s, "+
+			"the same releases at their current address", retiredAddressRemoved, i.layout.EnvFile,
+			config.DefaultSoftwareReleaseURL)
 	}
 	return nil
 }
@@ -252,9 +255,11 @@ func writeConfigurationFile(path, content string) error {
 }
 
 // SetControlPlaneAddresses points the configuration file at the control
-// plane machines at these addresses: the BOOTSTRAP_CONTROL_PLANE_ADDRESSES
+// plane machines at these addresses: the CONTROL_PLANE_ADDRESSES
 // line is replaced (or added) with the addresses comma-separated, in the given
-// order; every other line stays as the operator left it. Without a file it
+// order; every other line stays as the operator left it. A line with the
+// setting's earlier name keeps that name: an install that does not become
+// healthy goes back to the version before, which may know only that one. Without a file it
 // writes the first one. On macOS the service definition carries the addresses
 // too, so it is rewritten from the file.
 func (i *Installer) SetControlPlaneAddresses(controlPlaneAddresses []string) error {
@@ -271,19 +276,18 @@ func (i *Installer) SetControlPlaneAddresses(controlPlaneAddresses []string) err
 		return fmt.Errorf("could not read the configuration file %s: %w", i.layout.EnvFile, err)
 	}
 	value := strings.Join(controlPlaneAddresses, ",")
-	line := "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=" + value
 	lines := strings.Split(strings.TrimRight(string(content), "\n"), "\n")
 	replaced := false
 	var previous []string
 	for index, existing := range lines {
-		if found, ok := strings.CutPrefix(existing, "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="); ok {
+		if name, found, ok := strings.Cut(existing, "="); ok && config.SettingOf(name) == "CONTROL_PLANE_ADDRESSES" {
 			previous = append(previous, found)
-			lines[index] = line
+			lines[index] = name + "=" + value
 			replaced = true
 		}
 	}
 	if !replaced {
-		lines = append(lines, line)
+		lines = append(lines, "CONTROL_PLANE_ADDRESSES="+value)
 	}
 	if len(previous) == 1 && previous[0] == value {
 		i.say("The control plane addresses in %s are already %s", i.layout.EnvFile, value)
@@ -330,7 +334,7 @@ func (i *Installer) macOSServiceDefinition(env map[string]string) string {
 	fmt.Fprintf(&b, "    <string>%s</string>\n", xmlEscape(filepath.Join(i.layout.CurrentLink(), ProgramName)))
 	b.WriteString("    <string>run</string>\n  </array>\n")
 	b.WriteString("  <key>EnvironmentVariables</key>\n  <dict>\n")
-	for _, key := range []string{"BOOTSTRAP_CONTROL_PLANE_ADDRESSES", "INFERENCE_NODE_DATA_DIRECTORY", "INFERENCE_NODE_CACHE_DIRECTORY", "VMAGENT_EXECUTABLE", "DISTRIBUTION_BASE_URL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"} {
+	for _, key := range []string{"CONTROL_PLANE_ADDRESSES", "INFERENCE_NODE_DATA_DIRECTORY", "INFERENCE_NODE_CACHE_DIRECTORY", "VMAGENT_EXECUTABLE", "SOFTWARE_RELEASE_URL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"} {
 		if value := env[key]; value != "" {
 			fmt.Fprintf(&b, "    <key>%s</key><string>%s</string>\n", key, xmlEscape(value))
 		}

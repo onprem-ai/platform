@@ -144,7 +144,7 @@ func TestADownloadThatStopsSendingFails(t *testing.T) {
 		<-request.Context().Done()
 	}))
 	defer server.Close()
-	executor := &Executor{DistributionBaseURL: server.URL, InstallRoot: t.TempDir(), CacheDirectory: t.TempDir(),
+	executor := &Executor{SoftwareReleaseURL: server.URL, InstallRoot: t.TempDir(), CacheDirectory: t.TempDir(),
 		Target: RuntimeTarget(), stallLimit: 20 * time.Millisecond, retryDelay: time.Millisecond}
 	stalled, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

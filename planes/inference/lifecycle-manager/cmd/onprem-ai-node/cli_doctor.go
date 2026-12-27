@@ -117,7 +117,7 @@ func buildDoctorReport(
 	}
 	defer func() { _ = store.Close() }()
 	if _, err := store.Initialize(
-		ctx, settings.ConfiguredInferenceNodeID, settings.BootstrapControlPlaneAddresses); err != nil {
+		ctx, settings.ConfiguredInferenceNodeID, settings.ControlPlaneAddresses); err != nil {
 		return doctorReport{}, false, err
 	}
 
@@ -174,7 +174,7 @@ func buildDoctorReport(
 	platform := hardware.CurrentPlatform()
 	report := doctorReport{
 		Version:               settings.Version,
-		ControlPlaneAddresses: settings.BootstrapControlPlaneAddresses,
+		ControlPlaneAddresses: settings.ControlPlaneAddresses,
 		DatabasePath:          settings.InferenceNodeDatabasePath,
 		ComputeDeviceCount:    len(inventory.ComputeDevices),
 		Platform:              platform.DisplayName(),

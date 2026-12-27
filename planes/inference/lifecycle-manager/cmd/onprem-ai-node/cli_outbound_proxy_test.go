@@ -19,7 +19,7 @@ import (
 func (f *installFixture) runFromShell(t *testing.T, shell map[string]string, args ...string) int {
 	t.Helper()
 	f.shell = func(name string) string {
-		if name == "DISTRIBUTION_BASE_URL" {
+		if name == "SOFTWARE_RELEASE_URL" {
 			return f.distribution.URL
 		}
 		return shell[name]
@@ -61,7 +61,7 @@ func TestAFirstInstallUsesAndSavesTheShellsProxy(t *testing.T) {
 		proxy := tunnel.URL("proxyuser", "___probe___secret")
 		code := fixture.runFromShell(t, map[string]string{spelling("HTTPS_PROXY"): proxy, spelling("NO_PROXY"): "10.0.0.0/8"},
 			// "localhost." is not the loopback address the proxy rules always exempt.
-			"--control-plane-gateway-address", net.JoinHostPort("localhost.", port),
+			"--control-plane-addresses", net.JoinHostPort("localhost.", port),
 			"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint())
 		if code != 0 {
 			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
@@ -133,7 +133,7 @@ func TestAnInstalledNodeKeepsItsProxyAndSaysSo(t *testing.T) {
 			if code := fixture.runFromShell(t, shell, "--if-installed", action); code != 0 {
 				t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 			}
-			if !strings.Contains(fixture.stdout.String(), notUsed) || !strings.Contains(fixture.stdout.String(), "sudo systemctl restart onprem-ai-inference-node") {
+			if !strings.Contains(fixture.stdout.String(), notUsed) || !strings.Contains(fixture.stdout.String(), "sudo onprem-ai-node config apply") {
 				t.Fatalf("%s: stdout lacks %q:\n%s", action, notUsed, fixture.stdout.String())
 			}
 			if after := fixture.configuration(t); after != before {
@@ -200,7 +200,7 @@ func TestAFirstInstallThroughAProxyChecksTheEnginesOwn(t *testing.T) {
 				}
 				return scenario.facts, scenario.factsErr
 			}
-			code := fixture.runFromShell(t, map[string]string{"HTTPS_PROXY": proxy}, "--control-plane-gateway-address", "cp.example.com:8451")
+			code := fixture.runFromShell(t, map[string]string{"HTTPS_PROXY": proxy}, "--control-plane-addresses", "cp.example.com:8451")
 			said, refused := fixture.stdout.String(), fixture.stderr.String()
 			if strings.Contains(said+refused, "___probe___@") {
 				t.Fatalf("the sign-in is shown:\n%s%s", said, refused)

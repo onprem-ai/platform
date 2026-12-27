@@ -17,9 +17,9 @@ func doctorProxySettings(t *testing.T, httpsProxy, noProxy string, addresses ...
 		t.Fatal(err)
 	}
 	return config.Settings{
-		OutboundProxy:                  proxy,
-		BootstrapControlPlaneAddresses: addresses,
-		InferenceNodeDataDirectory:     t.TempDir(),
+		OutboundProxy:              proxy,
+		ControlPlaneAddresses:      addresses,
+		InferenceNodeDataDirectory: t.TempDir(),
 	}
 }
 

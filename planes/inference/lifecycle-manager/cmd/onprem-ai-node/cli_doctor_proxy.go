@@ -55,10 +55,10 @@ func doctorProxyOf(ctx context.Context, settings config.Settings) doctorProxyRow
 			row.NoProxy = &noProxy
 		}
 	}
-	if len(settings.BootstrapControlPlaneAddresses) == 0 {
+	if len(settings.ControlPlaneAddresses) == 0 {
 		return row
 	}
-	address := settings.BootstrapControlPlaneAddresses[0]
+	address := settings.ControlPlaneAddresses[0]
 	row.ControlPlaneAddress = &address
 	row.ThroughProxy = proxy.For(address) != nil
 	material, err := nodeidentity.In(settings.InferenceNodeDataDirectory).Load()

@@ -53,6 +53,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/nodeevents"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/nodeexclusivity"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/nodeidentity"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/publicaddress"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/reconciliation"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/replicajobs"
@@ -164,8 +165,16 @@ func main() {
 		}
 		os.Exit(runUninstallCommand(settings, os.Args[2:]))
 	}
+	// Both answer for the configuration file themselves, so neither needs its
+	// settings to load first.
+	if os.Args[1] == "config" {
+		os.Exit(runConfigCommand(os.Args[2:]))
+	}
+	if os.Args[1] == "start" {
+		os.Exit(runStartCommand(os.Args[2:]))
+	}
 	if os.Args[1] == "connect" || os.Args[1] == "disconnect" || os.Args[1] == "remove-data" ||
-		os.Args[1] == "stop" || os.Args[1] == "start" {
+		os.Args[1] == "stop" {
 		settings, err := loadCLISettings()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "\nError: %v\n", err)
@@ -178,8 +187,6 @@ func main() {
 			os.Exit(runDisconnectCommand(settings, os.Args[2:]))
 		case "stop":
 			os.Exit(runStopCommand(settings, os.Args[2:]))
-		case "start":
-			os.Exit(runStartCommand(settings, os.Args[2:]))
 		default:
 			os.Exit(runRemoveDataCommand(settings, os.Args[2:]))
 		}
@@ -242,14 +249,17 @@ func usage(output *os.File) {
 	// regardless, and a write to an already-failing stream has nowhere
 	// left to report.
 	_, _ = fmt.Fprint(output, `Usage:
-  onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN
+  onprem-ai-node install --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN
                          [--join-token-file PATH] [--release X.Y.Z[-rc.N] [--release-manifest-sha256 DIGEST]] [--software-release-url URL]
                          [--if-installed restart|reinstall|reset] [-y|--yes]
   onprem-ai-node run [--replace-running] [--join-token-file PATH]
   onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN | --join-token-file PATH
-                         [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
+                         [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
   onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
   onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [-y|--yes]
+  onprem-ai-node config apply
+  onprem-ai-node config check [--json]
+  onprem-ai-node config show [--json]
   onprem-ai-node stop
   onprem-ai-node start
   onprem-ai-node uninstall [--remove-data] [--dry-run] [-y|--yes] [--json]
@@ -268,7 +278,7 @@ func usage(output *os.File) {
 root by the one-line installer after it has placed a digest-verified copy of
 this program. Before it downloads anything it joins the control plane with the
 join token and the root certificate fingerprint from the control plane's
-Servers, Add Inference Node dialog. --control-plane-gateway-address names one
+Servers, Add Inference Node dialog. --control-plane-addresses names one
 control-plane machine or several, comma-separated; before the join, every
 address is checked against that root certificate, and an address of a
 different control plane stops the install before anything is installed. The
@@ -288,13 +298,13 @@ outbound connection to the control plane. One machine runs one inference
 node: a start refuses while another inference node process runs and names it;
 --replace-running stops that process first. With --join-token-file, a node
 that holds no certificate yet joins the control plane at
-BOOTSTRAP_CONTROL_PLANE_ADDRESSES first (the development launcher uses this).
+CONTROL_PLANE_ADDRESSES first (the development launcher uses this).
 
 'connect' joins this installed inference node to a control plane again, as
 root, with a new join token from Servers, Add Inference Node: after the
 control plane removed it (it comes back as the same inference node, with its
 history), or to move it to the control plane at
---control-plane-gateway-address (one address or several, comma-separated, each
+--control-plane-addresses (one address or several, comma-separated, each
 checked against the root certificate first, as 'install' does). It stops the
 service, joins, writes the addresses into the configuration file, starts the
 service, and waits up to a minute for the connection. With --remove-data it first tells the current
@@ -321,6 +331,13 @@ services beside it, the model containers, the engines started as processes
 and the GPU health monitoring container, so the GPUs are free. The node stays
 stopped, also after a restart of this machine, until 'start'. 'start' starts
 it again.
+
+'config' is for the settings of this inference node, in its config file
+/etc/onprem-ai/inference-node/config.env (macOS: /Library/Application
+Support/onprem.ai/inference-node.env), as root. 'config apply' checks the file
+and restarts the inference node service with it; 'config check' shows what that
+would change; 'config show' shows every setting in effect, where it comes from,
+and the edits that are not applied yet. 'check' and 'show' change nothing.
 
 'uninstall' removes the inference node's software from this machine, as root:
 it stops the services and every model the node runs, and removes the
@@ -412,7 +429,7 @@ func runNode(args []string) error {
 	// with the same join token file `onprem-ai-node install` takes: the launcher of a
 	// node that has no installer (a development checkout) hands it over.
 	joinTokenFileFlag := flags.String("join-token-file", "",
-		"join the control plane at BOOTSTRAP_CONTROL_PLANE_ADDRESSES first when this node holds no certificate yet; "+
+		"join the control plane at CONTROL_PLANE_ADDRESSES first when this node holds no certificate yet; "+
 			"a node that already joined leaves the file in place. Otherwise: "+joinTokenFileUsage)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -471,6 +488,10 @@ func runNode(args []string) error {
 		started = append(started, "release_candidate_version", version.ReleaseCandidateVersion)
 	}
 	logger.Info("starting the inference node service", started...)
+	for _, conflict := range config.EarlierNameConflicts(os.Getenv) {
+		logger.Warn("a setting has two values, under its earlier and its current name", "conflict", conflict,
+			"fix", "correct the config file, then run "+operatormessage.ConfigApplyCommand)
+	}
 	// Every outbound TLS connection trusts the folder as this process read
 	// it: a refused file is named once here, with its reason.
 	machineroots.Machine().Log(logger)
@@ -516,7 +537,7 @@ func runNode(args []string) error {
 	}()
 
 	inferenceNodeID, err := store.Initialize(
-		ctx, settings.ConfiguredInferenceNodeID, settings.BootstrapControlPlaneAddresses)
+		ctx, settings.ConfiguredInferenceNodeID, settings.ControlPlaneAddresses)
 	if err != nil {
 		return err
 	}
@@ -616,11 +637,11 @@ func runNode(args []string) error {
 	switch {
 	case updateInstallRoot != "":
 		updateExecutor := &updater.Executor{
-			OutboundProxy:       settings.OutboundProxy,
-			DistributionBaseURL: settings.DistributionBaseURL,
-			InstallRoot:         updateInstallRoot,
-			CacheDirectory:      settings.InferenceNodeCacheDirectory,
-			Target:              updater.RuntimeTarget(),
+			OutboundProxy:      settings.OutboundProxy,
+			SoftwareReleaseURL: settings.SoftwareReleaseURL,
+			InstallRoot:        updateInstallRoot,
+			CacheDirectory:     settings.InferenceNodeCacheDirectory,
+			Target:             updater.RuntimeTarget(),
 		}
 		// The node's identity is what it runs from: the release directory
 		// the current symlink names. An installed binary reports its exact
@@ -1358,7 +1379,7 @@ func runNode(args []string) error {
 	// The observed public address: the license server says which source
 	// address it saw, and every snapshot reports the latest answer. An
 	// air-gapped node never gets one and the Servers page says so.
-	publicAddressObserver := publicaddress.New(settings.DistributionBaseURL,
+	publicAddressObserver := publicaddress.New(settings.SoftwareReleaseURL,
 		settings.OutboundProxy.HTTPClient(publicaddress.RequestTimeout), logger)
 	client.SetObservedPublicAddressSource(publicAddressObserver.ObservedPublicAddress)
 	// The GPU health monitoring state this boot left: every snapshot reports

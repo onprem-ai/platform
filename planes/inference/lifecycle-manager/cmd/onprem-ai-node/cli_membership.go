@@ -39,12 +39,12 @@ import (
 )
 
 const (
-	connectUsage = "Usage: onprem-ai-node connect --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] [--dry-run]\n" +
+	connectUsage = "Usage: onprem-ai-node connect --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] [--dry-run]\n" +
 		"           Connects this inference node through another address of its control plane. It needs no join token\n" +
 		"           and keeps everything it holds.\n" +
-		"       onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]]\n" +
+		"       onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]]\n" +
 		"           [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]\n" +
-		"       onprem-ai-node connect --join-token-file PATH [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"
+		"       onprem-ai-node connect --join-token-file PATH [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"
 	disconnectUsage = "Usage: onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"
 	removeDataUsage = "Usage: onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [-y|--yes]\n" +
 		"  Stops this inference node and its running models, then removes everything it holds: its models, their\n" +
@@ -83,14 +83,8 @@ type membershipCommand struct {
 func runMembershipCommand(name, usage string, settings config.Settings, args []string, seams uninstallSeams,
 	work func(*membershipCommand, []string) (int, error),
 ) int {
-	command := &membershipCommand{name: name, usage: usage, settings: settings, seams: seams,
-		stdout: seams.stdout, stderr: seams.stderr}
-	if command.stdout == nil {
-		command.stdout = os.Stdout
-	}
-	if command.stderr == nil {
-		command.stderr = os.Stderr
-	}
+	command := &membershipCommand{name: name, usage: usage, settings: settings, seams: seams}
+	command.stdout, command.stderr = commandOutputs(seams)
 	return runCLICommandReportingTo("onprem-ai-node "+name, func() (int, error) {
 		return work(command, args)
 	}, func() (config.Settings, error) {
@@ -261,7 +255,7 @@ func (c *membershipCommand) removeData(args []string) (int, error) {
 		return 0, nil
 	}
 	_, _ = fmt.Fprintln(c.stdout, "    The inference node service stays stopped. To join a control plane, open it, go to Servers, Add Inference Node, "+
-		"and run the command it shows here (sudo onprem-ai-node connect --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] "+
+		"and run the command it shows here (sudo onprem-ai-node connect --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] "+
 		"--control-plane-root-certificate-sha256 HEX --join-token TOKEN).")
 	if run.inventory.inferenceNodeID != "" {
 		_, _ = fmt.Fprintf(c.stdout, "    The control plane this node was connected to still lists inference node %s until it is removed there: Servers, the node's menu, Remove.\n",
@@ -344,7 +338,7 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 	flags := flag.NewFlagSet("onprem-ai-node connect", flag.ContinueOnError)
 	var options uninstallOptions
 	join := registerJoinFlags(flags)
-	controlPlaneAddress := flags.String("control-plane-gateway-address", "", gatewayAddressUsage+"; without it, the configured addresses stay")
+	controlPlaneAddress := flags.String("control-plane-addresses", "", controlPlaneAddressesUsage+"; without it, the configured addresses stay")
 	wipe := flags.Bool("remove-data", false, removeDataFlagUsage+". It runs before the join")
 	flags.BoolVar(&options.resetIdentity, "reset-identity", false, resetIdentityUsage+" (with --remove-data)")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "print what would happen and change nothing; a join token file is not read")
@@ -547,7 +541,7 @@ func (c *membershipCommand) memberAddress(ctx context.Context, material *nodeide
 // writes: the flag's, or the configured ones when the flag is not given.
 func (c *membershipCommand) connectAddresses(flagValue string) ([]string, error) {
 	if strings.TrimSpace(flagValue) == "" {
-		return c.settings.BootstrapControlPlaneAddresses, nil
+		return c.settings.ControlPlaneAddresses, nil
 	}
 	return parseControlPlaneFlag(flagValue)
 }

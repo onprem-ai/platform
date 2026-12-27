@@ -52,7 +52,7 @@ func newMembershipFixture(t *testing.T) *membershipFixture {
 	}))
 	t.Cleanup(fixture.readiness.Close)
 	envPath := filepath.Join(fixture.root, fixture.layout.EnvFile)
-	if err := os.WriteFile(envPath, []byte("# kept by the operator\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES="+fake.Address()+
+	if err := os.WriteFile(envPath, []byte("# kept by the operator\nCONTROL_PLANE_ADDRESSES="+fake.Address()+
 		"\nINFERENCE_NODE_DATA_DIRECTORY="+fixture.layout.DataDirectory+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,9 @@ func (f *membershipFixture) seams() uninstallSeams {
 
 func (f *membershipFixture) settings() config.Settings {
 	return config.Settings{
-		InferenceNodeDataDirectory:     f.dataDir,
-		InferenceNodeDatabasePath:      filepath.Join(f.dataDir, "inference-node.sqlite"),
-		BootstrapControlPlaneAddresses: []string{f.fake.Address()},
+		InferenceNodeDataDirectory: f.dataDir,
+		InferenceNodeDatabasePath:  filepath.Join(f.dataDir, "inference-node.sqlite"),
+		ControlPlaneAddresses:      []string{f.fake.Address()},
 	}
 }
 
@@ -540,7 +540,7 @@ func (f *membershipFixture) assertOnlyTheAddressChanged(t *testing.T, address st
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="+address+"\n") {
+	if !strings.Contains(string(content), "CONTROL_PLANE_ADDRESSES="+address+"\n") {
 		t.Fatalf("configuration:\n%s", content)
 	}
 	if f.persistedID(t) != f.nodeID {
@@ -556,7 +556,7 @@ func (f *membershipFixture) assertOnlyTheAddressChanged(t *testing.T, address st
 func TestConnectWithoutATokenChangesTheAddress(t *testing.T) {
 	fixture := newMembershipFixture(t)
 	moved := fixture.movedControlPlane(t)
-	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-gateway-address", moved.Address()); code != 0 {
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", moved.Address()); code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
 	fixture.assertOnlyTheAddressChanged(t, moved.Address())
@@ -573,7 +573,7 @@ func TestConnectWithATokenKeepsANodeThatIsStillAMember(t *testing.T) {
 	moved.AddJoinToken("___probe___token")
 	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
 		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(),
-		"--control-plane-gateway-address", moved.Address()); code != 0 {
+		"--control-plane-addresses", moved.Address()); code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
 	fixture.assertOnlyTheAddressChanged(t, moved.Address())
@@ -586,7 +586,7 @@ func TestConnectWithATokenKeepsANodeThatIsStillAMember(t *testing.T) {
 // the node is not even stopped.
 func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {
 	fixture := newMembershipFixture(t)
-	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-gateway-address", "127.0.0.1:1"); code != 1 {
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", "127.0.0.1:1"); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || len(fixture.runner.calls) != 0 {
@@ -605,14 +605,14 @@ func TestConnectMovesTheNodeToAnotherControlPlane(t *testing.T) {
 	// before), so the existing id is accepted.
 	other.RemoveInferenceNode(fixture.nodeID)
 	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
-		"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-gateway-address", other.Address()); code != 0 {
+		"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-addresses", other.Address()); code != 0 {
 		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 	}
 	content, err := os.ReadFile(filepath.Join(fixture.root, fixture.layout.EnvFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES="+other.Address()+"\n") ||
+	if !strings.Contains(string(content), "CONTROL_PLANE_ADDRESSES="+other.Address()+"\n") ||
 		!strings.Contains(string(content), "# kept by the operator") {
 		t.Fatalf("configuration:\n%s", content)
 	}
@@ -655,7 +655,7 @@ func TestConnectJoinsThroughTheConfiguredForwardProxy(t *testing.T) {
 	address := net.JoinHostPort("localhost.", port)
 	settings := fixture.settings()
 	settings.OutboundProxy = proxy
-	settings.BootstrapControlPlaneAddresses = []string{address}
+	settings.ControlPlaneAddresses = []string{address}
 	fixture.stdout.Reset()
 	fixture.stderr.Reset()
 	if code := runConnectCommandWith(settings, []string{"--join-token", "___probe___token",
@@ -686,7 +686,7 @@ func TestConnectWithWipeJoinsAnotherControlPlaneAsANewNode(t *testing.T) {
 	other.AddJoinToken("___probe___token")
 	fixture.connected = true
 	if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
-		"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-gateway-address", other.Address()); code != 0 {
+		"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-addresses", other.Address()); code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 	}
 	if leaves := fixture.fake.Leaves(); len(leaves) != 1 || leaves[0] != fixture.nodeID {

@@ -104,8 +104,8 @@ func parseAll(texts []string) ([]string, error) {
 }
 
 // ParseList reads a comma-separated list of control-plane addresses, the
-// spelling the install and connect commands' --control-plane-gateway-address
-// and the configuration file's BOOTSTRAP_CONTROL_PLANE_ADDRESSES share
+// spelling the install and connect commands' --control-plane-addresses
+// and the configuration file's CONTROL_PLANE_ADDRESSES share
 // ("10.0.0.5,10.0.0.6:8443,[fd00::10]"). Every entry is read by parse, in the
 // given order; empty entries (a trailing comma) are skipped, and an address
 // given twice is kept once, where it first appears. A list that names no

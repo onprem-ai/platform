@@ -72,8 +72,8 @@ func sayIgnoredShellProxy(stdout io.Writer, configured *outboundproxy.Proxy, get
 		kept = configured.Address()
 	}
 	_, _ = fmt.Fprintf(stdout, "==> %s not used: this inference node keeps the proxy saved in %s (%s).\n"+
-		"    To change it, edit HTTPS_PROXY and NO_PROXY in that file, then run sudo %s\n",
-		named, layout.EnvFile, kept, layout.RestartCommand)
+		"    To change it, edit HTTPS_PROXY and NO_PROXY in that file, then run %s\n",
+		named, layout.EnvFile, kept, operatormessage.ConfigApplyCommand)
 }
 
 // checkEngineProxy compares the container engine's own proxy with the one a

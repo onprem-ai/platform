@@ -190,7 +190,7 @@ type joinRequest struct {
 func joinControlPlane(ctx context.Context, request joinRequest) (string, error) {
 	if request.controlPlaneAddress == "" {
 		return "", &installer.Failure{Code: "control-plane-address-missing", Expected: true, Message: "" +
-			"joining a control plane needs its addresses: pass --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] " +
+			"joining a control plane needs its addresses: pass --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] " +
 			"as the command from Servers, Add Inference Node shows it."}
 	}
 	previous, err := previousIdentity(ctx, request)
@@ -412,9 +412,9 @@ func joinBeforeRunning(settings config.Settings, joinTokenFile string) error {
 	if joined {
 		return nil
 	}
-	if len(settings.BootstrapControlPlaneAddresses) == 0 {
+	if len(settings.ControlPlaneAddresses) == 0 {
 		return &installer.Failure{Code: "control-plane-address-missing", Expected: true, Message: "" +
-			"joining a control plane needs its address: set BOOTSTRAP_CONTROL_PLANE_ADDRESSES."}
+			"joining a control plane needs its address: set CONTROL_PLANE_ADDRESSES."}
 	}
 	empty := ""
 	credentials, err := joinFlags{joinToken: &empty, caSHA256: &empty, joinTokenFile: &joinTokenFile}.credentials()
@@ -429,7 +429,7 @@ func joinBeforeRunning(settings config.Settings, joinTokenFile string) error {
 		return fmt.Errorf("could not create the inference node's data directory %s: %w", settings.InferenceNodeDataDirectory, err)
 	}
 	_, err = joinControlPlane(context.Background(), joinRequest{
-		controlPlaneAddress: settings.BootstrapControlPlaneAddresses[0],
+		controlPlaneAddress: settings.ControlPlaneAddresses[0],
 		credentials:         *credentials,
 		dataDirectory:       settings.InferenceNodeDataDirectory,
 		databasePath:        settings.InferenceNodeDatabasePath,

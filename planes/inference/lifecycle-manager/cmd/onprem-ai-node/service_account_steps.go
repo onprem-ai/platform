@@ -172,13 +172,13 @@ type controlPlaneAddressesStepInput struct {
 
 // releaseStepInput names an executor and, for an install, the release pin.
 type releaseStepInput struct {
-	DistributionBaseURL string         `json:"distribution_base_url"`
-	InstallRoot         string         `json:"install_root"`
-	CacheDirectory      string         `json:"cache_directory"`
-	Target              string         `json:"target"`
-	Release             string         `json:"release"`
-	ManifestSHA256      string         `json:"manifest_sha256"`
-	OutboundProxy       proxyStepInput `json:"outbound_proxy"`
+	SoftwareReleaseURL string         `json:"distribution_base_url"`
+	InstallRoot        string         `json:"install_root"`
+	CacheDirectory     string         `json:"cache_directory"`
+	Target             string         `json:"target"`
+	Release            string         `json:"release"`
+	ManifestSHA256     string         `json:"manifest_sha256"`
+	OutboundProxy      proxyStepInput `json:"outbound_proxy"`
 }
 
 // proxyStepInput is the forward proxy of the command that starts a step: the
@@ -298,12 +298,12 @@ func (input releaseStepInput) executor(stdout io.Writer) (*updater.Executor, err
 		return nil, err
 	}
 	return &updater.Executor{
-		OutboundProxy:       proxy,
-		DistributionBaseURL: input.DistributionBaseURL,
-		InstallRoot:         input.InstallRoot,
-		CacheDirectory:      input.CacheDirectory,
-		Target:              input.Target,
-		Progress:            func(stage, detail string) { _, _ = fmt.Fprintf(stdout, "==> %s: %s\n", stage, detail) },
+		OutboundProxy:      proxy,
+		SoftwareReleaseURL: input.SoftwareReleaseURL,
+		InstallRoot:        input.InstallRoot,
+		CacheDirectory:     input.CacheDirectory,
+		Target:             input.Target,
+		Progress:           func(stage, detail string) { _, _ = fmt.Fprintf(stdout, "==> %s: %s\n", stage, detail) },
 	}, nil
 }
 

@@ -21,7 +21,7 @@ func earlierAdmissionControl(t *testing.T, root string, layout Layout) (unitFile
 		unitFile: "[Unit]\nDescription=onprem.ai docker admission control\n",
 		program:  "#!/bin/sh\n",
 		socket:   "",
-		envFile: "# the operator's comment\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
+		envFile: "# the operator's comment\nCONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
 			"DOCKER_ADMISSION_CONTROL_SOCKET_PATH=/run/onprem-ai/docker-admission-control.sock\nHTTPS_PROXY=http://proxy.invalid:3128\n",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -61,7 +61,7 @@ func TestTheEarlierAdmissionControlServiceIsStoppedAndRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "# the operator's comment\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
+	want := "# the operator's comment\nCONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
 		"CONTAINER_ADMISSION_CONTROL_SOCKET_PATH=/run/onprem-ai/container-admission-control.sock\nHTTPS_PROXY=http://proxy.invalid:3128\n"
 	if string(content) != want {
 		t.Fatalf("the configuration file =\n%s\nwant the earlier line replaced in place and every other line kept:\n%s", content, want)

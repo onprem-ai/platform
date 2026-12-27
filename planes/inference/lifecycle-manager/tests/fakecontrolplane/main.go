@@ -7,7 +7,7 @@
 // way it joins a control plane:
 //
 //	go run ./tests/fakecontrolplane --port 18443 --join-token ___probe___token
-//	sudo onprem-ai-node connect --control-plane-gateway-address 127.0.0.1:18443 \
+//	sudo onprem-ai-node connect --control-plane-addresses 127.0.0.1:18443 \
 //	  --join-token ___probe___token --control-plane-root-certificate-sha256 HEX
 //
 // Like a control-plane machine's inference port, the one port serves every

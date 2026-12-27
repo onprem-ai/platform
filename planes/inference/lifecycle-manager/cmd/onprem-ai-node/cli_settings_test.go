@@ -22,7 +22,7 @@ func TestOperatorCommandsReadTheInstalledConfigurationFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(envFile, []byte(
-		"INFERENCE_NODE_DATA_DIRECTORY=/srv/node\nDISTRIBUTION_BASE_URL=https://mirror.example\n"), 0o600); err != nil {
+		"INFERENCE_NODE_DATA_DIRECTORY=/srv/node\nSOFTWARE_RELEASE_URL=https://mirror.example\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := loadCLISettingsFrom("linux", root, func(string) string { return "" }, io.Discard)
@@ -32,8 +32,8 @@ func TestOperatorCommandsReadTheInstalledConfigurationFile(t *testing.T) {
 	if settings.InferenceNodeDataDirectory != "/srv/node" {
 		t.Fatalf("data directory = %q, want the installed node's /srv/node", settings.InferenceNodeDataDirectory)
 	}
-	if settings.DistributionBaseURL != "https://mirror.example" {
-		t.Fatalf("distribution = %q, want the configured mirror", settings.DistributionBaseURL)
+	if settings.SoftwareReleaseURL != "https://mirror.example" {
+		t.Fatalf("distribution = %q, want the configured mirror", settings.SoftwareReleaseURL)
 	}
 }
 

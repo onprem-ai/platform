@@ -25,6 +25,10 @@ import (
 // space more than the longest of the fixed keywords, so their text aligns.
 const keywordColumn = 9
 
+// ConfigApplyCommand is the command that applies an edit of the inference
+// node's configuration file: every message that asks for an edit ends with it.
+const ConfigApplyCommand = "sudo onprem-ai-node config apply"
+
 // Message is one operator message in the layout's parts.
 type Message struct {
 	// What says what failed, in one short sentence.

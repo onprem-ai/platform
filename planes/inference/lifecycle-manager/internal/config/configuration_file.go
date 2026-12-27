@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
@@ -50,32 +51,12 @@ func legacyFallbackWarning(path, legacyPath string) string {
 		legacyPath, path, legacyPath, path)
 }
 
-// ReadConfigurationFile reads an inference node's configuration file: the
-// first value of every KEY=value line. Comment lines never match, and
-// everything after the first '=' is the value. A missing file reads as
-// empty with no error; any other read failure is returned with the path.
+// ReadConfigurationFile is the values of an inference node's configuration file,
+// by the names this release uses (parseConfigurationFile). A missing file reads
+// as empty with no error; any other read failure is returned with the path.
 func ReadConfigurationFile(path string) (map[string]string, error) {
-	values := map[string]string{}
-	content, err := os.ReadFile(path) //nolint:gosec // the installed node's own configuration file, named by the installation layout
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return values, nil
-		}
-		return values, err
-	}
-	for _, line := range strings.Split(string(content), "\n") {
-		if strings.HasPrefix(line, "#") {
-			continue
-		}
-		key, value, found := strings.Cut(line, "=")
-		if !found {
-			continue
-		}
-		if _, seen := values[key]; !seen {
-			values[key] = value
-		}
-	}
-	return values, nil
+	file, err := LoadConfigurationFile(path)
+	return file.Values, err
 }
 
 // withConfigurationFile is getenv backed by the installed node's
@@ -93,7 +74,7 @@ func ReadConfigurationFile(path string) (map[string]string, error) {
 // nothing else, so a command that took the shell's proxy would test, or join
 // through, a route the inference node does not take.
 func withConfigurationFile(path string, getenv func(string) string) (lookup func(string) string, proxySource outboundproxy.Source, err error) {
-	values, err := ReadConfigurationFile(path)
+	file, err := LoadConfigurationFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, proxySource, fmt.Errorf(
@@ -102,16 +83,24 @@ func withConfigurationFile(path string, getenv func(string) string) (lookup func
 		}
 		return nil, proxySource, fmt.Errorf("could not read this inference node's configuration file %s: %w", path, err)
 	}
+	if file.namesConflict != "" {
+		return nil, proxySource, errors.New(operatormessage.Message{
+			What:  fmt.Sprintf("The configuration file %s gives one setting two values.", path),
+			Cause: []string{file.namesConflict},
+			Fix:   []string{"Correct the file", "Apply it: " + operatormessage.ConfigApplyCommand},
+		}.String())
+	}
 	proxySource = outboundproxy.ConfigurationFile
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+	if !file.Exists {
 		proxySource = outboundproxy.Shell
 	}
+	getenv = withEarlierNames(getenv)
 	return func(name string) string {
 		if value := getenv(name); strings.TrimSpace(value) != "" &&
 			(proxySource == outboundproxy.Shell || !isProxyVariable(name)) {
 			return value
 		}
-		return values[name]
+		return file.Values[name]
 	}, proxySource, nil
 }
 

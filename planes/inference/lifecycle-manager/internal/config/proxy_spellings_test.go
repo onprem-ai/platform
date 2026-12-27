@@ -66,7 +66,7 @@ func TestTwoSpellingsWithDifferentValuesAreAConfigurationErrorNamingBoth(t *test
 		}
 		message := err.Error()
 		for _, want := range []string{variable, lower, "Cause:", "Fix:", "/etc/onprem-ai/inference-node/config.env",
-			"sudo systemctl restart onprem-ai-inference-node"} {
+			"sudo onprem-ai-node config apply"} {
 			if !strings.Contains(message, want) {
 				t.Fatalf("%s: the refusal lacks %q:\n%s", variable, want, message)
 			}

@@ -367,7 +367,7 @@ func defect(code, format string, args ...any) *Failure {
 // Options is one install's operator input.
 type Options struct {
 	// ControlPlaneAddresses are the control plane machines the operator named
-	// (--control-plane-gateway-address), host:port, in the given order.
+	// (--control-plane-addresses), host:port, in the given order.
 	ControlPlaneAddresses []string
 	// Arguments is the command line exactly as invoked, for the run header.
 	Arguments string

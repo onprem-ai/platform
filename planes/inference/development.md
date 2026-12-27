@@ -61,7 +61,7 @@ Inspect or stop a detached session with:
 To start only the inference node against an existing control plane:
 
 ```sh
-./dev/run-dev.sh --inference-node-only --control-plane-gateway-address 192.168.0.240
+./dev/run-dev.sh --inference-node-only --control-plane-addresses 192.168.0.240
 ```
 
 This skips Docker entirely; the inference node's health and status endpoints stay on its socket.
@@ -83,7 +83,7 @@ Start the lifecycle manager with a host-local database; its health and status so
 ```sh
 INFERENCE_NODE_DATA_DIRECTORY="$(cd ../../.. && pwd)/.dev-runtime/planes/inference" \
 INFERENCE_NODE_DATABASE_PATH="$(cd ../../.. && pwd)/.dev-runtime/planes/inference/inference-node.sqlite" \
-BOOTSTRAP_CONTROL_PLANE_ADDRESSES="127.0.0.1:443" \
+CONTROL_PLANE_ADDRESSES="127.0.0.1:443" \
 INFERENCE_NODE_DISPLAY_NAME="$(hostname)" \
 ../../../.dev-runtime/run-dev/lifecycle-manager/onprem-ai-node run
 ```

@@ -283,7 +283,7 @@ func enrollmentRefusal(address, previousInferenceNodeID string, err error) *Fail
 			return &Failure{Code: CodeInferenceNodeStillMember, Expected: true, Message: fmt.Sprintf(
 				"This machine is still inference node %s of the control plane at %s, so it needs no join. "+
 					"To connect it through another address, run sudo onprem-ai-node connect "+
-					"--control-plane-gateway-address HOST[:PORT]; it keeps its data. (Add Inference Node on "+
+					"--control-plane-addresses HOST[:PORT]; it keeps its data. (Add Inference Node on "+
 					"Servers is for a machine that is no member.)", previousInferenceNodeID, address)}
 		}
 		return &Failure{Code: CodePreviousInferenceNodeNotRemoved, Expected: true, Message: fmt.Sprintf(

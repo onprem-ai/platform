@@ -1,7 +1,6 @@
 package controlplane
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -101,11 +100,9 @@ type Updater struct {
 	previous string
 	work     string
 	// databaseDump is the dump taken before the migrations; empty before them.
-	databaseDump string
-	// databaseUpdated says that the new release's migrations are committed.
-	databaseUpdated bool
-	logFile         *os.File
-	composeSHA256   string
+	databaseDump  string
+	logFile       *os.File
+	composeSHA256 string
 	// dataMove is what this update moved out of the install directory into
 	// the data folder; dataMovedBack says it was moved back.
 	dataMove      DataMove
@@ -402,9 +399,17 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	}
 	u.databaseDump = dump
 	u.log("Saved the database to %s; the newest %d saves are kept.", dump, DatabaseDumpsKept)
+	// Kept here and not only by the switch: once the database is updated, going
+	// back needs nothing that can still fail.
+	if err := u.Machine.KeepPreviousRelease(u.Layout); err != nil {
+		return u.stopBefore(Unexpected("previous-release-not-kept", fmt.Sprintf(
+			"The files of %s could not be kept for going back (%v), so nothing was changed and it keeps serving. Report this message.",
+			u.previousOr("the running release"), err)))
+	}
 	// The new release's init step, against the running database, before any of
 	// its services start: migrations only add, so the running release keeps
-	// working on the migrated database. The status names the dump before the
+	// working on the migrated database. It changes everything or nothing, so an
+	// update stops here with the database as it was. The status names the dump before the
 	// migrations begin, so an update that stops from here on without its
 	// outcome has its database put back (RecoverInterruptedUpdate); without
 	// that record the migrations do not run.
@@ -412,6 +417,9 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		return u.stopBefore(Unexpected("update-status-not-written", fmt.Sprintf(
 			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
 			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release"))))
+	}
+	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
+		return u.stopBefore(err)
 	}
 	// The init step's own lines name the schema revisions it applied and the
 	// one it ended at, so the update's log says what changed in the database.
@@ -421,26 +429,15 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	_, err = u.Stack.RunOnce(ctx, next, "init", nil, lines)
 	lines.flush()
 	if err != nil {
-		failure := Unexpected("migration-failed", fmt.Sprintf(
+		return u.stopBefore(Unexpected("migration-failed", fmt.Sprintf(
 			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %s",
-			release.Name, u.previousOr("the running release"), databaseUpdateReason(err)))
-		if u.databaseUpdated {
-			// The init step does more after its migrations, and that failed.
-			return u.stopAfterDatabaseUpdate(ctx, release, false, failure)
-		}
-		return u.stopBefore(failure)
-	}
-	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
-		return u.stopAfterDatabaseUpdate(ctx, release, false, err)
+			release.Name, u.previousOr("the running release"), databaseUpdateReason(err))))
 	}
 
 	u.composeSHA256 = fmt.Sprintf("%x", sha256.Sum256(composeFile))
 	u.status(PhaseSwitching, "", fmt.Sprintf("Switching the control plane to %s; the page reconnects in a moment.", release.Name))
 	if err := u.switchRelease(composeFile, release); err != nil {
-		current, _ := u.Machine.ReadFile(u.Layout.ComposeFile())
-		return u.stopAfterDatabaseUpdate(ctx, release, bytes.Equal(current, composeFile), Unexpected("release-not-switched", fmt.Sprintf(
-			"The update to %s was stopped, because its files could not be put in place (%v). %s keeps serving. Report this message.",
-			release.Name, err, u.previousOr("The running release"))))
+		return u.rollBack(ctx, release, fmt.Errorf("its files could not be put in place: %w", err))
 	}
 
 	u.status(PhaseVerifying, "", fmt.Sprintf("Waiting for %s to report healthy.", release.Name))
@@ -493,41 +490,6 @@ func (u *Updater) rollBack(ctx context.Context, release Release, reason error) e
 	u.keepStartDiagnostics("failed-start", release.Name, reason)
 	failed, _ := u.Machine.ReadFile(u.Layout.ComposeFile())
 	_ = u.Machine.WriteFile(filepath.Join(u.work, "compose.failed.yaml"), failed, 0o644)
-	if err := u.startPreviousRelease(ctx, release, release.Name+" did not become healthy", true, reason); err != nil {
-		return err
-	}
-	return u.stop(PhaseRolledBack, CauseUnexpected, fmt.Sprintf(
-		"%s did not become healthy, so the control plane went back to %s, which is serving again with the database as it was before the update. %s said: %v",
-		release.Name, u.previousOr("the previous release"), release.Name, reason))
-}
-
-// stopAfterDatabaseUpdate stops an update that failed after its database update
-// and before the new release started. The release that serves works on the
-// updated database only until its next start, which refuses it: it is started
-// again on the database as it was before the update. switched says that
-// compose.yaml is the new release's already.
-func (u *Updater) stopAfterDatabaseUpdate(ctx context.Context, release Release, switched bool, reason error) error {
-	u.log("%v Going back to the database as it was before the update.", reason)
-	if err := u.startPreviousRelease(ctx, release, fmt.Sprintf("The update to %s stopped after its database update", release.Name), switched, reason); err != nil {
-		return err
-	}
-	return u.stopBeforeSaying(reason, fmt.Sprintf("%v %s was started again on the database as it was before the update; changes made in the control plane while the update ran are not kept.",
-		reason, u.previousOr("The release before")))
-}
-
-// startPreviousRelease starts the release before the update again, with its own
-// files and its own database. what is what went wrong with the update, for the
-// message of a step that fails.
-func (u *Updater) startPreviousRelease(ctx context.Context, release Release, what string, switched bool, reason error) error {
-	if !switched {
-		// The release before still serves. Its files go back first: when even that
-		// fails (a full disk), it is left running.
-		if err := u.putBackGeneratedFiles(); err != nil {
-			return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-				"%s, and the generated files of %s could not be put back (%v). It keeps serving, but its next start refuses the updated database. Remove the cause (a full disk?), then start the update again, or restore the save %s as the guide Backing up and restoring says. %s said: %v",
-				what, u.previousOr("the previous release"), err, u.Machine.displayPath(u.databaseDump), release.Name, reason))
-		}
-	}
 	// The previous release refuses a database a newer one migrated: the
 	// database goes back to the save taken before the migrations, before the
 	// previous release starts. The new release's services are stopped first,
@@ -535,43 +497,43 @@ func (u *Updater) startPreviousRelease(ctx context.Context, release Release, wha
 	// them uses the database while it is replaced.
 	if u.databaseDump != "" {
 		if err := u.Stack.StopStack(ctx); err != nil {
-			return u.databaseNotPutBack(release, what, fmt.Errorf("the services could not be stopped first: %w", err), reason)
+			return u.databaseNotPutBack(release, fmt.Errorf("the services of %s could not be stopped first: %w", release.Name, err), reason)
 		}
 	}
 	// The release before keeps its data in the install directory: it goes
 	// back there, with the new release's services stopped, which use it.
 	if err := u.moveDataBack(ctx, true); err != nil {
 		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-			"%s, and its data could not be moved back to %s for %s (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
-			what, u.Layout.Directory, u.previousOr("the previous release"), err, release.Name, reason))
+			"%s did not become healthy, and its data could not be moved back to %s for %s (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
+			release.Name, u.Layout.Directory, u.previousOr("the previous release"), err, release.Name, reason))
 	}
 	// The release before runs with its own generated files, as it wrote them:
 	// a newer release's file may lack a line it reads.
 	if err := u.putBackGeneratedFiles(); err != nil {
 		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-			"%s, and the generated files of %s could not be put back (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
-			what, u.previousOr("the previous release"), err, release.Name, reason))
+			"%s did not become healthy, and the generated files of %s could not be put back (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
+			release.Name, u.previousOr("the previous release"), err, release.Name, reason))
 	}
-	if switched {
-		if err := u.Machine.ReturnToPreviousRelease(u.Layout); err != nil {
-			return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-				"%s, and putting the previous control plane back failed (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
-				what, err, release.Name, reason))
-		}
+	if err := u.Machine.ReturnToPreviousRelease(u.Layout); err != nil {
+		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
+			"%s did not become healthy, and putting the previous control plane back failed (%v). Run onprem-ai-ctl install on this machine; your data is kept. %s said: %v",
+			release.Name, err, release.Name, reason))
 	}
 	if u.databaseDump != "" {
 		if err := putBackDatabase(ctx, u.Machine, u.Stack, u.databaseDump); err != nil {
-			return u.databaseNotPutBack(release, what, err, reason)
+			return u.databaseNotPutBack(release, err, reason)
 		}
 		u.log("Put the database back to how it was before the update (%s).", u.databaseDump)
 	}
 	if err := u.Stack.StartAndWaitHealthy(ctx, installed, nil, UpdateHealthTimeout, u.logWriter()); err != nil {
 		u.keepStartDiagnostics("failed-start-of-the-previous-release", u.previousOr("the previous release"), err)
 		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-			"%s, and going back to %s did not become healthy either. Run onprem-ai-ctl install on this machine to reinstall the control plane; your data is kept. The update said: %v. Going back said: %v",
-			what, u.previousOr("the previous release"), reason, err))
+			"%s did not become healthy, and going back to %s did not become healthy either. Run onprem-ai-ctl install on this machine to reinstall the control plane; your data is kept. The update said: %v. Going back said: %v",
+			release.Name, u.previousOr("the previous release"), reason, err))
 	}
-	return nil
+	return u.stop(PhaseRolledBack, CauseUnexpected, fmt.Sprintf(
+		"%s did not become healthy, so the control plane went back to %s, which is serving again with the database as it was before the update. %s said: %v",
+		release.Name, u.previousOr("the previous release"), release.Name, reason))
 }
 
 // keepStartDiagnostics keeps what every service said when a start of this
@@ -643,10 +605,10 @@ func (u *Updater) removeOlderStartDiagnostics() {
 
 // databaseNotPutBack stops a rollback whose database could not be put back:
 // the previous release is not started on a database it refuses.
-func (u *Updater) databaseNotPutBack(release Release, what string, err, reason error) error {
+func (u *Updater) databaseNotPutBack(release Release, err, reason error) error {
 	return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
-		"%s, and the database could not be put back to how it was before the update (%v). The save is %s; restore it as the guide Backing up and restoring says, then run sudo onprem-ai-ctl start. %s said: %v",
-		what, errorreportsCrop(err.Error(), 300), u.Machine.displayPath(u.databaseDump), release.Name, errorreportsCrop(reason.Error(), 300)))
+		"%s did not become healthy, and the database could not be put back to how it was before the update (%v). The save is %s; restore it as the guide Backing up and restoring says, then run sudo onprem-ai-ctl start. %s said: %v",
+		release.Name, errorreportsCrop(err.Error(), 300), u.Machine.displayPath(u.databaseDump), release.Name, errorreportsCrop(reason.Error(), 300)))
 }
 
 // switchRelease makes the release the installed one: its compose file and
@@ -658,18 +620,15 @@ func (u *Updater) switchRelease(composeFile []byte, release Release) error {
 	})
 }
 
-// stopBefore stops an update before the switch: the release before serves as it
-// did.
-func (u *Updater) stopBefore(err error) error { return u.stopBeforeSaying(err, err.Error()) }
-
-func (u *Updater) stopBeforeSaying(err error, message string) error {
+// stopBefore stops an update before the switch: nothing was changed.
+func (u *Updater) stopBefore(err error) error {
 	_ = os.Remove(u.Machine.path(u.Layout.NextComposeFile()))
 	cause := CauseUnexpected
 	var failure *Failure
 	if errors.As(err, &failure) && failure.IsExpected {
 		cause = CauseExpected
 	}
-	return u.stop(PhaseFailed, cause, message)
+	return u.stop(PhaseFailed, cause, err.Error())
 }
 
 func (u *Updater) stop(phase, cause, message string) error {
@@ -749,18 +708,10 @@ var databaseBusyPattern = regexp.MustCompile(`The database is busy: attempt (\d+
 // (database_busy_message, same file).
 const databaseStayedBusy = "The database stayed busy"
 
-// databaseUpdatedLine begins what the new release's init step says once its
-// migrations are committed (planes/control/backend/control_plane/initialize.py).
-const databaseUpdatedLine = "The database schema is now at revision"
-
-// databaseUpdateLine logs one line of the init step, shows on the Updates page
-// when it waits for a busy database, and remembers that the migrations are
-// committed.
+// databaseUpdateLine logs one line of the init step, and shows on the Updates
+// page when it waits for a busy database.
 func (u *Updater) databaseUpdateLine(release Release, line string) {
 	u.log("%s", line)
-	if strings.Contains(line, databaseUpdatedLine) {
-		u.databaseUpdated = true
-	}
 	if attempt := databaseBusyPattern.FindStringSubmatch(line); attempt != nil {
 		u.status(PhaseMigrating, "", fmt.Sprintf(
 			"Updating the database for %s: the database is busy, attempt %s of %s; the control plane keeps serving.", release.Name, attempt[1], attempt[2]))

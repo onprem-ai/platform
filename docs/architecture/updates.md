@@ -110,8 +110,14 @@ locked against every other use, and PostgreSQL keeps each lock until the transac
 ends. So a request that has read a table makes the update wait, and every new query
 on that table then waits behind the update.
 
-- **All pending migrations run in one transaction.** It is applied completely or not
-  at all: the previous release refuses to start on a database that is partly updated.
+- **The whole init step is one transaction:** the pending migrations, the check of the
+  schema, the API gateway's database role and the root certificate. It is applied
+  completely or not at all, because the previous release refuses to start on a database
+  that a newer release updated.
+- **What can fail comes before it.** The images are there, the addresses are read from
+  the database, and the files of the previous release are kept. After it, only the
+  switch and the start of the new release can fail, and both go back the same way: the
+  previous release starts again with the database as it was saved before the update.
 - **A short wait, then again from the start.** An attempt waits 500 ms for a lock (the
   last 5 of 20 attempts: 2 s), rolls everything back when it does not get it, and
   runs again after 1, 2, 4, 8 and then 10 seconds, each varied at random. After about

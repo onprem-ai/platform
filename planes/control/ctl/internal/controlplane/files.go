@@ -666,6 +666,25 @@ type OnDemandImage struct {
 	Digest    string `json:"digest"`
 }
 
+// KeepPreviousRelease keeps the installed pair (compose file and record) as the
+// previous one. Nothing is kept on a machine without a release.
+func (m Machine) KeepPreviousRelease(layout Layout) error {
+	current, err := m.ReadFile(layout.ComposeFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not read the running compose file: %w", err)
+	}
+	if err := m.WriteFile(layout.PreviousComposeFile(), current, 0o644); err != nil {
+		return err
+	}
+	if record, err := m.ReadFile(layout.ReleaseFile()); err == nil {
+		return m.WriteFile(layout.PreviousReleaseFile(), record, 0o644)
+	}
+	return nil
+}
+
 // SwitchRelease makes release the installed one. The current pair (compose
 // file and record) is first kept as the previous pair, then the new compose
 // file and the new record are renamed into place, each written durably
@@ -679,17 +698,8 @@ func (m Machine) SwitchRelease(layout Layout, composeFile []byte, record Release
 	if err != nil {
 		return err
 	}
-	if current, err := m.ReadFile(layout.ComposeFile()); err == nil {
-		if err := m.WriteFile(layout.PreviousComposeFile(), current, 0o644); err != nil {
-			return err
-		}
-		if currentRecord, err := m.ReadFile(layout.ReleaseFile()); err == nil {
-			if err := m.WriteFile(layout.PreviousReleaseFile(), currentRecord, 0o644); err != nil {
-				return err
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("could not read the running compose file: %w", err)
+	if err := m.KeepPreviousRelease(layout); err != nil {
+		return err
 	}
 	if err := m.WriteFile(layout.ComposeFile(), composeFile, 0o644); err != nil {
 		return err

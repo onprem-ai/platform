@@ -467,63 +467,15 @@ func TestABusyDatabaseShowsTheAttemptWhileTheUpdateWaits(t *testing.T) {
 	}
 }
 
-// TestAnInitStepThatFailsAfterItsMigrationsHasTheDatabasePutBack: the release
-// before would refuse the migrated database at its next start.
-func TestAnInitStepThatFailsAfterItsMigrationsHasTheDatabasePutBack(t *testing.T) {
-	const committed = "INFO [control_plane.initialize] The database schema is now at revision 0142_probe."
-	for name, scenario := range map[string]struct {
-		said    string
-		putBack bool
-	}{
-		"after them":                   {said: committed + "\n___probe___ the schema differs", putBack: true},
-		"before they were committed":   {said: "Applying 2 schema revision(s)\n___probe___ a migration"},
-		"with nothing left to migrate": {said: "The database schema is already at revision 0142_probe; nothing to apply.\n___probe___ the role"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			updater, machine, docker, sha := installedForUpdate(t)
-			docker.Answer = func(operation string) string {
-				if operation == "run init" {
-					return scenario.said + "\n"
-				}
-				return ""
-			}
-			docker.Fail = func(operation string) error {
-				if strings.HasPrefix(operation, "run init") {
-					return errors.New("docker compose exited with 1: " + scenario.said)
-				}
-				return nil
-			}
-
-			err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
-
-			var failure *UpdateFailure
-			if !errors.As(err, &failure) || failure.Phase != PhaseFailed || !strings.Contains(failure.Message, "___probe___") {
-				t.Fatalf("want a failed update that says why, got %v", err)
-			}
-			if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") {
-				t.Error("the release was switched")
-			}
-			if restored := docker.Ran(restoreCall); restored != scenario.putBack {
-				t.Errorf("the database was put back: %v, want %v: %v", restored, scenario.putBack, docker.Calls)
-			}
-			if lost := strings.Contains(failure.Message, "changes made in the control plane while the update ran are not kept"); lost != scenario.putBack {
-				t.Errorf("the message %q", failure.Message)
-			}
-			if scenario.putBack {
-				callOrder(t, docker, "run init", "stop", "start postgres", restoreCall, "start")
-			}
-		})
-	}
-}
-
 func TestADatabaseThatStayedBusyFailsWithItsOwnMessageOnly(t *testing.T) {
 	updater, machine, docker, sha := installedForUpdate(t)
 	const stayedBusy = "The database stayed busy, so its update was not applied. Nothing was changed.\nCause: ___probe___-session\nFix: 1. Start the update again."
+	answer := docker.Answer
 	docker.Answer = func(operation string) string {
 		if operation == "run init" {
 			return busyLine + "\n" + stayedBusy
 		}
-		return ""
+		return answer(operation)
 	}
 	docker.Fail = func(operation string) error {
 		if strings.HasPrefix(operation, "run init") {

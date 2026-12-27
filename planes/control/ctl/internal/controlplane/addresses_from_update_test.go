@@ -89,7 +89,7 @@ func TestAnUpdateMovesTheAddressesIntoTheConfigFile(t *testing.T) {
 	if err := updater.Update(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	callOrder(t, docker, "run init", "run edge-certificate-writer python -m "+storedAddressesModule, "start")
+	callOrder(t, docker, "run edge-certificate-writer python -m "+storedAddressesModule, "run init", "start")
 	layout := updater.Layout
 	if config := machine.read(t, layout.AdministratorConfigFile()); !strings.HasPrefix(config, "# ours\nNODE_CONNECT_ADDRESS=10.0.4.10\nMINIMUM_TLS_VERSION_INFERENCE_PORT=1.3\n") ||
 		!strings.HasSuffix(config, "\nAPI_ADDRESS=ai.example.com\n") {
@@ -204,9 +204,9 @@ func TestAnUpdateThatGoesBackMovesNoAddress(t *testing.T) {
 	}
 }
 
-// TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch: it must not
+// TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheDatabaseUpdate: it must not
 // lose them.
-func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
+func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheDatabaseUpdate(t *testing.T) {
 	for name, answer := range map[string]string{"no answer": "", "not JSON": `{"addresses_come_from`, "no host": `{"api_gateway_public_base_url": "https://"}`} {
 		t.Run(name, func(t *testing.T) {
 			updater, machine, docker, request := updateFromTheReleaseBefore(t, answer)
@@ -218,9 +218,10 @@ func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
 				!strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") {
 				t.Errorf("message %q, calls %v", failure.Message, docker.Calls)
 			}
-			// The release before refuses the database of the new one at its next
-			// start, so the database is put back before the update ends.
-			callOrder(t, docker, "run init", "stop", "start postgres", restoreCall, "start")
+			// Nothing to put back: the database is not updated yet.
+			if docker.Ran("run init") || slices.Contains(docker.Calls, "stop") {
+				t.Errorf("calls %q", docker.Calls)
+			}
 			if status := readStatus(t, machine, updater.Layout); status.Phase != PhaseFailed || machine.Exists(updater.Layout.AddressesFromUpdateFile()) {
 				t.Errorf("status %+v", status)
 			}
@@ -228,50 +229,29 @@ func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
 	}
 }
 
-// TestAnUpdateThatCannotSwitchPutsTheDatabaseBack: the switch keeps the release
-// before first, and here that already fails.
-func TestAnUpdateThatCannotSwitchPutsTheDatabaseBack(t *testing.T) {
+// TestAnUpdateThatCannotSwitchGoesBack: the same way as one whose services do
+// not become healthy.
+func TestAnUpdateThatCannotSwitchGoesBack(t *testing.T) {
 	updater, machine, docker, request := updateFromTheReleaseBefore(t, strings.ReplaceAll(addressesInDatabase, "\n", " "))
 	layout := updater.Layout
-	services := machine.read(t, layout.SettingsFile())
-	if err := os.MkdirAll(filepath.Join(machine.Path(layout.PreviousComposeFile()), "in the way"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	var failure *UpdateFailure
-	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed {
-		t.Fatalf("want an update that stopped, got %v", err)
-	}
-	callOrder(t, docker, "run init", "run edge-certificate-writer", "stop", "start postgres", restoreCall, "start")
-	if !strings.Contains(failure.Message, "4.5.0 keeps serving") || !strings.Contains(machine.read(t, layout.ComposeFile()), "4.5.0") ||
-		machine.read(t, layout.SettingsFile()) != services || machine.Exists(layout.AddressesFromUpdateFile()) {
-		t.Errorf("message %q", failure.Message)
-	}
-}
-
-// TestAnUpdateThatCannotPutItsFilesBackLeavesTheReleaseRunning: with a full
-// disk, stopping first would leave nothing that serves.
-func TestAnUpdateThatCannotPutItsFilesBackLeavesTheReleaseRunning(t *testing.T) {
-	updater, machine, docker, request := updateFromTheReleaseBefore(t, "")
-	settings := machine.Path(updater.Layout.SettingsFile())
+	services, answer := machine.read(t, layout.SettingsFile()), docker.Answer
 	docker.Answer = func(operation string) string {
-		if strings.Contains(operation, storedAddressesModule) {
-			if err := errors.Join(os.Remove(settings), os.MkdirAll(filepath.Join(settings, "in the way"), 0o755)); err != nil {
+		if operation == "run init" {
+			next := machine.Path(layout.NextComposeFile())
+			if err := errors.Join(os.Remove(next), os.MkdirAll(filepath.Join(next, "in the way"), 0o755)); err != nil {
 				t.Error(err)
 			}
 		}
-		return ""
+		return answer(operation)
 	}
 	var failure *UpdateFailure
-	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed {
-		t.Fatalf("want an update that stopped, got %v", err)
+	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseRolledBack {
+		t.Fatalf("want an update that went back, got %v", err)
 	}
-	if slices.Contains(docker.Calls, "stop") || slices.Contains(docker.Calls, "start") {
-		t.Errorf("the release before was stopped: %q", docker.Calls)
-	}
-	for _, want := range []string{"It keeps serving", "restore the save ", testRequestID} {
-		if !strings.Contains(failure.Message, want) {
-			t.Errorf("the message lacks %q: %s", want, failure.Message)
-		}
+	callOrder(t, docker, "run edge-certificate-writer", "run init", "stop", "start postgres", restoreCall, "start")
+	if !strings.Contains(failure.Message, "its files could not be put in place") || !strings.Contains(machine.read(t, layout.ComposeFile()), "4.5.0") ||
+		machine.read(t, layout.SettingsFile()) != services || machine.Exists(layout.AddressesFromUpdateFile()) {
+		t.Errorf("message %q", failure.Message)
 	}
 }
 

@@ -7,28 +7,30 @@ built with. The compose file starts the backend only after it exited cleanly:
 a failed migration stops the start, and during an update the previous backend
 keeps serving.
 
-Four guarantees beyond ``alembic upgrade head``:
+Guarantees beyond ``alembic upgrade head``:
 
+- **Everything or nothing.** The migrations, the check of the schema, the API gateway's
+  database role and the root certificate are one transaction. A step that fails leaves
+  the database as it was, so the previous release still starts on it.
 - **One migrator at a time.** A PostgreSQL advisory lock, held for the whole
   run on the connection the migrations use, serializes two init steps started
   at once. The second waits, then finds the database already at head.
 - **Never downward.** A database whose revision this build does not know was
   migrated by a newer release. This step refuses with both versions and the
   next step, and changes nothing.
-- **It gives way to the control plane that still serves.** All pending revisions run in
-  one transaction, which keeps every table lock until it ends. A lock it cannot get
-  within a short time ends the attempt: everything is rolled back, and the whole upgrade
-  runs again after a pause (``migrate_giving_way``). One transaction, not one per
-  revision: a half migrated database is one the previous release refuses to start on.
+- **It gives way to the control plane that still serves.** The transaction keeps every
+  table lock until it ends. A lock it cannot get within a short time ends the attempt:
+  everything is rolled back, and the whole step runs again after a pause
+  (``initialize_giving_way``).
 - **What happened, logged.** The revisions it is about to apply and the one it
   ends at, so the init container's log says what a start actually did.
 
-Then **the root certificate** (docs/architecture/certificate-management.md), made when no
+**The root certificate** (docs/architecture/certificate-management.md) is made when no
 active one exists, its key encrypted under the configuration encryption key.
 Control-plane backend instances only read it, so two instances starting at once never
 race to make one.
 
-Then **the API gateway's database role** (``control_plane.api_gateway_database_role``):
+**The API gateway's database role** (``control_plane.api_gateway_database_role``):
 on PostgreSQL, the role is created when missing, its password set from the secret file
 the orchestrator provides, and its privileges made exactly the columns the gateway
 reads, on every run, after the migrations, so a release whose gateway reads more gets
@@ -55,7 +57,7 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker
 
 from control_plane.api_gateway_database_role import (
     API_GATEWAY_DATABASE_ROLE,
@@ -74,10 +76,6 @@ logger = logging.getLogger("control_plane.initialize")
 MIGRATION_ADVISORY_LOCK_KEY = 0x6F6E7072656D6169
 
 ALEMBIC_INI = Path(__file__).resolve().parents[1] / "alembic.ini"
-
-#: The advisory lock key the API gateway role's transaction takes, so two init steps
-#: started at once never both create the role (the ASCII bytes of "apigwrol").
-API_GATEWAY_ROLE_ADVISORY_LOCK_KEY = 0x6170696777726F6C
 
 #: How long each attempt at the upgrade waits for one table lock, in milliseconds; the
 #: number of entries is the number of attempts. Every query on a table queues behind a
@@ -168,7 +166,7 @@ def pending_revisions(connection: sa.Connection, script: ScriptDirectory) -> lis
 def migrate(
     connection: sa.Connection, config: Config, lock_timeout_milliseconds: int | None = None
 ) -> None:
-    """Refuse a newer database, log the plan, upgrade, log the result.
+    """Refuse a newer database, log the plan, upgrade, in the caller's transaction.
 
     With ``lock_timeout_milliseconds`` (PostgreSQL), a table lock the upgrade cannot get
     in that time ends it."""
@@ -193,33 +191,43 @@ def migrate(
         )
     config.attributes["connection"] = connection
     command.upgrade(config, "head")
-    connection.commit()
-    logger.info("The database schema is now at revision %s.", current_revision(connection))
 
 
-def migrate_under_lock(
-    connection: sa.Connection, config: Config, lock_timeout_milliseconds: int | None = None
+async def initialize(
+    connection: AsyncConnection, config: Config, lock_timeout_milliseconds: int | None = None
 ) -> None:
-    """`migrate` inside the advisory lock (PostgreSQL; other engines have no second migrator)."""
-    if connection.dialect.name != "postgresql":
-        migrate(connection, config)
-        return
-    logger.info("Waiting for the database migration lock.")
-    connection.execute(
-        sa.text("SELECT pg_advisory_lock(:key)"), {"key": MIGRATION_ADVISORY_LOCK_KEY}
-    )
-    connection.commit()
-    try:
-        migrate(connection, config, lock_timeout_milliseconds)
-    finally:
-        # A failed migration leaves an aborted transaction; roll it back so the
-        # unlock can run. Closing the connection would release the lock too, but
-        # the explicit unlock keeps the lock's lifetime visible here.
-        connection.rollback()
-        connection.execute(
-            sa.text("SELECT pg_advisory_unlock(:key)"), {"key": MIGRATION_ADVISORY_LOCK_KEY}
+    """The whole step in one transaction, inside the advisory lock (PostgreSQL; other
+    engines have no second init step)."""
+    is_postgresql = connection.dialect.name == "postgresql"
+    if is_postgresql:
+        logger.info("Waiting for the database migration lock.")
+        await connection.execute(
+            sa.text("SELECT pg_advisory_lock(:key)"), {"key": MIGRATION_ADVISORY_LOCK_KEY}
         )
-        connection.commit()
+        await connection.commit()
+    try:
+        await connection.run_sync(migrate, config, lock_timeout_milliseconds)
+        # A migration edited in place after a database applied it leaves the
+        # revision numbers lined up with the columns wrong; refuse that state here
+        # instead of letting the backend fail on it at its first query.
+        await verify_database_schema(connection)
+        if is_postgresql:
+            await prepare_api_gateway_database_role(connection)
+        await prepare_certificates(connection)
+        await connection.commit()
+    finally:
+        # A failure leaves an aborted transaction; roll it back so the unlock can
+        # run. Closing the connection would release the lock too, but the explicit
+        # unlock keeps the lock's lifetime visible here.
+        await connection.rollback()
+        if is_postgresql:
+            await connection.execute(
+                sa.text("SELECT pg_advisory_unlock(:key)"), {"key": MIGRATION_ADVISORY_LOCK_KEY}
+            )
+            await connection.commit()
+    logger.info(
+        "The database schema is at revision %s.", await connection.run_sync(current_revision)
+    )
 
 
 def is_lock_contention(error: DBAPIError) -> bool:
@@ -306,10 +314,10 @@ class LockContention(BaseModel):
     blockers: str
 
 
-async def _attempt_migration(
+async def _attempt(
     database_engine: AsyncEngine, config: Config, lock_timeout_milliseconds: int
 ) -> LockContention | None:
-    """One attempt at the whole upgrade: None when the database is at head, or why it
+    """One attempt at the whole step: None when the database is ready, or why it
     gave way (rolled back, nothing changed). Every other failure raises."""
     async with database_engine.connect() as connection:
         process_id = (await connection.execute(sa.text("SELECT pg_backend_pid()"))).scalar_one()
@@ -317,7 +325,7 @@ async def _attempt_migration(
         blockers = Blockers()
         async with _watching_blockers(database_engine, process_id, blockers):
             try:
-                await connection.run_sync(migrate_under_lock, config, lock_timeout_milliseconds)
+                await initialize(connection, config, lock_timeout_milliseconds)
             except DBAPIError as error:
                 if not is_lock_contention(error):
                     raise
@@ -337,22 +345,22 @@ def database_busy_message(attempts: int, contention: LockContention) -> str:
     )
 
 
-async def migrate_giving_way(database_engine: AsyncEngine, config: Config) -> None:
-    """The upgrade, run again from the start when a table lock it needs is taken.
+async def initialize_giving_way(database_engine: AsyncEngine, config: Config) -> None:
+    """The step, run again from the start when a table lock it needs is taken.
 
     On PostgreSQL every attempt is one transaction with a lock timeout
     (``MIGRATION_LOCK_TIMEOUTS_MILLISECONDS``). The migration lock is given back between
     two attempts: another init step may finish the upgrade meanwhile, and the next
-    attempt then finds nothing to apply. The control plane's updater reads the
+    attempt then finds no revision to apply. The control plane's updater reads the
     "The database is busy" line to show the attempt on the Updates page
     (planes/control/ctl/internal/controlplane/update.go, databaseBusyPattern)."""
     if database_engine.dialect.name != "postgresql":
         async with database_engine.connect() as connection:
-            await connection.run_sync(migrate_under_lock, config)
+            await initialize(connection, config)
         return
     attempts = len(MIGRATION_LOCK_TIMEOUTS_MILLISECONDS)
     for attempt, lock_timeout in enumerate(MIGRATION_LOCK_TIMEOUTS_MILLISECONDS, start=1):
-        contention = await _attempt_migration(database_engine, config, lock_timeout)
+        contention = await _attempt(database_engine, config, lock_timeout)
         if contention is None:
             return
         if attempt == attempts:
@@ -370,24 +378,21 @@ async def migrate_giving_way(database_engine: AsyncEngine, config: Config) -> No
         await asyncio.sleep(pause)
 
 
-async def prepare_certificates(database_sessions: async_sessionmaker[AsyncSession]) -> None:
-    """The root certificate when none exists."""
-    root = await ensure_root(database_sessions)
+async def prepare_certificates(connection: AsyncConnection) -> None:
+    """The root certificate when none exists, in the caller's transaction."""
+    root = await ensure_root(
+        async_sessionmaker(
+            connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+        )
+    )
     logger.info("The control plane's root certificate is %s.", root.sha256_fingerprint)
 
 
-async def prepare_api_gateway_database_role(database_engine: AsyncEngine) -> None:
-    """The API gateway's read-only role with its grants, in one transaction under an
-    advisory lock. PostgreSQL only: SQLite has no roles."""
-    if database_engine.dialect.name != "postgresql":
-        return
+async def prepare_api_gateway_database_role(connection: AsyncConnection) -> None:
+    """The API gateway's read-only role with its grants, in the caller's transaction.
+    PostgreSQL only: SQLite has no roles."""
     password = await asyncio.to_thread(api_gateway_database_password)
-    async with database_engine.begin() as connection:
-        await connection.execute(
-            sa.text("SELECT pg_advisory_xact_lock(:key)"),
-            {"key": API_GATEWAY_ROLE_ADVISORY_LOCK_KEY},
-        )
-        await apply_api_gateway_database_role(connection, password)
+    await apply_api_gateway_database_role(connection, password)
     logger.info(
         "The API gateway's database role %s can read exactly the columns it reads.",
         API_GATEWAY_DATABASE_ROLE,
@@ -395,14 +400,7 @@ async def prepare_api_gateway_database_role(database_engine: AsyncEngine) -> Non
 
 
 async def run(database_engine: AsyncEngine) -> None:
-    config = alembic_config()
-    await migrate_giving_way(database_engine, config)
-    # A migration edited in place after a database applied it leaves the
-    # revision numbers lined up with the columns wrong; refuse that state here
-    # instead of letting the backend fail on it at its first query.
-    await verify_database_schema(database_engine)
-    await prepare_api_gateway_database_role(database_engine)
-    await prepare_certificates(async_sessionmaker(database_engine, expire_on_commit=False))
+    await initialize_giving_way(database_engine, alembic_config())
 
 
 def main() -> None:

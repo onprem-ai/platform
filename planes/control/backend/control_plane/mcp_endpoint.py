@@ -333,7 +333,8 @@ def _input_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dic
     """The operation's input: the request body's schema, or the query parameters as
     the properties of one object -- closed either way, so an argument the route does
     not take is named as a mistake instead of being dropped."""
-    body = operation.get("requestBody", {}).get("content", {}).get("application/json")
+    request_body = operation.get("requestBody", {})
+    body = request_body.get("content", {}).get("application/json")
     if body is not None:
         schema = _resolve_references(body["schema"], definitions, frozenset())
         if schema.get("type") == "object":
@@ -341,7 +342,8 @@ def _input_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dic
         return {
             "type": "object",
             "properties": {"body": schema},
-            "required": ["body"],
+            # A route that also takes no body at all runs without one here too.
+            "required": ["body"] if request_body.get("required") else [],
             "additionalProperties": False,
         }
     properties: dict[str, Any] = {}
@@ -2054,7 +2056,8 @@ class ControlPlaneMcpServer:
             )
         request_headers = dict(credential_headers)
         if operation.has_body:
-            body = arguments["body"] if set(arguments) == {"body"} else arguments
+            wrapped = set(operation.input_schema["properties"]) == {"body"}
+            body = arguments.get("body") if wrapped else arguments
             response = await self._client.request(
                 operation.method, operation.path, json=body, headers=request_headers
             )

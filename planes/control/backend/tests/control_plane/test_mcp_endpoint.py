@@ -573,6 +573,19 @@ async def test_a_tool_carries_the_routes_permissions_and_refusal_text(harness) -
     assert "Administrator" in refusal["detail"]
 
 
+async def test_an_operation_that_needs_no_body_takes_a_call_without_one(harness) -> None:
+    """Its description says "send {} or no body", and an agent that sent none was told that
+    'body' is required. Refused here by the route itself, for the account's role."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    call = {"operation": "outbound_proxy_check_destinations"}
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        for arguments in ({}, {"arguments": {}}, {"arguments": {"body": {}}}):
+            result = await client.call_tool("config_change", {**call, **arguments})
+            assert json.loads(_text_of(result))["status"] == 403, _text_of(result)
+
+
 async def test_an_unknown_tool_is_refused_with_where_to_look(harness) -> None:
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)

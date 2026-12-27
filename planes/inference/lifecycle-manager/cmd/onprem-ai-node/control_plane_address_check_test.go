@@ -96,7 +96,7 @@ func TestEveryAddressIsClassifiedAgainstThePinnedRoot(t *testing.T) {
 	for index, testCase := range cases {
 		addresses[index] = testCase.address
 	}
-	checks := checkControlPlaneAddresses(context.Background(), addresses, pinned.Fingerprint(), nil)
+	checks := checkControlPlaneAddresses(context.Background(), addresses, controlPlaneAddressesCheck{pinnedRootFingerprint: pinned.Fingerprint()}.check)
 	for index, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			check := checks[index]

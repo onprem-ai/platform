@@ -350,16 +350,17 @@ func Redacted(proxyURL *url.URL) string {
 	return RedactSetting(proxyURL.String())
 }
 
-// RedactSetting is a proxy setting as written (with or without a scheme)
-// without its credentials, for a setting that may not parse: the node's
-// redaction removes the user information of a URL, and a setting written
-// without a scheme ("user:password@host:3128") has everything before its
-// last @ replaced.
+// RedactSetting is a proxy setting as written, with or without a scheme, without
+// its credentials: everything between the scheme and the last @ is replaced. The
+// setting may not parse, and a password that nobody encoded can hold a slash, a
+// space or an @, so no rule about what a password looks like is used.
 func RedactSetting(value string) string {
-	if !strings.Contains(value, "://") {
-		if at := strings.LastIndex(value, "@"); at >= 0 {
-			return redaction.Redacted + "@" + value[at+1:]
+	if at := strings.LastIndex(value, "@"); at >= 0 {
+		scheme := ""
+		if end := strings.Index(value, "://"); end >= 0 && end < at {
+			scheme = value[:end+len("://")]
 		}
+		return scheme + redaction.Redacted + "@" + redaction.RedactSensitiveText(value[at+1:], redaction.DefaultTextLimit)
 	}
 	return redaction.RedactSensitiveText(value, redaction.DefaultTextLimit)
 }

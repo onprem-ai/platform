@@ -492,6 +492,48 @@ func (s *Store) ReplaceControlPlaneAddresses(ctx context.Context, addresses []st
 	return nil
 }
 
+// PreferControlPlaneAddresses makes the given addresses the ones this node dials
+// first, as bootstrap addresses of the control plane it is a member of. Every
+// address it connected through before stays behind them as a recovery address, so
+// addresses that turn out not to work do not cut the node off; the next topology
+// of the control plane bounds them. One transaction.
+func (s *Store) PreferControlPlaneAddresses(ctx context.Context, addresses []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	failed := func(err error) error {
+		return fmt.Errorf("could not change the control-plane endpoints in %s: %w", s.databasePath, err)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return failed(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range []string{
+		"DELETE FROM accepted_control_plane_topology",
+		// Without an accepted topology the bootstrap addresses are the announced
+		// ones, so no address of before stays one.
+		"UPDATE control_plane_endpoints SET endpoint_source = 'discovered', topology_revision = COALESCE(topology_revision, 0)",
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return failed(err)
+		}
+	}
+	for _, address := range addresses {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO control_plane_endpoints (
+				control_plane_address, control_plane_node_id, endpoint_source, topology_revision, enabled
+			) VALUES (?, NULL, 'bootstrap', NULL, 1)
+			ON CONFLICT(control_plane_address) DO UPDATE SET
+				endpoint_source = 'bootstrap', topology_revision = NULL, enabled = 1`, address); err != nil {
+			return failed(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return failed(err)
+	}
+	return nil
+}
+
 // recoveryEndpointLimit bounds the recovery list: the most recent addresses
 // this node connected through, so addresses long gone do not pile up and
 // slow a recovery down.

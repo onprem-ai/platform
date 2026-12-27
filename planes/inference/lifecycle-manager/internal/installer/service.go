@@ -1082,15 +1082,8 @@ func (i *Installer) StopService(ctx context.Context) error {
 		}
 		return nil
 	case "darwin":
-		stopped, err := i.bootoutAndWait(ctx)
-		if err != nil {
+		if err := i.unloadLaunchdService(ctx); err != nil {
 			return err
-		}
-		if !stopped {
-			label := "system/" + i.layout.ServiceLabel
-			return expected("launchd-bootout-stuck",
-				"the inference node service was asked to stop, but macOS still lists it as loaded after 10 seconds. Check it with 'sudo launchctl print %s', then run the command again.",
-				label)
 		}
 		if output, err := i.run(ctx, "launchctl", "disable", "system/"+i.layout.ServiceLabel); err != nil {
 			return defect("launchd-disable-failed", "disabling the service in launchd, so it stays stopped after a restart of this machine, failed: %s",
@@ -1100,6 +1093,37 @@ func (i *Installer) StopService(ctx context.Context) error {
 	default:
 		return defect("unsupported-operating-system", "no service control exists for %s", i.layout.OS)
 	}
+}
+
+// PauseService stops the node alone, for a command that starts it again itself.
+// The service stays enabled, so a restart of the machine in between starts it.
+func (i *Installer) PauseService(ctx context.Context) error {
+	switch i.layout.OS {
+	case "linux":
+		if !i.linuxUnitInstalled(i.layout.ServiceLabel) {
+			return nil
+		}
+		return i.systemctlChange(ctx, "stop", i.layout.ServiceLabel)
+	case "darwin":
+		return i.unloadLaunchdService(ctx)
+	default:
+		return defect("unsupported-operating-system", "no service control exists for %s", i.layout.OS)
+	}
+}
+
+// unloadLaunchdService stops the launchd service and refuses one that macOS
+// does not let go of.
+func (i *Installer) unloadLaunchdService(ctx context.Context) error {
+	stopped, err := i.bootoutAndWait(ctx)
+	if err != nil {
+		return err
+	}
+	if !stopped {
+		return expected("launchd-bootout-stuck",
+			"the inference node service was asked to stop, but macOS still lists it as loaded after 10 seconds. Check it with 'sudo launchctl print %s', then run the command again.",
+			"system/"+i.layout.ServiceLabel)
+	}
+	return nil
 }
 
 // linuxUnitInstalled says whether the unit's definition is on disk. An empty

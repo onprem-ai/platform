@@ -44,8 +44,7 @@ func parseControlPlaneFlag(text string) ([]string, error) {
 }
 
 // addressCheck is how the check of one address went: nil when the address
-// presented a certificate the pinned root (or this machine's trusted roots)
-// issued, else the complete reason.
+// passed, else the complete reason.
 type addressCheck struct {
 	address string
 	err     error
@@ -83,7 +82,7 @@ func (c addressCheck) anotherRoot() (anotherRoot, bool) {
 // every address that could not be checked). A WaitGroup with one result slot
 // per address is the allSettled fan-out.
 func checkControlPlaneAddresses(
-	ctx context.Context, addresses []string, pinnedRootFingerprint string, proxy *outboundproxy.Proxy,
+	ctx context.Context, addresses []string, check func(ctx context.Context, address string) error,
 ) []addressCheck {
 	checks := make([]addressCheck, len(addresses))
 	var wait sync.WaitGroup
@@ -91,8 +90,7 @@ func checkControlPlaneAddresses(
 		wait.Go(func() {
 			checkContext, cancel := context.WithTimeout(ctx, controlPlaneCheckTimeout)
 			defer cancel()
-			checks[index] = addressCheck{address: address,
-				err: grpctransport.CheckControlPlaneAgainstPinnedRoot(checkContext, address, pinnedRootFingerprint, proxy)}
+			checks[index] = addressCheck{address: address, err: check(checkContext, address)}
 		})
 	}
 	wait.Wait()
@@ -107,8 +105,42 @@ type controlPlaneAddressesCheck struct {
 	// nothingChanged is the command's own words for what the refusal left
 	// as it was: "Nothing was installed." or "Nothing was changed.".
 	nothingChanged string
-	stdout         io.Writer
-	stderr         io.Writer
+	// mustAnswer refuses the command when no address passed, for a command that
+	// removes data before it joins. An address passes then only when it takes a
+	// join of this control plane: a certificate this machine trusts is not enough.
+	mustAnswer bool
+	stdout     io.Writer
+	stderr     io.Writer
+}
+
+// check is one address's check before the join.
+func (c controlPlaneAddressesCheck) check(ctx context.Context, address string) error {
+	err := grpctransport.CheckControlPlaneAgainstPinnedRoot(ctx, address, c.pinnedRootFingerprint, c.proxy)
+	if err != nil || !c.mustAnswer {
+		return err
+	}
+	return openAndClose(ctx, grpctransport.EnrollmentDialer(c.pinnedRootFingerprint, c.proxy), address)
+}
+
+// openAndClose opens one connection up to its inner TLS, where the control plane
+// proves itself with its own root, and closes it. It sends nothing.
+func openAndClose(ctx context.Context, dialer grpctransport.Dialer, address string) error {
+	connection, err := dialer.DialContext(ctx, address)
+	if err != nil {
+		return err
+	}
+	return connection.Close()
+}
+
+// noAddressAnswered is the refusal when no address passed.
+func noAddressAnswered(checks []addressCheck, nothingChanged string) error {
+	reasons := make([]string, len(checks))
+	for index, check := range checks {
+		reasons[index] = check.address + ": " + strings.TrimRight(check.err.Error(), ". ")
+	}
+	return &installer.Failure{Code: "control-plane-address-does-not-answer", Expected: true, Message: fmt.Sprintf(
+		"No address answered as this inference node's control plane (%s). %s Check the address and that this machine "+
+			"can reach that port.", strings.Join(reasons, "; "), nothingChanged)}
 }
 
 // joinAddress checks every address and answers the one the join goes
@@ -117,30 +149,45 @@ type controlPlaneAddressesCheck struct {
 // an address that could not be checked is kept, with one warning line naming
 // its complete reason. When no address passed, the join goes through the
 // first address and its own failure names that address's complete reason, so
-// the check adds no line for it.
+// the check adds no line for it. With mustAnswer the command is refused instead.
 func (c controlPlaneAddressesCheck) joinAddress(ctx context.Context) (string, error) {
 	if len(c.addresses) == 0 {
 		return "", nil
 	}
 	_, _ = fmt.Fprintln(c.stdout, "==> Checking that every control plane address presents the root certificate this command pins")
-	checks := checkControlPlaneAddresses(ctx, c.addresses, c.pinnedRootFingerprint, c.proxy)
+	checks := checkControlPlaneAddresses(ctx, c.addresses, c.check)
 	if refusal := c.foreignAddressesRefusal(checks); refusal != nil {
 		return "", refusal
 	}
-	joinAddress := c.addresses[0]
+	joinAddress, answered := firstThatPassed(checks)
+	if !answered {
+		if c.mustAnswer {
+			return "", noAddressAnswered(checks, c.nothingChanged)
+		}
+		joinAddress = c.addresses[0]
+	}
+	warnOfUncheckedAddresses(c.stderr, checks, joinAddress, "before joining")
+	return joinAddress, nil
+}
+
+func firstThatPassed(checks []addressCheck) (string, bool) {
 	for _, check := range checks {
 		if check.err == nil {
-			joinAddress = check.address
-			break
+			return check.address, true
 		}
 	}
+	return "", false
+}
+
+// warnOfUncheckedAddresses names every address that did not pass, except the one
+// the command goes on with.
+func warnOfUncheckedAddresses(stderr io.Writer, checks []addressCheck, used, when string) {
 	for _, check := range checks {
-		if check.err != nil && check.address != joinAddress {
-			_, _ = fmt.Fprintf(c.stderr, "Warning: Could not check %s before joining: %s. It is kept; the inference node tries it again once it runs.\n",
-				check.address, strings.TrimRight(check.err.Error(), ". "))
+		if check.err != nil && check.address != used {
+			_, _ = fmt.Fprintf(stderr, "Warning: Could not check %s %s: %s. It is kept; the inference node tries it again once it runs.\n",
+				check.address, when, strings.TrimRight(check.err.Error(), ". "))
 		}
 	}
-	return joinAddress, nil
 }
 
 // foreignAddressesRefusal is the refusal naming every checked address whose

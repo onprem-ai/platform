@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelweights"
@@ -511,10 +512,13 @@ func TestConnectBringsARemovedNodeBackUnderItsId(t *testing.T) {
 	if err != nil || material.InferenceNodeID != fixture.nodeID {
 		t.Fatalf("the new certificate: %v (%v)", material, err)
 	}
-	for _, step := range []string{"systemctl disable --now onprem-ai-inference-node.service", "systemctl enable --now onprem-ai-inference-node.service"} {
+	for _, step := range []string{"systemctl stop onprem-ai-inference-node.service", "systemctl enable --now onprem-ai-inference-node.service"} {
 		if !fixture.runner.has(step) {
 			t.Fatalf("connect skipped %q: %v", step, fixture.runner.calls)
 		}
+	}
+	if fixture.runner.has("systemctl disable") {
+		t.Fatalf("a restart of the machine during the join would leave the node off: %v", fixture.runner.calls)
 	}
 	if !strings.Contains(fixture.stdout.String(), "Connected: inference node "+fixture.nodeID) {
 		t.Fatalf("summary:\n%s", fixture.stdout.String())
@@ -591,6 +595,119 @@ func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {
 	}
 	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || len(fixture.runner.calls) != 0 {
 		t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+	}
+}
+
+// TestConnectWithoutATokenNeedsThisNodesOwnControlPlane: a server with a
+// certificate the node trusts is not enough. A company's web server has one, and
+// so has a port of the control plane that takes no inference nodes.
+func TestConnectWithoutATokenNeedsThisNodesOwnControlPlane(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	certificate, err := fixture.fake.Authority().ServerCertificate("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.NotFoundHandler())
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	address := server.Listener.Addr().String()
+	for _, arguments := range [][]string{
+		{"--control-plane-addresses", address, "--dry-run"}, {"--control-plane-addresses", address},
+	} {
+		if code := fixture.runCommand(t, runConnectCommandWith, arguments...); code != 1 {
+			t.Fatalf("%v: exit %d, want 1\n%s", arguments, code, fixture.stdout.String())
+		}
+		if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || !strings.Contains(fixture.stderr.String(), address) ||
+			len(fixture.runner.calls) != 0 {
+			t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+		}
+	}
+}
+
+// TestConnectWithoutATokenKeepsTheWayBack: the new address comes first, the
+// ones the node connected through before stay behind it, and the service is
+// never disabled, so a lost terminal or a reboot in between leaves a node that
+// runs.
+func TestConnectWithoutATokenKeepsTheWayBack(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	database := filepath.Join(fixture.rootedDataDirectory(), "inference-node.sqlite")
+	before := fixture.fake.Address()
+	store, err := state.Open(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Initialize(context.Background(), fixture.nodeID, []string{before}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordSuccessfulConnection(context.Background(), before); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	moved := fixture.movedControlPlane(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--control-plane-addresses", moved.Address()+",127.0.0.1:1"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
+	}
+	if !strings.Contains(fixture.stderr.String(), "Warning: Could not check 127.0.0.1:1") {
+		t.Errorf("the address that did not answer is not named:\n%s", fixture.stderr.String())
+	}
+	for _, call := range fixture.runner.calls {
+		if strings.Contains(call, " disable ") || strings.Contains(call, " stop ") {
+			t.Errorf("the service was stopped: %s", call)
+		}
+	}
+	if store, err = state.Open(database); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	candidates, err := store.ControlPlaneConnectionCandidates(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	announced := map[string]bool{}
+	for _, endpoint := range candidates.Announced {
+		announced[endpoint.ControlPlaneAddress] = true
+	}
+	if !announced[moved.Address()] || announced[before] || len(candidates.Recovery) != 1 || candidates.Recovery[0].ControlPlaneAddress != before {
+		t.Fatalf("endpoints = %+v, want the new address first and %s to go back to", candidates, before)
+	}
+}
+
+// TestConnectStartsTheNodeAgainWhenTheAddressIsNotWritten: with a join token
+// the service is stopped for the join, so every failure after it starts it again.
+func TestConnectStartsTheNodeAgainWhenTheAddressIsNotWritten(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	// The new file is written beside the old one, and a folder is in its place.
+	if err := os.Mkdir(filepath.Join(fixture.root, fixture.layout.EnvFile+".incoming"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(), "--control-plane-addresses", moved.Address()); code != 1 {
+		t.Fatalf("exit %d, want 1\n%s", code, fixture.stdout.String())
+	}
+	if !fixture.runner.has("systemctl enable --now onprem-ai-inference-node.service") {
+		t.Fatalf("the node stays stopped: %v", fixture.runner.calls)
+	}
+}
+
+// TestConnectWithWipeNeedsAnAddressThatAnswers: nothing is removed for a control
+// plane that this machine cannot reach.
+func TestConnectWithWipeNeedsAnAddressThatAnswers(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", fixture.fake.Authority().Fingerprint(), "--control-plane-addresses", "127.0.0.1:1"); code != 1 {
+		t.Fatalf("exit %d, want 1\n%s", code, fixture.stdout.String())
+	}
+	if !strings.Contains(fixture.stderr.String(), "Nothing was changed") || !strings.Contains(fixture.stderr.String(), "127.0.0.1:1") ||
+		len(fixture.runner.calls) != 0 || len(fixture.fake.Leaves()) != 0 {
+		t.Fatalf("stderr:\n%s\ncalls: %v", fixture.stderr.String(), fixture.runner.calls)
+	}
+	if fixture.persistedID(t) != fixture.nodeID {
+		t.Fatal("the node's data was removed")
 	}
 }
 

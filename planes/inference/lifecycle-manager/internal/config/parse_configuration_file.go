@@ -84,13 +84,28 @@ func parseConfigurationLine(line string) (name, value, skipped string) {
 	name, value, hasEquals := strings.Cut(trimmed, "=")
 	name = strings.TrimSpace(name)
 	if !hasEquals || name == "" {
-		return "", "", fmt.Sprintf("is not NAME=value and is skipped: %q", trimmed)
+		return "", "", "is not NAME=value and is skipped" + settingNamedBy(trimmed)
 	}
 	if exported, found := strings.CutPrefix(name, "export "); found {
 		return "", "", fmt.Sprintf("starts with \"export\", which this file does not use: it is skipped. Write %s=... without export",
 			strings.TrimSpace(exported))
 	}
 	return name, unquote(strings.TrimSpace(value)), ""
+}
+
+// settingNamedBy says which setting a line that is not NAME=value begins with.
+// The rest of the line is never shown: it can hold the password of a proxy.
+func settingNamedBy(line string) string {
+	end := strings.IndexFunc(line, func(r rune) bool {
+		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	})
+	if end < 0 {
+		end = len(line)
+	}
+	if name := line[:end]; isFileSetting(SettingOf(name)) {
+		return fmt.Sprintf(": write %s=...", name)
+	}
+	return ""
 }
 
 // unquote removes one pair of matching double or single quotes, as systemd

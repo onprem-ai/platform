@@ -170,7 +170,7 @@ func NewSettingsReport(file, older ConfigurationFile, running map[string]string)
 	defaults := settingValues(nil)
 	after := settingValues(next.Values)
 	inEffect := settingValues(running)
-	if inEffect != nil && after != nil && inEffect["CONTAINER_ENGINE"] != after["CONTAINER_ENGINE"] {
+	if running != nil && inEffect != nil && after != nil && inEffect["CONTAINER_ENGINE"] != after["CONTAINER_ENGINE"] {
 		report.Mistakes = append(report.Mistakes, next.withLine(fmt.Sprintf("CONTAINER_ENGINE is %[1]s now, and this inference node was "+
 			"installed for %[2]s: its services, containers and images belong to %[2]s. Write CONTAINER_ENGINE=%[2]s again. To use %[1]s, "+
 			"uninstall the inference node (sudo onprem-ai-node uninstall) and install it again", after["CONTAINER_ENGINE"], inEffect["CONTAINER_ENGINE"])))

@@ -371,9 +371,10 @@ func refuseIdentityOfAnotherControlPlane(dataDirectory, pinnedRootFingerprint st
 		material.InferenceNodeID, nodeidentity.In(dataDirectory).Path())}
 }
 
-// replaceControlPlaneAddresses makes the addresses the database's only
-// control-plane endpoints, as bootstrap endpoints.
-func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addresses []string) error {
+// replaceControlPlaneAddresses makes the addresses the database's bootstrap
+// endpoints: its only ones, or with keepKnown the ones dialled first, before the
+// addresses the node connected through already.
+func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addresses []string, keepKnown bool) error {
 	if err := refuseUnsafeDatabase(databasePath); err != nil {
 		return err
 	}
@@ -382,6 +383,9 @@ func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addr
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	if keepKnown {
+		return store.PreferControlPlaneAddresses(ctx, addresses)
+	}
 	return store.ReplaceControlPlaneAddresses(ctx, addresses)
 }
 

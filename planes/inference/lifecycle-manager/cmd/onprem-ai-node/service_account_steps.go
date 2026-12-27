@@ -163,11 +163,12 @@ type inferenceNodeIDStepInput struct {
 	InferenceNodeID string `json:"inference_node_id"`
 }
 
-// controlPlaneAddressesStepInput are the control-plane addresses that
-// become the database's only endpoints, in their order.
+// controlPlaneAddressesStepInput are the control-plane addresses that become the
+// database's endpoints. With KeepKnown, the ones it connected through before stay.
 type controlPlaneAddressesStepInput struct {
 	DatabasePath string   `json:"database_path"`
 	Addresses    []string `json:"addresses"`
+	KeepKnown    bool     `json:"keep_known"`
 }
 
 // releaseStepInput names an executor and, for an install, the release pin.
@@ -235,7 +236,7 @@ var serviceAccountSteps = map[string]installer.StepHandler{
 		if err := decodeStepInput(stepReplaceControlPlaneAddresses, raw, &input); err != nil {
 			return nil, err
 		}
-		return struct{}{}, replaceControlPlaneAddresses(ctx, input.DatabasePath, input.Addresses)
+		return struct{}{}, replaceControlPlaneAddresses(ctx, input.DatabasePath, input.Addresses, input.KeepKnown)
 	},
 	stepInstallRelease: func(ctx context.Context, raw []byte, stdout io.Writer) (any, error) {
 		var input releaseStepInput

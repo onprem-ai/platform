@@ -385,15 +385,16 @@ func (d imagePullDiagnosis) fixSteps(run string) []string {
 	case pullCertificateUntrusted:
 		steps = append(steps, d.certificateAuthoritySteps()...)
 	default:
-		steps = append(steps, d.networkSteps()...)
+		steps = append(steps, d.networkSteps(run)...)
 	}
 	return append(steps, fmt.Sprintf("Run the %s again.", run))
 }
 
 // networkSteps are the steps of the classes the network on the way to the
 // registry broke: what to check depends on which proxy, if any, the engine
-// used for the download.
-func (d imagePullDiagnosis) networkSteps() []string {
+// used for the download. The install run again applies the config file; an update
+// applies no edit of it.
+func (d imagePullDiagnosis) networkSteps(run string) []string {
 	registry := d.registryWords()
 	switch {
 	case d.engineProxy != "":
@@ -406,9 +407,13 @@ func (d imagePullDiagnosis) networkSteps() []string {
 		steps := []string{fmt.Sprintf("Set %s's proxy in %s", d.words, d.proxySettingPlace(d.savedProxy))}
 		return append(steps, d.applySettingSteps()...)
 	default:
+		setProxy := "Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env"
+		if run == "update" {
+			setProxy += ", then " + applyOnTheReleaseBefore
+		}
 		return []string{
 			fmt.Sprintf("Allow outbound HTTPS from this machine to %s:443", registry),
-			"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
+			setProxy,
 			fmt.Sprintf("And set the same proxy in %s", d.proxySettingPlace("http://<host>:<port>")),
 		}
 	}

@@ -622,7 +622,7 @@ func TestAnUpdateRefusesAMachineWithSettingsTheConfigFileDoesNotName(t *testing.
 		t.Errorf("the update's status does not carry the refusal: %+v", status)
 	}
 	for _, want := range []string{"API_TRUSTED_PROXY_ADDRESSES, LOGIN_METHODS", layout.AdministratorConfigFile(),
-		"Cause:", "Fix:", "sudo grep -hE '^(API_TRUSTED_PROXY_ADDRESSES|LOGIN_METHODS)='", "sudo onprem-ai-ctl config apply"} {
+		"Cause:", "Fix:", "sudo grep -hE '^(API_TRUSTED_PROXY_ADDRESSES|LOGIN_METHODS)='", "Run " + applyOnTheReleaseBefore} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, failure.Message)
 		}

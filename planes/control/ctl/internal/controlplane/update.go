@@ -20,6 +20,11 @@ import (
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/errorreports"
 )
 
+// applyOnTheReleaseBefore applies the config file on a machine whose update did
+// not happen. The program there is the one before the update, and every release
+// with a config file knows this command; config apply is only in newer ones.
+const applyOnTheReleaseBefore = "sudo onprem-ai-ctl restart"
+
 // The phases the control plane reads from the update's status file: in flight,
 // then one terminal phase. Queued is the first: the update was accepted on the
 // machine and waits for another command on this control plane to finish.

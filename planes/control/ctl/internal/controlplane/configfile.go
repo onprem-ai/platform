@@ -745,7 +745,7 @@ func (m Machine) RefuseSettingsOutsideTheConfigFile(layout Layout, release strin
 			"Fix:\n"+
 			"  1. Print the lines: sudo grep -hE '^(%s)=' %s\n"+
 			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.\n"+
-			"  3. Run sudo onprem-ai-ctl config apply.\n"+
+			"  3. Run "+applyOnTheReleaseBefore+".\n"+
 			"  4. Start the update again.",
 		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file))
 }

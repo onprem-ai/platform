@@ -134,7 +134,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},
@@ -225,7 +225,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},
@@ -414,6 +414,15 @@ func TestAFailedImageDownloadWritesItsDiagnosisIntoTheUpdatesStatus(t *testing.T
 	// The failed download changed nothing: the running release keeps serving.
 	if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") || machine.Exists(updater.Layout.NextComposeFile()) {
 		t.Error("the failed download changed the installed release or left the staged one")
+	}
+}
+
+// An update whose download failed leaves the release before, whose program may
+// not know config apply: 5.10.8 answers "Unknown command".
+func TestTheFixOfAFailedUpdateNamesACommandTheReleaseBeforeHas(t *testing.T) {
+	steps := strings.Join(imagePullDiagnosis{words: "Docker", registry: "r"}.fixSteps("update"), "\n")
+	if !strings.Contains(steps, "config.env, then sudo onprem-ai-ctl restart\n") || strings.Contains(steps, "config apply") {
+		t.Errorf("the steps:\n%s", steps)
 	}
 }
 

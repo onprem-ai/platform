@@ -76,6 +76,9 @@ type controlPlaneEnvironmentValues struct {
 	// credentialsPath is where the sign-in is stored.
 	credentialsPath string
 	getenv          func(string) string
+	// isSet says whether a variable is there, also an empty one; nil asks the
+	// process's own environment, or getenv when that is replaced.
+	isSet func(string) bool
 	// transport replaces the HTTP transport in tests; nil uses the real one.
 	transport http.RoundTripper
 	// stdinIsTerminal says whether a person can answer on standard input.

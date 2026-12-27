@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -214,11 +213,37 @@ func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
 			if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseUnexpected {
 				t.Fatalf("want an update that stopped, got %v", err)
 			}
-			if !strings.Contains(failure.Message, "this machine's addresses could not be moved") || slices.Contains(docker.Calls, "start") ||
+			if !strings.Contains(failure.Message, "this machine's addresses could not be moved") ||
 				!strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") {
 				t.Errorf("message %q, calls %v", failure.Message, docker.Calls)
 			}
+			// The release before refuses the database of the new one at its next
+			// start, so the database is put back before the update ends.
+			callOrder(t, docker, "run init", "stop", "start postgres", restoreCall, "start")
+			if status := readStatus(t, machine, updater.Layout); status.Phase != PhaseFailed || machine.Exists(updater.Layout.AddressesFromUpdateFile()) {
+				t.Errorf("status %+v", status)
+			}
 		})
+	}
+}
+
+// TestAnUpdateThatCannotSwitchPutsTheDatabaseBack: the switch keeps the release
+// before first, and here that already fails.
+func TestAnUpdateThatCannotSwitchPutsTheDatabaseBack(t *testing.T) {
+	updater, machine, docker, request := updateFromTheReleaseBefore(t, strings.ReplaceAll(addressesInDatabase, "\n", " "))
+	layout := updater.Layout
+	services := machine.read(t, layout.SettingsFile())
+	if err := os.MkdirAll(filepath.Join(machine.Path(layout.PreviousComposeFile()), "in the way"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var failure *UpdateFailure
+	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed {
+		t.Fatalf("want an update that stopped, got %v", err)
+	}
+	callOrder(t, docker, "run init", "run edge-certificate-writer", "stop", "start postgres", restoreCall, "start")
+	if !strings.Contains(failure.Message, "4.5.0 keeps serving") || !strings.Contains(machine.read(t, layout.ComposeFile()), "4.5.0") ||
+		machine.read(t, layout.SettingsFile()) != services || machine.Exists(layout.AddressesFromUpdateFile()) {
+		t.Errorf("message %q", failure.Message)
 	}
 }
 

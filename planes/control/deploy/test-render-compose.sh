@@ -787,13 +787,15 @@ fi
 # The way the backend asks onprem-ai-ctl to change the addresses and ports: it
 # writes one folder and only reads the other, and onprem-ai-ctl names both.
 layout="$DEPLOY_DIRECTORY/../ctl/internal/controlplane/layout.go"
-if grep -qxF '      - ./state/settings-request:/var/lib/onprem-ai/settings-request' <<<"$backend_block" &&
-   grep -qxF '      - ./state/settings-answer:/var/lib/onprem-ai/settings-answer:ro' <<<"$backend_block" &&
+if grep -qxF '      - ./state/settings-exchange/request:/var/lib/onprem-ai/settings-request' <<<"$backend_block" &&
+   grep -qxF '      - ./state/settings-exchange/answer:/var/lib/onprem-ai/settings-answer:ro' <<<"$backend_block" &&
    [[ "$(grep -c 'state/settings-' "$rendered")" == 2 ]] &&
-   grep -qxF '/prepared/data/state/settings-request 1000:1000 0700 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
-   grep -qxF '/prepared/data/state/settings-answer 0:0 0755 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
-   grep -qF 'filepath.Join(l.StateDirectory(), "settings-request")' "$layout" &&
-   grep -qF 'filepath.Join(l.StateDirectory(), "settings-answer")' "$layout"; then
+   grep -qxF '/prepared/data/state/settings-exchange 0:0 0700' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qxF '/prepared/data/state/settings-exchange/request 1000:1000 0700 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qxF '/prepared/data/state/settings-exchange/answer 0:0 0755 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qF 'filepath.Join(l.StateDirectory(), "settings-exchange")' "$layout" &&
+   grep -qF 'filepath.Join(l.SettingsExchangeDirectory(), "request")' "$layout" &&
+   grep -qF 'filepath.Join(l.SettingsExchangeDirectory(), "answer")' "$layout"; then
   pass "the backend alone writes requests to change the settings, and only reads the answers"
 else
   flunk "the backend alone writes requests to change the settings, and only reads the answers" "$(grep 'state/settings-' "$rendered")"

@@ -272,7 +272,8 @@ func (m *testMachine) withCompleteConfigFile(t *testing.T, layout Layout) {
 			active[name] = value
 		}
 	}
-	for _, name := range names {
+	for _, written := range names {
+		name := settingOf(written)
 		if active[name] = compose[name]; active[name] == "" {
 			active[name] = services[name]
 		}

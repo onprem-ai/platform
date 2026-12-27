@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -83,18 +84,22 @@ func parseConfigurationLine(line string) (name, value, skipped string) {
 	}
 	name, value, hasEquals := strings.Cut(trimmed, "=")
 	name = strings.TrimSpace(name)
-	if !hasEquals || name == "" {
-		return "", "", "is not NAME=value and is skipped" + settingNamedBy(trimmed)
-	}
-	if exported, found := strings.CutPrefix(name, "export "); found {
+	if exported, found := strings.CutPrefix(name, "export "); found && hasEquals && settingNameShape.MatchString(strings.TrimSpace(exported)) {
 		return "", "", fmt.Sprintf("starts with \"export\", which this file does not use: it is skipped. Write %s=... without export",
 			strings.TrimSpace(exported))
+	}
+	if !hasEquals || !settingNameShape.MatchString(name) {
+		return "", "", "is not NAME=value and is skipped" + settingNamedBy(trimmed)
 	}
 	return name, unquote(strings.TrimSpace(value)), ""
 }
 
+// settingNameShape is what a name before the equals sign looks like. Anything
+// else is a line somebody wrote another way, and it can hold the password of a
+// proxy: no message repeats it.
+var settingNameShape = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
 // settingNamedBy says which setting a line that is not NAME=value begins with.
-// The rest of the line is never shown: it can hold the password of a proxy.
 func settingNamedBy(line string) string {
 	end := strings.IndexFunc(line, func(r rune) bool {
 		return r != '_' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')

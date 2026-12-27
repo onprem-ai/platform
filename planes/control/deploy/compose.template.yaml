@@ -652,8 +652,8 @@ services:
       # rest of state/ (the lock, update logs, the keeper's records) is not
       # mounted into a service that answers the network.
       - ./state/installed-release:/var/lib/onprem-ai/installed-release:ro
-      - ./state/settings-request:/var/lib/onprem-ai/settings-request
-      - ./state/settings-answer:/var/lib/onprem-ai/settings-answer:ro
+      - ./state/settings-exchange/request:/var/lib/onprem-ai/settings-request
+      - ./state/settings-exchange/answer:/var/lib/onprem-ai/settings-answer:ro
       # The operator's own certificate authorities as the machine's folder
       # holds them now, read-only, and the shared bundle every outbound
       # connection trusts.

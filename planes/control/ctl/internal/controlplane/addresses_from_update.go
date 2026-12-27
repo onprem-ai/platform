@@ -155,7 +155,7 @@ func (u *Updater) addressLinesWithoutEffect(values map[string]string) ([]string,
 	}
 	var notes []string
 	for _, name := range SortedNames(values) {
-		line := settings.Values[name]
+		line := redactProxySetting(settings.Values[name])
 		switch value := values[name]; {
 		case line == "" || line == value:
 		case value == "":

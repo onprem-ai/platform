@@ -252,7 +252,7 @@ func TestAStoppedPodmanNodeHasNoMistake(t *testing.T) {
 // TestASkippedLineIsNotRepeated: it can hold the password of a proxy.
 func TestASkippedLineIsNotRepeated(t *testing.T) {
 	for _, line := range []string{"HTTPS_PROXY: http://user:___probe___pw@10.0.0.9:3128", "HTTPS_PROXY http://user:___probe___pw@10.0.0.9:3128",
-		"http://user:___probe___pw@10.0.0.9:3128"} {
+		"http://user:___probe___pw@10.0.0.9:3128", "HTTPS_PROXY: http://user:___probe___pw=x@10.0.0.9:3128", "export HTTPS_PROXY http://user:___probe___pw=x@10.0.0.9:3128"} {
 		skipped := strings.Join(parseConfigurationFile("config.env", "\n"+line+"\n").Skipped, "\n")
 		if strings.Contains(skipped, "___probe___pw") || !strings.Contains(skipped, "line 2 is not NAME=value") {
 			t.Errorf("%q: skipped = %q", line, skipped)

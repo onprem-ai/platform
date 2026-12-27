@@ -120,7 +120,7 @@ once on the machine.
    ([control-plane-address.md](control-plane-address.md), Changing the settings through the web
    UI or MCP). While an operator's stop or an update that died is recorded, the request waits.
    A keeper that is stopped in the middle leaves the change to the next one, which finishes it.
-   After each round it writes what the file says into `state/settings-answer/`, so the pages
+   After each round it writes what the file says into `state/settings-exchange/answer/`, so the pages
    show it.
 4. **It reports, it does not hide.** Each repair is a line in the journal and in
    `status`. After three repairs of one service within 15 minutes it writes one error
@@ -210,7 +210,7 @@ keeper never guesses. Paths and modes are in
 | `operator-stop.json` | the plane is kept stopped, since when and by which command: an operator's `stop`, or the recovery of a died update whose database could not be put back | `stop`, that recovery; removed by `start` |
 | `update-status.json` | the current or last update: its phase (`queued` first), the database save it took before its migrations (recorded before they start), the digest of the compose file it switched to, and its outcome | `update`; closed as failed by `run`, `start` and the next `update` when the update died |
 | `keeper.json` | what `status` shows of the keeper's last check and actions; and the machine's boot id at the keeper's last start, by which it knows the first start after a reboot | `run`, `start`, `stop` |
-| `settings-answer/answer.json` | the addresses and ports as the config file has them, the edits not applied, and how the last change through the web UI or MCP ended; the backend reads it | `run` |
+| `settings-exchange/answer/answer.json` | the addresses and ports as the config file has them, the edits not applied, and how the last change through the web UI or MCP ended; the backend reads it | `run` |
 
 - **The switch is crash-safe.** The previous pair is kept, then `compose.yaml`, then the
   record are renamed into place, each file and the directory synced. Which release runs

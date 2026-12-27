@@ -1537,7 +1537,8 @@ func TestASavedCopyOfAnEarlierOneLineInstallerIsRefused(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	for _, arguments := range [][]string{{"install"}, {"install", "--print-settings-from-environment"}} {
 		environment, docker, root := machineCommandEnvironment(t, server)
-		environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"})
+		// Run without an option, it sets the variables all the same, empty.
+		environment.isSet = func(name string) bool { return name == "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS" }
 		var stdout, stderr bytes.Buffer
 
 		code := run(arguments, environment, strings.NewReader(""), &stdout, &stderr)

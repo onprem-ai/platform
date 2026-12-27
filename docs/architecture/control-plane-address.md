@@ -377,8 +377,8 @@ only, and applies the file as `config apply` does.
 
    | File | Written by | Holds |
    |---|---|---|
-   | `state/settings-request/request.json` | the backend | `change_id`, the `settings` to write, `also_apply_edits`, and `take_before`, the time after which the keeper leaves the request alone |
-   | `state/settings-answer/answer.json` | the keeper | the eight settings as the file has them, its mistakes, the edits not applied, the previous port of the web UI and of inference nodes, and `change`: how far the last request came |
+   | `state/settings-exchange/request/request.json` | the backend | `change_id`, the `settings` to write, `also_apply_edits`, and `take_before`, the time after which the keeper leaves the request alone |
+   | `state/settings-exchange/answer/answer.json` | the keeper | the eight settings as the file has them, its mistakes, the edits not applied, the previous port of the web UI and of inference nodes, and `change`: how far the last request came |
 
    The backend's container can write the first folder and only read the second. Neither file
    holds a secret: the answer names every edit that waits, and the value of an address or a
@@ -441,7 +441,7 @@ web UI or MCP the previous port therefore stays open:
    (`X-Edge-Listener-Port`). The first request of a signed-in browser through the new port
    proves that a person reaches it (`control_plane/web_ui_port.py`); a key does not, because an
    agent on the machine itself reaches every port.
-3. The backend writes the port into `state/settings-request/web-ui-reached.json`, and the
+3. The backend writes the port into `state/settings-exchange/request/web-ui-reached.json`, and the
    keeper closes the previous one at its next round.
 
 A change on the machine (`config apply` or a start) keeps no previous port of the web UI: the

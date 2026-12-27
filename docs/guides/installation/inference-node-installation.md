@@ -194,7 +194,7 @@ How to change the address so that no inference node loses the control plane, and
 
 To set it without the command, for example with a configuration tool, write `CONTROL_PLANE_ADDRESSES=<host[:port]>` into `/etc/onprem-ai/inference-node/config.env` and run `sudo onprem-ai-node config apply`.
 
-Inference node software before release 5.11 takes no address without a join token. There, set `BOOTSTRAP_CONTROL_PLANE_ADDRESSES` to the new address in `/etc/onprem-ai/inference-node/config.env`, then run `sudo systemctl restart onprem-ai-inference-node`.
+Inference node software before release 5.10.9 takes no address without a join token. There, set `BOOTSTRAP_CONTROL_PLANE_ADDRESSES` to the new address in `/etc/onprem-ai/inference-node/config.env`, then run `sudo systemctl restart onprem-ai-inference-node`.
 
 ## Moving an inference node to another control plane
 
@@ -209,7 +209,7 @@ Three commands change which control plane an inference node belongs to. Each run
 | `sudo onprem-ai-node disconnect` | Removes the inference node from its current control plane and stops it. Its data stays, so a later `onprem-ai-node connect` brings it back as the same inference node. `--remove-data` also removes everything it holds except its identity |
 | `sudo onprem-ai-node remove-data` | Removes everything the inference node holds except its identity and leaves it stopped. The software stays installed, and the control plane keeps listing the inference node |
 
-Take the join token and the fingerprint for `onprem-ai-node connect` from the other control plane's **Servers**, **Add Inference Node**. Inference node software before release 5.11 knows `--control-plane-addresses` as `--control-plane-gateway-address`.
+Take the join token and the fingerprint for `onprem-ai-node connect` from the other control plane's **Servers**, **Add Inference Node**. Inference node software before release 5.10.9 knows `--control-plane-addresses` as `--control-plane-gateway-address`.
 
 "Everything the inference node holds" is the models it runs and their containers, the model container images, the model weights, and its data: its database (what the control plane wants it to run, its audit log and its history), its error reports, its logs and its caches. The installed software, the configuration, the service and its account stay, and so does **the inference node's identity** (its key and certificate), so it can come back as the same inference node:
 

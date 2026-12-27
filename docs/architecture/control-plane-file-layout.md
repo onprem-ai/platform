@@ -34,7 +34,7 @@ web UI or through MCP writes these lines, on the administrator's request and by 
 or MCP); every other line and every comment stays as it is, except
 the platform's own unedited header of an earlier release, which today's replaces
 (`withCurrentHeader`). And one update: a machine whose addresses a release
-before 5.11.0 kept in the database gets them as lines of the file, once, because the
+before 5.10.9 kept in the database gets them as lines of the file, once, because the
 file is their only home (`addresses_from_update.go`). The update job's container cannot
 write the file, so it leaves the lines in `addresses-from-update.env` in the data
 folder, and the keeper of the new release writes them.

@@ -30,7 +30,7 @@ state under four words.
      outlives every release.
    - `install.sh` is one file for every release. It takes
      `--control-plane-gateway-address` and `--control-plane-admin-address` when it installs
-     a release before 5.11.0, whose control plane shows them in its install command, and
+     a release before 5.10.9, whose control plane shows them in its install command, and
      refuses them for a newer one.
 4. **Shared flags mean the same everywhere:** `--yes`, `--dry-run`, `--json`, `--limit`.
 5. **Every command that deletes something has `--dry-run`.**

@@ -67,7 +67,7 @@ const (
 	updateJobDataDirectory      = "CONTROL_PLANE_DATA_DIRECTORY"
 	updateJobSoftwareReleaseURL = "SOFTWARE_RELEASE_URL"
 	// The container-admission-control of the release that is updated starts
-	// this release's job: releases before 5.11 name the URL so.
+	// this release's job: releases before 5.10.9 name the URL so.
 	updateJobEarlierSoftwareReleaseURL = "DISTRIBUTION_BASE_URL"
 )
 

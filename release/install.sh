@@ -25,8 +25,8 @@ MIRROR_VARIABLE=${SOFTWARE_RELEASE_URL:-${DISTRIBUTION_BASE_URL:-}}
 SOFTWARE_RELEASE_URL=${MIRROR_VARIABLE:-https://get.onprem.ai} SOFTWARE_RELEASE_URL_OPTION=
 RELEASE= # a release's own published copy (get.onprem.ai/<namespace>/v<release>) sets its release here
 PASSTHROUGH='' CTL_FLAGS='' UNINSTALL_FLAGS='' # for onprem-ai-node install, onprem-ai-ctl install, onprem-ai-node uninstall
-CTL_OPTION='' NODE_OPTION='' OPTION_FROM_5_11='' # the last option given of the kind
-GATEWAY_ADDRESS='' GATEWAY_ADMIN_ADDRESS=''         # the two address options of releases up to 5.10
+CTL_OPTION='' NODE_OPTION='' OPTION_FROM_5_10_9='' # the last option given of the kind
+GATEWAY_ADDRESS='' GATEWAY_ADMIN_ADDRESS=''         # the two address options of releases before 5.10.9
 MODE=both # the published node/ and control-plane/ copies set this to their own word
 
 # Color for a person at a terminal (https://no-color.org), as the programs do it.
@@ -72,9 +72,9 @@ while [ $# -gt 0 ]; do
       PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
     --release) [ $# -ge 2 ] || usage_error "$1 needs a value."; RELEASE=$2; shift 2 ;;
     --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL_OPTION=$2; shift 2 ;;
-    --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_11=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
+    --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_10_9=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
     --api-address|--api-https-port|--api-tls-mode|--api-http-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
-      [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 OPTION_FROM_5_11=$1; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
+      [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 OPTION_FROM_5_10_9=$1; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --control-plane-gateway-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; GATEWAY_ADDRESS=$2; shift 2 ;;
     --control-plane-admin-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 GATEWAY_ADMIN_ADDRESS=$2; shift 2 ;;
     --tls-certificate-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 TLS_CERTIFICATE_OPTION=$2; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
@@ -263,7 +263,7 @@ if [ -z "$RELEASE" ] && [ "$MODE" = node ]; then
   # An inference node is installed at the release its control plane names
   # (--release in the command from Servers, Add Inference Node). A control plane
   # up to 5.7.0 names none: the frozen pointer then names the newest 5.7.x.
-  [ -z "$OPTION_FROM_5_11" ] || fail "$OPTION_FROM_5_11 needs the release of your control plane beside it. Nothing was changed. Copy the whole command from Servers, Add Inference Node, or add --release X.Y.Z, the release your control plane runs."
+  [ -z "$OPTION_FROM_5_10_9" ] || fail "$OPTION_FROM_5_10_9 needs the release of your control plane beside it. Nothing was changed. Copy the whole command from Servers, Add Inference Node, or add --release X.Y.Z, the release your control plane runs."
   fetch_or_fail "$(downloads_url platform/latest.json)" "$WORKDIR/latest.json" \
     "could not read the latest-release pointer from $(downloads_url platform/latest.json). Check the network (or pass --software-release-url for a mirror) and retry."
   RELEASE=$(json_value version "$WORKDIR/latest.json")
@@ -285,19 +285,19 @@ if [ -z "$RELEASE" ]; then
 fi
 # How the older programs are called, decided by the release and never by a probe:
 # - Up to 5.8 the control plane's program takes its release and every setting as
-#   an option. In 5.9 and 5.10 a setting is a variable. From 5.11 on it takes the
+#   an option. From 5.9 to 5.10.8 a setting is a variable. From 5.10.9 on it takes the
 #   options of this script.
-# - Up to 5.10 the addresses had two other options. The command that such a
+# - Before 5.10.9 the addresses had two other options. The command that such a
 #   control plane shows for a new inference node has them, so they work for
 #   exactly those releases.
 # - The proxy is in its variables. A new control plane of 5.6 to 5.8 and a new
-#   inference node up to 5.10 save it only when they get it as options.
+#   inference node before 5.10.9 save it only when they get it as options.
 control_plane_program_takes_settings_as_options() { case "$1" in [0-4].*|5.[0-8].*) return 0 ;; esac; return 1; }
-takes_the_options_up_to_5_10() { case "$1" in [0-4].*|5.[0-9].*|5.10.*) return 0 ;; esac; return 1; }
+takes_the_options_before_5_10_9() { case "$1" in [0-4].*|5.[0-9].*|5.10.[0-8]|5.10.[0-8]-*) return 0 ;; esac; return 1; }
 new_control_plane_takes_the_proxy_as_options() { case "$1" in 5.[6-8].*) return 0 ;; esac; return 1; }
-new_node_takes_the_proxy_as_options() { case "$1" in 4.[6-9].*|5.[0-9].*|5.10.*) return 0 ;; esac; return 1; }
-if takes_the_options_up_to_5_10 "$RELEASE"; then
-  [ -z "$OPTION_FROM_5_11" ] || fail "$OPTION_FROM_5_11 is an option of release 5.11.0 and later, and this command installs $RELEASE. Nothing was changed. For $RELEASE use --control-plane-gateway-address HOST[:PORT], and --control-plane-admin-address [HOST]:PORT for the control plane's own pages."
+new_node_takes_the_proxy_as_options() { case "$1" in 4.[6-9].*|5.[0-9].*|5.10.[0-8]|5.10.[0-8]-*) return 0 ;; esac; return 1; }
+if takes_the_options_before_5_10_9 "$RELEASE"; then
+  [ -z "$OPTION_FROM_5_10_9" ] || fail "$OPTION_FROM_5_10_9 is an option of release 5.10.9 and later, and this command installs $RELEASE. Nothing was changed. For $RELEASE use --control-plane-gateway-address HOST[:PORT], and --control-plane-admin-address [HOST]:PORT for the control plane's own pages."
 elif [ -n "$GATEWAY_ADDRESS" ]; then
   [ "$MODE" != node ] || renamed --control-plane-gateway-address --control-plane-addresses
   renamed --control-plane-gateway-address "--api-address HOST, and --api-https-port PORT for another port than 443"
@@ -351,8 +351,8 @@ if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
     fi
     # A program up to 5.8.0 reads no variable and does not know the option.
     SETTINGS=$("$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment 2>/dev/null) || SETTINGS=
-  elif takes_the_options_up_to_5_10 "$RELEASE"; then
-    # Its options reach a program of 5.9 or 5.10 as INSTALL_SCRIPT_OPTION_ variables.
+  elif takes_the_options_before_5_10_9 "$RELEASE"; then
+    # Its options reach a program of 5.9 to 5.10.8 as INSTALL_SCRIPT_OPTION_ variables.
     CTL_HANDOVER=settings CTL_FLAGS=${CONTAINER_ENGINE:+--container-engine $CONTAINER_ENGINE}
     SETTINGS=$(DISTRIBUTION_BASE_URL=$MIRROR_VARIABLE INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=$SOFTWARE_RELEASE_URL_OPTION \
       INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE=${TLS_CERTIFICATE_OPTION:-} INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE=${TLS_PRIVATE_KEY_OPTION:-} \

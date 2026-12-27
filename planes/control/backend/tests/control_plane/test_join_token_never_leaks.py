@@ -105,7 +105,7 @@ def test_the_install_command_names_the_control_planes_own_release(monkeypatch) -
     assert "--release 5.7.1 " in command
 
 
-@pytest.mark.parametrize("release", ["5.11.0", "5.11.0-rc.2"])
+@pytest.mark.parametrize("release", ["5.10.9", "5.10.9-rc.2"])
 def test_the_install_command_starts_the_script_of_the_release_it_installs(
     monkeypatch, release: str
 ) -> None:

@@ -47,8 +47,8 @@ function joinToken(token: string, expiresAt: Date): InferenceNodeJoinToken {
       },
     ],
     install_command:
-      'curl -fsSL https://get.onprem.ai/node/v5.11.0 | sh -s -- '
-      + '--release 5.11.0 --control-plane-addresses 192.168.0.240 '
+      'curl -fsSL https://get.onprem.ai/node/v5.10.9 | sh -s -- '
+      + '--release 5.10.9 --control-plane-addresses 192.168.0.240 '
       + `--control-plane-root-certificate-sha256 ${'ab'.repeat(32)} --join-token ${token}`,
     install_command_with_outbound_proxy: null,
     connect_command:
@@ -171,7 +171,7 @@ describe('the add-inference-node dialog', () => {
     expect(text()).toContain(FIRST.connect_command)
     expect(text()).not.toContain(FIRST.install_command)
     // An inference node up to 3 minor releases behind can be added back, with its own option.
-    expect(text()).toContain('before release 5.11')
+    expect(text()).toContain('before release 5.10.9')
     expect(text()).toContain('--control-plane-gateway-address')
 
     buttonNamed('Copy').click()

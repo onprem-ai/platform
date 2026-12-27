@@ -128,7 +128,7 @@ var installSettingOptions = []struct{ option, setting string }{
 }
 
 // handOverOfAnEarlierInstaller are the variables in which a one-line installer
-// of a release before 5.11.0 hands its options over. A saved copy of it would
+// of a release before 5.10.9 hands its options over. A saved copy of it would
 // lose the options with this program, so the install refuses it. It sets every
 // one of them at each run, empty when the option was not given.
 var handOverOfAnEarlierInstaller = []string{

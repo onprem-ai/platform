@@ -131,6 +131,8 @@ The inference node reads its own machine's trust store and folder at start. It t
 sudo systemctl restart onprem-ai-inference-node
 ```
 
+The models keep running; for some seconds the inference node takes no requests. Then it connects again by itself.
+
 Check the result: `sudo onprem-ai-node doctor` lists the folder's trusted certificates, with file, subject and expiry date, and every refused file with its reason.
 
 The connection between an inference node and the control plane carries a second encrypted connection inside it. A proxy that inspects TLS can pass it on but cannot read it. More: the guide [Outbound proxy](outbound-proxy.md), section How the connection to the control plane passes the proxy.

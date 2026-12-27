@@ -235,6 +235,7 @@ def _detection_changed(machine: ControlPlaneNodeRow, detection: LanAddressDetect
         or machine.other_lan_addresses_detected != detection.other_lan_addresses
         or machine.lan_address_detection_unavailable_reason
         != stored_detection_reason(detection)
+        or (detection.detector_answered and machine.api_http_port != detection.api_http_port)
     )
 
 

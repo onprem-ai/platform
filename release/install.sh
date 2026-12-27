@@ -44,6 +44,7 @@ usage() {
   printf '  --software-release-url  a mirror: where this script and the programs download releases from\n'
   printf 'The control plane:\n'
   printf '  --api-address HOST, --api-https-port PORT      where API clients reach it; default: the addresses of this machine, port 443\n'
+  printf '  --api-tls-mode allow-http, --api-http-port PORT  the API answers over plain HTTP too, without encryption, for clients that cannot use HTTPS; default: https-only, port 80 when allowed\n'
   printf '  --admin-address HOST, --admin-https-port PORT  where people open it in a browser; default: the API address, port 3443\n'
   printf '  --node-connect-address HOST, --node-connect-https-port PORT  where inference nodes connect; default: the address of this machine, the API port\n'
   printf '  --tls-certificate-file PATH, --tls-private-key-file PATH  your own certificate, in PEM format\n'
@@ -74,7 +75,7 @@ while [ $# -gt 0 ]; do
     --release) [ $# -ge 2 ] || usage_error "$1 needs a value."; RELEASE=$2; shift 2 ;;
     --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL_OPTION=$2; shift 2 ;;
     --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_11=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
-    --api-address|--api-https-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
+    --api-address|--api-https-port|--api-tls-mode|--api-http-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
       [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 OPTION_FROM_5_11=$1; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --control-plane-gateway-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; GATEWAY_ADDRESS=$2; shift 2 ;;
     --control-plane-admin-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 GATEWAY_ADMIN_ADDRESS=$2; shift 2 ;;

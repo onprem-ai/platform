@@ -49,6 +49,13 @@ Two published ports, each changeable:
   inference node uses the new one
   ([`control-plane-address.md`](control-plane-address.md), The previous port stays open
   during the change).
+- **The API can answer over plain HTTP too** (`API_TLS_MODE=allow-http`, port
+  `API_HTTP_PORT`, 80 by default), for API clients that cannot use HTTPS. It is off by
+  default, and the port number alone never opens it. The port carries the inference API
+  and nothing else: no inference node connection (R8), nothing of the control plane port,
+  and no redirect to HTTPS, because a client has sent its key and its prompt before it
+  reads one. A service of its own publishes it, so that opening, changing or closing it
+  restarts nothing an inference node is connected through.
 - Nothing else is published.
 
 ### Every connection on the ports
@@ -62,8 +69,8 @@ Two published ports, each changeable:
 | 3443 | MCP | `/mcp` and `/mcp/flat` (exact, no trailing slash) | Control plane |
 | 3443 | Socket.IO | `/socket.io/` | Control plane |
 
-The edge proxy decrypts the outer TLS of every connection on both ports and asks for no
-client certificate on either. An inference node's identity travels inside its
+The edge proxy decrypts the outer TLS of every connection on these ports and asks for no
+client certificate on any of them. An inference node's identity travels inside its
 connection: the inference node transport ([inference-node-transport.md](inference-node-transport.md))
 carries a second, inner TLS 1.3 session from the node to the transport endpoint, with
 the node's certificate, which the edge proxy cannot see. The endpoint verifies that

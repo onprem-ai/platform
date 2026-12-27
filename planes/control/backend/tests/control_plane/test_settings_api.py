@@ -163,6 +163,7 @@ async def test_the_api_urls_are_the_chosen_address_and_every_detected_one(
                     "https://[fd00::5]",
                 ],
                 "lan_api_urls_unavailable_reason": None,
+                "plain_http_api_urls": [],
             }
         ],
         "api_url_for_examples": "https://ai.example.test",
@@ -215,6 +216,36 @@ async def test_every_machine_answers_its_own_api_urls(settings_api) -> None:
     assert payload["api_url_for_examples"] == "https://ai.example.test:8443"
     reason = payload["control_plane_machines"][2]["lan_api_urls_unavailable_reason"]
     assert reason.startswith("cp-3 has not reported its addresses yet.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("port", "expected"),
+    [
+        (80, ["http://ai.example.test", "http://192.0.2.45", "http://[fd00::5]"]),
+        (8080, ["http://ai.example.test:8080", "http://192.0.2.45:8080", "http://[fd00::5]:8080"]),
+        (443, ["http://ai.example.test:443", "http://192.0.2.45:443", "http://[fd00::5]:443"]),
+    ],
+)
+async def test_the_plain_http_urls_are_answered_while_the_port_is_open(
+    settings_api, monkeypatch: pytest.MonkeyPatch, port: int, expected: list[str]
+) -> None:
+    """They stand apart from the HTTPS ones, and never in an example."""
+    client, session_factory = settings_api
+    await _register_this_machine(session_factory, other_lan_addresses=["fd00::5"])
+    monkeypatch.setattr(settings, "api_address", "ai.example.test")
+    async with session_factory() as session:
+        row = await session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
+        assert row is not None
+        row.api_http_port = port
+        await session.commit()
+
+    payload = (await client.get("/api/gateway/endpoints")).json()
+
+    [machine] = payload["control_plane_machines"]
+    assert machine["plain_http_api_urls"] == expected
+    assert machine["api_url"] == "https://ai.example.test"
+    assert payload["api_url_for_examples"] == "https://ai.example.test"
 
 
 @pytest.mark.asyncio

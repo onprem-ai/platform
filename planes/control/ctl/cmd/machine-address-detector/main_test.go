@@ -74,6 +74,32 @@ func TestAMachineWithoutALANAddressWritesNullNeverAnInventedValue(t *testing.T) 
 	}
 }
 
+// TestTheFileNamesThePlainHTTPPortOnlyWhileItIsOpen: a release that does not know
+// the field refuses a file that has it, so it is absent while plain HTTP is off.
+func TestTheFileNamesThePlainHTTPPortOnlyWhileItIsOpen(t *testing.T) {
+	answer := controlplane.DetectedMachineAddresses{LANAddress: "10.0.4.10", MachineAddresses: []string{"10.0.4.10"}}
+	d := testDetector(t, &answer, &bytes.Buffer{})
+	for value, want := range map[string]string{"": "", "8080": `,"api_http_port":8080`} {
+		port, err := parseAPIHTTPPort(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.apiHTTPPort = port
+		d.cycle()
+		if got := readFile(t, d.outputFile); got != `{"lan_address":"10.0.4.10","machine_addresses":["10.0.4.10"]`+want+"}\n" {
+			t.Errorf("API_HTTP_PORT=%q: the file holds %s", value, got)
+		}
+		if err := checkHealth(d.outputFile); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, value := range []string{"http", "0", "65536"} {
+		if _, err := parseAPIHTTPPort(value); err == nil || !strings.Contains(err.Error(), "API_HTTP_PORT="+value) {
+			t.Errorf("API_HTTP_PORT=%s: %v", value, err)
+		}
+	}
+}
+
 func TestTheFileIsWrittenOnlyWhenItsContentChanges(t *testing.T) {
 	answer := controlplane.DetectedMachineAddresses{LANAddress: "10.0.4.10", MachineAddresses: []string{"10.0.4.10", "cp-1"}}
 	d := testDetector(t, &answer, &bytes.Buffer{})

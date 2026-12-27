@@ -53,7 +53,7 @@ func (o Operator) Apply(ctx context.Context) (ApplyResult, error) {
 	if err != nil {
 		return ApplyResult{}, ConfigFileRefusal(err)
 	}
-	for _, note := range generated.Settings.Renamed {
+	for _, note := range generated.Settings.Notes() {
 		o.say("%s: %s.", generated.Settings.Path, note)
 	}
 	if !generated.Changed {

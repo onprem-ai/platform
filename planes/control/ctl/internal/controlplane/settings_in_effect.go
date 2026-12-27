@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"errors"
+	"maps"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -46,8 +47,11 @@ type SettingsReport struct {
 	// SkippedLines are the lines that are not a setting.
 	SkippedLines []string `json:"skipped_lines"`
 	// RenamedLines name each line with a setting's earlier name, which works.
-	RenamedLines []string          `json:"renamed_lines"`
-	Settings     []SettingInEffect `json:"settings"`
+	RenamedLines []string `json:"renamed_lines"`
+	// LinesWithoutEffect name each line whose setting changes nothing as the
+	// file is, with what it needs.
+	LinesWithoutEffect []string          `json:"lines_without_effect"`
+	Settings           []SettingInEffect `json:"settings"`
 }
 
 // NotApplied are the settings whose value in the config file is not in effect.
@@ -78,7 +82,8 @@ func (r SettingsReport) NotAppliedNames() []string {
 func (m Machine) ReadSettingsReport(layout Layout, onTheMachine bool) (SettingsReport, error) {
 	settings, found, err := m.ReadAdministratorConfig(layout)
 	report := SettingsReport{ConfigFile: settings.Path, ConfigFileExists: found, Mistakes: []string{},
-		SkippedLines: append([]string{}, settings.Warnings...), RenamedLines: append([]string{}, settings.Renamed...)}
+		SkippedLines: append([]string{}, settings.Warnings...), RenamedLines: append([]string{}, settings.Renamed...),
+		LinesWithoutEffect: append([]string{}, settings.WithoutEffect...)}
 	if err == nil && found && onTheMachine {
 		_, err = m.checkConfigFile(layout, settings)
 	} else if err == nil && found {
@@ -105,13 +110,25 @@ func (m Machine) ReadSettingsReport(layout Layout, onTheMachine bool) (SettingsR
 	inEffect := map[SettingScope]map[string]string{ScopeCompose: compose, ScopeServices: services, ScopeInstall: certificate}
 	for _, section := range configFileSections {
 		for _, name := range section.names {
-			fallback, fallbackInFile := settingDefaults[name], settingDefaults[name]
-			if name == "NODE_CONNECT_HTTPS_PORT" {
+			value, fallback, fallbackInFile := inEffect[AdministratorConfigNames[name]][name], settingDefaults[name], settingDefaults[name]
+			inFile := settings
+			switch name {
+			case "NODE_CONNECT_HTTPS_PORT":
 				fallback = strconv.Itoa(portOr(compose["API_HTTPS_PORT"], DefaultAPIHTTPSPort))
 				fallbackInFile = strconv.Itoa(settings.apiPort())
+			case "API_TLS_MODE":
+				value, fallback = apiHTTPInEffect(name, compose)
+			case "API_HTTP_PORT":
+				value, fallback = apiHTTPInEffect(name, compose)
+				if settings.apiHTTPPort() != 0 {
+					fallbackInFile = strconv.Itoa(DefaultAPIHTTPPort)
+				} else {
+					// A line that opens no port is no value and no edit.
+					inFile.Values = maps.Clone(settings.Values)
+					delete(inFile.Values, name)
+				}
 			}
-			report.Settings = append(report.Settings,
-				settingInEffect(name, inEffect[AdministratorConfigNames[name]][name], fallback, settings, fallbackInFile, found && len(report.Mistakes) == 0))
+			report.Settings = append(report.Settings, settingInEffect(name, value, fallback, inFile, fallbackInFile, found && len(report.Mistakes) == 0))
 		}
 	}
 	return report, nil

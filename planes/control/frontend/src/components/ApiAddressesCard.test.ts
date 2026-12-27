@@ -20,6 +20,7 @@ const ANSWER = {
       api_url: 'https://ai.example.com',
       lan_api_urls: ['https://192.168.0.245', 'https://10.0.0.245'],
       lan_api_urls_unavailable_reason: null,
+      plain_http_api_urls: ['http://ai.example.com:8080', 'http://192.168.0.245:8080'],
     },
     {
       control_plane_node_id: SECOND,
@@ -27,6 +28,7 @@ const ANSWER = {
       api_url: null,
       lan_api_urls: [],
       lan_api_urls_unavailable_reason: NO_LAN_REASON,
+      plain_http_api_urls: [],
     },
   ],
   api_url_for_examples: 'https://ai.example.com',
@@ -76,6 +78,22 @@ describe('ApiAddressesCard', () => {
     expect(second.get('[data-testid="api-address"]').text()).toBe('N/A')
     expect(second.get('[data-testid="lan-addresses"]').text()).toBe('N/A')
     expect(second.get('[data-testid="lan-addresses"] button').attributes('aria-label')).toBe(NO_LAN_REASON)
+  })
+
+  it('shows the plain HTTP addresses as not encrypted, and how to switch them on', async () => {
+    const wrapper = mountCard()
+    await flushPromises()
+    const first = wrapper.get(`[data-testid="api-addresses-${FIRST}"]`)
+    expect(first.text()).toContain('Plain HTTP (not encrypted)')
+    expect(first.get('[data-testid="plain-http-addresses"]').findAll('code').map((code) => code.text()))
+      .toEqual(['http://ai.example.com:8080', 'http://192.168.0.245:8080'])
+
+    const second = wrapper.get(`[data-testid="api-addresses-${SECOND}"]`)
+    expect(second.get('[data-testid="plain-http-addresses"]').text()).toBe('N/A')
+    const reason = second.get('[data-testid="plain-http-addresses"] button').attributes('aria-label')
+    expect(reason).toContain('API_TLS_MODE=allow-http')
+    expect(reason).toContain('without encryption')
+    expect(reason).toContain('sudo onprem-ai-ctl config apply')
   })
 
   it('copies an address', async () => {

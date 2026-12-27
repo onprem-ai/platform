@@ -1827,7 +1827,7 @@ func TestANewInstallOnAPortOfAnotherProgramChangesNothing(t *testing.T) {
 		want    []string
 	}{
 		"the default port": {nil, "", []string{"The settings of this install cannot be applied.", "API_HTTPS_PORT=443: the program ___probe___",
-			"Stop the program, or choose another port: --api-https-port, --node-connect-https-port or --admin-https-port", "Run the install again"}},
+			"Stop the program, or choose another port: --api-https-port, --node-connect-https-port, --admin-https-port or --api-http-port", "Run the install again"}},
 		"an option": {[]string{"--api-https-port", "8443", "--node-connect-https-port", "443"}, "", []string{"NODE_CONNECT_HTTPS_PORT=443: the program ___probe___"}},
 		"a file written beforehand": {nil, "# ours\nADMIN_HTTPS_PORT=443\nAPI_HTTPS_PORT=8443\n", []string{"The control plane was not installed: the config file /etc/onprem-ai/control-plane/config.env cannot be used. Nothing was changed.",
 			"line 2: ADMIN_HTTPS_PORT=443: the program ___probe___", "Run the install again"}},

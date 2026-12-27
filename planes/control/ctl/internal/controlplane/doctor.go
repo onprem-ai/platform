@@ -494,6 +494,8 @@ func keeperCheck(ctx context.Context, keeper KeeperUnit) Check {
 			Fix: "Run sudo onprem-ai-ctl start after each restart of the machine or of Docker Desktop."}
 	case state.Enabled && state.Active:
 		return Check{Name: name, OK: true, Detail: KeeperUnitName + " is enabled and running: the control plane starts after a reboot, and a stopped service is started again"}
+	case state.Enabled && state.Starting:
+		return Check{Name: name, OK: true, Detail: KeeperUnitName + " is starting the control plane now: this lasts until every service is healthy"}
 	case !state.Installed:
 		return Check{Name: name, Detail: KeeperUnitName + " is not installed, so the control plane does not start after a reboot, and a stopped service is not started again",
 			Fix: "Run sudo onprem-ai-ctl start; it installs, enables and starts it."}

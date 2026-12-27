@@ -815,7 +815,9 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
 
     ``lan_address_*`` and ``other_lan_addresses_detected`` are what the machine's own
     detector last answered, reported at registration and at every heartbeat: the file
-    the detector writes is readable only on its own machine.
+    the detector writes is readable only on its own machine. ``api_http_port`` is
+    reported with them: the port the API answers on over plain HTTP, NULL while the
+    machine allows only HTTPS.
 
     ``observed_public_address`` is the address the license server saw for this
     machine's outbound traffic, asked by the machine's control-plane backend instances
@@ -862,6 +864,7 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     )
     api_address: Mapped[str | None] = mapped_column(String(255))
     api_https_port: Mapped[int | None] = mapped_column(Integer)
+    api_http_port: Mapped[int | None] = mapped_column(Integer)
     node_connect_https_port: Mapped[int | None] = mapped_column(Integer)
     admin_address: Mapped[str | None] = mapped_column(String(255))
     admin_https_port: Mapped[int | None] = mapped_column(Integer)

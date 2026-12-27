@@ -28,7 +28,7 @@ Both are on the **APIs** page.
 
 ## 3. Let LiteLLM trust the certificate
 
-The inference API answers over HTTPS only, with a certificate from the control plane's own root CA. LiteLLM does not know that root CA, so it refuses the connection until you give it the certificate.
+The inference API answers over HTTPS, with a certificate from the control plane's own root CA. LiteLLM does not know that root CA, so it refuses the connection until you give it the certificate.
 
 1. Open **[Configuration → Security → Certificates](/config/security#certificates)** and choose **Download Root CA**. The file is `onprem-ai-root-ca.crt`. Check its fingerprint as [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md) says.
 2. Put the file where LiteLLM can read it. For LiteLLM in a container, mount it into the container.

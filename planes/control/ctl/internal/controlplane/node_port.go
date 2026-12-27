@@ -58,6 +58,9 @@ func (e ComposeEnvironment) PublishedPorts() []int {
 	if e.PreviousNodeConnectPortListener != 0 {
 		ports = append(ports, e.PreviousNodeConnectHTTPSPort)
 	}
+	if e.APIHTTPPort != 0 {
+		ports = append(ports, e.APIHTTPPort)
+	}
 	return ports
 }
 
@@ -129,10 +132,16 @@ func (s AdministratorConfig) portMistakes(machine Machine, before ComposeEnviron
 		return []string{s.atLine("NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT") + mistake}
 	}
 	after.AdminHTTPSPort = s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	after.APIHTTPPort = s.apiHTTPPort()
 	var mistakes []string
-	if after.AdminHTTPSPort == after.PreviousNodeConnectHTTPSPort {
-		mistakes = append(mistakes, fmt.Sprintf("%sADMIN_HTTPS_PORT cannot be %d now: this port stays open until every inference node has moved to port %d. Write another port, or wait until it is closed (sudo onprem-ai-ctl status shows the inference nodes that have not moved)",
-			s.atLine("ADMIN_HTTPS_PORT"), after.AdminHTTPSPort, after.NodePort()))
+	for _, setting := range []struct {
+		name string
+		port int
+	}{{"ADMIN_HTTPS_PORT", after.AdminHTTPSPort}, {"API_HTTP_PORT", after.APIHTTPPort}} {
+		if setting.port != 0 && setting.port == after.PreviousNodeConnectHTTPSPort {
+			mistakes = append(mistakes, fmt.Sprintf("%s%s cannot be %d now: this port stays open until every inference node has moved to port %d. Write another port, or wait until it is closed (sudo onprem-ai-ctl status shows the inference nodes that have not moved)",
+				s.atLine(setting.name), setting.name, setting.port, after.NodePort()))
+		}
 	}
 	for _, setting := range []struct {
 		name string
@@ -141,13 +150,18 @@ func (s AdministratorConfig) portMistakes(machine Machine, before ComposeEnviron
 		{"API_HTTPS_PORT", after.APIHTTPSPort},
 		{"NODE_CONNECT_HTTPS_PORT", after.NodeConnectHTTPSPort},
 		{"ADMIN_HTTPS_PORT", after.AdminHTTPSPort},
+		{"API_HTTP_PORT", after.APIHTTPPort},
 	} {
 		if setting.port == 0 || slices.Contains(own, setting.port) {
 			continue
 		}
 		if holder, taken := machine.portHolder(setting.port); taken {
-			mistakes = append(mistakes, fmt.Sprintf("%s%s=%d: %s uses this port on this machine. Stop it, or choose another port",
-				s.atLine(setting.name), setting.name, setting.port, holder))
+			line := s.atLine(setting.name)
+			if setting.name == "API_HTTP_PORT" {
+				line = s.atLine("API_HTTP_PORT", "API_TLS_MODE")
+			}
+			mistakes = append(mistakes, fmt.Sprintf("%s%s=%d: %s uses this port on this machine. Stop it, or give %s another port",
+				line, setting.name, setting.port, holder, setting.name))
 		}
 	}
 	return mistakes
@@ -356,7 +370,7 @@ func portChangeWords(before, after ComposeEnvironment, change *NodePortChange) [
 			lines = append(lines, fmt.Sprintf("The API is on port %d, and no longer on port %d: change the base URL of every API client that uses port %d.", after.APIHTTPSPort, port, port))
 		}
 	}
-	return lines
+	return append(lines, apiHTTPPortWords(before, after)...)
 }
 
 // followPorts finishes a start that became healthy and may have changed the ports: the machine's

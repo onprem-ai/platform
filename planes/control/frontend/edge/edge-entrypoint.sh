@@ -10,13 +10,14 @@
 #
 # The listeners (/tmp/edge/inference-port-listen.conf and
 # /tmp/edge/control-plane-port-listen.conf, included by nginx.conf) follow their
-# own setting: API_TRUSTED_PROXY_ADDRESSES for 443 and 444 (the API port and the
-# port of inference nodes) and ADMIN_TRUSTED_PROXY_ADDRESSES for 3443, the
-# addresses of a shared
+# own setting: API_TRUSTED_PROXY_ADDRESSES for 443, 444 and 8080 (the API port,
+# the port of inference nodes and the API's plain HTTP port) and
+# ADMIN_TRUSTED_PROXY_ADDRESSES for 3443, the addresses of a shared
 # router that forwards connections to that port still encrypted and announces
 # each client's address in a PROXY protocol header. One setting per port, because
 # a router may front one port and not the other; nginx cannot take the header
 # from some connections of a port and not from others.
+# 8080 is without `ssl` in both cases:
 #   empty (the default)    `listen <port> ssl;`: clients connect directly, and
 #                          the client's address is the connection's
 #   IP addresses or CIDR   `listen <port> ssl proxy_protocol;`, believing the
@@ -115,7 +116,8 @@ is_router_address() {
 }
 
 # $1 the listener file, $2 the ports nginx listens on inside the container,
-# separated by spaces, $3 the setting's name, $4 its value.
+# separated by spaces, PORT:ssl for one with TLS, $3 the setting's name, $4 its
+# value.
 render_port_listen() {
   mkdir -p "${1%/*}"
   addresses=$(printf '%s' "$4" | tr ',\t\n' '   ')
@@ -133,9 +135,9 @@ render_port_listen() {
   {
     printf '# Rendered by edge-entrypoint.sh from %s.\n' "$setting"
     if [ $# -eq 0 ]; then
-      for listen_port in $listen_ports; do printf 'listen %s ssl;\n' "$listen_port"; done
+      for listen_port in $listen_ports; do printf 'listen %s;\n' "$(printf '%s' "$listen_port" | tr ':' ' ')"; done
     else
-      for listen_port in $listen_ports; do printf 'listen %s ssl proxy_protocol;\n' "$listen_port"; done
+      for listen_port in $listen_ports; do printf 'listen %s proxy_protocol;\n' "$(printf '%s' "$listen_port" | tr ':' ' ')"; done
       for address in "$@"; do
         printf 'set_real_ip_from %s;\n' "$address"
       done
@@ -173,9 +175,9 @@ render_resolver() {
 }
 render_resolver
 
-render_port_listen "$INFERENCE_PORT_LISTEN" "443 444" \
+render_port_listen "$INFERENCE_PORT_LISTEN" "443:ssl 444:ssl 8080" \
   API_TRUSTED_PROXY_ADDRESSES "${API_TRUSTED_PROXY_ADDRESSES:-}"
-render_port_listen "$CONTROL_PLANE_PORT_LISTEN" 3443 \
+render_port_listen "$CONTROL_PLANE_PORT_LISTEN" 3443:ssl \
   ADMIN_TRUSTED_PROXY_ADDRESSES "${ADMIN_TRUSTED_PROXY_ADDRESSES:-}"
 
 # The pattern makes a missing file no error: a certificate writer that has not

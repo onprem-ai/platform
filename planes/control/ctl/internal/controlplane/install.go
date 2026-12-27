@@ -408,7 +408,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		if generated, err = i.Machine.GenerateFromAdministratorConfig(i.Layout, !i.InJob, i.say); err != nil {
 			return "", ConfigFileRefusal(err)
 		}
-		for _, note := range generated.Settings.Renamed {
+		for _, note := range generated.Settings.Notes() {
 			i.say("%s: %s.", generated.Settings.Path, note)
 		}
 	} else if err := i.Machine.SyncLegacyFiles(i.Layout); err != nil {

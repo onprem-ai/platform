@@ -46,6 +46,7 @@ ALWAYS_ADDED_NO_PROXY_NAMES = frozenset(
         "edge",
         "edge-node-connect-port",
         "edge-previous-node-connect-port",
+        "edge-api-http-port",
     }
 )
 

@@ -230,6 +230,8 @@ func printStatus(stdout io.Writer, status controlplane.Status) {
 		_, _ = fmt.Fprintln(stdout, "Kept running: no, this machine has no systemd; run sudo onprem-ai-ctl start after each restart of the machine or of Docker Desktop")
 	case status.Keeper.Enabled && status.Keeper.Active:
 		_, _ = fmt.Fprintf(stdout, "Kept running: yes, by %s: it starts the control plane after a reboot, and starts a stopped service again\n", controlplane.KeeperUnitName)
+	case status.Keeper.Enabled && status.Keeper.Starting:
+		_, _ = fmt.Fprintf(stdout, "Kept running: yes, by %s: it is starting the control plane now\n", controlplane.KeeperUnitName)
 	default:
 		_, _ = fmt.Fprintf(stdout, "Kept running: NO, %s is %s; run sudo onprem-ai-ctl start\n", controlplane.KeeperUnitName, unitWords(status.Keeper))
 	}

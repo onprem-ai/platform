@@ -24,6 +24,7 @@ function machine(overrides: Partial<ControlPlaneMachineApiUrls> = {}): ControlPl
     api_url: null,
     lan_api_urls: ['https://192.168.1.20'],
     lan_api_urls_unavailable_reason: null,
+    plain_http_api_urls: [],
     ...overrides,
   }
 }

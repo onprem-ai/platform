@@ -97,6 +97,10 @@ class LanAddressDetection(BaseModel):
     unavailable_reason: str | None
     #: The IP addresses of the machine's other network interfaces.
     other_lan_addresses: list[str] = []
+    #: False when the detector's file could not be read: nothing is known then.
+    detector_answered: bool = True
+    #: The API's plain HTTP port; None while plain HTTP is off.
+    api_http_port: int | None = None
 
 
 def _is_ip_address(name: str) -> bool:
@@ -113,7 +117,9 @@ async def detect_lan_address() -> LanAddressDetection:
     try:
         detected = await read_machine_addresses()
     except MachineAddressesUnavailable as exc:
-        return LanAddressDetection(lan_address=None, unavailable_reason=str(exc))
+        return LanAddressDetection(
+            lan_address=None, unavailable_reason=str(exc), detector_answered=False
+        )
     # The detector's list holds the machine's hostname too: that is no LAN address.
     other = [
         address
@@ -124,6 +130,7 @@ async def detect_lan_address() -> LanAddressDetection:
         lan_address=detected.lan_address,
         unavailable_reason=_NO_DEFAULT_ROUTE if detected.lan_address is None else None,
         other_lan_addresses=other,
+        api_http_port=detected.api_http_port,
     )
 
 
@@ -142,6 +149,8 @@ def record_lan_address_detection(
     machine.other_lan_addresses_detected = detection.other_lan_addresses
     machine.lan_address_detection_unavailable_reason = stored_detection_reason(detection)
     machine.lan_address_reported_at = reported_at
+    if detection.detector_answered:
+        machine.api_http_port = detection.api_http_port
 
 
 class ConfigFileAddresses(BaseModel):

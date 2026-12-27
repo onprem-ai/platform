@@ -41,6 +41,9 @@ type KeeperUnitState struct {
 	Installed bool
 	Enabled   bool
 	Active    bool
+	// Starting is true while systemd starts the units, which lasts until the
+	// control plane is healthy.
+	Starting bool
 }
 
 // SystemdKeeperUnit is the real unit, written under /etc/systemd/system.
@@ -291,6 +294,7 @@ func (u SystemdKeeperUnit) State(ctx context.Context) (KeeperUnitState, error) {
 	_, shutdownErr := os.Stat(u.ShutdownUnitFile())
 	state.Installed = keeperErr == nil && shutdownErr == nil
 	var problems []error
+	startingOrActive := true
 	for _, query := range []struct {
 		verb, want string
 		into       *bool
@@ -306,12 +310,16 @@ func (u SystemdKeeperUnit) State(ctx context.Context) (KeeperUnitState, error) {
 				continue
 			}
 			all = false
+			if query.verb == "is-active" && answer != "activating" {
+				startingOrActive = false
+			}
 			if err != nil && !knownNegativeAnswer(answer) {
 				problems = append(problems, err)
 			}
 		}
 		*query.into = all
 	}
+	state.Starting = !state.Active && startingOrActive
 	return state, errors.Join(problems...)
 }
 

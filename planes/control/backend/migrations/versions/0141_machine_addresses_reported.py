@@ -6,7 +6,8 @@ machine runs with, written by the machine itself at every start: ``api_address``
 ``api_https_port``, ``node_connect_https_port`` (the port inference nodes dial),
 ``admin_address`` and ``admin_https_port``, and
 ``other_lan_addresses_detected``, the IP addresses of its other network interfaces beside
-``lan_address_detected``. The address for inference nodes keeps its columns.
+``lan_address_detected``. ``api_http_port``, the port the API answers on over plain HTTP, is
+reported while the machine runs, and is NULL while it allows only HTTPS. The address for inference nodes keeps its columns.
 
 Nothing is filled in here: an address that only the database holds
 (``control_plane_settings.api_gateway_public_base_url`` and ``api_gateway_lan_base_url``, a
@@ -46,10 +47,12 @@ def upgrade() -> None:
     op.add_column(TABLE, sa.Column("node_connect_https_port", sa.Integer()))
     op.add_column(TABLE, sa.Column("admin_address", sa.String(255)))
     op.add_column(TABLE, sa.Column("admin_https_port", sa.Integer()))
+    op.add_column(TABLE, sa.Column("api_http_port", sa.Integer()))
 
 
 def downgrade() -> None:
     for column in (
+        "api_http_port",
         "admin_https_port",
         "admin_address",
         "node_connect_https_port",

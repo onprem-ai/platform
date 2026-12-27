@@ -33,6 +33,7 @@ Every setting with its explanation is in `config-help.env`, which the program wr
 | D13 | Every env file the platform generates has `.generated` in its name. `.env` and `compose.override.yaml` in `/opt` hold only a comment that points to the config file, because Docker Compose reads both by itself when someone runs it by hand there. |
 | D14 | No setting for a password file of the proxy. |
 | D15 | SELinux policy and port labels are never changed. |
+| D16 | Plain HTTP for the API has a switch (`API_TLS_MODE`) and a port (`API_HTTP_PORT`, 80). A port number alone must not open an unencrypted port, so it opens nothing without the switch, and every command says so. |
 
 ## Not built
 

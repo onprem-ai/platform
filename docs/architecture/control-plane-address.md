@@ -45,7 +45,7 @@ The port is `NODE_CONNECT_HTTPS_PORT` (`--node-connect-https-port PORT`), and wi
 setting `API_HTTPS_PORT`, the port of the inference API: inference nodes and API clients
 then share one port. With a port of its own, for example to open it to another network than
 the inference API, the machine publishes one port more, and the API port takes no inference
-node (below, Two ports of one edge proxy).
+node (below, The ports of one edge proxy).
 
 A machine reads its config file at every start and reports what it runs with into its own
 row of `control_plane_nodes` (`record_config_file_addresses`): `control_plane_address_mode`
@@ -259,17 +259,18 @@ change the same way. `API_HTTPS_PORT`, `NODE_CONNECT_HTTPS_PORT` and `ADMIN_HTTP
 checked before anything changes: a port another program has is refused with that program's
 name.
 
-### Two ports of one edge proxy
+### The ports of one edge proxy
 
 The edge proxy listens on 443 for the inference API and inference nodes, and on 444 for
-inference nodes only, both with the same certificate; the compose file decides which of
-them the machine publishes:
+inference nodes only, both with the same certificate, and on 8080 for the inference API
+without TLS; the compose file decides which of them the machine publishes:
 
 | Service | Publishes | Runs |
 |---|---|---|
 | `edge` | `API_HTTPS_PORT` to 443, `ADMIN_HTTPS_PORT` to 3443 | always |
 | `edge-node-connect-port` | `NODE_CONNECT_HTTPS_PORT` to 444 | with a port of its own for inference nodes |
 | `edge-previous-node-connect-port` | the previous port, to 443 when it was the API's port and to 444 when it was a port of its own | while a change keeps it open |
+| `edge-api-http-port` | `API_HTTP_PORT` to 8080 | with `API_TLS_MODE=allow-http` |
 
 A machine with a port of its own for inference nodes refuses them on the API's port with
 421 (Misdirected Request) and the number of the right port, which `onprem-ai-node install`,
@@ -278,6 +279,14 @@ certificate writer writes that rule for the edge proxy,
 `control_plane/edge_node_connections_conf.py`), so a firewall that opens the API port to
 everyone opens nothing for inference nodes. The container of a previous port always takes
 them. On the port for inference nodes the inference API is not found (404).
+
+`onprem-ai-ctl` writes `API_HTTP_PORT` into `config.generated.env` only while the config
+file allows plain HTTP. No service that an inference node is connected through reads the
+variable, so a change restarts none of them. The control plane learns the port from the
+`machine-address-detector` service, which writes it beside the machine's addresses, and
+reports it in the machine's row (`control_plane_nodes.api_http_port`) at its next
+heartbeat. `GET /api/gateway/endpoints` then answers the addresses as
+`plain_http_api_urls`, apart from the HTTPS ones; no example uses them.
 
 ### What the operator sees
 
@@ -350,6 +359,7 @@ that stopped accepting), it is shown, not hidden:
 | Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `other_lan_addresses_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
 | The endpoints each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
 | The previous port a machine keeps open | `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in that machine's `config.generated.env` |
+| The API's plain HTTP port while it is open | `API_HTTP_PORT` in that machine's `config.generated.env`; `control_plane_nodes.api_http_port` is the machine's report of it |
 | The topology revision | `control_plane_topology.topology_revision` |
 | What the certificates name | `issued_certificates` (each certificate with its subject alternative names) |
 | Each inference node's checks of the announced addresses | `inference_nodes.management_connection.recovery_fallback.announced_endpoint_checks` (report echo) |

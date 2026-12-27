@@ -197,12 +197,12 @@ func runConfigShowCommand(args []string, environment controlPlaneEnvironmentValu
 }
 
 // printConfigFileNotes prints the lines of the config file that are skipped,
-// and the ones with a setting's earlier name.
+// the ones with a setting's earlier name, and the ones that change nothing.
 func printConfigFileNotes(stdout io.Writer, report controlplane.SettingsReport) {
 	for _, line := range report.SkippedLines {
 		_, _ = fmt.Fprintf(stdout, "Warning: %s\n", line)
 	}
-	for _, line := range report.RenamedLines {
+	for _, line := range append(append([]string{}, report.RenamedLines...), report.LinesWithoutEffect...) {
 		_, _ = fmt.Fprintf(stdout, "Note: %s.\n", line)
 	}
 }

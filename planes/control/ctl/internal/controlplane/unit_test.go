@@ -109,3 +109,32 @@ func TestAUnitStateSystemdCannotAnswerIsAnError(t *testing.T) {
 		t.Fatalf("plain negative answers are no error: %+v %v", state, err)
 	}
 }
+
+// TestAUnitThatStartsIsNotTakenForAStoppedOne: after a boot the unit is
+// "activating" until the control plane is healthy, for minutes, and nobody has
+// to do anything.
+func TestAUnitThatStartsIsNotTakenForAStoppedOne(t *testing.T) {
+	answer := func(ofKeeper, ofShutdown string) SystemdKeeperUnit {
+		unit := SystemdKeeperUnit{Root: t.TempDir(), Systemctl: func(_ context.Context, arguments ...string) (string, error) {
+			switch {
+			case arguments[0] == "is-enabled":
+				return "enabled", nil
+			case arguments[1] == KeeperUnitName:
+				return ofKeeper, errors.New("exit status 3")
+			}
+			return ofShutdown, errors.New("exit status 3")
+		}}
+		return unit
+	}
+	state, err := answer("activating", "active").State(context.Background())
+	if err != nil || state.Active || !state.Starting {
+		t.Fatalf("state %+v err %v", state, err)
+	}
+	check := keeperCheck(context.Background(), answer("activating", "active"))
+	if !check.OK || !strings.Contains(check.Detail, "is starting the control plane now") {
+		t.Errorf("doctor: %+v", check)
+	}
+	if state, err := answer("activating", "failed").State(context.Background()); err != nil || state.Starting {
+		t.Errorf("a failed unit does not start: %+v %v", state, err)
+	}
+}

@@ -50,6 +50,8 @@ without a port.
 |---|---|---|---|
 | `--api-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address API clients use | This machine's own addresses, detected |
 | `--api-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | The port for API clients and inference nodes. This machine listens on it, so a router in front forwards it unchanged | 443 |
+| `--api-tls-mode https-only\|allow-http` | `install.sh`, `onprem-ai-ctl install` | Whether the API answers over plain HTTP too, on a port of its own and without encryption. HTTPS stays on | `https-only` |
+| `--api-http-port PORT` | `install.sh`, `onprem-ai-ctl install` | The port for plain HTTP. It opens nothing without `--api-tls-mode allow-http` | 80 |
 | `--node-connect-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address inference nodes connect to on this machine | This machine's own address, detected |
 | `--node-connect-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | A port of its own for inference nodes. The API's port then takes none | The API's port |
 | `--admin-address HOST` | `install.sh`, `onprem-ai-ctl install`, `recovery sign-in-link` | The address of the web UI, the control plane API and MCP, in every link the platform makes | The API address, else this machine's own |

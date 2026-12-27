@@ -16,6 +16,7 @@
                 <th class="text-left p-3 font-medium">Control plane machine</th>
                 <th class="text-left p-3 font-medium">API address</th>
                 <th class="text-left p-3 font-medium">LAN addresses</th>
+                <th class="text-left p-3 font-medium">{{ PLAIN_HTTP_ADDRESSES_LABEL }}</th>
               </tr>
             </thead>
             <tbody>
@@ -55,7 +56,7 @@
                     </Sparkline>
                   </div>
                 </td>
-                <td v-if="row === null" colspan="3" class="p-3">
+                <td v-if="row === null" colspan="4" class="p-3">
                   <span v-if="gatewayUrlsError" class="text-destructive">{{ gatewayUrlsError }}</span>
                   <span v-else-if="controlPlaneMachines !== null" class="text-muted-foreground">
                     No control plane machine has registered yet.
@@ -76,6 +77,13 @@
                       :urls="row.lan_api_urls"
                       label="LAN address"
                       :absent-reason="row.lan_api_urls_unavailable_reason"
+                    />
+                  </td>
+                  <td class="p-3">
+                    <ApiUrlList
+                      :urls="row.plain_http_api_urls"
+                      label="Plain HTTP address"
+                      :absent-reason="NO_PLAIN_HTTP_REASON"
                     />
                   </td>
                 </template>
@@ -840,6 +848,8 @@ import type {
 import {
   API_URL_PLACEHOLDER,
   NO_API_ADDRESS_REASON,
+  NO_PLAIN_HTTP_REASON,
+  PLAIN_HTTP_ADDRESSES_LABEL,
   useApiGatewayEndpoints,
   type ControlPlaneMachineApiUrls,
 } from '@/composables/useApiGatewayEndpoints'

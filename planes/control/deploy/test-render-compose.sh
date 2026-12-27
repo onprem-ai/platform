@@ -500,6 +500,7 @@ internal_only="
   edge                        reaches the services of this stack
   edge-node-connect-port   reaches the services of this stack
   edge-previous-node-connect-port   reaches the services of this stack
+  edge-api-http-port       reaches the services of this stack
 "
 every_service="$(tr ',' '\n' <<<"${no_proxy_addresses#localhost,127.0.0.1,::1,}" | sort)"
 listed_services="$({ tr ' ' '\n' <<<"$connects_outside"; awk 'NF { print $1 }' <<<"$internal_only"; } | sort)"
@@ -603,15 +604,17 @@ published="$(awk '/^  [a-z-]+:$/ { service = $1 } /^    ports:$/ { in_ports = 1;
 expected_published='edge: "${API_HTTPS_PORT:-443}:443"
 edge: "${ADMIN_HTTPS_PORT:-3443}:3443"
 edge-node-connect-port: "${NODE_CONNECT_HTTPS_PORT:-444}:444"
-edge-previous-node-connect-port: "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"'
+edge-previous-node-connect-port: "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"
+edge-api-http-port: "${API_HTTP_PORT:-80}:8080"'
 if [[ "$published" == "$expected_published" ]]; then
-  pass "only the edge proxy publishes: the API port, the control plane port, and the two optional ports of inference nodes"
+  pass "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes and the API's optional plain HTTP port"
 else
-  flunk "only the edge proxy publishes: the API port, the control plane port, and the two optional ports of inference nodes" "published: $published"
+  flunk "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes and the API's optional plain HTTP port" "published: $published"
 fi
 # The optional services run only while their variable is set, and carry the
 # edge's own settings, so a port behaves the same whichever of them publishes it.
-for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node-connect-port PREVIOUS_NODE_CONNECT_PORT_LISTENER"; do
+for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node-connect-port PREVIOUS_NODE_CONNECT_PORT_LISTENER" \
+  "edge-api-http-port API_HTTP_PORT"; do
   service="${pair% *}" variable="${pair#* }"
   service_text="$(awk -v name="  $service:" '$0 == name { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
   edge_text="$(awk '$0 == "  edge:" { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
@@ -632,6 +635,16 @@ for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node
     flunk "$service has the edge's image, user, trusted routers and certificates" "missing: $missing"
   fi
 done
+
+# A change of the plain HTTP port must not restart a service that inference nodes
+# are connected through: only the port's own service and the address detector,
+# which tells the control plane, may read it.
+readers="$(awk '/^ *#/ { next } /^  [a-z-]+:$/ { service = $1 } /\$\{API_HTTP_PORT/ { print service }' "$rendered" | sort -u | tr '\n' ' ')"
+if [[ "$readers" == "edge-api-http-port: machine-address-detector: " ]]; then
+  pass "the plain HTTP port is read by its own service and the machine-address-detector alone"
+else
+  flunk "the plain HTTP port is read by its own service and the machine-address-detector alone" "read by: $readers"
+fi
 
 mkdir -p "$SCRATCH/control/deploy"
 cp "$DEPLOY_DIRECTORY"/*.sh "$DEPLOY_DIRECTORY"/*.yaml "$DEPLOY_DIRECTORY"/*.list "$SCRATCH/control/deploy/"

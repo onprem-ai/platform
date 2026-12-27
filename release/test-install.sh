@@ -791,7 +791,7 @@ for option in SOFTWARE_RELEASE_URL TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE CON
   check_file_contains "the option is handed over to the program as INSTALL_SCRIPT_OPTION_$option" "$INSTALL_SH" "INSTALL_SCRIPT_OPTION_$option="
 done
 # Every option this script passes on is one that this release's program takes.
-for option in api-address api-https-port node-connect-address node-connect-https-port admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
+for option in api-address api-https-port api-tls-mode api-http-port node-connect-address node-connect-https-port admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
   check_file_contains "the script takes --$option" "$INSTALL_SH" "--$option"
   check_file_contains "the control plane's program takes --$option" "$REPO_ROOT/planes/control/ctl/cmd/onprem-ai-ctl/install.go" "{\"$option\", "
 done
@@ -861,7 +861,7 @@ check_file_contains 'already root: no sudo' "$INSTALL_SH" 'if [ "$(id -u)" -ne 0
 
 printf '==> Flags of one program are refused for the other, naming the mode\n'
 refusal_of() { sh "$INSTALL_SH" "$@" 2>&1 || true; }
-for option in --control-plane-admin-address --api-address --api-https-port --node-connect-address --node-connect-https-port --admin-address --admin-https-port; do
+for option in --control-plane-admin-address --api-address --api-https-port --api-tls-mode --api-http-port --node-connect-address --node-connect-https-port --admin-address --admin-https-port; do
   for mode in node uninstall; do
     case "$(refusal_of "$mode" "$option" 3443)" in
       *"$option is the control plane's: use install.sh control-plane"*) pass ;;

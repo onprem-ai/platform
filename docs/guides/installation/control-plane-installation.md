@@ -55,6 +55,8 @@ curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --admin-https-port 844
 |---|---|---|---|
 | `--api-address HOST` | `API_ADDRESS` | The address API clients use: a host name or an IP address, without `https://` and without a port | This machine's own addresses, which are detected |
 | `--api-https-port PORT` | `API_HTTPS_PORT` | The port for API clients and inference nodes | 443 |
+| `--api-tls-mode allow-http` | `API_TLS_MODE` | The API answers over plain HTTP too, without encryption (see **Plain HTTP for API clients that cannot use HTTPS**) | `https-only` |
+| `--api-http-port PORT` | `API_HTTP_PORT` | The port for plain HTTP. It opens only with `--api-tls-mode allow-http` | 80 |
 | `--node-connect-address HOST` | `NODE_CONNECT_ADDRESS` | The address inference nodes connect to | This machine's own address, which is detected |
 | `--node-connect-https-port PORT` | `NODE_CONNECT_HTTPS_PORT` | A port of its own for inference nodes, for example to open it to another network than the API | The same port as the API |
 | `--admin-address HOST` | `ADMIN_ADDRESS` | The address of the user interface, the control plane's API and MCP, in every link the control plane makes | The API address, else this machine's own |
@@ -112,7 +114,7 @@ A machine that was installed before `config.env` existed has no such file, and i
 
 ## What is reachable from the network
 
-Two ports, and nothing else, both HTTPS (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
+Two ports, both HTTPS, and nothing else unless you open another one below (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
 
 | Port | What answers |
 |---|---|
@@ -136,6 +138,18 @@ Both ports present certificates from the control plane's own root certificate, n
 
 The user interface and the inference API can present your own certificate instead, from your company's or a public certificate authority: upload it under Configuration → Security → Certificates, or hand it to the installer as files (next section). Inference nodes connect to the inference port too, so the certificate there must name the address in every inference node's install command, and come from a certificate authority the inference node's machine trusts.
 
+### Plain HTTP for API clients that cannot use HTTPS
+
+Some API clients cannot use HTTPS, or cannot be told to trust the control plane's certificate. For them, the models' API can also answer over plain HTTP, on a port of its own. It is off by default.
+
+**Nothing on this port is encrypted.** Everyone on the network between the client and this machine can read the API keys, the prompts and the answers. Use it only in a network you trust. When the client can use HTTPS, install the root certificate on it instead (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)).
+
+1. In `/etc/onprem-ai/control-plane/config.env`, set `API_TLS_MODE=allow-http`. The port is 80. For another one, add it: `API_HTTP_PORT=8080`. The port alone opens nothing.
+2. Run `sudo onprem-ai-ctl config apply`.
+3. Give the API clients the address, for example `http://192.0.2.10:8080/v1`. The **APIs** page shows it under **Plain HTTP (not encrypted)**. The API keys are the same.
+
+HTTPS stays on, and nothing is redirected to it. The port serves the models' API only: no user interface, no control plane API, no MCP, and no inference node connects through it. When another program uses the port, the command names that program and changes nothing. To switch plain HTTP off, set `API_TLS_MODE=https-only` or remove the line, and run the command again. Switching it on or off, or changing its port, stops no model and disconnects no inference node.
+
 ### Minimum TLS version
 
 Each port accepts TLS 1.2 and TLS 1.3 by default. Every client that can speak TLS 1.3 (browsers, curl, current SDKs) uses it; TLS 1.2 is there for reverse proxies, older SDKs and corporate middleboxes that cannot, and it is limited to modern encryption (no older cipher suites). Inference nodes always use TLS 1.3, whatever this says.
@@ -146,14 +160,14 @@ To fix the value from the deployment instead, set `API_MINIMUM_TLS_VERSION` or `
 
 ### Behind a shared router
 
-Several control planes can share one public address behind a router that forwards each connection, still encrypted, by the name it was dialled with: each control plane has its own DNS name (add it under **Edit names**), and the router sends that name's connections to that control plane's ports. The control plane works behind such a router as it is. To see each client's and inference node's own address instead of the router's (in the audit log and on the **Servers** page), set the router to send the PROXY protocol header and name its addresses in `/etc/onprem-ai/control-plane/config.env`, one setting per port:
+Several control planes can share one public address behind a router that forwards each connection, still encrypted, by the name it was dialled with: each control plane has its own DNS name (add it under **Edit names**), and the router sends that name's connections to that control plane's ports. The control plane works behind such a router as it is. To see each client's and inference node's own address instead of the router's (in the audit log and on the **Servers** page), set the router to send the PROXY protocol header and name its addresses in `/etc/onprem-ai/control-plane/config.env`:
 
 ```sh
 API_TRUSTED_PROXY_ADDRESSES=192.0.2.5,198.51.100.0/24
 ADMIN_TRUSTED_PROXY_ADDRESSES=192.0.2.5,198.51.100.0/24
 ```
 
-Set only the ports the router sends the header to. A router may front one port and not the other: for example the inference API public through the router, and the user interface reached directly from your administrators' network. A port cannot take both: once its setting is set, every connection to it must come through the router.
+`API_TRUSTED_PROXY_ADDRESSES` is for every port of the API and of inference nodes: `API_HTTPS_PORT`, `NODE_CONNECT_HTTPS_PORT` and the plain HTTP port. Set only the ports the router sends the header to. A router may front one port and not the other: for example the inference API public through the router, and the user interface reached directly from your administrators' network. A port cannot take both: once its setting is set, every connection to it must come through the router.
 
 IP addresses or ranges, separated by commas or spaces; empty by default. To trust any address, write `0.0.0.0/0,::/0`: then any machine that can reach that port directly can claim any client address, so use it only when nothing but the router can reach that port (a firewall that lets only the router in). Then run `sudo onprem-ai-ctl config apply`. Once set, that port accepts connections only through the router (each must start with the PROXY protocol header), and the address in that header is believed only from the addresses you named. A value that is not an IP address or a range is refused, and nothing changes. The port numbers stay the same.
 

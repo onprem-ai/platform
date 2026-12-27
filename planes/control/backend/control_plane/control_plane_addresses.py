@@ -26,6 +26,8 @@ from fastapi import Request
 
 #: The port HTTPS clients dial when a URL names none.
 HTTPS_DEFAULT_PORT = 443
+#: The same for http:// URLs.
+HTTP_DEFAULT_PORT = 80
 
 
 #: One label of a host name: letters, digits, hyphens and underscores (DNS names no host
@@ -56,10 +58,11 @@ def _bracketed(host: str) -> str:
     return host
 
 
-def host_with_port(host: str, port: int) -> str:
-    """``host`` with ``:port`` appended unless it is the HTTPS default, IPv6 bracketed:
-    what an install command, a URL's authority, and a browser's address bar take."""
-    if port == HTTPS_DEFAULT_PORT:
+def host_with_port(host: str, port: int, default_port: int = HTTPS_DEFAULT_PORT) -> str:
+    """``host`` with ``:port`` appended unless it is the scheme's default (HTTPS), IPv6
+    bracketed: what an install command, a URL's authority, and a browser's address bar
+    take."""
+    if port == default_port:
         return _bracketed(host)
     return f"{_bracketed(host)}:{port}"
 
@@ -68,6 +71,11 @@ def api_url(host: str, api_https_port: int) -> str:
     """The inference API's URL for a client: the API owns the whole site, so its paths
     (``/v1/...``) are appended to this."""
     return f"https://{host_with_port(host, api_https_port)}"
+
+
+def plain_http_api_url(host: str, api_http_port: int) -> str:
+    """The same API without encryption, on the port that API_TLS_MODE=allow-http opens."""
+    return f"http://{host_with_port(host, api_http_port, HTTP_DEFAULT_PORT)}"
 
 
 def admin_url(host: str, admin_https_port: int) -> str:

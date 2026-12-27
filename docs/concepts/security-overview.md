@@ -163,6 +163,10 @@ promises nothing that is not delivered.
   administrator sets it (`NODE_CONNECT_HTTPS_PORT`). While the port for inference nodes
   changes, the previous one stays open until every inference node uses the new one.
   Nothing else listens on the machine's network.
+- The API answers over HTTPS only. An administrator can also allow plain HTTP on a port
+  of its own (`API_TLS_MODE=allow-http`), for API clients that cannot use HTTPS: API keys,
+  prompts and answers are then readable on the network between those clients and the
+  machine. That port takes no inference nodes and serves nothing of the control plane.
 
 ## Containers and GPUs
 

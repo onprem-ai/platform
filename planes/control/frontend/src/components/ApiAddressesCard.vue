@@ -48,6 +48,14 @@
                 :absent-reason="machine.lan_api_urls_unavailable_reason"
               />
             </dd>
+            <dt class="py-1 text-muted-foreground">{{ PLAIN_HTTP_ADDRESSES_LABEL }}</dt>
+            <dd class="py-0.5" data-testid="plain-http-addresses">
+              <ApiUrlList
+                :urls="machine.plain_http_api_urls"
+                label="Plain HTTP address"
+                :absent-reason="NO_PLAIN_HTTP_REASON"
+              />
+            </dd>
           </dl>
         </section>
         <p class="text-xs text-muted-foreground">
@@ -56,7 +64,7 @@
         </p>
       </template>
       <ConfigFileChangeHint
-        settings="API_ADDRESS and API_HTTPS_PORT"
+        settings="API_ADDRESS, API_HTTPS_PORT, API_TLS_MODE or API_HTTP_PORT"
         test-id="api-addresses-change-command"
       />
     </CardContent>
@@ -74,7 +82,12 @@ import { Globe, Loader2 } from 'lucide-vue-next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ApiUrlList from '@/components/ApiUrlList.vue'
 import ConfigFileChangeHint from '@/components/ConfigFileChangeHint.vue'
-import { NO_API_ADDRESS_REASON, useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
+import {
+  NO_API_ADDRESS_REASON,
+  NO_PLAIN_HTTP_REASON,
+  PLAIN_HTTP_ADDRESSES_LABEL,
+  useApiGatewayEndpoints,
+} from '@/composables/useApiGatewayEndpoints'
 
 const { machines, error, refresh } = useApiGatewayEndpoints()
 

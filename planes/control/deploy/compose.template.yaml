@@ -27,7 +27,7 @@
 #                  install directory, the software release server's address
 #                  (SOFTWARE_RELEASE_URL), the published ports
 #                  (API_HTTPS_PORT, ADMIN_HTTPS_PORT, NODE_CONNECT_HTTPS_PORT,
-#                  PREVIOUS_NODE_CONNECT_HTTPS_PORT), the shared router's
+#                  PREVIOUS_NODE_CONNECT_HTTPS_PORT, API_HTTP_PORT), the shared router's
 #                  addresses per port (API_TRUSTED_PROXY_ADDRESSES,
 #                  ADMIN_TRUSTED_PROXY_ADDRESSES, empty by default), the
 #                  forward proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY,
@@ -74,6 +74,9 @@
 #   ${PREVIOUS_NODE_CONNECT_HTTPS_PORT}  only after a change of the port that
 #                                 inference nodes use: the port before, until
 #                                 every inference node has moved
+#   ${API_HTTP_PORT}             only while the config file allows plain HTTP
+#                                 (API_TLS_MODE=allow-http): the inference API
+#                                 alone, not encrypted
 #   ${ADMIN_HTTPS_PORT:-3443}    the control plane port: the admin UI, the control
 #                                 plane's API and MCP, over HTTPS
 # The services' own ports (the backend's 8437 and its plain gRPC 8451 and 8453,
@@ -201,7 +204,7 @@ x-outbound-proxy-environment: &outbound-proxy-environment
   http_proxy: *outbound-plain-proxy-url
   ALL_PROXY: &outbound-all-proxy-url ${ALL_PROXY:-}
   all_proxy: *outbound-all-proxy-url
-  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,postgres,redis,object-storage,object-storage-init,garage,object-storage-copy,catalog-git,victoria-metrics,vmalert,vmalertmanager,directory-preparation,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,update-sidecar,container-admission-control,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge,edge-node-connect-port,edge-previous-node-connect-port
+  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,postgres,redis,object-storage,object-storage-init,garage,object-storage-copy,catalog-git,victoria-metrics,vmalert,vmalertmanager,directory-preparation,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,update-sidecar,container-admission-control,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge,edge-node-connect-port,edge-previous-node-connect-port,edge-api-http-port
   no_proxy: *outbound-no-proxy
 
 services:
@@ -841,6 +844,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    environment:
+      # The API's plain HTTP port while it is open, written into the file beside
+      # the addresses (edge-api-http-port below says why not the backend's).
+      API_HTTP_PORT: ${API_HTTP_PORT:-}
     volumes:
       - machine-addresses:/var/lib/onprem-ai/machine-addresses
     healthcheck:
@@ -1040,6 +1047,42 @@ services:
       api-gateway:
         condition: service_healthy
       inference-node-transport-endpoint:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The API's plain HTTP port (API_HTTP_PORT), only while the config file allows
+  # HTTP: onprem-ai-ctl writes the variable only with API_TLS_MODE=allow-http.
+  # The edge's image and routing, published on the listener without TLS, which
+  # carries the inference API alone. A service of its own, so that opening,
+  # changing or closing the port restarts nothing an inference node is connected
+  # through. For the same reason the control plane does not read the variable: the
+  # machine-address-detector tells it the port.
+  edge-api-http-port:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    user: "1000:1000"
+    deploy:
+      replicas: "0${API_HTTP_PORT:+1}"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${API_HTTP_PORT:-80}:8080"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      api-gateway:
         condition: service_healthy
     restart: on-failure
     labels:

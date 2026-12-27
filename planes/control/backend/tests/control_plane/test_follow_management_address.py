@@ -15,6 +15,7 @@ control_plane/control_plane_instances.py (ControlPlaneInstanceRegistry.follow_ma
 
 import asyncio
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -230,6 +231,41 @@ async def test_an_unchanged_lan_address_announces_nothing(
     assert len(counted) == 2
     assert announcements == []
     assert await _endpoints(sessions) == {"192.0.2.50": True}
+    assert await _topology_revision(sessions) == revision_before
+
+
+async def test_the_plain_http_port_is_reported_at_a_heartbeat_and_moves_nothing(
+    registry, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
+) -> None:
+    """The port is opened and closed while the control plane runs: no start reports it,
+    and no inference node hears of it."""
+    registry_under_test, sessions = registry
+    revision_before = await _topology_revision(sessions)
+    announcements: list[str] = []
+
+    async def announce() -> None:
+        announcements.append("moved")
+
+    async def reported_after(write_file: Callable[[], None]) -> int | None:
+        write_file()
+        registry_under_test._stop_requested.clear()
+        _stop_after_checks(monkeypatch, registry_under_test, 1, machine_addresses_file)
+        await asyncio.wait_for(
+            registry_under_test.follow_management_address(announce), WATCHDOG_SECONDS
+        )
+        async with sessions() as database_session:
+            machine = await database_session.get(
+                ControlPlaneNodeRow, settings.control_plane_node_id
+            )
+            assert machine is not None
+            return machine.api_http_port
+
+    lan = ("192.0.2.50", ["192.0.2.50"])
+    assert await reported_after(lambda: machine_addresses_file.write(*lan, api_http_port=8080)) == 8080
+    # Nothing is known while the file is missing: the port of before stays.
+    assert await reported_after(machine_addresses_file.remove) == 8080
+    assert await reported_after(lambda: machine_addresses_file.write(*lan)) is None
+    assert announcements == []
     assert await _topology_revision(sessions) == revision_before
 
 

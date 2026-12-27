@@ -25,6 +25,8 @@
 #     have that port, the API port refuses their connections, names the port and
 #     still serves the API, without a restart of the edge; the edge that keeps a
 #     previous shared port open takes both whatever the writer says;
+#   - the plain HTTP port serves the API and nothing else: no inference node
+#     connection and nothing of the control plane;
 #   - no VictoriaMetrics path is reachable;
 #   - no service receives an identity header a client sent; X-Forwarded-For is
 #     the connection's address;
@@ -423,6 +425,25 @@ for _attempt in $(seq 1 50); do
 done
 expect "back on one shared port, the API port takes inference nodes again" "stub transport endpoint" "$taken"
 
+# --- The plain HTTP port of the API ------------------------------------------------
+expect "the plain HTTP port serves the inference API" "stub api-gateway POST /v1/chat/completions" \
+  "$(client -X POST http://edge:8080/v1/chat/completions)"
+expect "the plain HTTP port replaces the client's X-Forwarded-For with the connection's address" "from $NETWORK_PREFIX" \
+  "$(client -H 'X-Forwarded-For: 203.0.113.9' http://edge:8080/v1/models)"
+expect "the plain HTTP port passes on no identity header" "identity=[]" \
+  "$(client -H 'X-Inference-Node-Certificate: ___probe___forged' http://edge:8080/v1/models)"
+expect "the plain HTTP port redirects no client: its key and prompt are sent already" "status=200 location=[]" \
+  "$(client -o /dev/null -w 'status=%{http_code} location=[%{redirect_url}]' http://edge:8080/v1/models)"
+plain_node="$(client --http1.1 -w '\nstatus=%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  http://edge:8080/inference-node/v1/connect/management)"
+expect "the plain HTTP port refuses an inference node connection and says why" "Inference nodes connect over HTTPS only." "$plain_node"
+refute "no inference node connection passes the plain HTTP port" "stub transport endpoint" "$plain_node"
+for path in /api/auth/status /mcp /llms.txt /socket.io/ /git/catalogs/x.git; do
+  refute "the plain HTTP port serves nothing of the control plane at $path" "stub control plane" \
+    "$(client "http://edge:8080$path")"
+done
+
 # --- The control plane port -----------------------------------------------------
 expect "plain http on the control plane port is redirected to https on the same address and port" \
   "status=301 location=https://edge:3443/servers?x=1" \
@@ -540,6 +561,8 @@ expect "behind a trusted router, the transport endpoint sees the address the rou
     https://edge-router/inference-node/v1/connect/management)"
 expect "behind a trusted router, the port for inference nodes sees the address the router announces" \
   "from 203.0.113.7" "$(node_upgrade edge-router 444 --haproxy-protocol --haproxy-clientip 203.0.113.7)"
+expect "behind a trusted router, the plain HTTP port sees the address the router announces" \
+  "from 203.0.113.7 " "$(client --haproxy-protocol --haproxy-clientip 203.0.113.7 http://edge-router:8080/v1/models)"
 if client -k -o /dev/null https://edge-router/v1/models >/dev/null; then
   flunk "behind a trusted router, a connection to the inference port without the PROXY protocol header is refused"
 else

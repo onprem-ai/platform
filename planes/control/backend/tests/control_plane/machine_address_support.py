@@ -24,9 +24,18 @@ class MachineAddressesFile:
     def __init__(self, path: Path) -> None:
         self.path = path
 
-    def write(self, lan_address: str | None, machine_addresses: list[str]) -> None:
+    def write(
+        self,
+        lan_address: str | None,
+        machine_addresses: list[str],
+        api_http_port: int | None = None,
+    ) -> None:
+        # The detector leaves the port out while plain HTTP is off.
+        port = {"api_http_port": api_http_port} if api_http_port is not None else {}
         self.write_raw(
-            json.dumps({"lan_address": lan_address, "machine_addresses": machine_addresses})
+            json.dumps(
+                {"lan_address": lan_address, "machine_addresses": machine_addresses, **port}
+            )
         )
 
     def write_raw(self, content: str | bytes) -> None:

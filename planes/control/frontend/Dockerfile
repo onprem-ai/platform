@@ -70,7 +70,7 @@ USER 1000:1000
 
 # 443: the API port. 444: the port for inference nodes alone. 3443: the control
 # plane port.
-EXPOSE 443 444 3443
+EXPOSE 443 444 3443 8080
 
 # nginx in the foreground, reloaded whenever the certificate writer delivers new
 # certificates or new revocations. The entrypoint first renders each port's

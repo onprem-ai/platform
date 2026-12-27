@@ -34,7 +34,11 @@ from control_plane.control_plane_address_change import (
     node_endpoint,
     read_address_change,
 )
-from control_plane.control_plane_addresses import api_url, host_with_port
+from control_plane.control_plane_addresses import (
+    api_url,
+    host_with_port,
+    plain_http_api_url,
+)
 from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports import record_error_report
@@ -153,6 +157,15 @@ class ControlPlaneMachineApiUrls(BaseModel):
         )
     )
     lan_api_urls_unavailable_reason: str | None
+    plain_http_api_urls: list[str] = Field(
+        description=(
+            "The same API over plain HTTP, for clients that cannot use HTTPS: API keys, "
+            "prompts and answers cross the network without encryption. Empty while plain "
+            "HTTP is off, the default. An administrator switches it on in the machine's "
+            "config file (API_TLS_MODE=allow-http, port API_HTTP_PORT), then runs "
+            "'sudo onprem-ai-ctl config apply' there."
+        )
+    )
 
 
 class GatewayEndpoints(BaseModel):
@@ -165,7 +178,7 @@ class GatewayEndpoints(BaseModel):
     )
     api_url_for_examples: str | None = Field(
         description=(
-            "The one of these URLs to put into an example or a client's settings: the "
+            "The one of the HTTPS URLs to put into an example or a client's settings: the "
             "first machine's api_url, or without one the first machine's first LAN URL. "
             "Null when there is no URL at all."
         )
@@ -2077,6 +2090,15 @@ def _machine_api_urls(machine: ControlPlaneNodeRow) -> ControlPlaneMachineApiUrl
             [api_url(address, port) for address in lan_addresses] if port is not None else []
         ),
         lan_api_urls_unavailable_reason=reason,
+        plain_http_api_urls=(
+            [
+                plain_http_api_url(address, machine.api_http_port)
+                for address in (configured.api_address, *lan_addresses)
+                if address is not None
+            ]
+            if machine.api_http_port is not None
+            else []
+        ),
     )
 
 

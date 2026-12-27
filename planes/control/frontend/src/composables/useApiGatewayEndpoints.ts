@@ -23,7 +23,16 @@ export interface ControlPlaneMachineApiUrls {
   lan_api_urls: string[]
   /** Why none was detected, in operator terms; null when there are some. */
   lan_api_urls_unavailable_reason: string | null
+  /** The same API without encryption; empty while plain HTTP is off on the machine. */
+  plain_http_api_urls: string[]
 }
+
+/** The name of the plain HTTP addresses wherever they are shown: it says the risk. */
+export const PLAIN_HTTP_ADDRESSES_LABEL = 'Plain HTTP (not encrypted)'
+
+/** Why a machine shows no plain HTTP address. */
+export const NO_PLAIN_HTTP_REASON =
+  'Plain HTTP is off on this machine. It is for API clients that cannot use HTTPS: API keys, prompts and answers cross the network without encryption. To switch it on, set API_TLS_MODE=allow-http in /etc/onprem-ai/control-plane/config.env on the machine, then run: sudo onprem-ai-ctl config apply'
 
 /** Why a machine shows no API address. */
 export const NO_API_ADDRESS_REASON =
@@ -63,6 +72,8 @@ function isMachineApiUrls(value: unknown): value is ControlPlaneMachineApiUrls {
     && Array.isArray(machine.lan_api_urls)
     && machine.lan_api_urls.every((url) => typeof url === 'string')
     && isTextOrNull(machine.lan_api_urls_unavailable_reason)
+    && Array.isArray(machine.plain_http_api_urls)
+    && machine.plain_http_api_urls.every((url) => typeof url === 'string')
   )
 }
 
@@ -118,7 +129,7 @@ const apiUrlForExamples: ComputedRef<string | null> = computed(
   () => endpoints.value?.api_url_for_examples ?? null,
 )
 
-/** Every URL once, the one for examples first. With several machines the label names
+/** Every HTTPS URL once, the one for examples first. With several machines the label names
  * the machine; a name that several machines share is one choice. */
 const apiUrlChoices: ComputedRef<ApiUrlChoice[]> = computed(() => {
   const answered = machines.value ?? []

@@ -77,14 +77,20 @@ var configFileSections = []struct {
 	{title: "Addresses and ports of this machine", text: `# An address is a host name or an IP address, without https:// and without a
 # port. A router or firewall in front of this machine must forward each port
 # to the same port number.`,
-		names: []string{"API_ADDRESS", "API_HTTPS_PORT", "NODE_CONNECT_ADDRESS", "NODE_CONNECT_HTTPS_PORT", "ADMIN_ADDRESS", "ADMIN_HTTPS_PORT"},
-		examples: map[string]string{"API_ADDRESS": "ai.example.com", "API_HTTPS_PORT": "443", "NODE_CONNECT_ADDRESS": "10.0.4.10", "NODE_CONNECT_HTTPS_PORT": "443",
+		names: []string{"API_ADDRESS", "API_HTTPS_PORT", "API_TLS_MODE", "API_HTTP_PORT", "NODE_CONNECT_ADDRESS", "NODE_CONNECT_HTTPS_PORT", "ADMIN_ADDRESS", "ADMIN_HTTPS_PORT"},
+		examples: map[string]string{"API_ADDRESS": "ai.example.com", "API_HTTPS_PORT": "443", "API_TLS_MODE": "https-only", "API_HTTP_PORT": "80", "NODE_CONNECT_ADDRESS": "10.0.4.10", "NODE_CONNECT_HTTPS_PORT": "443",
 			"ADMIN_ADDRESS": "admin.example.com", "ADMIN_HTTPS_PORT": "3443"},
 		texts: map[string]string{
 			"API_ADDRESS": `# The address that API clients use. Default: this machine's own addresses,
 # which are detected.`,
 			"API_HTTPS_PORT": `# The port for API clients, and for inference nodes when they have no port of
 # their own. Default: 443`,
+			"API_TLS_MODE": `# https-only (default), or allow-http: the API then answers on API_HTTP_PORT
+# too, over plain HTTP, for API clients that cannot use HTTPS. API keys,
+# prompts and answers cross the network without encryption there. HTTPS stays
+# on, and nothing is redirected.`,
+			"API_HTTP_PORT": `# The port for plain HTTP. It opens only with API_TLS_MODE=allow-http.
+# Inference nodes never use it. Default: 80`,
 			"NODE_CONNECT_ADDRESS": `# The address that inference nodes connect to. Default: this machine's own
 # address, which is detected.`,
 			"NODE_CONNECT_HTTPS_PORT": `# The port that inference nodes connect to. With another port than
@@ -117,8 +123,9 @@ var configFileSections = []struct {
 # HOST:ADDRESS, separated by commas.`,
 		names: []string{"UPDATE_JOB_EXTRA_HOSTS"}, examples: map[string]string{"UPDATE_JOB_EXTRA_HOSTS": "mirror.example.com:10.0.0.5"}},
 	{title: "An inbound proxy in front of the ports", text: `# The addresses of an inbound proxy (a load balancer, HAProxy, nginx) that
-# sends the PROXY protocol, one setting per port: a list of addresses and
-# networks, separated by commas. Empty (the default): no PROXY protocol.`,
+# sends the PROXY protocol: a list of addresses and networks, separated by
+# commas. API_TRUSTED_PROXY_ADDRESSES is for every port of the API and of
+# inference nodes. Empty (the default): no PROXY protocol.`,
 		names:    []string{"API_TRUSTED_PROXY_ADDRESSES", "ADMIN_TRUSTED_PROXY_ADDRESSES"},
 		examples: map[string]string{"API_TRUSTED_PROXY_ADDRESSES": "10.0.0.10", "ADMIN_TRUSTED_PROXY_ADDRESSES": "10.0.0.10"}},
 	{title: "TLS", text: `# A server certificate this machine's own tooling manages: the PEM

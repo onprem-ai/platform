@@ -1,7 +1,10 @@
 // Command machine-address-detector detects this machine's addresses and
 // writes them to a file the control plane's services read: the LAN address
 // other machines reach this machine at, and every address of the machine with
-// its hostname, which the edge proxy's certificates name.
+// its hostname, which the edge proxy's certificates name. While the API answers over
+// plain HTTP too, the file also names that port (the variable API_HTTP_PORT): the
+// control plane reads it here, because a variable of its own would restart it at
+// every change.
 //
 // It runs as a compose service with the machine's network (network_mode:
 // host), because a container on a bridge network sees only its own
@@ -28,6 +31,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -38,9 +42,11 @@ const defaultOutputFile = "/var/lib/onprem-ai/machine-addresses/machine-addresse
 
 // machineAddressesFile is the file's content. LANAddress is null when the
 // machine has no address other machines can reach it at.
+// APIHTTPPort is absent while plain HTTP is off.
 type machineAddressesFile struct {
 	LANAddress       *string  `json:"lan_address"`
 	MachineAddresses []string `json:"machine_addresses"`
+	APIHTTPPort      int      `json:"api_http_port,omitempty"`
 }
 
 func main() {
@@ -53,7 +59,7 @@ func run(arguments []string, stderr io.Writer) int {
 	outputFile := flags.String("output-file", defaultOutputFile,
 		"the file this machine's addresses are written to, as JSON: lan_address (the source address of the machine's default route, "+
 			"never a container network's; null without a default route) and machine_addresses (every interface address, "+
-			"container networks' last, then the hostname)")
+			"container networks' last, then the hostname), and api_http_port while the variable API_HTTP_PORT names one")
 	interval := flags.Duration("interval", 30*time.Second, "how often the addresses are detected again")
 	health := flags.Bool("health", false,
 		"check that -output-file exists and holds the addresses, and exit: 0 when it does, 1 with the reason (the container health check)")
@@ -72,12 +78,19 @@ func run(arguments []string, stderr io.Writer) int {
 		return 2
 	}
 
+	apiHTTPPort, err := parseAPIHTTPPort(os.Getenv("API_HTTP_PORT"))
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 2
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	detector := &detector{
-		outputFile: *outputFile,
-		detect:     controlplane.DetectMachineAddresses,
-		logger:     slog.New(slog.NewTextHandler(stderr, nil)),
+		outputFile:  *outputFile,
+		detect:      controlplane.DetectMachineAddresses,
+		apiHTTPPort: apiHTTPPort,
+		logger:      slog.New(slog.NewTextHandler(stderr, nil)),
 	}
 	detector.logger.Info("the machine address detector starts", "output_file", *outputFile, "interval", interval.String())
 	detector.loop(ctx, *interval)
@@ -85,11 +98,24 @@ func run(arguments []string, stderr io.Writer) int {
 	return 0
 }
 
+// parseAPIHTTPPort reads the plain HTTP port; 0 when none is open.
+func parseAPIHTTPPort(value string) (int, error) {
+	if value == "" {
+		return 0, nil
+	}
+	port, err := strconv.Atoi(value)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("API_HTTP_PORT=%s is not a port: a number from 1 to 65535", value)
+	}
+	return port, nil
+}
+
 // detector detects the machine's addresses and keeps the output file current.
 type detector struct {
-	outputFile string
-	detect     func() (controlplane.DetectedMachineAddresses, error)
-	logger     *slog.Logger
+	outputFile  string
+	detect      func() (controlplane.DetectedMachineAddresses, error)
+	apiHTTPPort int
+	logger      *slog.Logger
 }
 
 // loop runs one cycle at once and one every interval until ctx ends. A failed
@@ -119,7 +145,7 @@ func (d *detector) cycle() bool {
 			"output_file", d.outputFile, "error", err.Error())
 		return false
 	}
-	content, err := render(detected)
+	content, err := render(detected, d.apiHTTPPort)
 	if err != nil {
 		d.logger.Error("could not encode this machine's addresses", "error", err.Error())
 		return false
@@ -142,8 +168,8 @@ func (d *detector) cycle() bool {
 }
 
 // render is the file's content: the JSON object and a newline.
-func render(detected controlplane.DetectedMachineAddresses) ([]byte, error) {
-	file := machineAddressesFile{MachineAddresses: detected.MachineAddresses}
+func render(detected controlplane.DetectedMachineAddresses, apiHTTPPort int) ([]byte, error) {
+	file := machineAddressesFile{MachineAddresses: detected.MachineAddresses, APIHTTPPort: apiHTTPPort}
 	if file.MachineAddresses == nil {
 		file.MachineAddresses = []string{}
 	}

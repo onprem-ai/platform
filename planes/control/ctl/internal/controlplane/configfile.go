@@ -40,6 +40,8 @@ const (
 // (renamedSettings).
 var AdministratorConfigNames = map[string]SettingScope{
 	"API_HTTPS_PORT":                                ScopeCompose,
+	"API_TLS_MODE":                                  ScopeCompose,
+	"API_HTTP_PORT":                                 ScopeCompose,
 	"NODE_CONNECT_HTTPS_PORT":                       ScopeCompose,
 	"ADMIN_HTTPS_PORT":                              ScopeCompose,
 	"SOFTWARE_RELEASE_URL":                          ScopeCompose,
@@ -99,6 +101,8 @@ type AdministratorConfig struct {
 	// Warnings name each line skipped or read differently: an unknown name, a
 	// line that is not NAME=value. They never stop the file.
 	Warnings []string
+	// WithoutEffect names each line whose setting changes nothing as the file is.
+	WithoutEffect []string
 	// Renamed names each line with a setting's earlier name, and the name to
 	// write in its place. The line works as it is.
 	Renamed []string
@@ -227,10 +231,19 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 	for _, name := range renamed {
 		settings.Renamed = append(settings.Renamed, renamedNote(name, written[name], settings, earlierPort))
 	}
+	if note := settings.apiHTTPPortWithoutEffect(); note != "" {
+		settings.WithoutEffect = append(settings.WithoutEffect, note)
+	}
 	if len(mistakes) > 0 {
 		return settings, &ConfigFileError{Path: path, Mistakes: mistakes}
 	}
 	return settings, nil
+}
+
+// Notes are the lines that work, or change nothing, and are worth a word: every
+// command that applies the file says them.
+func (s AdministratorConfig) Notes() []string {
+	return append(append([]string{}, s.Renamed...), s.WithoutEffect...)
 }
 
 // unquote removes one pair of matching double or single quotes, as systemd
@@ -304,7 +317,10 @@ func (s AdministratorConfig) Check() error {
 	mistake := func(name, text string) {
 		mistakes = append(mistakes, fmt.Sprintf("line %d: %s", s.Lines[name], text))
 	}
-	for _, name := range []string{"API_HTTPS_PORT", "NODE_CONNECT_HTTPS_PORT", "ADMIN_HTTPS_PORT"} {
+	if text := s.apiTLSModeMistake(); text != "" {
+		mistake("API_TLS_MODE", text)
+	}
+	for _, name := range []string{"API_HTTPS_PORT", "NODE_CONNECT_HTTPS_PORT", "ADMIN_HTTPS_PORT", "API_HTTP_PORT"} {
 		if value := s.Values[name]; value != "" && s.port(name, 0) == 0 {
 			mistake(name, fmt.Sprintf("%s=%s is not a port: write a number from 1 to 65535", name, value))
 		}
@@ -316,6 +332,16 @@ func (s AdministratorConfig) Check() error {
 		mistakes = append(mistakes, fmt.Sprintf("API_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
 	case s.nodePort() == adminPort:
 		mistakes = append(mistakes, fmt.Sprintf("NODE_CONNECT_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
+	default:
+		for _, other := range []struct {
+			name string
+			port int
+		}{{"API_HTTPS_PORT", s.apiPort()}, {"NODE_CONNECT_HTTPS_PORT", s.nodePort()}, {"ADMIN_HTTPS_PORT", adminPort}} {
+			if other.port == s.apiHTTPPort() {
+				mistakes = append(mistakes, fmt.Sprintf("API_HTTP_PORT and %s are both %d: give them two ports, because one is plain HTTP and the other HTTPS", other.name, other.port))
+				break
+			}
+		}
 	}
 	for _, name := range SortedNames(addressPortSettings) {
 		if text := addressMistake(name, s.Values[name]); text != "" {
@@ -386,6 +412,7 @@ func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment) err
 	}
 	*environment = withPorts
 	environment.AdminHTTPSPort = s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	environment.APIHTTPPort = s.apiHTTPPort()
 	environment.SoftwareReleaseURL = DefaultSoftwareReleaseURL
 	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
 		environment.SoftwareReleaseURL = strings.TrimRight(value, "/")
@@ -465,6 +492,7 @@ func (s AdministratorConfig) OverlayCompose(previous map[string]string) map[stri
 var settingDefaults = map[string]string{
 	"API_HTTPS_PORT":       strconv.Itoa(DefaultAPIHTTPSPort),
 	"ADMIN_HTTPS_PORT":     strconv.Itoa(DefaultAdminHTTPSPort),
+	"API_TLS_MODE":         apiTLSModeHTTPSOnly,
 	"SOFTWARE_RELEASE_URL": DefaultSoftwareReleaseURL,
 	// The control plane's own default (control_plane/config.py).
 	"API_MINIMUM_TLS_VERSION":   "1.2",

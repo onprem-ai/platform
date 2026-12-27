@@ -62,6 +62,13 @@ Options for the addresses and ports of this machine:
   --api-https-port PORT
       The port for API clients, and for inference nodes when they have no port
       of their own. Default: 443
+  --api-tls-mode https-only|allow-http
+      allow-http opens a second port, on which the API answers over plain HTTP,
+      for API clients that cannot use HTTPS. API keys, prompts and answers then
+      cross the network without encryption. HTTPS stays on. Default: https-only
+  --api-http-port PORT
+      The port for plain HTTP. It opens only with --api-tls-mode allow-http.
+      Default: 80
   --node-connect-address HOST
       The address that inference nodes connect to. Default: this machine's
       own address, which is detected.
@@ -109,6 +116,8 @@ Other options:
 var installSettingOptions = []struct{ option, setting string }{
 	{"api-address", "API_ADDRESS"},
 	{"api-https-port", "API_HTTPS_PORT"},
+	{"api-tls-mode", "API_TLS_MODE"},
+	{"api-http-port", "API_HTTP_PORT"},
 	{"node-connect-address", "NODE_CONNECT_ADDRESS"},
 	{"node-connect-https-port", "NODE_CONNECT_HTTPS_PORT"},
 	{"admin-address", "ADMIN_ADDRESS"},
@@ -462,7 +471,7 @@ func newInstallSettings(
 	fix := []string{"Run the install again with the corrected options"}
 	if err == nil && portMistakes != nil {
 		if err = file.CheckWith(portMistakes); err != nil {
-			fix = []string{"Stop the program, or choose another port: --api-https-port, --node-connect-https-port or --admin-https-port", "Run the install again"}
+			fix = []string{"Stop the program, or choose another port: --api-https-port, --node-connect-https-port, --admin-https-port or --api-http-port", "Run the install again"}
 		}
 	}
 	var mistakes *controlplane.ConfigFileError

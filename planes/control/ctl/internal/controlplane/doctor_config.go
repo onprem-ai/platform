@@ -39,8 +39,8 @@ func doctorConfigFile(machine Machine, layout Layout) Check {
 		}
 	}
 	check.Detail = fmt.Sprintf("%s, %d settings in effect", report.ConfigFile, set)
-	for _, renamed := range report.RenamedLines {
-		check.Detail += "; " + renamed
+	for _, note := range append(append([]string{}, report.RenamedLines...), report.LinesWithoutEffect...) {
+		check.Detail += "; " + note
 	}
 	var fixes []string
 	if len(report.SkippedLines) > 0 {

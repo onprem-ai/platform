@@ -550,6 +550,7 @@ def test_a_connected_node_with_every_connection_working_is_connected() -> None:
     from control_plane.software_updates.connection_status import degraded_connections_of
 
     assert degraded_connections_of(
+        management_connection=None,
         inference_gateway_connection=_report("CONNECTION_PHASE_CONNECTED"),
         victoria_metrics_connection=_report("CONNECTION_PHASE_CONNECTED"),
         # Never opened: not a failure.
@@ -564,6 +565,7 @@ def test_an_api_gateway_retrying_after_a_failure_degrades_the_node_with_its_reas
     )
 
     degraded = degraded_connections_of(
+        management_connection=None,
         inference_gateway_connection=_report("CONNECTION_PHASE_CONNECTING", _TUNNEL_REASON),
         victoria_metrics_connection=_report("CONNECTION_PHASE_CONNECTED"),
         file_transfers_connection=None,
@@ -581,6 +583,7 @@ def test_a_first_connecting_without_an_error_is_not_a_failure() -> None:
     from control_plane.software_updates.connection_status import degraded_connections_of
 
     assert degraded_connections_of(
+        management_connection=None,
         inference_gateway_connection=_report("CONNECTION_PHASE_CONNECTING"),
         victoria_metrics_connection=None,
         file_transfers_connection=None,
@@ -591,6 +594,7 @@ def test_every_failing_connection_is_named() -> None:
     from control_plane.software_updates.connection_status import degraded_connections_of
 
     degraded = degraded_connections_of(
+        management_connection=None,
         inference_gateway_connection=_report("CONNECTION_PHASE_FAILED", _TUNNEL_REASON),
         victoria_metrics_connection=_report("CONNECTION_PHASE_FAILED"),
         file_transfers_connection=_report("CONNECTION_PHASE_FAILED", "___probe___ refused"),
@@ -598,6 +602,45 @@ def test_every_failing_connection_is_named() -> None:
 
     assert [each.connection for each in degraded] == ["API gateway", "metrics", "file transfers"]
     assert degraded[1].reason is None
+
+
+@pytest.mark.parametrize(
+    ("checked", "error", "degraded"),
+    [
+        ("192.0.2.10:443", {"code": "announced-endpoint-unreachable", "message": "not trusted"}, True),
+        ("192.0.2.10:443", None, False),
+        # An announced address the node does not use yet: the address change shows it.
+        ("192.0.2.20:443", {"code": "announced-endpoint-unreachable", "message": "refused"}, False),
+    ],
+)
+def test_a_node_whose_next_connection_would_fail_is_degraded(
+    checked: str, error: dict | None, degraded: bool
+) -> None:
+    """A company's certificate its machine does not trust: the connection it holds stays up."""
+    from control_plane.software_updates.connection_status import (
+        degraded_connections_of,
+        degraded_operator_connection_status,
+    )
+
+    found = degraded_connections_of(
+        management_connection={
+            "endpoint": "grpcs://192.0.2.10:443",
+            "recovery_fallback": {
+                "announced_endpoint_checks": [
+                    {"endpoint": checked, "checked_at": None, "error": error}
+                ]
+            },
+        },
+        inference_gateway_connection=None,
+        victoria_metrics_connection=None,
+        file_transfers_connection=None,
+    )
+
+    assert bool(found) is degraded
+    if degraded:
+        message = degraded_operator_connection_status("___probe___", found).message
+        assert "Its next control plane connection does not work" in message
+        assert "not trusted" in message
 
 
 async def test_the_list_answers_degraded_for_a_connected_node_whose_api_gateway_fails(

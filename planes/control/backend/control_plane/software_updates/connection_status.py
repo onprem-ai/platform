@@ -22,7 +22,9 @@ reads, with the sentence every surface shows:
   removed, reads ``disconnected`` at once: connecting again does not resolve it.
 - ``degraded``: connected, but one of the node's other connections to the control
   plane does not work: it cannot reach the API gateway (its models answer no
-  requests), its metrics do not arrive, or a new connection (a file transfer) fails.
+  requests), its metrics do not arrive, a file transfer fails, or a new connection to
+  the address it is connected through fails (its machine does not trust a new
+  certificate, for example): the node is lost when the connection it holds ends.
   The message names each such connection with the node's own reason
   (``degraded_connections_of``).
 - ``updating``: the connection is down, an update to the pinned release is in
@@ -186,9 +188,10 @@ def plain_operator_connection_status(
 
 
 #: The node's connections that make a connected node degraded when they fail, with
-#: what a failure costs, in the order the message names them. The connection to the
-#: control plane itself is the raw status; a file transfer connection the node never
-#: opened (``DISCONNECTED``) is not a failure.
+#: what a failure costs, in the order the message names them, after the node's next
+#: connection to the control plane (``_next_connection_failure``). The connection it holds
+#: is the raw status; a file transfer connection the node never opened (``DISCONNECTED``)
+#: is not a failure.
 _DEGRADING_CONNECTIONS: tuple[tuple[str, str], ...] = (
     ("API gateway", "its models answer no requests"),
     ("metrics", "its charts and alerts get no new data"),
@@ -229,8 +232,25 @@ def _reason_of(connection: dict) -> str | None:
     return message if isinstance(message, str) and message else None
 
 
+def _next_connection_failure(management_connection: dict | None) -> DegradedConnection | None:
+    """Why the node could not open a new connection to the address it is connected through,
+    by its latest check of that address; None when it could, or reported no check."""
+    connection = management_connection or {}
+    address = str(connection.get("endpoint") or "").removeprefix("grpcs://")
+    checks = (connection.get("recovery_fallback") or {}).get("announced_endpoint_checks") or []
+    for check in checks:
+        if check["endpoint"] == address and check["error"] is not None:
+            return DegradedConnection(
+                connection="next control plane",
+                consequence="it is lost when the one it holds ends, at a restart for example",
+                reason=_reason_of(check),
+            )
+    return None
+
+
 def degraded_connections_of(
     *,
+    management_connection: dict | None,
     inference_gateway_connection: dict | None,
     victoria_metrics_connection: dict | None,
     file_transfers_connection: dict | None,
@@ -238,7 +258,8 @@ def degraded_connections_of(
     """The connections of a connected node that do not work, read from the node's own
     connection reports."""
     reports = (inference_gateway_connection, victoria_metrics_connection, file_transfers_connection)
-    return [
+    next_connection = _next_connection_failure(management_connection)
+    return ([next_connection] if next_connection is not None else []) + [
         DegradedConnection(connection=name, consequence=consequence, reason=_reason_of(report))
         for (name, consequence), report in zip(_DEGRADING_CONNECTIONS, reports, strict=True)
         if report is not None and _failing(report)

@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/machineroots"
 )
 
@@ -48,6 +49,12 @@ func DialedHost(address string) string {
 	}
 	return strings.TrimSuffix(strings.TrimPrefix(address, "["), "]")
 }
+
+// trustItsRoot is the step for a control plane that serves a certificate of the
+// company's own certificate authority. The machine's trusted roots are read once per
+// process, so the service restarts.
+const trustItsRoot = "add that root certificate to " + trustedauthorities.LinuxDirectory +
+	"/ on this machine and run: sudo systemctl restart onprem-ai-inference-node"
 
 // ServerCertificateRefusal is a server certificate this node refused: an
 // expected failure, whose message says which address was dialled, what the
@@ -160,10 +167,11 @@ func VerifyServerCertificate(presented []*x509.Certificate, address string, ownR
 					"Network, Inference node endpoints.", address, fingerprint)
 		} else {
 			refusal.Message = fmt.Sprintf(
-				"%s is not this control plane (its certificate is issued by another root, %q, SHA-256 %s), so this "+
-					"inference node did not trust the connection. Remove or correct this address: copy a fresh connect command "+
-					"from Servers, Add Inference Node, or check the addresses the control plane announces under Configuration, "+
-					"Network, Inference node endpoints.", address, root.Subject.CommonName, fingerprint)
+				"This machine does not trust the certificate of %s (it is issued by another root, %q, SHA-256 %s), so this "+
+					"inference node did not trust the connection. If it is your company's certificate authority, "+trustItsRoot+
+					". If not, the address is not this control plane: copy a fresh connect command from Servers, Add Inference "+
+					"Node, or correct the address under Configuration, Network, Inference node endpoints.",
+				address, root.Subject.CommonName, fingerprint)
 		}
 		return refusal
 	}
@@ -174,8 +182,9 @@ func VerifyServerCertificate(presented []*x509.Certificate, address string, ownR
 	return &ServerCertificateRefusal{Address: address, Message: fmt.Sprintf(
 		"The certificate presented by %s names it but is issued neither by a certificate authority this machine "+
 			"trusts nor by the control plane's own root certificate (%s), so this inference node did not trust the "+
-			"connection. Check that the address in the install command reaches this control plane, or copy a fresh "+
-			"install command from Servers, Add Inference Node.", address, reason)}
+			"connection. If your company's certificate authority issued it, "+trustItsRoot+". If not, check that the "+
+			"address in the install command reaches this control plane, or copy a fresh install command from Servers, "+
+			"Add Inference Node.", address, reason)}
 }
 
 // anotherRoot classifies a chain that verified neither to this machine's

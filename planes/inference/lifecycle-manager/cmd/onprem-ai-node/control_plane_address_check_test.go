@@ -87,7 +87,7 @@ func TestEveryAddressIsClassifiedAgainstThePinnedRoot(t *testing.T) {
 		{"another control plane is foreign", ofAnotherControlPlane, false, foreign.Fingerprint(),
 			[]string{ofAnotherControlPlane + " belongs to a different control plane", foreign.Fingerprint()}},
 		{"another server with its own certificate authority is foreign, not a control plane", ofAnotherServer, false,
-			privateAuthority.Fingerprint(), []string{ofAnotherServer + " is not this control plane", privateAuthority.Fingerprint(),
+			privateAuthority.Fingerprint(), []string{"does not trust the certificate of " + ofAnotherServer, privateAuthority.Fingerprint(),
 				"___probe___ router private certificate authority"}},
 		{"a certificate that does not name the address could not be checked", wrongName, false, "",
 			[]string{"does not name 127.0.0.1 (it names localhost)"}},

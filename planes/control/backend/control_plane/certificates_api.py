@@ -1088,14 +1088,14 @@ def _uncovered_warning(addresses: list[str]) -> str:
 
 
 def _inference_nodes_must_trust(endpoint: Surface) -> str:
-    """What a certificate of the operator's own means for inference nodes: the streams they
-    hold stay up, so a node that does not trust it looks fine until it connects again."""
+    """What a certificate of the operator's own means for inference nodes: the connection
+    a node holds stays up, so only its check with a new one shows that it is lost."""
     if endpoint != "edge-inference-api":
         return ""
     return (
-        " Inference nodes check it too, when they connect again: one whose machine does not "
-        "trust its root certificate is lost at its next restart. Add the root certificate on "
-        "each inference node's machine, see the guide Trusting your own certificate authority."
+        " Inference nodes must trust it too: one that does not shows Connection degraded "
+        "within 2 minutes (inference_nodes_read, operation overview) with what to do, and is "
+        "lost at its next restart."
     )
 
 

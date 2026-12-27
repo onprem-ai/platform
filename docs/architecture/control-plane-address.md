@@ -176,8 +176,10 @@ receives the topology with its next desired state.
 ### 2. Every inference node checks every announced address
 
 While its management stream runs through an announced address, an inference node checks
-each other announced address once per round, on its reconnect cadence (a random wait
-under a ceiling that doubles from `RECONNECT_INITIAL_SECONDS` to `RECONNECT_MAX_SECONDS`).
+every announced address once per round, on its reconnect cadence (a random wait under a
+ceiling that doubles from `RECONNECT_INITIAL_SECONDS` to `RECONNECT_MAX_SECONDS`). The
+address in use is checked too: the stream proves the certificate and the network of the
+moment it was opened, not of now.
 A check opens the management connection as far as its inner TLS: the TCP connection,
 the outer TLS with the certificate check (the certificate must name the address), the
 WebSocket upgrade, and the inner TLS with the inference node's certificate. It then
@@ -189,8 +191,7 @@ Endpoint selection).
 Every snapshot carries the latest check of each announced address
 (`announced_control_plane_endpoint_checks`: `endpoint`, `checked_at`, and `error` with
 code `announced-endpoint-unreachable` and the complete reason when the connection could
-not be opened). The address the stream runs through is listed as passed: the stream
-proves it. The control plane keeps the checks with the inference node's management
+not be opened). The control plane keeps the checks with the inference node's management
 connection report (`management_connection.recovery_fallback.announced_endpoint_checks`).
 
 ### 3. The old address is retired when every inference node reaches the new one
@@ -488,7 +489,8 @@ that stopped accepting), it is shown, not hidden:
   plane writes one error report per streak of failed fetches for that inference node
   (`deployment-plan-fetch-failed`), and a fetch that works ends the streak.
 - **The checks.** The announced endpoint checks above fail with the same reason for the
-  address in question.
+  address in question. When it is the address the inference node is connected through, the
+  status is `degraded` too: the node is lost when the connection it holds ends.
 
 ## Where each fact lives
 

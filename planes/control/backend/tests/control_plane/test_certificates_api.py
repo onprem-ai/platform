@@ -432,7 +432,7 @@ async def test_a_certificate_inference_nodes_must_trust_first_is_said_to_be_one(
     its next restart."""
     browser, _sessions, _application = harness
     _leaf, chain, key = OperatorCertificateAuthority().server_certificate([ADDRESS])
-    note = "one whose machine does not trust its root certificate is lost at its next restart"
+    note = "one that does not shows Connection degraded"
 
     async def change(operation: str, endpoint: str, **body: str) -> str:
         answer = await browser.post(

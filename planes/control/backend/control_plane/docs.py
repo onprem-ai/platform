@@ -106,19 +106,19 @@ async def search_documentation(
     query: str = Query(
         min_length=1,
         max_length=200,
-        description="The words to find, for example 'maximum queue': two or three telling ones, "
-        "in any order. Case does not count, and a word also matches inside a longer one",
+        description="The words to find, for example 'maximum queue', in any order. Case and a "
+        "word's ending do not count: 'changed' finds 'changing'",
     ),
     limit: int = Query(
         default=10, ge=1, le=50, description="How many sections to answer at most; `total` counts all"
     ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> DocumentationSearch:
-    """The sections of the operator documentation that hold every one of the words, best
-    match first: sections with the words as a phrase, then sections with a word in the
-    heading. When no section holds every word, those that hold the most, each with its
-    ``missing_words``. Each match names its document and its section number, which `content` reads,
-    and shows the line that matches. An empty list: no section holds any of the words.
+    """The sections of the operator documentation that answer the words best, best match
+    first: rare words, words in a heading and short sections count more. Each match names its
+    document and its section number, which `content` reads (that section alone, not the whole
+    guide), shows the line that matches, and names in ``missing_words`` what it lacks. An
+    empty list: no section holds any of the words.
     """
     try:
         # Reads every published document from disk.

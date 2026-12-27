@@ -33,6 +33,7 @@ document that links to them, are never listed as documents, and are served
 unchanged by ``read_download``.
 """
 
+import math
 import os
 import re
 from pathlib import Path
@@ -347,7 +348,25 @@ def topics_holding(docs_dir: Path, group: str, file: str) -> list[str]:
     )
 
 
-def _matching_line(text: str, phrase: str, words: list[str]) -> str:
+#: How the search ranks: Okapi BM25 with its usual constants. A word in the section's heading
+#: counts as five in its text, one in the document's title as two.
+_HEADING_WEIGHT, _TITLE_WEIGHT = 5, 2
+_BM25_K1, _BM25_B = 1.2, 0.75
+#: Sections that score less than this part of the best one are noise beside it.
+_WORTH_SHOWING = 2 / 3
+_ENDINGS = ("ing", "ed", "es", "s", "e")
+
+
+def _word_pattern(word: str) -> re.Pattern[str]:
+    """Finds a searched word where one begins with it, whatever its ending: "changed" finds
+    "change" and "changing", "port" finds "ports" and API_HTTPS_PORT, never "support"."""
+    ending = next(
+        (end for end in _ENDINGS if word.endswith(end) and len(word) - len(end) >= 4), ""
+    )
+    return re.compile(r"(?<![a-z0-9])" + re.escape(word.removesuffix(ending)))
+
+
+def _matching_line(text: str, phrase: str, patterns: list[re.Pattern[str]]) -> str:
     """The line of a section that shows best why it matched: the one with the phrase,
     else the one with the most of the words."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -355,32 +374,36 @@ def _matching_line(text: str, phrase: str, words: list[str]) -> str:
         lines,
         key=lambda line: (
             phrase in line.casefold(),
-            sum(word in line.casefold() for word in words),
+            sum(bool(pattern.search(line.casefold())) for pattern in patterns),
         ),
     )
     if len(best) <= SEARCH_LINE_CHARACTERS:
         return best
     folded = best.casefold()
-    found = [folded.find(needle) for needle in (phrase, *words) if needle in folded]
-    start = max(min(found, default=0) - SEARCH_LINE_CHARACTERS // 4, 0)
+    found = [match.start() for pattern in patterns if (match := pattern.search(folded))]
+    first = folded.find(phrase) if phrase in folded else min(found, default=0)
+    start = max(first - SEARCH_LINE_CHARACTERS // 4, 0)
     end = start + SEARCH_LINE_CHARACTERS
     return ("…" if start else "") + best[start:end].strip() + ("…" if end < len(best) else "")
 
 
 def search_documents(docs_dir: Path, query: str, *, limit: int) -> DocumentationSearch:
-    """The sections of the published documents that hold every word of ``query``, or, when
-    none does, those that hold the most of them, each naming the words it lacks.
+    """The sections of the published documents that answer the words of ``query`` best, each
+    naming the words it lacks.
 
-    Case does not count, and a word matches inside a longer one ("restart" finds
-    "restarts"). The document's title and the section's heading count as part of the
-    section. Sections with the words as one phrase come first, then those with a word in
-    their heading, then the order of the index.
+    Case and a word's ending do not count. A word that few sections hold counts more than one
+    that most hold, a word in a heading more than one in the text, and a short section about
+    the words more than a long one that holds them too: an agent that searches for "address
+    changed" wants the section about that, not the longest guide. The words as one phrase
+    count once more.
     """
-    words = query.casefold().split()
+    words = list(dict.fromkeys(filter(None, (w.strip(".,:;?!\"'()") for w in query.casefold().split()))))
     if not words:
         raise ValueError("the search text is empty; give at least one word")
-    phrase = " ".join(words)
-    found: list[tuple[tuple[int, bool, bool], DocumentationSearchMatch]] = []
+    phrase = " ".join(query.casefold().split())
+    patterns = [_word_pattern(word) for word in words]
+    # Each section: what a match answers, its text, how often it holds each word, its length.
+    sections: list[tuple[DocumentationSearchMatch, str, list[int], int]] = []
     for group in list_docs_groups(docs_dir):
         for summary in group.documents:
             document = read_document(docs_dir, group.name, summary.file, summary.topic)
@@ -388,33 +411,52 @@ def search_documents(docs_dir: Path, query: str, *, limit: int) -> Documentation
                 raise RuntimeError(
                     f"the documentation index lists {group.name}/{summary.file}, which cannot be read"
                 )
+            title = document.title.casefold()
             for section in sections_of(document.content):
                 text = document.content[section.start : section.end]
-                folded = f"{document.title}\n{text}".casefold()
-                missing = [word for word in dict.fromkeys(words) if word not in folded]
-                if len(missing) == len(set(words)):
-                    continue
-                in_phrase = phrase in " ".join(folded.split())
-                in_heading = any(word in section.title.casefold() for word in words)
-                found.append(
-                    (
-                        (len(missing), not in_phrase, not in_heading),
-                        DocumentationSearchMatch(
-                            group=group.name,
-                            topic=summary.topic,
-                            file=summary.file,
-                            title=document.title,
-                            section=section.number,
-                            heading=section.title,
-                            line=_matching_line(text, phrase, words),
-                            missing_words=missing,
-                        ),
-                    )
+                heading, folded = section.title.casefold(), text.casefold()
+                counts = [
+                    _HEADING_WEIGHT * len(pattern.findall(heading))
+                    + _TITLE_WEIGHT * len(pattern.findall(title))
+                    + len(pattern.findall(folded))
+                    for pattern in patterns
+                ]
+                match = DocumentationSearchMatch(
+                    group=group.name,
+                    topic=summary.topic,
+                    file=summary.file,
+                    title=document.title,
+                    section=section.number,
+                    heading=section.title,
+                    line="",
+                    missing_words=[w for w, count in zip(words, counts, strict=True) if not count],
                 )
-    found.sort(key=lambda each: each[0])
-    # Only the best there is: sections with fewer of the words are noise beside them.
-    found = [each for each in found if each[0][0] == found[0][0][0]]
-    return DocumentationSearch(matches=[match for _, match in found[:limit]], total=len(found))
+                sections.append((match, text, counts, len(folded.split())))
+    average_length = sum(length for *_, length in sections) / max(len(sections), 1)
+    holding = [sum(counts[i] > 0 for _, _, counts, _ in sections) for i in range(len(words))]
+    rarity = [math.log(1 + (len(sections) - n + 0.5) / (n + 0.5)) for n in holding]
+
+    def score(text: str, counts: list[int], length: int) -> float:
+        lengthy = _BM25_K1 * (1 - _BM25_B + _BM25_B * length / average_length)
+        total = sum(
+            rare * count * (_BM25_K1 + 1) / (count + lengthy)
+            for rare, count in zip(rarity, counts, strict=True)
+        )
+        as_phrase = len(words) > 1 and phrase in " ".join(text.casefold().split())
+        return total + (sum(rarity) if as_phrase else 0)
+
+    ranked = sorted(
+        ((score(text, counts, length), match, text) for match, text, counts, length in sections),
+        key=lambda each: -each[0],
+    )
+    found = [each for each in ranked if each[0] > 0 and each[0] >= _WORTH_SHOWING * ranked[0][0]]
+    return DocumentationSearch(
+        matches=[
+            match.model_copy(update={"line": _matching_line(text, phrase, patterns)})
+            for _, match, text in found[:limit]
+        ],
+        total=len(found),
+    )
 
 
 def read_document(

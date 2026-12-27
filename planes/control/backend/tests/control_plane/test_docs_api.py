@@ -167,8 +167,9 @@ class TestSearch:
         answer = await harness.get("/api/docs/search", params={"query": "keycloak realm ___probe___"})
         found = answer.json()
         assert found["total"] >= 1
-        assert {tuple(match["missing_words"]) for match in found["matches"]} == {("___probe___",)}
-        assert "keycloak.md" in {match["file"] for match in found["matches"]}
+        assert all("___probe___" in match["missing_words"] for match in found["matches"])
+        assert found["matches"][0]["file"] == "keycloak.md"
+        assert found["matches"][0]["missing_words"] == ["___probe___"]
 
     async def test_a_page_of_matches_is_a_short_answer(self, harness) -> None:
         answer = await harness.get("/api/docs/search", params={"query": "the"})
@@ -176,7 +177,28 @@ class TestSearch:
         assert len(found["matches"]) == 10 and found["total"] > 50
         assert len(answer.text) < 10 * 700
 
-    def test_a_phrase_comes_before_a_heading_before_scattered_words(self, tmp_path) -> None:
+    @pytest.mark.parametrize(
+        ("query", "heading"),
+        [
+            # What agents asked in tests/agent-tasks when they needed these sections.
+            ("admin UI port 3443", "Changing the port of the web UI"),
+            (
+                "network settings change API port inference nodes move",
+                "Changing the port of the API and of the inference nodes",
+            ),
+            (
+                "control plane address change inference node reconnect",
+                "An inference node is disconnected since the control plane's address or port changed",
+            ),
+            ("change IP address of inference node", "An inference node's machine gets a new IP address"),
+        ],
+    )
+    def test_a_question_finds_the_section_about_it_first(self, query: str, heading: str) -> None:
+        """Not the longest guide, which holds every word somewhere."""
+        first = search_documents(DOCUMENTATION_DIRECTORY, query, limit=3).matches[0]
+        assert first.heading == heading
+
+    def test_a_phrase_comes_before_a_heading_and_hides_scattered_words(self, tmp_path) -> None:
         _write_group(tmp_path, [("a.md", 1, None), ("b.md", 2, None)])
         head = "---\ntitle: ___probe___\norder: 1\n---\n"
         (tmp_path / "guides" / "a.md").write_text(
@@ -185,11 +207,12 @@ class TestSearch:
         (tmp_path / "guides" / "b.md").write_text(
             head + "## Second\nThe Queue Limit is 5.\n", encoding="utf-8"
         )
-        found = search_documents(tmp_path, "queue limit", limit=2)
+        found = search_documents(tmp_path, "queue limit", limit=10)
         assert [(match.file, match.heading) for match in found.matches] == [
             ("b.md", "Second"), ("a.md", "Queue"),
         ]
-        assert found.total == 3
+        # The scattered words are noise beside these.
+        assert found.total == 2
         assert found.matches[0].line == "The Queue Limit is 5."
 
 

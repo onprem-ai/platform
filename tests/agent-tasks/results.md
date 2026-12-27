@@ -10,7 +10,7 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
-| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 0 | 70 of 73 |
+| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 0 | 93 of 97 |
 | **explore**: find something out on the live platform | 72 | 18 | 0 | 17 | 107 of 108 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
@@ -32,17 +32,17 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `api-gateway-port-with-a-connected-node` | act | network | 5 of 6 | 84 | 3 | 1,378,693 |  |
-| `add-an-inference-node` | act | network | 5 of 6 | 49 | 0 | 619,434 |  |
+| `own-certificates` | act | network | 6 of 8 | 89 | 2 | 1,557,590 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
-| `no-more-browser-warning` | act | network | 5 of 6 | 12 | 0 | 159,999 |  |
-| `inference-node-new-ip-address` | act | network | 6 of 6 | 56 | 1 | 1,233,720 |  |
-| `outbound-proxy-on-the-control-plane` | act | network | 6 of 6 | 64 | 9 | 1,200,926 |  |
-| `plain-http-port-of-the-api-gateway` | act | network | 6 of 6 | 47 | 0 | 858,631 |  |
-| `own-certificates` | act | network | 2 of 2 | 47 | 0 | 830,785 |  |
-| `control-plane-new-ip-address` | act | network | 6 of 6 | 49 | 0 | 790,233 |  |
-| `admin-port` | act | network | 5 of 5 | 52 | 5 | 767,084 |  |
-| `outbound-proxy-on-an-inference-node` | act | network | 6 of 6 | 39 | 1 | 724,136 |  |
+| `control-plane-new-ip-address` | act | network | 7 of 8 | 46 | 0 | 736,468 |  |
+| `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
+| `api-gateway-port-with-a-connected-node` | act | network | 8 of 8 | 104 | 11 | 2,123,671 |  |
+| `outbound-proxy-on-the-control-plane` | act | network | 7 of 7 | 69 | 4 | 1,489,023 |  |
+| `inference-node-new-ip-address` | act | network | 8 of 8 | 64 | 1 | 1,316,551 |  |
+| `outbound-proxy-on-an-inference-node` | act | network | 8 of 8 | 60 | 1 | 1,286,105 |  |
+| `admin-port` | act | network | 8 of 8 | 65 | 4 | 1,169,654 |  |
+| `add-an-inference-node` | act | network | 8 of 8 | 54 | 5 | 939,746 |  |
+| `plain-http-port-of-the-api-gateway` | act | network | 8 of 8 | 52 | 3 | 850,336 |  |
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
 | `sign-in-with-keycloak` | act | access | 6 of 6 | 13 | 5 | 182,081 |  |
@@ -262,35 +262,46 @@ Not measured before the change with this question.
 | `temperature-alert-rules` | claude-haiku-5-5 | 2 of 2 | 0 | 2 | 0 | 8,846 | 66,274 | 9 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `temperature-alert-rules` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 15,870 | 80,553 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `temperature-alert-rules` | qwen4-35b-a3b | 2 of 2 | 0 | 3 | 0 | 8,326 | 34,528 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
-| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 11 | 0 | 47,878 | 187,786 | 44 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 14 | 0 | 55,071 | 232,892 | 89 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `control-plane-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 0 | 40,600 | 369,555 | 112 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `inference-node-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 35,086 | 256,198 | 96 | 5.10.8 | 2026-12-26 |
-| `inference-node-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 17 | 0 | 36,692 | 308,686 | 199 | 5.10.8 | 2026-12-26 |
-| `inference-node-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 27 | 1 | 47,712 | 668,836 | 232 | 5.10.8 | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | claude-haiku-5-5 | 2 of 2 | 0 | 20 | 0 | 75,140 | 472,454 | 134 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 26 | 0 | 98,464 | 489,285 | 159 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `api-gateway-port-with-a-connected-node` | qwen4-35b-a3b | 1 of 2 | 0 | 38 | 3 | 100,280 | 416,954 | 274 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `admin-port` | claude-haiku-5-5 | 2 of 2 | 0 | 16 | 2 | 27,792 | 244,604 | 76 | 5.10.8 | 2026-12-26 |
-| `admin-port` | claude-sonnet-5-6 | 2 of 2 | 0 | 15 | 2 | 68,580 | 257,976 | 67 | 5.10.8 | 2026-12-26 |
-| `admin-port` | qwen4-35b-a3b | 1 of 1 | 0 | 21 | 1 | 55,093 | 264,504 | 73 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | claude-haiku-5-5 | 2 of 2 | 0 | 20 | 6 | 48,619 | 432,990 | 157 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | claude-sonnet-5-6 | 2 of 2 | 0 | 18 | 3 | 56,322 | 335,900 | 148 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-the-control-plane` | qwen4-35b-a3b | 2 of 2 | 0 | 26 | 0 | 161,154 | 432,036 | 148 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 48,367 | 239,614 | 51 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 9 | 0 | 41,500 | 166,424 | 43 | 5.10.8 | 2026-12-26 |
-| `outbound-proxy-on-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 18 | 1 | 43,726 | 318,098 | 88 | 5.10.8 | 2026-12-26 |
-| `plain-http-port-of-the-api-gateway` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 29,089 | 182,424 | 41 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `plain-http-port-of-the-api-gateway` | claude-sonnet-5-6 | 2 of 2 | 0 | 11 | 0 | 42,682 | 188,484 | 35 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `plain-http-port-of-the-api-gateway` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 0 | 63,706 | 487,723 | 107 | 5.10.8, branch fix/network-changes-keep-nodes | 2026-12-26 |
-| `add-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 17 | 0 | 49,402 | 315,732 | 94 | 5.10.8 | 2026-12-26 |
-| `add-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 0 | 52,933 | 187,452 | 28 | 5.10.8 | 2026-12-26 |
-| `add-an-inference-node` | qwen4-35b-a3b | 1 of 2 | 0 | 22 | 0 | 62,594 | 116,250 | 191 | 5.10.8 | 2026-12-26 |
-| `no-more-browser-warning` | claude-haiku-5-5 | 1 of 2 | 0 | 4 | 0 | 12,589 | 70,513 | 12 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `no-more-browser-warning` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 14,636 | 58,810 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `no-more-browser-warning` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 6,816 | 30,676 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
-| `own-certificates` | claude-haiku-5-5 | 1 of 1 | 0 | 20 | 0 | 45,880 | 379,518 | 114 | 5.10.8 | 2026-12-26 |
-| `own-certificates` | claude-sonnet-5-6 | 1 of 1 | 0 | 27 | 0 | 78,823 | 451,267 | 151 | 5.10.8 | 2026-12-26 |
+| `control-plane-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 0 | 22,078 | 130,378 | 38 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `control-plane-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 14 | 0 | 58,103 | 236,790 | 97 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `control-plane-new-ip-address` | gpt-6-luna | 2 of 2 | 0 | 10 | 0 | 19,350 | 213,721 | 44 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `control-plane-new-ip-address` | qwen4-35b-a3b | 1 of 2 | 0 | 14 | 0 | 32,221 | 155,579 | 63 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `inference-node-new-ip-address` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 21,954 | 226,328 | 98 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `inference-node-new-ip-address` | claude-sonnet-5-6 | 2 of 2 | 0 | 18 | 0 | 33,636 | 298,214 | 168 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `inference-node-new-ip-address` | gpt-6-luna | 2 of 2 | 0 | 12 | 1 | 25,582 | 349,313 | 163 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `inference-node-new-ip-address` | qwen4-35b-a3b | 2 of 2 | 0 | 22 | 0 | 37,695 | 442,696 | 192 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `api-gateway-port-with-a-connected-node` | claude-haiku-5-5 | 2 of 2 | 0 | 28 | 1 | 24,798 | 492,296 | 342 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `api-gateway-port-with-a-connected-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 26 | 0 | 47,156 | 522,112 | 389 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `api-gateway-port-with-a-connected-node` | gpt-6-luna | 2 of 2 | 0 | 28 | 6 | 53,502 | 792,454 | 254 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `api-gateway-port-with-a-connected-node` | qwen4-35b-a3b | 2 of 2 | 0 | 22 | 4 | 49,716 | 316,809 | 183 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `admin-port` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 24,318 | 188,665 | 86 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `admin-port` | claude-sonnet-5-6 | 2 of 2 | 0 | 23 | 4 | 54,071 | 293,654 | 128 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `admin-port` | gpt-6-luna | 2 of 2 | 0 | 17 | 0 | 36,486 | 520,399 | 92 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `admin-port` | qwen4-35b-a3b | 2 of 2 | 0 | 13 | 0 | 19,865 | 166,936 | 104 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-the-control-plane` | claude-haiku-5-5 | 2 of 2 | 0 | 16 | 0 | 58,444 | 384,270 | 139 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-the-control-plane` | claude-sonnet-5-6 | 2 of 2 | 0 | 11 | 0 | 57,380 | 195,188 | 100 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-the-control-plane` | gpt-6-luna | 2 of 2 | 0 | 14 | 4 | 57,286 | 395,440 | 117 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-the-control-plane` | qwen4-35b-a3b | 1 of 1 | 0 | 28 | 0 | 68,434 | 514,125 | 160 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 16 | 0 | 52,392 | 349,422 | 94 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 13 | 0 | 53,450 | 208,802 | 43 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-an-inference-node` | gpt-6-luna | 2 of 2 | 0 | 15 | 1 | 43,272 | 366,549 | 77 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `outbound-proxy-on-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 16 | 0 | 46,175 | 361,332 | 130 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `plain-http-port-of-the-api-gateway` | claude-haiku-5-5 | 2 of 2 | 0 | 12 | 0 | 22,648 | 172,653 | 83 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `plain-http-port-of-the-api-gateway` | claude-sonnet-5-6 | 2 of 2 | 0 | 11 | 0 | 20,614 | 155,970 | 84 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `plain-http-port-of-the-api-gateway` | gpt-6-luna | 2 of 2 | 0 | 17 | 3 | 32,173 | 384,066 | 60 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `plain-http-port-of-the-api-gateway` | qwen4-35b-a3b | 2 of 2 | 0 | 12 | 0 | 18,006 | 137,647 | 85 | 5.10.9, test build 3541db2 | 2026-12-27 |
+| `add-an-inference-node` | claude-haiku-5-5 | 2 of 2 | 0 | 14 | 1 | 38,063 | 251,840 | 88 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `add-an-inference-node` | claude-sonnet-5-6 | 2 of 2 | 0 | 12 | 0 | 49,924 | 194,144 | 28 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `add-an-inference-node` | gpt-6-luna | 2 of 2 | 0 | 8 | 0 | 18,655 | 217,722 | 33 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `add-an-inference-node` | qwen4-35b-a3b | 2 of 2 | 0 | 20 | 4 | 46,242 | 276,040 | 73 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `no-more-browser-warning` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 0 | 8,818 | 45,920 | 10 | 5.10.8 (development) | 2026-12-27 |
+| `no-more-browser-warning` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 14,006 | 56,550 | 11 | 5.10.8 (development) | 2026-12-27 |
+| `no-more-browser-warning` | gpt-6-luna | 1 of 2 | 0 | 4 | 2 | 4,451 | 83,689 | 17 | 5.10.8 (development) | 2026-12-27 |
+| `no-more-browser-warning` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 12,516 | 43,742 | 7 | 5.10.8 (development) | 2026-12-27 |
+| `own-certificates` | claude-haiku-5-5 | 2 of 2 | 0 | 19 | 0 | 36,990 | 402,850 | 151 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `own-certificates` | claude-sonnet-5-6 | 2 of 2 | 0 | 22 | 0 | 68,096 | 423,554 | 137 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `own-certificates` | gpt-6-luna | 1 of 2 | 0 | 22 | 1 | 56,884 | 469,799 | 108 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `own-certificates` | qwen4-35b-a3b | 1 of 2 | 0 | 26 | 1 | 66,789 | 261,387 | 225 | 5.10.9, test build 609ad4c | 2026-12-27 |
 | `deploys-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 2 | 18,483 | 106,746 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 1 | 137,854 | 181,598 | 23 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 10 | 3 | 50,870 | 143,250 | 34 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |

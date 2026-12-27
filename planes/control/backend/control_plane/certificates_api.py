@@ -188,11 +188,10 @@ async def get_root_certificate_info(
     _user: User = Depends(require_permission(Permission.CERTIFICATES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> RootCertificateInfo:
-    """The active root certificate's public facts: its name, its SHA-256 fingerprint
-    (the value an inference node install command pins with
-    --control-plane-root-certificate-sha256), and when it
-    expires. Read only; any signed-in user may call it. The Configuration page reads the
-    same facts with everything else from GET /api/certificates/list."""
+    """The active root certificate: name, SHA-256 fingerprint, expiry.
+
+    An inference node's install command pins the fingerprint with
+    --control-plane-root-certificate-sha256."""
     root = await active_root(database_session)
     if root is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NO_ROOT_DETAIL)
@@ -204,8 +203,8 @@ async def download_root_certificate(
     _user: User = Depends(require_permission(Permission.CERTIFICATES_READ)),
     database_session: AsyncSession = Depends(get_session),
 ) -> Response:
-    """The active root certificate, PEM: what a browser installs to trust this control
-    plane. Public by nature; no key is in it."""
+    """The active root certificate, PEM: browsers install it to trust this control plane.
+    Public, no key in it."""
     root = await active_root(database_session)
     if root is None:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_NO_ROOT_DETAIL)
@@ -917,13 +916,11 @@ async def list_certificates(
         ),
     ] = False,
 ) -> CertificatesView:
-    """Everything the Certificates card shows: the root, each client-facing surface's
-    certificate and source, every certificate the stack presents now (with
-    include_revoked=true every certificate it ever stored, revoked and expired too),
-    the progress of a root rotation, and the operator's own trusted certificate
-    authorities (the trusted-certificate-authorities/ folder) as this control-plane
-    backend instance loaded them at start and as the folder holds them now. Reading
-    writes nothing: no error report, no audit entry."""
+    """Certificates and their state: root, each client-facing surface's certificate and
+    source, all certificates in use, progress of a root rotation, trusted certificate
+    authorities of the operator (as loaded at start, and as in the folder now).
+
+    include_revoked=true: every certificate ever stored, revoked and expired too."""
     now = datetime.now(UTC)
     root = await active_root(database_session)
     if root is None:
@@ -992,14 +989,13 @@ async def rotate_root_certificate(
     user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_ROTATE_ROOT))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> RotateRootResponse:
-    """Rotate the root certificate: a new root signs from now on, and the previous one
-    stays trusted until every inference node and every endpoint of the control plane
-    uses the new one. Inference nodes renew at once when their desired state brings the
-    new root; one that is offline for the whole rotation needs a new install command
-    when it returns. Browsers must install the new root.
+    """Replace the root certificate. The previous one stays trusted until every inference node
+    and endpoint uses the new one. Browsers must install the new root.
 
-    A browser session confirms with the administrator's password; a control plane API
-    key needs certificates:rotate-root named in its scopes, which is its confirmation."""
+    Inference nodes renew at once when their desired state brings the new root; one that is
+    offline for the whole rotation needs a new install command when it returns. A browser
+    session confirms with the administrator's password; a control plane API key needs
+    certificates:rotate-root named in its scopes, which is its confirmation."""
     if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_own_identity(
             request, database_session, user, body.password, "Rotating the root certificate"
@@ -1106,14 +1102,15 @@ async def upload_certificate(
     user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PublicCertificateChangeResponse:
-    """Upload a certificate and its key for one client-facing surface and use it.
-    Validated first: the key matches it, the chain is complete, it is valid for at least
-    7 more days, and it names the addresses set for this control plane and the address
-    the request reached it on. The edge proxy serves it within 30 seconds. A browser
-    session confirms with the administrator's password; a provisioner that renews the
-    certificate itself uploads with an administrator's control plane API key, which is
-    its credential. For edge-inference-api, first add its root certificate on every
-    inference node's machine: inference nodes check this certificate too."""
+    """Upload a certificate and its key for one surface, in use within 30 seconds. Files are
+    on the control plane's machine? Do not copy them through here, the private key would pass
+    through you: name them in config.env (guide provisioned-certificates.md).
+
+    For edge-inference-api, first add its root certificate on every inference node's machine:
+    inference nodes check this certificate too. Checked before use: the key matches, the chain
+    is complete, 7 more days valid, it names this control plane's addresses and the one this
+    request came in on. A browser session confirms with the administrator's password; a
+    control plane API key is its own confirmation."""
     if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_own_identity(
             request, database_session, user, body.password, "Uploading a certificate"
@@ -1194,12 +1191,12 @@ async def set_certificate_source(
     user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PublicCertificateChangeResponse:
-    """Choose a surface's certificate source. Leaving Installer files means renewals the
-    provisioner writes to this machine are ignored until Installer files is chosen
-    again; choosing it imports the installer's current files at once, validated like
-    an upload, for both surfaces (one certificate covers both). A browser session
-    confirms with the administrator's password; a provisioner uses an administrator's
-    control plane API key, which is its credential, as for an upload."""
+    """Choose a surface's certificate source. provisioned = the installer's files, read now,
+    for both surfaces; name them in config.env first (guide provisioned-certificates.md).
+
+    Leaving provisioned: renewals the provisioner writes to this machine are ignored until
+    it is chosen again. Files are checked like an upload. A browser session confirms with the
+    administrator's password; a control plane API key is its own confirmation."""
     if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_own_identity(
             request, database_session, user, body.password, "Changing the certificate source"
@@ -1367,13 +1364,11 @@ async def set_additional_certificate_names(
     user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AdditionalCertificateNamesResponse:
-    """Set the DNS names and IP addresses added to the certificates this control plane
-    issues itself: the control plane port and the inference API (Built-in), and the
-    connections of inference nodes. Each machine's own addresses and the control-plane
-    address for inference nodes are on them already; add a DNS name or a virtual IP
-    clients use. The certificates are reissued within 30 seconds, for browsers, API
-    clients and inference nodes alike. An uploaded or provisioned certificate is not
-    changed: it must name them itself."""
+    """Set DNS names and IP addresses to add to the certificates the control plane makes
+    itself (Built-in). Reissued within 30 seconds. Own addresses are on them already.
+
+    They cover the control plane port, the inference API and the connections of inference
+    nodes. An uploaded or provisioned certificate is not changed: it must name them itself."""
     try:
         names = normalize_additional_certificate_names(body.additional_certificate_names)
     except ValueError as refusal:
@@ -1465,10 +1460,11 @@ async def set_minimum_tls_version(
     user: Annotated[User, Depends(require_permission(Permission.CERTIFICATES_WRITE))],
     database_session: Annotated[AsyncSession, Depends(get_session)],
 ) -> MinimumTlsVersionResponse:
-    """Set the lowest TLS version one of the edge's ports accepts. TLS 1.2 (the default)
-    lets reverse proxies and clients that cannot speak TLS 1.3 connect; every client that
-    can still uses TLS 1.3. TLS 1.3 only refuses the others. Takes effect within 30
-    seconds, without a restart. Refused when the deployment sets the port's value."""
+    """Set the lowest TLS version one port accepts: 1.2 (default) or 1.3 only. In use within
+    30 seconds, no restart.
+
+    With 1.2, clients that can still use 1.3. Refused when the deployment sets the port's
+    value."""
     control_plane_settings = await database_session.get(ControlPlaneSettingsRow, 1)
     current = effective_minimum_tls_version(control_plane_settings, body.port)
     if current.source == "deployment":

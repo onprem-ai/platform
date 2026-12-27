@@ -9,7 +9,7 @@
 // latest answer with the time it arrived, and reports it in every snapshot.
 //
 // The address is diagnostic. Nothing connects to it: inference nodes dial
-// out, and the API gateway is the public entry.
+// out, and API clients connect to the control plane.
 package publicaddress
 
 import (

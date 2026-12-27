@@ -1,7 +1,7 @@
 /**
  * Single-shot streaming completion composable for the /playground page.
  *
- * POSTs directly to the operator-selected public AI Gateway endpoint with
+ * POSTs directly to the API URL that the operator selected, with
  * the explicitly selected gateway key and reads the OpenAI-style SSE stream
  * with fetch + ReadableStream. Each run sends system prompt + ONE user prompt (the
  * lab-form model ported from onprem-ai/ai-api-lab Text.tsx) -- there is

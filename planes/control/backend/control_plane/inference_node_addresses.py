@@ -14,7 +14,7 @@ Two facts, each observed rather than guessed:
   stores what the node reported.
 
 Both are diagnostic. Nothing connects to either address: inference nodes dial
-out, and the API gateway is the public entry.
+out, and API clients connect to the control plane.
 """
 
 import ipaddress

@@ -153,8 +153,8 @@ inference node that is not removed reaches the new one and it is retired
 the `machine-address-detector` service, the one service with the machine's network
 (a process in a container on a bridge network cannot see them), and written to the
 `machine-addresses` volume; the certificates follow them when they change. The
-inference port's certificate also names the hosts of the API gateway's public and LAN
-base URLs; both name the **additional certificate names** (below), `localhost` and
+inference port's certificate also names the hosts of the API URLs (the API address and
+the LAN addresses); both name the **additional certificate names** (below), `localhost` and
 `127.0.0.1`. Never the process's own hostname: in a container
 it is the container's id, new at every start, so a certificate naming it would be
 replaced at every restart; a test fails when any stored certificate name is the test

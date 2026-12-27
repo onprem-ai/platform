@@ -3,8 +3,8 @@
 ## Problem
 
 Inference nodes are installed behind NAT and firewalls and must not accept connections from
-the control plane or API gateway. At the same time, the API gateway must send public inference
-requests to inference service replicas running on those nodes, and an operator must be able to
+the control plane or API gateway. At the same time, the API gateway must send the
+requests of API clients to inference service replicas running on those nodes, and an operator must be able to
 tell the difference between a healthy local replica and one that clients cannot reach.
 
 ## Decision
@@ -197,7 +197,7 @@ The encryption policy (TLS 1.3, X25519MLKEM768 key exchange) is the one every no
 connection follows: [`certificate-management.md`](certificate-management.md),
 "Encryption".
 
-## Public routing surface
+## Paths of the API gateway
 
 The API gateway answers on its own origin (`8450` by default). Nothing it serves is under
 `/api/v1`: that prefix belongs to the control plane, and on a shared origin `/api` is proxied

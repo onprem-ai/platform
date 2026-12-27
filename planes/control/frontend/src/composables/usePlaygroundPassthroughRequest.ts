@@ -2,7 +2,7 @@
  * Non-streaming playground request composable, shared by the passthrough-JSON
  * (OCR-style) and transcription panels.
  *
- * Calls the operator-selected public AI Gateway endpoint directly with the
+ * Calls the API URL that the operator selected directly, with the
  * explicitly selected bearer key. JSON and multipart response bodies share
  * one timing, cancellation, parsing, and error-visibility implementation.
  *

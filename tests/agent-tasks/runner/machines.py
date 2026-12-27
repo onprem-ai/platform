@@ -23,9 +23,9 @@ OUTPUT_LIMIT = 20_000
 SHELL_TOOL = {
     "name": "shell",
     "description": (
-        "Run a bash command on one of the platform's machines, as a user who may use sudo "
-        "without a password. Answers the exit code and the output. Commands end after 120 "
-        "seconds and get no input."
+        "Run a bash command on the control plane's machine, or on the other machine, which is "
+        "an inference node or is to become one: as a user who may use sudo without a password. "
+        "Answers the exit code and the output. Commands end after 120 seconds and get no input."
     ),
     "inputSchema": {
         "type": "object",

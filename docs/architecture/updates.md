@@ -95,6 +95,13 @@ machine fails (`docs/learnings/261126-data-move-under-the-release-before.md`). A
 published control plane takes its update job's image only from the registry that its
 own compose file names, so it can take only a published release.
 
+One more test runs on the tree beside the fresh install: `behind-an-outbound-proxy`.
+It is not another way to a release. It takes the same two steps, install and update,
+on two machines that reach the internet only through a proxy that inspects TLS and
+asks for a sign-in, with nothing but the steps of
+`docs/guides/certificates-and-network/outbound-proxy.md`. It fails when a connection
+goes past the proxy or a log shows the proxy's password.
+
 ## The database update gives way to the control plane that serves
 
 The new release's init step changes the database while the previous release still

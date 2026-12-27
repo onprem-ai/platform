@@ -1,0 +1,27 @@
+services:
+  inference:
+    image: docker.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    command: ["httpd", "-f", "-p", "8080"]
+    volumes:
+      - model:/models/model:ro
+    expose:
+      - "8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://127.0.0.1:8080/"]
+    deploy:
+      resources:
+        reservations:
+          cpus: '1'
+          memory: 64M
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+        limits:
+          cpus: '1'
+          memory: 128M
+
+volumes:
+  model:
+    x-ai-deploy:
+      weights: main

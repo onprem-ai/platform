@@ -1,0 +1,52 @@
+$schema: https://schemas.onprem.ai/ai-deploy-profiles/v1/ai-deploy.schema.json
+
+display:
+  name: ___probe___ small model
+  short_description: Something small to download in a test. It is never deployed.
+  maturity: experimental
+  author: ___probe___
+
+hardware:
+  gpu:
+    product: nvidia-rtx-pro-6000-blackwell
+    count: 1
+    memory_bytes_per_device: 1073741824
+  cpu:
+    architecture: amd64
+
+runtime:
+  engine: vllm
+  compose: compose.yaml
+
+api:
+  routing_model_id: probe-small
+  passthrough:
+  - path_prefix: /{routing_model_id}
+    container: inference
+    port: 8080
+    endpoints:
+    - POST /v1/completions
+
+model:
+  released_at: '2025-10-31'
+  weights_disk_size_bytes: 4132001
+  license:
+    expression: Apache-2.0
+    name: Apache License 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.txt
+  format: safetensors
+  quantization: none
+  capabilities:
+    input:
+    - text
+    output:
+    - text
+    max_context_length: 512
+  weights:
+    main:
+      provider: huggingface
+      repository: hf-internal-testing/tiny-random-LlamaForCausalLM
+      revision: 9fb191250dd56d0ba7ec9785a025ed29c03d5998
+      files:
+      - config.json
+      - model.safetensors

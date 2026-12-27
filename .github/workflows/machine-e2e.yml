@@ -2,9 +2,10 @@ name: machine-e2e
 
 # Test a release candidate the two ways a customer reaches its release
 # (docs/architecture/updates.md, "Release candidates"), each on a clean Ubuntu
-# machine of its own (release/e2e/run-machine-e2e.sh). The runner is the
-# machine: a disposable Ubuntu VM with systemd, Docker and passwordless sudo,
-# which the run installs into and throws away.
+# machine of its own (release/e2e/run-machine-e2e.sh), and test the tree on
+# machines that reach the internet only through an outbound proxy. For the first
+# two the runner is the machine: a disposable Ubuntu VM with systemd, Docker and
+# passwordless sudo, which the run installs into and throws away.
 #
 # - fresh-install: the tree, before anything of it is published. Releases built
 #   from the tree are served by a scratch release server on the machine: the
@@ -17,9 +18,14 @@ name: machine-e2e
 #   control plane asks the real release server, and the test asserts that the
 #   server offers the candidate and that the update to it works. Nothing is
 #   built and nothing is redirected.
+# - behind-an-outbound-proxy: the tree, like fresh-install, on two machines
+#   (containers with systemd and Docker of their own) that have no way out but a
+#   proxy that inspects TLS and asks for a sign-in: a control plane and an
+#   inference node are installed with the three steps of the outbound proxy
+#   guide, download a model and an image, and update.
 #
 # The publish workflow calls it twice for a candidate, both at the start of its
-# run: fresh-install beside the builds and the upload, and
+# run: the two tests of the tree beside the builds and the upload, and
 # update-from-promoted-release with wait_for_publication, which installs the
 # starting release while the candidate is built and uploaded, and waits for
 # the candidate's publication before it takes the update.
@@ -28,9 +34,9 @@ on:
   workflow_dispatch:
     inputs:
       way:
-        description: "Which way to run: all runs fresh-install, and update-from-promoted-release when candidate is given"
+        description: "Which way to run: all runs fresh-install and behind-an-outbound-proxy, and update-from-promoted-release when candidate is given"
         type: choice
-        options: [all, fresh-install, update-from-promoted-release]
+        options: [all, fresh-install, behind-an-outbound-proxy, update-from-promoted-release]
         default: all
       candidate:
         description: "update-from-promoted-release: the published release the release server must offer as the next step (for example 5.9.0-rc.1). The test never names it to the control plane: it fails when the offer is another release"
@@ -52,7 +58,7 @@ on:
   workflow_call:
     inputs:
       way:
-        description: "fresh-install or update-from-promoted-release"
+        description: "all (the two tests of the tree: fresh-install and behind-an-outbound-proxy), one of them, or update-from-promoted-release"
         type: string
         required: true
       candidate:
@@ -86,8 +92,8 @@ on:
 
 permissions:
   contents: read
-  # The fresh-install job cancels its run when it fails (its last step); called
-  # from the publish workflow, that is the publish run.
+  # The two tests of the tree cancel their run when they fail (their last step);
+  # called from the publish workflow, that is the publish run.
   actions: write
 
 # One group for each way: the publish workflow calls this workflow once for each
@@ -101,8 +107,8 @@ concurrency:
 
 jobs:
   # On main, a commit that changes nothing the test builds (a release's version
-  # bump, a docs change) is tested by the run of the commit before it: its
-  # fresh-install job is skipped, so its run never reads as a passed test.
+  # bump, a docs change) is tested by the run of the commit before it: its two
+  # tests of the tree are skipped, so its run never reads as a passed test.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -126,7 +132,7 @@ jobs:
 
   fresh-install:
     needs: [plan]
-    if: inputs.way != 'update-from-promoted-release' && needs.plan.outputs.test == 'true'
+    if: (inputs.way == '' || inputs.way == 'all' || inputs.way == 'fresh-install') && needs.plan.outputs.test == 'true'
     runs-on: ubuntu-24.04
     # The catalog git server's image is the one publish.yml shipped, pulled from
     # our registry. A pin or Dockerfile no release has built yet is built here
@@ -192,6 +198,54 @@ jobs:
           echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
           gh run cancel "${{ github.run_id }}"
 
+  # The tree on two machines behind an outbound proxy
+  # (release/e2e/outbound-proxy/): direct connections are blocked, the proxy
+  # inspects TLS and asks for a sign-in. A job of its own beside fresh-install,
+  # because it needs its machines, not the runner, and its result names what
+  # broke: the way through a proxy, or the install itself.
+  behind-an-outbound-proxy:
+    needs: [plan]
+    if: (inputs.way == '' || inputs.way == 'all' || inputs.way == 'behind-an-outbound-proxy') && needs.plan.outputs.test == 'true'
+    runs-on: ubuntu-24.04
+    # As for fresh-install: a catalog git server's image no release has built yet
+    # is built here from source.
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: planes/inference/lifecycle-manager/go.mod
+          cache: true
+          cache-dependency-path: |
+            planes/inference/lifecycle-manager/go.sum
+            planes/inference/container-admission-control/go.sum
+            contracts/gen/go/go.sum
+            contracts/transport/go/go.sum
+            planes/control/ctl/go.sum
+      # Both machines hold their own copy of the images, beside the runner's:
+      # the same room as fresh-install, made the same way.
+      - name: Free disk space for the two machines, in the background
+        run: |
+          set -euo pipefail
+          df -h / | tail -1
+          nohup sh -c 'sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL; echo "removed, exit $?, at $(date -u +%T)"' \
+            >"$RUNNER_TEMP/free-disk-space.log" 2>&1 &
+      - name: Install and update both planes on two machines behind a proxy
+        run: release/e2e/run-machine-e2e.sh behind-an-outbound-proxy
+      - name: The disk as the run ends, and the background removal's record
+        if: always()
+        run: |
+          cat "$RUNNER_TEMP/free-disk-space.log" || true
+          df -h / | tail -1
+      - name: Cancel the run when this job fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          echo "::error::This job failed, so the candidate cannot be published; the other jobs of this run are cancelled. This job's log names the cause."
+          gh run cancel "${{ github.run_id }}"
+
   # The candidate is published when this takes the update (with
   # wait_for_publication, the job waits for that after installing the starting
   # release), so a failure here cancels and unpublishes nothing: it fails the
@@ -199,7 +253,7 @@ jobs:
   # run did not pass these jobs. A publish run whose upload fails is cancelled,
   # and this job with it.
   update-from-promoted-release:
-    if: inputs.way != 'fresh-install' && inputs.candidate != ''
+    if: (inputs.way == 'all' || inputs.way == 'update-from-promoted-release') && inputs.candidate != ''
     name: update-from-promoted-release (${{ matrix.update_started_with }})
     strategy:
       # Each entry answers its own question, so one failing does not stop the other.

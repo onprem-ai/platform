@@ -2,17 +2,20 @@
 # Test a release candidate on a clean Ubuntu machine, end to end, the two ways
 # a customer reaches its release (docs/architecture/updates.md, "Release
 # candidates"): by a fresh install, and by an update from the newest promoted
-# release. Each way needs a clean machine, so each is a run of its own:
+# release; and a fresh install on machines that reach the internet only through
+# an outbound proxy. Each is a run of its own:
 #
 #   release/e2e/run-machine-e2e.sh fresh-install                 (the default)
 #   release/e2e/run-machine-e2e.sh update-from-promoted-release
+#   release/e2e/run-machine-e2e.sh behind-an-outbound-proxy
 #
-# The machine is the one this runs on, which must be a disposable Ubuntu
+# The machine of the first two is the one this runs on, which must be a disposable Ubuntu
 # machine with systemd, Docker Engine with its compose plugin, root through
 # sudo without a password, and nothing of onprem.ai installed (a GitHub
 # Actions ubuntu-24.04 runner: .github/workflows/machine-e2e.yml). It installs
 # into /opt and /etc and runs systemd units: never run it on a machine you
-# keep.
+# keep. behind-an-outbound-proxy makes its two machines itself, as privileged
+# containers, needs no root and leaves nothing behind but Docker images.
 #
 # --- update-from-promoted-release ---------------------------------------------
 #
@@ -137,6 +140,15 @@
 # takes about 25 minutes). The on-demand ones (the load generators) are in no
 # compose file, so this test neither copies nor builds them.
 #
+# --- behind-an-outbound-proxy ---------------------------------------------------
+#
+# Two machines without internet access, behind a proxy that inspects TLS and
+# asks for a sign-in: the control plane and an inference node, installed with
+# the commands a customer runs and the three steps of the guide "Outbound
+# proxy", then updated from A to B. release/e2e/outbound-proxy/steps.sh.
+#
+#   E2E_KEEP_MACHINES        1: keep the machines and the proxy after a failure
+#
 # Needs: bash, curl, jq, docker; for fresh-install also docker buildx, go (the
 # version go.mod pins), gcc, and about 20 GB of disk.
 
@@ -145,9 +157,9 @@ set -Eeuo pipefail
 # Which of the two ways this run tests.
 WAY="${1:-fresh-install}"
 case "$WAY" in
-  fresh-install | update-from-promoted-release) ;;
+  fresh-install | update-from-promoted-release | behind-an-outbound-proxy) ;;
   *)
-    printf 'Usage: run-machine-e2e.sh [fresh-install | update-from-promoted-release]\n' >&2
+    printf 'Usage: run-machine-e2e.sh [fresh-install | update-from-promoted-release | behind-an-outbound-proxy]\n' >&2
     exit 2
     ;;
 esac
@@ -163,6 +175,9 @@ REGISTRY_PORT=5000
 # registry over plain HTTP without configuration); only the machine's Docker
 # daemon pulls, never a container.
 REGISTRY_HOST="127.0.0.1:$REGISTRY_PORT"
+# The registry as the releases built here name it. Behind the outbound proxy it is
+# the published one's name, for which the proxy answers with the scratch registry.
+NAMED_REGISTRY="$REGISTRY_HOST"
 # Where the releases' images are published (publish.yml's REGISTRY), the
 # control plane's image path in it. Its images are pulled without credentials.
 PUBLISHED_REGISTRY="platform.registry.onprem.ai/platform/control-plane"
@@ -184,6 +199,10 @@ RELEASE_D="9.9.0-rc.4"
 # The schema revision and the table release D's database update adds.
 E2E_BROKEN_REVISION="9999_e2e_broken_release"
 E2E_BROKEN_TABLE="e2e_broken_release_probe"
+if [[ "$WAY" == behind-an-outbound-proxy ]]; then
+  NAMED_REGISTRY="${PUBLISHED_REGISTRY%%/*}"
+  CONTROL_PLANE_URL="https://198.51.100.10:3443"
+fi
 
 log() { printf '\n==> %s\n' "$*"; }
 
@@ -250,6 +269,26 @@ fail() {
   exit 1
 }
 trap 'fail "line $LINENO: $BASH_COMMAND exited $?"' ERR
+if [[ "$WAY" == behind-an-outbound-proxy ]]; then
+  # shellcheck source=release/e2e/outbound-proxy/steps.sh
+  . "$REPO_ROOT/release/e2e/outbound-proxy/steps.sh"
+  diagnose() { outbound_proxy_diagnose; }
+  clean_up() {
+    local status=$?
+    trap - ERR
+    if ((status != 0)) && [[ "${E2E_KEEP_MACHINES:-}" == 1 ]]; then
+      printf 'Kept: the containers machine-e2e-* and %s\n' "$WORK" >&2
+      return
+    fi
+    remove_company_network
+    docker rm --force --volumes machine-e2e-registry >/dev/null 2>&1 || true
+    [[ -z "${RELEASE_SERVER_PID:-}" ]] || kill "$RELEASE_SERVER_PID" 2>/dev/null || true
+    # The proxy and the machines write as users of their own.
+    docker run --rm --user 0 --entrypoint rm -v "$WORK:/work" "$MITMPROXY_IMAGE" -rf /work/proxy >/dev/null 2>&1 || true
+    rm -rf "$WORK"
+  }
+  trap clean_up EXIT
+fi
 
 # --- What both ways share: the control plane's API, as a browser and an operator use it ---
 
@@ -645,6 +684,7 @@ docker run -d --name machine-e2e-registry -p "127.0.0.1:$REGISTRY_PORT:5000" reg
 # the test publishes next (fake-release-server.py).
 python3 "$REPO_ROOT/release/e2e/fake-release-server.py" "$WORK/distribution" "$MACHINE_ADDRESS" "$DISTRIBUTION_PORT" \
   >"$WORK/release-server.log" 2>&1 &
+RELEASE_SERVER_PID=$!
 for _ in $(seq 1 30); do curl -fs -o /dev/null "$DISTRIBUTION_URL/v1/downloads/platform/" && break; sleep 0.2; done
 # The machine's Docker pulls the control plane's images from the scratch
 # registry over plain HTTP; Docker trusts 127.0.0.1 registries that way.
@@ -654,7 +694,7 @@ downloads() { printf '%s/v1/downloads/platform' "$WORK/distribution"; }
 
 # Every control plane container's definition as it starts, one JSON line each,
 # so a failure shows what differed between two starts of the same service.
-( trap - ERR; set +e
+[[ "$WAY" == behind-an-outbound-proxy ]] || ( trap - ERR; set +e
   sudo docker events --filter type=container --filter event=start --format '{{.Actor.ID}}' 2>/dev/null |
   while read -r container; do
     sudo docker inspect "$container" 2>/dev/null |
@@ -867,14 +907,16 @@ MIGRATION
   rm -rf "$update_job_context"
   mkdir -p "$update_job_context/planes/control"
   cp -a "$tree/planes/control/ctl" "$update_job_context/planes/control/ctl"
-  # A tree whose onprem-ai-ctl imports the shared reader of the machine's
-  # trusted-certificate-authorities folder builds with it beside the module.
-  if [[ -d "$tree/planes/inference/container-admission-control/trustedauthorities" ]]; then
+  # The packages of the container admission control that a tree's onprem-ai-ctl
+  # imports are beside the module.
+  local shared_package
+  for shared_package in trustedauthorities enginesetup; do
+    [[ -d "$tree/planes/inference/container-admission-control/$shared_package" ]] || continue
     mkdir -p "$update_job_context/planes/inference/container-admission-control"
     cp "$tree/planes/inference/container-admission-control/go.mod" "$update_job_context/planes/inference/container-admission-control/go.mod"
-    cp -a "$tree/planes/inference/container-admission-control/trustedauthorities" \
-      "$update_job_context/planes/inference/container-admission-control/trustedauthorities"
-  fi
+    cp -a "$tree/planes/inference/container-admission-control/$shared_package" \
+      "$update_job_context/planes/inference/container-admission-control/$shared_package"
+  done
   cp "$tree/planes/control/update-job/Dockerfile.dockerignore" "$update_job_context/.dockerignore"
   perl -pi -e "s/^(const usageText = \\\`onprem-ai-ctl: the onprem.ai control plane's command line) \\(\Q$release\E\\)\\.\$/\$1./" \
     "$update_job_context/planes/control/ctl/cmd/onprem-ai-ctl/main.go"
@@ -931,7 +973,7 @@ MIGRATION
     fi
     local digest
     digest="$(docker buildx imagetools inspect "$reference" --format '{{json .Manifest}}' | jq -r .digest)"
-    images="$(jq -c --arg c "$component" --arg r "$reference" --arg d "$digest" \
+    images="$(jq -c --arg c "$component" --arg r "${reference/#"$REGISTRY_HOST"/$NAMED_REGISTRY}" --arg d "$digest" \
       '. + [{component: $c, reference: $r, digest: $d}]' <<<"$images")"
   done
   # The built-once images the tree's compose file names (release/built-once-images.txt,
@@ -977,7 +1019,7 @@ MIGRATION
       printf '    image %s of %s: %s s (built once, %s)\n' "$component" "$release" "$((SECONDS - image_started))" "${commit:0:8}"
       local digest
       digest="$(docker buildx imagetools inspect "$reference" --format '{{json .Manifest}}' | jq -r .digest)"
-      images="$(jq -c --arg c "$component" --arg r "$reference" --arg d "$digest" \
+      images="$(jq -c --arg c "$component" --arg r "${reference/#"$REGISTRY_HOST"/$NAMED_REGISTRY}" --arg d "$digest" \
         '. + [{component: $c, reference: $r, digest: $d}]' <<<"$images")"
     done < <("$tree/release/built-once-images.sh" components --in-compose)
   fi
@@ -1021,6 +1063,12 @@ publish_pointer() {
   printf '%s\n' "$1" >"$WORK/distribution/next-release"
   cp "$REPO_ROOT/release/update-paths.json" "$(downloads)/update-paths.json"
   cp "$REPO_ROOT/release/install.sh" "$(downloads)/install.sh"
+  # get.onprem.ai/platform, /node and /control-plane, as publish.yml writes them.
+  cp "$REPO_ROOT/release/install.sh" "$WORK/distribution/platform"
+  local namespace
+  for namespace in node control-plane; do
+    sed "s/^MODE=both # .*/MODE=$namespace/" "$REPO_ROOT/release/install.sh" >"$WORK/distribution/$namespace"
+  done
   chmod -R a+rX "$WORK/distribution"
 }
 
@@ -1081,6 +1129,15 @@ BUILT_ONCE_PREFETCH_PID=$!
 # waited for first rather than stopped (the fail-fast of an errgroup is not
 # wanted here): they end within a minute or two, and their complete logs help
 # to read the failure.
+# Behind the outbound proxy, one update is enough: A and B.
+if [[ "$WAY" == behind-an-outbound-proxy ]]; then
+  log "Building $RELEASE_A, then $RELEASE_B"
+  build_release "$RELEASE_A"
+  build_release "$RELEASE_B"
+  publish_pointer "$RELEASE_A"
+  behind_an_outbound_proxy
+  exit 0
+fi
 log "Building $RELEASE_A, then $RELEASE_B, $RELEASE_C (root-change) and $RELEASE_D (broken) at the same time"
 build_started=$SECONDS
 build_release "$RELEASE_A"

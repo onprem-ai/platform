@@ -845,8 +845,9 @@ jobs:
   # The candidate's tree, installed for both planes on a clean Ubuntu machine
   # with the one-line installer and updated between builds of the tree, without
   # and with a change to the programs the inference node runs as root
-  # (machine-e2e.yml, the way fresh-install). It runs beside the upload (see
-  # upload.needs).
+  # (machine-e2e.yml, the way fresh-install), and the same tree on two machines
+  # behind an outbound proxy (the way behind-an-outbound-proxy). They run beside
+  # the upload (see upload.needs).
   #
   # Main runs the same test on every commit, and the test builds its own
   # releases with the version lines a release bump writes. The candidate's tag
@@ -878,7 +879,7 @@ jobs:
           set -euo pipefail
           release/e2e/machine-e2e-reuse.sh find "${{ needs.context.outputs.revision }}" 60 | tee find.log
           tail -n 1 find.log >>"$GITHUB_OUTPUT"
-          { echo "### Machine e2e (fresh-install)"; echo; grep -v '^reused=' find.log; } >>"$GITHUB_STEP_SUMMARY"
+          { echo "### Machine e2e (fresh-install, behind-an-outbound-proxy)"; echo; grep -v '^reused=' find.log; } >>"$GITHUB_STEP_SUMMARY"
       # The first failed job decides the run: a candidate is published only when
       # every job passes, so the other jobs are cancelled rather than left running
       # to a result nobody can use. GitHub Actions has no run-wide fail-fast (a
@@ -897,7 +898,8 @@ jobs:
     if: needs.context.outputs.mode == 'tag' && needs.context.outputs.already_published != 'true' && needs.machine-e2e-reuse.outputs.reused == 'false'
     uses: ./.github/workflows/machine-e2e.yml
     with:
-      way: fresh-install
+      # Without a candidate named, all is the two tests of the tree.
+      way: all
 
   # The published candidate, tested as customers will meet its release: the
   # newest promoted release is installed as published on a clean Ubuntu

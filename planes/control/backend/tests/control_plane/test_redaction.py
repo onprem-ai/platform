@@ -171,7 +171,7 @@ def test_a_name_that_names_a_secret_is_recognised_by_whole_word() -> None:
 
 @pytest.mark.parametrize("scheme", ["http", "HTTP", "Https", "socks5"])
 def test_a_sign_in_in_a_url_is_redacted_up_to_its_last_at_sign(scheme: str) -> None:
-    text = f"could not reach {scheme}://user:p@ss@word@10.0.0.9:3128 (mail ops@example.test)"
+    text = f"could not reach {scheme}://user:p@@ss@word@10.0.0.9:3128 (mail ops@example.test)"
     assert redact_text(text) == (
         f"could not reach {scheme}://[REDACTED]@10.0.0.9:3128 (mail ops@example.test)"
     )

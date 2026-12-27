@@ -401,10 +401,7 @@ func replaceControlPlaneAddresses(ctx context.Context, databasePath string, addr
 		return err
 	}
 	defer func() { _ = store.Close() }()
-	if keepKnown {
-		return store.PreferControlPlaneAddresses(ctx, addresses)
-	}
-	return store.ReplaceControlPlaneAddresses(ctx, addresses)
+	return store.ReplaceControlPlaneAddresses(ctx, addresses, keepKnown)
 }
 
 // joinAsServiceAccount runs the join as the service account: the identity

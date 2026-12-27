@@ -399,7 +399,7 @@ func TestRedactSensitiveTextIsPinnedByteForByte(t *testing.T) {
 			expect: "https://[REDACTED]@example.test/write failed",
 		},
 		{
-			input:  "HTTP://user:p@ss@word@10.0.0.9:3128 refused",
+			input:  "HTTP://user:p@@ss@word@10.0.0.9:3128 refused",
 			expect: "http://[REDACTED]@10.0.0.9:3128 refused",
 		},
 		{

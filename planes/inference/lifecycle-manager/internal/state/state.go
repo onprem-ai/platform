@@ -457,63 +457,31 @@ func (s *Store) AdoptIdentity(
 	return nil
 }
 
-// ReplaceControlPlaneAddresses makes the given addresses this node's only
-// control-plane endpoints, as bootstrap addresses: every endpoint the
-// previous control plane announced and the topology it was announced in are
-// forgotten, so the node dials the control plane it just joined first, not
-// the addresses of the one it left. One transaction.
-func (s *Store) ReplaceControlPlaneAddresses(ctx context.Context, addresses []string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("could not replace the control-plane endpoints in %s: %w", s.databasePath, err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, statement := range []string{
-		"DELETE FROM control_plane_endpoints",
-		"DELETE FROM accepted_control_plane_topology",
-	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return fmt.Errorf("could not replace the control-plane endpoints in %s: %w", s.databasePath, err)
-		}
-	}
-	for _, address := range addresses {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO control_plane_endpoints (
-				control_plane_address, control_plane_node_id, endpoint_source, topology_revision, enabled
-			) VALUES (?, NULL, 'bootstrap', NULL, 1)`, address); err != nil {
-			return fmt.Errorf("could not record the control-plane endpoint %s in %s: %w", address, s.databasePath, err)
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("could not replace the control-plane endpoints in %s: %w", s.databasePath, err)
-	}
-	return nil
-}
-
-// PreferControlPlaneAddresses makes the given addresses the ones this node dials
-// first, as bootstrap addresses of the control plane it is a member of. Every
-// address it connected through before stays behind them as a recovery address, so
+// ReplaceControlPlaneAddresses makes the given addresses the ones this node dials
+// first, as bootstrap addresses, and forgets the topology announced before. With
+// keepKnown, for an address change of the same control plane, every address the
+// node connected through before stays behind them as a recovery address, so
 // addresses that turn out not to work do not cut the node off; the next topology
-// of the control plane bounds them. One transaction.
-func (s *Store) PreferControlPlaneAddresses(ctx context.Context, addresses []string) error {
+// bounds them. Without it, after a join to another control plane, they are
+// forgotten. One transaction.
+func (s *Store) ReplaceControlPlaneAddresses(ctx context.Context, addresses []string, keepKnown bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	failed := func(err error) error {
-		return fmt.Errorf("could not change the control-plane endpoints in %s: %w", s.databasePath, err)
+		return fmt.Errorf("could not replace the control-plane endpoints in %s: %w", s.databasePath, err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return failed(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, statement := range []string{
-		"DELETE FROM accepted_control_plane_topology",
+	previousEndpoints := "DELETE FROM control_plane_endpoints"
+	if keepKnown {
 		// Without an accepted topology the bootstrap addresses are the announced
 		// ones, so no address of before stays one.
-		"UPDATE control_plane_endpoints SET endpoint_source = 'discovered', topology_revision = COALESCE(topology_revision, 0)",
-	} {
+		previousEndpoints = "UPDATE control_plane_endpoints SET endpoint_source = 'discovered', topology_revision = COALESCE(topology_revision, 0)"
+	}
+	for _, statement := range []string{"DELETE FROM accepted_control_plane_topology", previousEndpoints} {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
 			return failed(err)
 		}

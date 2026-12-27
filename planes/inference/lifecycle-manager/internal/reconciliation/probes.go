@@ -20,13 +20,12 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
 // Reason codes, verbatim.
@@ -543,153 +542,14 @@ func waitUntilEngineHealthy(
 	}
 }
 
-// The redaction passes below are this package's own copy of the node's
-// redaction engine (the internal/redaction package serves the rest of the
-// node): probe details, the health-check timeout message,
-// matched startup-marker lines, and GPU-memory sampler failures are
-// sanitized exactly where each is produced. Non-secret detail
-// is retained in full -- nothing here shortens a message except the explicit
-// cap, and nothing replaces a reason with a class name. RE2 has no
-// lookaround, so secret-name word boundaries are
-// spelled as consumed non-alphanumeric edges in secretNamePattern.
-const (
-	redactedPlaceholder       = "[REDACTED]"
-	redactionTextLimit        = 32768
-	redactionTruncationMargin = 256
-	// How deep name=value nesting is followed; the bound keeps a
-	// pathological a=b=c=... input from recursing once per character.
-	maxAssignmentNesting = 8
-)
+// redactionTextLimit bounds a redacted text of this package.
+const redactionTextLimit = redaction.DefaultTextLimit
 
-var (
-	pemBlockPattern = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----`)
-	bearerPattern   = regexp.MustCompile(`(?i)(bearer[ \t]+)[A-Za-z0-9._~+/=-]+`)
-	// Authorization: <scheme> <credential> for any scheme, not only Bearer;
-	// only the second of the two space-separated words is dropped.
-	authorizationHeaderPattern = regexp.MustCompile(`(?i)(authorization)([ \t]*:[ \t]*)(\S+)[ \t]+\S+`)
-	httpURLPattern             = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
-	// Userinfo of any scheme; schemes and userinfo are never realistically
-	// longer than these bounds.
-	urlUserinfoPattern = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{1,256}@)+`)
-	// A name is secret-shaped only as a whole word or `_`/`-`-delimited
-	// segment, never as a substring: `token` must not match inside
-	// `tokenizer`, `prompt_tokens`, or `TOKENIZERS_PARALLELISM`, but must
-	// still match a bare `token`, `HF_TOKEN`, or `ACCESS_TOKEN`.
-	secretNamePattern = regexp.MustCompile(
-		`(?i)(?:^|[^A-Za-z0-9])((?:access|refresh|id|auth|api|bearer|session|csrf)?[_-]?token|` +
-			`password|passwd|secret|api[_-]?key|apikey|licen[cs]e[_-]?key|authorization|` +
-			`cookie|set-cookie|signature|credentials?|private[_-]?key)(?:$|[^A-Za-z0-9])`)
-	// NAME=value in prose: a bare value ends at whitespace, a query-string
-	// separator, a comma, or a quote; a quoted value may be missing its
-	// closing quote because a cap cut it, and never runs past the line end.
-	// The name is bounded so a long run of non-matching text cannot make the
-	// engine scan character-by-character across the whole input.
-	assignmentPattern = regexp.MustCompile(
-		`([A-Za-z0-9_.-]{1,80})(\s*=\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s&;,'"]+(?:"[^"\n]*"?|'[^'\n]*'?)?)`)
-)
-
-// redactSensitiveText redacts every secret shape this plane knows and bounds
-// the result: bearer tokens, Authorization headers, signed-URL query
-// parameters, URL userinfo of any scheme, PEM blocks, and the values of
-// secret-named NAME=value assignments.
+// redactSensitiveText redacts a message where it is produced: probe details, the
+// health-check timeout, matched startup-marker lines and GPU-memory sampler
+// failures.
 func redactSensitiveText(text string) string {
-	bounded := cutToCharacters(text, redactionTextLimit+redactionTruncationMargin)
-	redacted := pemBlockPattern.ReplaceAllString(bounded, redactedPlaceholder+" PEM block")
-	redacted = bearerPattern.ReplaceAllString(redacted, "${1}"+redactedPlaceholder)
-	redacted = authorizationHeaderPattern.ReplaceAllString(redacted, "${1}${2}${3} "+redactedPlaceholder)
-	redacted = httpURLPattern.ReplaceAllStringFunc(redacted, redactURLMatch)
-	redacted = urlUserinfoPattern.ReplaceAllString(redacted, "${1}"+redactedPlaceholder+"@")
-	redacted = redactAssignments(redacted, 0)
-	if len([]rune(redacted)) <= redactionTextLimit {
-		return redacted
-	}
-	return cutToCharacters(redacted, redactionTextLimit-3) + "..."
-}
-
-// secretShapedName reports whether a key, environment-variable, or
-// query-parameter name is secret-shaped. `sig` is an exact-match exception:
-// it is how S3-style signed URLs name the signature query parameter, and as
-// a bare three-letter word it would otherwise be indistinguishable from
-// ordinary prose.
-func secretShapedName(name string) bool {
-	if strings.EqualFold(name, "sig") {
-		return true
-	}
-	return secretNamePattern.MatchString(name)
-}
-
-// redactAssignments replaces the value of every secret-named NAME=value, at
-// any nesting depth. A non-secret assignment is re-scanned rather than
-// passed through, because its value can be an object repr holding a secret
-// one.
-func redactAssignments(text string, depth int) string {
-	if depth >= maxAssignmentNesting {
-		return text
-	}
-	matches := assignmentPattern.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		return text
-	}
-	var result strings.Builder
-	last := 0
-	for _, match := range matches {
-		name := text[match[2]:match[3]]
-		separator := text[match[4]:match[5]]
-		value := text[match[6]:match[7]]
-		result.WriteString(text[last:match[0]])
-		switch {
-		case secretShapedName(name):
-			result.WriteString(name + "=" + redactedPlaceholder)
-		case !strings.Contains(value, "="):
-			result.WriteString(text[match[0]:match[1]])
-		default:
-			result.WriteString(name + separator + redactAssignments(value, depth+1))
-		}
-		last = match[1]
-	}
-	result.WriteString(text[last:])
-	return result.String()
-}
-
-// redactURLMatch redacts one http(s) URL found in prose: userinfo removed,
-// secret query values replaced. Trailing sentence punctuation is not part of
-// the URL and is put back untouched. A URL this cannot parse is replaced
-// whole rather than passed through, because an unparseable URL is exactly
-// where a credential would hide.
-func redactURLMatch(candidate string) string {
-	trailing := ""
-	for len(candidate) > 0 && strings.ContainsRune(").,;]}", rune(candidate[len(candidate)-1])) {
-		trailing = string(candidate[len(candidate)-1]) + trailing
-		candidate = candidate[:len(candidate)-1]
-	}
-	parsed, err := url.Parse(candidate)
-	if err != nil {
-		return redactedPlaceholder + " URL" + trailing
-	}
-	hostname := parsed.Hostname()
-	if strings.Contains(hostname, ":") && !strings.HasPrefix(hostname, "[") {
-		hostname = "[" + hostname + "]"
-	}
-	netloc := hostname
-	if port := parsed.Port(); port != "" {
-		netloc += ":" + port
-	}
-	if parsed.User != nil {
-		netloc = redactedPlaceholder + "@" + netloc
-	}
-	result := parsed.Scheme + "://" + netloc + parsed.EscapedPath()
-	if parsed.RawQuery != "" {
-		values := url.Values{}
-		for key, valueList := range parsed.Query() {
-			if secretShapedName(key) {
-				values[key] = []string{redactedPlaceholder}
-				continue
-			}
-			values[key] = valueList
-		}
-		result += "?" + values.Encode()
-	}
-	return result + trailing
+	return redaction.RedactSensitiveText(text, redactionTextLimit)
 }
 
 // cutToCharacters cuts s to at most n characters, slicing by code point:

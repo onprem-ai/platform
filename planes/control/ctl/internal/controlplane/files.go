@@ -720,6 +720,11 @@ func (m Machine) ReturnToPreviousRelease(layout Layout) error {
 	if err != nil {
 		return fmt.Errorf("could not read the previous release's compose file: %w", err)
 	}
+	// The switch writes this file first: when it is the previous one still (a full
+	// disk), nothing was switched, and going back must not need to write either.
+	if current, err := m.ReadFile(layout.ComposeFile()); err == nil && bytes.Equal(current, previous) {
+		return nil
+	}
 	if err := m.WriteFile(layout.ComposeFile(), previous, 0o644); err != nil {
 		return err
 	}

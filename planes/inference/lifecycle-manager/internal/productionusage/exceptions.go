@@ -65,6 +65,7 @@ var productionUsageExceptions = map[string]string{
 	"internal/managementstream/fakecontrolplane.Server.ReceivedHeartbeats":           "fake control-plane fixture: the heartbeats the node sent, for the management-stream heartbeat test",
 	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatEventSequences":   "fake control-plane fixture: the event stream cursors the fake's heartbeat states, for the heartbeat confirmation test",
 	"internal/managementstream/fakecontrolplane.Server.SetHeartbeatInterval":         "fake control-plane fixture: keeps the fake's heartbeat inside a test's shortened interval",
+	"internal/managementstream/fakecontrolplane.Server.StopEnrollment":               "fake control-plane fixture: joins fail while the backend behind the edge does not run, for the connect --remove-data test",
 	"internal/managementstream/fakecontrolplane.Server.StopAnswering":                "fake control-plane fixture: a control plane whose path died silently, for the dead-peer test",
 	"internal/nodeidentity/testpki.Authority.ServerTLSConfig":                        "test PKI fixture: a TLS server a test dials directly",
 	"internal/testedge.PathInferenceAPITunnel":                                       "test edge proxy fixture: the tunnel's route, which the wiring tests add",

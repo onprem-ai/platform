@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import FastAPI, status
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -34,6 +35,7 @@ from control_plane.alert_notifications import (
     read_default_alertmanager_config,
     redact_secret_values,
     render_final_alertmanager_config,
+    send_notifications_through_the_outbound_proxy,
     sha256_of_text,
 )
 from control_plane.auth import require_user
@@ -86,7 +88,6 @@ echo "Checking '$2'  SUCCESS"
 def test_a_reference_is_filled_as_one_quoted_yaml_string() -> None:
     secret = 'a"b\\c\nd: e # f'
     filled = fill_in_alertmanager_config("x: ${S}\ny: $$5\n", {"S": secret, "UNUSED": "1"})
-    import yaml
 
     parsed = yaml.safe_load(filled.final_alertmanager_config)
     assert parsed == {"x": secret, "y": "$5"}
@@ -116,9 +117,83 @@ def test_a_templates_key_and_a_non_mapping_are_refused() -> None:
 def test_the_templates_line_is_appended_only_when_templates_are_stored() -> None:
     assert render_final_alertmanager_config("a: 1\n", None, "/t/templates.tmpl") == "a: 1\n"
     rendered = render_final_alertmanager_config("a: 1", "{{ define \"x\" }}{{ end }}", "/t/t.tmpl")
-    import yaml
 
     assert yaml.safe_load(rendered) == {"a": 1, "templates": ["/t/t.tmpl"]}
+
+
+_FROM_ENVIRONMENT = {"proxy_from_environment": True}
+
+
+@pytest.mark.parametrize(
+    ("alertmanager_config", "expected_global", "expected_receiver"),
+    [
+        # No global section: one is added.
+        (
+            "# an operator's comment\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs:\n      - url: https://a.test\n",
+            {"http_config": _FROM_ENVIRONMENT},
+            {"url": "https://a.test"},
+        ),
+        # A global section without http_config, and an empty one.
+        (
+            "global:\n  smtp_from: a@b.test\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs:\n      - url: https://a.test\n",
+            {"http_config": _FROM_ENVIRONMENT, "smtp_from": "a@b.test"},
+            {"url": "https://a.test"},
+        ),
+        (
+            "global:\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs: [{url: https://a.test}]\n",
+            {"http_config": _FROM_ENVIRONMENT},
+            {"url": "https://a.test"},
+        ),
+        # Every http_config of the operator's own, in both YAML styles, also empty.
+        (
+            "global:\n  http_config:\n    follow_redirects: false\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs:\n"
+            "      - url: https://a.test\n        http_config:\n          basic_auth:\n            username: u\n",
+            {"http_config": {"proxy_from_environment": True, "follow_redirects": False}},
+            {"url": "https://a.test", "http_config": {"proxy_from_environment": True, "basic_auth": {"username": "u"}}},
+        ),
+        (
+            '{"global": {"http_config": {}}, "route": {"receiver": "team"}, "receivers": [{"name": "team", "webhook_configs": '
+            '[{"http_config": {"follow_redirects": true}, "url": "https://a.test"}]}]}',
+            {"http_config": _FROM_ENVIRONMENT},
+            {"url": "https://a.test", "http_config": {"proxy_from_environment": True, "follow_redirects": True}},
+        ),
+        # A proxy the operator chose stays the only one, also when a YAML merge brings it.
+        (
+            "global:\n  http_config: {proxy_url: 'http://other.test:3128'}\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs:\n"
+            "      - url: https://a.test\n        http_config: {no_proxy: a.test, proxy_url: 'http://other.test:3128'}\n",
+            {"http_config": {"proxy_url": "http://other.test:3128"}},
+            {"url": "https://a.test", "http_config": {"no_proxy": "a.test", "proxy_url": "http://other.test:3128"}},
+        ),
+        (
+            "global:\n  http_config: &shared\n    proxy_url: http://other.test:3128\nroute: {receiver: team}\nreceivers:\n  - name: team\n    webhook_configs:\n"
+            "      - url: https://a.test\n        http_config:\n          <<: *shared\n          follow_redirects: true\n",
+            {"http_config": {"proxy_url": "http://other.test:3128"}},
+            {"url": "https://a.test", "http_config": {"proxy_url": "http://other.test:3128", "follow_redirects": True}},
+        ),
+    ],
+)
+def test_notifications_go_through_the_outbound_proxy(
+    alertmanager_config: str, expected_global: dict, expected_receiver: dict
+) -> None:
+    """Alertmanager reads HTTPS_PROXY only where its configuration says so."""
+    changed = send_notifications_through_the_outbound_proxy(alertmanager_config)
+    parsed = yaml.safe_load(changed)
+    assert parsed["global"] == expected_global
+    assert parsed["receivers"] == [{"name": "team", "webhook_configs": [expected_receiver]}]
+    assert parsed["route"] == {"receiver": "team"}
+    # The operator's text stays as written, comments included.
+    for line in alertmanager_config.splitlines():
+        if line.lstrip().startswith("#"):
+            assert line in changed
+
+
+def test_the_shipped_default_and_an_unreadable_configuration_stay_usable() -> None:
+    default = yaml.safe_load(read_default_alertmanager_config())
+    changed = yaml.safe_load(send_notifications_through_the_outbound_proxy(read_default_alertmanager_config()))
+    assert changed.pop("global") == {"http_config": _FROM_ENVIRONMENT}
+    assert changed == default
+    for text in ("route: [", "- a list\n", ""):
+        assert send_notifications_through_the_outbound_proxy(text) == text
 
 
 def test_secret_values_are_redacted_longest_first() -> None:
@@ -129,7 +204,6 @@ def test_secret_values_are_redacted_longest_first() -> None:
 
 
 def test_the_default_sends_nothing() -> None:
-    import yaml
 
     default = yaml.safe_load(read_default_alertmanager_config())
     assert default["route"]["receiver"] == "blackhole"
@@ -455,7 +529,7 @@ _AMTOOL_ANSWERS = [
         "route:\n  receiver: teams\nreceivers:\n  - name: teams\n    msteamsv2_configs:\n"
         "      - webhook_url: ${URL}\n        bogus: 1\n",
         None,
-        "yaml: unmarshal errors: line 7: field bogus not found in type config.plain",
+        "yaml: unmarshal errors: line 7: field bogus not found in type msteamsv2.plain",
         id="unknown field",
     ),
     pytest.param(
@@ -466,6 +540,21 @@ _AMTOOL_ANSWERS = [
         id="undefined receiver",
     ),
 ]
+
+
+async def test_the_real_amtool_accepts_the_delivered_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    program = _real_amtool()
+    if program is None:
+        pytest.skip("amtool is not installed here; the image carries it")
+    monkeypatch.setattr(alert_notifications, "AMTOOL_PROGRAM", program)
+    for config in (
+        read_default_alertmanager_config(),
+        "global:\n  http_config:\n    follow_redirects: false\nroute: {receiver: team}\nreceivers:\n"
+        "  - name: team\n    webhook_configs:\n      - url: https://a.test\n        http_config: {}\n",
+    ):
+        delivered = send_notifications_through_the_outbound_proxy(config)
+        assert "proxy_from_environment: true" in delivered
+        assert await alert_notifications.check_with_amtool(delivered, None, {}) is None
 
 
 @pytest.mark.parametrize(("config", "templates", "reason"), _AMTOOL_ANSWERS)

@@ -182,6 +182,15 @@ async def _create_join_token(http_client: AsyncClient):
     )
 
 
+def _set_proxy(monkeypatch: pytest.MonkeyPatch, **variables: str) -> None:
+    """Exactly these proxy variables in this process's environment, in either case."""
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+
+
 async def _register_this_machine(join_token_sessions) -> None:
     """This machine registers as a control-plane backend instance does at start: it
     reports what its detector's file names into its own row."""
@@ -270,6 +279,46 @@ class TestJoinTokens:
         assert payload["connect_command"] == (
             f"sudo onprem-ai-node connect --control-plane-gateway-address {address} "
             f"--control-plane-root-certificate-sha256 {fingerprint} --join-token {token}"
+        )
+
+    async def test_the_install_command_names_the_control_planes_outbound_proxy(
+        self,
+        client: tuple[AsyncClient, uuid.UUID, AsyncMock],
+        join_token_sessions,
+        machine_addresses_file,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The proxy and its exceptions are exported in a line before the command, so
+        curl and the installer both use them; the sign-in is a placeholder. The names the
+        stack adds to the exceptions stay out, and the plain command stays as it is."""
+        http_client, _node_id, _service = client
+        machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
+        await _register_this_machine(join_token_sessions)
+        _set_proxy(monkeypatch)
+
+        without_proxy = (await _create_join_token(http_client)).json()
+        assert without_proxy["install_command_with_outbound_proxy"] is None
+
+        _set_proxy(
+            monkeypatch,
+            HTTPS_PROXY="http://___probe___user:___probe___p@ss@proxy.example.test:3128",
+            NO_PROXY="192.0.2.0/24, .example.test,localhost,postgres",
+        )
+        response = await _create_join_token(http_client)
+        payload = response.json()
+        assert payload["install_command_with_outbound_proxy"] == (
+            "export HTTPS_PROXY='http://<user>:<password>@proxy.example.test:3128' "
+            "NO_PROXY=192.0.2.0/24,.example.test\n" + payload["install_command"]
+        )
+        assert "PROXY" not in payload["install_command"]
+        assert "PROXY" not in payload["connect_command"]
+        assert "___probe___" not in response.text
+
+        _set_proxy(monkeypatch, ALL_PROXY="http://proxy.example.test:3128")
+        payload = (await _create_join_token(http_client)).json()
+        assert payload["install_command_with_outbound_proxy"] == (
+            "export HTTPS_PROXY=http://proxy.example.test:3128 "
+            "HTTP_PROXY=http://proxy.example.test:3128\n" + payload["install_command"]
         )
 
     async def test_every_machines_address_is_named_this_machine_first(

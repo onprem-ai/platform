@@ -446,11 +446,13 @@ init_rule_case "init and the database itself are not asked to wait" 'services:
 # writes into config.generated.env. One block carries the eight spellings of
 # the four settings (the libraries the images hold read either case); the
 # services that
-# connect outside the machine take it; the container-admission-control, which
-# connects nowhere itself, takes only the two variables it hands to the
-# update-job it creates (updatejob.go writes the job's container description);
-# no other service carries a proxy setting, so nothing can send the stack's
-# internal traffic to the operator's proxy. NO_PROXY is the operator's
+# connect outside the machine take it, with the shared trust bundle that holds
+# the certificate authority of a proxy that inspects TLS; the
+# container-admission-control, which connects nowhere itself, takes only the
+# two variables it hands to the update-job it creates (updatejob.go writes the
+# job's container description); no other service carries a proxy setting, so
+# nothing can send the stack's internal traffic to the operator's proxy. A new
+# service must be added to one of the two lists below. NO_PROXY is the operator's
 # exceptions plus the loopback addresses and every service of this compose
 # file, written once in that block. Every rendering here happens with no .env
 # beside the compose file: with no proxy saved, HTTPS_PROXY resolves to the
@@ -475,28 +477,59 @@ else
   flunk "one block carries the eight spellings of the proxy settings, HTTPS_PROXY empty when no proxy is saved, NO_PROXY the operator's list plus the loopback and every service of the file" \
     "expected NO_PROXY entries: ${no_proxy_addresses}; block: $proxy_block"
 fi
-proxy_services="$(awk '
-  /^services:[[:space:]]*$/ { in_services = 1; next }
-  in_services && /^[a-z]/ { in_services = 0 }
-  in_services && /^  [a-z-]+:$/ { service = $1 }
-  in_services && /HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy/ { if (service != "") print service }
-' "$rendered" | sort -u | tr '\n' ' ')"
-if [[ "$proxy_services" == "api-gateway: backend: container-admission-control: update-sidecar: " ]]; then
-  pass "the proxy settings reach the control plane, the API gateway, the update-sidecar and the container-admission-control only"
+# The services that connect outside the machine.
+connects_outside="api-gateway backend catalog-git update-sidecar vmalertmanager"
+# The services that never do, and why. container-admission-control holds the
+# proxy for the update-job (checked below).
+internal_only="
+  postgres                    the control plane's database
+  redis                       the control plane's notification bus
+  object-storage              the control plane's object storage
+  object-storage-init         reaches object-storage
+  garage                      the earlier object storage, read once
+  object-storage-copy         reaches garage and object-storage
+  victoria-metrics            receives samples and scrapes this stack
+  vmalert                     reaches victoria-metrics and vmalertmanager
+  directory-preparation       has no network
+  trusted-certificate-authorities-bundle-writer   reads the machine's folder
+  init                        reaches PostgreSQL and object-storage
+  container-admission-control reaches the container engine's socket
+  machine-address-detector    sends nothing
+  edge-certificate-writer     reaches PostgreSQL
+  inference-node-transport-endpoint   reaches the services of this stack
+  edge                        reaches the services of this stack
+"
+every_service="$(tr ',' '\n' <<<"${no_proxy_addresses#localhost,127.0.0.1,::1,}" | sort)"
+listed_services="$({ tr ' ' '\n' <<<"$connects_outside"; awk 'NF { print $1 }' <<<"$internal_only"; } | sort)"
+if [[ "$every_service" == "$listed_services" ]]; then
+  pass "every service is listed as connecting outside the machine or as internal only"
 else
-  flunk "the proxy settings reach the control plane, the API gateway, the update-sidecar and the container-admission-control only" "services: $proxy_services"
+  flunk "every service is listed as connecting outside the machine or as internal only" "$(diff <(echo "$listed_services") <(echo "$every_service") || true)"
 fi
-outbound_services="$(awk '
-  /^services:[[:space:]]*$/ { in_services = 1; next }
-  in_services && /^[a-z]/ { in_services = 0 }
-  in_services && /^  [a-z-]+:$/ { service = $1 }
-  in_services && (/^      <<: \*outbound-proxy-environment$/ || /^        - \*outbound-proxy-environment$/) { print service }
-' "$rendered" | sort | tr '\n' ' ')"
-if [[ "$outbound_services" == "api-gateway: backend: update-sidecar: " ]]; then
-  pass "the control plane, the API gateway and the update-sidecar take the whole proxy block, and only they"
+service_block() { awk -v service="  $1:" '$0 == service { inside = 1; next } inside && /^  [a-z]/ { exit } inside && /^[a-z]/ { exit } inside { print }' "$rendered"; }
+for service in $connects_outside; do
+  if service_block "$service" | grep -qE '^      <<: \*outbound-proxy-environment$|^        - \*outbound-proxy-environment$' &&
+     service_block "$service" | grep -qFx '      - *trusted-certificate-authorities-bundle-mount' &&
+     service_block "$service" | grep -qFx '      trusted-certificate-authorities-bundle-writer:'; then
+    pass "$service has the proxy settings and the machine's certificate authorities"
+  else
+    flunk "$service has the proxy settings and the machine's certificate authorities" "$(service_block "$service")"
+  fi
+done
+if service_block catalog-git | grep -qF '      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem' &&
+   service_block vmalertmanager | grep -qFx '      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file'; then
+  pass "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 else
-  flunk "the control plane, the API gateway and the update-sidecar take the whole proxy block, and only they" "services: $outbound_services"
+  flunk "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 fi
+for service in $(awk 'NF { print $1 }' <<<"$internal_only"); do
+  [[ "$service" != container-admission-control ]] || continue
+  if service_block "$service" | grep -qE 'HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy'; then
+    flunk "$service, which connects nowhere outside, carries no proxy setting" "$(service_block "$service")"
+  else
+    pass "$service, which connects nowhere outside, carries no proxy setting"
+  fi
+done
 admission_proxy_block="$(awk '/^  container-admission-control:/ { inside = 1; print; next } inside && /^  [a-z]/ { exit } inside { print }' "$rendered" | grep -E '^      (HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy):' | tr '\n' ' ')"
 if [[ "$admission_proxy_block" == '      HTTPS_PROXY: *outbound-proxy-url       NO_PROXY: *outbound-no-proxy ' ]]; then
   pass "the container-admission-control holds only the two proxy variables the update-job reads, from the same block"

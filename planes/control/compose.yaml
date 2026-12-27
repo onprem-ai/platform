@@ -126,7 +126,11 @@ services:
     # Root for the same reason as object-storage: it reads the developer's 0600 secrets.
     user: "0:0"
     entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    environment:
+      <<: *outbound-proxy-environment
+      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
     volumes:
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
       - ./catalog-git/walgit.toml:/etc/walgit/walgit.toml:ro
       - ./catalog-git/start-catalog-git.sh:/usr/local/bin/start-catalog-git.sh:ro
       - catalog-git-cache:/var/lib/walgit
@@ -139,6 +143,8 @@ services:
       timeout: 3s
       retries: 30
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
     restart: unless-stopped
@@ -685,7 +691,11 @@ services:
       - --config.file=/etc/alertmanager/generated/alertmanager.yaml
       - --storage.path=/alertmanager
       - --web.listen-address=:9093
+    environment:
+      <<: *outbound-proxy-environment
+      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file
     volumes:
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
       - vmalertmanager-data:/alertmanager
       - alertmanager-config:/etc/alertmanager/generated:ro
     depends_on:

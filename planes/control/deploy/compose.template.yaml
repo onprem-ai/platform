@@ -163,12 +163,14 @@ x-control-plane-environment: &control-plane-environment
 # config file, in whichever case it wrote them (onprem-ai-ctl reads both and
 # writes one). The services that connect outside the
 # machine read both spellings of each setting from this one block (the
-# libraries in their images read either case). The services that never
-# connect outside the machine carry none of them: the state components, the
-# catalog git server (its one endpoint is this stack's object storage), the
-# edge, the one-shot steps and the machine-address-detector, which sends
-# nothing. None of them can send the stack's internal traffic to the
-# operator's proxy by accident.
+# libraries in their images read either case), and they trust the shared trust
+# bundle below, which holds the certificate authority of a proxy that inspects
+# TLS. The services that never connect outside the machine carry none of them:
+# the state components, the edge, the certificate writer (it reaches
+# PostgreSQL only), the one-shot steps and the machine-address-detector, which
+# sends nothing. None of them can send the stack's internal traffic to the
+# operator's proxy by accident. deploy/test-render-compose.sh refuses a
+# service that is in neither group.
 #
 # NO_PROXY is the operator's exceptions plus, always, the loopback addresses
 # and every service of this compose file, written once here, so a library
@@ -181,7 +183,8 @@ x-control-plane-environment: &control-plane-environment
 # trusted-certificate-authorities-bundle-writer. Every service that runs the
 # backend, API gateway or update-sidecar image mounts it read-only where the
 # image's SSL_CERT_FILE and the other TLS variables point, and starts only after
-# the writer exited cleanly.
+# the writer exited cleanly. The catalog git server and Alertmanager run other
+# images, so their TLS variables are set here.
 x-trusted-certificate-authorities-bundle-mount: &trusted-certificate-authorities-bundle-mount trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
 
 x-outbound-proxy-environment: &outbound-proxy-environment
@@ -379,6 +382,10 @@ services:
     # The image's own user.
     user: "1000:1000"
     entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    # It copies the catalogs that follow an upstream repository, with git.
+    environment:
+      <<: *outbound-proxy-environment
+      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
     secrets:
       - object_storage_access_key
       - object_storage_secret_key
@@ -394,7 +401,10 @@ services:
       retries: 30
     volumes:
       - catalog-git-cache:/var/lib/walgit
+      - *trusted-certificate-authorities-bundle-mount
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
     restart: on-failure
@@ -455,10 +465,18 @@ services:
       - --config.file=/etc/alertmanager/generated/alertmanager.yaml
       - --storage.path=/var/lib/alertmanager
       - --web.listen-address=:9093
+    # It sends the notifications (Teams, webhooks). It reads the proxy variables
+    # because the configuration the control plane writes tells it to.
+    environment:
+      <<: *outbound-proxy-environment
+      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file
     volumes:
       - vmalertmanager-data:/var/lib/alertmanager
       - alertmanager-config:/etc/alertmanager/generated:ro
+      - *trusted-certificate-authorities-bundle-mount
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       directory-preparation:
         condition: service_completed_successfully
       backend:

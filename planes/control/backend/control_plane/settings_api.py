@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast, Annotated, Literal
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import getproxies
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -52,7 +51,8 @@ from control_plane.log_expectations import log_expected_exception
 from control_plane.model_weights import announce_desired_state_change
 from control_plane.models import ControlPlaneNodeRow, ControlPlaneSettingsRow, InferenceNodeRow
 from control_plane.outbound_http import AsyncHttpClient, external_http_client
-from control_plane.redaction import REDACTED, redact_text
+from control_plane.outbound_proxy import operator_proxy_settings, redacted_proxy_address
+from control_plane.redaction import redact_text
 from control_plane.stored_moments import as_utc
 from control_plane.schemas import User
 from control_plane.smoke_test_failures import (
@@ -1837,42 +1837,6 @@ _NEW_CONFIG_FILE_HOLDS_EVERY_SETTING = (
     "want to keep: sudo onprem-ai-ctl doctor names the files that hold them"
 )
 
-#: The names the release's compose file always adds to NO_PROXY beside the operator's
-#: exceptions (``x-outbound-proxy-environment`` in planes/control/deploy/
-#: compose.template.yaml): the loopback addresses and every service of the stack, so
-#: no library the control plane does not build itself sends the stack's internal
-#: traffic to the operator's proxy. The view strips them, so the operator sees their
-#: own list. A service that joins the compose file joins that list there and here; the
-#: test pins the two together.
-_ALWAYS_ADDED_NO_PROXY_NAMES = frozenset(
-    {
-        "localhost",
-        "127.0.0.1",
-        "::1",
-        "postgres",
-        "redis",
-        "object-storage",
-        "object-storage-init",
-        "garage",
-        "object-storage-copy",
-        "catalog-git",
-        "victoria-metrics",
-        "vmalert",
-        "vmalertmanager",
-        "directory-preparation",
-        "trusted-certificate-authorities-bundle-writer",
-        "init",
-        "backend",
-        "api-gateway",
-        "update-sidecar",
-        "container-admission-control",
-        "machine-address-detector",
-        "edge-certificate-writer",
-        "inference-node-transport-endpoint",
-        "edge",
-    }
-)
-
 #: How long one destination check may take: long enough for a slow proxy, short
 #: enough that an operator running the check is not left waiting on a destination
 #: that never answers.
@@ -1910,40 +1874,11 @@ def _outbound_destinations() -> tuple[tuple[OutboundDestinationName, str, str], 
     )
 
 
-def _redacted_proxy_address(proxy_url: str) -> str:
-    """The proxy address with its user name and password replaced by [REDACTED]
-    (issue #348, decision E3): the control plane's one redactor replaces the user
-    information of any URL. An address without a scheme has everything before its
-    last @ as its sign-in, the way onprem-ai-ctl reads it, and the redactor sees no
-    URL there, so it is replaced here. Bounded in-memory work."""
-    if "://" not in proxy_url:
-        at = proxy_url.rfind("@")
-        return f"{REDACTED}@{proxy_url[at + 1 :]}" if at >= 0 else proxy_url
-    return redact_text(proxy_url)
-
-
 def _redacted_reason(exception: Exception) -> str:
     """The exception's complete reason as the operator reads it, through the control
     plane's redactor: a reason that names the proxy never shows its sign-in (decision
     E3), and everything that is not a secret survives."""
     return redact_text(f"{type(exception).__name__}: {exception}")
-
-
-def _operator_proxy_settings() -> tuple[str | None, list[str]]:
-    """The forward proxy this process's outbound clients use, and the operator's own
-    exceptions, from the environment those clients read (``getproxies``, what httpx's
-    trust_env reads; the compose file sets HTTPS_PROXY and NO_PROXY from the values
-    onprem-ai-ctl install saved). The exceptions keep the operator's entries only: the
-    names the compose file always adds are stripped, and empty entries are dropped.
-    Bounded in-memory work."""
-    proxies = getproxies()
-    proxy_url = proxies.get("https") or None
-    proxy_exceptions = [
-        entry.strip()
-        for entry in proxies.get("no", "").split(",")
-        if entry.strip() and entry.strip() not in _ALWAYS_ADDED_NO_PROXY_NAMES
-    ]
-    return proxy_url, proxy_exceptions
 
 
 class OutboundProxyView(BaseModel):
@@ -2162,7 +2097,7 @@ async def _check_outbound_destination(
     why it failed and the next step for the reason. Any TLS-verified HTTP answer
     counts as reached: the check proves the connection, not the answer's content."""
     host = urlsplit(checked_url).hostname or checked_url
-    redacted_proxy = _redacted_proxy_address(proxy_url) if proxy_url is not None else None
+    redacted_proxy = redacted_proxy_address(proxy_url) if proxy_url is not None else None
     at_proxy = f" at {redacted_proxy}" if redacted_proxy is not None else ""
     through_proxy = f" through the proxy at {redacted_proxy}" if redacted_proxy is not None else ""
     try:
@@ -2289,13 +2224,13 @@ async def get_outbound_proxy(
     control plane reads at start, so a change needs that command and a restart. Check
     every destination through the proxy with
     POST /api/config/outbound-proxy/check-destinations."""
-    proxy_url, proxy_exceptions = _operator_proxy_settings()
+    proxy = operator_proxy_settings()
     return OutboundProxyView(
         cp_backend_instance_id=str(settings.cp_backend_instance_id),
         proxy_url=(
-            _redacted_proxy_address(proxy_url) if proxy_url is not None else None
+            redacted_proxy_address(proxy.proxy_url) if proxy.proxy_url is not None else None
         ),
-        proxy_exceptions=proxy_exceptions,
+        proxy_exceptions=proxy.proxy_exceptions,
         change_command=_OUTBOUND_PROXY_CHANGE_COMMAND,
     )
 
@@ -2337,7 +2272,7 @@ async def check_outbound_proxy_destinations(
     next step for the reason. Nothing is saved and nothing is changed; the write
     permission is needed all the same, because the check sends the proxy's
     credentials and traffic outside the machine."""
-    proxy_url, _operator_exceptions = _operator_proxy_settings()
+    proxy_url = operator_proxy_settings().proxy_url
     destinations = await asyncio.gather(
         *(
             _check_outbound_destination(client, destination, operator_name, checked_url, proxy_url)

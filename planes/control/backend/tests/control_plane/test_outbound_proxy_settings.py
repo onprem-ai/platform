@@ -34,11 +34,11 @@ from control_plane.error_reports.rings import (
 from control_plane.error_reports.scratch import scratch_directory_for
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.error_reports.store import get_error_report
+from control_plane.outbound_proxy import ALWAYS_ADDED_NO_PROXY_NAMES
 from control_plane.outbound_http import AsyncHttpClient, external_http_client
 from control_plane.package_store import MemoryPackageStore
 from control_plane.permissions import Role
 from control_plane.settings_api import (
-    _ALWAYS_ADDED_NO_PROXY_NAMES,
     config_router,
     outbound_destination_check_client,
 )
@@ -217,7 +217,7 @@ def test_the_stripped_names_are_the_names_the_compose_file_adds() -> None:
     )
     _setting, always_added = no_proxy_line.split("${NO_PROXY:-},", maxsplit=1)
 
-    assert set(always_added.strip().split(",")) == set(_ALWAYS_ADDED_NO_PROXY_NAMES)
+    assert set(always_added.strip().split(",")) == set(ALWAYS_ADDED_NO_PROXY_NAMES)
 
 
 async def test_the_check_answers_each_destination_on_its_own(outbound_proxy_api) -> None:

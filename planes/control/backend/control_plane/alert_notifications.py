@@ -256,6 +256,85 @@ def render_final_alertmanager_config(
     )
 
 
+#: The keys of an ``http_config`` that choose its proxy: with one of them the operator
+#: decided, and Alertmanager refuses ``proxy_from_environment`` beside another.
+_PROXY_CHOICE_KEYS = frozenset({"proxy_url", "proxy_from_environment", "no_proxy", "proxy_connect_header"})
+
+
+def _effective_keys(mapping: yaml.MappingNode) -> set[str]:
+    """A mapping's keys, the ones a YAML merge (``<<``) brings in included."""
+    keys: set[str] = set()
+    for key, value in mapping.value:
+        if key.tag == "tag:yaml.org,2002:merge":
+            merged = value.value if isinstance(value, yaml.SequenceNode) else [value]
+            for source in merged:
+                if isinstance(source, yaml.MappingNode):
+                    keys |= _effective_keys(source)
+        else:
+            keys.add(str(key.value))
+    return keys
+
+
+def send_notifications_through_the_outbound_proxy(final_alertmanager_config: str) -> str:
+    """The configuration with ``proxy_from_environment: true`` wherever a request's proxy
+    is decided: in ``global.http_config``, and in every receiver's own ``http_config``,
+    which replaces the global one. Alertmanager reads HTTPS_PROXY and NO_PROXY only where
+    the configuration says so; without a proxy the key changes nothing.
+
+    Inserted into the text at the node's place, so the operator's YAML stays as written,
+    and never into an ``http_config`` whose proxy the operator chose. A text that is not
+    a YAML mapping is answered unchanged: Alertmanager refuses it and names the line.
+    """
+    try:
+        root = yaml.compose(final_alertmanager_config, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return final_alertmanager_config
+    if not isinstance(root, yaml.MappingNode) or not root.value:
+        return final_alertmanager_config
+    #: Where each text goes, by position: an anchored node used twice is one place.
+    insertions: dict[int, tuple[int, str]] = {}
+
+    def add(value: yaml.Node, setting: str) -> None:
+        """``setting`` as the first key of ``value``, a mapping or nothing."""
+        if isinstance(value, yaml.MappingNode) and value.value:
+            first = value.value[0][0].start_mark
+            separator = ", " if value.flow_style else "\n" + " " * first.column
+            insertions[first.index] = (first.index, setting + separator)
+        elif isinstance(value, yaml.MappingNode):
+            insertions[value.start_mark.index] = (value.end_mark.index, "{" + setting + "}")
+        elif value.tag == "tag:yaml.org,2002:null":
+            insertions[value.start_mark.index] = (value.end_mark.index, " {" + setting + "}")
+
+    def visit(node: yaml.Node, seen: set[int]) -> None:
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        if isinstance(node, yaml.SequenceNode):
+            for item in node.value:
+                visit(item, seen)
+        elif isinstance(node, yaml.MappingNode):
+            for key, value in node.value:
+                if key.value == "http_config":
+                    if not isinstance(value, yaml.MappingNode) or not (
+                        _effective_keys(value) & _PROXY_CHOICE_KEYS
+                    ):
+                        add(value, "proxy_from_environment: true")
+                else:
+                    visit(value, seen)
+
+    visit(root, set())
+    top_level = {str(key.value): value for key, value in root.value}
+    global_section = top_level.get("global")
+    if global_section is None:
+        add(root, "global: {http_config: {proxy_from_environment: true}}")
+    elif not isinstance(global_section, yaml.MappingNode) or "http_config" not in _effective_keys(global_section):
+        add(global_section, "http_config: {proxy_from_environment: true}")
+    changed = final_alertmanager_config
+    for start, (end, text) in sorted(insertions.items(), reverse=True):
+        changed = changed[:start] + text + changed[end:]
+    return changed
+
+
 def redact_secret_values(text: str, secret_variables: dict[str, str]) -> str:
     """The text with every secret value replaced by the name it is stored under.
 

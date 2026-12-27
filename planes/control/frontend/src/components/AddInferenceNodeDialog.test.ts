@@ -50,6 +50,7 @@ function joinToken(token: string, expiresAt: Date): InferenceNodeJoinToken {
       'curl -fsSL https://get.onprem.ai/node | sh -s -- '
       + '--control-plane-gateway-address 192.168.0.240 '
       + `--control-plane-root-certificate-sha256 ${'ab'.repeat(32)} --join-token ${token}`,
+    install_command_with_outbound_proxy: null,
     connect_command:
       'sudo onprem-ai-node connect --control-plane-gateway-address 192.168.0.240 '
       + `--control-plane-root-certificate-sha256 ${'ab'.repeat(32)} --join-token ${token}`,
@@ -65,6 +66,12 @@ function buttonNamed(label: string): HTMLButtonElement {
   )
   if (!button) throw new Error(`No button containing '${label}' among ${document.body.querySelectorAll('button').length} buttons.`)
   return button as HTMLButtonElement
+}
+
+function proxySwitch(): HTMLButtonElement {
+  const element = document.body.querySelector('[data-testid="join-command-outbound-proxy"]')
+  if (!element) throw new Error('The outbound proxy switch is not drawn.')
+  return element as HTMLButtonElement
 }
 
 function mountDialog(props: { open: boolean; addBackNodeName?: string | null } = { open: true }): VueWrapper {
@@ -178,6 +185,42 @@ describe('the add-inference-node dialog', () => {
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(FIRST.install_command)
     expect(toast.success).toHaveBeenCalledWith('Install command copied', expect.anything())
+  })
+
+  it("starts with the control plane's outbound proxy, with the plain command one click away", async () => {
+    const throughProxy = "export HTTPS_PROXY='http://<user>:<password>@proxy.example.test:3128'\n" + FIRST.install_command
+    vi.mocked(createInferenceNodeJoinToken).mockResolvedValue({
+      ...FIRST,
+      install_command_with_outbound_proxy: throughProxy,
+    })
+    mountDialog()
+    await settle()
+
+    expect(text()).toContain(throughProxy)
+    buttonNamed('Copy').click()
+    await settle()
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(throughProxy)
+
+    proxySwitch().click()
+    await settle()
+    expect(text()).not.toContain('export HTTPS_PROXY')
+    buttonNamed('Copy').click()
+    await settle()
+    expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(FIRST.install_command)
+  })
+
+  it('draws the proxy switch disabled, with the reason, where it changes nothing', async () => {
+    mountDialog()
+    await settle()
+    expect(proxySwitch().disabled).toBe(true)
+    expect(proxySwitch().getAttribute('aria-checked')).toBe('false')
+    expect(document.body.innerHTML).toContain('This control plane has no outbound proxy.')
+
+    document.body.innerHTML = ''
+    mountDialog({ open: true, addBackNodeName: 'gpu-07' })
+    await settle()
+    expect(proxySwitch().disabled).toBe(true)
+    expect(document.body.innerHTML).toContain('keeps the outbound proxy saved on its machine')
   })
 
   it("shows the control plane's refusal and never assembles a command itself", async () => {

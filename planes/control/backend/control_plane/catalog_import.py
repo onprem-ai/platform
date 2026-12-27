@@ -199,7 +199,8 @@ async def _offered_revision_waiting_for_the_first_copy(registry_row: ModelCatalo
                     f"{registry_row.git_ref!r} of {registry_row.source_location} after "
                     f"{FIRST_COPY_WAIT_SECONDS:.0f} seconds. Check that the repository and "
                     "the branch exist and are readable without sign-in from the control "
-                    "plane's network, then check the catalog for updates."
+                    "plane's network, through its outbound proxy when it has one. The control "
+                    "plane tries the import again every few minutes."
                 ) from error
         await asyncio.sleep(_FIRST_COPY_POLL_SECONDS)
 
@@ -852,15 +853,108 @@ async def remove_content_of_removed_catalogs(object_store: DocumentObjectStore) 
         )
 
 
+#: How often the control plane tries again to import the catalogs that have an upstream
+#: and no imported content yet.
+FIRST_IMPORT_RETRY_SECONDS = 300.0
+
+
+async def _start_missing_first_imports(
+    database_session: AsyncSession, object_store: DocumentObjectStore, *, never_tried_too: bool
+) -> list[str]:
+    """Start the import of every enabled catalog that has an upstream and no imported
+    content: its import failed, or ended with the instance that ran it. With
+    ``never_tried_too``, also of every other catalog no import was ever started for.
+    Returns the ids of the catalogs whose import this call started.
+
+    A catalog that has content is not touched: a newer revision is imported when a person
+    asks for it."""
+    wanted = [ModelCatalogRow.source_location.is_not(None)]
+    if never_tried_too:
+        wanted.append(ModelCatalogRow.last_fetch_started_at.is_(None))
+    missing = (
+        await database_session.scalars(
+            select(ModelCatalogRow.model_catalog_id).where(
+                ModelCatalogRow.enabled.is_(True),
+                ModelCatalogRow.current_model_catalog_revision_id.is_(None),
+                or_(*wanted),
+            )
+        )
+    ).all()
+    await end_transaction_before_waiting(database_session)
+    return [
+        model_catalog_id
+        for model_catalog_id in missing
+        if await start_model_catalog_fetch(model_catalog_id, object_store)
+    ]
+
+
+async def _set_up_catalog_repository(registry_row: ModelCatalogRow) -> None:
+    """The catalog's repository in line with its row; a failure is logged with its
+    reason, and the import that follows records it on the catalog."""
+    try:
+        await ensure_catalog_repository(registry_row)
+    except GitCatalogError as exc:
+        log_expected_exception(
+            "The repository of model catalog %s could not be set up: %s; "
+            "its import says so, and the control plane tries both again.",
+            registry_row.model_catalog_id,
+            exc,
+        )
+
+
+async def run_first_import_retries(object_store: DocumentObjectStore) -> None:
+    """Try again, every FIRST_IMPORT_RETRY_SECONDS, to import the catalogs whose first
+    import failed, for as long as this control-plane backend instance runs: once the
+    network or the outbound proxy is corrected, the catalogs arrive without anyone
+    starting them. The claim on the catalog's row lets one instance run each import.
+
+    Self-guarding: a round that fails logs its complete reason and the next one runs on
+    schedule."""
+    while True:
+        await asyncio.sleep(FIRST_IMPORT_RETRY_SECONDS)
+        try:
+            await retry_first_imports(object_store)
+        except Exception as exc:  # noqa: BLE001 -- the round's self-guard; the reason is logged whole
+            log_expected_exception(
+                "Trying the first import of the model catalogs again failed (%s): %s; the "
+                "next try runs in %s seconds.",
+                type(exc).__name__,
+                exc,
+                FIRST_IMPORT_RETRY_SECONDS,
+            )
+
+
+async def retry_first_imports(object_store: DocumentObjectStore) -> list[str]:
+    """One round of ``run_first_import_retries``; the ids of the catalogs it started."""
+    async with session_factory() as database_session:
+        without_content = (
+            await database_session.scalars(
+                select(ModelCatalogRow).where(
+                    ModelCatalogRow.enabled.is_(True),
+                    ModelCatalogRow.current_model_catalog_revision_id.is_(None),
+                    ModelCatalogRow.source_location.is_not(None),
+                )
+            )
+        ).all()
+        await end_transaction_before_waiting(database_session)
+        now = datetime.now(UTC)
+        for registry_row in without_content:
+            # A pinned tag or commit is copied when the repository is set up.
+            if not model_catalog_import_in_progress(registry_row, now):
+                await _set_up_catalog_repository(registry_row)
+        return await _start_missing_first_imports(database_session, object_store, never_tried_too=False)
+
+
 async def prepare_model_catalogs_at_start(object_store: DocumentObjectStore) -> None:
     """At start: the providers' rows, every catalog's repository on the catalog git
     server in line with its row (following its upstream, after an installation or the
     5.2 update made the row), the content of removed catalogs deleted, and the first
-    import of every enabled catalog that has none yet.
+    import of every enabled catalog that has no content yet, whether it was never tried
+    or failed.
 
     Self-guarding, on purpose: startup does not depend on it. A step that fails logs
-    the complete reason; an import's failure is recorded on its catalog, and the
-    operator retries it under Configuration → Catalogs."""
+    the complete reason; an import's failure is recorded on its catalog, and
+    ``run_first_import_retries`` tries it again."""
     try:
         async with session_factory() as database_session:
             # Every model weight provider's row, with the installation's signing policy
@@ -871,28 +965,10 @@ async def prepare_model_catalogs_at_start(object_store: DocumentObjectStore) -> 
             every_catalog = (await database_session.scalars(select(ModelCatalogRow))).all()
             await end_transaction_before_waiting(database_session)
             for registry_row in every_catalog:
-                try:
-                    await ensure_catalog_repository(registry_row)
-                except GitCatalogError as exc:
-                    log_expected_exception(
-                        "The repository of model catalog %s could not be set up at start: %s; "
-                        "its import says so, and saving the catalog under Configuration -> "
-                        "Catalogs sets it up again.",
-                        registry_row.model_catalog_id,
-                        exc,
-                    )
-            never_imported = (
-                await database_session.scalars(
-                    select(ModelCatalogRow.model_catalog_id).where(
-                        ModelCatalogRow.enabled.is_(True),
-                        ModelCatalogRow.current_model_catalog_revision_id.is_(None),
-                        ModelCatalogRow.last_fetch_started_at.is_(None),
-                    )
-                )
-            ).all()
+                await _set_up_catalog_repository(registry_row)
         await remove_content_of_removed_catalogs(object_store)
-        for model_catalog_id in never_imported:
-            await start_model_catalog_fetch(model_catalog_id, object_store)
+        async with session_factory() as database_session:
+            await _start_missing_first_imports(database_session, object_store, never_tried_too=True)
         # Every enabled catalog's state, built in the background so the first list
         # this instance answers is current.
         from control_plane.model_catalog_built_state import model_catalog_built_states

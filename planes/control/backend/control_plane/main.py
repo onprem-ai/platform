@@ -72,7 +72,7 @@ from control_plane.catalog_sources import (
 from control_plane.catalog_files_api import router as catalog_files_router
 from control_plane.catalog_drafts_api import router as catalog_drafts_router
 from control_plane.agent_skills import router as agent_skills_router
-from control_plane.catalog_import import prepare_model_catalogs_at_start
+from control_plane.catalog_import import prepare_model_catalogs_at_start, run_first_import_retries
 from control_plane.catalog_update_checks import run_model_catalog_update_checks
 from control_plane.hardware_catalog import seed_hardware_catalog
 from control_plane.compute_device_processes import (
@@ -497,6 +497,7 @@ async def lifespan(application: FastAPI):
     package_store: PackageStore | None = None
     document_object_store: DocumentObjectStore | None = None
     model_catalog_seeding_task: asyncio.Task | None = None
+    model_catalog_first_import_task: asyncio.Task | None = None
     model_weight_upgrade_task: asyncio.Task | None = None
     host_ram_booking_fill_task: asyncio.Task | None = None
     hardware_catalog_seeding_task: asyncio.Task | None = None
@@ -712,6 +713,11 @@ async def lifespan(application: FastAPI):
         # the catalog's row, where Configuration → Catalogs shows it.
         model_catalog_seeding_task = asyncio.create_task(
             prepare_model_catalogs_at_start(document_object_store)
+        )
+
+        # The first import of a catalog that failed is tried again on its own.
+        model_catalog_first_import_task = asyncio.create_task(
+            run_first_import_retries(document_object_store)
         )
 
         # The hardware catalog, from the directory that ships in this image, the
@@ -1050,6 +1056,9 @@ async def lifespan(application: FastAPI):
             # digest, so the next instance to start redoes it for free.
             model_catalog_seeding_task.cancel()
             await asyncio.gather(model_catalog_seeding_task, return_exceptions=True)
+        if model_catalog_first_import_task is not None:
+            model_catalog_first_import_task.cancel()
+            await asyncio.gather(model_catalog_first_import_task, return_exceptions=True)
         if alert_acknowledgement_task is not None:
             alert_acknowledgement_task.cancel()
             await asyncio.gather(alert_acknowledgement_task, return_exceptions=True)

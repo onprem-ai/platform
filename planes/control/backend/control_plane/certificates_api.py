@@ -1087,6 +1087,18 @@ def _uncovered_warning(addresses: list[str]) -> str:
     )
 
 
+def _inference_nodes_must_trust(endpoint: Surface) -> str:
+    """What a certificate of the operator's own means for inference nodes: the streams they
+    hold stay up, so a node that does not trust it looks fine until it connects again."""
+    if endpoint != "edge-inference-api":
+        return ""
+    return (
+        " Inference nodes check it too, when they connect again: one whose machine does not "
+        "trust its root certificate is lost at its next restart. Add the root certificate on "
+        "each inference node's machine, see the guide Trusting your own certificate authority."
+    )
+
+
 @certificates_router.post("/upload", **admin_ui(audited("certificate.upload")))
 async def upload_certificate(
     body: UploadCertificateRequest,
@@ -1100,7 +1112,8 @@ async def upload_certificate(
     the request reached it on. The edge proxy serves it within 30 seconds. A browser
     session confirms with the administrator's password; a provisioner that renews the
     certificate itself uploads with an administrator's control plane API key, which is
-    its credential."""
+    its credential. For edge-inference-api, first add its root certificate on every
+    inference node's machine: inference nodes check this certificate too."""
     if user.authentication_method is AuthenticationMethod.SESSION:
         await confirm_own_identity(
             request, database_session, user, body.password, "Uploading a certificate"
@@ -1151,6 +1164,7 @@ async def upload_certificate(
             f"seconds, valid until {validated.not_valid_after.date().isoformat()}."
             + _uncovered_warning(validated.uncovered_machine_addresses)
             + (f" {detected_warning}" if detected_warning is not None else "")
+            + _inference_nodes_must_trust(body.endpoint)
         ),
     )
 
@@ -1228,6 +1242,8 @@ async def set_certificate_source(
         )
     else:
         message = await _hand_back_to_installer(database_session, now)
+    if body.certificate_source != "issued":
+        message += _inference_nodes_must_trust(body.endpoint)
     await record_audit(
         database_session,
         action="certificate.set-source",

@@ -361,6 +361,9 @@ func runInternalStep(args []string) int {
 		fmt.Fprintln(os.Stderr, "Error: an internal step runs only when this program starts it for itself.")
 		return 2
 	}
+	// A step finishes when the terminal it writes to is gone, like the command that
+	// started it (outliveTheTerminal).
+	signal.Ignore(syscall.SIGPIPE)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return installer.RunStepChild(ctx, args[0], serviceAccountSteps, classifyStepFailure)

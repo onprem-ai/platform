@@ -382,15 +382,18 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		return installFailureExit(c.stderr, err)
 	}
 	ctx := context.Background()
-	address, err := controlPlaneAddressesCheck{
+	check := controlPlaneAddressesCheck{
 		addresses:             addresses,
 		pinnedRootFingerprint: credentials.pinnedRootFingerprint,
 		proxy:                 c.settings.OutboundProxy,
 		nothingChanged:        "Nothing was changed.",
-		mustAnswer:            *wipe,
 		stdout:                c.stdout,
 		stderr:                c.stderr,
-	}.joinAddress(ctx)
+	}
+	if *wipe {
+		check.joinToken = credentials.joinToken
+	}
+	address, err := check.joinAddress(ctx)
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
@@ -437,12 +440,12 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		// forward proxy the node's configuration names.
 		OutboundProxy: proxyStepInputOf(c.settings.OutboundProxy),
 	}, c.stdout, c.stderr)
-	stillMember := !*wipe && isStillMember(err)
+	stillMember := isStillMember(err)
 	if stillMember {
 		// The control plane still lists this node, so there is nothing to
-		// join: only its addresses change.
-		_, _ = fmt.Fprintf(c.stdout, "==> This machine is still inference node %s of this control plane: its addresses change, "+
-			"its data stays, and the join token was not used\n", run.inventory.inferenceNodeID)
+		// join: it connects as the node it is.
+		_, _ = fmt.Fprintf(c.stdout, "==> This machine is still inference node %s of this control plane: it connects as that node, "+
+			"and the join token was not used\n", run.inventory.inferenceNodeID)
 		inferenceNodeID, err = run.inventory.inferenceNodeID, nil
 	}
 	if err != nil {
@@ -491,9 +494,12 @@ func (c *membershipCommand) startConnected(
 	if leave != nil {
 		run.printLeaveOutcome(*leave)
 	}
-	if readiness.ManagementConnected {
+	switch {
+	case readiness.ManagementConnected:
 		_, _ = fmt.Fprintf(c.stdout, "Connected: inference node %s is connected to the control plane at %s.\n", inferenceNodeID, address)
-	} else {
+	case readiness.Membership != nil:
+		return installFailureExit(c.stderr, &installer.Failure{Code: readiness.Membership.Code, Expected: true, Message: readiness.Membership.Message})
+	default:
 		_, _ = fmt.Fprintf(c.stdout, "Joined: inference node %s joined the control plane at %s and is still connecting; it keeps retrying on its own, and onprem-ai-node doctor shows its state.\n",
 			inferenceNodeID, address)
 	}
@@ -523,6 +529,9 @@ func (c *membershipCommand) changeAddresses(run *uninstallRun, addressFlag strin
 	addresses, err := parseControlPlaneFlag(addressFlag)
 	if err != nil {
 		return installFailureExit(c.stderr, err)
+	}
+	if problem := expiredCertificate(material); problem != nil {
+		return installFailureExit(c.stderr, &installer.Failure{Code: problem.Code, Expected: true, Message: problem.Message + " Nothing was changed."})
 	}
 	ctx := context.Background()
 	address, err := c.memberAddress(ctx, run, material, addresses)

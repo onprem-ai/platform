@@ -155,8 +155,9 @@ func (r SettingsReport) NotApplied() []SettingInEffect {
 // variables of its process (nil while it does not run), with the ones its next
 // start would take from the configuration file. older is the older
 // configuration file, which the service manager reads too when it exists: a
-// setting only that file has counts.
-func NewSettingsReport(file, older ConfigurationFile, running map[string]string) SettingsReport {
+// setting only that file has counts. installedFor is the container engine the
+// inference node was installed for, empty when that is not known.
+func NewSettingsReport(file, older ConfigurationFile, running map[string]string, installedFor ContainerEngine) SettingsReport {
 	next := file
 	next.Values = maps.Clone(older.Values)
 	if next.Values == nil {
@@ -170,10 +171,10 @@ func NewSettingsReport(file, older ConfigurationFile, running map[string]string)
 	defaults := settingValues(nil)
 	after := settingValues(next.Values)
 	inEffect := settingValues(running)
-	if running != nil && inEffect != nil && after != nil && inEffect["CONTAINER_ENGINE"] != after["CONTAINER_ENGINE"] {
+	if installed := string(installedFor); installed != "" && after != nil && installed != after["CONTAINER_ENGINE"] {
 		report.Mistakes = append(report.Mistakes, next.withLine(fmt.Sprintf("CONTAINER_ENGINE is %[1]s now, and this inference node was "+
 			"installed for %[2]s: its services, containers and images belong to %[2]s. Write CONTAINER_ENGINE=%[2]s again. To use %[1]s, "+
-			"uninstall the inference node (sudo onprem-ai-node uninstall) and install it again", after["CONTAINER_ENGINE"], inEffect["CONTAINER_ENGINE"])))
+			"uninstall the inference node (sudo onprem-ai-node uninstall) and install it again", after["CONTAINER_ENGINE"], installed)))
 	}
 	if running == nil || inEffect == nil {
 		// Not running, or a process that is about to end because it refuses its

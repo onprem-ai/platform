@@ -105,21 +105,36 @@ type controlPlaneAddressesCheck struct {
 	// nothingChanged is the command's own words for what the refusal left
 	// as it was: "Nothing was installed." or "Nothing was changed.".
 	nothingChanged string
-	// mustAnswer refuses the command when no address passed, for a command that
-	// removes data before it joins. An address passes then only when it takes a
-	// join of this control plane: a certificate this machine trusts is not enough.
-	mustAnswer bool
-	stdout     io.Writer
-	stderr     io.Writer
+	// joinToken is set by a command that removes data before it joins. An address
+	// passes then only when the control plane itself answers there that it takes the
+	// token, and the command is refused when none does.
+	joinToken string
+	stdout    io.Writer
+	stderr    io.Writer
 }
+
+// joinRefused is the control plane's own refusal of the join, found before
+// anything changed.
+type joinRefused struct{ error }
+
+func (r joinRefused) Unwrap() error { return r.error }
 
 // check is one address's check before the join.
 func (c controlPlaneAddressesCheck) check(ctx context.Context, address string) error {
 	err := grpctransport.CheckControlPlaneAgainstPinnedRoot(ctx, address, c.pinnedRootFingerprint, c.proxy)
-	if err != nil || !c.mustAnswer {
+	if err != nil || c.joinToken == "" {
 		return err
 	}
-	return openAndClose(ctx, grpctransport.EnrollmentDialer(c.pinnedRootFingerprint, c.proxy), address)
+	if err := openAndClose(ctx, grpctransport.EnrollmentDialer(c.pinnedRootFingerprint, c.proxy), address); err != nil {
+		return err
+	}
+	err = nodeidentity.CheckEnrollment(ctx, enrollRequest(address,
+		joinCredentials{joinToken: c.joinToken, pinnedRootFingerprint: c.pinnedRootFingerprint}, c.proxy))
+	var refusal *nodeidentity.Failure
+	if errors.As(err, &refusal) && refusal.Code != nodeidentity.CodeControlPlaneUnreachable {
+		return joinRefused{err}
+	}
+	return err
 }
 
 // openAndClose opens one connection up to its inner TLS, where the control plane
@@ -149,7 +164,7 @@ func noAddressAnswered(checks []addressCheck, nothingChanged string) error {
 // an address that could not be checked is kept, with one warning line naming
 // its complete reason. When no address passed, the join goes through the
 // first address and its own failure names that address's complete reason, so
-// the check adds no line for it. With mustAnswer the command is refused instead.
+// the check adds no line for it. With a joinToken the command is refused instead.
 func (c controlPlaneAddressesCheck) joinAddress(ctx context.Context) (string, error) {
 	if len(c.addresses) == 0 {
 		return "", nil
@@ -161,13 +176,27 @@ func (c controlPlaneAddressesCheck) joinAddress(ctx context.Context) (string, er
 	}
 	joinAddress, answered := firstThatPassed(checks)
 	if !answered {
-		if c.mustAnswer {
-			return "", noAddressAnswered(checks, c.nothingChanged)
+		if c.joinToken != "" {
+			return "", c.joinRefusal(checks)
 		}
 		joinAddress = c.addresses[0]
 	}
 	warnOfUncheckedAddresses(c.stderr, checks, joinAddress, "before joining")
 	return joinAddress, nil
+}
+
+// joinRefusal is why no address takes the join: the control plane's own refusal
+// (the join token), or that none answered.
+func (c controlPlaneAddressesCheck) joinRefusal(checks []addressCheck) error {
+	for _, check := range checks {
+		var refused joinRefused
+		var failure *installer.Failure
+		if errors.As(check.err, &refused) && errors.As(asInstallFailure(refused.error), &failure) {
+			failure.Message += " " + c.nothingChanged
+			return failure
+		}
+	}
+	return noAddressAnswered(checks, c.nothingChanged)
 }
 
 func firstThatPassed(checks []addressCheck) (string, bool) {

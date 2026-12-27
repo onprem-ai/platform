@@ -204,19 +204,9 @@ func joinControlPlane(ctx context.Context, request joinRequest) (string, error) 
 	}
 	enrollContext, cancel := context.WithTimeout(ctx, enrollmentTimeout)
 	defer cancel()
-	result, err := nodeidentity.Enroll(enrollContext, nodeidentity.EnrollRequest{
-		ControlPlaneAddress:   request.controlPlaneAddress,
-		JoinToken:             request.credentials.joinToken,
-		PinnedRootFingerprint: request.credentials.pinnedRootFingerprint,
-		Previous:              previous,
-		Dial: func(verifyOuter func(tls.ConnectionState) error) []grpc.DialOption {
-			dialer := grpctransport.EnrollmentDialer(request.credentials.pinnedRootFingerprint, request.outboundProxy)
-			dialer.VerifyOuter = verifyOuter
-			return dialer.DialOptions()
-		},
-		Target:                    grpctransport.Target(request.controlPlaneAddress),
-		ExplainCertificateRefusal: request.outboundProxy.ExplainServerCertificateRefusal,
-	})
+	enrollment := enrollRequest(request.controlPlaneAddress, request.credentials, request.outboundProxy)
+	enrollment.Previous = previous
+	result, err := nodeidentity.Enroll(enrollContext, enrollment)
 	if err != nil {
 		return "", asInstallFailure(err)
 	}
@@ -235,6 +225,22 @@ func joinControlPlane(ctx context.Context, request joinRequest) (string, error) 
 	}
 	_, _ = fmt.Fprintf(request.stdout, "==> Joined: this machine is inference node %s\n", result.InferenceNodeID)
 	return result.InferenceNodeID, nil
+}
+
+// enrollRequest is a join as a new inference node through address.
+func enrollRequest(address string, credentials joinCredentials, proxy *outboundproxy.Proxy) nodeidentity.EnrollRequest {
+	return nodeidentity.EnrollRequest{
+		ControlPlaneAddress:   address,
+		JoinToken:             credentials.joinToken,
+		PinnedRootFingerprint: credentials.pinnedRootFingerprint,
+		Dial: func(verifyOuter func(tls.ConnectionState) error) []grpc.DialOption {
+			dialer := grpctransport.EnrollmentDialer(credentials.pinnedRootFingerprint, proxy)
+			dialer.VerifyOuter = verifyOuter
+			return dialer.DialOptions()
+		},
+		Target:                    grpctransport.Target(address),
+		ExplainCertificateRefusal: proxy.ExplainServerCertificateRefusal,
+	}
 }
 
 // previousIdentity is the identity this join asks to come back as: the kept

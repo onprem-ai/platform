@@ -331,6 +331,8 @@ func TestRedactSettingRemovesTheCredentialsInEveryShape(t *testing.T) {
 		"http://proxyuser:a " + proxyPassword + "@10.0.0.9:3128":  "http://[REDACTED]@10.0.0.9:3128",
 		"HTTP://proxyuser:" + proxyPassword + "@10.0.0.9:3128":    "HTTP://[REDACTED]@10.0.0.9:3128",
 		"http://proxyuser:" + strings.Repeat("x", 300) + "@proxy": "http://[REDACTED]@proxy",
+		// Only a scheme stays in front: here the text before :// is a sign-in.
+		"proxyuser:a://" + proxyPassword + "@10.0.0.9:3128": "[REDACTED]@10.0.0.9:3128",
 	} {
 		if got := outboundproxy.RedactSetting(setting); got != want {
 			t.Fatalf("RedactSetting(%q) = %q, want %q", setting, got, want)

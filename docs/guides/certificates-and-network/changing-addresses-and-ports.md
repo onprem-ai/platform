@@ -1,7 +1,7 @@
 ---
 title: Changing addresses and ports
 order: 29
-description: Change a port or an address after the install - the port of the API, of the inference nodes or of the web UI, plain HTTP for the API, a new IP address for the control plane's machine or for an inference node's machine - and connect an inference node again that lost the control plane by such a change.
+description: Change a port or an address after the install - the port of the API gateway, of the inference nodes or of the web UI, plain HTTP for API clients, a new IP address for the control plane's machine or for an inference node's machine - and connect an inference node again that lost the control plane by such a change.
 ---
 
 ## Where to change them
@@ -19,9 +19,9 @@ All three write the same file and do the same:
 
 **In transition**, on the same card, shows what still moves after a change: where each step is, what it waits for, and what you must do, if anything. An agent reads the same in the field `transition`. The steps go on by themselves: nobody has to wait for them.
 
-## Changing the port of the API and of the inference nodes
+## Changing the port of the API gateway and of the inference nodes
 
-API clients use `API_HTTPS_PORT`. Inference nodes use the same port, or `NODE_CONNECT_HTTPS_PORT` when it is set.
+API clients use `API_HTTPS_PORT`, which is 443 unless you change it. Inference nodes use the same port, or `NODE_CONNECT_HTTPS_PORT` when it is set.
 
 - **Connected inference nodes move to the new port by themselves.** Do nothing on their machines. The previous port stays open until every inference node uses the new one, and then closes. Allow both ports in your firewall during that time.
 - **An inference node that is offline is waited for.** **In transition**, and `sudo onprem-ai-ctl status` on the control plane's machine, name each one and why it has not moved. When one does not come back, remove it on the **Servers** page, or choose **Finish without them** under **Configuration → Network → Inference node endpoints**.
@@ -77,7 +77,7 @@ Inference node software before release 5.10.9 takes no address without a join to
 
 Change the address in the machine's own network settings. The platform needs no step: the inference node opens the connection to the control plane itself, and nothing on the platform names its address. It connects again within about a minute, as the same inference node, with its models and its data.
 
-## Plain HTTP for API clients that cannot use HTTPS
+## Plain HTTP on the API gateway, for clients that cannot use HTTPS
 
 Some API clients cannot use HTTPS, or cannot be told to trust the control plane's certificate. For them, the models' API can also answer over plain HTTP, on a port of its own. It is off by default.
 

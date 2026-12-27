@@ -25,10 +25,11 @@ from control_plane.docs_content import (
     PUBLISHED_GROUPS,
     check_documentation_directory,
     list_docs_groups,
+    places_of,
     read_document,
     read_download,
     search_documents,
-    topics_holding,
+    SEARCH_TEXT_CHARACTERS,
 )
 from tests.control_plane.accounts import account
 from control_plane.permissions import Role
@@ -128,16 +129,9 @@ class TestContent:
         )
         assert response.status_code == 404
 
-    async def test_traversal_shaped_names_are_refused(self, harness) -> None:
-        response = await harness.get(
-            "/api/docs/content",
-            params={"group": "../secrets", "file": "secrets.md"},
-        )
-        assert response.status_code == 400
-        response = await harness.get(
-            "/api/docs/content",
-            params={"group": "concepts", "file": ".env"},
-        )
+    @pytest.mark.parametrize("file", [".env", "../secrets/secrets.md", "guides/a.md"])
+    async def test_traversal_shaped_names_are_refused(self, harness, file: str) -> None:
+        response = await harness.get("/api/docs/content", params={"file": file})
         assert response.status_code == 400
 
 
@@ -156,9 +150,25 @@ class TestSearch:
         assert read.status_code == 200, read.text
         assert match["line"].strip("…") in " ".join(read.json()["content"].split("\n"))
 
+    async def test_the_best_match_comes_with_its_text(self, harness) -> None:
+        """What `content` answers for it, so nobody has to ask again."""
+        found = (await harness.get("/api/docs/search", params={"query": "admin UI port 3443"})).json()
+        first = found["matches"][0]
+        read = await harness.get(
+            "/api/docs/content", params={"file": first["file"], "section": first["section"]}
+        )
+        assert found["best_match_text"] == read.json()["content"].strip()
+
+    def test_a_long_section_is_left_to_content(self, tmp_path) -> None:
+        _write_group(tmp_path, [("a.md", 1, None)])
+        text = "---\ntitle: ___probe___\norder: 1\n---\n## Queue\n" + "queue " * 1000
+        (tmp_path / "guides" / "a.md").write_text(text, encoding="utf-8")
+        found = search_documents(tmp_path, "queue", limit=10)
+        assert found.total == 1 and found.best_match_text is None
+
     async def test_no_match_is_an_empty_answer_and_blank_words_are_refused(self, harness) -> None:
         nothing = await harness.get("/api/docs/search", params={"query": "___probe___"})
-        assert nothing.json() == {"matches": [], "total": 0}
+        assert nothing.json() == {"best_match_text": None, "matches": [], "total": 0}
         blank = await harness.get("/api/docs/search", params={"query": "   "})
         assert blank.status_code == 422
         assert "at least one word" in blank.json()["detail"]
@@ -175,7 +185,7 @@ class TestSearch:
         answer = await harness.get("/api/docs/search", params={"query": "the"})
         found = answer.json()
         assert len(found["matches"]) == 10 and found["total"] > 50
-        assert len(answer.text) < 10 * 700
+        assert len(answer.text) < 10 * 700 + SEARCH_TEXT_CHARACTERS
 
     @pytest.mark.parametrize(
         ("query", "heading"),
@@ -184,7 +194,7 @@ class TestSearch:
             ("admin UI port 3443", "Changing the port of the web UI"),
             (
                 "network settings change API port inference nodes move",
-                "Changing the port of the API and of the inference nodes",
+                "Changing the port of the API gateway and of the inference nodes",
             ),
             (
                 "control plane address change inference node reconnect",
@@ -445,50 +455,59 @@ class TestTopics:
         with pytest.raises(ValueError, match="docs topic 'guides/installation' is missing"):
             list_docs_groups(tmp_path)
 
-    def test_a_document_in_a_topic_is_read_with_its_topic_or_by_its_name_alone(self, tmp_path) -> None:
+    def test_a_document_is_found_by_its_name_and_read_with_its_topic(self, tmp_path) -> None:
         _write_group(tmp_path, [("a.md", 1, "installation"), ("own.md", 2, None)])
         document = read_document(tmp_path, "guides", "a.md", topic="installation")
         assert document is not None and document.topic == "installation"
-        # The one document of its name is found without its topic; a name two topics
-        # hold is not guessed.
-        found = read_document(tmp_path, "guides", "a.md")
-        assert found is not None and found.topic == "installation"
+        assert places_of(tmp_path, "a.md") == [("guides", "installation")]
+        assert places_of(tmp_path, "own.md") == [("guides", None)]
+        assert places_of(tmp_path, "README.md") == []
+        assert read_document(tmp_path, "guides", "a.md") is None
         assert read_document(tmp_path, "guides", "own.md", topic="installation") is None
         assert read_document(tmp_path, "guides", "README.md", topic="installation") is None
         with pytest.raises(ValueError, match="topic must be a plain name"):
             read_document(tmp_path, "guides", "a.md", topic="../guides")
 
-    def test_a_name_two_topics_hold_is_not_guessed(self, tmp_path) -> None:
-        _write_group(tmp_path, [("a.md", 1, "installation"), ("a.md", 2, "integrations")])
-        assert read_document(tmp_path, "guides", "a.md") is None
-        assert topics_holding(tmp_path, "guides", "a.md") == ["installation", "integrations"]
+    def test_every_document_has_a_name_of_its_own(self) -> None:
+        """So an agent reads a document by its file name alone."""
+        names = [
+            document.file
+            for group in list_docs_groups(DOCUMENTATION_DIRECTORY)
+            for document in group.documents
+        ]
+        assert len(set(names)) == len(names)
 
-    async def test_the_api_reads_a_guide_by_group_topic_and_file(self, harness) -> None:
-        response = await harness.get(
+    async def test_the_api_reads_a_guide_by_its_name_whatever_folder_is_named(self, harness) -> None:
+        right = await harness.get(
             "/api/docs/content",
             params={"group": "guides", "topic": "authentication", "file": "keycloak.md"},
         )
-        assert response.status_code == 200, response.text
-        assert response.json()["topic"] == "authentication"
+        assert right.status_code == 200, right.text
+        assert (right.json()["group"], right.json()["topic"]) == ("guides", "authentication")
+        # What agents sent in tests/agent-tasks: no folder, the topic as the group, a wrong topic.
+        for folder in (
+            {}, {"group": "authentication"}, {"group": "guides"},
+            {"group": "guides", "topic": "integrations"},
+        ):
+            answer = await harness.get(
+                "/api/docs/content", params={**folder, "file": "keycloak.md"}
+            )
+            assert answer.status_code == 200, (folder, answer.text)
+            assert answer.json() == right.json()
 
-        without_topic = await harness.get(
-            "/api/docs/content", params={"group": "guides", "file": "keycloak.md"}
-        )
-        assert without_topic.status_code == 200
-        assert without_topic.json() == response.json()
-
-        wrong_topic = await harness.get(
+    async def test_a_name_that_two_documents_have_is_not_guessed(
+        self, harness, tmp_path, monkeypatch
+    ) -> None:
+        _write_group(tmp_path, [("a.md", 1, "installation"), ("a.md", 2, "integrations")])
+        monkeypatch.setattr("control_plane.docs.DOCUMENTATION_DIRECTORY", tmp_path)
+        unclear = await harness.get("/api/docs/content", params={"file": "a.md"})
+        assert unclear.status_code == 404
+        assert "guides/installation, guides/integrations" in unclear.json()["detail"]
+        named = await harness.get(
             "/api/docs/content",
-            params={"group": "guides", "topic": "integrations", "file": "keycloak.md"},
+            params={"group": "guides", "topic": "integrations", "file": "a.md"},
         )
-        assert wrong_topic.status_code == 404
-        assert "It stands in the topic authentication" in wrong_topic.json()["detail"]
-
-        traversal = await harness.get(
-            "/api/docs/content",
-            params={"group": "guides", "topic": "../concepts", "file": "metrics.md"},
-        )
-        assert traversal.status_code == 400
+        assert named.json()["topic"] == "integrations"
 
 
 class TestLinksBetweenDocuments:

@@ -167,6 +167,9 @@ class DocumentContent(BaseModel):
 #: The most characters of a matching line that a search answers.
 SEARCH_LINE_CHARACTERS = 200
 
+#: The longest section a search answers whole: 19 of 20 sections are shorter.
+SEARCH_TEXT_CHARACTERS = 4000
+
 
 class DocumentationSearchMatch(BaseModel):
     """One section that holds the searched words, with what reads it."""
@@ -188,6 +191,10 @@ class DocumentationSearchMatch(BaseModel):
 class DocumentationSearch(BaseModel):
     """The sections a search found, best match first."""
 
+    best_match_text: str | None = Field(
+        description="The first match's section, whole: no second call for it. Null: nothing "
+        f"matches, or longer than {SEARCH_TEXT_CHARACTERS} characters (read it with content)."
+    )
     matches: list[DocumentationSearchMatch]
     total: int = Field(description="How many sections match, with those past `limit`.")
 
@@ -337,15 +344,15 @@ def _directory_of(docs_dir: Path, group: str, topic: str | None) -> Path | None:
     return docs_dir / group if topic is None else docs_dir / group / topic
 
 
-def topics_holding(docs_dir: Path, group: str, file: str) -> list[str]:
-    """The topics of a published group that hold a document of this name, by name."""
-    directory = _directory_of(docs_dir, group, None)
+def places_of(docs_dir: Path, file: str) -> list[tuple[str, str | None]]:
+    """The group and the topic of every published document of this name."""
     _validate_plain_name(file, "file")
-    if directory is None or not directory.is_dir() or file == GROUP_README_NAME:
-        return []
-    return sorted(
-        path.name for path in directory.iterdir() if path.is_dir() and (path / file).is_file()
-    )
+    return [
+        (group.name, document.topic)
+        for group in list_docs_groups(docs_dir)
+        for document in group.documents
+        if document.file == file
+    ]
 
 
 #: How the search ranks: Okapi BM25 with its usual constants. A word in the section's heading
@@ -450,7 +457,9 @@ def search_documents(docs_dir: Path, query: str, *, limit: int) -> Documentation
         key=lambda each: -each[0],
     )
     found = [each for each in ranked if each[0] > 0 and each[0] >= _WORTH_SHOWING * ranked[0][0]]
+    best = found[0][2].strip() if found else None
     return DocumentationSearch(
+        best_match_text=best if best and len(best) <= SEARCH_TEXT_CHARACTERS else None,
         matches=[
             match.model_copy(update={"line": _matching_line(text, phrase, patterns)})
             for _, match, text in found[:limit]
@@ -464,23 +473,16 @@ def read_document(
 ) -> DocumentContent | None:
     """Read one document; None when it does not exist.
 
-    ``topic`` is the document's topic directory. Without it, the document of the group
-    itself is read, else the one document of that name in the group's topics; when
-    several topics hold the name, none is chosen (``topics_holding`` names them). Raises
-    ValueError on path-traversal attempts (separators, dot-prefix). README.md is
-    metadata and not readable as a document, and a folder that is not a published
-    group holds no document.
+    ``topic`` is the document's topic directory, None for a document of the group itself
+    (``places_of`` finds both by the file's name). Raises ValueError on path-traversal
+    attempts (separators, dot-prefix). README.md is metadata and not readable as a
+    document, and a folder that is not a published group holds no document.
     """
     directory = _directory_of(docs_dir, group, topic)
     _validate_plain_name(file, "file")
     if directory is None or file == GROUP_README_NAME:
         return None
     document_path = directory / file
-    if not document_path.is_file() and topic is None:
-        holding = topics_holding(docs_dir, group, file)
-        if len(holding) == 1:
-            topic = holding[0]
-            document_path = directory / topic / file
     if not document_path.is_file():
         return None
     fields, body = parse_frontmatter(document_path.read_text(encoding="utf-8"))

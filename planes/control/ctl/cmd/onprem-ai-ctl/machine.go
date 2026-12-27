@@ -52,7 +52,7 @@ func defaultMachineEnvironment() machineEnvironment {
 		engine:       machineContainerEngine(layout),
 		isRoot:       func() bool { return os.Geteuid() == 0 },
 		target:       controlplane.BuildTarget(),
-		distribution: controlplane.DefaultDistributionBaseURL,
+		distribution: controlplane.DefaultSoftwareReleaseURL,
 	}
 }
 

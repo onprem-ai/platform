@@ -73,6 +73,6 @@ EXPOSE 443 3443
 
 # nginx in the foreground, reloaded whenever the certificate writer delivers new
 # certificates or new revocations. The entrypoint first renders each port's
-# listener from TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
-# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT (both empty by default).
+# listener from API_TRUSTED_PROXY_ADDRESSES and
+# ADMIN_TRUSTED_PROXY_ADDRESSES (both empty by default).
 ENTRYPOINT ["/usr/local/bin/edge-entrypoint.sh"]

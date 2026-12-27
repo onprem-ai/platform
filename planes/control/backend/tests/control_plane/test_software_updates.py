@@ -1452,7 +1452,7 @@ async def test_an_update_api_failure_offers_nothing_and_pins_nothing(
     for detail in (offered.json()["detail"], response.json()["detail"]):
         assert "HTTP 500" in detail
         assert "___probe___ the database is gone" in detail
-        assert f"Cause: {settings.distribution_base_url.rstrip('/')} answered HTTP 500" in detail
+        assert f"Cause: {settings.software_release_url.rstrip('/')} answered HTTP 500" in detail
         assert "Fix:" in detail
     assert response.status_code == 409, response.text
     assert pushed == []

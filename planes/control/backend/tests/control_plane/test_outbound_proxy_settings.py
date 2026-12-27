@@ -83,7 +83,7 @@ async def outbound_proxy_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv(name, raising=False)
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(settings, "distribution_base_url", SOFTWARE_RELEASE_SERVER_URL)
+    monkeypatch.setattr(settings, "software_release_url", SOFTWARE_RELEASE_SERVER_URL)
     monkeypatch.setattr(settings, "license_server_entitlement_url", LICENSE_SERVER_URL)
     monkeypatch.setattr(settings, "model_storage_api_url", MODEL_STORAGE_URL)
     # The scratch directory the report packages are written into: the test's own,

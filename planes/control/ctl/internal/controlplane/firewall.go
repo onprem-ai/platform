@@ -59,7 +59,7 @@ type openedPort struct {
 	zone string
 }
 
-// OpenPublishedPorts opens the inference port and the control plane port in
+// OpenPublishedPorts opens the API port and the admin port in
 // firewalld on a Podman control plane: permanently, in the zone of each of the
 // machine's interfaces (the default zone when none is bound), then reloaded.
 // A machine without firewalld, or whose firewalld does not run, is left as it

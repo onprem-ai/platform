@@ -20,27 +20,26 @@
 # the data belongs in), which container-admission-control hands to the update
 # job. The administrator's settings are in
 # /etc/onprem-ai/control-plane/config.env; onprem-ai-ctl generates the files
-# below from it and from the machine's own facts, at install, apply, restart
-# and update. Every file it generates has ".generated" in its name; none is
-# edited by hand.
+# below from it and from the machine's own facts, at install, at every start,
+# at config apply and at update. Every file it generates has ".generated" in
+# its name; none is edited by hand.
 #   config.generated.env  the compose file's own variables (--env-file): the
-#                  install directory, the distribution service's address,
-#                  the two published ports (INFERENCE_PORT,
-#                  CONTROL_PLANE_PORT), the shared router's addresses per
-#                  port (TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT,
-#                  TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, empty by
-#                  default), the forward proxy (HTTPS_PROXY, HTTP_PROXY,
-#                  NO_PROXY, ALL_PROXY, read by the services that connect
-#                  outside the machine) and the update job's extra hosts
+#                  install directory, the software release server's address
+#                  (SOFTWARE_RELEASE_URL), the two published ports
+#                  (API_HTTPS_PORT, ADMIN_HTTPS_PORT), the shared router's
+#                  addresses per port (API_TRUSTED_PROXY_ADDRESSES,
+#                  ADMIN_TRUSTED_PROXY_ADDRESSES, empty by default), the
+#                  forward proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY,
+#                  ALL_PROXY, read by the services that connect outside the
+#                  machine) and the update job's extra hosts
 #                  (UPDATE_JOB_EXTRA_HOSTS)
 #   backend.generated.env  DATABASE_URL (it carries the generated database
-#                  owner's password), the API gateway public base URL the
-#                  first start adopts into its settings
-#                  (API_GATEWAY_PUBLIC_BASE_URL, from the installer's gateway
-#                  address), and the administrator's settings the control
-#                  plane's services read (single sign-on, sessions, the
-#                  minimum TLS versions, the provisioned API key, catalogs,
-#                  object storage). Only init and backend read it: the API
+#                  owner's password), and the administrator's settings the
+#                  control plane's services read (this machine's API_ADDRESS,
+#                  NODE_CONNECT_ADDRESS and ADMIN_ADDRESS, single sign-on,
+#                  sessions, the minimum TLS versions, the provisioned API
+#                  key, catalogs, object storage). Only init, backend and the
+#                  edge certificate writer read it: the API
 #                  gateway connects as its own read-only role with the
 #                  password in secrets/api_gateway_database_password, and
 #                  never receives the owner's credentials.
@@ -63,12 +62,12 @@
 #
 # Published ports: the edge proxy's two, nothing else
 # (docs/architecture/network-requirements.md, R2):
-#   ${INFERENCE_PORT:-443}        the inference port: the inference API, and every
+#   ${API_HTTPS_PORT:-443}       the inference port: the inference API, and every
 #                                 inference node connection (joining, the
 #                                 management stream, file transfer, leaving, the
 #                                 inference API tunnel, metrics writes); the edge
 #                                 terminates TLS and routes by path
-#   ${CONTROL_PLANE_PORT:-3443}   the control plane port: the admin UI, the control
+#   ${ADMIN_HTTPS_PORT:-3443}    the control plane port: the admin UI, the control
 #                                 plane's API and MCP, over HTTPS
 # The services' own ports (the backend's 8437 and its plain gRPC 8451 and 8453,
 # the API gateway's 8450 and its plain gRPC 8452, VictoriaMetrics' 8428) and the
@@ -108,9 +107,8 @@
 # Behind a shared router that forwards connections to this machine still
 # encrypted and announces each client's address in a PROXY protocol header,
 # one setting per port in the config file names the router:
-# TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
-# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, IP addresses or CIDR networks
-# separated by commas or spaces. A port with the setting accepts only
+# API_TRUSTED_PROXY_ADDRESSES and ADMIN_TRUSTED_PROXY_ADDRESSES, IP addresses
+# or CIDR networks separated by commas or spaces. A port with the setting accepts only
 # connections that start with that header, and the address the router
 # announces is the client's. `0.0.0.0/0,::/0` trusts every address, which is
 # safe only when nothing but the router can reach that port. Empty (the
@@ -153,10 +151,10 @@ x-control-plane-environment: &control-plane-environment
   # The machine's two published ports, as clients dial them: the control plane
   # builds the addresses it shows and sends (the inference node install command,
   # the inference API's URL) with them.
-  INFERENCE_PORT: ${INFERENCE_PORT:-443}
-  CONTROL_PLANE_PORT: ${CONTROL_PLANE_PORT:-3443}
+  API_HTTPS_PORT: ${API_HTTPS_PORT:-443}
+  ADMIN_HTTPS_PORT: ${ADMIN_HTTPS_PORT:-3443}
   UPDATE_SIDECAR_URL: http://update-sidecar:8460
-  DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+  SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
 
 # The operator's forward proxy, from config.generated.env (issue #348): the
 # HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY of the administrator's
@@ -754,7 +752,7 @@ services:
       <<: *outbound-proxy-environment
       CONTROL_PLANE_STATE_DIRECTORY: /state
       CONTAINER_ADMISSION_CONTROL_ADDRESS: container-admission-control:2375
-      DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+      SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
     volumes:
       - ./state:/state:ro
       # The shared trust bundle the release manifest's download reads (issue
@@ -786,8 +784,8 @@ services:
       - ${CONTROL_PLANE_DATA_DIRECTORY:?the data folder of the control plane is not set, install or update it with onprem-ai-ctl}
       - -update-job-repository
       - "@@UPDATE_JOB_REPOSITORY@@"
-      - -distribution-base-url
-      - ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+      - -software-release-url
+      - ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
       - -update-job-extra-hosts
       - ${UPDATE_JOB_EXTRA_HOSTS:-}
       # The container engine's socket on the host, which the update job is
@@ -937,8 +935,8 @@ services:
     environment:
       # The shared router's addresses, per port (see the top of this file);
       # empty by default.
-      TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}
-      TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
     volumes:
       - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
     healthcheck:
@@ -949,8 +947,8 @@ services:
       timeout: 3s
       retries: 20
     ports:
-      - "${INFERENCE_PORT:-443}:443"
-      - "${CONTROL_PLANE_PORT:-3443}:3443"
+      - "${API_HTTPS_PORT:-443}:443"
+      - "${ADMIN_HTTPS_PORT:-3443}:3443"
     depends_on:
       edge-certificate-writer:
         condition: service_healthy

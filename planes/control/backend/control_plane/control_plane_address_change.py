@@ -260,7 +260,7 @@ async def read_address_change(
     machine_id = (
         control_plane_node_id if control_plane_node_id is not None else settings.control_plane_node_id
     )
-    port = management_port if management_port is not None else settings.inference_port
+    port = management_port if management_port is not None else settings.api_https_port
     rows = (
         await database_session.scalars(
             select(ControlPlaneEndpointRow).where(
@@ -326,7 +326,7 @@ async def retire_previous_endpoints_when_reached(
             ControlPlaneEndpointRow.control_plane_node_id == settings.control_plane_node_id,
             ControlPlaneEndpointRow.enabled.is_(True),
             (ControlPlaneEndpointRow.management_address != management_address)
-            | (ControlPlaneEndpointRow.management_port != settings.inference_port),
+            | (ControlPlaneEndpointRow.management_port != settings.api_https_port),
         )
         .values(enabled=False, updated_at=current_time)
     )

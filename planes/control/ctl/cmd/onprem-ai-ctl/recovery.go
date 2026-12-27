@@ -25,7 +25,7 @@ import (
 const recoveryUsage = `Usage:
   onprem-ai-ctl recovery show-sign-in
   onprem-ai-ctl recovery sign-in-link (--username NAME | --create-administrator NAME)
-                                      [--control-plane-admin-address HOST[:PORT]]
+                                      [--admin-address HOST]
 
   Get back into the control plane from the machine it runs on when nobody can
   sign in: single sign-on is the only login method and the identity provider is
@@ -50,12 +50,12 @@ const recoveryUsage = `Usage:
                                or by an administrator with Set password under
                                Configuration → Access → Users. Deactivate it
                                there when it is no longer needed.
-    --control-plane-admin-address HOST[:PORT]
-                               the address you open the control plane's pages
-                               at; PORT is this machine's admin port when left
-                               out. With it the link is printed whole; without
-                               it, as the path to append to that address.
-                               Nothing is sent to it.
+    --admin-address HOST       the address in the link, when you reach this
+                               machine at another one than the control plane's
+                               own: ADMIN_ADDRESS of its config file, or
+                               API_ADDRESS, or the address it detected. A host
+                               name or an IP address, without a port. Nothing
+                               is sent to it.
   Treat the printed link as a password: it lands in the terminal's scrollback.
 
   'onprem-ai-ctl recovery COMMAND --help' shows the control plane's own help

@@ -80,7 +80,8 @@ from control_plane.edge_tls_policy import (
     effective_minimum_tls_version,
     read_minimum_tls_versions,
 )
-from control_plane.inference_nodes import is_hostname_or_ip_address, read_inference_nodes
+from control_plane.control_plane_addresses import is_hostname_or_ip_address
+from control_plane.inference_nodes import read_inference_nodes
 from control_plane.models import (
     CertificateAuthorityRow,
     ControlPlaneSettingsRow,
@@ -1365,7 +1366,7 @@ async def set_additional_certificate_names(
     control_plane_settings = await database_session.get(ControlPlaneSettingsRow, 1)
     if control_plane_settings is None:
         control_plane_settings = ControlPlaneSettingsRow(
-            singleton_key=1, timezone="UTC", api_gateway_lan_base_url_mode="automatic"
+            singleton_key=1, timezone="UTC"
         )
         database_session.add(control_plane_settings)
     previous = list(control_plane_settings.additional_certificate_names or [])
@@ -1465,7 +1466,7 @@ async def set_minimum_tls_version(
         )
     if control_plane_settings is None:
         control_plane_settings = ControlPlaneSettingsRow(
-            singleton_key=1, timezone="UTC", api_gateway_lan_base_url_mode="automatic"
+            singleton_key=1, timezone="UTC"
         )
         database_session.add(control_plane_settings)
     previous = current.stored_minimum_tls_version

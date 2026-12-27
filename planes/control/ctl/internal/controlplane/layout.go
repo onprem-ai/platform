@@ -144,6 +144,13 @@ func (l Layout) SettingsFile() string {
 	return filepath.Join(l.DataDirectory(), "backend.generated.env")
 }
 
+// AddressesFromUpdateFile holds the addresses an update took from the database
+// until a run on the machine has written them into the administrator's config
+// file (addresses_from_update.go).
+func (l Layout) AddressesFromUpdateFile() string {
+	return filepath.Join(l.DataDirectory(), "addresses-from-update.env")
+}
+
 // MachineIdentityFile is this control-plane machine's identity
 // (CONTROL_PLANE_NODE_ID), written once and read by the control plane, the edge
 // certificate writer and the API gateway. It holds no secret, so the API

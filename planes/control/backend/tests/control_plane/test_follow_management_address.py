@@ -39,7 +39,7 @@ WATCHDOG_SECONDS = 30
 @pytest.fixture
 async def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addresses_file):
     engine, sessions = await create_sqlite_sessions(tmp_path / "registry.sqlite")
-    monkeypatch.setattr(settings, "control_plane_address", None)
+    monkeypatch.setattr(settings, "node_connect_address", None)
     machine_addresses_file.write("192.0.2.50", ["192.0.2.50", "172.17.0.1"])
     monkeypatch.setattr(settings, "cp_backend_instance_heartbeat_seconds", 0)
     registry = ControlPlaneInstanceRegistry(sessions)
@@ -100,31 +100,19 @@ async def test_registration_records_this_machines_lan_address(registry) -> None:
         assert machine.lan_address_reported_at is not None
 
 
-async def test_registration_adopts_the_installation_seed_as_a_manual_address(
+async def test_every_start_reports_the_addresses_the_config_file_gives_now(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addresses_file
 ) -> None:
-    """CONTROL_PLANE_ADDRESS is adopted once, when the machine first registers; a
-    machine that registered before keeps its own setting."""
-    engine, sessions = await create_sqlite_sessions(tmp_path / "seed.sqlite")
-    machine_addresses_file.write("192.0.2.50", ["192.0.2.50"])
-    monkeypatch.setattr(settings, "control_plane_address", "198.51.100.60")
-    try:
-        await ControlPlaneInstanceRegistry(sessions).register_cp_backend_instance()
-        async with sessions() as database_session:
-            machine = await database_session.get(
-                ControlPlaneNodeRow, settings.control_plane_node_id
-            )
-            assert machine is not None
-            assert (machine.control_plane_address_mode, machine.control_plane_address) == (
-                "manual",
-                "198.51.100.60",
-            )
-            machine.control_plane_address_mode = "automatic"
-            machine.control_plane_address = None
-            await database_session.commit()
-        assert await _endpoints(sessions) == {"198.51.100.60": True}
+    """The config file is the one home of a machine's addresses: each start writes what
+    it gives into the machine's row, an address taken out of it included, so another
+    machine shows the current ones."""
+    engine, sessions = await create_sqlite_sessions(tmp_path / "config-file.sqlite")
+    machine_addresses_file.write("192.0.2.50", ["192.0.2.50", "10.9.0.4", "cp-1"])
 
-        # A restart: a new process on the same machine.
+    async def start(**addresses: str | int | None) -> dict[str, object]:
+        """One start of the control plane: a new process on the same machine."""
+        for name, value in addresses.items():
+            monkeypatch.setattr(settings, name, value)
         monkeypatch.setattr(settings, "cp_backend_instance_id", uuid.uuid4())
         await ControlPlaneInstanceRegistry(sessions).register_cp_backend_instance()
         async with sessions() as database_session:
@@ -132,7 +120,56 @@ async def test_registration_adopts_the_installation_seed_as_a_manual_address(
                 ControlPlaneNodeRow, settings.control_plane_node_id
             )
             assert machine is not None
-            assert machine.control_plane_address_mode == "automatic"
+            return {
+                column: getattr(machine, column)
+                for column in (
+                    "control_plane_address_mode",
+                    "control_plane_address",
+                    "api_address",
+                    "api_https_port",
+                    "admin_address",
+                    "admin_https_port",
+                    "other_lan_addresses_detected",
+                )
+            }
+
+    try:
+        assert await start(
+            node_connect_address="198.51.100.60",
+            api_address="ai.example.test",
+            api_https_port=8443,
+            admin_address="admin.example.test",
+            admin_https_port=9443,
+        ) == {
+            "control_plane_address_mode": "manual",
+            "control_plane_address": "198.51.100.60",
+            "api_address": "ai.example.test",
+            "api_https_port": 8443,
+            "admin_address": "admin.example.test",
+            "admin_https_port": 9443,
+            # The hostname in the detector's list is no LAN address.
+            "other_lan_addresses_detected": ["10.9.0.4"],
+        }
+        assert await _endpoints(sessions) == {"198.51.100.60": True}
+
+        assert await start(
+            node_connect_address=None,
+            api_address=None,
+            api_https_port=443,
+            admin_address=None,
+            admin_https_port=3443,
+        ) == {
+            "control_plane_address_mode": "automatic",
+            "control_plane_address": None,
+            "api_address": None,
+            "api_https_port": 443,
+            "admin_address": None,
+            "admin_https_port": 3443,
+            "other_lan_addresses_detected": ["10.9.0.4"],
+        }
+        # A start only adds: the heartbeats retire the address that is gone once every
+        # inference node reaches the new one.
+        assert await _endpoints(sessions) == {"198.51.100.60": True, "192.0.2.50": True}
     finally:
         await engine.dispose()
 

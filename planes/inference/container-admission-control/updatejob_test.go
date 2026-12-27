@@ -90,13 +90,13 @@ func (d *fakeDocker) seen() []string {
 func newUpdateJobProxy(t *testing.T, docker *fakeDocker) *httptest.Server {
 	t.Helper()
 	return newConfiguredUpdateJobProxy(t, docker, updateJobConfiguration{
-		ImageRepository:     testRepository,
-		InstallDirectory:    "/opt/onprem-ai/control-plane",
-		DataDirectory:       "/var/lib/onprem-ai/control-plane",
-		ConfigDirectory:     "/etc/onprem-ai",
-		DockerSocket:        "/var/run/docker.sock",
-		DistributionBaseURL: "https://distribution.example.invalid",
-		ExtraHosts:          []string{"distribution.example.invalid:192.0.2.7"},
+		ImageRepository:    testRepository,
+		InstallDirectory:   "/opt/onprem-ai/control-plane",
+		DataDirectory:      "/var/lib/onprem-ai/control-plane",
+		ConfigDirectory:    "/etc/onprem-ai",
+		DockerSocket:       "/var/run/docker.sock",
+		SoftwareReleaseURL: "https://distribution.example.invalid",
+		ExtraHosts:         []string{"distribution.example.invalid:192.0.2.7"},
 	})
 }
 
@@ -204,7 +204,7 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 		"CONTROL_PLANE_INSTALL_DIRECTORY=/opt/onprem-ai/control-plane",
 		"CONTROL_PLANE_DATA_DIRECTORY=/var/lib/onprem-ai/control-plane",
 		"SSL_CERT_FILE=/var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem",
-		"DISTRIBUTION_BASE_URL=https://distribution.example.invalid",
+		"SOFTWARE_RELEASE_URL=https://distribution.example.invalid",
 		// No proxy saved: the two settings are handed on empty, which every
 		// reader takes as no proxy.
 		"HTTPS_PROXY=",
@@ -233,15 +233,15 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 func TestTheSavedForwardProxyReachesTheUpdateJob(t *testing.T) {
 	docker := newFakeDocker()
 	proxy := newConfiguredUpdateJobProxy(t, docker, updateJobConfiguration{
-		ImageRepository:     testRepository,
-		InstallDirectory:    "/opt/onprem-ai/control-plane",
-		DataDirectory:       "/var/lib/onprem-ai/control-plane",
-		ConfigDirectory:     "/etc/onprem-ai",
-		DockerSocket:        "/var/run/docker.sock",
-		DistributionBaseURL: "https://distribution.example.invalid",
-		ExtraHosts:          []string{"distribution.example.invalid:192.0.2.7"},
-		HTTPSProxy:          "http://___probe___sign-in@10.0.0.9:3128",
-		NoProxy:             "updates.example.com,localhost,127.0.0.1,::1,postgres,backend,edge",
+		ImageRepository:    testRepository,
+		InstallDirectory:   "/opt/onprem-ai/control-plane",
+		DataDirectory:      "/var/lib/onprem-ai/control-plane",
+		ConfigDirectory:    "/etc/onprem-ai",
+		DockerSocket:       "/var/run/docker.sock",
+		SoftwareReleaseURL: "https://distribution.example.invalid",
+		ExtraHosts:         []string{"distribution.example.invalid:192.0.2.7"},
+		HTTPSProxy:         "http://___probe___sign-in@10.0.0.9:3128",
+		NoProxy:            "updates.example.com,localhost,127.0.0.1,::1,postgres,backend,edge",
 	})
 	response, text := post(t, proxy.URL+"/update-jobs/create", validJobRequest())
 	if response.StatusCode != http.StatusCreated {

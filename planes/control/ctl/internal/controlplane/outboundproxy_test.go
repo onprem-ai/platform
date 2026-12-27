@@ -139,7 +139,7 @@ func TestASavedProxyThatIsNotAProxyAddressIsRefusedNamingTheFileAndTheCommand(t 
 		"[REDACTED]@",
 		"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 		"remove the line to go without a proxy",
-		"Run sudo onprem-ai-ctl apply",
+		"Run sudo onprem-ai-ctl config apply",
 	} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, failure.Message)

@@ -80,7 +80,7 @@ function minimumTls(
     source: 'default',
     stored_minimum_tls_version: null,
     deployment_variable:
-      port === 'inference_port' ? 'MINIMUM_TLS_VERSION_INFERENCE_PORT' : 'MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT',
+      port === 'inference_port' ? 'API_MINIMUM_TLS_VERSION' : 'ADMIN_MINIMUM_TLS_VERSION',
     ...overrides,
   }
 }
@@ -564,7 +564,7 @@ describe('CertificatesCard', () => {
     expect(inference.disabled).toBe(true)
     expect(inference.value).toBe('1.3')
     expect(byTestId('certificates-minimum-tls-inference_port-why')?.getAttribute('aria-label')).toContain(
-      'MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3',
+      'API_MINIMUM_TLS_VERSION=1.3',
     )
     // The other port stays the page's.
     expect((byTestId('certificates-minimum-tls-control_plane_port-select') as HTMLSelectElement).disabled).toBe(false)

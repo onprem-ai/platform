@@ -64,7 +64,8 @@ def encryption_secret(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-async def session_factory(tmp_path, encryption_secret):
+async def session_factory(tmp_path, encryption_secret, monkeypatch):
+    monkeypatch.setattr(settings, "node_connect_address", "198.51.100.21")
     engine, sessions = await create_sqlite_sessions(tmp_path / "db.sqlite")
     await ensure_root(sessions)
     async with sessions() as database_session:
@@ -75,7 +76,7 @@ async def session_factory(tmp_path, encryption_secret):
                 api_gateway_lan_base_url_mode="automatic",
             )
         )
-        database_session.add(this_machine_row(mode="manual", address="198.51.100.21"))
+        database_session.add(this_machine_row())
         await database_session.commit()
     yield sessions
     await engine.dispose()

@@ -107,7 +107,6 @@ AUDIT_ACTIONS = frozenset({
     "settings.replica-benchmark.update",
     "settings.replica-removal.update",
     "settings.api-gateway-retries.update",
-    "settings.inference-node-endpoints.update",
     "settings.single-sign-on.update",
     "settings.error-trace-policy.update",
     "alerts.acknowledge",

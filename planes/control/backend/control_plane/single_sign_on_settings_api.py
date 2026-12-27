@@ -859,9 +859,6 @@ async def update_single_sign_on_settings(
         row = ControlPlaneSettingsRow(
             singleton_key=_SETTINGS_KEY,
             timezone="UTC",
-            api_gateway_public_base_url=None,
-            api_gateway_lan_base_url=None,
-            api_gateway_lan_base_url_mode="automatic",
         )
         database_session.add(row)
     for field, value in values.items():

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,7 +14,7 @@ func TestTheSettingsFileReadsTheSystemdSyntax(t *testing.T) {
 		"# a comment",
 		"; another comment",
 		"",
-		"INFERENCE_PORT = 8443",
+		"API_HTTPS_PORT = 8443",
 		`OIDC_DISPLAY_NAME="Company sign-in"`,
 		"OIDC_CLIENT_ID='onprem-ai'",
 		"https_proxy=http://10.0.0.9:3128",
@@ -24,7 +25,7 @@ func TestTheSettingsFileReadsTheSystemdSyntax(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]string{
-		"INFERENCE_PORT": "8443", "OIDC_DISPLAY_NAME": "Company sign-in", "OIDC_CLIENT_ID": "onprem-ai",
+		"API_HTTPS_PORT": "8443", "OIDC_DISPLAY_NAME": "Company sign-in", "OIDC_CLIENT_ID": "onprem-ai",
 		"HTTPS_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.0/8,.example.test",
 	} {
 		if got := settings.Values[name]; got != want {
@@ -37,11 +38,11 @@ func TestTheSettingsFileReadsTheSystemdSyntax(t *testing.T) {
 }
 
 func TestAnUnknownNameWarnsWithTheClosestNameAndDoesNotStopTheFile(t *testing.T) {
-	settings, err := ParseAdministratorConfig("/etc/x/settings.env", "HTTPS_PROXI=http://10.0.0.9:3128\nnot a setting\nexport NO_PROXY=x\nINFERENCE_PORT=8443\n")
+	settings, err := ParseAdministratorConfig("/etc/x/settings.env", "HTTPS_PROXI=http://10.0.0.9:3128\nnot a setting\nexport NO_PROXY=x\nAPI_HTTPS_PORT=8443\n")
 	if err != nil {
 		t.Fatalf("an unknown name must warn, not refuse: %v", err)
 	}
-	if settings.Values["INFERENCE_PORT"] != "8443" {
+	if settings.Values["API_HTTPS_PORT"] != "8443" {
 		t.Error("the rest of the file was not read")
 	}
 	joined := strings.Join(settings.Warnings, "\n")
@@ -54,7 +55,7 @@ func TestAnUnknownNameWarnsWithTheClosestNameAndDoesNotStopTheFile(t *testing.T)
 
 func TestANameSetTwiceAndConflictingProxySpellingsAreRefused(t *testing.T) {
 	for _, scenario := range []struct{ name, content, want string }{
-		{"twice", "INFERENCE_PORT=1\nINFERENCE_PORT=2\n", "line 2 sets INFERENCE_PORT again (first on line 1)"},
+		{"twice", "API_HTTPS_PORT=1\nAPI_HTTPS_PORT=2\n", "line 2 sets API_HTTPS_PORT again (first on line 1)"},
 		{"spellings", "HTTPS_PROXY=http://a:1\nhttps_proxy=http://b:1\n", "line 1 sets HTTPS_PROXY and line 2 sets https_proxy to another value"},
 		{"socks", "ALL_PROXY=socks5://___probe___user:___probe___password@a:1080\n", "is a SOCKS proxy"},
 	} {
@@ -75,17 +76,24 @@ func TestANameSetTwiceAndConflictingProxySpellingsAreRefused(t *testing.T) {
 }
 
 func TestComposeSettingsAreCheckedAndAllProxyFillsHTTPSProxy(t *testing.T) {
-	settings, err := ParseAdministratorConfig("/etc/x/settings.env", "ALL_PROXY=http://10.0.0.9:3128\nINFERENCE_PORT=70000\n")
+	settings, err := ParseAdministratorConfig("/etc/x/settings.env", "ALL_PROXY=http://10.0.0.9:3128\nAPI_HTTPS_PORT=70000\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	environment := ComposeEnvironment{}
-	err = settings.ApplyToCompose(&environment, DefaultDistributionBaseURL)
-	if err == nil || !strings.Contains(err.Error(), "INFERENCE_PORT=70000 is not a port") {
+	err = settings.ApplyToCompose(&environment)
+	if err == nil || !strings.Contains(err.Error(), "line 2: API_HTTPS_PORT=70000 is not a port") {
 		t.Fatalf("want the port refusal, got %v", err)
 	}
-	if environment.HTTPSProxy != "http://10.0.0.9:3128" {
-		t.Errorf("ALL_PROXY must carry HTTPS_PROXY when that is not set, got %q", environment.HTTPSProxy)
+	if environment != (ComposeEnvironment{}) {
+		t.Errorf("a file with a mistake set %+v", environment)
+	}
+	settings.Values["API_HTTPS_PORT"] = "8443"
+	if err := settings.ApplyToCompose(&environment); err != nil {
+		t.Fatal(err)
+	}
+	if environment.HTTPSProxy != "http://10.0.0.9:3128" || environment.APIHTTPSPort != 8443 {
+		t.Errorf("ALL_PROXY must carry HTTPS_PROXY when that is not set, got %+v", environment)
 	}
 }
 
@@ -111,12 +119,18 @@ func TestANewInstallsConfigFileIsShortAndApplyAppliesAnEdit(t *testing.T) {
 			t.Errorf("the config file lacks %q:\n%s", want, file)
 		}
 	}
-	// The examples are in config-help.env, not in the administrator's file.
-	if strings.Contains(file, "INFERENCE_PORT") || strings.Contains(file, "OIDC_ISSUER_URL") {
+	// The addresses and the ports are there as commented lines with their
+	// explanation; the examples of the other settings are in config-help.env.
+	for _, want := range []string{"\n#API_ADDRESS=", "\n#API_HTTPS_PORT=443\n", "\n#NODE_CONNECT_ADDRESS=", "\n#ADMIN_ADDRESS=", "\n#ADMIN_HTTPS_PORT=3443\n"} {
+		if !strings.Contains(file, want) {
+			t.Errorf("the config file lacks the commented setting %q:\n%s", want, file)
+		}
+	}
+	if strings.Contains(file, "OIDC_ISSUER_URL") {
 		t.Errorf("the config file names a setting nobody set:\n%s", file)
 	}
 	help := machine.read(t, layout.AdministratorConfigHelpFile())
-	for _, want := range []string{"#INFERENCE_PORT=443\n", "#OIDC_ISSUER_URL=", "#HTTPS_PROXY="} {
+	for _, want := range []string{"#API_HTTPS_PORT=443\n", "#OIDC_ISSUER_URL=", "#HTTPS_PROXY="} {
 		if !strings.Contains(help, want) {
 			t.Errorf("config-help.env lacks %q", want)
 		}
@@ -131,7 +145,7 @@ func TestANewInstallsConfigFileIsShortAndApplyAppliesAnEdit(t *testing.T) {
 
 	operator := Operator{Layout: layout, Machine: machine.Machine, Stack: docker}
 	docker.Calls = nil
-	if result, err := operator.Apply(context.Background(), false); err != nil || result.Changed || len(docker.Calls) > 1 {
+	if result, err := operator.Apply(context.Background()); err != nil || result.Changed || len(docker.Calls) > 1 {
 		t.Fatalf("an unchanged file must restart nothing: %+v %v %v", result, err, docker.Calls)
 	}
 
@@ -139,13 +153,13 @@ func TestANewInstallsConfigFileIsShortAndApplyAppliesAnEdit(t *testing.T) {
 	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte(edited), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := operator.Apply(context.Background(), true); err != nil || result.Changed {
-		t.Fatalf("a dry run: %+v %v", result, err)
+	if report, err := operator.ReadSettings(); err != nil || !slices.Equal(report.NotAppliedNames(), []string{"HTTPS_PROXY", "OIDC_DISPLAY_NAME"}) {
+		t.Fatalf("the edits that wait: %+v %v", report.NotApplied(), err)
 	}
 	if strings.Contains(machine.read(t, layout.EnvironmentFile()), "10.0.0.8") {
-		t.Fatal("the dry run wrote the generated file")
+		t.Fatal("reading the settings wrote the generated file")
 	}
-	if result, err := operator.Apply(context.Background(), false); err != nil || !result.Changed {
+	if result, err := operator.Apply(context.Background()); err != nil || !result.Changed {
 		t.Fatalf("apply: %+v %v", result, err)
 	}
 	if !strings.Contains(machine.read(t, layout.EnvironmentFile()), "HTTPS_PROXY=http://10.0.0.8:3128\n") {
@@ -157,11 +171,11 @@ func TestANewInstallsConfigFileIsShortAndApplyAppliesAnEdit(t *testing.T) {
 
 	// A file with a mistake changes nothing.
 	before := machine.read(t, layout.EnvironmentFile())
-	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte(edited+"INFERENCE_PORT=1\nINFERENCE_PORT=2\n"), 0o600); err != nil {
+	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte(edited+"API_HTTPS_PORT=1\nAPI_HTTPS_PORT=2\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var failure *Failure
-	if _, err := operator.Apply(context.Background(), false); !errors.As(err, &failure) || failure.Code != "config-file-invalid" {
+	if _, err := operator.Apply(context.Background()); !errors.As(err, &failure) || failure.Code != "config-file-invalid" {
 		t.Fatalf("want config-file-invalid, got %v", err)
 	}
 	if machine.read(t, layout.EnvironmentFile()) != before {
@@ -177,7 +191,7 @@ func TestAnApplyWhoseStartFailsPutsThePreviousSettingsBack(t *testing.T) {
 	}
 	layout := installer.Layout
 	before := machine.read(t, layout.EnvironmentFile())
-	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte("INFERENCE_PORT=8443\n"), 0o600); err != nil {
+	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte("API_HTTPS_PORT=8443\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	starts := 0
@@ -191,7 +205,7 @@ func TestAnApplyWhoseStartFailsPutsThePreviousSettingsBack(t *testing.T) {
 		return nil
 	}
 	operator := Operator{Layout: layout, Machine: machine.Machine, Stack: docker}
-	if _, err := operator.Apply(context.Background(), false); err == nil || !strings.Contains(err.Error(), "runs again with the previous settings") {
+	if _, err := operator.Apply(context.Background()); err == nil || !strings.Contains(err.Error(), "It runs with the settings it had before") {
 		t.Fatalf("want the failure that names the previous settings, got %v", err)
 	}
 	if machine.read(t, layout.EnvironmentFile()) != before {
@@ -245,7 +259,7 @@ func TestAMachineInstalledBeforeGetsItsGeneratedFilesAndKeepsTheLegacyOnesInStep
 		t.Fatalf("%+v %v", generated, err)
 	}
 	written := machine.read(t, layout.EnvironmentFile())
-	for _, want := range []string{"HTTPS_PROXY=http://10.0.0.8:3128\n", "CONTROL_PLANE_DATA_DIRECTORY=" + layout.Home() + "\n", "INFERENCE_PORT=443\n"} {
+	for _, want := range []string{"HTTPS_PROXY=http://10.0.0.8:3128\n", "CONTROL_PLANE_DATA_DIRECTORY=" + layout.Home() + "\n", "API_HTTPS_PORT=443\n"} {
 		if !strings.Contains(written, want) {
 			t.Errorf("config.generated.env lacks %q:\n%s", want, written)
 		}
@@ -272,7 +286,7 @@ func TestAnInstallOnAMachineInstalledBeforeWritesNoConfigFileAndKeepsItsSettings
 	// address is in effect from the generated file alone.
 	machine.withoutConfigFile(t, layout)
 	generatedBefore := strings.Replace(machine.read(t, layout.EnvironmentFile()),
-		"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=\n", "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.2\n", 1)
+		"API_TRUSTED_PROXY_ADDRESSES=\n", "API_TRUSTED_PROXY_ADDRESSES=10.0.0.2\n", 1)
 	if err := machine.WriteFile(layout.EnvironmentFile(), []byte(generatedBefore), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +299,7 @@ func TestAnInstallOnAMachineInstalledBeforeWritesNoConfigFileAndKeepsItsSettings
 		t.Errorf("the install wrote a config file on a machine installed before:\n%s", machine.read(t, layout.AdministratorConfigFile()))
 	}
 	generated, err := machine.ReadEnvironment(layout.EnvironmentFile())
-	if err != nil || generated["TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT"] != "10.0.0.2" {
+	if err != nil || generated["API_TRUSTED_PROXY_ADDRESSES"] != "10.0.0.2" {
 		t.Errorf("the install lost a setting in effect: %v %v", generated, err)
 	}
 	if !machine.Exists(layout.AdministratorConfigHelpFile()) {
@@ -334,18 +348,18 @@ func TestAGeneratedFileNotWrittenYetIsReadFromItsLegacyFile(t *testing.T) {
 }
 
 // TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused: the config
-// file is the machine's settings, so an option of the one-line installer that
-// gives another value is refused, with the option and the file named. The same
+// file is the machine's settings, so an option of the install that gives
+// another value is refused, with the option and the file named. The same
 // value is accepted, and a line the file
 // does not hold means the setting's default.
 func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
-	settings, err := ParseAdministratorConfig("/etc/x/config.env", "DISTRIBUTION_BASE_URL=https://mirror.example.test\n")
+	settings, err := ParseAdministratorConfig("/etc/x/config.env", "SOFTWARE_RELEASE_URL=https://mirror.example.test\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, accepted := range map[string][3]string{
-		"the same address, with a trailing slash": {"--software-release-url", "https://mirror.example.test/", "DISTRIBUTION_BASE_URL"},
-		"the default port of a missing line":      {"--control-plane-gateway-address", "443", "INFERENCE_PORT"},
+		"the same address, with a trailing slash": {"--software-release-url", "https://mirror.example.test/", "SOFTWARE_RELEASE_URL"},
+		"the default port of a missing line":      {"--api-https-port", "443", "API_HTTPS_PORT"},
 	} {
 		if err := settings.RefuseDifferingOption(accepted[0], accepted[1], accepted[2]); err != nil {
 			t.Errorf("%s must be accepted: %v", name, err)
@@ -355,13 +369,13 @@ func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 		option, value, setting string
 		want                   []string
 	}{
-		"another release server": {"--software-release-url", DefaultDistributionBaseURL, "DISTRIBUTION_BASE_URL",
-			[]string{"The option --software-release-url of the one-line installer differs from the config file.",
-				"In /etc/x/config.env, DISTRIBUTION_BASE_URL is https://mirror.example.test."}},
-		"another port than the default": {"--control-plane-admin-address", "9443", "CONTROL_PLANE_PORT",
-			[]string{"The option gives CONTROL_PLANE_PORT=9443.", "CONTROL_PLANE_PORT is not set, so it is the default 3443."}},
-		"an address the file does not name": {"--control-plane-gateway-address", "platform.example.test", "CONTROL_PLANE_ADDRESS",
-			[]string{"CONTROL_PLANE_ADDRESS is not set."}},
+		"another release server": {"--software-release-url", DefaultSoftwareReleaseURL, "SOFTWARE_RELEASE_URL",
+			[]string{"The option --software-release-url differs from the config file.",
+				"In /etc/x/config.env, SOFTWARE_RELEASE_URL is https://mirror.example.test."}},
+		"another port than the default": {"--admin-https-port", "9443", "ADMIN_HTTPS_PORT",
+			[]string{"The option gives ADMIN_HTTPS_PORT=9443.", "ADMIN_HTTPS_PORT is not set, so it is the default 3443."}},
+		"an address the file does not name": {"--node-connect-address", "platform.example.test", "NODE_CONNECT_ADDRESS",
+			[]string{"NODE_CONNECT_ADDRESS is not set."}},
 	} {
 		err := settings.RefuseDifferingOption(refused.option, refused.value, refused.setting)
 		var failure *Failure
@@ -369,7 +383,7 @@ func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 			t.Fatalf("%s: want the refusal, got %v", name, err)
 		}
 		assertOperatorMessageLayout(t, failure.Message)
-		for _, want := range append(refused.want, "Nothing was changed.", "run the one-line installer again without "+refused.option) {
+		for _, want := range append(refused.want, "Nothing was changed.", "run the install again without "+refused.option) {
 			if !strings.Contains(failure.Message, want) {
 				t.Errorf("%s: the refusal lacks %q:\n%s", name, want, failure.Message)
 			}

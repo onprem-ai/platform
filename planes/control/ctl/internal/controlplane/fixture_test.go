@@ -198,7 +198,7 @@ func newTestInstaller(t *testing.T) (Installer, *testMachine, *engine.Fake, *fak
 func newTestInstallerOver(t *testing.T, distribution *fakeDistribution) (Installer, *testMachine, *engine.Fake, *fakeDistribution) {
 	t.Helper()
 	machine := newTestMachine(t)
-	docker := &engine.Fake{}
+	docker := &engine.Fake{Answer: addressesInConfigFile}
 	var said []string
 	installer := Installer{
 		Layout:       Layout{Directory: testDirectory},
@@ -214,12 +214,33 @@ func newTestInstallerOver(t *testing.T, distribution *fakeDistribution) (Install
 	return installer, machine, docker, distribution
 }
 
+// addressesInConfigFile is what a release answers an update that asks for the
+// addresses in the database, on a machine whose config file has them already.
+func addressesInConfigFile(operation string) string {
+	if strings.Contains(operation, storedAddressesModule) {
+		return `{"addresses_come_from_config_file": true}` + "\n"
+	}
+	return ""
+}
+
 // withoutConfigFile removes the administrator's config file the first
 // install wrote: the machine is then one installed before the file existed,
 // whose install options still choose its settings.
 func (m *testMachine) withoutConfigFile(t *testing.T, layout Layout) {
 	t.Helper()
 	if err := os.Remove(m.Path(layout.AdministratorConfigFile())); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+// withConfigFile writes the administrator's config file with this content, as
+// an administrator does before an install or between two commands.
+func (m *testMachine) withConfigFile(t *testing.T, layout Layout, content string) {
+	t.Helper()
+	if err := m.Directory(layout.AdministratorConfigDirectory(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.WriteFile(layout.AdministratorConfigFile(), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -256,7 +277,7 @@ func (m *testMachine) withCompleteConfigFile(t *testing.T, layout Layout) {
 			active[name] = services[name]
 		}
 		// The router's address under the name releases before 4.1.0 wrote.
-		if active[name] == "" && name == "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT" {
+		if active[name] == "" && name == "API_TRUSTED_PROXY_ADDRESSES" {
 			active[name] = compose["EDGE_TRUSTED_ROUTER_ADDRESSES"]
 		}
 	}

@@ -312,12 +312,8 @@ func (m Machine) nonEmpty(path string) bool {
 }
 
 // EnsureSettings writes settings.env on the first install; an existing one is
-// kept whole, because it names the database password. The two addresses the
-// control plane adopts at its first start are empty lines in it: the config
-// file's settings API_GATEWAY_PUBLIC_BASE_URL and CONTROL_PLANE_ADDRESS
-// replace them (ApplyToServices), and without them the API gateway has no
-// public base URL and this machine's address for inference nodes is its own
-// network address, detected (control_plane/control_plane_address.py).
+// kept whole, because it names the database password. The services' settings of
+// the config file become lines of it (ApplyToServices).
 func (m Machine) EnsureSettings(layout Layout) (bool, error) {
 	if m.nonEmpty(layout.SettingsFile()) {
 		return false, nil
@@ -332,16 +328,6 @@ func (m Machine) EnsureSettings(layout Layout) (bool, error) {
 # control plane reads this file; the API gateway gets no owner credentials.
 # This machine's identity is in machine.env.
 DATABASE_URL=postgresql+asyncpg://onprem_ai:%s@postgres:5432/onprem_ai
-# The API gateway public base URL the first start adopts, https://HOST[:PORT]
-# (the setting API_GATEWAY_PUBLIC_BASE_URL of config.env). Read once, when the
-# control plane creates its settings; after that it changes under
-# Configuration, Network, API Gateway endpoints. Empty: none.
-API_GATEWAY_PUBLIC_BASE_URL=
-# The address inference nodes dial to reach this machine (the setting
-# CONTROL_PLANE_ADDRESS of config.env). Read once, when this machine first
-# registers; after that it changes under Configuration, Network, Inference node
-# endpoints. Empty: this machine's own network address, detected.
-CONTROL_PLANE_ADDRESS=
 `, strings.TrimSpace(string(password)))
 	return true, m.WriteFile(layout.SettingsFile(), []byte(content), 0o600)
 }
@@ -412,6 +398,8 @@ func randomUUID() (string, error) {
 }
 
 // ReadEnvironment reads a KEY=value file into a map; a missing file is empty.
+// A setting the file holds under an earlier name is answered under its name
+// of today: the release before wrote the generated files an update starts from.
 func (m Machine) ReadEnvironment(path string) (map[string]string, error) {
 	content, err := m.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -441,7 +429,7 @@ func (m Machine) ReadEnvironment(path string) (map[string]string, error) {
 			values[strings.TrimSpace(key)] = strings.Trim(strings.TrimSpace(value), `"`)
 		}
 	}
-	return values, scanner.Err()
+	return withCurrentNames(values), scanner.Err()
 }
 
 // overrideNotice is the whole content of the compose.override.yaml the
@@ -454,7 +442,7 @@ const overrideNotice = `# Do not put settings in this file.
 # update, so whatever is written here can break or silently undo a later
 # release. The settings of this control plane are in
 #     /etc/onprem-ai/control-plane/config.env
-# Edit that file, then run: sudo onprem-ai-ctl apply
+# Edit that file, then run: sudo onprem-ai-ctl config apply
 # The guide "Files and folders on the machine", under Documentation in the
 # control plane's menu, says which file is for what.
 `
@@ -478,7 +466,7 @@ func (m Machine) EnsureOverrideNotice(layout Layout) (bool, error) {
 // gives the services, which the update job needs too), the forward proxy
 // (HTTPS_PROXY and NO_PROXY) and the two shared
 // routers' addresses the edge believes the client's address from. A machine set
-// up with v4.0.0 names its inference port router EDGE_TRUSTED_ROUTER_ADDRESSES;
+// up with v4.0.0 names the router in front of the API port EDGE_TRUSTED_ROUTER_ADDRESSES;
 // its value is carried over under the current name.
 type ComposeEnvironment struct {
 	InstallDirectory string
@@ -486,13 +474,13 @@ type ComposeEnvironment struct {
 	// container-admission-control hands to the update job. onprem-ai-ctl gives
 	// compose the same value on every command (engine.Command.DataFolder); the
 	// line is for the files of a release before.
-	DataDirectory           string
-	DistributionBaseURL     string
-	InferencePort           int
-	ControlPlanePort        int
-	UpdateJobExtraHosts     string
-	TrustedProxiesInference string
-	TrustedProxiesControl   string
+	DataDirectory       string
+	SoftwareReleaseURL  string
+	APIHTTPSPort        int
+	AdminHTTPSPort      int
+	UpdateJobExtraHosts string
+	APITrustedProxies   string
+	AdminTrustedProxies string
 	// HTTPSProxy and NoProxy are the forward proxy this machine's control
 	// plane reaches the internet through, HTTPS_PROXY and NO_PROXY: the
 	// config file's values, or on a machine without the file the ones kept
@@ -530,16 +518,16 @@ const TrustedCertificateAuthoritiesDirectoryVariable = "TRUSTED_CERTIFICATE_AUTH
 func (e ComposeEnvironment) Render() []byte {
 	content := fmt.Appendf(nil, `CONTROL_PLANE_INSTALL_DIRECTORY=%s
 CONTROL_PLANE_DATA_DIRECTORY=%s
-DISTRIBUTION_BASE_URL=%s
+SOFTWARE_RELEASE_URL=%s
 UPDATE_JOB_EXTRA_HOSTS=%s
-TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=%s
-TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=%s
-INFERENCE_PORT=%d
-CONTROL_PLANE_PORT=%d
+API_TRUSTED_PROXY_ADDRESSES=%s
+ADMIN_TRUSTED_PROXY_ADDRESSES=%s
+API_HTTPS_PORT=%d
+ADMIN_HTTPS_PORT=%d
 CONTAINER_ENGINE=%s
 CONTAINER_ENGINE_SOCKET=%s
-`, e.InstallDirectory, e.DataDirectory, e.DistributionBaseURL, e.UpdateJobExtraHosts, e.TrustedProxiesInference,
-		e.TrustedProxiesControl, e.InferencePort, e.ControlPlanePort, e.engineName(), e.ContainerEngine.HostSocket())
+`, e.InstallDirectory, e.DataDirectory, e.SoftwareReleaseURL, e.UpdateJobExtraHosts, e.APITrustedProxies,
+		e.AdminTrustedProxies, e.APIHTTPSPort, e.AdminHTTPSPort, e.engineName(), e.ContainerEngine.HostSocket())
 	if e.TrustedCertificateAuthoritiesDirectory != "" {
 		content = fmt.Appendf(content, "%s=%s\n", TrustedCertificateAuthoritiesDirectoryVariable, e.TrustedCertificateAuthoritiesDirectory)
 	}
@@ -562,7 +550,14 @@ CONTAINER_ENGINE_SOCKET=%s
 	if e.AllProxy != "" {
 		content = fmt.Appendf(content, "ALL_PROXY=%s\n", e.AllProxy)
 	}
-	return content
+	return fmt.Appendf(content, `# The same settings under their earlier names: an update that is taken back
+# runs the release before on this file.
+DISTRIBUTION_BASE_URL=%s
+TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=%s
+TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=%s
+INFERENCE_PORT=%d
+CONTROL_PLANE_PORT=%d
+`, e.SoftwareReleaseURL, e.APITrustedProxies, e.AdminTrustedProxies, e.APIHTTPSPort, e.AdminHTTPSPort)
 }
 
 func (e ComposeEnvironment) engineName() string {
@@ -575,11 +570,11 @@ func (e ComposeEnvironment) engineName() string {
 // KeepMachineValues carries the machine's own values over from the previous .env.
 func (e *ComposeEnvironment) KeepMachineValues(previous map[string]string) {
 	e.UpdateJobExtraHosts = previous["UPDATE_JOB_EXTRA_HOSTS"]
-	e.TrustedProxiesInference = previous["TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT"]
-	if e.TrustedProxiesInference == "" {
-		e.TrustedProxiesInference = previous["EDGE_TRUSTED_ROUTER_ADDRESSES"]
+	e.APITrustedProxies = previous["API_TRUSTED_PROXY_ADDRESSES"]
+	if e.APITrustedProxies == "" {
+		e.APITrustedProxies = previous["EDGE_TRUSTED_ROUTER_ADDRESSES"]
 	}
-	e.TrustedProxiesControl = previous["TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT"]
+	e.AdminTrustedProxies = previous["ADMIN_TRUSTED_PROXY_ADDRESSES"]
 	e.HTTPSProxy = previous["HTTPS_PROXY"]
 	e.NoProxy = previous["NO_PROXY"]
 	e.HTTPProxy = previous["HTTP_PROXY"]
@@ -785,7 +780,7 @@ func (m Machine) SyncLegacyFiles(layout Layout) error {
 const environmentPlaceholder = `# Not read by the control plane. Do not edit this file.
 # The settings of this control plane are in
 #     /etc/onprem-ai/control-plane/config.env
-# Edit that file, then run: sudo onprem-ai-ctl apply
+# Edit that file, then run: sudo onprem-ai-ctl config apply
 # onprem-ai-ctl generates config.generated.env in this folder from it and
 # passes it to docker compose with --env-file.
 `

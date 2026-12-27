@@ -43,7 +43,7 @@ func savedOutboundProxyFixSteps() []string {
 	return []string{
 		"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, or remove the line to go without a proxy",
 		NewConfigFileHoldsEverySetting,
-		"Run sudo onprem-ai-ctl apply",
+		"Run sudo onprem-ai-ctl config apply",
 	}
 }
 

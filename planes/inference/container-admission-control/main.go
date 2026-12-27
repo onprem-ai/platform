@@ -56,7 +56,7 @@ func main() {
 		"control-plane policy only: the control plane's data folder on the host, mounted into the update-job")
 	configDirectoryFlag := flag.String("config-directory", "/etc/onprem-ai",
 		"control-plane policy only: the platform's folder of the administrator's files on the host, mounted read-only into the update-job")
-	distributionFlag := flag.String("distribution-base-url", "https://get.onprem.ai",
+	softwareReleaseFlag := flag.String("software-release-url", "https://get.onprem.ai",
 		"control-plane policy only: the distribution service the update-job reads its release from")
 	dockerHostPathFlag := flag.String("docker-socket-host-path", "",
 		"control-plane policy only: where the container engine's socket is on the host, which the update-job mounts (Docker's /var/run/docker.sock, or Podman's /run/podman/podman.sock); empty is -docker-socket, for a program that runs on the host")
@@ -86,13 +86,13 @@ func main() {
 		}
 		handler = &updateJobHandler{
 			configuration: updateJobConfiguration{
-				ImageRepository:     *updateJobRepositoryFlag,
-				InstallDirectory:    *installDirectoryFlag,
-				DataDirectory:       *dataDirectoryFlag,
-				ConfigDirectory:     *configDirectoryFlag,
-				DockerSocket:        socketOnHost(*dockerHostPathFlag, *dockerFlag),
-				DistributionBaseURL: *distributionFlag,
-				ExtraHosts:          extraHosts,
+				ImageRepository:    *updateJobRepositoryFlag,
+				InstallDirectory:   *installDirectoryFlag,
+				DataDirectory:      *dataDirectoryFlag,
+				ConfigDirectory:    *configDirectoryFlag,
+				DockerSocket:       socketOnHost(*dockerHostPathFlag, *dockerFlag),
+				SoftwareReleaseURL: *softwareReleaseFlag,
+				ExtraHosts:         extraHosts,
 				// The operator's forward proxy, which this service's own
 				// environment carries (the compose stack reads .env's
 				// HTTPS_PROXY and NO_PROXY into it, issue #348), handed on to

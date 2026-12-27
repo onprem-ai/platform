@@ -217,15 +217,15 @@ else
 fi
 
 # The shared router switch, one per port: the edge reads
-# TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT
+# API_TRUSTED_PROXY_ADDRESSES and ADMIN_TRUSTED_PROXY_ADDRESSES
 # from .env, empty when unset, in production and in development alike, and its
 # health check sends the PROXY protocol header itself when the control plane
 # port requires one.
 for compose_file in "$rendered" "$CONTROL_PLANE_COMPOSE"; do
   edge_block="$(awk '/^  edge:/ { inside = 1; print; next } inside && /^  [a-z]/ { exit } inside { print }' "$compose_file")"
   # shellcheck disable=SC2016 # a literal compose interpolation, not a shell expansion
-  if grep -q 'TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}$' <<<"$edge_block" &&
-     grep -q 'TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}$' <<<"$edge_block" &&
+  if grep -q 'API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}$' <<<"$edge_block" &&
+     grep -q 'ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}$' <<<"$edge_block" &&
      grep -q '"edge-healthcheck.sh"' <<<"$edge_block" &&
      ! grep -q 'EDGE_TRUSTED_ROUTER_ADDRESSES' "$compose_file"; then
     pass "the edge in $(compose_label "$compose_file") takes one trusted proxy setting per port from .env, empty by default"
@@ -236,7 +236,7 @@ done
 
 # The install rewrites .env on every run and keeps the machine's own values (the
 # shared routers' addresses, the update job's extra hosts, and a v4.0.0 machine's
-# EDGE_TRUSTED_ROUTER_ADDRESSES moved to TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT):
+# EDGE_TRUSTED_ROUTER_ADDRESSES moved to API_TRUSTED_PROXY_ADDRESSES):
 # onprem-ai-ctl's own tests check it (planes/control/ctl/internal/controlplane,
 # TestARepairKeepsEverySecretTheSettingsAndTheMachinesOwnValues).
 
@@ -598,8 +598,8 @@ refuses "an image list that is not an array is refused" "$SCRATCH/not-array.json
 # nothing else (docs/architecture/network-requirements.md, R2).
 published="$(awk '/^  [a-z-]+:$/ { service = $1 } /^    ports:$/ { in_ports = 1; next }
   in_ports && /^      - / { print service " " $2; next } { in_ports = 0 }' "$rendered")"
-expected_published='edge: "${INFERENCE_PORT:-443}:443"
-edge: "${CONTROL_PLANE_PORT:-3443}:3443"'
+expected_published='edge: "${API_HTTPS_PORT:-443}:443"
+edge: "${ADMIN_HTTPS_PORT:-3443}:3443"'
 if [[ "$published" == "$expected_published" ]]; then
   pass "only the edge proxy publishes, the inference port and the control plane port"
 else
@@ -625,14 +625,14 @@ refuses_template() { # name sed-expression expected
 # Each port the services listen on behind the edge, published, is refused.
 for port in 8437 8428 8450 8451 8452 8453 80; do
   refuses_template "publishing $port is refused" \
-    "s/      - \"\${CONTROL_PLANE_PORT:-3443}:3443\"/&\n      - \"$port:$port\"/" "publishes '$port:$port'"
+    "s/      - \"\${ADMIN_HTTPS_PORT:-3443}:3443\"/&\n      - \"$port:$port\"/" "publishes '$port:$port'"
 done
 refuses_template "publishing on one host address is refused too" \
-  's/      - "${CONTROL_PLANE_PORT:-3443}:3443"/&\n      - "127.0.0.1:8451:8451"/' "publishes '127.0.0.1:8451:8451'"
+  's/      - "${ADMIN_HTTPS_PORT:-3443}:3443"/&\n      - "127.0.0.1:8451:8451"/' "publishes '127.0.0.1:8451:8451'"
 refuses_template "the inference port on a fixed number instead of its variable is refused" \
-  's/"${INFERENCE_PORT:-443}:443"/"443:443"/' "publishes '443:443'"
+  's/"${API_HTTPS_PORT:-443}:443"/"443:443"/' "publishes '443:443'"
 refuses_template "an edge without the control plane port is refused" \
-  '/"${CONTROL_PLANE_PORT:-3443}:3443"/d' "must publish the edge proxy's inference port (443) and control plane port (3443)"
+  '/"${ADMIN_HTTPS_PORT:-3443}:3443"/d' "must publish the edge proxy's inference port (443) and control plane port (3443)"
 
 # The machine's network: no other service, and the detector only hardened.
 refuses_template "host networking for another service is refused" \

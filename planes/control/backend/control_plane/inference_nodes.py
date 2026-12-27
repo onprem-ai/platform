@@ -1,6 +1,4 @@
-import ipaddress
 import logging
-import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -18,6 +16,7 @@ from control_plane.control_plane_addresses import host_with_port
 from control_plane.control_plane_address import (
     ControlPlaneAddressSource,
     every_machine_address_in_effect,
+    where_to_set,
 )
 from control_plane.audit import AuditTarget, AuditTrigger, UserActor, record_audit
 from control_plane.inference_node_membership import (
@@ -2439,9 +2438,9 @@ class JoinTokenMachineAddress(BaseModel):
     #: included: the host, with the machine's inference port only when it is not 443,
     #: an IPv6 address bracketed.
     management_address: str
-    #: Where the address came from: ``manual`` (set under Configuration → Network →
-    #: Inference node endpoints) or ``machine-lan-address`` (the machine's own network
-    #: address, detected).
+    #: Where the address came from: ``manual`` (NODE_CONNECT_ADDRESS in the machine's
+    #: config file) or ``machine-lan-address`` (the machine's own network address,
+    #: detected).
     address_source: ControlPlaneAddressSource
 
 
@@ -2488,24 +2487,6 @@ class InferenceNodeJoinTokenResponse(BaseModel):
     )
 
 
-#: One DNS label: letters, digits and hyphens, not starting or ending with a hyphen.
-_DNS_LABEL = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
-
-
-def is_hostname_or_ip_address(host: str) -> bool:
-    """Whether ``host`` is an IP address or a DNS hostname, and nothing else: the
-    install command pastes it into a shell that runs steps as root, so a Host header carrying anything
-    else is never used."""
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        return True
-    labels = host.removesuffix(".").split(".")
-    return len(host) <= 253 and all(_DNS_LABEL.match(label) for label in labels)
-
-
 async def _join_addresses(database_session: AsyncSession) -> list[JoinTokenMachineAddress]:
     """Every control-plane machine's address inference nodes dial, this machine first,
     or a refusal naming why there is none and where to set one. Always the addresses
@@ -2535,9 +2516,9 @@ async def _join_addresses(database_session: AsyncSession) -> list[JoinTokenMachi
         else ""
     )
     detail = (
-        f"No control-plane machine has an address for inference nodes. {reason}Open "
-        "Configuration → Network → Inference node endpoints, enter an address for a "
-        "machine, or select 'Detect automatically', and the command will fill it in."
+        f"No control-plane machine has an address for inference nodes. {reason}Set "
+        f"{where_to_set('NODE_CONNECT_ADDRESS', 'a control-plane machine')}, and create "
+        "the command again."
     )
     raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
@@ -2561,9 +2542,9 @@ async def create_inference_node_join_token(
     the root certificate by its fingerprint, and both name the control plane's address
     with its inference port only when that port is not 443: the inference node opens
     every connection there, joining included. The address is the control-plane address
-    for inference nodes in effect (Configuration → Network → Inference node endpoints:
-    detected automatically or set manually); with none, refused with 409 naming why and
-    where to set it.
+    for inference nodes in effect (NODE_CONNECT_ADDRESS in the machine's config file, or
+    its detected network address); with none, refused with 409 naming why and where to
+    set it.
     """
     management_addresses = await _join_addresses(database_session)
     dialled = ",".join(address.management_address for address in management_addresses)
@@ -2582,7 +2563,7 @@ async def create_inference_node_join_token(
     )
     await database_session.commit()
     new_machine_command = install_command(
-        settings.distribution_base_url, dialled, created.ca_sha256, created.join_token
+        settings.software_release_url, dialled, created.ca_sha256, created.join_token
     )
     return InferenceNodeJoinTokenResponse(
         join_token=created.join_token.get_secret_value(),

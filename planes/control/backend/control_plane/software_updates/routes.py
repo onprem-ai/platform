@@ -87,7 +87,7 @@ class DistributionServiceClient:
         base_url: str | None = None,
     ) -> None:
         self._http_client = http_client
-        self._base_url = (base_url or settings.distribution_base_url).rstrip("/")
+        self._base_url = (base_url or settings.software_release_url).rstrip("/")
 
     async def aclose(self) -> None:
         await self._http_client.aclose()

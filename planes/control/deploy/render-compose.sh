@@ -56,7 +56,7 @@ placeholder_for() {
 #: else is published (docs/architecture/network-requirements.md, R2): a published
 #: 8437 or an unguarded state component would put a service where the edge
 #: proxy's client-address rule cannot protect it.
-ALLOWED_PUBLISHED_PORTS=('443|${INFERENCE_PORT:-443}' '3443|${CONTROL_PLANE_PORT:-3443}')
+ALLOWED_PUBLISHED_PORTS=('443|${API_HTTPS_PORT:-443}' '3443|${ADMIN_HTTPS_PORT:-3443}')
 
 fail() { printf 'render-compose: %s\n' "$*" >&2; exit 1; }
 

@@ -23,8 +23,9 @@ On the control plane's machine, as root (sudo):
       update it one step, to the release the release server names, going back if it fails
   onprem-ai-ctl uninstall [--remove-data]
       remove it; the data stays unless --remove-data
-  onprem-ai-ctl apply [--dry-run]
-      apply the config file /etc/onprem-ai/control-plane/config.env
+  onprem-ai-ctl config apply | check | show
+      the settings in /etc/onprem-ai/control-plane/config.env: apply an edit,
+      show what it would change, show the settings in effect
   onprem-ai-ctl doctor
       check it and name the next step for each finding
   onprem-ai-ctl join-token
@@ -65,7 +66,7 @@ On any machine, about this program itself:
   ~/.config/onprem-ai/control-plane.json, readable only by you. Every other such
   command uses them. On an inference node CONTROL_PLANE_ADMIN_ADDRESS defaults
   to the control plane the node is connected to, though that machine's network
-  may allow only the gateway port: then run them from the machine you use the
+  may allow only the API port: then run them from the machine you use the
   control plane's pages on. 'logout' removes the stored sign-in; the key keeps
   working until you revoke it under Settings → MCP access. 'api' sends any route
   of the control plane's API with that sign-in, so everything its pages do is
@@ -174,10 +175,13 @@ func run(args []string, environment controlPlaneEnvironmentValues, stdin io.Read
 		return runReportingDefects("onprem-ai-ctl stop", environment, stderr, func() int {
 			return runStopCommand(ctx, args[1:], environment, stdout, stderr)
 		})
-	case "apply":
-		return runReportingDefects("onprem-ai-ctl apply", environment, stderr, func() int {
-			return runApplyCommand(ctx, args[1:], environment, stdout, stderr)
+	case "config":
+		return runReportingDefects("onprem-ai-ctl config", environment, stderr, func() int {
+			return runConfigCommand(ctx, args[1:], environment, stdout, stderr)
 		})
+	case "apply":
+		_, _ = fmt.Fprintln(stderr, removedCommandRefusal(args))
+		return 2
 	case "restart":
 		return runReportingDefects("onprem-ai-ctl restart", environment, stderr, func() int {
 			return runRestartCommand(ctx, args[1:], environment, stdout, stderr)

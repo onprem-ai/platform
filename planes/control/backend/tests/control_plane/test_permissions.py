@@ -180,7 +180,6 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/model-catalog/catalogs/files/read",
         "/api/config/license-key GET",
         "/api/config/system GET",
-        "/api/config/api-gateway-endpoints GET",
         "/api/config/inference-node-endpoints GET",
         "/api/config/error-reports GET",
         "/api/config/test-request-failures GET",

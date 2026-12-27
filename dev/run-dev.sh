@@ -64,14 +64,11 @@ PROJECT_ID="$(printf '%s' "$PROJECT_ROOT" | cksum | awk '{print $1}')"
 TMUX_SESSION_NAME="platform-dev-$PROJECT_ID"
 COMPOSE_PROJECT_NAME="platform-dev-$PROJECT_ID"
 
-# The dev stack's seed of the control-plane address for inference nodes: the
-# control plane adopts it into its settings row at the row's creation, and never
-# reads it again. The dev layout runs the inference node natively on this host, so
-# the address is loopback, and every connection the node opens reaches the dev
-# edge proxy's inference port there. A deployment sets it the same way to carry a
-# first-boot value into the row; afterwards the Configuration page is the one
-# place it changes.
-export CONTROL_PLANE_ADDRESS="127.0.0.1"
+# The address inference nodes dial, NODE_CONNECT_ADDRESS of an installed control plane's
+# config file. The dev layout runs the inference node natively on this host, so it is
+# loopback, and every connection the node opens reaches the dev edge proxy's inference
+# port there.
+export NODE_CONNECT_ADDRESS="127.0.0.1"
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }

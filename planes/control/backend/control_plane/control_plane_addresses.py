@@ -3,29 +3,47 @@
 Every control-plane machine publishes two ports through its edge proxy
 (docs/architecture/network-requirements.md, R2; planes/control/frontend/edge/nginx.conf):
 
-- the **inference port** (``INFERENCE_PORT``, default 443): the inference API, and
+- the **inference port** (``API_HTTPS_PORT``, default 443): the inference API, and
   every inference node connection (joining, the management stream and file transfer,
   the inference API tunnel, metrics writes). The edge proxy terminates TLS for all of
   them, presenting one certificate that names the machine's addresses, and routes
   each request by its path;
-- the **control plane port** (``CONTROL_PLANE_PORT``, default 3443): the admin UI, the
+- the **control plane port** (``ADMIN_HTTPS_PORT``, default 3443): the admin UI, the
   control plane's API and MCP, over HTTPS.
 
 So an inference node needs exactly one fact per machine, its address, and every
 connection it opens goes to that address on the inference port. The URLs the control
-plane shows are built here from the address and the port, the port omitted when it is
-the scheme's default, so nothing anywhere keeps a second copy of an address that could
-disagree with the first.
+plane shows are built here from a machine's address and its port
+(``control_plane.control_plane_address``), the port omitted when it is the scheme's
+default, so nothing anywhere keeps a second copy of an address that could disagree with
+the first.
 """
 
 import ipaddress
+import re
 
 from fastapi import Request
 
-from control_plane.config import settings
-
 #: The port HTTPS clients dial when a URL names none.
 HTTPS_DEFAULT_PORT = 443
+
+
+#: One label of a host name: letters, digits, hyphens and underscores (DNS names no host
+#: with one, and local networks do), not starting or ending with a hyphen.
+_DNS_LABEL = re.compile(r"^(?!-)[A-Za-z0-9_-]{1,63}(?<!-)$")
+
+
+def is_hostname_or_ip_address(host: str) -> bool:
+    """Whether ``host`` is an IP address or a DNS hostname, and nothing else: the
+    install command pastes it into a shell that runs steps as root."""
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        return True
+    labels = host.removesuffix(".").split(".")
+    return len(host) <= 253 and all(_DNS_LABEL.match(label) for label in labels)
 
 
 def _bracketed(host: str) -> str:
@@ -46,21 +64,15 @@ def host_with_port(host: str, port: int) -> str:
     return f"{_bracketed(host)}:{port}"
 
 
-def inference_port_address(host: str) -> str:
-    """The address an inference node dials for every connection to this machine:
-    ``host``, with the inference port only when it is not 443."""
-    return host_with_port(host, settings.inference_port)
+def api_url(host: str, api_https_port: int) -> str:
+    """The inference API's URL for a client: the API owns the whole site, so its paths
+    (``/v1/...``) are appended to this."""
+    return f"https://{host_with_port(host, api_https_port)}"
 
 
-def inference_api_base_url(host: str) -> str:
-    """The inference API's base URL for a client on the inference port: the API owns
-    the whole site, so its paths (``/v1/...``) are appended to this."""
-    return f"https://{inference_port_address(host)}"
-
-
-def control_plane_ui_url(host: str) -> str:
-    """The admin UI on the control plane port."""
-    return f"https://{host_with_port(host, settings.control_plane_port)}"
+def admin_url(host: str, admin_https_port: int) -> str:
+    """The web UI, which the control plane's API and MCP share the port with."""
+    return f"https://{host_with_port(host, admin_https_port)}"
 
 
 def browser_origin_url(http_request: Request, path: str) -> str | None:

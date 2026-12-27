@@ -51,16 +51,15 @@ them, so they come from the places that know them:
   Machine-local: each control-plane machine runs its own detector, edge proxy and
   writer, and its certificates name its own addresses.
 - This machine's control-plane address for inference nodes in effect
-  (``control_plane.control_plane_address``: set for this machine on the Configuration
-  page, or detected), and every address this machine still announces during an
-  address change. Each machine has its own.
+  (``control_plane.control_plane_address``: NODE_CONNECT_ADDRESS of its config file, or
+  detected), and every address this machine still announces during an address change.
+  Each machine has its own.
+- This machine's API_ADDRESS on the inference API's certificate, and its ADMIN_ADDRESS,
+  else API_ADDRESS, on the control plane's.
 - The operator's additional certificate names (Configuration → Security → Certificates, Edit
   names; ``control_plane_settings.additional_certificate_names``), shared by every
   machine: a DNS name or a virtual IP for the UI, the API, the inference API and the
   inference nodes.
-
-The inference API's certificate also names the hosts of the API gateway's public and
-LAN base URLs from the Configuration page.
 
 Each machine's certificates name its own addresses under the shared endpoint names, so
 the writer looks up the certificate matching exactly its names and issues one when
@@ -119,7 +118,6 @@ import tempfile
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from cryptography import x509
 from pydantic import BaseModel, ConfigDict
@@ -209,7 +207,9 @@ class EdgeAddresses(BaseModel):
     #: address change the previous ones beside the address in effect, so a node that
     #: still dials one keeps passing the certificate check until it is retired.
     announced_control_plane_addresses: list[str] = []
-    api_gateway_hosts: list[str]
+    #: The machine's API_ADDRESS and ADMIN_ADDRESS, None when they are not set.
+    api_address: str | None = None
+    admin_address: str | None = None
     #: The operator's additional names (Configuration → Security → Certificates, Edit names), on
     #: the two certificates browsers and API clients see.
     additional_certificate_names: list[str] = []
@@ -234,9 +234,16 @@ def edge_subject_alternative_names(endpoint: str, addresses: EdgeAddresses) -> l
     ]
     additional = addresses.additional_certificate_names
     if endpoint == EDGE_INFERENCE_API_ENDPOINT:
-        names = [*machine, *addresses.api_gateway_hosts, *additional, *_LOOPBACK_NAMES]
+        names = [*machine, addresses.api_address, *additional, *_LOOPBACK_NAMES]
     elif endpoint == EDGE_CONTROL_PLANE_ENDPOINT:
-        names = [*machine, *additional, *_LOOPBACK_NAMES]
+        # Links to the web UI name the API's address when the machine has no
+        # ADMIN_ADDRESS (control_plane_address.admin_address_in_effect_of).
+        names = [
+            *machine,
+            addresses.admin_address or addresses.api_address,
+            *additional,
+            *_LOOPBACK_NAMES,
+        ]
     elif endpoint == TRANSPORT_ENDPOINT:
         return [TRANSPORT_ENDPOINT_URI]
     else:
@@ -260,15 +267,6 @@ def revoked_inference_node_serials_map(serial_numbers: Sequence[int]) -> str:
     return "".join(f"{serial} 1;\n" for serial in spelled)
 
 
-def _host_of(url: str | None) -> str | None:
-    if not url:
-        return None
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
-
-
 async def read_edge_addresses(
     database_session: AsyncSession, machine_addresses: list[str]
 ) -> EdgeAddresses:
@@ -285,25 +283,16 @@ async def read_edge_addresses(
             )
         )
     )
-    if control_plane_settings is None:
-        return EdgeAddresses(
-            machine_addresses=machine_addresses,
-            control_plane_address=management_address,
-            announced_control_plane_addresses=announced,
-            api_gateway_hosts=[],
-        )
     return EdgeAddresses(
         machine_addresses=machine_addresses,
         control_plane_address=management_address,
         announced_control_plane_addresses=announced,
-        api_gateway_hosts=_unique(
-            [
-                _host_of(control_plane_settings.api_gateway_public_base_url),
-                _host_of(control_plane_settings.api_gateway_lan_base_url),
-            ]
-        ),
+        api_address=settings.api_address,
+        admin_address=settings.admin_address,
         additional_certificate_names=list(
             control_plane_settings.additional_certificate_names or []
+            if control_plane_settings is not None
+            else []
         ),
     )
 

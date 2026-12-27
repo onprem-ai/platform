@@ -60,12 +60,15 @@ Options:
 // Update job variables, set by the container-admission-control when it starts the update
 // job the control plane asked for, never by hand.
 const (
-	updateJobTargetRelease  = "UPDATE_TARGET_RELEASE"
-	updateJobManifestSHA256 = "UPDATE_MANIFEST_SHA256"
-	updateJobRequestID      = "UPDATE_REQUEST_ID"
-	updateJobInstallDir     = "CONTROL_PLANE_INSTALL_DIRECTORY"
-	updateJobDataDirectory  = "CONTROL_PLANE_DATA_DIRECTORY"
-	updateJobDistribution   = "DISTRIBUTION_BASE_URL"
+	updateJobTargetRelease      = "UPDATE_TARGET_RELEASE"
+	updateJobManifestSHA256     = "UPDATE_MANIFEST_SHA256"
+	updateJobRequestID          = "UPDATE_REQUEST_ID"
+	updateJobInstallDir         = "CONTROL_PLANE_INSTALL_DIRECTORY"
+	updateJobDataDirectory      = "CONTROL_PLANE_DATA_DIRECTORY"
+	updateJobSoftwareReleaseURL = "SOFTWARE_RELEASE_URL"
+	// The container-admission-control of the release that is updated starts
+	// this release's job: releases before 5.11 name the URL so.
+	updateJobEarlierSoftwareReleaseURL = "DISTRIBUTION_BASE_URL"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
@@ -91,7 +94,7 @@ func runUpdateCommand(ctx context.Context, args []string, environment controlPla
 		return machineResult(err, "onprem-ai-ctl update", environment, stderr)
 	}
 	if *softwareReleaseURL == "" {
-		*softwareReleaseURL = controlplane.CurrentDistributionBaseURL(saved["DISTRIBUTION_BASE_URL"])
+		*softwareReleaseURL = controlplane.CurrentSoftwareReleaseURL(saved["SOFTWARE_RELEASE_URL"])
 		if *softwareReleaseURL == "" {
 			*softwareReleaseURL = environment.machine.distribution
 		}
@@ -225,6 +228,16 @@ var insideUpdateJobContainer = func() bool {
 	return false
 }
 
+// updateJobReleaseURL is the software release server the job was given; empty
+// when it was given none.
+func updateJobReleaseURL(getenv func(string) string) string {
+	named := getenv(updateJobSoftwareReleaseURL)
+	if named == "" {
+		named = getenv(updateJobEarlierSoftwareReleaseURL)
+	}
+	return controlplane.CurrentSoftwareReleaseURL(named)
+}
+
 func runUpdateJob(ctx context.Context, environment controlPlaneEnvironmentValues, stdout, stderr io.Writer) int {
 	// update-job is the program of the update job container, which the
 	// container-admission-control starts for the update the control plane requested.
@@ -271,7 +284,7 @@ func runUpdateJob(ctx context.Context, environment controlPlaneEnvironmentValues
 		return 1
 	}
 	inJob := true
-	softwareReleaseURL := controlplane.CurrentDistributionBaseURL(getenv(updateJobDistribution))
+	softwareReleaseURL := updateJobReleaseURL(getenv)
 	if softwareReleaseURL == "" {
 		softwareReleaseURL = environment.machine.distribution
 	}

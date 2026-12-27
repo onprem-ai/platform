@@ -56,7 +56,8 @@ def encryption_secret(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-async def session_factory(tmp_path, encryption_secret):
+async def session_factory(tmp_path, encryption_secret, monkeypatch):
+    monkeypatch.setattr(settings, "node_connect_address", ADDRESS)
     engine, sessions = await create_sqlite_sessions(tmp_path / "db.sqlite")
     await ensure_root(sessions)
     async with sessions() as database_session:
@@ -67,7 +68,7 @@ async def session_factory(tmp_path, encryption_secret):
                 api_gateway_lan_base_url_mode="automatic",
             )
         )
-        database_session.add(this_machine_row(mode="manual", address=ADDRESS))
+        database_session.add(this_machine_row())
         await database_session.commit()
     yield sessions
     await engine.dispose()
@@ -198,12 +199,10 @@ def test_a_weak_key_is_refused(authority) -> None:
 
 @pytest.mark.asyncio
 async def test_the_required_names_are_the_configured_addresses_and_never_loopback(
-    session_factory,
+    session_factory, monkeypatch
 ) -> None:
+    monkeypatch.setattr(settings, "api_address", "api.example.test")
     async with session_factory() as database_session:
-        settings_row = await database_session.get(ControlPlaneSettingsRow, 1)
-        settings_row.api_gateway_public_base_url = "https://api.example.test"
-        await database_session.commit()
         control_plane = await required_names(
             database_session, EDGE_CONTROL_PLANE_ENDPOINT, browser_address="127.0.0.1"
         )
@@ -439,25 +438,26 @@ _ROUTER_NAME = "platform-7066.___probe___-managed.example.test"
 _PRIVATE_LAN_ADDRESS = "10.0.0.234"
 
 
-async def _automatic_with_detected_lan_address(session_factory, machine_addresses_file) -> None:
+async def _with_a_detected_lan_address_only(
+    session_factory, machine_addresses_file, monkeypatch
+) -> None:
+    monkeypatch.setattr(settings, "node_connect_address", None)
     machine_addresses_file.write(_PRIVATE_LAN_ADDRESS, [_PRIVATE_LAN_ADDRESS])
     async with session_factory() as database_session:
         row = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
-        row.control_plane_address_mode = "automatic"
-        row.control_plane_address = None
         row.lan_address_detected = _PRIVATE_LAN_ADDRESS
         await database_session.commit()
 
 
 @pytest.mark.asyncio
 async def test_a_wildcard_certificate_installs_beside_a_private_address_detected_automatically(
-    session_factory, authority, tmp_path, machine_addresses_file
+    session_factory, authority, tmp_path, machine_addresses_file, monkeypatch
 ) -> None:
     """A managed machine behind a router: its certificate is a public wildcard, its own
     address a private one the control plane detected and nobody chose. No certificate
     authority signs a private address, so the install is not stopped for it; it says
     that inference nodes cannot connect through that address and how to name another."""
-    await _automatic_with_detected_lan_address(session_factory, machine_addresses_file)
+    await _with_a_detected_lan_address_only(session_factory, machine_addresses_file, monkeypatch)
     provisioned = tmp_path / "tls"
     _leaf, chain, key = authority.server_certificate([_WILDCARD])
     _write_provisioned(provisioned, chain, key)
@@ -469,23 +469,19 @@ async def test_a_wildcard_certificate_installs_beside_a_private_address_detected
     assert status == 0, message
     assert "in use" in message
     assert f"Inference nodes connect to {_PRIVATE_LAN_ADDRESS}" in message
-    assert "--control-plane-gateway-address" not in message
-    assert "Configuration → Network → Inference node endpoints" in message
+    assert "NODE_CONNECT_ADDRESS in the config file of cp-test-machine" in message
+    assert "sudo onprem-ai-ctl config apply" in message
 
 
 @pytest.mark.asyncio
-async def test_an_address_named_at_install_is_one_the_certificate_must_name(
-    session_factory, authority, tmp_path, machine_addresses_file
+async def test_a_chosen_address_for_inference_nodes_is_one_the_certificate_must_name(
+    session_factory, authority, tmp_path, machine_addresses_file, monkeypatch
 ) -> None:
-    """An address set by hand (under Configuration, or by a deployment's
-    CONTROL_PLANE_ADDRESS seed) is chosen, not guessed: a certificate that names it is accepted with no
-    warning about it, and one that does not is refused with the reason."""
+    """An address set in the config file is chosen, not guessed: a certificate that
+    names it is accepted with no warning about it, and one that does not is refused with
+    the reason and the setting's name."""
     machine_addresses_file.write(_PRIVATE_LAN_ADDRESS, [_PRIVATE_LAN_ADDRESS])
-    async with session_factory() as database_session:
-        row = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
-        row.control_plane_address_mode = "manual"
-        row.control_plane_address = _ROUTER_NAME
-        await database_session.commit()
+    monkeypatch.setattr(settings, "node_connect_address", _ROUTER_NAME)
     provisioned = tmp_path / "tls"
 
     _leaf, chain, key = authority.server_certificate([_WILDCARD])
@@ -503,72 +499,63 @@ async def test_an_address_named_at_install_is_one_the_certificate_must_name(
     )
     assert status == 1
     assert f"does not cover {_ROUTER_NAME}" in message
+    assert "NODE_CONNECT_ADDRESS in the config file of cp-test-machine" in message
 
 
 @pytest.mark.asyncio
 async def test_the_detected_address_is_not_a_required_name(
-    session_factory, machine_addresses_file
+    session_factory, machine_addresses_file, monkeypatch
 ) -> None:
-    await _automatic_with_detected_lan_address(session_factory, machine_addresses_file)
+    await _with_a_detected_lan_address_only(session_factory, machine_addresses_file, monkeypatch)
     async with session_factory() as database_session:
         names = await required_names(database_session, EDGE_INFERENCE_API_ENDPOINT)
     assert [name.name for name in names] == []
 
 
 @pytest.mark.asyncio
-async def test_before_the_first_start_the_installer_address_is_the_one_required(
-    tmp_path, encryption_secret, authority, monkeypatch, machine_addresses_file
+@pytest.mark.parametrize(
+    ("setting", "required_by"),
+    [
+        ("node_connect_address", {EDGE_INFERENCE_API_ENDPOINT, EDGE_CONTROL_PLANE_ENDPOINT}),
+        ("api_address", {EDGE_INFERENCE_API_ENDPOINT}),
+        ("admin_address", {EDGE_CONTROL_PLANE_ENDPOINT}),
+    ],
+)
+async def test_before_the_first_start_the_config_files_addresses_are_the_ones_required(
+    tmp_path,
+    encryption_secret,
+    authority,
+    monkeypatch,
+    machine_addresses_file,
+    setting: str,
+    required_by: set[str],
 ) -> None:
     """The installer's certificate check runs before the control plane's first start,
-    when no settings row exists yet: the address the installer named
-    (CONTROL_PLANE_ADDRESS) is then the address in effect, and the certificate must
-    name it."""
+    when the machine has no row yet: the config file's addresses are then the ones in
+    effect, each on the port its clients use."""
     machine_addresses_file.write(_PRIVATE_LAN_ADDRESS, [_PRIVATE_LAN_ADDRESS])
-    monkeypatch.setattr(settings, "control_plane_address", _ROUTER_NAME)
+    monkeypatch.setattr(settings, setting, _ROUTER_NAME)
     engine, sessions = await create_sqlite_sessions(tmp_path / "first-start.sqlite")
     try:
         await ensure_root(sessions)
+        async with sessions() as database_session:
+            for endpoint in (EDGE_INFERENCE_API_ENDPOINT, EDGE_CONTROL_PLANE_ENDPOINT):
+                names = await required_names(database_session, endpoint)
+                expected = [_ROUTER_NAME] if endpoint in required_by else []
+                assert [name.name for name in names] == expected
+
         provisioned = tmp_path / "tls"
         _leaf, chain, key = authority.server_certificate([_WILDCARD])
         _write_provisioned(provisioned, chain, key)
         status, message = await check_provisioned(sessions, provisioned, [_PRIVATE_LAN_ADDRESS])
         assert status == 0, message
-        assert "Inference nodes connect to" not in message
 
         _leaf, chain, key = authority.server_certificate(["other.example.test"])
         _write_provisioned(provisioned, chain, key)
         status, message = await check_provisioned(sessions, provisioned, [_PRIVATE_LAN_ADDRESS])
         assert status == 1
         assert f"does not cover {_ROUTER_NAME}" in message
-    finally:
-        await engine.dispose()
-
-
-@pytest.mark.asyncio
-async def test_before_the_first_start_the_public_base_url_alone_requires_its_host_on_the_inference_port(
-    tmp_path, encryption_secret, authority, monkeypatch, machine_addresses_file
-) -> None:
-    """The API gateway public base URL is for API clients: before the first start its
-    host is a name the certificate on the inference port must cover, and not a
-    control-plane address for inference nodes (each machine has its own)."""
-    machine_addresses_file.write(_PRIVATE_LAN_ADDRESS, [_PRIVATE_LAN_ADDRESS])
-    monkeypatch.setattr(settings, "control_plane_address", None)
-    monkeypatch.setattr(settings, "api_gateway_public_base_url", f"https://{_ROUTER_NAME}")
-    engine, sessions = await create_sqlite_sessions(tmp_path / "first-start.sqlite")
-    try:
-        await ensure_root(sessions)
-        async with sessions() as database_session:
-            inference_api = await required_names(database_session, EDGE_INFERENCE_API_ENDPOINT)
-            control_plane = await required_names(database_session, EDGE_CONTROL_PLANE_ENDPOINT)
-        assert [name.name for name in inference_api] == [_ROUTER_NAME]
-        assert [name.name for name in control_plane] == []
-
-        provisioned = tmp_path / "tls"
-        _leaf, chain, key = authority.server_certificate(["other.example.test"])
-        _write_provisioned(provisioned, chain, key)
-        status, message = await check_provisioned(sessions, provisioned, [_PRIVATE_LAN_ADDRESS])
-        assert status == 1
-        assert f"does not cover {_ROUTER_NAME}" in message
+        assert setting.upper() in message
     finally:
         await engine.dispose()
 

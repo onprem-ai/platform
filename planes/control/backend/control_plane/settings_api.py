@@ -5,8 +5,8 @@ import ssl
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
-from typing import cast, Annotated, Literal
-from urllib.parse import urlsplit, urlunsplit
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -25,28 +25,26 @@ from control_plane.audit_refusals import audited
 from control_plane.atomicity import insert_if_absent
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
-from control_plane.config import normalize_api_gateway_base_url, settings
+from control_plane.config import settings
 from control_plane.control_plane_address_change import (
     ControlPlaneAddressChange,
     node_endpoint,
     read_address_change,
-    retire_previous_endpoints_when_reached,
 )
-from control_plane.control_plane_addresses import inference_api_base_url
-from control_plane.control_plane_instances import set_control_plane_address_endpoint
+from control_plane.control_plane_addresses import api_url
 from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports import record_error_report
 from control_plane.feature_flags import BETA_FEATURES, BETA_FEATURES_LOCATION, beta_feature_named
 from control_plane.control_plane_address import (
-    ControlPlaneAddress,
     ControlPlaneAddressMode,
     address_in_effect_of,
+    config_file_addresses_of,
     every_machine,
     inference_port_of,
-    machine_by_id,
+    lan_addresses_of,
+    where_to_set,
 )
-from control_plane.machine_addresses import MachineAddressesUnavailable, read_machine_addresses
 from control_plane.log_expectations import log_expected_exception
 from control_plane.model_weights import announce_desired_state_change
 from control_plane.models import ControlPlaneNodeRow, ControlPlaneSettingsRow, InferenceNodeRow
@@ -75,14 +73,6 @@ from control_plane.api_gateway_health import (
 from control_plane.trusted_certificate_authorities import OPERATOR_FOLDER
 
 _SETTINGS_KEY = 1
-
-#: The two ways the API gateway LAN base URL is determined. 'automatic': the
-#: inference port on this machine's own network address, which the
-#: machine-address-detector service detects (control_plane.machine_addresses), once
-#: the gateway answered its /healthz (control_plane.api_gateway_health). 'manual':
-#: the operator's stored statement. One name for the concept everywhere -- the
-#: database column, the API fields, and the Configuration page's checkbox.
-ApiGatewayLanBaseUrlMode = Literal["automatic", "manual"]
 
 config_router = APIRouter(prefix="/api/config", tags=["config"])
 gateway_router = APIRouter(prefix="/api/gateway", tags=["gateway"])
@@ -137,108 +127,52 @@ class SystemConfig(BaseModel):
         return channel
 
 
-class ApiGatewayEndpointsConfig(BaseModel):
-    """The base URLs clients use to reach the API gateway.
+class ControlPlaneMachineApiUrls(BaseModel):
+    """The URLs API clients reach one control-plane machine's inference API at."""
 
-    The public URL is the one an operator fronts with DNS and TLS for clients
-    outside their network; the LAN URL is the one for clients on the same
-    network. The public URL is always an operator statement. The LAN URL is
-    detected by the control plane when its mode is 'automatic' (nothing is stored)
-    and an operator statement when the mode is 'manual'.
-    """
-
-    # Defaults, not required fields: an omitted field is "leave it as stored", which
-    # only ``exclude_unset`` can tell apart from an explicit null ("reset it"). With
-    # required fields, a caller saving one URL would have to restate the other.
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    api_gateway_public_base_url: str | None = Field(
-        default=None,
+    control_plane_node_id: uuid.UUID
+    #: The machine's hostname, as it reported it when it last registered.
+    hostname: str
+    api_url: str | None = Field(
         description=(
-            "The absolute http:// or https:// base URL clients outside the operator's "
-            "network use to reach the API gateway (the one fronted with DNS and TLS), "
-            "without credentials, query, or fragment; a trailing slash is removed. "
-            "Omit to keep the stored value; null or an empty string clears it."
-        ),
-    )
-    api_gateway_lan_base_url: str | None = Field(
-        default=None,
-        description=(
-            "The absolute http:// or https:// base URL clients on the same network "
-            "use to reach the API gateway, without credentials, query, or fragment. "
-            "Accepted only when the LAN URL mode is, or becomes, 'manual'; a non-null "
-            "value while the mode is 'automatic' is refused. Omit to keep the stored "
-            "value; null clears it."
-        ),
-    )
-    api_gateway_lan_base_url_mode: ApiGatewayLanBaseUrlMode | None = Field(
-        default=None,
-        description=(
-            "How the API gateway LAN base URL is determined. 'automatic': the control "
-            "plane detects it from this machine's own network address (the inference "
-            "port on it), once the API gateway answers; no URL is stored and switching "
-            "to it clears a stored LAN URL. 'manual': the api_gateway_lan_base_url the "
-            "operator states is used. "
-            "Omit to keep the stored mode."
-        ),
-    )
-
-
-_PUBLIC_URL_LABEL = "The API gateway public base URL"
-_LAN_URL_LABEL = "The API gateway LAN base URL"
-
-
-_CLEAR_DETECTION_ADVICE = (
-    "clear 'Detect the LAN URL automatically' on the Configuration page and enter the "
-    "LAN URL manually"
-)
-
-
-async def _api_gateway_lan_base_url_detected() -> tuple[str | None, str | None]:
-    """The LAN base URL 'automatic' mode detects, or why there is none.
-
-    It is the inference port, over HTTPS, on this machine's own network address: the
-    address the machine-address-detector service found as the source of the machine's
-    default route (``control_plane.machine_addresses``). The port is omitted when it is
-    443 (``control_plane.control_plane_addresses``). The address a browser opened the
-    page on is never used: the admin UI may be reached under a public name that is no
-    LAN address at all.
-    """
-    try:
-        detected = await read_machine_addresses()
-    except MachineAddressesUnavailable as exc:
-        return None, f"{exc} Until then, {_CLEAR_DETECTION_ADVICE}."
-    if detected.lan_address is None:
-        return None, (
-            "This machine has no network address other networks reach it on (no default "
-            "route), so there is no LAN URL to detect. Connect the machine to its "
-            f"network, or {_CLEAR_DETECTION_ADVICE}."
+            "The URL on the address an administrator chose for API clients (API_ADDRESS "
+            "in the machine's config file). Null when none is set: clients then use "
+            "lan_api_urls."
         )
-    return inference_api_base_url(detected.lan_address), None
+    )
+    lan_api_urls: list[str] = Field(
+        description=(
+            "The URLs on the network addresses the machine detected on its own, the one "
+            "of its default route first. Empty when none was detected; the reason is in "
+            "lan_api_urls_unavailable_reason."
+        )
+    )
+    lan_api_urls_unavailable_reason: str | None
 
 
 class GatewayEndpoints(BaseModel):
-    """The API gateway's client-facing base URLs and how the LAN one is determined.
-
-    Field names match the settings keys exactly, so one concept -- the API gateway's
-    LAN base URL -- has one name from the database column to the browser.
-    ``api_gateway_lan_base_url`` is the operator's manual statement, present only in
-    'manual' mode; in 'automatic' mode the control plane detects
-    ``api_gateway_lan_base_url_detected`` from this machine's own network address,
-    once it checked that the API gateway answers.
-    """
+    """The URLs API clients reach the inference API at, for every control-plane machine."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    api_gateway_lan_base_url: str | None
-    api_gateway_lan_base_url_mode: ApiGatewayLanBaseUrlMode
-    api_gateway_public_base_url: str | None
-    #: 'automatic' mode's LAN URL: the inference API on this machine's own network
-    #: address, once the API gateway answered its health check.
-    #: NULL when there is none (also in 'manual' mode), and then, in 'automatic' mode,
-    #: the reason in operator terms is in the next field.
-    api_gateway_lan_base_url_detected: str | None
-    api_gateway_lan_base_url_detection_unavailable_reason: str | None
+    control_plane_machines: list[ControlPlaneMachineApiUrls] = Field(
+        description="Every control-plane machine, by hostname. Each serves the same models."
+    )
+    api_url_for_examples: str | None = Field(
+        description=(
+            "The one of these URLs to put into an example or a client's settings: the "
+            "first machine's api_url, or without one the first machine's first LAN URL. "
+            "Null when there is no URL at all."
+        )
+    )
+    api_gateway_not_running_reason: str | None = Field(
+        description=(
+            "Why requests to these URLs fail now, when the API gateway of the machine "
+            "that answered does not run; null while it runs."
+        )
+    )
 
 
 async def _read_settings(session: AsyncSession) -> ControlPlaneSettingsRow | None:
@@ -261,9 +195,6 @@ async def _get_or_create_settings(session: AsyncSession) -> ControlPlaneSettings
         row = ControlPlaneSettingsRow(
             singleton_key=_SETTINGS_KEY,
             timezone="UTC",
-            api_gateway_public_base_url=None,
-            api_gateway_lan_base_url=None,
-            api_gateway_lan_base_url_mode="automatic",
             beta_features_enabled=[],
         )
         session.add(row)
@@ -317,188 +248,13 @@ async def update_system_config(
     return body
 
 
-@config_router.get("/api-gateway-endpoints", **shared_with_agents())
-async def get_api_gateway_endpoints_config(
-    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> ApiGatewayEndpointsConfig:
-    """Read the stored API gateway base URLs clients use: the public URL, the LAN URL,
-    and whether the LAN URL is detected automatically or stated manually.
-
-    Read only; any signed-in user may call it. Nothing stored answers null URLs and
-    'automatic' mode. Change them with PUT /api/config/api-gateway-endpoints.
-    """
-    row = await _read_settings(session)
-    return _endpoints_config_of(row)
-
-
-@config_router.put("/api-gateway-endpoints", **admin_ui())
-async def update_api_gateway_endpoints_config(
-    body: ApiGatewayEndpointsConfig,
-    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> ApiGatewayEndpointsConfig:
-    """Store the fields the request names; leave the others as they are.
-
-    A field the body omits keeps its stored value; a field the body sets to ``null``
-    resets it. ``exclude_unset`` is what tells those two apart, and it is the difference
-    between saving one URL and blanking the other. The Configuration page always sends
-    the mode, but a caller saving one field must not silently clear the other.
-
-    The LAN URL mode and value move together: 'automatic' stores no URL (the control
-    plane detects it), so naming a non-null LAN URL while the mode is -- or becomes --
-    'automatic' is refused with the reason, and switching to 'automatic' clears the
-    stored manual statement.
-
-    These URLs are for API clients only: inference nodes dial each control-plane
-    machine's own address (PUT /api/config/inference-node-endpoints), so a changed URL
-    moves no inference node.
-    """
-    existing_row = await _read_settings(session)
-    if body.api_gateway_lan_base_url_mode is not None:
-        resulting_mode = body.api_gateway_lan_base_url_mode
-    elif existing_row is not None:
-        resulting_mode = existing_row.api_gateway_lan_base_url_mode
-    else:
-        resulting_mode = "automatic"
-    try:
-        named = body.model_dump(exclude_unset=True)
-        if named.get("api_gateway_lan_base_url") is not None and resulting_mode == "automatic":
-            raise ValueError(
-                "The API gateway LAN base URL cannot be stored while the LAN URL is "
-                "detected automatically. Clear 'Detect the LAN URL automatically' on "
-                "the Configuration page and enter the URL there, or send "
-                "api_gateway_lan_base_url_mode='manual' with the URL."
-            )
-        if "api_gateway_public_base_url" in named:
-            named["api_gateway_public_base_url"] = normalize_api_gateway_base_url(
-                named["api_gateway_public_base_url"], field_label=_PUBLIC_URL_LABEL
-            )
-        if "api_gateway_lan_base_url" in named:
-            named["api_gateway_lan_base_url"] = normalize_api_gateway_base_url(
-                named["api_gateway_lan_base_url"], field_label=_LAN_URL_LABEL
-            )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-    try:
-        row = await _get_or_create_settings(session)
-        for field_name, value in named.items():
-            setattr(row, field_name, value)
-        if resulting_mode == "automatic":
-            # There is no manual statement to keep in automatic mode, and a stored
-            # value would be dead data a later switch to 'manual' would resurrect.
-            row.api_gateway_lan_base_url = None
-        row.api_gateway_lan_base_url_mode = resulting_mode
-        await session.commit()
-    except Exception as exc:
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store the API gateway endpoints ({type(exc).__name__}): {exc}",
-        ) from exc
-    return _endpoints_config_of(row)
-
-
-def _endpoints_config_of(row: ControlPlaneSettingsRow | None) -> ApiGatewayEndpointsConfig:
-    return ApiGatewayEndpointsConfig(
-        api_gateway_public_base_url=(
-            row.api_gateway_public_base_url if row is not None else None
-        ),
-        api_gateway_lan_base_url=(row.api_gateway_lan_base_url if row is not None else None),
-        api_gateway_lan_base_url_mode=cast(
-            ApiGatewayLanBaseUrlMode,
-            row.api_gateway_lan_base_url_mode if row is not None else "automatic",
-        ),
-    )
-
-
 # --------------------------------------------------------------------------------------
 # The node-facing endpoints: the address inference nodes use to reach each control-plane
-# machine. Detected (the machine's own network address) or stated by the operator, per
-# machine, decided in control_plane.control_plane_address, and pushed to every node on
-# the topology. The environment variable CONTROL_PLANE_ADDRESS is an installation-time
-# seed, adopted once at the machine's first registration and never read again. Every
-# inference node connection goes to a machine's address on its inference port, so the
-# inference API tunnel and metrics URLs are derived from it
-# (control_plane.control_plane_addresses), never stored.
+# machine, decided in control_plane.control_plane_address (NODE_CONNECT_ADDRESS of the
+# machine's config file, or its detected network address), and pushed to every node on
+# the topology. Every inference node connection goes to a machine's address on its
+# inference port (control_plane.control_plane_addresses).
 # --------------------------------------------------------------------------------------
-
-_MANAGEMENT_ADDRESS_LABEL = "The control-plane address for inference nodes"
-
-
-def _normalize_control_plane_address(value: str | None) -> str | None:
-    if value is None:
-        return None
-    address = value.strip()
-    if not address:
-        return None
-    if "://" in address or "/" in address or " " in address or address.startswith("["):
-        raise ValueError(
-            f"{_MANAGEMENT_ADDRESS_LABEL} must be a hostname or IP address without a "
-            "port, path, or scheme; the control plane's inference port is added wherever "
-            "the address is shown"
-        )
-    if ":" in address:
-        try:
-            ipaddress.IPv6Address(address)
-        except ValueError as exc:
-            raise ValueError(
-                f"{_MANAGEMENT_ADDRESS_LABEL} must be a hostname or IP address without a "
-                "port, path, or scheme; the control plane's inference port is added "
-                "wherever the address is shown"
-            ) from exc
-    return address
-
-
-class InferenceNodeEndpointsConfig(BaseModel):
-    """How one control-plane machine's address for inference nodes is determined, and
-    its manual address.
-
-    Field names match the columns exactly, one concept one name from the database
-    column to the Configuration page. The mode and the address are defaults, not
-    required fields: an omitted field is "leave it as stored", which only
-    ``exclude_unset`` can tell apart from an explicit null.
-    """
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    control_plane_node_id: uuid.UUID = Field(
-        # A UUID arrives as a JSON string: parsed here, never coerced from another type.
-        strict=False,
-        description=(
-            "The control-plane machine whose address this changes, as listed in "
-            "control_plane_machines by GET /api/config/inference-node-endpoints. Every "
-            "other machine keeps its own address."
-        ),
-    )
-    control_plane_address_mode: ControlPlaneAddressMode | None = Field(
-        default=None,
-        description=(
-            "How this machine's control-plane address for inference nodes is "
-            "determined. 'automatic': the machine's own network address, detected on "
-            "the machine; no address is stored, and switching to it clears a stored "
-            "one. 'manual': the control_plane_address the operator states. Omit to keep "
-            "the stored mode."
-        ),
-    )
-    control_plane_address: str | None = Field(
-        default=None,
-        description=(
-            "The hostname or IP address inference nodes use to connect to this "
-            "control-plane machine, without port, path, or scheme (the machine's "
-            "inference port is added, omitted when it is 443). Every inference node "
-            "connection to this machine goes there: joining, the management stream, "
-            "the inference API tunnel, and metrics. A changed address is announced beside "
-            "the previous one, which stays in use until every inference node reaches the "
-            "new one (address_change in the answer). Accepted only when the mode is, or "
-            "becomes, 'manual'; a non-null value while the mode is 'automatic' is "
-            "refused. Omit to keep the stored value; null or empty clears it, which "
-            "retires the machine's addresses on purpose."
-        ),
-    )
 
 
 class ControlPlaneMachineEndpoint(BaseModel):
@@ -511,7 +267,8 @@ class ControlPlaneMachineEndpoint(BaseModel):
     #: The machine's hostname, as it reported it when it last registered.
     hostname: str
     control_plane_address_mode: ControlPlaneAddressMode
-    #: The operator's manual address; NULL in 'automatic' mode.
+    #: The address an administrator chose, NODE_CONNECT_ADDRESS in the machine's config
+    #: file; NULL in 'automatic' mode, without that setting.
     control_plane_address: str | None
     #: 'automatic' mode's address: the machine's own network address, as the machine
     #: last reported it. NULL in 'manual' mode, and when none could be detected (the
@@ -569,8 +326,8 @@ def only_this_machine_reaches(address: str | None) -> str | None:
     return (
         f"{address} is this machine's own loopback address: only an inference node on "
         "this machine can connect to it. Before adding an inference node on another "
-        "machine, set an address that machine reaches under Configuration → Network → "
-        "Inference node endpoints."
+        "machine, set an address that machine reaches: "
+        f"{where_to_set('NODE_CONNECT_ADDRESS', 'this machine')}."
     )
 
 
@@ -639,24 +396,14 @@ async def _inference_node_endpoints_view(
 async def ensure_control_plane_settings(
     database_sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Create the control-plane settings row at startup, adopting the
-    installation-time seed.
-
-    One environment value reaches the row, and only here, only at its creation: the
-    API gateway's public base URL seed (API_GATEWAY_PUBLIC_BASE_URL). After the first
-    boot the row is authoritative and the seed is never read again -- the software
-    update channel follows the same ruling. An existing row is left exactly as it is, so
-    an upgrading deployment keeps its stored choices, and the Configuration page is
-    where they become choices. (Each machine's address seed, CONTROL_PLANE_ADDRESS,
-    reaches the machine's own row when it first registers:
-    ``control_plane_instances.new_machine_row_values``.)
+    """Create the control-plane settings row at startup. An existing row is left
+    exactly as it is.
 
     Self-guarding, on purpose, the same ruling as the default catalog's
     seeding: startup does not depend on this row existing. A row that cannot
-    be created at startup is created by the first settings save instead --
-    without adopting the seed, which is never read again after the first
-    boot -- and the complete reason is logged here, the database being the
-    one the control plane already requires for everything else.
+    be created at startup is created by the first settings save instead, and the
+    complete reason is logged here, the database being the one the control plane
+    already requires for everything else.
     """
     try:
         async with database_sessions() as database_session:
@@ -668,7 +415,6 @@ async def ensure_control_plane_settings(
                     "timezone": "UTC",
                     "software_update_channel": "stable",
                     "api_gateway_lan_base_url_mode": "automatic",
-                    "api_gateway_public_base_url": settings.api_gateway_public_base_url,
                     "beta_features_enabled": [],
                 },
             )
@@ -677,8 +423,7 @@ async def ensure_control_plane_settings(
     except Exception as exc:
         log_expected_exception(
             "Ensuring the control-plane settings row failed (%s): %s; the row "
-            "is created by the first settings save instead, and the "
-            "installation-time seed is not adopted",
+            "is created by the first settings save instead",
             type(exc).__name__,
             exc,
         )
@@ -693,140 +438,12 @@ async def get_inference_node_endpoints(
     determined, the address in effect, and an address change in progress.
 
     In 'automatic' mode a machine's address is its own network address, detected on
-    the machine; with none, the reason is answered instead. In 'manual' mode it is the
-    stored address. The address this request reached the control plane on plays no
-    part. Read only; any signed-in user may call it. Change one machine's address with
-    PUT /api/config/inference-node-endpoints.
+    the machine; with none, the reason is answered instead. In 'manual' mode it is
+    NODE_CONNECT_ADDRESS of the machine's config file, where it is changed. The address
+    this request reached the control plane on plays no part. Read only; any signed-in
+    user may call it.
     """
     return await _inference_node_endpoints_view(session)
-
-
-@config_router.put("/inference-node-endpoints", **admin_ui(audited("settings.inference-node-endpoints.update")))
-async def update_inference_node_endpoints(
-    body: InferenceNodeEndpointsConfig,
-    request: Request,
-    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> InferenceNodeEndpointsView:
-    """Store one control-plane machine's address mode and manual address, the fields
-    the request names; leave the others, and every other machine, as they are.
-
-    An omitted field keeps its stored value; ``null`` clears it. The mode and the
-    address move together: 'automatic' stores no address, so naming a non-null address
-    while the mode is -- or becomes -- 'automatic' is refused with the reason, and
-    switching to 'automatic' clears the stored address. An unknown machine is refused
-    with 404. The machine announces its new address beside the one inference nodes use
-    now: at once when this request reached that machine, otherwise at its next
-    heartbeat (within 10 seconds), and its certificates name it from the certificate
-    writer's next pass. The previous address is retired once every inference node
-    reaches the new one. Answers every machine, as the read does.
-    """
-    try:
-        named = body.model_dump(exclude_unset=True)
-        named.pop("control_plane_node_id", None)
-        if "control_plane_address" in named:
-            named["control_plane_address"] = _normalize_control_plane_address(
-                named["control_plane_address"]
-            )
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=str(exc),
-        ) from exc
-    machine = await machine_by_id(session, body.control_plane_node_id)
-    if machine is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=(
-                f"No control-plane machine {body.control_plane_node_id} is registered. "
-                "Read the machines under Configuration → Network → Inference node "
-                "endpoints (GET /api/config/inference-node-endpoints) and use one of "
-                "their control_plane_node_id values."
-            ),
-        )
-    if body.control_plane_address_mode is not None:
-        resulting_mode = body.control_plane_address_mode
-    elif machine.control_plane_address_mode == "manual":
-        resulting_mode = "manual"
-    else:
-        resulting_mode = "automatic"
-    if named.get("control_plane_address") is not None and resulting_mode == "automatic":
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=(
-                f"{_MANAGEMENT_ADDRESS_LABEL} of {machine.hostname} cannot be stored while "
-                "it is detected automatically. Clear 'Detect automatically' for this "
-                "machine under Configuration → Network → Inference node endpoints and "
-                "enter the address there, or send control_plane_address_mode='manual' "
-                "with the address."
-            ),
-        )
-    # The audit record joins this transaction.
-    await record_audit(
-        session,
-        action="settings.inference-node-endpoints.update",
-        trigger=AuditTrigger(
-            kind="api",
-            context={
-                "method": "PUT",
-                "route": "/api/config/inference-node-endpoints",
-                "request_id": str(uuid.uuid4()),
-            },
-        ),
-        actor=UserActor.of(_user),
-        parameters={"control_plane_node_id": str(machine.control_plane_node_id), **named},
-        outcome="succeeded",
-    )
-    this_machine_saved = machine.control_plane_node_id == settings.control_plane_node_id
-    moved = False
-    try:
-        if "control_plane_address" in named:
-            machine.control_plane_address = named["control_plane_address"]
-        if resulting_mode == "automatic":
-            # There is no manual statement to keep in automatic mode, and a stored
-            # value would be dead data a later switch to 'manual' would resurrect.
-            machine.control_plane_address = None
-        machine.control_plane_address_mode = resulting_mode
-        if this_machine_saved:
-            # Only the machine itself writes its endpoint rows: they name its own
-            # inference port, and its certificates follow them. Another machine
-            # follows its new setting at its next heartbeat.
-            moved = await _move_management_endpoint(session, address_in_effect_of(machine))
-        await session.commit()
-    except Exception as exc:
-        await session.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to store the inference node endpoints ({type(exc).__name__}): {exc}",
-        ) from exc
-    if moved:
-        await announce_desired_state_change_to_every_inference_node(request, session)
-    return await _inference_node_endpoints_view(session)
-
-
-async def _move_management_endpoint(
-    session: AsyncSession, in_effect: ControlPlaneAddress
-) -> bool:
-    """Move this machine's endpoint rows to the address in effect; answers whether they
-    moved.
-
-    The new address gets its endpoint row beside the ones the inference nodes use now.
-    Those are retired at once when no inference node has to confirm it can reach the new
-    address (none is registered, or each one already reported a passed check of it), and
-    otherwise at the heartbeat after the last one did
-    (``control_plane.control_plane_address_change``).
-
-    An automatic address that could not be detected (the detector's file is missing,
-    for example while the service restarts) leaves the rows as they are, as the
-    heartbeat does: the nodes keep the address they know. Only a deliberate manual
-    'no address' retires them."""
-    if in_effect.address is None and in_effect.mode == "automatic":
-        return False
-    moved = await set_control_plane_address_endpoint(session, in_effect.address)
-    if in_effect.address is None:
-        return moved
-    retired = await retire_previous_endpoints_when_reached(session, in_effect.address)
-    return moved or retired
 
 
 async def announce_desired_state_change_to_every_inference_node(
@@ -1868,7 +1485,7 @@ def _outbound_destinations() -> tuple[tuple[OutboundDestinationName, str, str], 
     """The table of outside destinations, read at each use so a test can point the
     settings at its own addresses."""
     return (
-        ("software-release-server", "the software release server", settings.distribution_base_url),
+        ("software-release-server", "the software release server", settings.software_release_url),
         ("license-server", "the license server", settings.license_server_entitlement_url),
         ("model-storage", "the model storage", settings.model_storage_api_url),
     )
@@ -2286,42 +1903,55 @@ async def check_outbound_proxy_destinations(
     )
 
 
+def _machine_api_urls(machine: ControlPlaneNodeRow) -> ControlPlaneMachineApiUrls:
+    configured = config_file_addresses_of(machine)
+    port = configured.api_https_port
+    lan_addresses = lan_addresses_of(machine)
+    reason: str | None = None
+    if port is None:
+        reason = (
+            f"{machine.hostname} has not reported its addresses yet. It does when its "
+            "control plane is updated to this release and started."
+        )
+    elif not lan_addresses:
+        reason = address_in_effect_of(machine).unavailable_reason or (
+            machine.lan_address_detection_unavailable_reason
+        )
+    return ControlPlaneMachineApiUrls(
+        control_plane_node_id=machine.control_plane_node_id,
+        hostname=machine.hostname,
+        api_url=(
+            api_url(configured.api_address, port)
+            if configured.api_address is not None and port is not None
+            else None
+        ),
+        lan_api_urls=(
+            [api_url(address, port) for address in lan_addresses] if port is not None else []
+        ),
+        lan_api_urls_unavailable_reason=reason,
+    )
+
+
 @gateway_router.get("/endpoints", **admin_ui(shared_with_agents()))
 async def get_gateway_endpoints(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
     health_client: Annotated[AsyncHttpClient, Depends(get_api_gateway_health_client)],
 ) -> GatewayEndpoints:
-    """Read the API gateway's client-facing base URLs: the public URL, the LAN URL and
-    its mode, and in 'automatic' mode the detected LAN URL: the inference API on this
-    machine's own network address, once the API gateway answered its health check (or
-    why there is none). The address this request reached the control plane on plays no
-    part.
+    """Read the URLs API clients use, for every control-plane machine: the one on the
+    address an administrator chose, and the ones on the machine's own network addresses.
 
-    Read only; any signed-in user may call it. In 'automatic' mode
-    api_gateway_lan_base_url is null and the detection is in
-    api_gateway_lan_base_url_detected. Change the URLs with
-    PUT /api/config/api-gateway-endpoints.
+    Read only; any signed-in user may call it. The address this request reached the
+    control plane on plays no part. The chosen address and the port are API_ADDRESS and
+    API_HTTPS_PORT in each machine's config file.
     """
-    row = await _read_settings(session)
-    mode = cast(
-        ApiGatewayLanBaseUrlMode,
-        row.api_gateway_lan_base_url_mode if row is not None else "automatic",
-    )
-    detected: str | None = None
-    unavailable_reason: str | None = None
-    if mode == "automatic":
-        detected, unavailable_reason = await _api_gateway_lan_base_url_detected()
-        if detected is not None:
-            unavailable_reason = await api_gateway_not_running_reason(health_client)
-            if unavailable_reason is not None:
-                detected = None
+    machines = [_machine_api_urls(machine) for machine in await every_machine(session)]
+    candidates = [
+        *(machine.api_url for machine in machines),
+        *(url for machine in machines for url in machine.lan_api_urls),
+    ]
     return GatewayEndpoints(
-        api_gateway_lan_base_url=(row.api_gateway_lan_base_url if row is not None else None),
-        api_gateway_lan_base_url_mode=mode,
-        api_gateway_public_base_url=(
-            row.api_gateway_public_base_url if row is not None else None
-        ),
-        api_gateway_lan_base_url_detected=detected,
-        api_gateway_lan_base_url_detection_unavailable_reason=unavailable_reason,
+        control_plane_machines=machines,
+        api_url_for_examples=next((url for url in candidates if url is not None), None),
+        api_gateway_not_running_reason=await api_gateway_not_running_reason(health_client),
     )

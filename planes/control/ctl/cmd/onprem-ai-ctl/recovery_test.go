@@ -59,14 +59,14 @@ func TestRecoveryRunsTheControlPlanesOwnCommandInTheInstalledStack(t *testing.T)
 	compose.answer = "Open this link in a browser. It works one time, for 15 minutes:\n\nhttps://10.0.4.10:3443/recovery#token=___probe___\n"
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"recovery", "sign-in-link", "--username", "___probe___-admin", "--control-plane-admin-address", "10.0.4.10:3443"},
+	code := run([]string{"recovery", "sign-in-link", "--username", "___probe___-admin", "--admin-address", "10.0.4.10"},
 		environment, strings.NewReader(""), &stdout, &stderr)
 
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
 	want := []string{"python", "-m", "control_plane.recovery",
-		"sign-in-link", "--username", "___probe___-admin", "--control-plane-admin-address", "10.0.4.10:3443"}
+		"sign-in-link", "--username", "___probe___-admin", "--admin-address", "10.0.4.10"}
 	if compose.service != "backend" || strings.Join(compose.command, " ") != strings.Join(want, " ") {
 		t.Fatalf("the backend ran %s %v, want backend %v", compose.service, compose.command, want)
 	}
@@ -186,7 +186,8 @@ func TestRemovedRecoveryNamesAreRefusedWithTheirReplacement(t *testing.T) {
 	}{
 		{[]string{"recovery", "status"}, "onprem-ai-ctl recovery show-sign-in"},
 		{[]string{"recovery", "api-key", "--username", "x", "--name", "y"}, "onprem-ai-ctl api-key create --bypass-sign-in"},
-		{[]string{"recovery", "sign-in-link", "--username", "x", "--base-url", "https://10.0.4.10:3443"}, "--control-plane-admin-address"},
+		{[]string{"recovery", "sign-in-link", "--username", "x", "--base-url", "https://10.0.4.10:3443"}, "--admin-address HOST"},
+		{[]string{"recovery", "sign-in-link", "--username", "x", "--control-plane-admin-address", "10.0.4.10:3443"}, "--admin-address HOST"},
 	} {
 		t.Run(strings.Join(scenario.args, " "), func(t *testing.T) {
 			environment, compose, _ := recoveryEnvironment(t, true)

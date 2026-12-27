@@ -3,7 +3,7 @@ import ipaddress
 import uuid
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,37 +21,10 @@ def read_required_secret(path: str) -> str:
 
 #: Where releases are published: the download address a deployment uses when it
 #: names no mirror.
-DEFAULT_DISTRIBUTION_BASE_URL = "https://get.onprem.ai"
+DEFAULT_SOFTWARE_RELEASE_URL = "https://get.onprem.ai"
 #: The download address releases before 5.0 named by default. It serves the same
 #: files; a deployment that still names it reads the current default.
-RETIRED_DISTRIBUTION_BASE_URL = "https://license.api.onprem.ai"
-
-
-def normalize_api_gateway_base_url(value: str | None, *, field_label: str) -> str | None:
-    """An API gateway base URL as it is stored: an absolute http or https URL without
-    credentials, query or fragment, its trailing slash removed; None for no URL. The
-    Configuration page's save and the installation-time seed check it the same way."""
-    if value is None:
-        return None
-    normalized = value.strip()
-    if not normalized:
-        return None
-    try:
-        parsed = urlsplit(normalized)
-        port = parsed.port
-    except ValueError as exc:
-        raise ValueError(f"{field_label} is malformed: {exc}") from exc
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"{field_label} must be an absolute HTTP or HTTPS URL")
-    if parsed.username is not None or parsed.password is not None:
-        raise ValueError(f"{field_label} must not contain credentials")
-    if port is not None and not 1 <= port <= 65535:
-        raise ValueError(f"{field_label} has an invalid port")
-    if parsed.query or parsed.fragment:
-        raise ValueError(f"{field_label} must not contain a query or fragment")
-    path = parsed.path.rstrip("/")
-    return urlunsplit((parsed.scheme, parsed.netloc, path, "", ""))
-
+RETIRED_SOFTWARE_RELEASE_URL = "https://license.api.onprem.ai"
 
 DEFAULT_OBJECT_STORAGE_ENDPOINT_URL = "http://object-storage:9000"
 DEFAULT_OBJECT_STORAGE_BUCKET = "onprem-ai-control-plane"
@@ -113,9 +86,9 @@ class Settings(BaseSettings):
     # The license server's download service the software update offers are
     # validated against: the same base URL the inference node's updater
     # resolves releases from, overridable for a mirror.
-    distribution_base_url: str = Field(
-        default=DEFAULT_DISTRIBUTION_BASE_URL,
-        alias="DISTRIBUTION_BASE_URL",
+    software_release_url: str = Field(
+        default=DEFAULT_SOFTWARE_RELEASE_URL,
+        alias="SOFTWARE_RELEASE_URL",
     )
     software_update_notifications_channel: str = Field(
         default="onprem_ai:software_update_notifications",
@@ -175,28 +148,27 @@ class Settings(BaseSettings):
         default="/run/secrets/api_gateway_database_password",
         alias="API_GATEWAY_DATABASE_PASSWORD_FILE",
     )
-    # The installation-time seed of this machine's control-plane address for inference
-    # nodes, the setting CONTROL_PLANE_ADDRESS of the config file: adopted once, as a
-    # manual address, when this machine first registers (its control_plane_nodes row),
-    # and never read again; afterwards it changes under Configuration → Network →
-    # Inference node endpoints. Without one the machine starts 'automatic': its own
-    # detected network address (control_plane.control_plane_address).
-    control_plane_address: str | None = Field(
-        default=None, alias="CONTROL_PLANE_ADDRESS"
-    )
-    # The installation-time seed of the API gateway's public base URL, for API clients:
-    # adopted once, at the settings row's creation, and never read again; afterwards it
-    # changes under Configuration → Network → API Gateway endpoints.
-    api_gateway_public_base_url: str | None = Field(
-        default=None, alias="API_GATEWAY_PUBLIC_BASE_URL"
-    )
+    # This machine's addresses and ports, from its config file
+    # (/etc/onprem-ai/control-plane/config.env). They belong to one machine, and the
+    # file is their one home: every start of the control plane reads them again, and
+    # each machine reports its own into its row (control_plane.control_plane_address),
+    # so any machine can show every machine's.
+    #
+    # The host name or IP address API clients use. None: they use the machine's
+    # detected LAN addresses.
+    api_address: str | None = Field(default=None, alias="API_ADDRESS")
+    # The host name or IP address inference nodes dial to reach this machine. None: the
+    # machine's detected LAN address.
+    node_connect_address: str | None = Field(default=None, alias="NODE_CONNECT_ADDRESS")
+    # The host name or IP address of the web UI, in every link the platform builds
+    # itself. None: api_address, else the detected LAN address.
+    admin_address: str | None = Field(default=None, alias="ADMIN_ADDRESS")
     # The machine's two published ports (docs/architecture/network-requirements.md,
     # R2), as clients dial them: the edge proxy's inference port (the inference API
     # and every inference node connection) and its control plane port (the UI, this
-    # API, MCP). The installer writes them; the control plane builds the addresses it
-    # shows and sends with them.
-    inference_port: int = Field(default=443, ge=1, le=65535, alias="INFERENCE_PORT")
-    control_plane_port: int = Field(default=3443, ge=1, le=65535, alias="CONTROL_PLANE_PORT")
+    # API, MCP). The control plane builds the addresses it shows and sends with them.
+    api_https_port: int = Field(default=443, ge=1, le=65535, alias="API_HTTPS_PORT")
+    admin_https_port: int = Field(default=3443, ge=1, le=65535, alias="ADMIN_HTTPS_PORT")
     # Where the installer's certificate files (<install directory>/tls/) are mounted
     # read-only, so choosing Installer files on the Configuration page imports them at
     # once. Unset when the deployment mounts none.
@@ -235,14 +207,14 @@ class Settings(BaseSettings):
             "the deployment's environment and restart the control plane."
         )
 
-    @field_validator("distribution_base_url")
+    @field_validator("software_release_url")
     @classmethod
-    def _current_distribution_base_url(cls, value: str) -> str:
+    def _current_software_release_url(cls, value: str) -> str:
         """The download address releases before 5.0 stored by default reads as the
         current one: the same releases, served at their current address. Any other
         address is a mirror and stays as given."""
-        if value.strip().rstrip("/") == RETIRED_DISTRIBUTION_BASE_URL:
-            return DEFAULT_DISTRIBUTION_BASE_URL
+        if value.strip().rstrip("/") == RETIRED_SOFTWARE_RELEASE_URL:
+            return DEFAULT_SOFTWARE_RELEASE_URL
         return value
 
     @field_validator("api_gateway_http_url")
@@ -274,20 +246,13 @@ class Settings(BaseSettings):
             )
         return value.rstrip("/")
 
-    @field_validator("api_gateway_public_base_url")
+    @field_validator("api_address", "node_connect_address", "admin_address")
     @classmethod
-    def _validate_api_gateway_public_base_url(cls, value: str | None) -> str | None:
-        return normalize_api_gateway_base_url(
-            value, field_label="API_GATEWAY_PUBLIC_BASE_URL"
-        )
-
-    @field_validator("control_plane_address")
-    @classmethod
-    def _validate_control_plane_address(cls, value: str | None) -> str | None:
-        """The installation-time seed of the stored control-plane address for
-        inference nodes: a hostname or IP address, never a port -- the port is
-        always the machine's inference port, appended wherever the address is shown.
-        """
+    def _validate_machine_address(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        """A host name or an IP address, never a port: each port is a setting of its own.
+        onprem-ai-ctl refuses anything else before it reaches this process."""
         if value is None or not value.strip():
             return None
         address = value.strip()
@@ -296,11 +261,10 @@ class Settings(BaseSettings):
             return str(ipaddress.IPv6Address(address))
         except ValueError:
             pass
-        if "://" in address or ":" in address or "/" in address or " " in address:
+        if any(character in address for character in ":/ ["):
             raise ValueError(
-                "CONTROL_PLANE_ADDRESS must be a hostname or IP address "
-                "without a port, path, or scheme; the inference port is added to it "
-                "wherever the address is shown"
+                f"{(info.field_name or 'the address').upper()} must be a host name or an IP address, without a "
+                f"protocol, a port or a path, not {address!r}"
             )
         return address
     # How often the smoke test runs each deployed model's verification request.
@@ -480,16 +444,16 @@ class Settings(BaseSettings):
     # The lowest TLS version the edge accepts on each port, deployment-managed. None when
     # the deployment does not set it: the Configuration page's value applies (default
     # 1.2). When set, it overrides that value and the page shows it read-only.
-    minimum_tls_version_inference_port: Literal["1.2", "1.3"] | None = Field(
-        default=None, alias="MINIMUM_TLS_VERSION_INFERENCE_PORT"
+    api_minimum_tls_version: Literal["1.2", "1.3"] | None = Field(
+        default=None, alias="API_MINIMUM_TLS_VERSION"
     )
-    minimum_tls_version_control_plane_port: Literal["1.2", "1.3"] | None = Field(
-        default=None, alias="MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT"
+    admin_minimum_tls_version: Literal["1.2", "1.3"] | None = Field(
+        default=None, alias="ADMIN_MINIMUM_TLS_VERSION"
     )
 
     @field_validator(
-        "minimum_tls_version_inference_port",
-        "minimum_tls_version_control_plane_port",
+        "api_minimum_tls_version",
+        "admin_minimum_tls_version",
         mode="before",
     )
     @classmethod

@@ -23,8 +23,8 @@
 #   - no VictoriaMetrics path is reachable;
 #   - no service receives an identity header a client sent; X-Forwarded-For is
 #     the connection's address;
-#   - TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
-#     TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, each for its own port:
+#   - API_TRUSTED_PROXY_ADDRESSES and
+#     ADMIN_TRUSTED_PROXY_ADDRESSES, each for its own port:
 #     unset, clients connect directly; set, that port takes the client's
 #     address from the PROXY protocol header of a trusted router, refuses a
 #     connection without the header, ignores the header from any other
@@ -180,8 +180,8 @@ cd - >/dev/null
 # Through the entrypoint, which renders both ports' listeners first.
 nginx_test() { # control-plane-ui-variant inference-port-addresses [control-plane-port-addresses]
   docker run "${MOUNTED[@]}" --rm --network none \
-    -e TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT="$2" \
-    -e TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT="${3:-}" \
+    -e API_TRUSTED_PROXY_ADDRESSES="$2" \
+    -e ADMIN_TRUSTED_PROXY_ADDRESSES="${3:-}" \
     -v "$CERTIFICATES:/var/lib/onprem-ai/edge-certificates:ro" \
     -v "$EDGE_DIRECTORY/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "$EDGE_DIRECTORY/control-plane-ui.$1.conf:/etc/nginx/edge/control-plane-ui.conf:ro" \
@@ -201,8 +201,8 @@ else
   flunk "nginx -t accepts the edge with both ports behind a shared router" "$output"
 fi
 for invalid in any '*' 192.0.2.256 192.0.2.0/33 2001:db8::/129 router.example.invalid; do
-  for setting in TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT; do
-    if [[ "$setting" == TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT ]]; then
+  for setting in API_TRUSTED_PROXY_ADDRESSES ADMIN_TRUSTED_PROXY_ADDRESSES; do
+    if [[ "$setting" == API_TRUSTED_PROXY_ADDRESSES ]]; then
       output="$(nginx_test production "192.0.2.10,$invalid" "")" && accepted=true || accepted=false
     else
       output="$(nginx_test production "" "192.0.2.10,$invalid")" && accepted=true || accepted=false
@@ -259,8 +259,8 @@ docker run "${MOUNTED[@]}" -d --name "$RUN_ID-stub" --network "$NETWORK" \
   fail "the stub services did not start."
 start_edge() { # container-name network-alias inference-port-addresses [control-plane-port-addresses]
   docker run "${MOUNTED[@]}" -d --name "$1" --network "$NETWORK" --network-alias "$2" \
-    -e TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT="$3" \
-    -e TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT="${4:-}" \
+    -e API_TRUSTED_PROXY_ADDRESSES="$3" \
+    -e ADMIN_TRUSTED_PROXY_ADDRESSES="${4:-}" \
     -v "$CERTIFICATES:/var/lib/onprem-ai/edge-certificates:ro" \
     -v "$EDGE_DIRECTORY/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "$EDGE_DIRECTORY/control-plane-ui.production.conf:/etc/nginx/edge/control-plane-ui.conf:ro" \

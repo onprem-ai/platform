@@ -6,10 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/controlplane"
@@ -17,8 +15,7 @@ import (
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/version"
 )
 
-const installUsage = `Usage: onprem-ai-ctl install [--container-engine docker|podman]
-                           [--release-manifest-sha256 DIGEST]
+const installUsage = `Usage: onprem-ai-ctl install [options]
 
   Install the control plane on this machine, as root. It runs in Docker or
   Podman, as one release, from the install directory
@@ -44,32 +41,47 @@ const installUsage = `Usage: onprem-ai-ctl install [--container-engine docker|po
   installer, which starts again with no data.
 
   Settings: the config file /etc/onprem-ai/control-plane/config.env is the
-  only source of the control plane's settings (the ports, the outbound proxy,
-  the software release URL, the certificate files, the sign-in settings). No
-  setting is an option of this command. A new install on a machine without
-  the file writes it: it takes each setting that the environment names, as a
-  variable with the setting's own name. With the one-line installer, write
-  the variables before sh:
-    curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh
-  On an installed machine the file is the settings, and a variable changes
-  nothing: edit the file and run sudo onprem-ai-ctl apply. config-help.env in
-  the same folder lists every setting with its explanation and an example.
-  A new outbound proxy (HTTPS_PROXY) is tested before the install continues:
-  one request to the software release URL through it. A proxy that fails the
-  request stops the install with the reason.
+  only source of this machine's settings. A new install writes it, with the
+  options below as its lines. A file that exists is read and never changed by
+  an install: an option that differs from it is refused. For an unattended
+  install, write the file first, then install without options. To change a
+  setting later, edit the file and run sudo onprem-ai-ctl config apply.
+  config-help.env in the same folder explains every setting.
 
-  The control plane listens on two ports of this machine: INFERENCE_PORT (443)
-  for inference nodes and inference API clients, and CONTROL_PLANE_PORT (3443)
-  for the admin UI, the API and MCP. Each port is the port other machines
-  dial: a router or firewall in front of this machine must forward it
-  unchanged, to the same port number.
+  Outbound proxy: a new install takes HTTPS_PROXY, HTTP_PROXY, NO_PROXY and
+  ALL_PROXY from the environment and saves them in the config file. It tests
+  the proxy with one request before it changes anything.
 
-  It installs no inference node: install one with the command from the control
-  plane's Servers page, Add Inference Node, or on this machine together with
-  the control plane with the one-line installer of both
-  (curl -fsSL https://get.onprem.ai/platform | sh).
+Options for the addresses and ports of this machine:
+  An address is a host name or an IP address, without https:// and without a
+  port. A router or firewall in front of this machine must forward each port
+  to the same port number.
+  --api-address HOST
+      The address that API clients use. Default: this machine's own addresses,
+      which are detected.
+  --api-https-port PORT
+      The port for API clients and inference nodes. Default: 443
+  --node-connect-address HOST
+      The address that inference nodes connect to. Default: this machine's
+      own address, which is detected.
+  --admin-address HOST
+      The address of the web UI, the control plane API and MCP, in every link
+      the platform makes. Default: the API address, or this machine's own.
+  --admin-https-port PORT
+      The port of the web UI, the control plane API and MCP. Default: 3443
 
-Options:
+Options for your own TLS certificate:
+  --tls-certificate-file PATH
+      The certificate with its chain, in PEM format. Default: a certificate
+      that the control plane makes itself.
+  --tls-private-key-file PATH
+      The private key of that certificate, in PEM format.
+
+Other options:
+  --software-release-url URL
+      The server that releases and updates are downloaded from.
+      Default: https://get.onprem.ai
+
   --container-engine docker|podman
       The container engine the control plane runs on, chosen at the first
       install and kept by every later one. Default: Podman when its socket
@@ -83,35 +95,55 @@ Options:
       When left out, the install checks the digest published beside the manifest.
 
   The install checks the config file and every option before it writes
-  anything else: a refused value changes nothing.
+  anything else: a refused value changes nothing. It installs no inference
+  node: use the command from the control plane's Servers page, Add Inference
+  Node, or install both on this machine with
+  curl -fsSL https://get.onprem.ai/platform | sh
 `
 
-// installScriptOptionPrefix starts the name of each variable in which the
-// one-line installer (release/install.sh) hands one of its own options over to
-// "install --print-settings-from-environment". These variables are the
-// script's hand-over, not settings: nothing else reads them, and no config
-// file takes them.
-const installScriptOptionPrefix = "INSTALL_SCRIPT_OPTION_"
+// installSettingOptions are the options of install that become a line of the
+// config file, each with its setting.
+var installSettingOptions = []struct{ option, setting string }{
+	{"api-address", "API_ADDRESS"},
+	{"api-https-port", "API_HTTPS_PORT"},
+	{"node-connect-address", "NODE_CONNECT_ADDRESS"},
+	{"admin-address", "ADMIN_ADDRESS"},
+	{"admin-https-port", "ADMIN_HTTPS_PORT"},
+	{"tls-certificate-file", "TLS_CERTIFICATE_FILE"},
+	{"tls-private-key-file", "TLS_PRIVATE_KEY_FILE"},
+	{"software-release-url", "SOFTWARE_RELEASE_URL"},
+}
 
-// installScriptSettingsFromOptions names the variable in which "install
-// --print-settings-from-environment" tells the install which of the settings
-// it printed came from an option of the one-line installer, as
-// NAME:--option pairs separated by commas. It is part of the same hand-over,
-// not a setting. The install needs it on a machine where the config file
-// exists: a variable changes nothing there, but an option that differs from
-// the file is refused, because the script acts on its options too (it gives
-// the gateway address to the inference node of the same machine).
-const installScriptSettingsFromOptions = "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS"
+// handOverOfAnEarlierInstaller are the variables in which a one-line installer
+// of a release before 5.11.0 hands its options over. A saved copy of it would
+// lose the options with this program, so the install refuses it.
+var handOverOfAnEarlierInstaller = []string{
+	"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS",
+	"INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE", "INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE", "INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL",
+}
 
-// newInstallSettingsLocation says where a setting goes, in every refusal that
-// names a setting.
-const newInstallSettingsLocation = "as a variable before sh at a new install, or as a line in /etc/onprem-ai/control-plane/config.env"
+func refuseAnEarlierInstaller(getenv func(string) string) error {
+	for _, name := range handOverOfAnEarlierInstaller {
+		if getenv(name) == "" {
+			continue
+		}
+		return controlplane.ExpectedLayout("one-line-installer-too-old", controlplane.OperatorMessage{
+			What:  "This copy of the one-line installer is too old for this release.",
+			Cause: []string{"It passes its options in a way this release does not read.", "Nothing was changed."},
+			Fix:   []string{"Run the current installer: curl -fsSL https://get.onprem.ai/control-plane | sh"},
+		})
+	}
+	return nil
+}
 
 func runInstallCommand(ctx context.Context, args []string, environment controlPlaneEnvironmentValues, stdout, stderr io.Writer) (code int) {
 	flags := flag.NewFlagSet("onprem-ai-ctl install", flag.ContinueOnError)
 	manifestSHA256 := flags.String("release-manifest-sha256", "", "")
 	containerEngine := flags.String("container-engine", "", "")
 	printSettingsFromEnvironment := flags.Bool("print-settings-from-environment", false, "")
+	for _, one := range installSettingOptions {
+		flags.String(one.option, "", "")
+	}
 	if refuseRemovedFlags("install", args, installRemovedFlags, stderr) {
 		_, _ = fmt.Fprint(stderr, "\n"+installUsage)
 		return 2
@@ -131,22 +163,21 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		return value, value != ""
 	}
 	fromEnvironment := controlplane.SettingsFromEnvironment(lookup)
+	if err := refuseAnEarlierInstaller(getenv); err != nil {
+		return machineResult(err, "onprem-ai-ctl install", environment, stderr)
+	}
 	if *printSettingsFromEnvironment {
-		settings, options, err := withInstallScriptOptions(fromEnvironment, getenv)
-		if err != nil {
-			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
-		}
-		for _, name := range controlplane.SortedNames(settings) {
-			_, _ = fmt.Fprintf(stdout, "%s=%s\n", name, settings[name])
-		}
-		if len(options) > 0 {
-			pairs := []string{}
-			for _, name := range controlplane.SortedNames(options) {
-				pairs = append(pairs, name+":"+options[name])
-			}
-			_, _ = fmt.Fprintf(stdout, "%s=%s\n", installScriptSettingsFromOptions, strings.Join(pairs, ","))
+		for _, name := range controlplane.SortedNames(fromEnvironment) {
+			_, _ = fmt.Fprintf(stdout, "%s=%s\n", name, fromEnvironment[name])
 		}
 		return 0
+	}
+	// The settings the options name, and the option of each.
+	fromOptions, optionOf := map[string]string{}, map[string]string{}
+	for _, one := range installSettingOptions {
+		if value := strings.TrimSpace(flags.Lookup(one.option).Value.String()); value != "" {
+			fromOptions[one.setting], optionOf[one.setting] = value, "--"+one.option
+		}
 	}
 	if !requireMachine(environment, "install", stderr) {
 		return 1
@@ -187,7 +218,7 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		if err := controlplane.RefuseTwoProxyVariables(lookup); err != nil {
 			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 		}
-		active, err := newInstallSettings(fromEnvironment, environment.machine.distribution)
+		active, err := newInstallSettings(fromEnvironment, fromOptions, environment.machine.distribution)
 		if err != nil {
 			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 		}
@@ -209,7 +240,7 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		if names := controlplane.SortedNames(active); len(names) > 0 {
 			_, _ = fmt.Fprintf(stdout, " with %s", strings.Join(names, ", "))
 		}
-		_, _ = fmt.Fprintf(stdout, ": edit it and run sudo onprem-ai-ctl apply to change a setting\n")
+		_, _ = fmt.Fprintf(stdout, ": edit it and run sudo onprem-ai-ctl config apply to change a setting\n")
 	}
 	// The administrator's config file, when it exists, is the machine's
 	// settings: the install reads them from it. A machine without the file
@@ -219,32 +250,22 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		return machineResult(controlplane.ConfigFileRefusal(err), "onprem-ai-ctl install", environment, stderr)
 	}
 	if notWritten {
-		// An option of the one-line installer that gives another value than
-		// the config file is refused. A variable changes nothing, and the
-		// install says which ones it did not use.
-		fromOptions := map[string]string{}
-		if settingsFound {
-			for pair := range strings.SplitSeq(getenv(installScriptSettingsFromOptions), ",") {
-				if name, option, isPair := strings.Cut(pair, ":"); isPair {
-					fromOptions[name] = option
-				}
+		// An option that gives another value than the config file is refused.
+		// A variable changes nothing, and the install says which ones it did
+		// not use.
+		for _, name := range controlplane.SortedNames(fromOptions) {
+			if err := settings.RefuseDifferingOption(optionOf[name], fromOptions[name], name); err != nil {
+				return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 			}
 		}
 		unused := []string{}
 		for _, name := range controlplane.SortedNames(fromEnvironment) {
-			option, fromOption := fromOptions[name]
-			if !fromOption {
-				if !settingsFound || !settings.Holds(name, fromEnvironment[name]) {
-					unused = append(unused, name)
-				}
-				continue
-			}
-			if err := settings.RefuseDifferingOption(option, fromEnvironment[name], name); err != nil {
-				return machineResult(err, "onprem-ai-ctl install", environment, stderr)
+			if !settingsFound || !settings.Holds(name, fromEnvironment[name]) {
+				unused = append(unused, name)
 			}
 		}
 		if len(unused) > 0 {
-			_, _ = fmt.Fprintf(stdout, "==> The variables %s were not written to %s: only a new install writes that file. To change a setting, edit the file and run sudo onprem-ai-ctl apply.\n",
+			_, _ = fmt.Fprintf(stdout, "==> The variables %s were not written to %s: only a new install writes that file. To change a setting, edit the file and run sudo onprem-ai-ctl config apply.\n",
 				strings.Join(unused, ", "), layout.AdministratorConfigFile())
 		}
 	}
@@ -252,7 +273,7 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	options := controlplane.InstallOptions{ManifestSHA256: *manifestSHA256}
 	// Running the install again downloads from where the machine was
 	// installed from (a mirror stays the mirror).
-	softwareReleaseURL := controlplane.CurrentDistributionBaseURL(inEffect["DISTRIBUTION_BASE_URL"])
+	softwareReleaseURL := controlplane.CurrentSoftwareReleaseURL(inEffect["SOFTWARE_RELEASE_URL"])
 	if softwareReleaseURL == "" {
 		softwareReleaseURL = environment.machine.distribution
 	}
@@ -261,17 +282,16 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 			_, _ = fmt.Fprintf(stdout, "==> Warning: %s: %s\n", settings.Path, warning)
 		}
 		// The file is checked whole before anything is written.
-		if err := settings.ApplyToCompose(&controlplane.ComposeEnvironment{}, controlplane.DefaultDistributionBaseURL); err != nil {
+		if err := settings.Check(); err != nil {
 			return machineResult(controlplane.ConfigFileRefusal(err), "onprem-ai-ctl install", environment, stderr)
 		}
 		previous = settings.OverlayCompose(inEffect)
-		softwareReleaseURL = controlplane.DefaultDistributionBaseURL
-		if value, set := settings.Value("DISTRIBUTION_BASE_URL"); set && value != "" {
+		softwareReleaseURL = controlplane.DefaultSoftwareReleaseURL
+		if value, set := settings.Value("SOFTWARE_RELEASE_URL"); set && value != "" {
 			softwareReleaseURL = value
 		}
 		options.TLSCertificateFile, _ = settings.Value("TLS_CERTIFICATE_FILE")
 		options.TLSPrivateKeyFile, _ = settings.Value("TLS_PRIVATE_KEY_FILE")
-		options.GatewayAddress, options.AdminAddress = addressesOf(settings)
 	}
 	// The proxy of this run is the config file's, or on a machine without
 	// the file the one in effect. It is validated before anything runs, it
@@ -326,33 +346,6 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	return 0
 }
 
-// addressesOf are the two addresses of the config file, as InstallOptions
-// takes them. The file is the settings, so a port it does not name is the
-// default. The gateway address is the inference port alone: the address other
-// machines use reaches the control plane's first start as the settings
-// API_GATEWAY_PUBLIC_BASE_URL and CONTROL_PLANE_ADDRESS themselves. The admin
-// address is the control plane port, with the host the install prints at its
-// end when the file names the address other machines reach this machine at
-// (CONTROL_PLANE_ADDRESS); without it, or with a value that is not one host,
-// the install prints this machine's own address.
-func addressesOf(settings controlplane.AdministratorConfig) (gateway, admin string) {
-	port := func(name string, fallback int) string {
-		if value, _ := settings.Value(name); value != "" {
-			return value
-		}
-		return strconv.Itoa(fallback)
-	}
-	gateway = ":" + port("INFERENCE_PORT", controlplane.DefaultInferencePort)
-	admin = ":" + port("CONTROL_PLANE_PORT", controlplane.DefaultControlPlanePort)
-	if host, _ := settings.Value("CONTROL_PLANE_ADDRESS"); host != "" {
-		named := net.JoinHostPort(host, strings.TrimPrefix(admin, ":"))
-		if parsed, err := controlplane.ParseAdminAddress(named); err == nil && parsed != nil && parsed.Host != "" {
-			admin = named
-		}
-	}
-	return gateway, admin
-}
-
 func newInstaller(environment controlPlaneEnvironmentValues, softwareReleaseURL string, outboundProxy *controlplane.OutboundProxy, stdout io.Writer) controlplane.Installer {
 	return controlplane.Installer{
 		Layout:  environment.machine.layout,
@@ -380,7 +373,7 @@ const joinTokenUsage = `Usage: onprem-ai-ctl join-token
   token is a credential: write it into a file only root reads, for example
 
     sudo sh -c 'umask 077; onprem-ai-ctl join-token > /root/join-token'
-    sudo onprem-ai-node install --join-token-file /root/join-token --control-plane-gateway-address 127.0.0.1
+    sudo onprem-ai-node install --join-token-file /root/join-token --control-plane-addresses 127.0.0.1
 
   The token works once, within 15 minutes; the control plane's audit log
   records it. onprem-ai-node deletes the file once it read it. The one-line
@@ -404,13 +397,14 @@ func runJoinTokenCommand(ctx context.Context, args []string, environment control
 }
 
 // newInstallSettings are the lines of a new install's config file: the
-// settings the environment names. They are checked here, so a value that
-// cannot be applied is refused as the variable it came from, before it
-// becomes a line of the file. softwareReleaseURL is this program's own
-// software release URL: when it is not the default and the environment names
-// none, it becomes a line too, so later runs and updates download from the
-// same place.
-func newInstallSettings(fromEnvironment map[string]string, softwareReleaseURL string) (map[string]string, error) {
+// settings the options and the environment name. They are checked here, so a
+// value that cannot be applied is refused before it becomes a line of the
+// file. An option and a variable with two values for one setting are refused:
+// nothing says which one is meant. softwareReleaseURL is this program's own
+// software release URL: when it is not the default and nothing names another,
+// it becomes a line too, so later runs and updates download from the same
+// place.
+func newInstallSettings(fromEnvironment, fromOptions map[string]string, softwareReleaseURL string) (map[string]string, error) {
 	if _, err := controlplane.NewOutboundProxy(fromEnvironment["HTTPS_PROXY"], fromEnvironment["NO_PROXY"], "The variable HTTPS_PROXY",
 		[]string{"Run the one-line installer again with HTTPS_PROXY=http://<host>:<port> before sh"}); err != nil {
 		return nil, err
@@ -419,12 +413,26 @@ func newInstallSettings(fromEnvironment map[string]string, softwareReleaseURL st
 	for name, value := range fromEnvironment {
 		active[name] = value
 	}
-	if base := strings.TrimRight(softwareReleaseURL, "/"); active["DISTRIBUTION_BASE_URL"] == "" && base != "" && base != controlplane.DefaultDistributionBaseURL {
-		active["DISTRIBUTION_BASE_URL"] = base
+	for _, one := range installSettingOptions {
+		value, given := fromOptions[one.setting]
+		if !given {
+			continue
+		}
+		if variable, both := fromEnvironment[one.setting]; both && strings.TrimRight(variable, "/") != strings.TrimRight(value, "/") {
+			return nil, controlplane.ExpectedLayout("install-option-differs-from-variable", controlplane.OperatorMessage{
+				What:  fmt.Sprintf("The option --%s and the variable %s give two values for one setting.", one.option, one.setting),
+				Cause: []string{"Nothing was changed."},
+				Fix:   []string{fmt.Sprintf("Run the install again without the variable %s", one.setting)},
+			})
+		}
+		active[one.setting] = strings.TrimRight(value, "/")
 	}
-	file, err := controlplane.ParseAdministratorConfig("the variables of this install", string(controlplane.AdministratorConfigFileContent(active)))
+	if base := strings.TrimRight(softwareReleaseURL, "/"); active["SOFTWARE_RELEASE_URL"] == "" && base != "" && base != controlplane.DefaultSoftwareReleaseURL {
+		active["SOFTWARE_RELEASE_URL"] = base
+	}
+	file, err := controlplane.ParseAdministratorConfig("the settings of this install", string(controlplane.AdministratorConfigFileContent(active)))
 	if err == nil {
-		err = file.ApplyToCompose(&controlplane.ComposeEnvironment{}, controlplane.DefaultDistributionBaseURL)
+		err = file.Check()
 	}
 	var mistakes *controlplane.ConfigFileError
 	if errors.As(err, &mistakes) {
@@ -436,77 +444,18 @@ func newInstallSettings(fromEnvironment map[string]string, softwareReleaseURL st
 		return nil, controlplane.ExpectedLayout("install-settings-invalid", controlplane.OperatorMessage{
 			What:  "The settings of this install cannot be applied.",
 			Cause: append(cause, "Nothing was changed."),
-			Fix:   []string{"Run the one-line installer again with the corrected variables before sh"},
+			Fix:   []string{"Run the install again with the corrected options"},
 		})
 	}
 	if err != nil {
 		return nil, err
 	}
-	return active, nil
+	// The values as the file is read: an IPv6 address without its brackets.
+	return file.Values, nil
 }
 
 // lineNumberPrefix starts each mistake of a config file.
 var lineNumberPrefix = regexp.MustCompile(`^line [0-9]+: `)
-
-// withInstallScriptOptions are the settings the environment names together
-// with the settings that the one-line installer's own options give, and for
-// each setting an option gave, that option. The script hands each option over
-// in a variable (installScriptOptionPrefix and the option's name), and this is
-// the one place that turns an option into its setting. An option that implies
-// a default gives that value too (a gateway address without a port is port
-// 443). A setting that a variable and an option name with two values is
-// refused, because nothing says which one is meant.
-func withInstallScriptOptions(fromEnvironment map[string]string, getenv func(string) string) (settings, options map[string]string, err error) {
-	fromOptions := map[string]string{}
-	options = map[string]string{}
-	handedOver := func(flagName string) string {
-		return strings.TrimSpace(getenv(installScriptOptionPrefix + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))))
-	}
-	give := func(name, value, flagName string) {
-		if value != "" {
-			fromOptions[name], options[name] = value, "--"+flagName
-		}
-	}
-	give("DISTRIBUTION_BASE_URL", strings.TrimRight(handedOver("software-release-url"), "/"), "software-release-url")
-	give("TLS_CERTIFICATE_FILE", handedOver("tls-certificate-file"), "tls-certificate-file")
-	give("TLS_PRIVATE_KEY_FILE", handedOver("tls-private-key-file"), "tls-private-key-file")
-	// HOST[:PORT] names the address other machines use and the port; :PORT
-	// names only the port, and they keep this machine's own address.
-	gateway, err := controlplane.ParseGatewayAddress(handedOver("control-plane-gateway-address"))
-	if err != nil {
-		return nil, nil, err
-	}
-	if gateway != nil {
-		if gateway.Host != "" {
-			give("API_GATEWAY_PUBLIC_BASE_URL", gateway.PublicBaseURL(), "control-plane-gateway-address")
-			give("CONTROL_PLANE_ADDRESS", gateway.Host, "control-plane-gateway-address")
-		}
-		give("INFERENCE_PORT", strconv.Itoa(gateway.Port), "control-plane-gateway-address")
-	}
-	admin, err := controlplane.ParseAdminAddress(handedOver("control-plane-admin-address"))
-	if err != nil {
-		return nil, nil, err
-	}
-	if admin != nil {
-		give("CONTROL_PLANE_PORT", strconv.Itoa(admin.Port), "control-plane-admin-address")
-	}
-	settings = map[string]string{}
-	for name, value := range fromEnvironment {
-		settings[name] = value
-	}
-	for _, name := range controlplane.SortedNames(fromOptions) {
-		value := fromOptions[name]
-		if fromVariable, both := fromEnvironment[name]; both && strings.TrimRight(fromVariable, "/") != strings.TrimRight(value, "/") {
-			return nil, nil, controlplane.ExpectedLayout("install-option-differs-from-variable", controlplane.OperatorMessage{
-				What:  fmt.Sprintf("The option %s and the variable %s name two values for one setting.", options[name], name),
-				Cause: []string{"The option of the one-line installer and the variable differ.", "Nothing was changed."},
-				Fix:   []string{fmt.Sprintf("Run the one-line installer again with only the variable %s before sh", name)},
-			})
-		}
-		settings[name] = value
-	}
-	return settings, options, nil
-}
 
 // programVersion is the version this program belongs to, and the name of its
 // stable release: it installs only releases of it; the tests replace it.

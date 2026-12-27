@@ -173,9 +173,9 @@ JOIN_TOKEN = "___probe___SeCrEtJoInToKeN0123456789abcdefghijk"
 def test_the_join_token_is_redacted_in_every_spelling_it_is_written_in() -> None:
     for text in (
         f"curl -fsSL https://get.onprem.ai/node | sh -s -- "
-        f"--control-plane-gateway-address 10.0.0.1:8451 "
+        f"--control-plane-addresses 10.0.0.1:8451 "
         f"--control-plane-root-certificate-sha256 ab --join-token {JOIN_TOKEN}",
-        f"sudo onprem-ai-node connect --control-plane-gateway-address 10.0.0.1 "
+        f"sudo onprem-ai-node connect --control-plane-addresses 10.0.0.1 "
         f"--control-plane-root-certificate-sha256 ab --join-token {JOIN_TOKEN}",
         f"sudo onprem-ai-node connect --join-token={JOIN_TOKEN}",
         f"JOIN_TOKEN={JOIN_TOKEN}",

@@ -172,11 +172,11 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 	checks = append(checks, doctorConfigFile(machine, layout))
 	if environment, err := machine.ReadEnvironment(layout.EnvironmentFile()); err == nil {
 		engine, _, _ := RecordedContainerEngine(environment)
-		ports := []int{DefaultInferencePort, DefaultControlPlanePort}
-		if port, err := strconv.Atoi(environment["INFERENCE_PORT"]); err == nil {
+		ports := []int{DefaultAPIHTTPSPort, DefaultAdminHTTPSPort}
+		if port, err := strconv.Atoi(environment["API_HTTPS_PORT"]); err == nil {
 			ports[0] = port
 		}
-		if port, err := strconv.Atoi(environment["CONTROL_PLANE_PORT"]); err == nil {
+		if port, err := strconv.Atoi(environment["ADMIN_HTTPS_PORT"]); err == nil {
 			ports[1] = port
 		}
 		checks = append(checks, firewallChecks(ctx, firewall, engine, ports)...)
@@ -322,14 +322,14 @@ func readDoctorOutboundProxy(ctx context.Context, machine Machine, layout Layout
 // the install's. It answers the check of the request and the failure it
 // answered, nil when the request was answered, whatever its status is.
 func doctorOutboundProxyRequest(ctx context.Context, machine Machine, layout Layout, environment map[string]string, proxy *OutboundProxy, installedRelease string) (Check, error) {
-	base := CurrentDistributionBaseURL(environment["DISTRIBUTION_BASE_URL"])
+	base := CurrentSoftwareReleaseURL(environment["SOFTWARE_RELEASE_URL"])
 	if base == "" {
-		base = DefaultDistributionBaseURL
+		base = DefaultSoftwareReleaseURL
 	}
 	target, err := url.Parse(Distribution{BaseURL: base}.url(releaseManifestKey(installedRelease)))
 	if err != nil {
 		return Check{Name: OutboundProxyCheckName, Detail: fmt.Sprintf("the saved software release URL %s cannot be used (%v)", base, err),
-			Fix: "Write a valid DISTRIBUTION_BASE_URL in /etc/onprem-ai/control-plane/config.env, or remove the line for the default, then run sudo onprem-ai-ctl apply. " + NewConfigFileHoldsEverySetting + "."}, nil
+			Fix: "Write a valid SOFTWARE_RELEASE_URL in /etc/onprem-ai/control-plane/config.env, or remove the line for the default, then run sudo onprem-ai-ctl config apply. " + NewConfigFileHoldsEverySetting + "."}, nil
 	}
 	if !proxy.carries(target) {
 		// A plain HTTP software release URL, or a destination the saved

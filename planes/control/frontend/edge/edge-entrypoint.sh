@@ -10,8 +10,8 @@
 #
 # Each port's listener (/tmp/edge/inference-port-listen.conf and
 # /tmp/edge/control-plane-port-listen.conf, included by nginx.conf) follows its
-# own setting: TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT for 443 and
-# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT for 3443, the addresses of a shared
+# own setting: API_TRUSTED_PROXY_ADDRESSES for 443 and
+# ADMIN_TRUSTED_PROXY_ADDRESSES for 3443, the addresses of a shared
 # router that forwards connections to that port still encrypted and announces
 # each client's address in a PROXY protocol header. One setting per port, because
 # a router may front one port and not the other; nginx cannot take the header
@@ -166,9 +166,9 @@ render_resolver() {
 render_resolver
 
 render_port_listen "$INFERENCE_PORT_LISTEN" 443 \
-  TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT "${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}"
+  API_TRUSTED_PROXY_ADDRESSES "${API_TRUSTED_PROXY_ADDRESSES:-}"
 render_port_listen "$CONTROL_PLANE_PORT_LISTEN" 3443 \
-  TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT "${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}"
+  ADMIN_TRUSTED_PROXY_ADDRESSES "${ADMIN_TRUSTED_PROXY_ADDRESSES:-}"
 
 if [ $# -gt 0 ]; then
   exec "$@"

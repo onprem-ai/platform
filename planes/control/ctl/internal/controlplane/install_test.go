@@ -79,8 +79,8 @@ func TestTheFirstInstallWritesEverythingAndStartsTheStack(t *testing.T) {
 		t.Errorf("machine.env does not carry one identity and nothing secret:\n%s", identity)
 	}
 	environment := machine.read(t, layout.EnvironmentFile())
-	for _, want := range []string{"INFERENCE_PORT=443", "CONTROL_PLANE_PORT=3443",
-		"CONTROL_PLANE_INSTALL_DIRECTORY=" + testDirectory, "DISTRIBUTION_BASE_URL=" + distribution.server.URL} {
+	for _, want := range []string{"API_HTTPS_PORT=443", "ADMIN_HTTPS_PORT=3443",
+		"CONTROL_PLANE_INSTALL_DIRECTORY=" + testDirectory, "SOFTWARE_RELEASE_URL=" + distribution.server.URL} {
 		if !strings.Contains(environment, want) {
 			t.Errorf(".env lacks %q:\n%s", want, environment)
 		}
@@ -135,8 +135,8 @@ func TestInstallingMovesAnExistingIdentityFromTheSettingsToMachineEnv(t *testing
 func TestInstallingAgainKeepsEverySecretTheSettingsAndTheMachinesOwnValues(t *testing.T) {
 	installer, machine, _, distribution := newTestInstaller(t)
 	first := distribution.publish(t, "4.5.0")
-	if _, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: first,
-		GatewayAddress: "platform-31c4.example.test:8443", AdminAddress: ":9443"}); err != nil {
+	machine.withConfigFile(t, installer.Layout, "API_HTTPS_PORT=8443\nADMIN_HTTPS_PORT=9443\n")
+	if _, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: first}); err != nil {
 		t.Fatal(err)
 	}
 	layout := installer.Layout
@@ -147,10 +147,10 @@ func TestInstallingAgainKeepsEverySecretTheSettingsAndTheMachinesOwnValues(t *te
 	}
 	settings := machine.read(t, layout.SettingsFile())
 	identity := machine.read(t, layout.MachineIdentityFile())
-	environment := machine.read(t, layout.EnvironmentFile()) + "UPDATE_JOB_EXTRA_HOSTS=registry.internal:10.0.0.9\nEDGE_TRUSTED_ROUTER_ADDRESSES=10.0.0.1\nTRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=10.0.0.2\n"
+	environment := machine.read(t, layout.EnvironmentFile()) + "UPDATE_JOB_EXTRA_HOSTS=registry.internal:10.0.0.9\nEDGE_TRUSTED_ROUTER_ADDRESSES=10.0.0.1\nADMIN_TRUSTED_PROXY_ADDRESSES=10.0.0.2\n"
 	environment = strings.ReplaceAll(environment, "UPDATE_JOB_EXTRA_HOSTS=\n", "")
-	environment = strings.ReplaceAll(environment, "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=\n", "")
-	environment = strings.ReplaceAll(environment, "TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=\n", "")
+	environment = strings.ReplaceAll(environment, "API_TRUSTED_PROXY_ADDRESSES=\n", "")
+	environment = strings.ReplaceAll(environment, "ADMIN_TRUSTED_PROXY_ADDRESSES=\n", "")
 	if err := machine.WriteFile(layout.EnvironmentFile(), []byte(environment), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -172,8 +172,8 @@ func TestInstallingAgainKeepsEverySecretTheSettingsAndTheMachinesOwnValues(t *te
 		t.Error("machine.env was replaced: the machine's identity changed")
 	}
 	after := machine.read(t, layout.EnvironmentFile())
-	for _, want := range []string{"INFERENCE_PORT=8443", "CONTROL_PLANE_PORT=9443", "UPDATE_JOB_EXTRA_HOSTS=registry.internal:10.0.0.9",
-		"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.1", "TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=10.0.0.2"} {
+	for _, want := range []string{"API_HTTPS_PORT=8443", "ADMIN_HTTPS_PORT=9443", "UPDATE_JOB_EXTRA_HOSTS=registry.internal:10.0.0.9",
+		"API_TRUSTED_PROXY_ADDRESSES=10.0.0.1", "ADMIN_TRUSTED_PROXY_ADDRESSES=10.0.0.2"} {
 		if !strings.Contains(after, want) {
 			t.Errorf("installing again lost %q:\n%s", want, after)
 		}
@@ -325,24 +325,39 @@ func TestAReleaseThatDoesNotMatchItsDigestChangesNothing(t *testing.T) {
 	}
 }
 
-func TestPortsAndCertificateFilesAreCheckedBeforeAnythingIsWritten(t *testing.T) {
+// TestAConfigFileWithAMistakeStopsTheInstallBeforeAnythingIsWritten: the
+// refusal names each line and what to write.
+func TestAConfigFileWithAMistakeStopsTheInstallBeforeAnythingIsWritten(t *testing.T) {
+	for name, scenario := range map[string]struct{ content, want string }{
+		"equal ports":            {"API_HTTPS_PORT=3443\n", "API_HTTPS_PORT and ADMIN_HTTPS_PORT are both 3443"},
+		"a port too large":       {"ADMIN_HTTPS_PORT=70000\n", "line 1: ADMIN_HTTPS_PORT=70000 is not a port"},
+		"an address with a port": {"\nADMIN_ADDRESS=192.0.2.10:3443\n", "line 2: ADMIN_ADDRESS=192.0.2.10:3443 holds a port: write ADMIN_ADDRESS=192.0.2.10 and ADMIN_HTTPS_PORT=3443"},
+		"two names, two values":  {"INFERENCE_PORT=443\nAPI_HTTPS_PORT=8443\n", "keep only the line with API_HTTPS_PORT"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			installer, machine, docker, distribution := newTestInstaller(t)
+			machine.withConfigFile(t, installer.Layout, scenario.content)
+			_, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: distribution.publish(t, "4.5.0")})
+			var failure *Failure
+			if !errors.As(err, &failure) || !failure.IsExpected || !strings.Contains(failure.Message, scenario.want) {
+				t.Fatalf("want an expected refusal with %q, got %v", scenario.want, err)
+			}
+			if machine.Exists(installer.Layout.Directory) || len(docker.Calls) != 0 {
+				t.Error("something was written or run before the refusal")
+			}
+		})
+	}
+}
+
+func TestCertificateFilesAreCheckedBeforeAnythingIsWritten(t *testing.T) {
 	certificate := filepath.Join(t.TempDir(), "certificate.pem")
 	if err := os.WriteFile(certificate, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	for name, options := range map[string]InstallOptions{
-		"equal ports":                     {GatewayAddress: "192.0.2.10:3443"},
-		"equal ports named twice":         {GatewayAddress: "192.0.2.10:8443", AdminAddress: ":8443"},
-		"a gateway port too large":        {GatewayAddress: "192.0.2.10:70000"},
-		"an admin address without a port": {AdminAddress: "192.0.2.10"},
-		"only one tls file":               {TLSCertificateFile: certificate},
-		"no pem":                          {TLSCertificateFile: certificate, TLSPrivateKeyFile: certificate},
-		"a relative path":                 {TLSCertificateFile: "certificate.pem", TLSPrivateKeyFile: "key.pem"},
-		"a gateway address with a scheme": {GatewayAddress: "https://platform.example.test"},
-		"a gateway address with a path":   {GatewayAddress: "platform.example.test/v1"},
-		"a gateway address with a login":  {GatewayAddress: "user:secret@platform.example.test"},
-		"an unbracketed ipv6 with a port": {GatewayAddress: "fd00::5:8443:1:2:3:4:5"},
-		"a gateway host that is no name":  {GatewayAddress: "platform_example.test"},
+		"only one tls file": {TLSCertificateFile: certificate},
+		"no pem":            {TLSCertificateFile: certificate, TLSPrivateKeyFile: certificate},
+		"a relative path":   {TLSCertificateFile: "certificate.pem", TLSPrivateKeyFile: "key.pem"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			installer, machine, docker, distribution := newTestInstaller(t)
@@ -490,135 +505,86 @@ func TestTheCommandLinkIsPlacedAndAForeignOneLeftAlone(t *testing.T) {
 	}
 }
 
-// TestTheGatewayAddressSetsTheInferencePortAlone: the installer takes the
-// inference port from the gateway address, 443 when it names none. The address
-// other machines use is not the installer's: it is the config file's settings
-// API_GATEWAY_PUBLIC_BASE_URL and CONTROL_PLANE_ADDRESS, so the generated
-// settings keep both lines empty here, whatever host the address names.
-func TestTheGatewayAddressSetsTheInferencePortAlone(t *testing.T) {
-	for _, example := range []struct {
-		gateway, wantPort string
+// TestTheAddressesAndThePortsOfTheConfigFileReachTheServices: a config file
+// written before the first install is read, and stays as it is. The addresses
+// go to the control plane's services, the ports to the compose file, and the
+// install prints the address of the web UI.
+func TestTheAddressesAndThePortsOfTheConfigFileReachTheServices(t *testing.T) {
+	for name, example := range map[string]struct {
+		config, wantAddress    string
+		wantPorts, wantService []string
 	}{
-		{"platform-7066.example.test", "INFERENCE_PORT=443"},
-		{"platform-7066.example.test:8443", "INFERENCE_PORT=8443"},
-		{"192.0.2.10:443", "INFERENCE_PORT=443"},
-		{"[fd00::5]:8443", "INFERENCE_PORT=8443"},
-		{":8443", "INFERENCE_PORT=8443"},
+		"every address and port": {
+			"# our settings\nAPI_ADDRESS=ai.example.test\nAPI_HTTPS_PORT=8443\nNODE_CONNECT_ADDRESS=192.0.2.10\nADMIN_ADDRESS=admin.example.test\nADMIN_HTTPS_PORT=9443\n",
+			"https://admin.example.test:9443/", []string{"API_HTTPS_PORT=8443", "ADMIN_HTTPS_PORT=9443"},
+			[]string{"API_ADDRESS=ai.example.test", "NODE_CONNECT_ADDRESS=192.0.2.10", "ADMIN_ADDRESS=admin.example.test"}},
+		"the web UI on the API's address": {
+			"API_ADDRESS=[fd00::5]\n", "https://[fd00::5]:3443/", []string{"API_HTTPS_PORT=443", "ADMIN_HTTPS_PORT=3443"}, []string{"API_ADDRESS=fd00::5"}},
+		"a port alone": {
+			"API_HTTPS_PORT=8443\n", "https://10.0.4.10:3443/", []string{"API_HTTPS_PORT=8443", "ADMIN_HTTPS_PORT=3443"}, nil},
+		"the earlier names": {
+			"API_GATEWAY_PUBLIC_BASE_URL=https://ai.example.test:8443\nINFERENCE_PORT=8443\nCONTROL_PLANE_PORT=9443\nCONTROL_PLANE_ADDRESS=192.0.2.10\n",
+			"https://ai.example.test:9443/", []string{"API_HTTPS_PORT=8443", "ADMIN_HTTPS_PORT=9443"},
+			[]string{"API_ADDRESS=ai.example.test", "NODE_CONNECT_ADDRESS=192.0.2.10"}},
 	} {
-		t.Run(example.gateway, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			installer, machine, _, distribution := newTestInstaller(t)
-			sha := distribution.publish(t, "4.5.0")
-			if _, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: sha, GatewayAddress: example.gateway}); err != nil {
-				t.Fatal(err)
-			}
-			settings := machine.read(t, installer.Layout.SettingsFile())
-			for _, want := range []string{"DATABASE_URL=", "\nAPI_GATEWAY_PUBLIC_BASE_URL=\n", "\nCONTROL_PLANE_ADDRESS=\n"} {
-				if !strings.Contains(settings, want) {
-					t.Errorf("settings.env lacks %q:\n%s", want, settings)
-				}
-			}
-			if environment := machine.read(t, installer.Layout.EnvironmentFile()); !strings.Contains(environment, example.wantPort+"\n") ||
-				!strings.Contains(environment, "CONTROL_PLANE_PORT=3443\n") {
-				t.Errorf(".env lacks %s and the default admin port:\n%s", example.wantPort, environment)
-			}
-		})
-	}
-}
-
-// TestInstallingAgainWithTheSameGatewayAddressOrNoneChangesNothing: running
-// the install again with the same address, or none, keeps the settings and
-// the ports.
-func TestInstallingAgainWithTheSameGatewayAddressOrNoneChangesNothing(t *testing.T) {
-	installer, machine, _, distribution := newTestInstaller(t)
-	sha := distribution.publish(t, "4.5.0")
-	options := InstallOptions{Release: "4.5.0", ManifestSHA256: sha, GatewayAddress: ":8443"}
-	if _, err := installer.Install(context.Background(), options); err != nil {
-		t.Fatal(err)
-	}
-	machine.withoutConfigFile(t, installer.Layout)
-	settings := machine.read(t, installer.Layout.SettingsFile())
-	environment := machine.read(t, installer.Layout.EnvironmentFile())
-
-	for _, again := range []string{":8443", ""} {
-		options.GatewayAddress = again
-		if _, err := installer.Install(context.Background(), options); err != nil {
-			t.Fatalf("installing again with %q: %v", again, err)
-		}
-		if kept := machine.read(t, installer.Layout.SettingsFile()); kept != settings {
-			t.Fatalf("installing again with %q changed settings.env:\n%s", again, kept)
-		}
-		if kept := machine.read(t, installer.Layout.EnvironmentFile()); kept != environment {
-			t.Fatalf("installing again with %q changed the ports:\n%s", again, kept)
-		}
-	}
-}
-
-// TestTheAdminAddressSetsThePortAndTheAddressTheInstallPrints: its port is
-// the control plane port; its host only changes the address printed.
-func TestTheAdminAddressSetsThePortAndTheAddressTheInstallPrints(t *testing.T) {
-	for _, example := range []struct{ admin, wantAddress, wantPort string }{
-		{":9443", "https://10.0.4.10:9443/", "CONTROL_PLANE_PORT=9443"},
-		{"admin-5a1e.example.test:3443", "https://admin-5a1e.example.test:3443/", "CONTROL_PLANE_PORT=3443"},
-		{"[fd00::7]:9443", "https://[fd00::7]:9443/", "CONTROL_PLANE_PORT=9443"},
-	} {
-		t.Run(example.admin, func(t *testing.T) {
-			installer, machine, _, distribution := newTestInstaller(t)
-			sha := distribution.publish(t, "4.5.0")
-			address, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: sha, AdminAddress: example.admin})
+			machine.withConfigFile(t, installer.Layout, example.config)
+			options := InstallOptions{Release: "4.5.0", ManifestSHA256: distribution.publish(t, "4.5.0")}
+			address, err := installer.Install(context.Background(), options)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if address != example.wantAddress {
 				t.Errorf("the install prints %q, want %q", address, example.wantAddress)
 			}
-			if environment := machine.read(t, installer.Layout.EnvironmentFile()); !strings.Contains(environment, example.wantPort+"\n") {
-				t.Errorf(".env lacks %s:\n%s", example.wantPort, environment)
+			environment, services := machine.read(t, installer.Layout.EnvironmentFile()), machine.read(t, installer.Layout.SettingsFile())
+			for _, want := range example.wantPorts {
+				if !strings.Contains(environment, "\n"+want+"\n") {
+					t.Errorf("config.generated.env lacks %s:\n%s", want, environment)
+				}
 			}
-			if settings := machine.read(t, installer.Layout.SettingsFile()); !strings.Contains(settings, "\nAPI_GATEWAY_PUBLIC_BASE_URL=\n") {
-				t.Errorf("the admin address reached the settings:\n%s", settings)
+			for _, want := range append(example.wantService, "DATABASE_URL=") {
+				if !strings.Contains(services, "\n"+want) {
+					t.Errorf("backend.generated.env lacks %s:\n%s", want, services)
+				}
+			}
+			if count := strings.Count(services, "_ADDRESS="); count != len(example.wantService) {
+				t.Errorf("backend.generated.env names %d addresses, want %d:\n%s", count, len(example.wantService), services)
+			}
+			if after := machine.read(t, installer.Layout.AdministratorConfigFile()); after != example.config {
+				t.Errorf("the install changed the config file:\n%s", after)
+			}
+			// Installing again changes nothing.
+			if _, err := installer.Install(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+			if machine.read(t, installer.Layout.EnvironmentFile()) != environment || machine.read(t, installer.Layout.SettingsFile()) != services {
+				t.Error("installing again changed the generated files")
 			}
 		})
 	}
 }
 
-func TestAnAddressIsRefusedWithTheFlagItCameFromAndAnExample(t *testing.T) {
-	_, err := ParseGatewayAddress("https://platform.example.test")
-	var failure *Failure
-	if !errors.As(err, &failure) || !failure.IsExpected || failure.Code != "control-plane-gateway-address-invalid" ||
-		!strings.Contains(failure.Message, "--control-plane-gateway-address") || !strings.Contains(failure.Message, "for example") {
-		t.Fatalf("want the expected refusal naming the flag and an example, got %v", err)
-	}
-	_, err = ParseAdminAddress("192.0.2.10")
-	if !errors.As(err, &failure) || failure.Code != "control-plane-admin-address-invalid" || !strings.Contains(failure.Message, "names no port") {
-		t.Fatalf("want the admin address refused for its missing port, got %v", err)
-	}
-}
-
-// TestAGatewayAddressOfOnlyAPortChangesOnlyThePort: the gateway address
-// :8443, for a machine where another program uses 443, moves the inference port
-// and keeps this machine's own address for inference nodes and API clients, as
-// an install without the option does; installing again with it changes nothing.
-func TestAGatewayAddressOfOnlyAPortChangesOnlyThePort(t *testing.T) {
+// TestInstallingAgainWithoutAConfigFileKeepsThePorts: a machine installed
+// before the config file existed has its ports in the generated file alone.
+func TestInstallingAgainWithoutAConfigFileKeepsThePorts(t *testing.T) {
 	installer, machine, _, distribution := newTestInstaller(t)
-	sha := distribution.publish(t, "4.5.0")
-	options := InstallOptions{Release: "4.5.0", ManifestSHA256: sha, GatewayAddress: ":8443", AdminAddress: ":9443"}
+	options := InstallOptions{Release: "4.5.0", ManifestSHA256: distribution.publish(t, "4.5.0")}
+	machine.withConfigFile(t, installer.Layout, "API_HTTPS_PORT=8443\nSOFTWARE_RELEASE_URL="+distribution.baseURL+"\n")
 	if _, err := installer.Install(context.Background(), options); err != nil {
 		t.Fatal(err)
 	}
-	environment := machine.read(t, installer.Layout.EnvironmentFile())
-	for _, want := range []string{"INFERENCE_PORT=8443\n", "CONTROL_PLANE_PORT=9443\n"} {
-		if !strings.Contains(environment, want) {
-			t.Fatalf(".env lacks %s:\n%s", want, environment)
-		}
-	}
-	if settings := machine.read(t, installer.Layout.SettingsFile()); !strings.Contains(settings, "\nAPI_GATEWAY_PUBLIC_BASE_URL=\n") {
-		t.Fatalf("a port alone set the API clients' address; it must stay this machine's own:\n%s", settings)
-	}
+	machine.withoutConfigFile(t, installer.Layout)
+	settings, environment := machine.read(t, installer.Layout.SettingsFile()), machine.read(t, installer.Layout.EnvironmentFile())
 	if _, err := installer.Install(context.Background(), options); err != nil {
-		t.Fatalf("installing again with the same port was refused: %v", err)
+		t.Fatal(err)
 	}
-	if address, err := ParseGatewayAddress(":8443"); err != nil || address.Host != "" || address.Port != 8443 {
-		t.Fatalf("ParseGatewayAddress(:8443) = %+v, %v", address, err)
+	if kept := machine.read(t, installer.Layout.SettingsFile()); kept != settings {
+		t.Fatalf("installing again changed backend.generated.env:\n%s", kept)
+	}
+	if kept := machine.read(t, installer.Layout.EnvironmentFile()); kept != environment || !strings.Contains(kept, "API_HTTPS_PORT=8443\n") {
+		t.Fatalf("installing again changed the ports:\n%s", kept)
 	}
 }
 

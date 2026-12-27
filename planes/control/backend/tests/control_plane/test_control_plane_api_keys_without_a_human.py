@@ -266,7 +266,11 @@ def test_the_machine_command_needs_bypass_sign_in(capsys) -> None:
     [
         (["api-key", "--username", "x", "--name", "y"], "'api-key create --bypass-sign-in'"),
         (["status"], "'show-sign-in'"),
-        (["sign-in-link", "--username", "x", "--base-url", "https://a"], "--control-plane-admin-address"),
+        (["sign-in-link", "--username", "x", "--base-url", "https://a"], "--admin-address HOST"),
+        (
+            ["sign-in-link", "--username", "x", "--control-plane-admin-address=10.0.4.10:3443"],
+            "--admin-address HOST",
+        ),
     ],
 )
 def test_a_former_command_line_is_refused_with_the_one_that_replaced_it(

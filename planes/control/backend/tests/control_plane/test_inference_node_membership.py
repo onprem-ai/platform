@@ -657,7 +657,7 @@ async def test_an_active_nodes_id_cannot_be_taken_over(endpoint: Endpoint) -> No
         {"inference_node_id": str(active.inference_node_id), "administrative_state": "active"},
     )
     # The next step keeps the machine's data.
-    assert "--control-plane-gateway-address" in details
+    assert "--control-plane-addresses" in details
     assert "remove" not in details.split("When only")[1]
 
 

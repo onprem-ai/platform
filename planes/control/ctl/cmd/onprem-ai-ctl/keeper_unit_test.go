@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"slices"
 	"strings"
 	"testing"
@@ -49,6 +50,29 @@ func TestTheKeeperThatMayWriteItsDataFolderLeavesItsUnit(t *testing.T) {
 	}
 }
 
+// The unit of a release before may write the data folder and not the config
+// file's folder, or that folder does not exist yet.
+func TestTheKeeperThatMayNotWriteTheConfigFilesFolderWritesItsUnit(t *testing.T) {
+	layout := controlplane.Layout{Directory: "/opt/onprem-ai/control-plane", Data: "/var/lib/onprem-ai/control-plane", ConfigDirectory: "/etc/onprem-ai/control-plane"}
+	for name, answer := range map[string]error{"read-only": nil, "missing": fs.ErrNotExist} {
+		t.Run(name, func(t *testing.T) {
+			ran := false
+			restart := refreshKeeperUnit(context.Background(), layout, "/opt/onprem-ai/control-plane/bin/onprem-ai-ctl",
+				func(folder string) (bool, error) {
+					if folder == "/etc/onprem-ai/control-plane" {
+						return false, answer
+					}
+					return true, nil
+				},
+				func(context.Context, ...string) (string, error) { ran = true; return "", nil },
+				func(string, ...any) {})
+			if !restart || !ran {
+				t.Fatal("the keeper must start again under the new unit")
+			}
+		})
+	}
+}
+
 func TestAKeeperUnitThatCannotBeWrittenLetsTheKeeperGoOn(t *testing.T) {
 	layout := controlplane.Layout{Directory: "/opt/onprem-ai/control-plane", Data: "/var/lib/onprem-ai/control-plane"}
 	var said []string
@@ -67,10 +91,10 @@ func TestAKeeperUnitThatCannotBeWrittenLetsTheKeeperGoOn(t *testing.T) {
 }
 
 func TestTheWriteCheckTellsAReadOnlyFolderFromOtherErrors(t *testing.T) {
-	if ok, err := dataFolderWritable(t.TempDir()); !ok || err != nil {
+	if ok, err := folderWritable(t.TempDir()); !ok || err != nil {
 		t.Fatalf("a writable folder: %t %v", ok, err)
 	}
-	if ok, err := dataFolderWritable("/___probe___/missing"); ok || err == nil {
+	if ok, err := folderWritable("/___probe___/missing"); ok || err == nil {
 		t.Fatalf("a missing folder is no read-only file system: %t %v", ok, err)
 	}
 }

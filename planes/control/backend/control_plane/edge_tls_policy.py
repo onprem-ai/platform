@@ -9,8 +9,8 @@ downgrade protection keeps it there. TLS 1.2 is limited to forward-secret AEAD s
 Inference nodes refuse anything below TLS 1.3 themselves, whatever this says.
 
 The value is the operator's (Configuration, Security; ``control_plane_settings``), or
-the deployment's when ``MINIMUM_TLS_VERSION_INFERENCE_PORT`` or
-``MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT`` is set: then it applies instead and the page
+the deployment's when ``API_MINIMUM_TLS_VERSION`` or
+``ADMIN_MINIMUM_TLS_VERSION`` is set: then it applies instead and the page
 shows it read-only. The certificate writer renders it into ``edge-tls-policy-*.conf``
 beside the certificates, and the edge proxy reloads like it does for a new certificate.
 """
@@ -39,8 +39,8 @@ EDGE_PORTS: tuple[EdgePort, ...] = ("inference_port", "control_plane_port")
 
 #: The deployment's variable for each port.
 DEPLOYMENT_VARIABLE: dict[EdgePort, str] = {
-    "inference_port": "MINIMUM_TLS_VERSION_INFERENCE_PORT",
-    "control_plane_port": "MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT",
+    "inference_port": "API_MINIMUM_TLS_VERSION",
+    "control_plane_port": "ADMIN_MINIMUM_TLS_VERSION",
 }
 
 #: The file the edge proxy includes in each port's server block (edge/nginx.conf).
@@ -67,8 +67,8 @@ class PortMinimumTlsVersion(BaseModel):
 
 def _deployment_value(port: EdgePort) -> MinimumTlsVersion | None:
     if port == "inference_port":
-        return settings.minimum_tls_version_inference_port
-    return settings.minimum_tls_version_control_plane_port
+        return settings.api_minimum_tls_version
+    return settings.admin_minimum_tls_version
 
 
 def _stored_value(

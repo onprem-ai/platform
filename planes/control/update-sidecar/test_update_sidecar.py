@@ -74,11 +74,11 @@ class UpdateSidecarTest(unittest.TestCase):
         self.sidecar = _serve(update_sidecar.UpdateSidecarHandler)
         self.state = Path(tempfile.mkdtemp())
         self._saved = (
-            update_sidecar.DISTRIBUTION_BASE_URL,
+            update_sidecar.SOFTWARE_RELEASE_URL,
             update_sidecar.CONTAINER_ADMISSION_CONTROL,
             update_sidecar.STATE_DIRECTORY,
         )
-        update_sidecar.DISTRIBUTION_BASE_URL = f"http://127.0.0.1:{self.distribution.server_port}"
+        update_sidecar.SOFTWARE_RELEASE_URL = f"http://127.0.0.1:{self.distribution.server_port}"
         update_sidecar.CONTAINER_ADMISSION_CONTROL = f"127.0.0.1:{self.proxy.server_port}"
         update_sidecar.STATE_DIRECTORY = self.state
 
@@ -87,7 +87,7 @@ class UpdateSidecarTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
         (
-            update_sidecar.DISTRIBUTION_BASE_URL,
+            update_sidecar.SOFTWARE_RELEASE_URL,
             update_sidecar.CONTAINER_ADMISSION_CONTROL,
             update_sidecar.STATE_DIRECTORY,
         ) = self._saved

@@ -19,32 +19,23 @@ import (
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
 )
 
-// Default ports (docs/architecture/network-requirements.md, R2): the inference
-// port carries the inference API and every inference node connection; the
-// control plane port the admin pages, the API and MCP.
+// Default ports (docs/architecture/network-requirements.md, R2): the API port
+// carries the inference API and every inference node connection; the admin port
+// the web UI, the control plane API and MCP.
 const (
-	DefaultInferencePort    = 443
-	DefaultControlPlanePort = 3443
+	DefaultAPIHTTPSPort   = 443
+	DefaultAdminHTTPSPort = 3443
 )
 
 // HealthTimeout is how long the stack may take to report healthy.
 const HealthTimeout = 10 * time.Minute
 
-// InstallOptions are one install run's choices; empty values keep what the
-// previous run chose (the ports) or mean none (the certificate files).
+// InstallOptions are one install run's choices; empty certificate files mean
+// none. The settings are not here: they are the config file's, which the
+// command writes before a new install.
 type InstallOptions struct {
 	Release        string
 	ManifestSHA256 string
-	// GatewayAddress is a gateway address, [HOST]:PORT or HOST: its port is
-	// the inference port (443 when it names none). Its host is not used: the
-	// address other machines use is the config file's settings
-	// API_GATEWAY_PUBLIC_BASE_URL and CONTROL_PLANE_ADDRESS, which the control
-	// plane adopts at its first start. Empty keeps the previous run's port.
-	GatewayAddress string
-	// AdminAddress is an admin address [HOST]:PORT: its port is the control
-	// plane port; its host only names the address the install prints. Empty
-	// keeps the previous run's port.
-	AdminAddress string
 	// TLSCertificateFile and TLSPrivateKeyFile name a certificate this
 	// machine's own tooling manages (paths on this machine, never PEM content).
 	TLSCertificateFile string
@@ -239,19 +230,22 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	}
 	*move = dataMove
 	i = moved
-	gateway, err := ParseGatewayAddress(options.GatewayAddress)
-	if err != nil {
-		return "", err
-	}
-	admin, err := ParseAdminAddress(options.AdminAddress)
-	if err != nil {
-		return "", err
-	}
 	previous, err := i.Machine.ReadEnvironment(i.Layout.EnvironmentFile())
 	if err != nil {
 		return "", err
 	}
-	environment, err := i.ports(gateway, admin, previous)
+	settings, configFound, err := i.Machine.ReadAdministratorConfig(i.Layout)
+	if err == nil {
+		err = settings.Check()
+	}
+	if err != nil {
+		return "", ConfigFileRefusal(err)
+	}
+	inEffect := previous
+	if configFound {
+		inEffect = settings.OverlayCompose(previous)
+	}
+	environment, err := i.ports(inEffect)
 	if err != nil {
 		return "", err
 	}
@@ -393,8 +387,12 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		}
 	}
 	if i.Machine.Exists(i.Layout.AdministratorConfigFile()) {
-		if _, err := i.Machine.GenerateFromAdministratorConfig(i.Layout, !i.InJob, i.say); err != nil {
-			return "", err
+		generated, err := i.Machine.GenerateFromAdministratorConfig(i.Layout, !i.InJob, i.say)
+		if err != nil {
+			return "", ConfigFileRefusal(err)
+		}
+		for _, note := range generated.Settings.Renamed {
+			i.say("%s: %s.", generated.Settings.Path, note)
 		}
 	} else if err := i.Machine.SyncLegacyFiles(i.Layout); err != nil {
 		return "", err
@@ -449,7 +447,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		}
 	}
 	if options.TLSCertificateFile != "" {
-		if err := i.checkCertificate(ctx, options); err != nil {
+		if err := i.checkCertificate(ctx, options.TLSCertificateFile, options.TLSPrivateKeyFile); err != nil {
 			return "", err
 		}
 	}
@@ -459,10 +457,10 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 			"The control plane did not become healthy within %s (%v). A service's log is '%s'. Run the install again once it is fixed; your data is kept.",
 			HealthTimeout, err, i.Stack.ServiceLogHint("<service>")), err)
 	}
-	if err := i.OpenPublishedPorts(ctx, i.Firewall, []int{environment.InferencePort, environment.ControlPlanePort}); err != nil {
+	if err := i.OpenPublishedPorts(ctx, i.Firewall, []int{environment.APIHTTPSPort, environment.AdminHTTPSPort}); err != nil {
 		return "", err
 	}
-	i.CheckPublishedPorts(ctx, []int{environment.InferencePort, environment.ControlPlanePort})
+	i.CheckPublishedPorts(ctx, []int{environment.APIHTTPSPort, environment.AdminHTTPSPort})
 	if err := i.placeProgram(program); err != nil {
 		return "", err
 	}
@@ -480,7 +478,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	if err := i.installKeeper(ctx); err != nil {
 		return "", err
 	}
-	return i.addressToOpen(admin, environment.ControlPlanePort), nil
+	return i.addressToOpen(settings.AdminAddress(), environment.AdminHTTPSPort), nil
 }
 
 // CheckOutboundProxy proves the forward proxy this run would save with a new
@@ -541,18 +539,17 @@ func (i Installer) registryCertificates(run string, say func(format string, argu
 	}
 }
 
-// addressToOpen is the admin address the install prints: the host of the
-// admin address the run named, else this machine's own address, on the
-// control plane port.
-func (i Installer) addressToOpen(admin *InstallAddress, port int) string {
-	if admin != nil && admin.Host != "" {
-		return "https://" + InstallAddress{Host: admin.Host, Port: port}.HostPort() + "/"
+// addressToOpen is the web UI's address, which the install prints: the
+// address the config file names, else this machine's own.
+func (i Installer) addressToOpen(admin string, port int) string {
+	if admin != "" {
+		return adminURL(admin, port)
 	}
 	addresses := i.Addresses
 	if addresses == nil {
 		addresses = MachineAddresses
 	}
-	return fmt.Sprintf("https://%s:%d/", AddressToOpen(addresses()), port)
+	return adminURL(AddressToOpen(addresses()), port)
 }
 
 // refuseAnotherRelease refuses to install a release over a control plane, or over
@@ -586,117 +583,72 @@ func (i Installer) target() string {
 	return BuildTarget()
 }
 
-// ports decides the ports: the port of this run's address, else the previous
-// run's, else the default; they must differ, because each carries its own site.
-func (i Installer) ports(gateway, admin *InstallAddress, previous map[string]string) (ComposeEnvironment, error) {
-	choose := func(asked *InstallAddress, previousValue string, fallback int, settingName string) (int, error) {
-		if asked != nil {
-			return asked.Port, nil
+// ports are the two ports in effect, each its default when it is not set; they
+// must differ, because each carries its own site.
+func (i Installer) ports(inEffect map[string]string) (ComposeEnvironment, error) {
+	port := func(name string, fallback int) (int, error) {
+		value := inEffect[name]
+		if value == "" {
+			return fallback, nil
 		}
-		if previousValue != "" {
-			port, err := strconv.Atoi(previousValue)
-			if err != nil || port < 1 || port > 65535 {
-				return 0, Expected("port-invalid", fmt.Sprintf(
-					"%s names the port %q, which is not a number from 1 to 65535. Nothing was changed. "+
-						"Set %s in %s and run the install again. %s.",
-					i.Layout.EnvironmentFile(), previousValue, settingName, i.Layout.AdministratorConfigFile(), NewConfigFileHoldsEverySetting))
-			}
-			return port, nil
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			return 0, Expected("port-invalid", fmt.Sprintf(
+				"%s names the port %q, which is not a number from 1 to 65535. Nothing was changed. "+
+					"Set %s in %s and run the install again. %s.",
+				i.Layout.EnvironmentFile(), value, name, i.Layout.AdministratorConfigFile(), NewConfigFileHoldsEverySetting))
 		}
-		return fallback, nil
+		return port, nil
 	}
-	inference, err := choose(gateway, previous["INFERENCE_PORT"], DefaultInferencePort, "INFERENCE_PORT")
+	api, err := port("API_HTTPS_PORT", DefaultAPIHTTPSPort)
 	if err != nil {
 		return ComposeEnvironment{}, err
 	}
-	controlPlane, err := choose(admin, previous["CONTROL_PLANE_PORT"], DefaultControlPlanePort, "CONTROL_PLANE_PORT")
+	admin, err := port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
 	if err != nil {
 		return ComposeEnvironment{}, err
 	}
-	if inference == controlPlane {
+	if api == admin {
 		return ComposeEnvironment{}, Expected("ports-equal", fmt.Sprintf(
-			"The inference port (INFERENCE_PORT) and the control plane port (CONTROL_PLANE_PORT) are both %d; they must be two ports, "+
+			"API_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d; they must be two ports, "+
 				"because each port carries its own site. Nothing was changed. Set two ports in %s. %s.",
-			inference, i.Layout.AdministratorConfigFile(), NewConfigFileHoldsEverySetting))
+			api, i.Layout.AdministratorConfigFile(), NewConfigFileHoldsEverySetting))
 	}
 	return ComposeEnvironment{
-		InstallDirectory:    i.Layout.Directory,
-		DataDirectory:       i.Layout.Home(),
-		DistributionBaseURL: strings.TrimRight(i.Distribution.BaseURL, "/"),
-		InferencePort:       inference,
-		ControlPlanePort:    controlPlane,
+		InstallDirectory:   i.Layout.Directory,
+		DataDirectory:      i.Layout.Home(),
+		SoftwareReleaseURL: strings.TrimRight(i.Distribution.BaseURL, "/"),
+		APIHTTPSPort:       api,
+		AdminHTTPSPort:     admin,
 	}, nil
 }
 
 // checkCertificateFiles refuses certificate files that cannot be the pair.
 func (i Installer) checkCertificateFiles(options InstallOptions) error {
-	certificate, key := options.TLSCertificateFile, options.TLSPrivateKeyFile
-	if certificate == "" && key == "" {
-		return nil
-	}
-	if certificate == "" || key == "" {
-		return Expected("certificate-files-incomplete",
-			"The settings TLS_CERTIFICATE_FILE and TLS_PRIVATE_KEY_FILE go together: name both, the certificate and the private key that belongs to it. Nothing was changed.")
-	}
-	for _, file := range []struct{ path, marker, holds string }{
-		{certificate, "-----BEGIN CERTIFICATE-----", "PEM certificate (no -----BEGIN CERTIFICATE----- line). Name the server certificate followed by its chain"},
-		{key, "PRIVATE KEY-----", "PEM private key (no -----BEGIN ... PRIVATE KEY----- line). Name the key that belongs to the certificate"},
-	} {
-		if !filepath.IsAbs(file.path) {
-			return Expected("certificate-file-relative", fmt.Sprintf("The certificate files must be absolute paths, not %q.", file.path))
-		}
-		content, err := os.ReadFile(file.path) //nolint:gosec // the certificate file the operator named
-		if err != nil {
-			return Expected("certificate-file-unreadable", fmt.Sprintf("Cannot read %s (%v). Check the path and run the install again.", file.path, err))
-		}
-		if !bytes.Contains(content, []byte(file.marker)) {
-			return Expected("certificate-file-not-pem", fmt.Sprintf("%s holds no %s, then run the install again.", file.path, file.holds))
-		}
-	}
-	return nil
+	_, err := readCertificateFiles(options.TLSCertificateFile, options.TLSPrivateKeyFile)
+	return err
 }
 
-// writeCertificateFiles copies the certificate files into tls/, owned by the
-// control plane's user, 0400, and records where they came from. The directory
-// always exists, because the control plane mounts it; a run that names no
-// files leaves what is in it.
+// writeCertificateFiles copies the certificate files into tls/ (every install
+// does, so it hands over a renewed certificate). A run that names no files
+// leaves what is in it.
 func (i Installer) writeCertificateFiles(options InstallOptions) error {
-	directory := i.Layout.TLSDirectory()
-	if err := i.Machine.Directory(directory, 0o700); err != nil {
+	if err := i.Machine.ensureTLSDirectory(i.Layout); err != nil {
 		return err
 	}
-	if err := i.Machine.chown(directory, ControlPlaneUID); err != nil {
+	files, err := readCertificateFiles(options.TLSCertificateFile, options.TLSPrivateKeyFile)
+	if err != nil || files == nil {
 		return err
-	}
-	if options.TLSCertificateFile == "" {
-		return nil
 	}
 	i.say("Copying the certificate from %s and %s", options.TLSCertificateFile, options.TLSPrivateKeyFile)
-	sourcePaths := fmt.Sprintf("TLS_CERTIFICATE_FILE=%s\nTLS_PRIVATE_KEY_FILE=%s\n", options.TLSCertificateFile, options.TLSPrivateKeyFile)
-	files := map[string][]byte{"source-paths.env": []byte(sourcePaths)}
-	for name, source := range map[string]string{TLSCertificateFileName: options.TLSCertificateFile, TLSPrivateKeyFileName: options.TLSPrivateKeyFile} {
-		content, err := os.ReadFile(source) //nolint:gosec // the certificate file the operator named
-		if err != nil {
-			return Expected("certificate-file-unreadable", fmt.Sprintf("Cannot read %s (%v).", source, err))
-		}
-		files[name] = content
-	}
-	for name, content := range files {
-		path := filepath.Join(directory, name)
-		if err := i.Machine.WriteFile(path, content, 0o400); err != nil {
-			return err
-		}
-		if err := i.Machine.chown(path, ControlPlaneUID); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err = i.Machine.replaceCertificateFiles(i.Layout, files)
+	return err
 }
 
 // checkCertificate has the control plane check the certificate before the stack
 // serves anything: one it refuses stops the install with the reason, so the
 // stack never starts on its built-in certificate in place of the one named.
-func (i Installer) checkCertificate(ctx context.Context, options InstallOptions) error {
+func (i Installer) checkCertificate(ctx context.Context, certificateFile, privateKeyFile string) error {
 	i.say("Checking the certificate")
 	if err := i.Stack.StartAndWaitHealthy(ctx, installed, []string{"postgres"}, HealthTimeout, i.Output); err != nil {
 		return Expected("database-not-started", fmt.Sprintf("The control plane's database did not start (%v). Run the install again once it is fixed; your data is kept.", err))
@@ -716,8 +668,8 @@ func (i Installer) checkCertificate(ctx context.Context, options InstallOptions)
 		[]string{"python", "-m", "control_plane.edge_certificate_writer", "check-provisioned"}, nil)
 	if err != nil {
 		return Expected("certificate-refused", fmt.Sprintf(
-			"The control plane cannot use the certificate in %s with the key in %s (%v). Fix the files, then run the install again.",
-			options.TLSCertificateFile, options.TLSPrivateKeyFile, err))
+			"The control plane cannot use the certificate in %s with the key in %s (%v). Fix the files, then run the command again.",
+			certificateFile, privateKeyFile, err))
 	}
 	i.say("    %s", engine.LastLines(answer, 1))
 	return nil

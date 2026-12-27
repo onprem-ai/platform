@@ -19,10 +19,17 @@ type GeneratedSettings struct {
 	Found bool
 	// Settings is the file as read.
 	Settings AdministratorConfig
-	// Changed says whether a generated file changed.
+	// Changed says whether a generated file or the certificate changed.
 	Changed bool
-	// Previous holds each generated file's content before, to put back.
+	// Previous holds each generated file's content before, to put back; nil is
+	// a file that did not exist.
 	Previous map[string][]byte
+	// CertificateCopied says whether the certificate files the config file
+	// names were copied, because they are others than the ones copied before.
+	CertificateCopied bool
+	// PreviousCertificate holds the copied files' content before, by name; nil
+	// is a file that did not exist.
+	PreviousCertificate map[string][]byte
 }
 
 // GenerateFromAdministratorConfig writes the generated files from the
@@ -31,13 +38,17 @@ type GeneratedSettings struct {
 // settings). Without the config file the settings in effect stay: the
 // previous config.generated.env gives them, and backend.generated.env is
 // kept. A machine installed before 5.7.0 first gets its generated files from
-// its legacy files. A file with a mistake writes nothing. onTheMachine is
-// false in the update job's container, which cannot see the machine's own
-// facts (ComposeEnvironmentFor). say gets each warning.
+// its legacy files. A file with a mistake writes nothing: the answer is then a
+// *ConfigFileError. onTheMachine is false in the update job's container, which
+// cannot see the machine's own facts (ComposeEnvironmentFor), and no
+// certificate files. say gets each warning.
 func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine bool, say func(format string, arguments ...any)) (GeneratedSettings, error) {
 	result := GeneratedSettings{Previous: map[string][]byte{}}
 	if _, err := m.AdoptLegacyFiles(layout); err != nil {
 		return result, err
+	}
+	if onTheMachine {
+		m.writeWaitingAddresses(layout, say)
 	}
 	settings, found, err := m.ReadAdministratorConfig(layout)
 	result.Settings, result.Found = settings, found
@@ -45,7 +56,13 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 		say("Warning: %s: %s", settings.Path, warning)
 	}
 	if err != nil {
-		return result, ConfigFileRefusal(err)
+		return result, err
+	}
+	var certificate map[string][]byte
+	if found && onTheMachine {
+		if certificate, err = m.checkConfigFile(layout, settings); err != nil {
+			return result, err
+		}
 	}
 	if !found {
 		say("%s does not exist: the control plane keeps the settings in effect, in %s and %s. To change a setting, write it in %s.",
@@ -56,13 +73,16 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 		return result, err
 	}
 	if found {
-		if err := settings.ApplyToCompose(&environment, DefaultDistributionBaseURL); err != nil {
-			return result, ConfigFileRefusal(err)
+		if err := settings.ApplyToCompose(&environment); err != nil {
+			return result, err
 		}
+	}
+	if err := m.ensureMachineTrustStoreAbsentDirectory(layout); err != nil {
+		return result, err
 	}
 	for _, path := range []string{layout.EnvironmentFile(), layout.SettingsFile()} {
 		content, err := m.ReadFile(path)
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return result, fmt.Errorf("could not read %s: %w", path, err)
 		}
 		result.Previous[path] = content
@@ -77,14 +97,35 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 	}
 	for path, before := range result.Previous {
 		after, err := m.ReadFile(path)
-		if err != nil {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return result, fmt.Errorf("could not read %s: %w", path, err)
 		}
 		if !bytes.Equal(before, after) {
 			result.Changed = true
 		}
 	}
+	if certificate != nil {
+		say("Copying the certificate from %s and %s", settings.Values["TLS_CERTIFICATE_FILE"], settings.Values["TLS_PRIVATE_KEY_FILE"])
+		if result.PreviousCertificate, err = m.replaceCertificateFiles(layout, certificate); err != nil {
+			return result, err
+		}
+		result.CertificateCopied, result.Changed = true, true
+	}
 	return result, m.SyncLegacyFiles(layout)
+}
+
+// GenerateForStart writes the generated files for a start of the control
+// plane. A config file that cannot be applied does not stop a start: the
+// settings in effect stay, and notApplied is the message that says what to
+// correct.
+func (m Machine) GenerateForStart(layout Layout, say func(format string, arguments ...any)) (generated GeneratedSettings, notApplied, err error) {
+	generated, err = m.GenerateFromAdministratorConfig(layout, true, say)
+	var refusal *ConfigFileError
+	if !errors.As(err, &refusal) {
+		return generated, nil, err
+	}
+	_, err = m.WriteComposeEnvironment(layout, true)
+	return GeneratedSettings{Found: true, Settings: generated.Settings}, configFileNotAppliedAtStart(refusal), err
 }
 
 // ComposeEnvironmentFor is config.generated.env as this run writes it, whole:
@@ -100,7 +141,8 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 //     when it exists, replaces them (ApplyToCompose).
 //
 // Nothing of the previous file is patched: a file written by an older
-// release, with fewer lines or older names, gives the same file.
+// release, with fewer lines or older names, gives the same file. It writes
+// nothing.
 func (m Machine) ComposeEnvironmentFor(layout Layout, onTheMachine bool) (ComposeEnvironment, error) {
 	previous, err := m.ReadEnvironment(layout.EnvironmentFile())
 	if err != nil {
@@ -117,20 +159,17 @@ func (m Machine) ComposeEnvironmentFor(layout Layout, onTheMachine bool) (Compos
 		return fallback
 	}
 	environment := ComposeEnvironment{
-		InstallDirectory:    layout.Directory,
-		DataDirectory:       layout.Home(),
-		DistributionBaseURL: DefaultDistributionBaseURL,
-		InferencePort:       port("INFERENCE_PORT", DefaultInferencePort),
-		ControlPlanePort:    port("CONTROL_PLANE_PORT", DefaultControlPlanePort),
-		ContainerEngine:     engineInUse,
+		InstallDirectory:   layout.Directory,
+		DataDirectory:      layout.Home(),
+		SoftwareReleaseURL: DefaultSoftwareReleaseURL,
+		APIHTTPSPort:       port("API_HTTPS_PORT", DefaultAPIHTTPSPort),
+		AdminHTTPSPort:     port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort),
+		ContainerEngine:    engineInUse,
 	}
-	if value := strings.TrimRight(previous["DISTRIBUTION_BASE_URL"], "/"); value != "" {
-		environment.DistributionBaseURL = value
+	if value := strings.TrimRight(previous["SOFTWARE_RELEASE_URL"], "/"); value != "" {
+		environment.SoftwareReleaseURL = value
 	}
 	environment.KeepMachineValues(previous)
-	if err := m.ensureMachineTrustStoreAbsentDirectory(layout); err != nil {
-		return ComposeEnvironment{}, err
-	}
 	if onTheMachine {
 		environment.TrustedCertificateAuthoritiesDirectory = layout.TrustedCertificateAuthoritiesDirectory()
 		environment.MachineTrustStoreDirectory, environment.MachineTrustStoreFile = machineTrustStoreEnvironment(m.MachineTrustStore())
@@ -155,6 +194,9 @@ func (m Machine) WriteComposeEnvironment(layout Layout, onTheMachine bool) (bool
 	}
 	environment, err := m.ComposeEnvironmentFor(layout, onTheMachine)
 	if err != nil {
+		return false, err
+	}
+	if err := m.ensureMachineTrustStoreAbsentDirectory(layout); err != nil {
 		return false, err
 	}
 	before, err := m.ReadFile(layout.EnvironmentFile())
@@ -216,10 +258,21 @@ func (m Machine) putBackGeneratedFiles(layout Layout, saved savedGeneratedFiles)
 	return nil
 }
 
-// PutBack writes the generated files as they were before.
+// PutBack writes the generated files and the certificate as they were before.
 func (m Machine) PutBack(layout Layout, generated GeneratedSettings) error {
 	for path, content := range generated.Previous {
+		if content == nil {
+			if err := removeIfPresent(m.path(path)); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := m.WriteFile(path, content, 0o600); err != nil {
+			return err
+		}
+	}
+	if generated.CertificateCopied {
+		if _, err := m.replaceCertificateFiles(layout, generated.PreviousCertificate); err != nil {
 			return err
 		}
 	}
@@ -227,16 +280,27 @@ func (m Machine) PutBack(layout Layout, generated GeneratedSettings) error {
 }
 
 // ConfigFileRefusal is the operator's message for a config file that
-// cannot be applied.
+// cannot be applied, when the command changes nothing for it.
 func ConfigFileRefusal(err error) error {
-	refusal, isRefusal := err.(*ConfigFileError)
-	if !isRefusal {
+	var refusal *ConfigFileError
+	if !errors.As(err, &refusal) {
 		return err
 	}
-	message := fmt.Sprintf("The config file %s was not applied. Nothing was changed.\nCause:\n", refusal.Path)
+	return Expected("config-file-invalid", configFileMessage(
+		fmt.Sprintf("The config file %s was not applied. Nothing was changed.", refusal.Path), refusal))
+}
+
+// configFileNotAppliedAtStart is the message of a start that a config file
+// with a mistake did not stop.
+func configFileNotAppliedAtStart(refusal *ConfigFileError) error {
+	return ExpectedAndReported("config-file-invalid", configFileMessage(
+		fmt.Sprintf("The control plane runs with the settings it had before: the config file %s has a mistake and was not applied.", refusal.Path), refusal))
+}
+
+func configFileMessage(what string, refusal *ConfigFileError) string {
+	message := what + "\nCause:\n"
 	for _, mistake := range refusal.Mistakes {
 		message += "  - " + mistake + "\n"
 	}
-	message += fmt.Sprintf("Fix:\n  1. Correct the lines above in %s.\n  2. Run sudo onprem-ai-ctl apply.", refusal.Path)
-	return Expected("config-file-invalid", message)
+	return message + fmt.Sprintf("Fix:\n  1. Correct the lines above in %s.\n  2. Run sudo onprem-ai-ctl config apply.", refusal.Path)
 }

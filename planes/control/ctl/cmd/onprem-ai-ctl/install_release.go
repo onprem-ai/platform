@@ -170,7 +170,7 @@ func newMachineReleasePublished(ctx context.Context, distribution controlplane.D
 			"Nothing was changed.",
 		},
 		Fix: []string{
-			"Check the setting DISTRIBUTION_BASE_URL when this machine downloads from a mirror",
+			"Check the setting SOFTWARE_RELEASE_URL when this machine downloads from a mirror",
 			"Run the one-line installer again, it downloads the program of a published release: " + oneLineInstaller,
 		},
 	})

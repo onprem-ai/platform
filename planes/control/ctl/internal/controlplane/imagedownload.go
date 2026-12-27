@@ -408,7 +408,7 @@ func (d imagePullDiagnosis) networkSteps() []string {
 	default:
 		return []string{
 			fmt.Sprintf("Allow outbound HTTPS from this machine to %s:443", registry),
-			"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+			"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
 			fmt.Sprintf("And set the same proxy in %s", d.proxySettingPlace("http://<host>:<port>")),
 		}
 	}

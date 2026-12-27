@@ -44,11 +44,11 @@ from typing import Any
 LISTEN_PORT = int(os.environ.get("UPDATE_SIDECAR_PORT", "8460"))
 STATE_DIRECTORY = Path(os.environ.get("CONTROL_PLANE_STATE_DIRECTORY", "/state"))
 CONTAINER_ADMISSION_CONTROL = os.environ.get("CONTAINER_ADMISSION_CONTROL_ADDRESS", "container-admission-control:2375")
-DISTRIBUTION_BASE_URL = os.environ.get("DISTRIBUTION_BASE_URL", "https://get.onprem.ai").rstrip("/")
+SOFTWARE_RELEASE_URL = os.environ.get("SOFTWARE_RELEASE_URL", "https://get.onprem.ai").rstrip("/")
 # The default download address before 5.0 serves the same files; a deployment
 # that still names it reads the current one. A mirror stays as given.
-if DISTRIBUTION_BASE_URL.strip() == "https://license.api.onprem.ai":
-    DISTRIBUTION_BASE_URL = "https://get.onprem.ai"
+if SOFTWARE_RELEASE_URL.strip() == "https://license.api.onprem.ai":
+    SOFTWARE_RELEASE_URL = "https://get.onprem.ai"
 UPDATE_JOB_COMPONENT = "update-job"
 
 _RELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$")
@@ -147,7 +147,7 @@ def update_job_digest(manifest_bytes: bytes, target_release: str, manifest_sha25
 
 
 def fetch_release_manifest(target_release: str) -> bytes:
-    url = f"{DISTRIBUTION_BASE_URL}/v1/downloads/platform/releases/v{target_release}/manifest.json"
+    url = f"{SOFTWARE_RELEASE_URL}/v1/downloads/platform/releases/v{target_release}/manifest.json"
     try:
         with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310 -- a fixed https base
             body = response.read(MAX_MANIFEST_BYTES + 1)

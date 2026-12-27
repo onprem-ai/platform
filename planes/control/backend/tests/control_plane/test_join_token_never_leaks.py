@@ -90,7 +90,7 @@ def test_the_join_token_never_reaches_a_redacted_log_line(
 
     assert JOIN_TOKEN not in caplog.text
     assert "--join-token [REDACTED]" in caplog.text
-    assert "--control-plane-gateway-address 10.0.0.1 " in caplog.text
+    assert "--control-plane-addresses 10.0.0.1 " in caplog.text
     assert "--control-plane-root-certificate-sha256 " + "ab" * 32 in caplog.text
 
 

@@ -134,7 +134,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},
@@ -225,7 +225,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl config apply",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},

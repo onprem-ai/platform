@@ -85,7 +85,7 @@ func (c Command) Words() string {
 // gets: what it needs to run, and nothing compose would read as a value of the
 // stack. Compose substitutes a variable of its own environment before the env
 // file's, so a variable of the update job's container (CONTROL_PLANE_DATA_DIRECTORY,
-// DISTRIBUTION_BASE_URL, SSL_CERT_FILE, HTTPS_PROXY) or of an operator's shell
+// SOFTWARE_RELEASE_URL, SSL_CERT_FILE, HTTPS_PROXY) or of an operator's shell
 // would give the same release another configuration than the keeper's start on
 // the machine, and every start would recreate the services again. Every setting
 // of the stack comes from the generated env file; the two folders are layout

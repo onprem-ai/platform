@@ -34,7 +34,10 @@ from control_plane.control_plane_address_change import (
     read_address_change,
     retire_previous_endpoints_when_reached,
 )
-from control_plane.control_plane_instances import set_control_plane_address_endpoint
+from control_plane.control_plane_instances import (
+    ControlPlaneInstanceRegistry,
+    set_control_plane_address_endpoint,
+)
 from control_plane.database import get_session
 from control_plane.edge_certificate_writer import (
     EDGE_INFERENCE_API_ENDPOINT,
@@ -73,15 +76,11 @@ async def sessions(tmp_path: Path) -> AsyncIterator:
     await engine.dispose()
 
 
-async def _store_manual_address(session_factory, address: str) -> None:
+async def _register_this_machine(session_factory) -> None:
     async with session_factory() as database_session:
-        row = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
-        if row is None:
-            row = this_machine_row()
-            database_session.add(row)
-        row.control_plane_address_mode = "manual"
-        row.control_plane_address = address
-        await database_session.commit()
+        if await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id) is None:
+            database_session.add(this_machine_row())
+            await database_session.commit()
 
 
 async def _set_endpoint(session_factory, address: str) -> None:
@@ -92,9 +91,8 @@ async def _set_endpoint(session_factory, address: str) -> None:
 
 async def _change_address(session_factory) -> None:
     """This machine announced OLD_ADDRESS; the address in effect moves to NEW_ADDRESS."""
-    await _store_manual_address(session_factory, OLD_ADDRESS)
+    await _register_this_machine(session_factory)
     await _set_endpoint(session_factory, OLD_ADDRESS)
-    await _store_manual_address(session_factory, NEW_ADDRESS)
     await _set_endpoint(session_factory, NEW_ADDRESS)
 
 
@@ -361,8 +359,7 @@ async def test_the_endpoint_is_spelled_as_inference_nodes_report_it(
     assert await _retire(sessions, NEW_ADDRESS) is True
 
     # Another inference port is named in the endpoint.
-    monkeypatch.setattr(settings, "inference_port", 8444)
-    await _store_manual_address(sessions, "fd00::5")
+    monkeypatch.setattr(settings, "api_https_port", 8444)
     await _set_endpoint(sessions, "fd00::5")
     change = await _address_change(sessions, "fd00::5")
     assert change is not None
@@ -371,8 +368,9 @@ async def test_the_endpoint_is_spelled_as_inference_nodes_report_it(
 
 @pytest.mark.asyncio
 async def test_the_edge_certificate_names_both_addresses_during_the_change_and_then_the_new_one(
-    sessions,
+    sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(settings, "node_connect_address", NEW_ADDRESS)
     connected = uuid.uuid4()
     await add_connected_inference_node(sessions, connected)
     await _change_address(sessions)
@@ -477,38 +475,33 @@ async def endpoints_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, session
         yield client
 
 
+async def _start_with_address(
+    session_factory, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """One start of this machine's control plane with ``address`` as the
+    NODE_CONNECT_ADDRESS of its config file: a new process on the same machine."""
+    monkeypatch.setattr(settings, "node_connect_address", address)
+    monkeypatch.setattr(settings, "cp_backend_instance_id", uuid.uuid4())
+    await ControlPlaneInstanceRegistry(session_factory).register_cp_backend_instance()
+
+
 @pytest.mark.asyncio
 async def test_the_endpoints_view_answers_the_address_change_with_the_waiting_nodes(
-    endpoints_api, sessions
+    endpoints_api, sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     connected = uuid.uuid4()
     await add_connected_inference_node(sessions, connected, display_name="gpu-a")
-    stored = await endpoints_api.put(
-        "/api/config/inference-node-endpoints",
-        json={
-            "control_plane_node_id": str(settings.control_plane_node_id),
-            "control_plane_address_mode": "manual",
-            "control_plane_address": OLD_ADDRESS,
-        },
-    )
-    assert stored.status_code == 200, stored.text
+    await _start_with_address(sessions, monkeypatch, OLD_ADDRESS)
+    before = (await endpoints_api.get("/api/config/inference-node-endpoints")).json()
     # Only the address in effect is announced: no change in progress.
-    assert _machine(stored.json())["address_change"] is None
-    assert _machine(stored.json())["control_plane_endpoint"] == OLD_ENDPOINT
+    assert _machine(before)["address_change"] is None
+    assert _machine(before)["control_plane_endpoint"] == OLD_ENDPOINT
 
-    changed = await endpoints_api.put(
-        "/api/config/inference-node-endpoints",
-        json={
-            "control_plane_node_id": str(settings.control_plane_node_id),
-            "control_plane_address": NEW_ADDRESS,
-        },
-    )
+    await _start_with_address(sessions, monkeypatch, NEW_ADDRESS)
 
-    assert changed.status_code == 200, changed.text
-    # The save does not retire the address the connected node uses.
+    # The start does not retire the address the connected node uses.
     assert await _endpoints(sessions) == {OLD_ADDRESS: True, NEW_ADDRESS: True}
     read = await endpoints_api.get("/api/config/inference-node-endpoints")
-    assert read.json() == changed.json()
     assert _machine(read.json())["control_plane_endpoint"] == NEW_ENDPOINT
     address_change = _machine(read.json())["address_change"]
     assert address_change["new_endpoint"] == NEW_ENDPOINT
@@ -530,32 +523,17 @@ async def test_the_endpoints_view_answers_the_address_change_with_the_waiting_no
 
 
 @pytest.mark.asyncio
-async def test_a_save_with_no_inference_node_retires_the_previous_address_at_once(
-    endpoints_api, sessions
+async def test_with_no_inference_node_the_first_heartbeat_retires_the_previous_address(
+    endpoints_api, sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    await endpoints_api.put(
-        "/api/config/inference-node-endpoints",
-        json={
-            "control_plane_node_id": str(settings.control_plane_node_id),
-            "control_plane_address_mode": "manual",
-            "control_plane_address": OLD_ADDRESS,
-        },
-    )
-    revision_before = await _topology_revision(sessions)
+    await _start_with_address(sessions, monkeypatch, OLD_ADDRESS)
 
-    changed = await endpoints_api.put(
-        "/api/config/inference-node-endpoints",
-        json={
-            "control_plane_node_id": str(settings.control_plane_node_id),
-            "control_plane_address": NEW_ADDRESS,
-        },
-    )
+    await _start_with_address(sessions, monkeypatch, NEW_ADDRESS)
+    assert await _retire(sessions, NEW_ADDRESS) is True
 
-    assert changed.status_code == 200, changed.text
-    assert _machine(changed.json())["address_change"] is None
+    read = await endpoints_api.get("/api/config/inference-node-endpoints")
+    assert _machine(read.json())["address_change"] is None
     assert await _endpoints(sessions) == {OLD_ADDRESS: False, NEW_ADDRESS: True}
-    # The new row and the retirement each advance the revision.
-    assert await _topology_revision(sessions) == revision_before + 2
 
 
 @pytest.mark.asyncio

@@ -333,6 +333,9 @@ func (k *Keeper) Start(ctx context.Context) error {
 	if err := k.Machine.PrepareInstalledReleaseDirectory(k.Layout); err != nil {
 		return err
 	}
+	// The update job cannot write the config file: the keeper of the release it
+	// installed does, here.
+	k.Machine.writeWaitingAddresses(k.Layout, k.log)
 	release := k.releaseWords()
 	// A control plane that runs is kept as it is. The keeper's start comes
 	// right after an update too (the update replaced this program), and the
@@ -345,30 +348,67 @@ func (k *Keeper) Start(ctx context.Context) error {
 	// What does not run is brought up below, and by every round after.
 	// After an interrupted update was closed, the containers that run are
 	// the other release's: the start below brings up the release put back.
-	if !recovered.Closed && k.runsAlready() {
+	running := k.running()
+	if !recovered.Closed && running == runsWhole {
 		k.log("The control plane %s runs already; nothing was started.", release)
 		return nil
 	}
+	// A control plane of which nothing runs is started, as after a reboot:
+	// every start applies the config file. One that runs in part is repaired:
+	// an edit of the config file waits for onprem-ai-ctl config apply or the
+	// next start.
+	var generated GeneratedSettings
+	var notApplied error
+	if running == runsNot {
+		if generated, notApplied, err = k.Machine.GenerateForStart(k.Layout, k.log); err != nil {
+			return err
+		}
+	}
 	k.log("Starting the control plane %s.", release)
-	if err := k.call(KeeperCallTimeout, func(ctx context.Context) error {
-		return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
-	}); err != nil {
+	start := settingsStart{
+		installer: Installer{Layout: k.Layout, Machine: k.Machine, Stack: k.Stack, Say: k.log},
+		start: func(context.Context) error {
+			return k.call(KeeperCallTimeout, func(ctx context.Context) error {
+				return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
+			})
+		},
+	}
+	notHealthy, err := start.run(context.WithoutCancel(ctx), generated)
+	if err != nil {
 		return fmt.Errorf("the control plane %s did not become healthy: %w", release, err)
+	}
+	for _, failure := range []error{notApplied, notHealthy} {
+		var reason *Failure
+		if errors.As(failure, &reason) {
+			k.fail(KeeperFailure{Service: StackService, Code: reason.Code, Message: reason.Message, Diagnostics: reason.Diagnostics})
+		}
 	}
 	k.log("The control plane %s is running.", release)
 	return nil
 }
 
-// runsAlready reports whether the installed release runs as it is: every
-// service that runs all the time has its container, running and healthy (or
-// without a health check), and no one-shot ended with an error. It does not
-// compare a container's configuration with the release. When the release or
-// the services cannot be read, the answer is no: the start then brings the
-// control plane up and reports what fails.
-func (k *Keeper) runsAlready() bool {
+// runningState is how much of the installed release runs.
+type runningState int
+
+const (
+	// runsInPart: some services run and some do not, or it cannot be read.
+	runsInPart runningState = iota
+	// runsNot: no service runs, as after the machine started.
+	runsNot
+	// runsWhole: the release runs as it is.
+	runsWhole
+)
+
+// running answers how much of the installed release runs. The whole of it does
+// when every service that runs all the time has its container, running and
+// healthy (or without a health check), and no one-shot ended with an error. It
+// does not compare a container's configuration with the release. When the
+// release or the services cannot be read, the start brings the control plane
+// up as it was and reports what fails.
+func (k *Keeper) running() runningState {
 	release, err := k.releaseServices()
 	if err != nil || len(release) == 0 {
-		return false
+		return runsInPart
 	}
 	var listed []engine.ServiceState
 	if err := k.call(ListTimeout, func(ctx context.Context) error {
@@ -376,24 +416,28 @@ func (k *Keeper) runsAlready() bool {
 		listed, listErr = k.Stack.ListServices(ctx)
 		return listErr
 	}); err != nil {
-		return false
+		return runsInPart
 	}
 	states := map[string]engine.ServiceState{}
+	state := runsNot
 	for _, service := range listed {
 		states[service.Service] = service
-	}
-	for name, definition := range release {
-		state, exists := states[name]
-		view := serviceView{ServiceState: state}
-		switch {
-		case definition.longRunning && (!exists || !view.healthy()):
-			return false
-		case !definition.longRunning && exists && !state.Finished() && !state.Running():
-			// A one-shot that ended with an error, or was only created.
-			return false
+		if service.Running() {
+			state = runsInPart
 		}
 	}
-	return true
+	for name, definition := range release {
+		service, exists := states[name]
+		view := serviceView{ServiceState: service}
+		switch {
+		case definition.longRunning && (!exists || !view.healthy()):
+			return state
+		case !definition.longRunning && exists && !service.Finished() && !service.Running():
+			// A one-shot that ended with an error, or was only created.
+			return state
+		}
+	}
+	return runsWhole
 }
 
 // recoverUpdate closes an update that stopped without finishing (the machine

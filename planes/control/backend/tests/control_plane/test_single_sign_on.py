@@ -62,6 +62,7 @@ from tests.control_plane.fake_identity_provider import (
 from tests.control_plane.operator_message_support import assert_is_operator_layout
 from control_plane.permissions import Role
 from tests.control_plane.accounts import store_account
+from tests.control_plane.machine_address_support import this_machine_row
 from tests.control_plane.operator_certificate_support import OperatorCertificateAuthority
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.tls_http_server import TLSThreadingHTTPServer
@@ -1313,36 +1314,68 @@ async def test_a_recovery_link_for_an_existing_administrator_and_its_refusals(
 
 
 @pytest.mark.parametrize(
-    ("address", "link_base"),
+    ("addresses", "arguments", "link_base"),
     [
-        ("10.0.4.10:3443", "https://10.0.4.10:3443"),
-        ("control-plane.example.test", "https://control-plane.example.test:3443"),
-        ("[fd00::10]:9443", "https://[fd00::10]:9443"),
+        # Without any address in the config file: the machine's network address.
+        ({}, [], "https://192.0.2.70:9443"),
+        ({"api_address": "ai.example.test"}, [], "https://ai.example.test:9443"),
+        (
+            {"api_address": "ai.example.test", "admin_address": "admin.example.test"},
+            [],
+            "https://admin.example.test:9443",
+        ),
+        (
+            {"admin_address": "admin.example.test"},
+            ["--admin-address", "10.0.4.10"],
+            "https://10.0.4.10:9443",
+        ),
+        ({}, ["--admin-address", "fd00::10"], "https://[fd00::10]:9443"),
     ],
 )
-async def test_a_recovery_link_is_printed_whole_for_the_admin_address(
-    harness, monkeypatch, tmp_path, address, link_base
+async def test_a_recovery_link_is_printed_whole(
+    harness, monkeypatch, tmp_path, addresses: dict[str, str], arguments: list[str], link_base: str
 ) -> None:
-    """--control-plane-admin-address HOST[:PORT] prints the whole link; the port is the
-    control plane port when left out, as the address the admin UI is opened at."""
+    """The link names the machine's own address of the web UI, or the one named for this
+    link, and always the machine's own port: nobody has to put it together."""
     _admin_browser, sessions, _application, _identity_provider = harness
     session_secret = tmp_path / "session-secret"
     session_secret.write_text("___probe___-session-secret", encoding="utf-8")
     monkeypatch.setattr(settings, "session_secret_file", str(session_secret))
-    monkeypatch.setattr(settings, "control_plane_port", 3443)
+    monkeypatch.setattr(settings, "admin_https_port", 9443)
+    for name, value in addresses.items():
+        monkeypatch.setattr(settings, name, value)
+    async with sessions() as database_session:
+        database_session.add(this_machine_row(lan_address_detected="192.0.2.70"))
+        await database_session.commit()
     from control_plane.recovery import _argument_parser, run
 
     printed = await run(
         _argument_parser().parse_args(
-            ["sign-in-link", "--username", ADMIN_USERNAME, "--control-plane-admin-address", address]
+            ["sign-in-link", "--username", ADMIN_USERNAME, *arguments]
         ),
         sessions,
     )
     assert f"{link_base}/recovery#token=" in printed
 
 
-@pytest.mark.parametrize("address", ["https://10.0.4.10:3443", "10.0.4.10:3443/x", "10.0.4.10:99999"])
-async def test_a_recovery_link_refuses_an_admin_address_that_is_not_host_and_port(
+async def test_a_machine_without_an_address_prints_the_path_to_append(
+    harness, monkeypatch, tmp_path
+) -> None:
+    _admin_browser, sessions, _application, _identity_provider = harness
+    session_secret = tmp_path / "session-secret"
+    session_secret.write_text("___probe___-session-secret", encoding="utf-8")
+    monkeypatch.setattr(settings, "session_secret_file", str(session_secret))
+    from control_plane.recovery import _argument_parser, run
+
+    printed = await run(
+        _argument_parser().parse_args(["sign-in-link", "--username", ADMIN_USERNAME]), sessions
+    )
+    assert "after this machine's address (https://HOST:3443)" in printed
+    assert "/recovery#token=" in printed
+
+
+@pytest.mark.parametrize("address", ["https://10.0.4.10", "10.0.4.10:3443", "10.0.4.10/x", ""])
+async def test_a_recovery_link_refuses_an_admin_address_that_is_more_than_a_host(
     harness, monkeypatch, tmp_path, address
 ) -> None:
     _admin_browser, sessions, _application, _identity_provider = harness
@@ -1351,10 +1384,10 @@ async def test_a_recovery_link_refuses_an_admin_address_that_is_not_host_and_por
     monkeypatch.setattr(settings, "session_secret_file", str(session_secret))
     from control_plane.recovery import RecoveryRefused, _argument_parser, run
 
-    with pytest.raises(RecoveryRefused, match="is not HOST\\[:PORT\\]"):
+    with pytest.raises(RecoveryRefused, match="is not a host name or an IP address"):
         await run(
             _argument_parser().parse_args(
-                ["sign-in-link", "--username", ADMIN_USERNAME, "--control-plane-admin-address", address]
+                ["sign-in-link", "--username", ADMIN_USERNAME, "--admin-address", address]
             ),
             sessions,
         )

@@ -64,7 +64,7 @@ func distributionServingReleases(t *testing.T, latest string, releases ...string
 // carries requests to it): the install's own downloads take the server's own
 // client, and the proxy check takes its own, which reaches the server only
 // through the operator's trusted-certificate-authorities folder. It answers
-// the address to name as the setting DISTRIBUTION_BASE_URL.
+// the address to name as the setting SOFTWARE_RELEASE_URL.
 func distributionServingTLS(t *testing.T, release string, authority *testpki.Authority) (*httptest.Server, string) {
 	t.Helper()
 	previousRelease := programVersion
@@ -215,7 +215,12 @@ func machineCommandEnvironment(t *testing.T, server *httptest.Server) (controlPl
 	t.Helper()
 	environment := testControlPlaneEnvironment(t, server)
 	root := t.TempDir()
-	docker := &engine.Fake{}
+	docker := &engine.Fake{Answer: func(operation string) string {
+		if strings.Contains(operation, "control_plane.addresses_for_config_file") {
+			return `{"addresses_come_from_config_file": true}`
+		}
+		return ""
+	}}
 	environment.machine = machineEnvironment{
 		layout:       controlplane.Layout{Directory: "/opt/onprem-ai/control-plane"},
 		machine:      controlplane.Machine{Root: root, Chown: func(string, int, int) error { return nil }},
@@ -421,21 +426,17 @@ func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T
 		{[]string{"install", "--release", "4.5.0"}, "this program installs only its own release; choose the release in the one-line installer: curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z"},
 		{[]string{"install", "--version", "4.5.0"}, "choose the release in the one-line installer"},
 		{[]string{"install", "--manifest-sha256=" + strings.Repeat("0", 64)}, "use --release-manifest-sha256 DIGEST"},
-		{[]string{"install", "--software-release-url", "https://mirror.example.test"}, "set DISTRIBUTION_BASE_URL=URL, " + settingsLocation},
-		{[]string{"install", "--base-url", "https://mirror.example.test"}, "set DISTRIBUTION_BASE_URL=URL, " + settingsLocation},
-		{[]string{"install", "--control-plane-gateway-address", "192.0.2.10:8443"},
-			"for HOST[:PORT] set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT] and CONTROL_PLANE_ADDRESS=HOST, and INFERENCE_PORT=PORT for another port than 443, " + settingsLocation},
-		{[]string{"install", "--control-plane-address", "192.0.2.10"}, "set CONTROL_PLANE_ADDRESS=HOST, " + settingsLocation},
-		{[]string{"install", "--api-gateway-public-base-url", "https://platform.example.test"}, "set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT], " + settingsLocation},
-		{[]string{"install", "--inference-port", "8443"}, "set INFERENCE_PORT=PORT, " + settingsLocation},
-		{[]string{"install", "--control-plane-admin-address=:9443"}, "set CONTROL_PLANE_PORT=PORT, " + settingsLocation},
-		{[]string{"install", "--control-plane-port", "9443"}, "set CONTROL_PLANE_PORT=PORT, " + settingsLocation},
-		{[]string{"install", "--outbound-proxy-url", "http://10.0.0.9:3128"}, "set HTTPS_PROXY=URL, " + settingsLocation},
-		{[]string{"install", "--https-proxy", "http://10.0.0.9:3128"}, "set HTTPS_PROXY=URL, " + settingsLocation},
-		{[]string{"install", "--outbound-proxy-exceptions", "10.0.0.1"}, "set NO_PROXY=LIST, " + settingsLocation},
-		{[]string{"install", "--no-proxy", "10.0.0.1"}, "set NO_PROXY=LIST, " + settingsLocation},
-		{[]string{"install", "--tls-certificate-file", "/c.pem"}, "set TLS_CERTIFICATE_FILE=PATH, " + settingsLocation},
-		{[]string{"install", "--tls-private-key-file", "/k.pem"}, "set TLS_PRIVATE_KEY_FILE=PATH, " + settingsLocation},
+		{[]string{"install", "--base-url", "https://mirror.example.test"}, "use --software-release-url URL"},
+		{[]string{"install", "--control-plane-gateway-address", "192.0.2.10:8443"}, "use --api-address HOST, and --api-https-port PORT for another port than 443"},
+		{[]string{"install", "--control-plane-address", "192.0.2.10"}, "use --node-connect-address HOST"},
+		{[]string{"install", "--api-gateway-public-base-url", "https://platform.example.test"}, "use --api-address HOST"},
+		{[]string{"install", "--inference-port", "8443"}, "use --api-https-port PORT"},
+		{[]string{"install", "--control-plane-admin-address=:9443"}, "use --admin-address HOST, and --admin-https-port PORT for another port than 3443"},
+		{[]string{"install", "--control-plane-port", "9443"}, "use --admin-https-port PORT"},
+		{[]string{"install", "--outbound-proxy-url", "http://10.0.0.9:3128"}, "set the variable HTTPS_PROXY=URL " + settingsLocation},
+		{[]string{"install", "--https-proxy", "http://10.0.0.9:3128"}, "set the variable HTTPS_PROXY=URL " + settingsLocation},
+		{[]string{"install", "--outbound-proxy-exceptions", "10.0.0.1"}, "set the variable NO_PROXY=LIST " + settingsLocation},
+		{[]string{"install", "--no-proxy", "10.0.0.1"}, "set the variable NO_PROXY=LIST " + settingsLocation},
 		{[]string{"update", "--version", "4.5.0"}, "the release server names the next release"},
 		{[]string{"update", "--release", "4.5.1"}, "the release server names the next release"},
 		{[]string{"update", "--release-manifest-sha256", strings.Repeat("0", 64)}, "the release server names the next release"},
@@ -456,79 +457,88 @@ func TestRemovedInstallAndUpdateFlagsAreRefusedWithTheirReplacement(t *testing.T
 			// No refusal names an option the install no longer takes as the
 			// thing to use.
 			refusal, _, _ := strings.Cut(stderr.String(), "\n")
-			if scenario.args[0] == "install" && (strings.Contains(refusal, ": use --control-plane") || strings.Contains(refusal, ": use --outbound-proxy") ||
-				strings.Contains(refusal, ": use --software-release-url") || strings.Contains(refusal, ": use --release X.Y.Z")) {
-				t.Fatalf("the refusal names a removed option as the replacement:\n%s", refusal)
+			_, replacement, _ := strings.Cut(refusal, ": use ")
+			for removed := range installRemovedFlags {
+				if scenario.args[0] == "install" && strings.Contains(replacement, "--"+removed+" ") {
+					t.Fatalf("the refusal names a removed option as the replacement:\n%s", refusal)
+				}
 			}
 		})
 	}
 }
 
-// TestANewInstallTakesTheAddressesAndThePortsFromTheSettings: the address
-// other machines use and the two ports are settings. A new install takes them
-// as variables, the control plane's first start gets the two addresses, and
-// the install prints the address to open with the named host.
-func TestANewInstallTakesTheAddressesAndThePortsFromTheSettings(t *testing.T) {
+// TestANewInstallWritesItsOptionsIntoTheConfigFile: the addresses and the
+// ports of an install are options. They become lines of the config file, the
+// control plane's services get the addresses, and the install prints the
+// address of the web UI.
+func TestANewInstallWritesItsOptionsIntoTheConfigFile(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, _, root := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{
-		"API_GATEWAY_PUBLIC_BASE_URL": "https://platform-4e2a.example.test:8443", "CONTROL_PLANE_ADDRESS": "platform-4e2a.example.test",
-		"INFERENCE_PORT": "8443", "CONTROL_PLANE_PORT": "9443",
-	})
 	var stdout, stderr bytes.Buffer
+	options := []string{"install", "--api-address", "platform-4e2a.example.test", "--api-https-port", "8443", "--node-connect-address", "[fd00::5]",
+		"--admin-address", "admin-4e2a.example.test", "--admin-https-port", "9443"}
 
-	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
-
-	if code != 0 {
+	if code := run(options, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("exit %d: %s", code, stderr.String())
 	}
-	settings, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
-	composeEnvironment, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
-	for _, want := range []string{"\nAPI_GATEWAY_PUBLIC_BASE_URL=https://platform-4e2a.example.test:8443\n", "\nCONTROL_PLANE_ADDRESS=platform-4e2a.example.test\n"} {
-		if !strings.Contains(string(settings), want) {
-			t.Errorf("the services' settings lack %q:\n%s", want, settings)
+	file, _ := os.ReadFile(configFileOf(root))
+	services, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
+	compose, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	for _, want := range []string{"API_ADDRESS=platform-4e2a.example.test", "NODE_CONNECT_ADDRESS=fd00::5", "ADMIN_ADDRESS=admin-4e2a.example.test"} {
+		if !strings.Contains(string(file), "\n"+want+"\n") || !strings.Contains(string(services), "\n"+want+"\n") {
+			t.Errorf("%s is not in the config file and in the services' settings:\n%s\n%s", want, file, services)
 		}
 	}
-	if !strings.Contains(string(composeEnvironment), "INFERENCE_PORT=8443\n") || !strings.Contains(string(composeEnvironment), "CONTROL_PLANE_PORT=9443\n") {
-		t.Errorf("the generated file:\n%s", composeEnvironment)
+	for _, want := range []string{"API_HTTPS_PORT=8443", "ADMIN_HTTPS_PORT=9443"} {
+		if !strings.Contains(string(file), "\n"+want+"\n") || !strings.Contains(string(compose), "\n"+want+"\n") {
+			t.Errorf("%s is not in the config file and in the generated file:\n%s\n%s", want, file, compose)
+		}
 	}
-	if !strings.Contains(stdout.String(), "Open https://platform-4e2a.example.test:9443/") {
-		t.Errorf("the install does not print the address the config file names, with the control plane port:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "Open https://admin-4e2a.example.test:9443/") {
+		t.Errorf("the install does not print the address of the web UI:\n%s", stdout.String())
 	}
 
-	// Installing again reads the same file: the same address.
-	stdout.Reset()
-	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("installing again: exit %d: %s", code, stderr.String())
-	}
-	if !strings.Contains(stdout.String(), "Open https://platform-4e2a.example.test:9443/") {
-		t.Errorf("installing again does not print the address the config file names:\n%s", stdout.String())
+	// Installing again with the same options, or none, changes nothing.
+	for _, again := range [][]string{options, {"install"}} {
+		stdout.Reset()
+		if code := run(again, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+			t.Fatalf("installing again: exit %d: %s", code, stderr.String())
+		}
+		if after, _ := os.ReadFile(configFileOf(root)); string(after) != string(file) {
+			t.Errorf("installing again changed the config file:\n%s", after)
+		}
+		if !strings.Contains(stdout.String(), "Open https://admin-4e2a.example.test:9443/") {
+			t.Errorf("installing again does not print the address of the web UI:\n%s", stdout.String())
+		}
 	}
 }
 
-// TestTheInstallPrintsThisMachinesAddressWhenTheConfigFileNamesNoUsableHost:
-// without CONTROL_PLANE_ADDRESS, or with a value that is not one host, the
-// install prints this machine's own address.
-func TestTheInstallPrintsThisMachinesAddressWhenTheConfigFileNamesNoUsableHost(t *testing.T) {
-	for name, scenario := range map[string]struct {
-		variables map[string]string
-		want      string
-	}{
-		"no address":      {map[string]string{"CONTROL_PLANE_PORT": "9443"}, "Open https://10.0.4.10:9443/"},
-		"an IPv6 address": {map[string]string{"CONTROL_PLANE_ADDRESS": "fd00::5"}, "Open https://[fd00::5]:3443/"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := distributionServing(t, "4.5.0")
-			environment, _, _ := machineCommandEnvironment(t, server)
-			environment.getenv = settingsInEnvironment(scenario.variables)
-			var stdout, stderr bytes.Buffer
-			if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
-				t.Fatalf("exit %d: %s", code, stderr.String())
-			}
-			if !strings.Contains(stdout.String(), scenario.want) {
-				t.Errorf("want %q:\n%s", scenario.want, stdout.String())
-			}
-		})
+// TestAConfigFileWrittenBeforeTheFirstInstallIsReadAndNotChanged: an
+// unattended install writes the file first and installs without options.
+func TestAConfigFileWrittenBeforeTheFirstInstallIsReadAndNotChanged(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	content := "# written by our provisioning\nADMIN_HTTPS_PORT = 9443\nLOGIN_METHODS=\"oidc\"\nSOFTWARE_RELEASE_URL=" + environment.machine.distribution + "\n"
+	if err := os.MkdirAll(filepath.Dir(configFileOf(root)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configFileOf(root), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if after, _ := os.ReadFile(configFileOf(root)); string(after) != content {
+		t.Errorf("the first install changed the config file:\n%s", after)
+	}
+	compose, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	services, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
+	if !strings.Contains(string(compose), "\nADMIN_HTTPS_PORT=9443\n") || !strings.Contains(string(services), "\nLOGIN_METHODS=oidc\n") {
+		t.Errorf("the first install did not read the config file:\n%s\n%s", compose, services)
+	}
+	if !strings.Contains(stdout.String(), "Open https://10.0.4.10:9443/") {
+		t.Errorf("the install does not print this machine's address with the file's port:\n%s", stdout.String())
 	}
 }
 
@@ -869,7 +879,7 @@ func TestASavedProxyThatIsNotAProxyAddressStopsInstallAndUpdate(t *testing.T) {
 				"Error:",
 				"HTTPS_PROXY in /var/lib/onprem-ai/control-plane/config.generated.env is not a proxy address",
 				"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
-				"Run sudo onprem-ai-ctl apply",
+				"Run sudo onprem-ai-ctl config apply",
 			} {
 				if !strings.Contains(stderr.String(), want) {
 					t.Fatalf("the refusal lacks %q:\n%s", want, stderr.String())
@@ -1060,7 +1070,7 @@ func TestTheInstallProvesANewProxyBeforeItSavesIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			environment, docker, root := machineCommandEnvironment(t, server)
-			environment.getenv = settingsInEnvironment(map[string]string{"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": scenario.proxyURL})
+			environment.getenv = settingsInEnvironment(map[string]string{"SOFTWARE_RELEASE_URL": baseURL, "HTTPS_PROXY": scenario.proxyURL})
 			var stdout, stderr bytes.Buffer
 
 			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
@@ -1139,7 +1149,7 @@ func TestTheInstallSavesAProxyThatCarriedOneRequestToTheSoftwareReleaseURL(t *te
 	tunnel := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", proxyTestPassword))
 	dotEnv := filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env")
 	environment.getenv = settingsInEnvironment(map[string]string{
-		"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword),
+		"SOFTWARE_RELEASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword),
 	})
 	var stdout, stderr bytes.Buffer
 
@@ -1213,7 +1223,7 @@ func doctorEnvironment(t *testing.T) (controlPlaneEnvironmentValues, *connectpro
 	operatorTrustFolder(t, root, authority)
 	tunnel := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", proxyTestPassword))
 	environment.getenv = settingsInEnvironment(map[string]string{
-		"DISTRIBUTION_BASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword), "NO_PROXY": "10.0.0.1",
+		"SOFTWARE_RELEASE_URL": baseURL, "HTTPS_PROXY": tunnel.URL("proxyuser", proxyTestPassword), "NO_PROXY": "10.0.0.1",
 	})
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
@@ -1368,7 +1378,7 @@ func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *tes
 	server := distributionServing(t, "4.5.0")
 	environment, _, root := machineCommandEnvironment(t, server)
 	environment.getenv = func(name string) string {
-		return map[string]string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT": "10.0.0.2", "LOGIN_METHODS": "oidc", "CONTROL_PLANE_PORT": "9443", "PATH": "/usr/bin"}[name]
+		return map[string]string{"API_TRUSTED_PROXY_ADDRESSES": "10.0.0.2", "LOGIN_METHODS": "oidc", "ADMIN_HTTPS_PORT": "9443", "PATH": "/usr/bin"}[name]
 	}
 	var stdout, stderr bytes.Buffer
 
@@ -1380,7 +1390,7 @@ func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.2\n", "LOGIN_METHODS=oidc\n", "CONTROL_PLANE_PORT=9443\n"} {
+	for _, want := range []string{"API_TRUSTED_PROXY_ADDRESSES=10.0.0.2\n", "LOGIN_METHODS=oidc\n", "ADMIN_HTTPS_PORT=9443\n"} {
 		if !strings.Contains(string(file), want) {
 			t.Errorf("the config file lacks %q:\n%s", want, file)
 		}
@@ -1390,7 +1400,7 @@ func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *tes
 	}
 	// The file is the source: the generated files hold what it says.
 	generated, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
-	if !strings.Contains(string(generated), "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.2\n") || !strings.Contains(string(generated), "CONTROL_PLANE_PORT=9443\n") {
+	if !strings.Contains(string(generated), "API_TRUSTED_PROXY_ADDRESSES=10.0.0.2\n") || !strings.Contains(string(generated), "ADMIN_HTTPS_PORT=9443\n") {
 		t.Errorf("the generated file is not the config file's settings:\n%s", generated)
 	}
 	services, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/backend.generated.env"))
@@ -1401,7 +1411,7 @@ func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *tes
 	// On the installed machine the file is the administrator's: a variable
 	// changes nothing, and the install says so.
 	environment.getenv = func(name string) string {
-		return map[string]string{"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT": "10.0.0.99"}[name]
+		return map[string]string{"API_TRUSTED_PROXY_ADDRESSES": "10.0.0.99"}[name]
 	}
 	stdout.Reset()
 	stderr.Reset()
@@ -1412,7 +1422,7 @@ func TestANewInstallWritesTheSettingsTheEnvironmentNamesIntoTheConfigFile(t *tes
 	if string(after) != string(file) {
 		t.Errorf("installing again changed the config file:\n%s", after)
 	}
-	if !strings.Contains(stdout.String(), "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT were not written") {
+	if !strings.Contains(stdout.String(), "API_TRUSTED_PROXY_ADDRESSES were not written") {
 		t.Errorf("the install did not say that the variable was not used:\n%s", stdout.String())
 	}
 }
@@ -1421,13 +1431,13 @@ func TestInstallPrintsTheSettingsTheEnvironmentNames(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)
 	environment.getenv = func(name string) string {
-		return map[string]string{"https_proxy": "http://10.0.0.9:3128", "INFERENCE_PORT": "8443", "HOME": "/root"}[name]
+		return map[string]string{"https_proxy": "http://10.0.0.9:3128", "API_HTTPS_PORT": "8443", "HOME": "/root"}[name]
 	}
 	var stdout, stderr bytes.Buffer
 
 	code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 0 || stdout.String() != "HTTPS_PROXY=http://10.0.0.9:3128\nINFERENCE_PORT=8443\n" {
+	if code != 0 || stdout.String() != "API_HTTPS_PORT=8443\nHTTPS_PROXY=http://10.0.0.9:3128\n" {
 		t.Fatalf("exit %d, printed %q\n%s", code, stdout.String(), stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
@@ -1435,156 +1445,79 @@ func TestInstallPrintsTheSettingsTheEnvironmentNames(t *testing.T) {
 	}
 }
 
-// TestTheInstallScriptsOptionsBecomeSettings: the one-line installer hands
-// its own setting options over in variables, and the program turns each one
-// into its setting, beside the settings the environment names. The addresses
-// are read by the program, IPv6 forms included.
-func TestTheInstallScriptsOptionsBecomeSettings(t *testing.T) {
+// TestAVariableAndAnOptionThatDifferAreRefused: nothing says which of the two
+// is meant, so the refusal names both and nothing is written.
+func TestAVariableAndAnOptionThatDifferAreRefused(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	for name, scenario := range map[string]struct {
 		variables map[string]string
-		want      string
-	}{
-		"every option": {
-			map[string]string{
-				"INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL":          "https://mirror.example.test/",
-				"INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE":          "/c.pem",
-				"INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE":          "/k.pem",
-				"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "[fd00::5]:8443",
-				"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS":   "[fd00::5]:9443",
-				"LOGIN_METHODS": "oidc",
-			},
-			"API_GATEWAY_PUBLIC_BASE_URL=https://[fd00::5]:8443\nCONTROL_PLANE_ADDRESS=fd00::5\nCONTROL_PLANE_PORT=9443\n" +
-				"DISTRIBUTION_BASE_URL=https://mirror.example.test\nINFERENCE_PORT=8443\n" +
-				"LOGIN_METHODS=oidc\nTLS_CERTIFICATE_FILE=/c.pem\nTLS_PRIVATE_KEY_FILE=/k.pem\n" +
-				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address," +
-				"CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,CONTROL_PLANE_PORT:--control-plane-admin-address," +
-				"DISTRIBUTION_BASE_URL:--software-release-url,INFERENCE_PORT:--control-plane-gateway-address," +
-				"TLS_CERTIFICATE_FILE:--tls-certificate-file,TLS_PRIVATE_KEY_FILE:--tls-private-key-file\n",
-		},
-		"a gateway host without a port is the default port, as a value": {
-			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "platform.example.test"},
-			"API_GATEWAY_PUBLIC_BASE_URL=https://platform.example.test\nCONTROL_PLANE_ADDRESS=platform.example.test\nINFERENCE_PORT=443\n" +
-				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address," +
-				"CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,INFERENCE_PORT:--control-plane-gateway-address\n",
-		},
-		"a gateway port alone keeps this machine's own address": {
-			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": ":8443"},
-			"INFERENCE_PORT=8443\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=INFERENCE_PORT:--control-plane-gateway-address\n",
-		},
-		"the default software release URL, given as an option, is a value": {
-			map[string]string{"INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL": "https://get.onprem.ai"},
-			"DISTRIBUTION_BASE_URL=https://get.onprem.ai\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=DISTRIBUTION_BASE_URL:--software-release-url\n",
-		},
-		"an option and its variable with one value": {
-			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443", "CONTROL_PLANE_PORT": "9443"},
-			"CONTROL_PLANE_PORT=9443\nINSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=CONTROL_PLANE_PORT:--control-plane-admin-address\n",
-		},
-		"variables alone name no option": {
-			map[string]string{"CONTROL_PLANE_PORT": "9443"},
-			"CONTROL_PLANE_PORT=9443\n",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			environment, docker, root := machineCommandEnvironment(t, server)
-			environment.getenv = settingsInEnvironment(scenario.variables)
-			var stdout, stderr bytes.Buffer
-
-			code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
-
-			if code != 0 || stdout.String() != scenario.want {
-				t.Fatalf("exit %d, printed %q, want %q\n%s", code, stdout.String(), scenario.want, stderr.String())
-			}
-			if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
-				t.Errorf("printing the settings changed the machine: %v", docker.Calls)
-			}
-		})
-	}
-}
-
-// TestAnInstallScriptOptionIsNoSettingOfTheInstallItself: only "install
-// --print-settings-from-environment" reads the script's hand-over variables.
-// The install itself takes settings by their own names alone.
-func TestAnInstallScriptOptionIsNoSettingOfTheInstallItself(t *testing.T) {
-	server := distributionServing(t, "4.5.0")
-	environment, _, root := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"})
-	var stdout, stderr bytes.Buffer
-
-	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
-		t.Fatalf("exit %d\n%s", code, stderr.String())
-	}
-	if file, _ := os.ReadFile(configFileOf(root)); strings.Contains(string(file), "9443") {
-		t.Errorf("the install took the script's hand-over variable as a setting:\n%s", file)
-	}
-}
-
-// TestAVariableAndAnInstallScriptOptionThatDifferAreRefused: one place
-// decides when a variable and an option of the one-line installer name two
-// values for one setting, and it refuses both, with the two names.
-func TestAVariableAndAnInstallScriptOptionThatDifferAreRefused(t *testing.T) {
-	server := distributionServing(t, "4.5.0")
-	for name, scenario := range map[string]struct {
-		variables map[string]string
+		options   []string
 		want      []string
 	}{
-		"the control plane port": {
-			map[string]string{"CONTROL_PLANE_PORT": "8443", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"},
-			[]string{"--control-plane-admin-address", "CONTROL_PLANE_PORT"},
-		},
-		"the address of the gateway": {
-			map[string]string{"CONTROL_PLANE_ADDRESS": "192.0.2.10", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "192.0.2.11"},
-			[]string{"--control-plane-gateway-address", "CONTROL_PLANE_ADDRESS"},
-		},
-		// An option that implies a default is still a value.
-		"a gateway address without a port and another inference port": {
-			map[string]string{"INFERENCE_PORT": "8443", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "platform.example.test"},
-			[]string{"--control-plane-gateway-address", "INFERENCE_PORT"},
-		},
-		"the default software release URL as an option and a mirror as the variable": {
-			map[string]string{"DISTRIBUTION_BASE_URL": "https://mirror.example.test", "INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL": "https://get.onprem.ai"},
-			[]string{"--software-release-url", "DISTRIBUTION_BASE_URL"},
-		},
+		"the port": {map[string]string{"ADMIN_HTTPS_PORT": "8443"}, []string{"--admin-https-port", "9443"}, []string{"--admin-https-port", "ADMIN_HTTPS_PORT"}},
+		"the port under its earlier name": {map[string]string{"CONTROL_PLANE_PORT": "8443"}, []string{"--admin-https-port", "9443"},
+			[]string{"--admin-https-port", "ADMIN_HTTPS_PORT"}},
+		"the software release URL": {map[string]string{"SOFTWARE_RELEASE_URL": "https://mirror.example.test"}, []string{"--software-release-url", "https://get.onprem.ai"},
+			[]string{"--software-release-url", "SOFTWARE_RELEASE_URL"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			environment, docker, root := machineCommandEnvironment(t, server)
 			environment.getenv = settingsInEnvironment(scenario.variables)
 			var stdout, stderr bytes.Buffer
 
-			code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+			code := run(append([]string{"install"}, scenario.options...), environment, strings.NewReader(""), &stdout, &stderr)
 
-			if code != 1 || stdout.Len() != 0 {
-				t.Fatalf("exit %d, printed %q: want the refusal and no setting", code, stdout.String())
+			if code != 1 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v: want the refusal and nothing run", code, docker.Calls)
 			}
 			assertPrintedMessageLayout(t, stderr.String())
-			for _, want := range append(scenario.want, "name two values for one setting", "Nothing was changed.") {
+			for _, want := range append(scenario.want, "give two values for one setting", "Nothing was changed.") {
 				if !strings.Contains(stderr.String(), want) {
 					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
 				}
 			}
-			if strings.Contains(stderr.String(), "___probe___password") {
-				t.Errorf("the refusal shows the proxy password:\n%s", stderr.String())
-			}
-			if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
-				t.Errorf("the refusal changed the machine: %v", docker.Calls)
+			if _, err := os.Stat(configFileOf(root)); err == nil {
+				t.Error("the refusal wrote the config file")
 			}
 		})
 	}
 }
 
-// TestAnInstallScriptAddressThatCannotBeReadIsRefused: an address option of
-// the one-line installer that is no address is refused with the option's
-// name, before the script becomes root.
-func TestAnInstallScriptAddressThatCannotBeReadIsRefused(t *testing.T) {
+// TestAnOptionThatCannotBeAppliedIsRefusedWithWhatToWrite: an address with a
+// protocol or a port names the options' settings, and nothing is written.
+func TestAnOptionThatCannotBeAppliedIsRefusedWithWhatToWrite(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
-	environment, _, _ := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "https://platform.example.test"})
+	environment, docker, root := machineCommandEnvironment(t, server)
 	var stdout, stderr bytes.Buffer
 
-	code := run([]string{"install", "--print-settings-from-environment"}, environment, strings.NewReader(""), &stdout, &stderr)
+	code := run([]string{"install", "--api-address", "https://platform.example.test:8443"}, environment, strings.NewReader(""), &stdout, &stderr)
 
-	if code != 1 || !strings.Contains(stderr.String(), "--control-plane-gateway-address") || !strings.Contains(stderr.String(), "without a scheme") {
-		t.Fatalf("exit %d, want the refusal that names the option:\n%s", code, stderr.String())
+	if code != 1 || len(docker.Calls) != 0 ||
+		!strings.Contains(stderr.String(), "holds a protocol and a port: write API_ADDRESS=platform.example.test and API_HTTPS_PORT=8443") {
+		t.Fatalf("exit %d, docker ran %v, want the refusal with what to write:\n%s", code, docker.Calls, stderr.String())
+	}
+	if _, err := os.Stat(configFileOf(root)); err == nil {
+		t.Error("the refusal wrote the config file")
+	}
+}
+
+// TestASavedCopyOfAnEarlierOneLineInstallerIsRefused: it hands its options
+// over in variables this release does not read, so they would be lost.
+func TestASavedCopyOfAnEarlierOneLineInstallerIsRefused(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for _, arguments := range [][]string{{"install"}, {"install", "--print-settings-from-environment"}} {
+		environment, docker, root := machineCommandEnvironment(t, server)
+		environment.getenv = settingsInEnvironment(map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"})
+		var stdout, stderr bytes.Buffer
+
+		code := run(arguments, environment, strings.NewReader(""), &stdout, &stderr)
+
+		if code != 1 || stdout.Len() != 0 || len(docker.Calls) != 0 || !strings.Contains(stderr.String(), "This copy of the one-line installer is too old") {
+			t.Fatalf("%v: exit %d, printed %q, want the refusal:\n%s", arguments, code, stdout.String(), stderr.String())
+		}
+		if _, err := os.Stat(configFileOf(root)); err == nil {
+			t.Error("the refusal wrote the config file")
+		}
 	}
 }
 
@@ -1594,7 +1527,7 @@ func TestAnInstallScriptAddressThatCannotBeReadIsRefused(t *testing.T) {
 func TestAnInstallThatFailsBeforeItRecordsAReleaseRemovesTheConfigFileItWrote(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "8443"})
+	environment.getenv = settingsInEnvironment(map[string]string{"API_HTTPS_PORT": "8443"})
 	docker.Fail = func(operation string) error {
 		if operation == "check" {
 			return &engine.CheckError{Code: "docker-not-running", Message: "___probe___ the daemon does not answer"}
@@ -1615,11 +1548,11 @@ func TestAnInstallThatFailsBeforeItRecordsAReleaseRemovesTheConfigFileItWrote(t 
 
 	// The next run, with another value, writes the file again.
 	docker.Fail = nil
-	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "9443"})
+	environment.getenv = settingsInEnvironment(map[string]string{"API_HTTPS_PORT": "9443"})
 	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("the next run: %s", stderr.String())
 	}
-	if file, _ := os.ReadFile(configFileOf(root)); !strings.Contains(string(file), "INFERENCE_PORT=9443\n") {
+	if file, _ := os.ReadFile(configFileOf(root)); !strings.Contains(string(file), "API_HTTPS_PORT=9443\n") {
 		t.Errorf("the next run did not write its own variable:\n%s", file)
 	}
 }
@@ -1632,7 +1565,7 @@ func TestAnInstallThatFailsBeforeItRecordsAReleaseRemovesTheConfigFileItWrote(t 
 func TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "8443"})
+	environment.getenv = settingsInEnvironment(map[string]string{"API_HTTPS_PORT": "8443"})
 	docker.Fail = func(operation string) error {
 		if strings.HasPrefix(operation, "start") {
 			return errors.New("___probe___ not healthy")
@@ -1648,7 +1581,7 @@ func TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile(t *testing.
 		t.Fatalf("the failure came before the record (release %q): this test needs one after it", release)
 	}
 	file, err := os.ReadFile(configFileOf(root))
-	if err != nil || !strings.Contains(string(file), "INFERENCE_PORT=8443\n") {
+	if err != nil || !strings.Contains(string(file), "API_HTTPS_PORT=8443\n") {
 		t.Fatalf("the failed install removed the config file, the only home of the settings (%v):\n%s", err, file)
 	}
 
@@ -1659,7 +1592,7 @@ func TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile(t *testing.
 		t.Fatalf("the second run with the same variables: %s", stderr.String())
 	}
 	generated, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
-	if !strings.Contains(string(generated), "INFERENCE_PORT=8443\n") {
+	if !strings.Contains(string(generated), "API_HTTPS_PORT=8443\n") {
 		t.Errorf("the second run lost the setting:\n%s", generated)
 	}
 	if after, _ := os.ReadFile(configFileOf(root)); string(after) != string(file) {
@@ -1667,14 +1600,12 @@ func TestAnInstallThatFailsAfterItRecordedAReleaseKeepsTheConfigFile(t *testing.
 	}
 }
 
-// TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused: on a
-// machine where the config file exists, the file is the settings. An option
-// of the one-line installer that gives another value is refused before
-// anything runs, with the option and the file named, because the script acts
-// on its options too (the inference node of the same machine would dial the
-// option's address). A missing line means the default. The same value, and a
-// plain variable, are no refusal.
-func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
+// TestAnOptionThatDiffersFromTheConfigFileIsRefused: on a machine where the
+// config file exists, the file is the settings. An option that gives another
+// value is refused before anything runs, with the option and the file named. A
+// missing line means the default. The same value, and a plain variable, are no
+// refusal.
+func TestAnOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)
 	environment.getenv = settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128"})
@@ -1684,29 +1615,18 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 	}
 	before, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
 
-	for name, scenario := range map[string]struct {
-		variables map[string]string
-		want      []string
-	}{
-		"a gateway port the file does not name": {
-			map[string]string{"INFERENCE_PORT": "8443", "API_GATEWAY_PUBLIC_BASE_URL": "https://platform.example.test:8443",
-				"CONTROL_PLANE_ADDRESS":                "platform.example.test",
-				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address,CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,INFERENCE_PORT:--control-plane-gateway-address"},
-			[]string{"The option --control-plane-gateway-address of the one-line installer differs from the config file.",
-				"/etc/onprem-ai/control-plane/config.env"},
-		},
-		"another inference port than the default of the missing line": {
-			map[string]string{"INFERENCE_PORT": "8443", "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "INFERENCE_PORT:--control-plane-gateway-address"},
-			[]string{"--control-plane-gateway-address", "The option gives INFERENCE_PORT=8443.", "INFERENCE_PORT is not set, so it is the default 443"},
-		},
+	for name, scenario := range map[string]struct{ options, want []string }{
+		"an address the file does not name": {[]string{"--api-address", "platform.example.test"},
+			[]string{"The option --api-address differs from the config file.", "API_ADDRESS is not set", "/etc/onprem-ai/control-plane/config.env"}},
+		"another port than the default of the missing line": {[]string{"--api-https-port", "8443"},
+			[]string{"--api-https-port", "The option gives API_HTTPS_PORT=8443.", "API_HTTPS_PORT is not set, so it is the default 443"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			environment.getenv = settingsInEnvironment(scenario.variables)
 			docker.Reset()
 			stdout.Reset()
 			stderr.Reset()
 
-			code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
+			code := run(append([]string{"install"}, scenario.options...), environment, strings.NewReader(""), &stdout, &stderr)
 
 			if code != 1 || len(docker.Calls) != 0 {
 				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs\n%s", code, docker.Calls, stderr.String())
@@ -1714,7 +1634,7 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 			if assertPrintedMessageLayout(t, stderr.String()) {
 				t.Errorf("an expected refusal names an error report:\n%s", stderr.String())
 			}
-			for _, want := range append(scenario.want, "Nothing was changed.", "run the one-line installer again without") {
+			for _, want := range append(scenario.want, "Nothing was changed.", "run the install again without") {
 				if !strings.Contains(stderr.String(), want) {
 					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
 				}
@@ -1731,12 +1651,11 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 	// The option with the file's own value installs again, and a plain
 	// variable beside it is named as not used, unless the file holds its value.
 	environment.getenv = settingsInEnvironment(map[string]string{
-		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "INFERENCE_PORT": "443", "LOGIN_METHODS": "oidc",
-		"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "INFERENCE_PORT:--control-plane-gateway-address",
+		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "API_HTTPS_PORT": "443", "LOGIN_METHODS": "oidc",
 	})
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+	if code := run([]string{"install", "--api-https-port", "443"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
 		t.Fatalf("an option with the file's own value was refused: %s", stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "The variables LOGIN_METHODS were not written") {
@@ -1870,7 +1789,7 @@ func TestVersionPrintsTheReleaseAndWithBuildTheCandidateItWasBuiltAs(t *testing.
 func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)
-	environment.getenv = settingsInEnvironment(map[string]string{"INFERENCE_PORT": "https"})
+	environment.getenv = settingsInEnvironment(map[string]string{"API_HTTPS_PORT": "https"})
 	var stdout, stderr bytes.Buffer
 
 	code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr)
@@ -1881,8 +1800,8 @@ func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
 	if assertPrintedMessageLayout(t, stderr.String()) {
 		t.Errorf("a refusal that writes no error report names one:\n%s", stderr.String())
 	}
-	for _, want := range []string{"The settings of this install cannot be applied.", "INFERENCE_PORT=https is not a port",
-		"Nothing was changed.", "Run the one-line installer again with the corrected variables before sh"} {
+	for _, want := range []string{"The settings of this install cannot be applied.", "API_HTTPS_PORT=https is not a port",
+		"Nothing was changed.", "Run the install again with the corrected options"} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
 		}

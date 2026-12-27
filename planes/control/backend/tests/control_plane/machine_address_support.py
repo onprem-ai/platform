@@ -51,14 +51,13 @@ def fixed_machine_addresses(addresses: list[str]) -> Callable[[], Awaitable[list
 
 def this_machine_row(
     *,
-    mode: str = "automatic",
-    address: str | None = None,
     lan_address_detected: str | None = None,
     hostname: str = "cp-test-machine",
 ) -> "ControlPlaneNodeRow":
-    """This control-plane machine's row, as it is after it registered: its
-    control-plane address for inference nodes in ``mode``, with ``address`` in manual
-    mode, and the LAN address it reported."""
+    """This control-plane machine's row, as it is after it registered with no address in
+    its config file: the LAN address it reported. A test gives this machine an address of
+    its config file through ``settings`` (``node_connect_address``, ``api_address``,
+    ``admin_address``), where the control plane reads it."""
     from datetime import UTC, datetime
 
     from control_plane.config import settings
@@ -70,8 +69,7 @@ def this_machine_row(
         hostname=hostname,
         first_registered_at=now,
         last_registered_at=now,
-        control_plane_address_mode=mode,
-        control_plane_address=address,
+        control_plane_address_mode="automatic",
         lan_address_detected=lan_address_detected,
         lan_address_detection_unavailable_reason=None,
         lan_address_reported_at=now,

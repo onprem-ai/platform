@@ -240,6 +240,29 @@ func TestAnotherContainerEngineIsRefused(t *testing.T) {
 	}
 }
 
+// TestAStoppedPodmanNodeHasNoMistake: no engine is in effect while the node does
+// not run, so its file is not compared with one.
+func TestAStoppedPodmanNodeHasNoMistake(t *testing.T) {
+	report := NewSettingsReport(parseConfigurationFile("config.env", "CONTAINER_ENGINE=podman\n"), ConfigurationFile{}, nil)
+	if len(report.Mistakes) != 0 {
+		t.Fatalf("mistakes = %v", report.Mistakes)
+	}
+}
+
+// TestASkippedLineIsNotRepeated: it can hold the password of a proxy.
+func TestASkippedLineIsNotRepeated(t *testing.T) {
+	for _, line := range []string{"HTTPS_PROXY: http://user:___probe___pw@10.0.0.9:3128", "HTTPS_PROXY http://user:___probe___pw@10.0.0.9:3128",
+		"http://user:___probe___pw@10.0.0.9:3128", "HTTPS_PROXY: http://user:___probe___pw=x@10.0.0.9:3128", "export HTTPS_PROXY http://user:___probe___pw=x@10.0.0.9:3128"} {
+		skipped := strings.Join(parseConfigurationFile("config.env", "\n"+line+"\n").Skipped, "\n")
+		if strings.Contains(skipped, "___probe___pw") || !strings.Contains(skipped, "line 2 is not NAME=value") {
+			t.Errorf("%q: skipped = %q", line, skipped)
+		}
+	}
+	if skipped := parseConfigurationFile("config.env", "HTTPS_PROXY: http://10.0.0.9:3128").Skipped; len(skipped) != 1 || !strings.Contains(skipped[0], "HTTPS_PROXY") {
+		t.Errorf("the line's name is not said: %v", skipped)
+	}
+}
+
 func writeConfig(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.env")

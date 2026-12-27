@@ -642,6 +642,18 @@ a self-explanatory, familiar pattern, or is it prone to misinterpretation?
   costs security in the long run. A familiar, explicit path with its authentication
   and its limits written down is easier to keep secure.
 
+## Non-negotiable: fix the base, not the symptom
+
+- Before you fix a bug, name the design decision that made it possible. When changing
+  that decision removes the bug with less code, change it instead of adding a check on
+  top.
+- Stop and rethink when a fix needs a new flag, a special case, a second check, or a
+  match on another program's text.
+- After several fixes, read the whole diff again and ask of each addition: would this
+  exist if we designed it today?
+
+How to do it, with examples: `DEVELOPMENT.md` (Fix the base, not the symptom).
+
 ## Non-negotiable: the cold-read test for every interface
 
 Misreading what an interface does is the most common source of bugs. Every new or

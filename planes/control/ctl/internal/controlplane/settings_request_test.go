@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -456,6 +457,40 @@ func TestTheKeeperTellsTheControlPlaneWhatTheConfigFileSays(t *testing.T) {
 	}
 	if _, given := fixture.machine.owners[layout.SettingsAnswerDirectory()]; given {
 		t.Error("the control plane must not own the folder for answers")
+	}
+	// ControlPlaneUID can be a person's account on the machine, who must not hand
+	// in a change.
+	if mode := fixture.machine.mode(t, filepath.Dir(layout.SettingsRequestDirectory())); mode.Perm() != 0o700 || filepath.Dir(layout.SettingsRequestDirectory()) == layout.StateDirectory() {
+		t.Errorf("others than root open the folder around the requests: %v", mode)
+	}
+}
+
+// TestTheAnswerHoldsNoValueASettingCannotHave: everyone who may read the settings
+// reads the answer, and a mistaken line can hold a password.
+func TestTheAnswerHoldsNoValueASettingCannotHave(t *testing.T) {
+	for _, line := range []string{
+		"API_ADDRESS=https://user:___probe___pw@ai.example.com", "NODE_CONNECT_ADDRESS=user:a/___probe___pw@10.0.0.5",
+		"HTTPS_PROXY=ftp://user:a/___probe___pw@10.0.0.9:3128", "HTTPS_PROXY=HTTP//user:a@___probe___pw@10.0.0.9:3128",
+		"SOFTWARE_RELEASE_URL=mirror://user:a ___probe___pw@10.0.0.9", "HTTPS_PROXY: http://user:___probe___pw=x@10.0.0.9:3128",
+		"HTTPS_PROXY http://user:___probe___pw@10.0.0.9:3128", "HTTPS_PROXY=ftp://user:" + strings.Repeat("x", 300) + "___probe___pw@10.0.0.9:3128",
+	} {
+		fixture := newChangeFixture(t)
+		fixture.machine.withConfigFile(t, fixture.operator.Layout, line+"\n")
+		fixture.keeper.AnswerSettings()
+		report, err := fixture.machine.ReadSettingsReport(fixture.operator.Layout, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown, err := json.Marshal(report)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(shown), "line 1") {
+			t.Errorf("%s: the report does not name the line\n%s", line, shown)
+		}
+		if answer := fixture.machine.read(t, fixture.operator.Layout.SettingsAnswerFile()); strings.Contains(answer+string(shown), "___probe___") {
+			t.Errorf("%s: the answer\n%s\nthe report\n%s", line, answer, shown)
+		}
 	}
 }
 

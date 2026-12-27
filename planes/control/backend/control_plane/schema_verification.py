@@ -10,7 +10,7 @@ names every difference and the next step.
 """
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from control_plane.models import Base
 
@@ -65,14 +65,13 @@ def schema_mismatch_message(differences: list[str]) -> str:
     )
 
 
-async def verify_database_schema(engine: AsyncEngine) -> None:
+async def verify_database_schema(connection: AsyncConnection) -> None:
     """Exit with the difference list unless the live schema matches the models.
 
     The exit is the operator surface: the init container's logs are where an
     operator looks when the stack does not come up.
     """
-    async with engine.connect() as connection:
-        differences = await connection.run_sync(schema_differences)
+    differences = await connection.run_sync(schema_differences)
     if differences:
         raise SystemExit(schema_mismatch_message(differences))
 

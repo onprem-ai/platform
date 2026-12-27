@@ -618,3 +618,20 @@ func TestTheProxyCheckSkipsATargetTheProxyDoesNotCarry(t *testing.T) {
 		t.Fatalf("the proxy tunneled %v, want no request at all", tunnels)
 	}
 }
+
+// TestAProxySettingIsShownWithoutItsSignInWhateverThePasswordHolds, the scheme
+// staying in front only when it is one.
+func TestAProxySettingIsShownWithoutItsSignInWhateverThePasswordHolds(t *testing.T) {
+	for setting, want := range map[string]string{
+		"http://user:___probe___@proxy:3128":     "http://[REDACTED]@proxy:3128",
+		"http://user:a/b@___probe___@proxy:3128": "http://[REDACTED]@proxy:3128",
+		"user:___probe___@proxy:3128":            "[REDACTED]@proxy:3128",
+		"user:___probe___://cd@proxy:3128":       "[REDACTED]@proxy:3128",
+		"user:ab://___probe___@proxy:3128":       "[REDACTED]@proxy:3128",
+		"http://proxy:3128":                      "http://proxy:3128",
+	} {
+		if got := redactProxySetting(setting); got != want {
+			t.Errorf("redactProxySetting(%q) = %q, want %q", setting, got, want)
+		}
+	}
+}

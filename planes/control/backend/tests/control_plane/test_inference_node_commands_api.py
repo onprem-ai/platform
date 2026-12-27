@@ -45,6 +45,9 @@ def _release_option() -> str:
 
 
 _RELEASE_OPTION = _release_option()
+#: The installer script of the release the command installs.
+_INSTALLER_URL = "https://get.onprem.ai/node" + _RELEASE_OPTION.replace("--release ", "/v").strip()
+
 
 @pytest.fixture
 async def join_token_sessions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -271,7 +274,7 @@ class TestJoinTokens:
         assert BROWSER_HOST not in response.text
         token, fingerprint = payload["join_token"], payload["ca_sha256"]
         assert payload["install_command"] == (
-            "curl -fsSL https://get.onprem.ai/node | sh -s -- "
+            f"curl -fsSL {_INSTALLER_URL} | sh -s -- "
             f"{_RELEASE_OPTION}--control-plane-addresses {address} "
             f"--control-plane-root-certificate-sha256 {fingerprint} --join-token {token}"
         )
@@ -503,7 +506,7 @@ class TestJoinTokens:
         # The installer always comes from get.onprem.ai; a mirror this control
         # plane downloads from is named for every download after the start.
         assert payload["install_command"].startswith(
-            "curl -fsSL https://get.onprem.ai/node | sh -s -- "
+            f"curl -fsSL {_INSTALLER_URL} | sh -s -- "
             f"{_RELEASE_OPTION}--software-release-url 'https://mirror.example/a b' --control-plane-addresses "
         )
 

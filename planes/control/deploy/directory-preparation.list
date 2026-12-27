@@ -21,9 +21,11 @@
 
 # The two folders through which the control plane asks onprem-ai-ctl to change
 # this machine's addresses and ports: the backend writes requests into the first
-# (nobody else reads it, but root), and only reads the answers in the second.
-/prepared/data/state/settings-request 1000:1000 0700 container_file_t
-/prepared/data/state/settings-answer 0:0 0755 container_file_t
+# and only reads the answers in the second. Only root opens the folder around
+# them, because uid 1000 can be a person's account on the machine too.
+/prepared/data/state/settings-exchange 0:0 0700
+/prepared/data/state/settings-exchange/request 1000:1000 0700 container_file_t
+/prepared/data/state/settings-exchange/answer 0:0 0755 container_file_t
 
 # The data of the services the release runs as uid 1000.
 /prepared/volumes/object-storage-data 1000:1000 0700 contents

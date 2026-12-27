@@ -58,5 +58,5 @@ Every refusal names its one fix.
 ## Which command, when
 
 - The machine has no inference node software on it: run the command from the page, the `curl` line.
-- The machine is an inference node of this control plane, and only the control plane's address or port changed: run `sudo onprem-ai-node connect --control-plane-addresses <address>`, without a join token and without `--remove-data`.
+- The machine is an inference node of this control plane, and only the control plane's address or port changed: run `sudo onprem-ai-node connect --control-plane-addresses <address>`, without a join token and without `--remove-data`. The machine connects to the address first: when none answers as its control plane, nothing is changed. The addresses it used before stay as a way back.
 - The machine has the software, joined or not: run `sudo onprem-ai-node connect` with the values from the copied command. When the machine served another control plane, or a join on it failed, add `--remove-data --reset-identity --yes`.

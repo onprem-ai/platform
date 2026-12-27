@@ -207,7 +207,7 @@ const commandHeading = computed(() =>
 const commandExplanation = computed(() =>
   addingBack.value
     ? 'It needs root on that machine and uses the inference node software already installed there. '
-      + 'Software before release 5.11 knows the first option as --control-plane-gateway-address: '
+      + 'Software before release 5.10.9 knows the first option as --control-plane-gateway-address: '
       + 'write that name in its place.'
     : 'It asks for sudo once on that machine, for the steps that need root, and installs the latest release as a service.',
 )

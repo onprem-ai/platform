@@ -70,12 +70,7 @@ func doctorMembershipOf(ctx context.Context, settings config.Settings) doctorMem
 		inferenceNodeID := material.InferenceNodeID
 		notValidAfter := material.Leaf().NotAfter.UTC().Format(time.RFC3339)
 		row.InferenceNodeID, row.CertificateNotValidAfter = &inferenceNodeID, &notValidAfter
-		if time.Now().After(material.Leaf().NotAfter) {
-			row.Problem = &diagnostics.Membership{Code: "inference-node-certificate-expired", Message: fmt.Sprintf(
-				"This inference node's certificate expired at %s (the node renews it on its own while it is connected, "+
-					"so it was disconnected too long). Join it again: Servers, Add Inference Node, then sudo onprem-ai-node connect "+
-					"with the command's join token.", notValidAfter)}
-		}
+		row.Problem = expiredCertificate(material)
 	}
 	readiness, err := readServiceReadiness(ctx, settings)
 	if err != nil {
@@ -98,6 +93,20 @@ type doctorReadiness struct {
 	ManagementConnected bool                          `json:"management_connected"`
 	ControlPlaneAddress *string                       `json:"control_plane_address"`
 	RecoveryFallback    *diagnostics.RecoveryFallback `json:"recovery_fallback"`
+}
+
+// expiredCertificate is the problem of a node whose certificate the control plane
+// no longer takes because of its age; nil for a valid one.
+func expiredCertificate(material *nodeidentity.Material) *diagnostics.Membership {
+	notAfter := material.Leaf().NotAfter
+	if !time.Now().After(notAfter) {
+		return nil
+	}
+	return &diagnostics.Membership{Code: "inference-node-certificate-expired", Message: fmt.Sprintf(
+		"This inference node's certificate expired at %s (the node renews it on its own while it is connected, "+
+			"so it was disconnected too long). If Servers still lists the node, remove it there first (the node's menu, Remove). "+
+			"Then choose List removed nodes in the page menu, Add back..., and run the onprem-ai-node connect command it shows here. "+
+			"The node keeps its data.", notAfter.UTC().Format(time.RFC3339))}
 }
 
 // readServiceReadiness asks the running service's readiness endpoint on its

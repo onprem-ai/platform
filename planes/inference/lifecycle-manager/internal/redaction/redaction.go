@@ -73,10 +73,9 @@ var bearerPattern = regexp.MustCompile(`(?i)(bearer[ \t]+)[A-Za-z0-9._~+/=-]+`)
 // next line's first word as though it were the credential.
 var authorizationHeaderPattern = regexp.MustCompile(`(?i)(authorization)([ \t]*:[ \t]*)(\S+)[ \t]+\S+`)
 
-// Both quantifiers are bounded (schemes and userinfo are never realistically
-// longer than this) so a long run of text with no `://` or `@` at all cannot
-// make the engine backtrack character-by-character across the whole input.
-var urlUserinfoPattern = regexp.MustCompile(`(?P<scheme>[a-z][a-z0-9+.-]{0,20}://)[^/\s@]{1,256}@`)
+// Everything up to the last @ before the path: a password can hold one. The
+// scheme is bounded, so a long run of letters without a `://` costs nothing.
+var urlUserinfoPattern = regexp.MustCompile(`(?i)(?P<scheme>[a-z][a-z0-9+.-]{0,20}://)[^/\s]*@`)
 
 var httpURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 

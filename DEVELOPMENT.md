@@ -413,6 +413,37 @@ already records every such action with the model's routing model id, for the smo
 outage rule. The page reads that series; it does not get its own table of the same
 actions.
 
+## Fix the base, not the symptom
+
+A fix that is added on top of a wrong decision keeps the decision, and adds code that can
+fail too. So before a fix, name the design decision that made the bug possible, and ask
+what the code would look like without it.
+
+These are the signs that a fix sits on top of a wrong base:
+
+| The fix needs | Ask instead |
+|---|---|
+| A flag that remembers how far the code came | Can the step change everything or nothing? |
+| A match on another program's text | Can the order make the question unnecessary? |
+| A second way back, for one more failure | Can what fails run before the change? |
+| A rule that picks one of two contradicting facts | Can the second fact be refused where it is written? |
+| The same check in a second place | Can one place own it? |
+
+The example: an update of the control plane could stop after its migrations, and the
+previous release refuses a migrated database. The first fix read a log line to learn
+whether the migrations had run, and had a way back of its own beside the rollback. The
+base was the order: the init step committed in the middle, and steps that can fail came
+after it. Now the init step is one transaction, those steps run before it, and the
+rollback that already existed is the only way back (`docs/architecture/updates.md`). The
+flag, the text match and the second way back are gone.
+
+A better base is not always leaner. When it needs more code than the fix, or reaches far
+into other code, say so and let a person decide.
+
+After several fixes, read the whole diff again, not each fix alone. Ask of each addition:
+would this exist if we designed it today? The number of product lines the diff adds says
+whether the question was asked.
+
 ## The Open/Closed Principle: one extension, one edit
 
 The Open/Closed Principle (Meyer, SOLID): code is open for extension,

@@ -20,7 +20,7 @@ import (
 // this one kept them in the database, where the Configuration page changed
 // them. The update to a release that reads them from the file moves them:
 //
-//  1. After the database update it asks the new release for the addresses the
+//  1. Before the database update it asks the new release for the addresses the
 //     database holds for this machine (storedAddressesModule).
 //  2. Before the switch it writes them into backend.generated.env, so the new
 //     release starts with them, and into addresses-from-update.env in the data
@@ -55,7 +55,7 @@ func (s storedAddresses) settings(port int) (values map[string]string, notes []s
 	if source == "" {
 		source, sourceWords = s.APIGatewayManualLANURL, "LAN base URL"
 	} else if s.APIGatewayManualLANURL != "" {
-		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not kept: this machine's own addresses are detected and always shown", redactProxySetting(s.APIGatewayManualLANURL)))
+		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes", redactProxySetting(s.APIGatewayManualLANURL)))
 	}
 	host, urlPort := "", 0
 	if source != "" {
@@ -85,7 +85,7 @@ func hostWithPort(host string, port int) string {
 func (u *Updater) takeAddressesFromDatabase(ctx context.Context, next engine.Release) error {
 	failed := func(err error) error {
 		return Unexpected("addresses-not-read", fmt.Sprintf(
-			"The update to %s was stopped before the switch, because this machine's addresses could not be moved from the database to the config file (%v). %s keeps serving. Report this message.",
+			"The update to %s was stopped before the database update, because this machine's addresses could not be moved from the database to the config file (%v). %s keeps serving. Report this message.",
 			u.request.Release, err, u.previousOr("The running release")))
 	}
 	answer, err := u.Stack.RunOnce(ctx, next, "edge-certificate-writer", []string{"python", "-m", storedAddressesModule}, nil)
@@ -155,7 +155,7 @@ func (u *Updater) addressLinesWithoutEffect(values map[string]string) ([]string,
 	}
 	var notes []string
 	for _, name := range SortedNames(values) {
-		line := settings.Values[name]
+		line := redactProxySetting(settings.Values[name])
 		switch value := values[name]; {
 		case line == "" || line == value:
 		case value == "":

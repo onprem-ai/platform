@@ -226,8 +226,8 @@ sudo docker info --format '{{json .Runtimes}}'
 2. Run it on the inference node VM within 15 minutes (the join token works once, for 15 minutes):
 
    ```sh
-   curl -fsSL https://get.onprem.ai/node | sh -s -- \
-     --control-plane-addresses 10.20.0.10 \
+   curl -fsSL https://get.onprem.ai/node/v<release> | sh -s -- \
+     --release <release> --control-plane-addresses 10.20.0.10 \
      --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
    ```
 

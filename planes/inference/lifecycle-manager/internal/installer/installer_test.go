@@ -1606,8 +1606,8 @@ func TestReadinessPollReportsEveryBranch(t *testing.T) {
 		node fakeNode
 		want Readiness
 	}{
-		{"connected", fakeNode{healthy: true, connected: true, address: "192.168.0.241:8451"}, Readiness{true, "192.168.0.241:8451"}},
-		{"not connected keeps the reported address", fakeNode{healthy: true, address: "cp.example.com:8451"}, Readiness{false, "cp.example.com:8451"}},
+		{"connected", fakeNode{healthy: true, connected: true, address: "192.168.0.241:8451"}, Readiness{ManagementConnected: true, ControlPlaneAddress: "192.168.0.241:8451"}},
+		{"not connected keeps the reported address", fakeNode{healthy: true, address: "cp.example.com:8451"}, Readiness{ControlPlaneAddress: "cp.example.com:8451"}},
 		{"unreachable leaves everything empty", fakeNode{refuse: true}, Readiness{}},
 	}
 	for _, tc := range cases {
@@ -1630,7 +1630,7 @@ func TestSummariesSpeakToTheOperator(t *testing.T) {
 	release, _ := version.ParseReleaseVersion("3.2.0")
 	previous, _ := version.ParseReleaseVersion("3.1.0")
 	var out bytes.Buffer
-	install.SuccessSummary(&out, release, previous, "linux-amd64", Readiness{true, "cp:8451"}, nil)
+	install.SuccessSummary(&out, release, previous, "linux-amd64", Readiness{ManagementConnected: true, ControlPlaneAddress: "cp:8451"}, nil)
 	for _, want := range []string{"SUCCESS: the onprem.ai inference node 3.2.0 (linux-amd64) is installed, running, and healthy.", "previous kept:     3.1.0", "connection to cp:8451 as established", "Next: open the control plane UI", layout.EnvFile} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("the summary lacks %q:\n%s", want, out.String())

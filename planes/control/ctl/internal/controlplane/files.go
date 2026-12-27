@@ -666,6 +666,25 @@ type OnDemandImage struct {
 	Digest    string `json:"digest"`
 }
 
+// KeepPreviousRelease keeps the installed pair (compose file and record) as the
+// previous one. Nothing is kept on a machine without a release.
+func (m Machine) KeepPreviousRelease(layout Layout) error {
+	current, err := m.ReadFile(layout.ComposeFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not read the running compose file: %w", err)
+	}
+	if err := m.WriteFile(layout.PreviousComposeFile(), current, 0o644); err != nil {
+		return err
+	}
+	if record, err := m.ReadFile(layout.ReleaseFile()); err == nil {
+		return m.WriteFile(layout.PreviousReleaseFile(), record, 0o644)
+	}
+	return nil
+}
+
 // SwitchRelease makes release the installed one. The current pair (compose
 // file and record) is first kept as the previous pair, then the new compose
 // file and the new record are renamed into place, each written durably
@@ -679,17 +698,8 @@ func (m Machine) SwitchRelease(layout Layout, composeFile []byte, record Release
 	if err != nil {
 		return err
 	}
-	if current, err := m.ReadFile(layout.ComposeFile()); err == nil {
-		if err := m.WriteFile(layout.PreviousComposeFile(), current, 0o644); err != nil {
-			return err
-		}
-		if currentRecord, err := m.ReadFile(layout.ReleaseFile()); err == nil {
-			if err := m.WriteFile(layout.PreviousReleaseFile(), currentRecord, 0o644); err != nil {
-				return err
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("could not read the running compose file: %w", err)
+	if err := m.KeepPreviousRelease(layout); err != nil {
+		return err
 	}
 	if err := m.WriteFile(layout.ComposeFile(), composeFile, 0o644); err != nil {
 		return err
@@ -703,31 +713,37 @@ func (m Machine) SwitchRelease(layout Layout, composeFile []byte, record Release
 	return nil
 }
 
-// ReturnToPreviousRelease puts the previous pair back: the compose file and
-// the record of the release before the last switch.
+// ReturnToPreviousRelease puts the previous pair back: the record and the
+// compose file of the release before the last switch. The compose file goes last:
+// it says which release runs, so a stop before it goes back once more.
 func (m Machine) ReturnToPreviousRelease(layout Layout) error {
 	previous, err := m.ReadFile(layout.PreviousComposeFile())
 	if err != nil {
 		return fmt.Errorf("could not read the previous release's compose file: %w", err)
 	}
-	if err := m.WriteFile(layout.ComposeFile(), previous, 0o644); err != nil {
-		return err
+	// The switch writes this file first: when it is the previous one still (a full
+	// disk), nothing was switched, and going back must not need to write either.
+	if current, err := m.ReadFile(layout.ComposeFile()); err == nil && bytes.Equal(current, previous) {
+		return nil
 	}
 	record, err := m.ReadFile(layout.PreviousReleaseFile())
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		// A machine switched before the previous record was kept: the record
 		// of the release that failed is removed, so nothing names it as
 		// running; the control plane reports its package's version until the
 		// next install or update records one.
-		if err := os.Remove(m.path(layout.ReleaseFile())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeIfPresent(m.path(layout.ReleaseFile())); err != nil {
 			return fmt.Errorf("could not remove the failed release's record: %w", err)
 		}
-		return nil
-	}
-	if err != nil {
+	case err != nil:
 		return fmt.Errorf("could not read the previous release's record: %w", err)
+	default:
+		if err := m.WriteFile(layout.ReleaseFile(), record, 0o644); err != nil {
+			return err
+		}
 	}
-	return m.WriteFile(layout.ReleaseFile(), record, 0o644)
+	return m.WriteFile(layout.ComposeFile(), previous, 0o644)
 }
 
 // PrepareInstalledReleaseDirectory creates the installed release's directory

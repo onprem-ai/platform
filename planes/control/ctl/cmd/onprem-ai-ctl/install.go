@@ -128,16 +128,18 @@ var installSettingOptions = []struct{ option, setting string }{
 }
 
 // handOverOfAnEarlierInstaller are the variables in which a one-line installer
-// of a release before 5.11.0 hands its options over. A saved copy of it would
-// lose the options with this program, so the install refuses it.
+// of a release before 5.10.9 hands its options over. A saved copy of it would
+// lose the options with this program, so the install refuses it. It sets every
+// one of them at each run, empty when the option was not given.
 var handOverOfAnEarlierInstaller = []string{
 	"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS",
 	"INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE", "INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE", "INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL",
+	"INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL", "INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS",
 }
 
-func refuseAnEarlierInstaller(getenv func(string) string) error {
+func refuseAnEarlierInstaller(isSet func(string) bool) error {
 	for _, name := range handOverOfAnEarlierInstaller {
-		if getenv(name) == "" {
+		if !isSet(name) {
 			continue
 		}
 		return controlplane.ExpectedLayout("one-line-installer-too-old", controlplane.OperatorMessage{
@@ -167,16 +169,19 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	// The settings the environment names, as lines of the config file: the
 	// one-line installer asks for them before it becomes root (root's
 	// environment does not hold them) and hands them back to the install.
-	getenv := environment.getenv
+	getenv, isSet := environment.getenv, environment.isSet
 	if getenv == nil {
 		getenv = os.Getenv
+	}
+	if isSet == nil {
+		isSet = func(name string) bool { return getenv(name) != "" }
 	}
 	lookup := func(name string) (string, bool) {
 		value := getenv(name)
 		return value, value != ""
 	}
 	fromEnvironment := controlplane.SettingsFromEnvironment(lookup)
-	if err := refuseAnEarlierInstaller(getenv); err != nil {
+	if err := refuseAnEarlierInstaller(isSet); err != nil {
 		return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 	}
 	// The settings the options name, and the option of each.

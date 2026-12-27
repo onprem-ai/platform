@@ -175,9 +175,13 @@ The renderer's gate is `./release/test-release-notes.sh`; the gate of
 
 ```sh
 curl -fsSL https://get.onprem.ai/platform | sh                       # both: control plane and inference node
-curl -fsSL https://get.onprem.ai/node | sh -s -- --control-plane-addresses HOST[:PORT]   # an inference node
 curl -fsSL https://get.onprem.ai/control-plane | sh   # the control plane
 ```
+
+The command for an inference node comes from the control plane (**Servers**, **Add
+Inference Node**). It starts the script of the control plane's own release,
+`https://get.onprem.ai/node/v<release>`, and names that release (`--release`), the
+control plane's addresses, its root certificate and a join token.
 
 The bootstrap starts as the operator's user: the argument checks, the release
 lookup, the downloads and the digest checks run unprivileged. Before the steps
@@ -191,7 +195,8 @@ the command as root when that fails; with no `sudo` on the machine, it stops
 with a message too. As root, it copies each verified program into a root-owned
 temporary directory, checks its digest against the release manifest again, and
 runs that copy, so no process of the operator's user can replace it after the
-check.
+check. The settings and options, which can hold a proxy's password, take the same
+way in a file: `sudo` writes the arguments of its command into the machine's log.
 
 `install.sh` here is the thin bootstrap. Each stable release publishes it three times,
 one per namespace `get.onprem.ai` serves: `platform/install.sh` as it is, and

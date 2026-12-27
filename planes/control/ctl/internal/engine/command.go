@@ -739,7 +739,8 @@ func serviceLogHint(socket, service string) string {
 // AfterFirewallReload puts Podman's network entries back: Podman writes its
 // networks' address ranges into firewalld at runtime, and a reload drops them.
 // It needs the podman command, which the host has; the update job never
-// reloads firewalld.
+// reloads firewalld. The keeper does, and its own unit may not write where Podman
+// keeps its networks, so systemd runs the command as a unit of its own.
 func (c Command) AfterFirewallReload(ctx context.Context) error {
 	if c.Name != Podman {
 		return nil
@@ -748,7 +749,7 @@ func (c Command) AfterFirewallReload(ctx context.Context) error {
 	if run == nil {
 		run = runProgram
 	}
-	_, err := run(ctx, nil, os.Environ(), "podman", "network", "reload", "--all")
+	_, err := run(ctx, nil, os.Environ(), "systemd-run", "--quiet", "--wait", "--collect", "--pipe", "podman", "network", "reload", "--all")
 	return err
 }
 

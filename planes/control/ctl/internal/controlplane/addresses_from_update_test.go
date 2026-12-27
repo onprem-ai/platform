@@ -89,7 +89,7 @@ func TestAnUpdateMovesTheAddressesIntoTheConfigFile(t *testing.T) {
 	if err := updater.Update(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}
-	callOrder(t, docker, "run init", "run edge-certificate-writer python -m "+storedAddressesModule, "start")
+	callOrder(t, docker, "run edge-certificate-writer python -m "+storedAddressesModule, "run init", "start")
 	layout := updater.Layout
 	if config := machine.read(t, layout.AdministratorConfigFile()); !strings.HasPrefix(config, "# ours\nNODE_CONNECT_ADDRESS=10.0.4.10\nMINIMUM_TLS_VERSION_INFERENCE_PORT=1.3\n") ||
 		!strings.HasSuffix(config, "\nAPI_ADDRESS=ai.example.com\n") {
@@ -204,9 +204,9 @@ func TestAnUpdateThatGoesBackMovesNoAddress(t *testing.T) {
 	}
 }
 
-// TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch: it must not
+// TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheDatabaseUpdate: it must not
 // lose them.
-func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
+func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheDatabaseUpdate(t *testing.T) {
 	for name, answer := range map[string]string{"no answer": "", "not JSON": `{"addresses_come_from`, "no host": `{"api_gateway_public_base_url": "https://"}`} {
 		t.Run(name, func(t *testing.T) {
 			updater, machine, docker, request := updateFromTheReleaseBefore(t, answer)
@@ -214,11 +214,44 @@ func TestAnUpdateThatCannotReadTheAddressesStopsBeforeTheSwitch(t *testing.T) {
 			if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseUnexpected {
 				t.Fatalf("want an update that stopped, got %v", err)
 			}
-			if !strings.Contains(failure.Message, "this machine's addresses could not be moved") || slices.Contains(docker.Calls, "start") ||
+			if !strings.Contains(failure.Message, "this machine's addresses could not be moved") ||
 				!strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") {
 				t.Errorf("message %q, calls %v", failure.Message, docker.Calls)
 			}
+			// Nothing to put back: the database is not updated yet.
+			if docker.Ran("run init") || slices.Contains(docker.Calls, "stop") {
+				t.Errorf("calls %q", docker.Calls)
+			}
+			if status := readStatus(t, machine, updater.Layout); status.Phase != PhaseFailed || machine.Exists(updater.Layout.AddressesFromUpdateFile()) {
+				t.Errorf("status %+v", status)
+			}
 		})
+	}
+}
+
+// TestAnUpdateThatCannotSwitchGoesBack: the same way as one whose services do
+// not become healthy.
+func TestAnUpdateThatCannotSwitchGoesBack(t *testing.T) {
+	updater, machine, docker, request := updateFromTheReleaseBefore(t, strings.ReplaceAll(addressesInDatabase, "\n", " "))
+	layout := updater.Layout
+	services, answer := machine.read(t, layout.SettingsFile()), docker.Answer
+	docker.Answer = func(operation string) string {
+		if operation == "run init" {
+			next := machine.Path(layout.NextComposeFile())
+			if err := errors.Join(os.Remove(next), os.MkdirAll(filepath.Join(next, "in the way"), 0o755)); err != nil {
+				t.Error(err)
+			}
+		}
+		return answer(operation)
+	}
+	var failure *UpdateFailure
+	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseRolledBack {
+		t.Fatalf("want an update that went back, got %v", err)
+	}
+	callOrder(t, docker, "run edge-certificate-writer", "run init", "stop", "start postgres", restoreCall, "start")
+	if !strings.Contains(failure.Message, "its files could not be put in place") || !strings.Contains(machine.read(t, layout.ComposeFile()), "4.5.0") ||
+		machine.read(t, layout.SettingsFile()) != services || machine.Exists(layout.AddressesFromUpdateFile()) {
+		t.Errorf("message %q", failure.Message)
 	}
 }
 
@@ -241,7 +274,7 @@ func TestTheStoredAddressesAsSettings(t *testing.T) {
 			stored: storedAddresses{APIGatewayManualLANURL: "https://10.0.4.10", ControlPlaneAddress: "10.0.4.10"}, port: 443, api: "10.0.4.10", node: "10.0.4.10"},
 		"both URLs": {
 			stored: storedAddresses{APIGatewayPublicURL: "https://ai.example.com", APIGatewayManualLANURL: "https://10.0.4.10"}, port: 443, api: "ai.example.com",
-			notes: "the LAN base URL https://10.0.4.10 is not kept: this machine's own addresses are detected and always shown"},
+			notes: "the LAN base URL https://10.0.4.10 is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			values, notes, err := scenario.stored.settings(scenario.port)

@@ -399,9 +399,17 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	}
 	u.databaseDump = dump
 	u.log("Saved the database to %s; the newest %d saves are kept.", dump, DatabaseDumpsKept)
+	// Kept here and not only by the switch: once the database is updated, going
+	// back needs nothing that can still fail.
+	if err := u.Machine.KeepPreviousRelease(u.Layout); err != nil {
+		return u.stopBefore(Unexpected("previous-release-not-kept", fmt.Sprintf(
+			"The files of %s could not be kept for going back (%v), so nothing was changed and it keeps serving. Report this message.",
+			u.previousOr("the running release"), err)))
+	}
 	// The new release's init step, against the running database, before any of
 	// its services start: migrations only add, so the running release keeps
-	// working on the migrated database. The status names the dump before the
+	// working on the migrated database. It changes everything or nothing, so an
+	// update stops here with the database as it was. The status names the dump before the
 	// migrations begin, so an update that stops from here on without its
 	// outcome has its database put back (RecoverInterruptedUpdate); without
 	// that record the migrations do not run.
@@ -409,6 +417,9 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		return u.stopBefore(Unexpected("update-status-not-written", fmt.Sprintf(
 			"The update to %s could not record its progress in %s (%v), so the database was not updated, nothing was changed and %s keeps serving. Report this message.",
 			release.Name, u.Layout.UpdateStatusFile(), err, u.previousOr("the running release"))))
+	}
+	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
+		return u.stopBefore(err)
 	}
 	// The init step's own lines name the schema revisions it applied and the
 	// one it ended at, so the update's log says what changed in the database.
@@ -422,14 +433,11 @@ func (u *Updater) carryOut(ctx context.Context) error {
 			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %s",
 			release.Name, u.previousOr("the running release"), databaseUpdateReason(err))))
 	}
-	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
-		return u.stopBefore(err)
-	}
 
 	u.composeSHA256 = fmt.Sprintf("%x", sha256.Sum256(composeFile))
 	u.status(PhaseSwitching, "", fmt.Sprintf("Switching the control plane to %s; the page reconnects in a moment.", release.Name))
 	if err := u.switchRelease(composeFile, release); err != nil {
-		return u.stopBefore(err)
+		return u.rollBack(ctx, release, fmt.Errorf("its files could not be put in place: %w", err))
 	}
 
 	u.status(PhaseVerifying, "", fmt.Sprintf("Waiting for %s to report healthy.", release.Name))

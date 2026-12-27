@@ -202,7 +202,7 @@ func TestOnlyPodmanReloadsItsNetworksAfterAFirewallReload(t *testing.T) {
 		t.Fatalf("Docker ran %v", r.calls)
 	}
 	_ = newCommand(Podman, "", r).AfterFirewallReload(context.Background())
-	if len(r.calls) != 1 || r.calls[0] != "podman network reload --all" {
+	if len(r.calls) != 1 || r.calls[0] != "systemd-run --quiet --wait --collect --pipe podman network reload --all" {
 		t.Fatalf("Podman ran %v", r.calls)
 	}
 }

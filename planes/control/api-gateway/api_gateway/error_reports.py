@@ -86,7 +86,7 @@ _SECRET_PATTERNS = [
     # The platform's own key shapes.
     re.compile(r"()\b(?:sk-onprem-|onprem-cp-|onprem-gw-)[A-Za-z0-9_-]{8,}"),
     # Credentials in a URL, up to its last @: a password can hold one.
-    re.compile(r"(://)[^/\s]{1,512}(?=@)"),
+    re.compile(r"(://)[^/\s]+(?=@)"),
     # key=value with a secret-sounding key.
     re.compile(r"(?i)((?:password|passwd|secret|token|api[_-]?key)['\"]?\s*[:=]\s*['\"]?)[^\s'\",}&]+"),
 ]

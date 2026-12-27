@@ -588,6 +588,24 @@ func TestConnectWithATokenKeepsANodeThatIsStillAMember(t *testing.T) {
 	}
 }
 
+// TestConnectWithATokenNamesTheExpiredCertificateOfAMember: the control plane still
+// lists the node, but takes no connection from it: no success.
+func TestConnectWithATokenNamesTheExpiredCertificateOfAMember(t *testing.T) {
+	fixture := newMembershipFixture(t)
+	moved := fixture.movedControlPlane(t)
+	moved.AddJoinToken("___probe___token")
+	if _, err := moved.Authority().NodeIdentityValid(fixture.rootedDataDirectory(), fixture.nodeID,
+		time.Now().Add(-2*time.Hour), time.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if code := fixture.runCommand(t, runConnectCommandWith, "--join-token", "___probe___token",
+		"--control-plane-root-certificate-sha256", moved.Authority().Fingerprint(),
+		"--control-plane-addresses", moved.Address()); code != 1 ||
+		!strings.Contains(fixture.stderr.String(), "certificate expired at") || !strings.Contains(fixture.stderr.String(), "remove it there first") {
+		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
+	}
+}
+
 // TestConnectToAnAddressThatDoesNotAnswerChangesNothing: without a join token
 // the node is not even stopped.
 func TestConnectToAnAddressThatDoesNotAnswerChangesNothing(t *testing.T) {

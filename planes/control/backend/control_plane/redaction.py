@@ -24,9 +24,7 @@ _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", re.D
 # user:password is replaced, so a reader sees that the proxy signs in without seeing
 # how. A password that nobody encoded can hold an @ itself: every part up to the last
 # one goes. onprem-ai-ctl's own redactor redacts the same shape the same way.
-_CREDENTIALS_IN_URL = re.compile(
-    r"([a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{0,256}@)+", re.IGNORECASE
-)
+_CREDENTIALS_IN_URL = re.compile(r"([a-z][a-z0-9+.-]{0,20}://)[^/\s]*@", re.IGNORECASE)
 _BEARER = re.compile(r"\bBearer\s+[^\s\"']+", re.IGNORECASE)
 # Any authentication scheme, not only Bearer: "Authorization: Basic <base64>" carries a
 # password. The scheme is kept because which one was used is diagnostic; the credential

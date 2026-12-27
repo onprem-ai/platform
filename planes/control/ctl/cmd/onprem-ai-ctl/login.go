@@ -76,8 +76,7 @@ type controlPlaneEnvironmentValues struct {
 	// credentialsPath is where the sign-in is stored.
 	credentialsPath string
 	getenv          func(string) string
-	// isSet says whether a variable is there, also an empty one; nil asks the
-	// process's own environment, or getenv when that is replaced.
+	// isSet says whether a variable is there, also an empty one; nil asks getenv.
 	isSet func(string) bool
 	// transport replaces the HTTP transport in tests; nil uses the real one.
 	transport http.RoundTripper
@@ -117,6 +116,7 @@ func controlPlaneEnvironment() controlPlaneEnvironmentValues {
 	return controlPlaneEnvironmentValues{
 		credentialsPath: filepath.Join(configDirectory, "onprem-ai", "control-plane.json"),
 		getenv:          os.Getenv,
+		isSet:           func(name string) bool { _, set := os.LookupEnv(name); return set },
 		stdinIsTerminal: isTerminal,
 		readSecret: func() (string, error) {
 			secret, err := term.ReadPassword(int(os.Stdin.Fd())) //nolint:gosec // a file descriptor fits an int

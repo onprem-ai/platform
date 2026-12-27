@@ -214,6 +214,9 @@ async def initialize(
         if is_postgresql:
             await prepare_api_gateway_database_role(connection)
         await prepare_certificates(connection)
+        logger.info(
+            "The database schema is at revision %s.", await connection.run_sync(current_revision)
+        )
         await connection.commit()
     finally:
         # A failure leaves an aborted transaction; roll it back so the unlock can
@@ -225,9 +228,6 @@ async def initialize(
                 sa.text("SELECT pg_advisory_unlock(:key)"), {"key": MIGRATION_ADVISORY_LOCK_KEY}
             )
             await connection.commit()
-    logger.info(
-        "The database schema is at revision %s.", await connection.run_sync(current_revision)
-    )
 
 
 def is_lock_contention(error: DBAPIError) -> bool:

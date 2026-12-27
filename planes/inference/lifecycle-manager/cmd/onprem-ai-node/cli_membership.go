@@ -24,6 +24,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -394,16 +395,17 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		return installFailureExit(c.stderr, err)
 	}
 	if *wipe {
-		// Data is removed only for a join the control plane takes.
-		if err := checkJoin(ctx, address, *credentials, c.settings.OutboundProxy); err != nil {
-			return installFailureExit(c.stderr, err)
-		}
 		run.printWipePlan("connect", true)
 		if confirmed, code := run.confirm("connect"); !confirmed {
 			return code, nil
 		}
 		if code, err := run.refuseBeforeWipe(); code != 0 || err != nil {
 			return code, err
+		}
+		// Data is removed only for a join the control plane takes. Asked last: a
+		// join token can expire while the question above waits.
+		if err := checkJoin(ctx, address, *credentials, c.settings.OutboundProxy); err != nil {
+			return installFailureExit(c.stderr, err)
 		}
 	}
 	outliveTheTerminal()
@@ -441,6 +443,12 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		OutboundProxy: proxyStepInputOf(c.settings.OutboundProxy),
 	}, c.stdout, c.stderr)
 	stillMember := isStillMember(err)
+	if material, loadErr := nodeidentity.In(run.inventory.rootedDataDirectory).Load(); stillMember && loadErr == nil {
+		// Listed, but it cannot connect as that node any more.
+		if problem := expiredCertificate(material); problem != nil {
+			stillMember, err = false, &installer.Failure{Code: problem.Code, Expected: true, Message: problem.Message}
+		}
+	}
 	if stillMember {
 		// The control plane still lists this node, so there is nothing to
 		// join: it connects as the node it is.
@@ -496,7 +504,8 @@ func (c *membershipCommand) startConnected(
 	}
 	switch {
 	case readiness.ManagementConnected:
-		_, _ = fmt.Fprintf(c.stdout, "Connected: inference node %s is connected to the control plane at %s.\n", inferenceNodeID, address)
+		_, _ = fmt.Fprintf(c.stdout, "Connected: inference node %s is connected to the control plane at %s.\n",
+			inferenceNodeID, cmp.Or(readiness.ControlPlaneAddress, address))
 	case readiness.Membership != nil:
 		return installFailureExit(c.stderr, &installer.Failure{Code: readiness.Membership.Code, Expected: true, Message: readiness.Membership.Message})
 	default:

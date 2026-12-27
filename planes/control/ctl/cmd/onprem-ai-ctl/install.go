@@ -170,14 +170,11 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	// one-line installer asks for them before it becomes root (root's
 	// environment does not hold them) and hands them back to the install.
 	getenv, isSet := environment.getenv, environment.isSet
-	if isSet == nil && getenv != nil {
-		isSet = func(name string) bool { return getenv(name) != "" }
-	}
 	if getenv == nil {
 		getenv = os.Getenv
 	}
 	if isSet == nil {
-		isSet = func(name string) bool { _, set := os.LookupEnv(name); return set }
+		isSet = func(name string) bool { return getenv(name) != "" }
 	}
 	lookup := func(name string) (string, bool) {
 		value := getenv(name)

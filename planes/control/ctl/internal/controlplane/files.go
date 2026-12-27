@@ -713,8 +713,9 @@ func (m Machine) SwitchRelease(layout Layout, composeFile []byte, record Release
 	return nil
 }
 
-// ReturnToPreviousRelease puts the previous pair back: the compose file and
-// the record of the release before the last switch.
+// ReturnToPreviousRelease puts the previous pair back: the record and the
+// compose file of the release before the last switch. The compose file goes last:
+// it says which release runs, so a stop before it goes back once more.
 func (m Machine) ReturnToPreviousRelease(layout Layout) error {
 	previous, err := m.ReadFile(layout.PreviousComposeFile())
 	if err != nil {
@@ -725,24 +726,24 @@ func (m Machine) ReturnToPreviousRelease(layout Layout) error {
 	if current, err := m.ReadFile(layout.ComposeFile()); err == nil && bytes.Equal(current, previous) {
 		return nil
 	}
-	if err := m.WriteFile(layout.ComposeFile(), previous, 0o644); err != nil {
-		return err
-	}
 	record, err := m.ReadFile(layout.PreviousReleaseFile())
-	if errors.Is(err, fs.ErrNotExist) {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		// A machine switched before the previous record was kept: the record
 		// of the release that failed is removed, so nothing names it as
 		// running; the control plane reports its package's version until the
 		// next install or update records one.
-		if err := os.Remove(m.path(layout.ReleaseFile())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := removeIfPresent(m.path(layout.ReleaseFile())); err != nil {
 			return fmt.Errorf("could not remove the failed release's record: %w", err)
 		}
-		return nil
-	}
-	if err != nil {
+	case err != nil:
 		return fmt.Errorf("could not read the previous release's record: %w", err)
+	default:
+		if err := m.WriteFile(layout.ReleaseFile(), record, 0o644); err != nil {
+			return err
+		}
 	}
-	return m.WriteFile(layout.ReleaseFile(), record, 0o644)
+	return m.WriteFile(layout.ComposeFile(), previous, 0o644)
 }
 
 // PrepareInstalledReleaseDirectory creates the installed release's directory

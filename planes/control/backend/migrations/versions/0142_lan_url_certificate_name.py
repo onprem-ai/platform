@@ -44,11 +44,14 @@ def _host_of(url: str | None) -> str | None:
 
 def upgrade() -> None:
     connection = op.get_bind()
+    is_postgresql = connection.dialect.name == "postgresql"
+    # Locked: the release that still serves can change the names meanwhile.
     row = connection.execute(
         sa.text(
             "SELECT api_gateway_public_base_url, api_gateway_lan_base_url, "
             "additional_certificate_names FROM control_plane_settings "
             "WHERE api_gateway_lan_base_url_mode = 'manual'"
+            + (" FOR UPDATE" if is_postgresql else "")
         )
     ).first()
     if row is None:
@@ -63,7 +66,6 @@ def upgrade() -> None:
     # refuse clients that work today.
     if host in names:
         return
-    is_postgresql = connection.dialect.name == "postgresql"
     connection.execute(
         sa.text(
             "UPDATE control_plane_settings SET additional_certificate_names = :names"

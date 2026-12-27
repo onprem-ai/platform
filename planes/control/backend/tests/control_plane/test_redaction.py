@@ -5,6 +5,8 @@ that is not a secret survives in full, because a redacted error that no longer s
 failed is the failure mode CLAUDE.md forbids.
 """
 
+import pytest
+
 from control_plane.license_keys import _sanitized_exception_detail
 from control_plane.model_storage import sanitize_error_detail
 from control_plane.redaction import (
@@ -165,6 +167,17 @@ def test_a_name_that_names_a_secret_is_recognised_by_whole_word() -> None:
     assert not is_secret_key("tokenizer")
     assert not is_secret_key("inference_node_id")
     assert not is_secret_key("")
+
+
+@pytest.mark.parametrize("scheme", ["http", "HTTP", "Https", "socks5"])
+def test_a_sign_in_in_a_url_is_redacted_up_to_its_last_at_sign(scheme: str) -> None:
+    text = f"could not reach {scheme}://user:p@ss@word@10.0.0.9:3128 (mail ops@example.test)"
+    assert redact_text(text) == (
+        f"could not reach {scheme}://[REDACTED]@10.0.0.9:3128 (mail ops@example.test)"
+    )
+    assert redact_text(f"{scheme}://registry.example.test/@scope/package") == (
+        f"{scheme}://registry.example.test/@scope/package"
+    )
 
 
 JOIN_TOKEN = "___probe___SeCrEtJoInToKeN0123456789abcdefghijk"

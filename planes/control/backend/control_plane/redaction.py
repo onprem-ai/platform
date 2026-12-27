@@ -22,8 +22,11 @@ _PEM_BLOCK = re.compile(r"-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----", re.D
 # User information in a URL, "http://user:password@host:port": a forward proxy's
 # address carries its sign-in there (issue #348, decision E3), and the whole
 # user:password is replaced, so a reader sees that the proxy signs in without seeing
-# how. onprem-ai-ctl's own redactor redacts the same shape the same way.
-_CREDENTIALS_IN_URL = re.compile(r"([a-z][a-z0-9+.-]{0,20}://)[^/\s@]{1,256}@")
+# how. A password that nobody encoded can hold an @ itself: every part up to the last
+# one goes. onprem-ai-ctl's own redactor redacts the same shape the same way.
+_CREDENTIALS_IN_URL = re.compile(
+    r"([a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{1,256}@)+", re.IGNORECASE
+)
 _BEARER = re.compile(r"\bBearer\s+[^\s\"']+", re.IGNORECASE)
 # Any authentication scheme, not only Bearer: "Authorization: Basic <base64>" carries a
 # password. The scheme is kept because which one was used is diagnostic; the credential

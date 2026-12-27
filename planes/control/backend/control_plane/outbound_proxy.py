@@ -4,6 +4,7 @@ Configuration page, the connection checks and the Add Inference Node command, so
 them name the proxy the control plane itself uses.
 """
 
+import re
 import shlex
 from urllib.request import getproxies
 
@@ -85,16 +86,24 @@ def operator_proxy_settings() -> OperatorProxySettings:
     )
 
 
+_SCHEME = re.compile(r"[a-z][a-z0-9+.-]*://", re.IGNORECASE)
+
+
 def redacted_proxy_address(proxy_url: str) -> str:
     """The proxy address with its user name and password replaced by [REDACTED]
-    (issue #348, decision E3): the control plane's one redactor replaces the user
-    information of any URL. An address without a scheme has everything before its
-    last @ as its sign-in, the way onprem-ai-ctl reads it, and the redactor sees no
-    URL there, so it is replaced here. Bounded in-memory work."""
-    if "://" not in proxy_url:
-        at = proxy_url.rfind("@")
-        return f"{REDACTED}@{proxy_url[at + 1 :]}" if at >= 0 else proxy_url
-    return redact_text(proxy_url)
+    (issue #348, decision E3), as onprem-ai-ctl does it. Bounded in-memory work."""
+    scheme, sign_in, host = _parts_of(proxy_url)
+    return f"{scheme}{REDACTED}@{host}" if sign_in else redact_text(proxy_url)
+
+
+def _parts_of(proxy_url: str) -> tuple[str, str, str]:
+    """An address's scheme with its ``://``, its sign-in and the rest; empty for a part it
+    has not. The sign-in is everything up to the last @: a password that nobody encoded can
+    hold a slash, a space or an @, so the address may not parse as a URL."""
+    before, _, host = proxy_url.rpartition("@")
+    scheme = _SCHEME.match(before)
+    start = scheme.end() if scheme is not None else 0
+    return before[:start], before[start:], host
 
 
 #: What stands in a shown command where the proxy's sign-in belongs. The angle brackets are
@@ -105,11 +114,8 @@ PROXY_SIGN_IN_PLACEHOLDER = "<user>:<password>"
 def proxy_address_to_complete(proxy_url: str) -> str:
     """The proxy address for a command a person completes: the sign-in, when the address
     has one, replaced by ``PROXY_SIGN_IN_PLACEHOLDER``."""
-    scheme, separator, rest = proxy_url.rpartition("://")
-    at = rest.rfind("@")
-    if at < 0:
-        return proxy_url
-    return f"{scheme}{separator}{PROXY_SIGN_IN_PLACEHOLDER}@{rest[at + 1 :]}"
+    scheme, sign_in, host = _parts_of(proxy_url)
+    return f"{scheme}{PROXY_SIGN_IN_PLACEHOLDER}@{host}" if sign_in else proxy_url
 
 
 def through_the_outbound_proxy(command: str, proxy: OperatorProxySettings) -> str | None:

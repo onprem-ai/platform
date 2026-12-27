@@ -570,7 +570,7 @@ var (
 	httpURLPattern             = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 	// Userinfo of any scheme; schemes and userinfo are never realistically
 	// longer than these bounds.
-	urlUserinfoPattern = regexp.MustCompile(`([a-z][a-z0-9+.-]{0,20}://)[^/\s@]{1,256}@`)
+	urlUserinfoPattern = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{1,256}@)+`)
 	// A name is secret-shaped only as a whole word or `_`/`-`-delimited
 	// segment, never as a substring: `token` must not match inside
 	// `tokenizer`, `prompt_tokens`, or `TOKENIZERS_PARALLELISM`, but must

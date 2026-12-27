@@ -76,7 +76,7 @@ var authorizationHeaderPattern = regexp.MustCompile(`(?i)(authorization)([ \t]*:
 // Both quantifiers are bounded (schemes and userinfo are never realistically
 // longer than this) so a long run of text with no `://` or `@` at all cannot
 // make the engine backtrack character-by-character across the whole input.
-var urlUserinfoPattern = regexp.MustCompile(`(?P<scheme>[a-z][a-z0-9+.-]{0,20}://)[^/\s@]{1,256}@`)
+var urlUserinfoPattern = regexp.MustCompile(`(?i)(?P<scheme>[a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{1,256}@)+`)
 
 var httpURLPattern = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
 

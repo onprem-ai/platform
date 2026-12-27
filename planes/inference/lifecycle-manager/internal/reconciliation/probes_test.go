@@ -624,6 +624,10 @@ func TestRedactSensitiveText(t *testing.T) {
 			input: "pulling from postgres://user:secretpw@registry.example.com/db",
 			want:  "pulling from postgres://[REDACTED]@registry.example.com/db",
 		},
+		"url userinfo with an @ in the password": {
+			input: "through HTTP://user:p@ss@word@proxy.example.com:3128",
+			want:  "through http://[REDACTED]@proxy.example.com:3128",
+		},
 		"signed url parameter": {
 			input: "download from https://files.example.com/w?X-Amz-Signature=abc&sig=def&ok=1",
 			want:  "download from https://files.example.com/w?X-Amz-Signature=[REDACTED]&ok=1&sig=[REDACTED]",

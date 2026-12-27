@@ -23,7 +23,7 @@ var (
 	pemBlockPattern            = regexp.MustCompile(`(?s)-----BEGIN [A-Z ]+-----.*?-----END [A-Z ]+-----`)
 	bearerPattern              = regexp.MustCompile(`(?i)(bearer[ \t]+)[A-Za-z0-9._~+/=-]+`)
 	authorizationHeaderPattern = regexp.MustCompile(`(?i)(authorization)([ \t]*:[ \t]*)(\S+)[ \t]+\S+`)
-	urlUserinfoPattern         = regexp.MustCompile(`([a-z][a-z0-9+.-]{0,20}://)[^/\s@]{1,256}@`)
+	urlUserinfoPattern         = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]{0,20}://)(?:[^/\s@]{1,256}@)+`)
 	urlQueryPattern            = regexp.MustCompile(`(?i)(https?://[^\s"'<>?]+)\?[^\s"'<>]+`)
 	secretAssignmentPattern    = regexp.MustCompile(
 		`(?i)((?:^|[^A-Za-z0-9])(?:(?:access|refresh|id|auth|api|bearer|session|csrf|join)?[_-]?token|password|passwd|secret|api[_-]?key|apikey|license[_-]?key|authorization|cookie|signature|credentials?|private[_-]?key)['"]?\s*[=:]\s*)("[^"\n]*"?|'[^'\n]*'?|[^\s&;,'"]+)`,

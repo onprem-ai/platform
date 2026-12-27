@@ -34,7 +34,11 @@ from control_plane.error_reports.rings import (
 from control_plane.error_reports.scratch import scratch_directory_for
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.error_reports.store import get_error_report
-from control_plane.outbound_proxy import ALWAYS_ADDED_NO_PROXY_NAMES
+from control_plane.outbound_proxy import (
+    ALWAYS_ADDED_NO_PROXY_NAMES,
+    proxy_address_to_complete,
+    redacted_proxy_address,
+)
 from control_plane.outbound_http import AsyncHttpClient, external_http_client
 from control_plane.package_store import MemoryPackageStore
 from control_plane.permissions import Role
@@ -200,6 +204,16 @@ async def test_the_view_redacts_a_proxy_address_written_without_a_scheme(
 
     assert response.json()["proxy_url"] == "[REDACTED]@10.0.0.9:3128"
     assert "secret" not in response.text
+
+
+@pytest.mark.parametrize(
+    "password", ["___probe___pw", "a/___probe___pw", "a@___probe___pw", "a ___probe___pw", "a://___probe___pw", "x" * 300 + "___probe___pw"]
+)
+@pytest.mark.parametrize("scheme", ["http://", "HTTP://", ""])
+def test_a_password_nobody_encoded_is_never_shown(scheme: str, password: str) -> None:
+    address = f"{scheme}user:{password}@proxy.example.test:3128"
+    assert redacted_proxy_address(address) == f"{scheme}[REDACTED]@proxy.example.test:3128"
+    assert proxy_address_to_complete(address) == f"{scheme}<user>:<password>@proxy.example.test:3128"
 
 
 def test_the_stripped_names_are_the_names_the_compose_file_adds() -> None:

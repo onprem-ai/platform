@@ -331,6 +331,37 @@ Per task and agent:
 6. The held-out results of each release are published, with the transcripts,
    as the public proof (#112, #114).
 
+### Iterate in small, measure in full once
+
+An iteration is a small step, and each one costs time and compute. A full measurement (every
+task, every model, several runs each) takes the better part of an hour: after every step, the
+iterations would never end. So a full measurement confirms the result, it does not search
+for it.
+
+1. **Agree on a time budget with the user first**, as for the tuning of a model
+   (`planes/control/backend/agent-skills/optimize-model/SKILL.md`): how long, which tasks, which
+   agents. Spent: say what was found and ask.
+2. **Take the ideas from the transcripts that exist.** They cost nothing: refused calls,
+   repeated reads, a sentence the agent quotes when it stops.
+3. **Try each idea in the smallest check that can show its effect**, in minutes: the agents'
+   real searches against a changed search, or one or two runs of the one task it is meant for,
+   with the model that struggled. A rough version is enough. Name the figure it must move before
+   the run.
+4. **Drop what shows no clear effect.** Collect small results until the improvement is
+   significant enough to be worth its code.
+5. **Then build it properly**, with tests and guides, and check again in small: the same task, a
+   neighbouring task, a second model. Look at what got worse too.
+6. **Measure in full once**, when small steps bring nothing more. These figures are recorded and
+   published.
+
+Small checks have few runs, so they find large effects only. That is what they are for: a change
+too small to be seen there rarely matters to an operator.
+
+First example (2026-12-27): four changes were built, and a measurement of 72 runs was started,
+before any agent had tried one of them. It was stopped after 14 runs, which already answered the
+question: 12.6 calls per run instead of 16.7, all 14 right. Two runs per change would have shown it
+before the changes were finished.
+
 ### Learned from the first replaced reads
 
 From https://github.com/onprem-ai/platform/issues/195; the numbers are in

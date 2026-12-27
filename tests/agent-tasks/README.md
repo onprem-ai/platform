@@ -121,8 +121,11 @@ and that nothing else was lost.
 2. Measure it as it is, with `--record`. A task without a measurement from before the change
    can never show what the change brought.
 3. Read the answers and calls in `runs/`: which calls were refused, repeated or not needed?
-4. Change the platform: a read, a name, a description, a skill, a guide.
-5. Measure again with `--record`, the same agents and the same `--day`.
+4. Change the platform: a read, a name, a description, a skill, a guide. Try each idea in small
+   first, one or two runs of this task without `--record`, before you build it properly
+   ([Iterate in small, measure in full once](../../docs/proposals/agent-first.md#iterate-in-small-measure-in-full-once)).
+5. When small steps bring nothing more, measure again with `--record`, the same agents and the
+   same `--day`.
 6. Add the change to the task's `optimized` list and run `runner/run.py --write-page`.
 
 `results.jsonl` keeps every recorded measurement: add lines, never change the figures of an old

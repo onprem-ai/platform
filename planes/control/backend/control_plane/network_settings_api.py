@@ -32,6 +32,7 @@ from control_plane.network_settings_change import (
     request_change,
     wait_until_taken,
 )
+from control_plane.network_transition import NetworkTransition, network_transition_of
 from control_plane.oidc import CALLBACK_PATH
 from control_plane.permissions import Permission
 from control_plane.request_identity import source_address_of
@@ -53,7 +54,8 @@ class NetworkSettingsChange(BaseModel):
     change_id: uuid.UUID
     state: ChangeState = Field(
         description=(
-            "requested: not begun. applying: services restart. applied: in effect. "
+            "requested: not begun. applying: services restart. applied: in effect, "
+            "transition says what still moves. "
             "refused: nothing changed. taken-back: control plane was not healthy with it, "
             "settings and config file are as before. not-taken: machine did not react, nothing changed."
         )
@@ -97,6 +99,18 @@ class MachineNetworkSettings(BaseModel):
             "somebody signs in to the web UI on the new port. null = none."
         )
     )
+    previous_node_connect_https_port: int | None = Field(
+        description=(
+            "Port inference nodes connected to before a change: open until all have moved, "
+            "and a few minutes more. null = none."
+        )
+    )
+    transition: NetworkTransition | None = Field(
+        description=(
+            "What still moves until only the settings in effect are in use, step by step. "
+            "null = nothing moves. Whether a change worked: last_change."
+        )
+    )
     changes_unavailable_reason: str | None = Field(
         description="Why change is refused for this machine now, and what to do. null = possible."
     )
@@ -128,7 +142,12 @@ def _last_change(machine: ControlPlaneNodeRow) -> NetworkSettingsChange | None:
     )
 
 
-def _machine_view(machine: ControlPlaneNodeRow, now: datetime) -> MachineNetworkSettings:
+async def _machine_view(
+    session: AsyncSession,
+    machine: ControlPlaneNodeRow,
+    machines: list[ControlPlaneNodeRow],
+    now: datetime,
+) -> MachineNetworkSettings:
     return MachineNetworkSettings(
         control_plane_node_id=machine.control_plane_node_id,
         hostname=machine.hostname,
@@ -137,6 +156,8 @@ def _machine_view(machine: ControlPlaneNodeRow, now: datetime) -> MachineNetwork
         in_config_file=in_config_file(machine),
         edits_not_applied=machine.config_file_edits_not_applied or [],
         previous_admin_https_port=machine.previous_admin_https_port,
+        previous_node_connect_https_port=machine.previous_node_connect_https_port,
+        transition=await network_transition_of(session, machine, machines, now),
         changes_unavailable_reason=changes_unavailable_reason(machine, now),
         last_change=_last_change(machine),
     )
@@ -148,11 +169,13 @@ async def get_network_settings(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> NetworkSettingsView:
     """Addresses and ports of every control-plane machine: in effect, in its config file,
-    edits not applied, and what became of the last change. Read only."""
+    edits not applied, what became of the last change, and what still moves because of it.
+    Read only."""
     now = datetime.now(UTC)
+    machines = await every_machine(session)
     return NetworkSettingsView(
         control_plane_machines=[
-            _machine_view(machine, now) for machine in await every_machine(session)
+            await _machine_view(session, machine, machines, now) for machine in machines
         ]
     )
 
@@ -296,7 +319,8 @@ async def change_network_settings(
 ) -> RequestedNetworkSettingsChange:
     """Change addresses, ports or the plain HTTP mode of control-plane machines. Written
     into the machine's config file and applied: services restart, the control plane is away
-    for about a minute. Answers before that: read the outcome with network-settings, last_change.
+    for about a minute. Answers before that. Then read network-settings: last_change says
+    whether it worked, transition what still moves, until it is null.
 
     The machine checks every value. A change it is not healthy with is taken back. Inference
     nodes move to a new port by themselves and stay in use: the port before stays open until

@@ -157,6 +157,8 @@ How long it takes when every inference node is connected:
 | Every connected inference node checks the new port and moves to it. | about a minute |
 | The previous port closes. | 2 to 4 minutes after the last inference node moved |
 
+**Configuration → Network → Network settings** shows these steps under **In transition**: where each one is, its target, what it waits for, and what you must do, if anything. An agent reads the same over MCP: `config_read`, operation `network_settings`, field `transition`. When it is empty, the change is complete.
+
 So keep both ports open in your firewall for about 6 minutes. While an inference node is offline there is no limit: the previous port stays open until that inference node has moved, you remove it, or you choose **Finish without them**. The previous port then closes 2 to 4 minutes later.
 
 ### Changing the IP address of the control plane's machine
@@ -165,7 +167,7 @@ Inference nodes learn a new address from the control plane, so they must still r
 
 1. Give the machine the new address and keep the old one.
 2. Set the address for inference nodes to the new one: `NODE_CONNECT_ADDRESS`, under **Configuration → Network → Network settings** or in `config.env`. The control plane is away for some seconds.
-3. Wait until **Configuration → Network → Inference node endpoints** shows the new address and no inference node it waits for. That takes about a minute when every inference node is connected. An offline inference node is waited for.
+3. Wait until **In transition** under **Configuration → Network → Network settings** says **Nothing**. That takes about a minute when every inference node is connected. An offline inference node is waited for.
 4. Remove the old address from the machine.
 5. Give the users of the API and of the web UI the new address. When `API_ADDRESS` or `ADMIN_ADDRESS` names the old one, change it too.
 

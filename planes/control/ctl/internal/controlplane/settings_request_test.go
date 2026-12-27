@@ -174,6 +174,9 @@ func TestARequestedChangeIsWrittenIntoTheConfigFileAndApplied(t *testing.T) {
 		!answer.ConfigFileExists || len(answer.EditsNotApplied) != 0 || len(answer.Mistakes) != 0 || answer.PreviousAdminHTTPSPort != nil || !answer.ReportedAt.Equal(fixture.now) {
 		t.Errorf("the answer %+v", answer)
 	}
+	if previous := answer.PreviousNodeConnectHTTPSPort; previous == nil || *previous != 443 {
+		t.Errorf("port 443 is open for the inference nodes that have not moved, and the answer names %v", previous)
+	}
 	if fixture.requestWaits() {
 		t.Error("the request is still there")
 	}

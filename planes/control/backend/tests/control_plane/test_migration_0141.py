@@ -27,6 +27,7 @@ ADDED = {
     "config_file_mistakes",
     "config_file_edits_not_applied",
     "previous_admin_https_port",
+    "previous_node_connect_https_port",
     "settings_change_id",
     "settings_change_requested_at",
     "settings_change_lines",

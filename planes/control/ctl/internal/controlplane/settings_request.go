@@ -103,8 +103,11 @@ type SettingsAnswer struct {
 	EditsNotApplied    []string `json:"edits_not_applied"`
 	// PreviousAdminHTTPSPort is the port the web UI had before the last change,
 	// while it is open; nil when there is none.
-	PreviousAdminHTTPSPort *int            `json:"previous_admin_https_port"`
-	Change                 *SettingsChange `json:"change"`
+	PreviousAdminHTTPSPort *int `json:"previous_admin_https_port"`
+	// PreviousNodeConnectHTTPSPort is the port inference nodes connected to before
+	// the last change, while it is open for them; nil when there is none.
+	PreviousNodeConnectHTTPSPort *int            `json:"previous_node_connect_https_port"`
+	Change                       *SettingsChange `json:"change"`
 }
 
 // PrepareSettingsRequestDirectories creates the folders that the control plane
@@ -170,6 +173,9 @@ func (k *Keeper) answerSettings(change *SettingsChange) error {
 	}
 	if environment.PreviousAdminHTTPSPort != 0 {
 		answer.PreviousAdminHTTPSPort = &environment.PreviousAdminHTTPSPort
+	}
+	if environment.PreviousNodeConnectHTTPSPort != 0 {
+		answer.PreviousNodeConnectHTTPSPort = &environment.PreviousNodeConnectHTTPSPort
 	}
 	content, err := json.MarshalIndent(answer, "", "  ")
 	if err != nil {

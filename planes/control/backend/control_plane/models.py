@@ -905,6 +905,8 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     )
     # Open beside admin_https_port until somebody signed in on that; NULL when none is.
     previous_admin_https_port: Mapped[int | None] = mapped_column(Integer)
+    # Open until every inference node uses node_connect_https_port; NULL when none is.
+    previous_node_connect_https_port: Mapped[int | None] = mapped_column(Integer)
     # The same id on every machine the change was asked for.
     settings_change_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     settings_change_requested_at: Mapped[datetime | None] = mapped_column(

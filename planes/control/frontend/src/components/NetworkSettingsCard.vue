@@ -68,6 +68,17 @@
               <InfoHint :text="field.help" :label="`About ${field.label}`" />
             </dd>
           </template>
+          <dt class="text-muted-foreground">In transition</dt>
+          <dd class="flex items-start gap-1" data-testid="network-settings-transition">
+            <NetworkTransitionSteps v-if="machine.transition !== null" :transition="machine.transition" />
+            <span v-else class="text-muted-foreground">Nothing</span>
+            <InfoHint :text="TRANSITION_HINT" label="About In transition" />
+          </dd>
+          <dt class="text-muted-foreground">Previous inference node port</dt>
+          <dd class="flex items-center gap-1" data-testid="network-settings-previous-node-port">
+            <span :class="{ 'text-muted-foreground': machine.previous_node_connect_https_port === null }">{{ machine.previous_node_connect_https_port ?? 'N/A' }}</span>
+            <InfoHint :text="PREVIOUS_NODE_PORT_HINT" label="About Previous inference node port" />
+          </dd>
           <dt class="text-muted-foreground">Previous web UI port</dt>
           <dd class="flex items-center gap-1" data-testid="network-settings-previous-admin-port">
             <span :class="{ 'text-muted-foreground': machine.previous_admin_https_port === null }">{{ machine.previous_admin_https_port ?? 'N/A' }}</span>
@@ -101,9 +112,9 @@
 <script setup lang="ts">
 /**
  * The Configuration page's "Network settings" card: every control-plane machine's
- * addresses and ports, the edits of its config file that nobody applied, and what became
- * of the last change. While a change is open the card asks often, and takes the silence
- * of the restarting control plane for what it is.
+ * addresses and ports, what still moves after a change of them, the edits of its config
+ * file that nobody applied, and what became of the last change. While a change is open the
+ * card asks often, and takes the silence of the restarting control plane for what it is.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
@@ -114,6 +125,7 @@ import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import InfoHint from '@/components/InfoHint.vue'
 import NetworkSettingsDialog from '@/components/NetworkSettingsDialog.vue'
 import NetworkSettingsLastChange from '@/components/NetworkSettingsLastChange.vue'
+import NetworkTransitionSteps from '@/components/NetworkTransitionSteps.vue'
 import { useAuthStore } from '@/stores/auth'
 import { apiFailureOf, controlPlaneDidNotAnswer, type ApiFailure } from '@/utils/error'
 import {
@@ -126,6 +138,10 @@ import {
   type NetworkSettingsView,
 } from '@/utils/networkSettings'
 
+const TRANSITION_HINT =
+  'What still moves until only the settings above are in use, step by step. A new address or port works beside the one before until then.'
+const PREVIOUS_NODE_PORT_HINT =
+  'After a change of the port inference nodes connect to, the port before stays open until every one has moved, and a few minutes more. Keep it open in the firewall until then.'
 const PREVIOUS_ADMIN_PORT_HINT =
   'After a change of the web UI port made here, the port before stays open until somebody signs in on the new one. So a firewall that blocks the new port locks nobody out.'
 const EDITS_HINT =
@@ -134,6 +150,7 @@ const PERMISSION_REASON =
   'Changing these settings needs the permission settings:write, which your account does not hold. An administrator gives an account a role under Configuration → Access → Users.'
 
 const POLL_DURING_A_CHANGE_MILLISECONDS = 2000
+const POLL_DURING_A_TRANSITION_MILLISECONDS = 5000
 const POLL_MILLISECONDS = 30000
 /** A start may take 10 minutes to become healthy, and so may the start that takes the
  * change back (HealthTimeout of onprem-ai-ctl); after both the silence is a failure. */
@@ -152,6 +169,13 @@ let pollHandle: number | null = null
 let unmounted = false
 
 const changing = computed(() => (machines.value ?? []).some((machine) => isOpenChange(machine.last_change)))
+
+const inTransition = computed(() => (machines.value ?? []).some((machine) => machine.transition !== null))
+
+function pollMilliseconds(): number {
+  if (changing.value) return POLL_DURING_A_CHANGE_MILLISECONDS
+  return inTransition.value ? POLL_DURING_A_TRANSITION_MILLISECONDS : POLL_MILLISECONDS
+}
 
 function unavailableReason(machine: MachineNetworkSettings): string | null {
   if (!auth.can('settings:write')) return PERMISSION_REASON
@@ -188,10 +212,7 @@ async function load(): Promise<void> {
 function schedule(): void {
   if (unmounted) return
   if (pollHandle !== null) window.clearTimeout(pollHandle)
-  pollHandle = window.setTimeout(
-    () => void load(),
-    changing.value ? POLL_DURING_A_CHANGE_MILLISECONDS : POLL_MILLISECONDS,
-  )
+  pollHandle = window.setTimeout(() => void load(), pollMilliseconds())
 }
 
 onMounted(load)

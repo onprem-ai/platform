@@ -38,6 +38,27 @@ export interface NetworkSettingsChange {
   ended_at: string | null
 }
 
+export type NetworkTransitionStepName =
+  | 'apply-settings' | 'move-inference-nodes' | 'close-previous-node-port' | 'close-previous-web-ui-port'
+
+/** One thing that still moves after a change. */
+export interface NetworkTransitionStep {
+  step: NetworkTransitionStepName
+  state: 'waiting' | 'in-progress' | 'done' | 'overdue'
+  now: string
+  target: string
+  /** Steps by their identifier, machines, inference nodes with their reason, or a sign-in. */
+  waits_for: string[]
+  /** ISO 8601; null without a limit, or before the step began. */
+  ends_by: string | null
+  /** null when it goes on by itself. */
+  what_to_do: string | null
+}
+
+export interface NetworkTransition {
+  steps: NetworkTransitionStep[]
+}
+
 export interface MachineNetworkSettings {
   control_plane_node_id: string
   hostname: string
@@ -49,6 +70,10 @@ export interface MachineNetworkSettings {
   edits_not_applied: string[]
   /** The web UI's port before a change, still open; null when none is. */
   previous_admin_https_port: number | null
+  /** The port inference nodes connected to before a change, still open; null when none is. */
+  previous_node_connect_https_port: number | null
+  /** What still moves; null when nothing does. */
+  transition: NetworkTransition | null
   /** Why the settings cannot be changed here now; null when they can. */
   changes_unavailable_reason: string | null
   last_change: NetworkSettingsChange | null
@@ -143,6 +168,20 @@ export const CHANGE_STATE_LABELS: Record<NetworkSettingsChangeState, string> = {
   refused: 'Refused, nothing changed',
   'taken-back': 'Did not work, taken back',
   'not-taken': 'Not made, the machine did not react',
+}
+
+export const TRANSITION_STEP_LABELS: Record<NetworkTransitionStepName, string> = {
+  'apply-settings': 'Apply the settings',
+  'move-inference-nodes': 'Move the inference nodes',
+  'close-previous-node-port': 'Close the previous inference node port',
+  'close-previous-web-ui-port': 'Close the previous web UI port',
+}
+
+export const TRANSITION_STATE_LABELS: Record<NetworkTransitionStep['state'], string> = {
+  waiting: 'Waiting',
+  'in-progress': 'In progress',
+  done: 'Done',
+  overdue: 'Overdue',
 }
 
 export function isOpenChange(change: NetworkSettingsChange | null): boolean {

@@ -51,6 +51,7 @@ CHANGE_COLUMNS: dict[str, sa.types.TypeEngine[Any]] = {
     "config_file_mistakes": _text_list(),
     "config_file_edits_not_applied": _text_list(),
     "previous_admin_https_port": sa.Integer(),
+    "previous_node_connect_https_port": sa.Integer(),
     "settings_change_id": sa.Uuid(),
     "settings_change_requested_at": sa.DateTime(timezone=True),
     "settings_change_lines": _text_list(),

@@ -47,7 +47,7 @@ from control_plane.stored_moments import as_utc
 _STRICT = ConfigDict(extra="forbid", strict=True, frozen=True)
 
 #: The administrative state of an inference node that is no longer part of the plane.
-_REMOVED = "removed"
+REMOVED = "removed"
 
 InferenceNodeConnectionStatus = Literal["connected", "disconnected", "lost"]
 
@@ -213,7 +213,7 @@ async def inference_nodes_waiting_for(
     inference_nodes = (
         await database_session.scalars(
             select(InferenceNodeRow)
-            .where(InferenceNodeRow.administrative_state != _REMOVED)
+            .where(InferenceNodeRow.administrative_state != REMOVED)
             .order_by(InferenceNodeRow.display_name)
         )
     ).all()

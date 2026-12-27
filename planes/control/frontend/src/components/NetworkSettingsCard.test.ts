@@ -40,6 +40,8 @@ function machineOf(overrides: Partial<MachineNetworkSettings> = {}): MachineNetw
     },
     edits_not_applied: [],
     previous_admin_https_port: null,
+    previous_node_connect_https_port: null,
+    transition: null,
     changes_unavailable_reason: null,
     last_change: null,
     ...overrides,
@@ -122,6 +124,42 @@ describe('NetworkSettingsCard', () => {
     expect(card.get('[data-testid="network-setting-api_tls_mode"]').text()).toBe('HTTPS only')
     expect(card.get('[data-testid="network-settings-edits-not-applied"]').text()).toBe('API_HTTPS_PORT, LOGIN_METHODS')
     expect(card.get('[data-testid="network-settings-previous-admin-port"]').text()).toBe('9443')
+    expect(card.get('[data-testid="network-settings-previous-node-port"]').text()).toBe('N/A')
+    expect(card.get('[data-testid="network-settings-transition"]').text()).toBe('Nothing')
+  })
+
+  it('shows every step of a transition, and reads again until nothing moves', async () => {
+    const transition: MachineNetworkSettings['transition'] = {
+      steps: [
+        {
+          step: 'move-inference-nodes', state: 'in-progress',
+          now: '1 of 2 inference nodes reach 192.0.2.20:8443', target: '2 of 2',
+          waits_for: ['gpu-b: offline, no contact since 2026-11-05 11:00:00 UTC'],
+          ends_by: null, what_to_do: 'Start each inference node that is offline.',
+        },
+        {
+          step: 'close-previous-node-port', state: 'waiting', now: 'port 443 open', target: 'port 443 closed',
+          waits_for: ['move-inference-nodes'], ends_by: null, what_to_do: null,
+        },
+      ],
+    }
+    answers(machineOf({ transition, previous_node_connect_https_port: 443 }))
+    const card = await mountCard()
+    const move = card.get('[data-testid="network-transition-move-inference-nodes"]').text()
+    for (const fact of ['In progress', '1 of 2 inference nodes reach 192.0.2.20:8443', 'Target: 2 of 2', 'gpu-b: offline', 'Start each inference node'])
+      expect(move).toContain(fact)
+    // The step it waits for is named as people read it.
+    const close = card.get('[data-testid="network-transition-close-previous-node-port"]').text()
+    expect(close).toContain('Waiting')
+    expect(close).toContain('Move the inference nodes')
+    expect(close).not.toContain('move-inference-nodes')
+
+    answers(machineOf())
+    await vi.advanceTimersByTimeAsync(5000)
+    await flushPromises()
+    expect(card.get('[data-testid="network-settings-transition"]').text()).toBe('Nothing')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(axios.get).toHaveBeenCalledTimes(2)
   })
 
   it.each([

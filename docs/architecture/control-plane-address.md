@@ -294,6 +294,27 @@ heartbeat. `GET /api/gateway/endpoints` then answers the addresses as
 
 ### What the operator sees
 
+`GET /api/config/network-settings` (MCP: `config_read`, `network_settings`) is the one read
+to follow a change with. Beside the settings `in_effect`, which are the target, each machine
+has a `transition`: null when nothing moves, otherwise its steps in order
+(`control_plane/network_transition.py`). It is there however the change began: through the
+web UI or MCP, with `config apply`, or because the machine's own address changed.
+
+| Step | Is there while | Ends |
+|---|---|---|
+| `apply-settings` | the machine has not ended a change asked for in the web UI, the API or MCP | when `last_change` has its outcome |
+| `move-inference-nodes` | an endpoint before is announced, and as `done` until the port before is closed | by itself, when every inference node has reached the new endpoint |
+| `close-previous-node-port` | the machine keeps the port before open | 2 to 4 minutes after the move, by itself |
+| `close-previous-web-ui-port` | the machine keeps the web UI's port before open | when a person signs in on the new port |
+
+Each step says where it is (`now`), where it goes (`target`), what it waits for
+(`waits_for`: a step, a machine, each inference node with its reason, or a sign-in), its
+latest end when nothing goes wrong (`ends_by`), and what a person must do (`what_to_do`, null
+when it goes on by itself). Its `state` is `waiting`, `in-progress`, `done`, or `overdue`
+once `ends_by` has passed. The steps are read from the records of the table "Where each fact
+lives" at every request, and stored nowhere. The Network settings card shows the same steps
+and reads them again every 5 seconds while there are any.
+
 `GET /api/config/inference-node-endpoints` (MCP: `config_read`) answers
 `control_plane_machines`, one entry per machine by hostname: `control_plane_node_id`,
 `hostname`, `control_plane_address_mode`, `control_plane_address`,
@@ -316,7 +337,8 @@ and in each the same: an amber box naming the new and
 the previous endpoint, the instruction to keep the previous one reachable, one line
 per waiting inference node (it cannot reach the new endpoint, with the reason and when it
 checked; it has not checked it yet; or it is offline, since when, with the pointer to
-removing it), and the button that finishes the change without them.
+removing it), and the button that finishes the change without them. The card reads again by
+itself, every 5 seconds during a change.
 
 On the machine, `sudo onprem-ai-ctl config apply`, `onprem-ai-ctl status` and
 `sudo onprem-ai-ctl doctor` name the previous port that is still open, each inference node
@@ -356,7 +378,7 @@ only, and applies the file as `config apply` does.
    | File | Written by | Holds |
    |---|---|---|
    | `state/settings-request/request.json` | the backend | `change_id`, the `settings` to write, `also_apply_edits`, and `take_before`, the time after which the keeper leaves the request alone |
-   | `state/settings-answer/answer.json` | the keeper | the eight settings as the file has them, its mistakes, the edits not applied, the previous port of the web UI, and `change`: how far the last request came |
+   | `state/settings-answer/answer.json` | the keeper | the eight settings as the file has them, its mistakes, the edits not applied, the previous port of the web UI and of inference nodes, and `change`: how far the last request came |
 
    The backend's container can write the first folder and only read the second. Neither file
    holds a secret: the answer names every edit that waits, and the value of an address or a
@@ -477,7 +499,7 @@ that stopped accepting), it is shown, not hidden:
 | The machine's detected addresses, on the machine | the `machine-addresses` volume, written by `machine-address-detector` |
 | Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `other_lan_addresses_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
 | The endpoints each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
-| The previous port a machine keeps open | `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in that machine's `config.generated.env` |
+| The previous port a machine keeps open for inference nodes | `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in that machine's `config.generated.env`; `control_plane_nodes.previous_node_connect_https_port` is the machine's report of it |
 | The previous port of the web UI while it is open | `PREVIOUS_ADMIN_HTTPS_PORT` in that machine's `config.generated.env`; `control_plane_nodes.previous_admin_https_port` is the machine's report of it |
 | The settings as the config file has them, its mistakes and the edits not applied | the file; `control_plane_nodes.config_file_lines`, `config_file_mistakes` and `config_file_edits_not_applied` are the keeper's report, with its time in `config_file_reported_at` |
 | A change through the web UI, the API or MCP: what was asked, and how it ended | `control_plane_nodes.settings_change_*`; the audit log keeps the earlier ones |
@@ -517,7 +539,8 @@ machine's address change.
   `planes/control/ctl/internal/controlplane/settings_request_test.go` (every refusal, a change
   taken back, a keeper stopped in the middle, the previous port of the web UI), the control
   plane's in `tests/control_plane/test_network_settings_change.py` (several machines, an
-  answer after a restart, a machine that does not answer, the audit records), and the card in
+  answer after a restart, a machine that does not answer, the audit records), the steps of the
+  transition in `tests/control_plane/test_network_transition.py`, and the card in
   `NetworkSettingsCard.test.ts`.
 - **The ports of a machine** (`planes/control/ctl/internal/controlplane/node_port_test.go`):
   the previous port recorded by an apply and by a start, the port that stays published

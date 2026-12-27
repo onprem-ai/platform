@@ -309,6 +309,31 @@ describe('InferenceNodeEndpointsCard', () => {
     expect(document.querySelector('[data-testid="finish-endpoint-change-error"]')?.textContent).toContain(detail)
   })
 
+  it('follows a change by itself, also while the control plane restarts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      vi.mocked(axios.get).mockResolvedValue(view(ADDRESS_CHANGE_ENDPOINTS))
+      const wrapper = mountCard()
+      await vi.advanceTimersByTimeAsync(0)
+      const change = () => wrapper.find('[data-testid="control-plane-address-change"]').exists()
+      const failure = () => wrapper.find('[data-testid="inference-node-endpoints-error"]').exists()
+      expect(change()).toBe(true)
+
+      vi.mocked(axios.get).mockRejectedValue(new Error('Network Error'))
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect([change(), failure()]).toEqual([true, false])
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(failure()).toBe(true)
+
+      vi.mocked(axios.get).mockResolvedValue(view({ ...ADDRESS_CHANGE_ENDPOINTS, address_change: null }))
+      await vi.advanceTimersByTimeAsync(5000)
+      expect([change(), failure()]).toEqual([false, false])
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows the reason when the endpoints failed to load', async () => {
     const detail = 'the control plane database is not readable'
     vi.mocked(axios.get).mockRejectedValue({

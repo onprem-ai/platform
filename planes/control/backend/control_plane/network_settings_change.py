@@ -199,6 +199,7 @@ class MachineAnswer(BaseModel):
     mistakes: list[str] | None
     edits_not_applied: list[str] | None
     previous_admin_https_port: int | None
+    previous_node_connect_https_port: int | None
     change: _MachineChange | None
 
 
@@ -585,6 +586,7 @@ def _record_config_file(machine: ControlPlaneNodeRow, answer: MachineAnswer) -> 
     ]
     machine.config_file_edits_not_applied = answer.edits_not_applied or []
     machine.previous_admin_https_port = answer.previous_admin_https_port
+    machine.previous_node_connect_https_port = answer.previous_node_connect_https_port
 
 
 def _tell_that_the_web_ui_was_reached(answer: MachineAnswer) -> None:

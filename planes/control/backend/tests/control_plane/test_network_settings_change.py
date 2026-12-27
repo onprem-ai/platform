@@ -66,6 +66,7 @@ class OnpremAiCtl:
             "lines_without_effect": None,
             "edits_not_applied": None,
             "previous_admin_https_port": None,
+            "previous_node_connect_https_port": None,
             "change": change,
         }
         (self.answers / "answer.json").write_text(json.dumps(answer | facts))

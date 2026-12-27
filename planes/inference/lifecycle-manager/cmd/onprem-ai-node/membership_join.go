@@ -243,6 +243,18 @@ func enrollRequest(address string, credentials joinCredentials, proxy *outboundp
 	}
 }
 
+// checkJoin asks the control plane whether it takes this join, and changes nothing.
+func checkJoin(ctx context.Context, address string, credentials joinCredentials, proxy *outboundproxy.Proxy) error {
+	ctx, cancel := context.WithTimeout(ctx, enrollmentTimeout)
+	defer cancel()
+	err := nodeidentity.CheckEnrollment(ctx, enrollRequest(address, credentials, proxy))
+	var refusal *nodeidentity.Failure
+	if errors.As(err, &refusal) {
+		refusal.Message += " Nothing was changed."
+	}
+	return asInstallFailure(err)
+}
+
 // previousIdentity is the identity this join asks to come back as: the kept
 // key and certificate when they belong to the control plane the join token
 // pins, nil to join as a new inference node. Every case that would change a

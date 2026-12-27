@@ -723,7 +723,7 @@ func TestConnectWithWipeRemovesNothingForAJoinThatWouldFail(t *testing.T) {
 		"the control plane's services do not run": {func(fake *fakecontrolplane.Server) {
 			fake.AddJoinToken("___probe___token")
 			fake.StopEnrollment()
-		}, "No address answered as this inference node's control plane"},
+		}, "Could not reach the control plane at"},
 		"the token is not known": {func(*fakecontrolplane.Server) {}, "does not know this join token"},
 	} {
 		t.Run(name, func(t *testing.T) {

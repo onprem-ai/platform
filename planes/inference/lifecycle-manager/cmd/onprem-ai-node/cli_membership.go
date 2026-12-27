@@ -382,22 +382,22 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		return installFailureExit(c.stderr, err)
 	}
 	ctx := context.Background()
-	check := controlPlaneAddressesCheck{
+	address, err := controlPlaneAddressesCheck{
 		addresses:             addresses,
 		pinnedRootFingerprint: credentials.pinnedRootFingerprint,
 		proxy:                 c.settings.OutboundProxy,
 		nothingChanged:        "Nothing was changed.",
 		stdout:                c.stdout,
 		stderr:                c.stderr,
-	}
-	if *wipe {
-		check.joinToken = credentials.joinToken
-	}
-	address, err := check.joinAddress(ctx)
+	}.joinAddress(ctx)
 	if err != nil {
 		return installFailureExit(c.stderr, err)
 	}
 	if *wipe {
+		// Data is removed only for a join the control plane takes.
+		if err := checkJoin(ctx, address, *credentials, c.settings.OutboundProxy); err != nil {
+			return installFailureExit(c.stderr, err)
+		}
 		run.printWipePlan("connect", true)
 		if confirmed, code := run.confirm("connect"); !confirmed {
 			return code, nil

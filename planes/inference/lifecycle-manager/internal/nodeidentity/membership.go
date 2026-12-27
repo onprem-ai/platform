@@ -32,8 +32,7 @@ const (
 	CodePreviousInferenceNodeProofInvalid = "previous-inference-node-proof-invalid"
 	CodeCertificateSigningRequestInvalid  = "certificate-signing-request-invalid"
 	codeServerCertificateRefused          = "server-certificate-refused"
-	// CodeControlPlaneUnreachable is a join that got no answer of the control plane.
-	CodeControlPlaneUnreachable           = "control-plane-unreachable"
+	codeControlPlaneUnreachable           = "control-plane-unreachable"
 	codeEnrollmentResponseInvalid         = "enrollment-response-invalid"
 	codeEnrollmentRefusedForAnotherReason = "enrollment-refused"
 )
@@ -334,7 +333,7 @@ func enrollmentRefusal(address, previousInferenceNodeID string, err error) *Fail
 	}
 	switch refusal.Code() {
 	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
-		return &Failure{Code: CodeControlPlaneUnreachable, Expected: true, Message: fmt.Sprintf(
+		return &Failure{Code: codeControlPlaneUnreachable, Expected: true, Message: fmt.Sprintf(
 			"Could not reach the control plane at %s to join it (%s). Check that the address in the command is "+
 				"right and that this machine can reach that port, then run the command again; the join "+
 				"token stays valid for 15 minutes from when the Add Inference Node dialog created it.",

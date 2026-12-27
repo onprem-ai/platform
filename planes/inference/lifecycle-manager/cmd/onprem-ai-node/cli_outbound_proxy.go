@@ -6,12 +6,17 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
@@ -69,4 +74,55 @@ func sayIgnoredShellProxy(stdout io.Writer, configured *outboundproxy.Proxy, get
 	_, _ = fmt.Fprintf(stdout, "==> %s not used: this inference node keeps the proxy saved in %s (%s).\n"+
 		"    To change it, edit HTTPS_PROXY and NO_PROXY in that file, then run sudo %s\n",
 		named, layout.EnvFile, kept, layout.RestartCommand)
+}
+
+// checkEngineProxy compares the container engine's own proxy with the one a
+// first install uses: the engine downloads the images itself. An engine
+// without one stops the install; another one can work, so it is only said. On
+// an installed node the engine's images came through its setting before, and an
+// engine that does not answer has its own messages, so both ask nothing here.
+func checkEngineProxy(ctx context.Context, stdout io.Writer, install *installer.Installer, layout installer.Layout,
+	proxy *outboundproxy.Proxy, facts func(context.Context, string) (containers.DaemonFacts, error)) error {
+	if layout.OS != "linux" || !proxy.InUse() || proxy.Source() != outboundproxy.Shell {
+		return nil
+	}
+	engine, err := install.ContainerEngine()
+	if err != nil {
+		return err
+	}
+	if facts == nil {
+		facts = engineFactsOf
+	}
+	answer, err := facts(ctx, engine.Socket())
+	if err != nil || !answer.ProxySettingsReported {
+		return nil
+	}
+	own := enginesetup.Engine{Podman: engine == config.EnginePodman, HTTPSProxy: answer.HTTPSProxy, HTTPProxy: answer.HTTPProxy}
+	switch enginesetup.CompareProxy(own, proxy.HTTPSProxySetting()) {
+	case enginesetup.ProxyMissing:
+		message := enginesetup.MissingProxy(own, proxy.HTTPSProxySetting(), proxy.NoProxy(), "install")
+		return &installer.Failure{
+			Code:     "engine-has-no-proxy",
+			Message:  operatormessage.Message{What: message.What, Cause: message.Cause, Fix: message.Fix}.String(),
+			Expected: true,
+		}
+	case enginesetup.ProxyDiffers:
+		_, _ = fmt.Fprintf(stdout, "==> %s\n", enginesetup.DifferentProxy(own, proxy.HTTPSProxySetting(), "install"))
+	case enginesetup.ProxyAgrees:
+	}
+	return nil
+}
+
+// engineFactsTimeout is how long the install waits for the engine to say what
+// proxy it has: it answers in milliseconds, or it is not running.
+const engineFactsTimeout = 5 * time.Second
+
+// engineFactsOf asks the real engine on socket.
+func engineFactsOf(ctx context.Context, socket string) (containers.DaemonFacts, error) {
+	client, err := containers.Dial(socket, engineFactsTimeout)
+	if err != nil {
+		return containers.DaemonFacts{}, err
+	}
+	defer client.Close()
+	return client.DaemonFacts(ctx)
 }

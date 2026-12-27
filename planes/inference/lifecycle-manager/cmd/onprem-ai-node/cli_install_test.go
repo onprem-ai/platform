@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/managementstream/fakecontrolplane"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/updater"
@@ -59,6 +60,9 @@ type installFixture struct {
 	lookPath func(string) (string, error)
 	// shell is the operator's shell; the fixture's default sets nothing.
 	shell func(string) string
+	// engineFacts is what the machine's container engine says about itself;
+	// the fixture's default has none that answers.
+	engineFacts func(context.Context, string) (containers.DaemonFacts, error)
 }
 
 type scriptedRunner struct {
@@ -322,8 +326,15 @@ func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ..
 	if shell == nil {
 		shell = func(string) string { return "" }
 	}
+	engineFacts := f.engineFacts
+	if engineFacts == nil {
+		engineFacts = func(context.Context, string) (containers.DaemonFacts, error) {
+			return containers.DaemonFacts{}, errors.New("no container engine on this machine")
+		}
+	}
 	return runInstallCommandWith(settings, args, installSeams{
 		getenv:         shell,
+		engineFacts:    engineFacts,
 		layout:         &f.layout,
 		fsRoot:         f.root,
 		runner:         f.ownershipRunner,

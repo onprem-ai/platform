@@ -319,27 +319,33 @@ func (c Command) ReleaseImages(ctx context.Context, release Release) ([]string, 
 // daemon's own three settings in the fields HTTPProxy, HTTPSProxy and
 // NoProxy, which Docker fills from the daemon's environment (a daemon with
 // no proxy answers empty ones, and a field the answer does not carry at all
-// is read as unset here). Assumed for Podman: the stack drives Podman
-// through its Docker-compatible socket with the same command, and that
-// answer carries the same fields when the socket service's environment
-// names a proxy (the [engine] env list in /etc/containers/containers.conf);
-// a Podman answer without the fields is read as no proxy, which is always
-// the safe reading, because the caller only explains a failed image
-// download with this setting and never changes anything.
+// is read as unset here). Verified on Podman 6.2: its Docker-compatible
+// socket answers the same fields from the socket service's environment, which
+// the [engine] env list of /etc/containers/containers.conf and of the files in
+// containers.conf.d sets.
 func (c Command) EngineProxy(ctx context.Context) (EngineProxySetting, error) {
 	output, err := c.docker(ctx, nil, "info", "--format", "{{json .}}")
 	if err != nil {
 		return EngineProxySetting{}, err
 	}
 	var info struct {
-		HTTPProxy  string `json:"HTTPProxy"`
-		HTTPSProxy string `json:"HTTPSProxy"`
-		NoProxy    string `json:"NoProxy"`
+		HTTPProxy  *string `json:"HTTPProxy"`
+		HTTPSProxy *string `json:"HTTPSProxy"`
+		NoProxy    *string `json:"NoProxy"`
 	}
 	if err := json.Unmarshal([]byte(output), &info); err != nil {
 		return EngineProxySetting{}, fmt.Errorf("could not read the engine's proxy setting from its own answer (%w): %s", err, firstLine(output))
 	}
-	return EngineProxySetting{HTTPProxy: info.HTTPProxy, HTTPSProxy: info.HTTPSProxy, NoProxy: info.NoProxy}, nil
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
+	}
+	return EngineProxySetting{
+		HTTPProxy: text(info.HTTPProxy), HTTPSProxy: text(info.HTTPSProxy), NoProxy: text(info.NoProxy),
+		Reported: info.HTTPProxy != nil || info.HTTPSProxy != nil,
+	}, nil
 }
 
 // RunOnce runs a one-shot container of a service.

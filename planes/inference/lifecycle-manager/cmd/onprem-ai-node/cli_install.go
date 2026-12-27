@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelweights"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
@@ -108,6 +109,9 @@ type installSeams struct {
 	hostname    func() string
 	// getenv is the operator's shell; nil is os.Getenv.
 	getenv func(string) string
+	// engineFacts asks the container engine on a socket about itself; nil is
+	// the real engine.
+	engineFacts func(ctx context.Context, socket string) (containers.DaemonFacts, error)
 }
 
 func runInstallCommand(settings config.Settings, args []string) int {
@@ -256,6 +260,12 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	// download, so a refused machine is left exactly as it was found
 	// (docs/architecture/inference-node-file-layout.md, L6 and L8).
 	if err := install.RefuseUnsupportedSystem(ctx); err != nil {
+		return installFailureExit(stderr, err)
+	}
+	// The node's container engine downloads the images itself, with a proxy
+	// setting of its own: an engine without one stops here, with the setting to
+	// paste, before the join.
+	if err := checkEngineProxy(ctx, stdout, install, layout, outboundProxy, seams.engineFacts); err != nil {
 		return installFailureExit(stderr, err)
 	}
 	// What this machine's own settings cost the node is said here, with the

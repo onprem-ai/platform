@@ -404,6 +404,10 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		return "", err
 	}
 
+	if err := i.checkEngineProxy(ctx, release); err != nil {
+		return "", err
+	}
+
 	// The release's images are downloaded with its compose file staged as
 	// compose.next.yaml, before it becomes the installed one: a download that
 	// fails leaves the installed compose file and its record as they were, so

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy/connectproxy"
 )
 
@@ -164,5 +167,57 @@ func TestTheProxyOptionsAreRefusedAndNameTheVariables(t *testing.T) {
 			t.Fatalf("the refusal lacks %q:\n%s", want, fixture.stderr.String())
 		}
 		fixture.assertNothingChanged(t, "3.1.0")
+	}
+}
+
+// TestAFirstInstallThroughAProxyChecksTheEnginesOwn: the container engine
+// downloads the models' images itself, so an engine without a proxy stops the
+// install before anything changes, with the setting to paste; another proxy is
+// said, and an engine that does not answer or does not say is left to its own
+// messages.
+func TestAFirstInstallThroughAProxyChecksTheEnginesOwn(t *testing.T) {
+	const proxy = "http://operator:___probe___@proxy.example.test:3128"
+	for _, scenario := range []struct {
+		name        string
+		facts       containers.DaemonFacts
+		factsErr    error
+		wantRefused bool
+		wantSaid    string
+	}{
+		{name: "the engine has none", facts: containers.DaemonFacts{ProxySettingsReported: true}, wantRefused: true},
+		{name: "the engine has the same", facts: containers.DaemonFacts{ProxySettingsReported: true, HTTPSProxy: "http://xxxxx:xxxxx@proxy.example.test:3128"}},
+		{name: "the engine has another", facts: containers.DaemonFacts{ProxySettingsReported: true, HTTPSProxy: "http://other.example.test:3128"},
+			wantSaid: "==> Docker downloads the images through its own proxy, http://other.example.test:3128. This install uses http://[REDACTED]@proxy.example.test:3128. Both must reach the internet.\n"},
+		{name: "the engine does not say", facts: containers.DaemonFacts{}},
+		{name: "the engine does not answer", factsErr: errors.New("___probe___ no answer")},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			fixture := newJoinedInstallFixture(t, "3.2.0")
+			fixture.node.set(true, true)
+			fixture.engineFacts = func(_ context.Context, socket string) (containers.DaemonFacts, error) {
+				if socket != "/var/run/docker.sock" {
+					t.Errorf("asked the engine on %s", socket)
+				}
+				return scenario.facts, scenario.factsErr
+			}
+			code := fixture.runFromShell(t, map[string]string{"HTTPS_PROXY": proxy}, "--control-plane-gateway-address", "cp.example.com:8451")
+			said, refused := fixture.stdout.String(), fixture.stderr.String()
+			if strings.Contains(said+refused, "___probe___@") {
+				t.Fatalf("the sign-in is shown:\n%s%s", said, refused)
+			}
+			if !scenario.wantRefused {
+				if code != 0 || !strings.Contains(said, scenario.wantSaid) {
+					t.Fatalf("exit %d\n%s%s", code, said, refused)
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(refused, "Docker has no outbound proxy, so it cannot download the images.") ||
+				!strings.Contains(refused, "sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf") {
+				t.Fatalf("exit %d\n%s", code, refused)
+			}
+			if fixture.downloads.Load() != 0 {
+				t.Fatal("the refused install downloaded the release")
+			}
+		})
 	}
 }

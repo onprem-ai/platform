@@ -1529,7 +1529,7 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             assert text.index(read_skill) < 500, path
             assert "deploy, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
-            assert "Use these tools alone, no SSH." in text
+            assert "These tools, not SSH." in text and "no shell = give it to the user" in text
             assert "no names, addresses or data of this installation" in text
 
 

@@ -8,7 +8,6 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.admin_ui import admin_ui
@@ -17,15 +16,10 @@ from control_plane.audit import AuditTrigger, UserActor, record_audit
 from control_plane.audit_refusals import audited
 from control_plane.auth import require_permission
 from control_plane.config import settings
-from control_plane.control_plane_address import (
-    address_in_effect_of,
-    every_machine,
-    inference_port_of,
-    lan_addresses_of,
-)
+from control_plane.control_plane_address import every_machine, lan_addresses_of
 from control_plane.control_plane_addresses import admin_url, browser_origin_url
 from control_plane.database import get_session
-from control_plane.models import ControlPlaneBackendInstanceRow, ControlPlaneNodeRow
+from control_plane.models import ControlPlaneNodeRow
 from control_plane.network_settings_change import (
     NETWORK_SETTINGS_CHANGE_ACTION,
     ChangeState,
@@ -35,8 +29,6 @@ from control_plane.network_settings_change import (
     has_open_change,
     in_config_file,
     in_effect,
-    lines_of_the_open_change,
-    node_address_with,
     request_change,
     wait_until_taken,
 )
@@ -277,68 +269,6 @@ def _refuse_what_cannot_work(
         )
 
 
-async def _refuse_a_shared_node_address(
-    session: AsyncSession,
-    asked: list[ControlPlaneNodeRow],
-    lines: dict[str, str],
-    also_apply_edits: list[str],
-    now: datetime,
-) -> None:
-    """Inference nodes tell the machines apart by the address and port they dial, so a
-    change must not give two machines the same. Machines that share one already keep it,
-    and a machine whose control plane does not run (one that was replaced) holds none."""
-    if not {"NODE_CONNECT_ADDRESS", "NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT"} & {
-        *lines,
-        *also_apply_edits,
-    }:
-        return
-    changed = {machine.control_plane_node_id for machine in asked}
-    running = set(
-        (
-            await session.scalars(
-                select(ControlPlaneBackendInstanceRow.control_plane_node_id).where(
-                    ControlPlaneBackendInstanceRow.process_ended_at.is_(None),
-                    ControlPlaneBackendInstanceRow.lease_expires_at > now,
-                )
-            )
-        ).all()
-    )
-    before: dict[uuid.UUID, tuple[str, int | None]] = {}
-    after: dict[uuid.UUID, tuple[str, int | None]] = {}
-    machines = [
-        machine
-        for machine in await every_machine(session)
-        if machine.control_plane_node_id in running | changed
-    ]
-    for machine in machines:
-        node_id, address = machine.control_plane_node_id, address_in_effect_of(machine).address
-        if address is not None:
-            before[node_id] = (address, await inference_port_of(session, machine, address))
-        coming = lines if node_id in changed else lines_of_the_open_change(machine, now)
-        if coming is None:
-            if node_id in before:
-                after[node_id] = before[node_id]
-            continue
-        address, port = node_address_with(machine, coming)
-        if address is not None:
-            after[node_id] = (address, port)
-    for machine in asked:
-        mine = after.get(machine.control_plane_node_id)
-        mine_before = before.get(machine.control_plane_node_id)
-        for other in machines:
-            other_id = other.control_plane_node_id
-            if other_id == machine.control_plane_node_id or mine is None:
-                continue
-            share_one_already = mine_before is not None and before.get(other_id) == mine_before
-            if after.get(other_id) == mine and not share_one_already:
-                raise _conflict(
-                    f"Inference nodes would reach {machine.hostname} and {other.hostname} on "
-                    f"the same address and port ({mine[0]}, port {mine[1]}), and they tell the "
-                    "machines apart by it. Nothing was changed. Give each machine its own "
-                    "node_connect_address, or its own node_connect_https_port."
-                )
-
-
 def _url_after_change(
     request: Request, machines: list[ControlPlaneNodeRow], lines: dict[str, str]
 ) -> str | None:
@@ -423,7 +353,6 @@ async def change_network_settings(
     for machine in machines:
         await session.refresh(machine, with_for_update=True)
         _refuse_what_cannot_work(machine, body, now)
-    await _refuse_a_shared_node_address(session, machines, lines, body.also_apply_edits, now)
     change_id = uuid.uuid4()
     for machine in machines:
         request_change(

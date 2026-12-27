@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 )
 
 func writeUnder(t *testing.T, root, path, content string) {
@@ -105,39 +103,5 @@ func TestANewFileHasTheCurrentNamesAndSaysHowToApplyAnEdit(t *testing.T) {
 		if strings.Contains(string(content), unwanted) {
 			t.Errorf("a new file has %q:\n%s", unwanted, content)
 		}
-	}
-}
-
-// TestTheEngineAStoppedNodeWasInstalledFor is read from the unit of the container
-// admission control, also from one that names only the engine's socket.
-func TestTheEngineAStoppedNodeWasInstalledFor(t *testing.T) {
-	const program = "ExecStart=/opt/onprem-ai/root/container-admission-control -listen /run/x.sock -policy inference-node -docker-socket "
-	for name, scenario := range map[string]struct {
-		unit string
-		want config.ContainerEngine
-	}{
-		"docker":                      {program + "/var/run/docker.sock -container-engine docker\n", config.EngineDocker},
-		"podman":                      {program + config.EnginePodman.Socket() + " -container-engine podman\n", config.EnginePodman},
-		"an older unit with docker":   {program + "/var/run/docker.sock\n", config.EngineDocker},
-		"an older unit with podman":   {program + config.EnginePodman.Socket() + "\n", config.EnginePodman},
-		"no unit":                     {"", ""},
-		"a unit of something unknown": {"[Service]\nExecStart=/bin/true\n", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			runner := newFakeRunner()
-			install, layout, root := newTestInstaller(t, "linux", runner)
-			runner.mainPID = "0"
-			writeUnder(t, root, layout.EnvFile, "CONTAINER_ENGINE=podman\n")
-			if scenario.unit != "" {
-				writeUnder(t, root, layout.AdmissionControlUnitFile, scenario.unit)
-			}
-			if got := install.installedFor(nil); got != scenario.want {
-				t.Fatalf("installed for %q, want %q", got, scenario.want)
-			}
-			report, err := install.SettingsReport(t.Context())
-			if refused := len(report.Mistakes) == 1; err != nil || refused != (scenario.want == config.EngineDocker) {
-				t.Fatalf("mistakes = %v (%v)", report.Mistakes, err)
-			}
-		})
 	}
 }

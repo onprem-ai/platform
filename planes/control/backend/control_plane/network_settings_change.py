@@ -297,16 +297,6 @@ def in_config_file(machine: ControlPlaneNodeRow) -> NetworkSettings | None:
     )
 
 
-def node_address_with(
-    machine: ControlPlaneNodeRow, lines: dict[str, str]
-) -> tuple[str | None, int]:
-    """The address and port inference nodes dial ``machine`` on once ``lines`` are in its
-    config file and the file is applied."""
-    values = {**_by_name(machine.config_file_lines or []), **lines}
-    port = _port(values.get("NODE_CONNECT_HTTPS_PORT")) or _port(values.get("API_HTTPS_PORT"))
-    return values.get("NODE_CONNECT_ADDRESS") or machine.lan_address_detected, port or 443
-
-
 def changes_unavailable_reason(machine: ControlPlaneNodeRow, now: datetime) -> str | None:
     """Why this machine's settings cannot be changed here now, with the next step; None when
     they can."""
@@ -348,13 +338,6 @@ def has_open_change(machine: ControlPlaneNodeRow, now: datetime) -> bool:
         and requested_at is not None
         and now - requested_at < _CHANGE_IS_OPEN_FOR
     )
-
-
-def lines_of_the_open_change(
-    machine: ControlPlaneNodeRow, now: datetime
-) -> dict[str, str] | None:
-    """What a change in progress writes into the machine's config file; None without one."""
-    return _by_name(machine.settings_change_lines or []) if has_open_change(machine, now) else None
 
 
 def request_change(

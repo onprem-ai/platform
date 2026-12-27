@@ -37,42 +37,7 @@ func (i *Installer) SettingsReport(ctx context.Context) (config.SettingsReport, 
 	if err != nil {
 		return config.SettingsReport{}, err
 	}
-	return config.NewSettingsReport(file, older, running, i.installedFor(running)), nil
-}
-
-// The container engine in the unit of the container admission control, which holds
-// it also while the inference node is stopped. An older unit names only its socket.
-var (
-	unitContainerEngine = regexp.MustCompile(`(?m)^ExecStart=.* -container-engine (\S+)`)
-	unitEngineSocket    = regexp.MustCompile(`(?m)^ExecStart=.* -docker-socket (\S+)`)
-)
-
-// installedFor is the container engine this inference node was installed for,
-// empty when nothing on the machine says it.
-func (i *Installer) installedFor(running map[string]string) config.ContainerEngine {
-	if running != nil {
-		engine, err := config.ResolveContainerEngine(func(name string) string { return running[name] })
-		if err != nil {
-			return ""
-		}
-		return engine
-	}
-	unit, err := os.ReadFile(i.path(i.layout.AdmissionControlUnitFile))
-	if i.layout.AdmissionControlUnitFile == "" || err != nil {
-		return ""
-	}
-	if engine := unitContainerEngine.FindSubmatch(unit); engine != nil {
-		return config.ContainerEngine(engine[1])
-	}
-	socket := unitEngineSocket.FindSubmatch(unit)
-	switch {
-	case socket == nil:
-		return ""
-	case string(socket[1]) == config.EnginePodman.Socket():
-		return config.EnginePodman
-	default:
-		return config.EngineDocker
-	}
+	return config.NewSettingsReport(file, older, running), nil
 }
 
 // serviceVariables are the variables the service's process was started with,

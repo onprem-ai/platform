@@ -170,7 +170,7 @@ func TestTheReportComparesTheRunningServiceWithTheFile(t *testing.T) {
 		"INFERENCE_NODE_DISPLAY_NAME": "node-a", "PATH": "/usr/bin",
 	}
 	file := parseConfigurationFile("config.env", "CONTROL_PLANE_ADDRESSES=10.0.0.5:443\nINFERENCE_NODE_DISPLAY_NAME=node-b\nMODEL_WEIGHTS_MAX_CONCURRENT_DOWNLOADS=4\n")
-	report := NewSettingsReport(file, ConfigurationFile{}, running, EngineDocker)
+	report := NewSettingsReport(file, ConfigurationFile{}, running)
 	if !report.InferenceNodeRunning || len(report.Mistakes) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -212,7 +212,7 @@ func TestTheReportComparesTheRunningServiceWithTheFile(t *testing.T) {
 // TestAStoppedNodeShowsWhatItsNextStartTakes: no edit waits, because no
 // setting is in effect.
 func TestAStoppedNodeShowsWhatItsNextStartTakes(t *testing.T) {
-	report := NewSettingsReport(parseConfigurationFile("config.env", "INFERENCE_NODE_DISPLAY_NAME=node-b\n"), ConfigurationFile{}, nil, "")
+	report := NewSettingsReport(parseConfigurationFile("config.env", "INFERENCE_NODE_DISPLAY_NAME=node-b\n"), ConfigurationFile{}, nil)
 	if report.InferenceNodeRunning || len(report.NotApplied()) != 0 {
 		t.Fatalf("report = %+v", report)
 	}
@@ -227,29 +227,25 @@ func TestASettingOnlyTheOlderFileHasCounts(t *testing.T) {
 	older := parseConfigurationFile("older.env", "INFERENCE_NODE_DISPLAY_NAME=node-a\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.5\n")
 	file := parseConfigurationFile("config.env", "CONTROL_PLANE_ADDRESSES=10.0.0.6\n")
 	running := map[string]string{"INFERENCE_NODE_DISPLAY_NAME": "node-a", "BOOTSTRAP_CONTROL_PLANE_ADDRESSES": "10.0.0.5", "CONTROL_PLANE_ADDRESSES": "10.0.0.6"}
-	if waiting := NewSettingsReport(file, older, running, EngineDocker).NotApplied(); len(waiting) != 0 {
+	if waiting := NewSettingsReport(file, older, running).NotApplied(); len(waiting) != 0 {
 		t.Fatalf("edits wait although both files are in effect: %+v", waiting)
 	}
 }
 
 func TestAnotherContainerEngineIsRefused(t *testing.T) {
-	for name, running := range map[string]map[string]string{"running": {"CONTAINER_ENGINE": "docker"}, "stopped": nil} {
-		report := NewSettingsReport(parseConfigurationFile("config.env", "CONTAINER_ENGINE=podman\n"), ConfigurationFile{}, running, EngineDocker)
-		if len(report.Mistakes) != 1 || !strings.Contains(report.Mistakes[0], "line 1: CONTAINER_ENGINE is podman now") ||
-			!strings.Contains(report.Mistakes[0], "Write CONTAINER_ENGINE=docker again") {
-			t.Fatalf("%s: mistakes = %v", name, report.Mistakes)
-		}
+	report := NewSettingsReport(parseConfigurationFile("config.env", "CONTAINER_ENGINE=podman\n"), ConfigurationFile{}, map[string]string{"CONTAINER_ENGINE": "docker"})
+	if len(report.Mistakes) != 1 || !strings.Contains(report.Mistakes[0], "line 1: CONTAINER_ENGINE is podman now") ||
+		!strings.Contains(report.Mistakes[0], "Write CONTAINER_ENGINE=docker again") {
+		t.Fatalf("mistakes = %v", report.Mistakes)
 	}
 }
 
-// TestAStoppedPodmanNodeHasNoMistake: the engine it was installed for, or no
-// known one, is no reason to refuse its start.
+// TestAStoppedPodmanNodeHasNoMistake: no engine is in effect while the node does
+// not run, so its file is not compared with one.
 func TestAStoppedPodmanNodeHasNoMistake(t *testing.T) {
-	for _, installedFor := range []ContainerEngine{EnginePodman, ""} {
-		report := NewSettingsReport(parseConfigurationFile("config.env", "CONTAINER_ENGINE=podman\n"), ConfigurationFile{}, nil, installedFor)
-		if len(report.Mistakes) != 0 {
-			t.Fatalf("installed for %q: mistakes = %v", installedFor, report.Mistakes)
-		}
+	report := NewSettingsReport(parseConfigurationFile("config.env", "CONTAINER_ENGINE=podman\n"), ConfigurationFile{}, nil)
+	if len(report.Mistakes) != 0 {
+		t.Fatalf("mistakes = %v", report.Mistakes)
 	}
 }
 

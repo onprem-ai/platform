@@ -16,7 +16,7 @@ On the Configuration page, in **Certificates**:
 
 1. Note the **SHA-256 fingerprint** of the Root CA.
 2. Click **Download Root CA**. The file is `onprem-ai-root-ca.crt`; it holds the public certificate only, never a key.
-3. Check the fingerprint of the downloaded file before you install it, through a channel you trust: run `openssl x509 -in onprem-ai-root-ca.crt -noout -fingerprint -sha256` on the control plane's machine or yours and compare it with the one on the page (the colons and the letter case do not matter).
+3. Check the fingerprint of the downloaded file before you install it, through a channel you trust: run `openssl x509 -in onprem-ai-root-ca.crt -outform DER | openssl dgst -sha256` on the control plane's machine or yours. It prints the fingerprint as the page shows it: compare the two.
 
 ## Installing it
 

@@ -15,9 +15,11 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06
 ARG TARGETOS
 ARG TARGETARCH
 # The one module of the repository it imports is the container admission
-# control's reader of the machine's trusted-certificate-authorities folder
-# (a replace directive, no download): every Go reader of the folder shares it.
+# control (a replace directive, no download): its reader of the machine's
+# trusted-certificate-authorities folder, which every Go reader of the folder
+# shares, and its checks of the container engine's proxy and trust store.
 COPY planes/inference/container-admission-control/go.mod /src/planes/inference/container-admission-control/go.mod
+COPY planes/inference/container-admission-control/enginesetup/ /src/planes/inference/container-admission-control/enginesetup/
 COPY planes/inference/container-admission-control/trustedauthorities/ /src/planes/inference/container-admission-control/trustedauthorities/
 WORKDIR /src/planes/control/ctl
 COPY planes/control/ctl/go.mod planes/control/ctl/go.sum ./

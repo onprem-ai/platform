@@ -86,15 +86,15 @@ type GatewayEndpoint struct {
 	URL string
 	// GRPCTarget is what the gRPC client dials.
 	GRPCTarget string
-	// DialedControlPlaneNodeID is the control-plane machine the topology
-	// names for the address, which the hello says it meant to reach
-	// (TunnelHello.dialed_control_plane_node_id); "" when none is known.
+	// DialedControlPlaneNodeID is the control-plane machine that answered the
+	// management stream on this address, which the hello says it meant to
+	// reach (TunnelHello.dialed_control_plane_node_id).
 	DialedControlPlaneNodeID string
 }
 
 // EndpointAt is the tunnel's endpoint on the control-plane machine at
-// controlPlaneAddress (host:port, controlplaneaddress.ParseList), which the
-// topology names controlPlaneNodeID ("" when it names none).
+// controlPlaneAddress (host:port, controlplaneaddress.ParseList), whose id is
+// controlPlaneNodeID.
 func EndpointAt(controlPlaneAddress, controlPlaneNodeID string) *GatewayEndpoint {
 	return &GatewayEndpoint{
 		URL:                      "grpcs://" + controlPlaneAddress,

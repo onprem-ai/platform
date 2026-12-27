@@ -38,11 +38,10 @@ message TunnelHello {
   string inference_node_id = 1;
   string lifecycle_manager_version = 2;
   // The API gateway the inference node meant to reach, by the control-plane machine it
-  // runs on: the `control_plane_node_id` of the `ControlPlaneEndpoint` the node dialled.
-  // Empty when the node dialled an address it knows no machine for (an install address
-  // before any topology arrived). An API gateway on another machine refuses the tunnel
-  // with `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`: the address led elsewhere
-  // (a virtual IP, a router, an address moved to another machine).
+  // runs on: the `control_plane_node_id` of the `ControlHello` that opened the node's
+  // management stream. Empty when the node knows none. An API gateway on another machine
+  // refuses the tunnel with `INFERENCE_API_TUNNEL_REACHED_ANOTHER_API_GATEWAY`: the
+  // address led elsewhere (a virtual IP, a router, an address moved to another machine).
   string dialed_control_plane_node_id = 3;
 }
 

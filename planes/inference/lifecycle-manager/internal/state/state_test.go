@@ -130,9 +130,6 @@ func TestInitializeUpsertsBootstrapEndpoints(t *testing.T) {
 		if endpoint.Source != "bootstrap" {
 			t.Fatalf("endpoint %v has source %q, want bootstrap", endpoint, endpoint.Source)
 		}
-		if endpoint.ControlPlaneNodeID != "" {
-			t.Fatalf("bootstrap endpoint %v carries a node id, want none", endpoint)
-		}
 	}
 	if endpoints[0].ControlPlaneAddress != "10.0.0.5:8451" || endpoints[1].ControlPlaneAddress != "127.0.0.1:8451" {
 		t.Fatalf("usable endpoints are not address-ordered: %v", endpoints)

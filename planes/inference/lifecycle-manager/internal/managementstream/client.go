@@ -1533,28 +1533,6 @@ func (c *Client) run(ctx context.Context) error {
 	}
 }
 
-// controlPlaneNodeIDOf is the control_plane_node_id the stored topology names
-// for an address: what the inference API tunnel's hello says it meant to
-// reach. "" when the store names no machine for the address (an install
-// address before any topology arrived), and when the store cannot be read:
-// the tunnel then dials without naming a machine, as it always could, and
-// the read failure is logged with its reason.
-func (c *Client) controlPlaneNodeIDOf(ctx context.Context, address string) string {
-	candidates, err := c.store.ControlPlaneConnectionCandidates(ctx)
-	if err != nil {
-		c.log.WarnContext(ctx, "could not read which control-plane machine an address belongs to; "+
-			"the inference API tunnel dials it without naming the machine",
-			"address", address, "error", err.Error())
-		return ""
-	}
-	for _, endpoint := range slices.Concat(candidates.Announced, candidates.Recovery) {
-		if endpoint.ControlPlaneAddress == address && endpoint.ControlPlaneNodeID != "" {
-			return endpoint.ControlPlaneNodeID
-		}
-	}
-	return ""
-}
-
 // announcedAddresses is the announced list's addresses, in the store's order.
 func announcedAddresses(candidates state.ConnectionCandidates) []string {
 	addresses := make([]string, 0, len(candidates.Announced))
@@ -2160,10 +2138,10 @@ func (c *Client) serve(ctx context.Context, handshaken *handshakenStream, throug
 	// status at once finds the half-close to run, never a bare cancel.
 	c.setStatusConnected(controlPlaneAddress, confirmation)
 	// This is the one place the control-plane machine is decided: the
-	// inference API tunnel and the metrics writes move to the machine the
-	// management stream connected through.
+	// inference API tunnel and the metrics writes move to the machine that
+	// answered the management stream, by the id it says in its hello.
 	if c.settings.ControlPlaneMachine != nil {
-		c.settings.ControlPlaneMachine.Set(controlPlaneAddress, c.controlPlaneNodeIDOf(ctx, controlPlaneAddress))
+		c.settings.ControlPlaneMachine.Set(controlPlaneAddress, confirmation.GetControlPlaneNodeId())
 	}
 	c.clearRefusal()
 	c.mu.Lock()
@@ -2576,15 +2554,6 @@ func (c *Client) handleControlPlaneMessage(
 		if updated {
 			c.log.InfoContext(ctx, "stored control-plane topology",
 				"topology_revision", message.GetTopology().GetTopologyRevision())
-			// The topology may name the machine of the address this stream runs
-			// through for the first time (a node that joined through an install
-			// address), or a new one: the connections that follow the stream dial
-			// the machine it names now.
-			if c.settings.ControlPlaneMachine != nil {
-				if address := c.settings.ControlPlaneMachine.Address(); address != "" {
-					c.settings.ControlPlaneMachine.Set(address, c.controlPlaneNodeIDOf(ctx, address))
-				}
-			}
 		} else {
 			c.log.DebugContext(ctx, "ignored an older control-plane topology",
 				"topology_revision", message.GetTopology().GetTopologyRevision())

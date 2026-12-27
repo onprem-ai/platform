@@ -33,18 +33,15 @@ func (c *Current) Address() string {
 }
 
 // ControlPlaneNodeID is the current machine's control_plane_node_id, as the
-// control plane's topology names the endpoint the management stream
-// connected through; "" while the node has not connected to any, and for an
-// address the topology names no machine for (an install address before any
-// topology arrived).
+// machine that answered the management stream said in its hello; "" while the
+// node has not connected to any.
 func (c *Current) ControlPlaneNodeID() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.controlPlaneNodeID
 }
 
-// Set makes address, on the machine controlPlaneNodeID ("" for none known),
-// the current machine. Only the management stream calls it: the one place
+// Set makes address, on the machine controlPlaneNodeID, the current machine. Only the management stream calls it: the one place
 // that decides the machine. A change of either closes the channel Changed
 // handed out, so every follower wakes; setting the same again changes
 // nothing.

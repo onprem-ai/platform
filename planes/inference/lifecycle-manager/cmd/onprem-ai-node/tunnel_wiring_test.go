@@ -294,12 +294,10 @@ func TestEveryConnectionFollowsTheManagementStreamToAnotherMachine(t *testing.T)
 	}
 }
 
-// TestTheTunnelNamesTheMachineTheTopologyNamesForItsAddress: the stored
-// topology names a machine for the address the management stream connects
-// through, and the inference API tunnel's hello says it meant to reach that
-// machine.
-func TestTheTunnelNamesTheMachineTheTopologyNamesForItsAddress(t *testing.T) {
-	const machineID = "4cbf4a5d-a831-4ed5-8d0f-7f5738559e13"
+// TestTheTunnelNamesTheMachineThatAnsweredTheManagementStream: the inference
+// API tunnel's hello says it meant to reach the machine whose hello opened the
+// management stream, whatever machine a stored topology names for the address.
+func TestTheTunnelNamesTheMachineThatAnsweredTheManagementStream(t *testing.T) {
 	machine := startControlPlaneMachine(t)
 	host, port, err := net.SplitHostPort(machine.address())
 	if err != nil {
@@ -312,50 +310,14 @@ func TestTheTunnelNamesTheMachineTheTopologyNamesForItsAddress(t *testing.T) {
 	topology := &platformv1.ControlPlaneTopology{
 		TopologyRevision: 1,
 		Endpoints: []*platformv1.ControlPlaneEndpoint{{
-			ControlPlaneNodeId: machineID, Address: host, ManagementPort: uint32(portNumber), Enabled: true,
+			ControlPlaneNodeId: "4cbf4a5d-a831-4ed5-8d0f-7f5738559e13", Address: host, ManagementPort: uint32(portNumber), Enabled: true,
 		}},
 	}
-	node := runFollowedNodeWithTopology(t, desiredStateSwitching(true, false), topology, machine.address())
-	testwait.Eventually(t, func() bool { return node.machine.ControlPlaneNodeID() == machineID },
-		"the management stream to record the machine the topology names for its address")
+	runFollowedNodeWithTopology(t, desiredStateSwitching(true, false), topology, machine.address())
 	testwait.Eventually(t, func() bool {
 		hellos := machine.gateway.Hellos()
-		return len(hellos) >= 1 && hellos[len(hellos)-1].GetDialedControlPlaneNodeId() == machineID
-	}, "the tunnel's hello to name the machine")
-}
-
-// TestATopologyArrivingAfterTheHandshakeNamesTheMachine: a node that joined
-// through an install address learns its machine from the first topology,
-// which arrives on the stream already open; the tunnel dials that machine
-// from then on, without waiting for the stream to reconnect.
-func TestATopologyArrivingAfterTheHandshakeNamesTheMachine(t *testing.T) {
-	const machineID = "4cbf4a5d-a831-4ed5-8d0f-7f5738559e13"
-	machine := startControlPlaneMachine(t)
-	host, port, err := net.SplitHostPort(machine.address())
-	if err != nil {
-		t.Fatal(err)
-	}
-	portNumber, err := strconv.ParseUint(port, 10, 16)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := runFollowedNode(t, desiredStateSwitching(true, false), machine.address())
-	testwait.Eventually(t, func() bool { return node.client.Status().Connected }, "the management stream to connect")
-	if node.machine.ControlPlaneNodeID() != "" {
-		t.Fatalf("the install address names machine %q before any topology", node.machine.ControlPlaneNodeID())
-	}
-	machine.controlPlane.PushTopology(&platformv1.ControlPlaneTopology{
-		TopologyRevision: 1,
-		Endpoints: []*platformv1.ControlPlaneEndpoint{{
-			ControlPlaneNodeId: machineID, Address: host, ManagementPort: uint32(portNumber), Enabled: true,
-		}},
-	})
-	testwait.Eventually(t, func() bool { return node.machine.ControlPlaneNodeID() == machineID },
-		"the topology on the open stream to name the machine")
-	testwait.Eventually(t, func() bool {
-		hellos := machine.gateway.Hellos()
-		return len(hellos) >= 1 && hellos[len(hellos)-1].GetDialedControlPlaneNodeId() == machineID
-	}, "the tunnel to dial the machine the topology named")
+		return len(hellos) >= 1 && hellos[len(hellos)-1].GetDialedControlPlaneNodeId() == fakecontrolplane.ControlPlaneNodeID
+	}, "the tunnel's hello to name the machine that answered")
 }
 
 // TestADisabledTunnelStaysDisconnectedOnTheCurrentMachine: the desired

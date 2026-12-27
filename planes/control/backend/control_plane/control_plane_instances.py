@@ -18,7 +18,6 @@ from control_plane.control_plane_address import (
     LanAddressDetection,
     address_in_effect_of,
     detect_lan_address,
-    lan_addresses_of,
     record_lan_address_detection,
     reported_config_file_addresses,
     stored_detection_reason,
@@ -306,45 +305,24 @@ class ControlPlaneInstanceRegistry:
             await database_session.commit()
 
     async def read_control_plane_topology(self) -> pb.ControlPlaneTopology:
-        """The topology as inference nodes take it: every address and port once. Two
-        machines can have the same one, by a mistake in a config file or while one replaces
-        the other, and a node refuses a topology that names an address twice. The entry
-        names the machine that answers there, because a connection that names another one is
-        refused: the machine that has the address on its own network, else the newest."""
+        """The topology as inference nodes take it: every address and port once, because a
+        node refuses a topology that names one twice. Two machines can have the same one, by
+        a mistake in a config file or while one replaces the other: the newest enabled entry
+        is taken."""
         async with self._database_sessions() as database_session:
             control_plane_topology = await database_session.get(ControlPlaneTopologyRow, 1)
-            endpoints_with_machines = (
-                (
-                    await database_session.execute(
-                        select(ControlPlaneEndpointRow, ControlPlaneNodeRow)
-                        .join(
-                            ControlPlaneNodeRow,
-                            ControlPlaneNodeRow.control_plane_node_id
-                            == ControlPlaneEndpointRow.control_plane_node_id,
-                        )
-                        .order_by(
-                            ControlPlaneEndpointRow.management_address,
-                            ControlPlaneEndpointRow.management_port,
-                            ControlPlaneEndpointRow.enabled.desc(),
-                            ControlPlaneEndpointRow.updated_at.desc(),
-                        )
+            control_plane_endpoints = (
+                await database_session.scalars(
+                    select(ControlPlaneEndpointRow).order_by(
+                        ControlPlaneEndpointRow.management_address,
+                        ControlPlaneEndpointRow.management_port,
+                        ControlPlaneEndpointRow.enabled,
+                        ControlPlaneEndpointRow.updated_at,
                     )
                 )
-                .tuples()
-                .all()
-            )
-        each_once: dict[tuple[str, int], ControlPlaneEndpointRow] = {}
-        # Stable, so within each group the order above stays.
-        for endpoint, _ in sorted(
-            endpoints_with_machines,
-            key=lambda pair: (
-                pair[0].management_address,
-                pair[0].management_port,
-                not pair[0].enabled,
-                pair[0].management_address not in lan_addresses_of(pair[1]),
-            ),
-        ):
-            each_once.setdefault((endpoint.management_address, endpoint.management_port), endpoint)
+            ).all()
+        # The last one of an address and port stays.
+        each_once = {(row.management_address, row.management_port): row for row in control_plane_endpoints}
         return pb.ControlPlaneTopology(
             topology_revision=(
                 control_plane_topology.topology_revision if control_plane_topology else 0

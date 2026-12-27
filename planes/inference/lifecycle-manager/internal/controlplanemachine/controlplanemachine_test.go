@@ -34,16 +34,16 @@ func TestSetBroadcastsAChangeAndIgnoresTheSameAddress(t *testing.T) {
 	}
 }
 
-func TestTheMachineIdTravelsWithTheAddressAndALearnedIdIsAChange(t *testing.T) {
+func TestTheMachineIdTravelsWithTheAddressAndANewIdIsAChange(t *testing.T) {
 	current := New()
 	current.Set("10.0.0.1:443", "")
 	learned := current.Changed()
-	// The same address, now known by its machine: the topology arrived.
+	// The same address, now answered by another machine.
 	current.Set("10.0.0.1:443", "4cbf4a5d-a831-4ed5-8d0f-7f5738559e13")
 	select {
 	case <-learned:
 	default:
-		t.Fatal("learning the machine of the same address did not wake the followers")
+		t.Fatal("another machine on the same address did not wake the followers")
 	}
 	if current.ControlPlaneNodeID() != "4cbf4a5d-a831-4ed5-8d0f-7f5738559e13" || current.Address() != "10.0.0.1:443" {
 		t.Fatalf("got %q on %q", current.ControlPlaneNodeID(), current.Address())

@@ -724,6 +724,11 @@ cat >"$CONFIG_SHOWN" <<'SHOWN'
     },
     {
       "name": "API_HTTPS_PORT",
+      "value": "443",
+      "source": "default"
+    },
+    {
+      "name": "NODE_CONNECT_HTTPS_PORT",
       "value": "8443",
       "source": "config-file"
     }
@@ -733,10 +738,10 @@ SHOWN
 check_equal '5.11.0 control-plane: the options reach the program as they are, the variables as its environment' \
   'onprem-ai-ctl install --release-manifest-sha256 m --api-address ai.example.com --api-https-port 8443 with LOGIN_METHODS=oidc' \
   "$(CTL_FLAGS=' --api-address ai.example.com --api-https-port 8443' SETTINGS='LOGIN_METHODS=oidc' root_calls 5.11.0 control-plane "$ctl_sha" '' '' | sed 's/ m  / m /; s/8443 LOGIN/8443 with LOGIN/')"
-check_equal '5.11.0 both: the node connects to the control plane beside it, on its port' \
-  "$(printf '%s\n' 'onprem-ai-ctl install --release-manifest-sha256 m --api-https-port 8443' 'onprem-ai-ctl join-token' \
+check_equal '5.11.0 both: the node connects to the control plane beside it, on its port for inference nodes' \
+  "$(printf '%s\n' 'onprem-ai-ctl install --release-manifest-sha256 m --node-connect-https-port 8443' 'onprem-ai-ctl join-token' \
     'onprem-ai-node install --if-installed restart --release 5.11.0 --release-manifest-sha256 m --control-plane-addresses 127.0.0.1:8443 --join-token-file F')" \
-  "$(CTL_FLAGS=' --api-https-port 8443' root_calls 5.11.0 both "$ctl_sha" '' '' --if-installed restart)"
+  "$(CTL_FLAGS=' --node-connect-https-port 8443' root_calls 5.11.0 both "$ctl_sha" '' '' --if-installed restart)"
 check_equal '5.11.0 both: without the port the node is not installed' \
   "$(printf '%s\n' 'exit 1' 'onprem-ai-ctl install --release-manifest-sha256 m' 'onprem-ai-ctl join-token')" \
   "$(CONFIG_SHOWN=/dev/null root_calls 5.11.0 both "$ctl_sha" '' '')"
@@ -786,7 +791,7 @@ for option in SOFTWARE_RELEASE_URL TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE CON
   check_file_contains "the option is handed over to the program as INSTALL_SCRIPT_OPTION_$option" "$INSTALL_SH" "INSTALL_SCRIPT_OPTION_$option="
 done
 # Every option this script passes on is one that this release's program takes.
-for option in api-address api-https-port node-connect-address admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
+for option in api-address api-https-port node-connect-address node-connect-https-port admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
   check_file_contains "the script takes --$option" "$INSTALL_SH" "--$option"
   check_file_contains "the control plane's program takes --$option" "$REPO_ROOT/planes/control/ctl/cmd/onprem-ai-ctl/install.go" "{\"$option\", "
 done
@@ -856,7 +861,7 @@ check_file_contains 'already root: no sudo' "$INSTALL_SH" 'if [ "$(id -u)" -ne 0
 
 printf '==> Flags of one program are refused for the other, naming the mode\n'
 refusal_of() { sh "$INSTALL_SH" "$@" 2>&1 || true; }
-for option in --control-plane-admin-address --api-address --api-https-port --node-connect-address --admin-address --admin-https-port; do
+for option in --control-plane-admin-address --api-address --api-https-port --node-connect-address --node-connect-https-port --admin-address --admin-https-port; do
   for mode in node uninstall; do
     case "$(refusal_of "$mode" "$option" 3443)" in
       *"$option is the control plane's: use install.sh control-plane"*) pass ;;

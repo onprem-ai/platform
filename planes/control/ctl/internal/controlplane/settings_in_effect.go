@@ -3,6 +3,7 @@ package controlplane
 import (
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -104,17 +105,22 @@ func (m Machine) ReadSettingsReport(layout Layout, onTheMachine bool) (SettingsR
 	inEffect := map[SettingScope]map[string]string{ScopeCompose: compose, ScopeServices: services, ScopeInstall: certificate}
 	for _, section := range configFileSections {
 		for _, name := range section.names {
+			fallback, fallbackInFile := settingDefaults[name], settingDefaults[name]
+			if name == "NODE_CONNECT_HTTPS_PORT" {
+				fallback = strconv.Itoa(portOr(compose["API_HTTPS_PORT"], DefaultAPIHTTPSPort))
+				fallbackInFile = strconv.Itoa(settings.apiPort())
+			}
 			report.Settings = append(report.Settings,
-				settingInEffect(name, inEffect[AdministratorConfigNames[name]][name], settings, found && len(report.Mistakes) == 0))
+				settingInEffect(name, inEffect[AdministratorConfigNames[name]][name], fallback, settings, fallbackInFile, found && len(report.Mistakes) == 0))
 		}
 	}
 	return report, nil
 }
 
 // settingInEffect compares one setting's value in effect with the config
-// file's. comparable is false when the file does not exist or cannot be
-// applied: then no edit waits.
-func settingInEffect(name, value string, settings AdministratorConfig, comparable bool) SettingInEffect {
+// file's, each with its default. comparable is false when the file does not
+// exist or cannot be applied: then no edit waits.
+func settingInEffect(name, value, fallback string, settings AdministratorConfig, fallbackInFile string, comparable bool) SettingInEffect {
 	fromFile, named := settings.Values[name]
 	// HTTPS_PROXY carries ALL_PROXY's address when the file names only
 	// ALL_PROXY (ApplyToCompose).
@@ -122,9 +128,8 @@ func settingInEffect(name, value string, settings AdministratorConfig, comparabl
 	if carried {
 		fromFile, named = settings.Values["ALL_PROXY"], true
 	}
-	fallback := settingDefaults[name]
 	setting := SettingInEffect{Name: name, Value: shownSetting(value, fallback)}
-	same := sameSettingValue(name, orDefault(value, fallback), orDefault(fromFile, fallback))
+	same := sameSettingValue(name, orDefault(value, fallback), orDefault(fromFile, fallbackInFile))
 	switch {
 	case named && fromFile != "" && same:
 		setting.Source = SettingFromConfigFile
@@ -140,7 +145,7 @@ func settingInEffect(name, value string, settings AdministratorConfig, comparabl
 		return setting
 	}
 	if comparable && !same {
-		setting.NotApplied, setting.ValueAfterApply = true, shownSetting(fromFile, fallback)
+		setting.NotApplied, setting.ValueAfterApply = true, shownSetting(fromFile, fallbackInFile)
 	}
 	return setting
 }

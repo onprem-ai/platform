@@ -127,6 +127,7 @@ async def test_every_start_reports_the_addresses_the_config_file_gives_now(
                     "control_plane_address",
                     "api_address",
                     "api_https_port",
+                    "node_connect_https_port",
                     "admin_address",
                     "admin_https_port",
                     "other_lan_addresses_detected",
@@ -138,6 +139,7 @@ async def test_every_start_reports_the_addresses_the_config_file_gives_now(
             node_connect_address="198.51.100.60",
             api_address="ai.example.test",
             api_https_port=8443,
+            node_connect_https_port=8444,
             admin_address="admin.example.test",
             admin_https_port=9443,
         ) == {
@@ -145,6 +147,7 @@ async def test_every_start_reports_the_addresses_the_config_file_gives_now(
             "control_plane_address": "198.51.100.60",
             "api_address": "ai.example.test",
             "api_https_port": 8443,
+            "node_connect_https_port": 8444,
             "admin_address": "admin.example.test",
             "admin_https_port": 9443,
             # The hostname in the detector's list is no LAN address.
@@ -156,6 +159,7 @@ async def test_every_start_reports_the_addresses_the_config_file_gives_now(
             node_connect_address=None,
             api_address=None,
             api_https_port=443,
+            node_connect_https_port=None,
             admin_address=None,
             admin_https_port=3443,
         ) == {
@@ -163,6 +167,8 @@ async def test_every_start_reports_the_addresses_the_config_file_gives_now(
             "control_plane_address": None,
             "api_address": None,
             "api_https_port": 443,
+            # The port inference nodes dial: the API port without one of their own.
+            "node_connect_https_port": 443,
             "admin_address": None,
             "admin_https_port": 3443,
             "other_lan_addresses_detected": ["10.9.0.4"],

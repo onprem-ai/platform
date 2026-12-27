@@ -530,6 +530,11 @@ async def test_a_chosen_address_is_answered_as_manual_on_the_machines_port(
     # text: an IPv6 address unbracketed.
     assert machine["control_plane_endpoint"] == "fd00::5:8444"
 
+    # A port of their own replaces the API port in what inference nodes are told.
+    monkeypatch.setattr(settings, "node_connect_https_port", 9444)
+    machine = _this_machine((await client.get("/api/config/inference-node-endpoints")).json())
+    assert machine["control_plane_endpoint"] == "fd00::5:9444"
+
 
 @pytest.mark.asyncio
 async def test_the_settings_row_is_created_once_and_then_left_as_it_is(tmp_path) -> None:

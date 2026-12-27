@@ -2,10 +2,10 @@
 
 ## Scope
 
-This document describes how inference nodes find a control-plane machine, and how that
-address changes without losing an inference node: where the address comes from, how the
-certificates follow it, how every inference node proves it can reach a new address
-before the old one goes, and how an inference node and an operator see a connection that
+This document describes how inference nodes find a control-plane machine, and how its
+address or its port changes without losing an inference node: where both come from, how
+the certificates follow the address, how every inference node proves it can reach the new
+one before the old one goes, and how an inference node and an operator see a connection that
 works while new ones fail. The endpoint lists an inference node keeps and the order it
 tries them in are in [`inference-mesh-connectivity.md`](inference-mesh-connectivity.md);
 the connection itself is in [`inference-node-transport.md`](inference-node-transport.md);
@@ -15,7 +15,7 @@ rules every design here follows are in [`network-requirements.md`](network-requi
 ## One address per control-plane machine
 
 Every connection an inference node opens goes to one address of a control-plane machine,
-on its inference port (443 by default): joining, the management stream, file transfers,
+on the port that machine has for inference nodes (443 by default): joining, the management stream, file transfers,
 the inference API tunnel and the metrics writes. The machine's edge proxy routes each by
 its path (`/inference-node/v1/connect/<connection>`). An inference node therefore needs
 one fact per machine, its address, and the desired state names no address at all:
@@ -39,13 +39,18 @@ machine's config file (`/etc/onprem-ai/control-plane/config.env`):
   address API clients use (`API_ADDRESS`) is never an address for inference nodes, and
   changing it moves none.
 - **manual**: the address in `NODE_CONNECT_ADDRESS`, a host name or an IP address without
-  a protocol and without a port. A new install takes it as `--node-connect-address HOST`;
-  the port is `API_HTTPS_PORT`.
+  a protocol and without a port. A new install takes it as `--node-connect-address HOST`.
+
+The port is `NODE_CONNECT_HTTPS_PORT` (`--node-connect-https-port PORT`), and without that
+setting `API_HTTPS_PORT`, the port of the inference API: inference nodes and API clients
+then share one port. With a port of its own, for example to open it to another network than
+the inference API, the machine publishes one port more, and the API port takes no inference
+node (below, Two ports of one edge proxy).
 
 A machine reads its config file at every start and reports what it runs with into its own
 row of `control_plane_nodes` (`record_config_file_addresses`): `control_plane_address_mode`
-and `control_plane_address`, `api_address`, `api_https_port`, `admin_address` and
-`admin_https_port`. So any control-plane backend instance answers for every machine, and
+and `control_plane_address`, `node_connect_https_port` (the port inference nodes dial),
+`api_address`, `api_https_port`, `admin_address` and `admin_https_port`. So any control-plane backend instance answers for every machine, and
 the file stays the only home of the setting: no page and no API route changes it
 (`docs/architecture/installation.md`, Where a setting lives).
 
@@ -107,14 +112,14 @@ Each machine's address in effect reaches three places, and each follows it on it
 1. **The topology.** Each control-plane machine contributes endpoint rows
    (`control_plane_endpoints`: `control_plane_node_id`, `management_address`,
    `management_port`, `enabled`), and only the machine itself writes its own rows: they
-   name its inference port, and its certificates follow them. The enabled rows of every
+   name its port for inference nodes, and its certificates follow them. The enabled rows of every
    machine form the control-plane topology, revisioned
    (`control_plane_topology.topology_revision`). The control plane sends it on every
    management stream when the stream opens and before every desired state it pushes, so
    an inference node whose stream stays up learns an address change without
    reconnecting; the inference node stores a revision only when it is newer. Its enabled
    endpoints are the inference node's **announced list**: one address per machine, and
-   during a change also the addresses that machine still announces.
+   during a change also the endpoints that machine still announces.
 2. **The edge certificates.** Each machine's edge certificate writer names, in both of
    its edge certificates, its own address in effect, every address of its own enabled
    endpoint rows, its detected addresses, its hostname, the operator's additional names,
@@ -138,8 +143,8 @@ control-plane backend instance builds the same desired state.
 Who moves a machine's address:
 
 - **`onprem-ai-ctl config apply`** on that machine, or its next start, after an edit of
-  `NODE_CONNECT_ADDRESS`: the machine starts with the new address, adds its endpoint row
-  and announces it.
+  `NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT` or `API_HTTPS_PORT`: the machine starts
+  with the new address and port, adds its endpoint row and announces it.
 - **The heartbeat** of every control-plane backend instance (every 10 seconds): reports
   the machine's detected LAN address, reads its address in effect again, so a detected
   address that changed (a new DHCP lease, a moved machine) gets its row and is
@@ -148,10 +153,12 @@ Who moves a machine's address:
   succeeds, and the streak of failures writes one error report
   (`control-plane-address-follow-failed`).
 
-## Changing the address without losing an inference node
+## Changing the address or the port without losing an inference node
 
-An address the control plane announced before is retired only when every inference node
-has proven it can reach the address that replaces it. Until then both are announced and
+An endpoint is an address with its port, so a changed port is a new endpoint exactly as a
+changed address is, and everything in this chapter holds for both. An endpoint the control
+plane announced before is retired only when every inference node
+has proven it can reach the one that replaces it. Until then both are announced and
 both are named in the certificates. The change runs per machine: each machine announces
 and retires its own addresses, and a change on one machine leaves every other machine's
 addresses as they are.
@@ -200,9 +207,18 @@ network now.
 Inference nodes that are offline are waited for too. An offline inference node learns
 the new address only when it connects through an address it knows; an old address
 retired before that would cut it off for good. The operator who does not want to wait
-for an inference node that will not come back removes it on the Servers page (its
-administrative state `removed`): a removed inference node is not waited for, and it must
-join again to come back.
+for an inference node that will not come back has two ways:
+
+- **Remove it** on the Servers page (its administrative state `removed`): a removed
+  inference node is not waited for, and it must join again to come back.
+- **Finish the change without it**, with the button on the Configuration page or
+  `POST /api/config/inference-node-endpoints/finish-change`. The caller names every
+  inference node that is left behind (`leave_behind_inference_node_ids`); a waiting one
+  that is not named refuses the request (409) and nothing changes, so a node that went
+  offline since the person looked is never cut off unseen. The previous endpoints are
+  retired at once, and the answer carries the command that connects a node left behind
+  again (`reconnect_command`). That node keeps its registration, its models and its
+  identity.
 
 ### 4. An inference node on a retired address moves
 
@@ -216,6 +232,53 @@ requests on the old inference API tunnel fail at that moment
 (`inference-gateway-connection-lost`); the API gateway routes to the inference node
 again as soon as the tunnel on the new address opens.
 
+### The previous port stays open during the change
+
+A changed address needs nothing from the machine: its edge proxy answers on every address.
+A changed port does, because the engine publishes it. So `onprem-ai-ctl` keeps the previous
+port published until the previous endpoint is retired:
+
+1. **`config apply` or a start with another port for inference nodes** records the port
+   that was in effect as `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in `config.generated.env` and
+   starts the service `edge-previous-node-connect-port`, a second container of the edge
+   proxy that publishes only that port. When the previous port stays published anyway (it
+   is still the API's port), no container is needed and only the record is written.
+   The command names the inference nodes that move and says that API clients on a changed
+   API port do not move by themselves.
+2. **The keeper** (`onprem-ai-ctl run`) asks the control plane every two minutes, while a
+   port is recorded, whether it can go (`control_plane.previous_node_connect_port`, run in
+   the backend's container): no endpoint of this machine names the port any more, or no
+   inference node is registered.
+3. **Then it closes the port:** it removes the container, takes the port out of the
+   firewall rules it wrote, and deletes the record. A failure keeps the record and writes
+   one error report (`previous-node-port-not-closed`), and the next check tries again.
+
+A third port while the change is under way is refused with the two ports it has, because a
+machine keeps one previous port. Going back to the previous port is allowed and ends the
+change the same way. `API_HTTPS_PORT`, `NODE_CONNECT_HTTPS_PORT` and `ADMIN_HTTPS_PORT` are
+checked before anything changes: a port another program has is refused with that program's
+name.
+
+### Two ports of one edge proxy
+
+The edge proxy listens on 443 for the inference API and inference nodes, and on 444 for
+inference nodes only, both with the same certificate; the compose file decides which of
+them the machine publishes:
+
+| Service | Publishes | Runs |
+|---|---|---|
+| `edge` | `API_HTTPS_PORT` to 443, `ADMIN_HTTPS_PORT` to 3443 | always |
+| `edge-node-connect-port` | `NODE_CONNECT_HTTPS_PORT` to 444 | with a port of its own for inference nodes |
+| `edge-previous-node-connect-port` | the previous port, to 443 when it was the API's port and to 444 when it was a port of its own | while a change keeps it open |
+
+A machine with a port of its own for inference nodes refuses them on the API's port with
+421 (Misdirected Request) and the number of the right port, which `onprem-ai-node install`,
+`connect` and `doctor` show before anything changes (the
+certificate writer writes that rule for the edge proxy,
+`control_plane/edge_node_connections_conf.py`), so a firewall that opens the API port to
+everyone opens nothing for inference nodes. The container of a previous port always takes
+them. On the port for inference nodes the inference API is not found (404).
+
 ### What the operator sees
 
 `GET /api/config/inference-node-endpoints` (MCP: `config_read`) answers
@@ -227,7 +290,7 @@ again as soon as the tunnel on the new address opens.
 progress as `address_change`, null when only its address in effect is announced:
 
 - `new_endpoint`, `previous_endpoints` (to keep reachable until the list is empty), and
-  `started_at`, when the new address was announced beside them;
+  `started_at`, when the new endpoint was announced beside them;
 - `waiting_for_inference_nodes`, by display name, each with its `connection_status`
   (`connected`, `disconnected`, `lost`), `last_contact_at`, `new_endpoint_check` (its
   latest failed check of the new address: `checked_at` and the complete
@@ -235,12 +298,16 @@ progress as `address_change`, null when only its address in effect is announced:
   announced addresses whose latest check passed; null when it has reported no checks).
 
 The Inference node endpoints card on the Configuration page shows one section per
-machine, read-only, with the setting and the config file that change its address, and in
-each the same: an amber box naming the new and
-the previous address, the instruction to keep the previous one reachable, and one line
-per waiting inference node: it cannot reach the new address (with the reason and when it
-checked), it has not checked it yet, or it is offline (since when), with the pointer to
-removing it.
+machine, read-only, with the settings and the config file that change its address and port,
+and in each the same: an amber box naming the new and
+the previous endpoint, the instruction to keep the previous one reachable, one line
+per waiting inference node (it cannot reach the new endpoint, with the reason and when it
+checked; it has not checked it yet; or it is offline, since when, with the pointer to
+removing it), and the button that finishes the change without them.
+
+On the machine, `sudo onprem-ai-ctl config apply`, `onprem-ai-ctl status` and
+`sudo onprem-ai-ctl doctor` name the previous port that is still open, each inference node
+it waits for with the reason, and what to do.
 
 A failed check is a finding, not a failure: the inference node keeps its stream and keeps
 checking, and nothing switches until the control plane retires the old address. The
@@ -252,7 +319,7 @@ certificate names."
 
 ## A connection that works while new ones fail
 
-The address change above keeps this state from arising. When it arises anyway (a
+The change above keeps this state from arising. When it arises anyway (a
 certificate replaced by hand, a firewall rule that drops only new connections, a proxy
 that stopped accepting), it is shown, not hidden:
 
@@ -278,10 +345,11 @@ that stopped accepting), it is shown, not hidden:
 | Fact | Home |
 |---|---|
 | Each machine's addresses and ports, as settings | that machine's `/etc/onprem-ai/control-plane/config.env` |
-| What each machine runs with, as it reported it | `control_plane_nodes`: `control_plane_address`, `control_plane_address_mode`, `api_address`, `api_https_port`, `admin_address`, `admin_https_port` |
+| What each machine runs with, as it reported it | `control_plane_nodes`: `control_plane_address`, `control_plane_address_mode`, `node_connect_https_port`, `api_address`, `api_https_port`, `admin_address`, `admin_https_port` |
 | The machine's detected addresses, on the machine | the `machine-addresses` volume, written by `machine-address-detector` |
 | Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `other_lan_addresses_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
-| The addresses each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
+| The endpoints each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
+| The previous port a machine keeps open | `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in that machine's `config.generated.env` |
 | The topology revision | `control_plane_topology.topology_revision` |
 | What the certificates name | `issued_certificates` (each certificate with its subject alternative names) |
 | Each inference node's checks of the announced addresses | `inference_nodes.management_connection.recovery_fallback.announced_endpoint_checks` (report echo) |
@@ -307,11 +375,17 @@ machine's address change.
   wait.
 - **The control plane** (`tests/control_plane/test_control_plane_address_change.py` and
   others): the waiting list, offline and removed inference nodes, checks from before the
-  change, the retirement and its topology revision, the certificate names during and
+  change, the retirement and its topology revision, a changed port, finishing a change
+  without the waiting nodes, the certificate names during and
   after a change, the topology on every desired state push, two machines with two
   different addresses, and the addresses of a database that are taken into a machine's
   config file by its update (`test_addresses_for_config_file.py`), so no inference node
   moves.
+- **The ports of a machine** (`planes/control/ctl/internal/controlplane/node_port_test.go`):
+  the previous port recorded by an apply and by a start, the port that stays published
+  anyway, a third port, a port another program has, and the keeper that closes it. The
+  edge proxy's side is `planes/control/frontend/edge/test-edge.sh`: which port takes the
+  inference API, which takes inference nodes.
 - **The install command's check** (`cmd/onprem-ai-node/control_plane_address_check_test.go`):
   an address of another control plane refuses the command
   (`control-plane-address-of-another-control-plane`), an address of another server with

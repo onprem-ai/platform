@@ -61,12 +61,16 @@ func (o Operator) Apply(ctx context.Context) (ApplyResult, error) {
 		return ApplyResult{}, nil
 	}
 	o.say("Starting the services whose settings changed (this waits until every service is healthy)")
-	notApplied, err := o.settingsStart().run(ctx, generated)
+	start := o.settingsStart()
+	notApplied, err := start.run(ctx, generated)
 	if err != nil {
 		return ApplyResult{}, err
 	}
 	if notApplied != nil {
 		return ApplyResult{}, notApplied
+	}
+	if err := start.installer.followPorts(ctx, generated); err != nil {
+		return ApplyResult{}, err
 	}
 	return ApplyResult{Changed: true}, o.recordKeeperActivity("kept", "settings applied by onprem-ai-ctl config apply")
 }
@@ -106,7 +110,7 @@ type settingsStart struct {
 
 func (o Operator) settingsStart() settingsStart {
 	return settingsStart{
-		installer: Installer{Layout: o.Layout, Machine: o.Machine, Stack: o.Stack, Say: o.Say, Output: o.Output},
+		installer: Installer{Layout: o.Layout, Machine: o.Machine, Stack: o.Stack, Firewall: o.Firewall, Say: o.Say, Output: o.Output},
 		start: func(ctx context.Context) error {
 			return o.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, o.Output)
 		},

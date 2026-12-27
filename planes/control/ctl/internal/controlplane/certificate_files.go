@@ -57,6 +57,13 @@ func (m Machine) checkConfigFile(layout Layout, settings AdministratorConfig) (m
 	if err != nil && !errors.As(err, &refusal) {
 		return nil, err
 	}
+	if err == nil {
+		ports, err := m.PortMistakes(layout, settings)
+		if err != nil {
+			return nil, err
+		}
+		refusal.Mistakes = append(refusal.Mistakes, ports...)
+	}
 	certificate, key := settings.Values["TLS_CERTIFICATE_FILE"], settings.Values["TLS_PRIVATE_KEY_FILE"]
 	copied, err := m.ReadEnvironment(filepath.Join(layout.TLSDirectory(), certificateSourcePathsFileName))
 	if err != nil {

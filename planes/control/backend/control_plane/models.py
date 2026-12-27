@@ -808,8 +808,10 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
       (``control_plane_endpoints``).
     - ``api_address`` and ``admin_address``: its settings API_ADDRESS and ADMIN_ADDRESS,
       NULL when they are not set.
-    - ``api_https_port`` and ``admin_https_port``: its two published ports. NULL until
-      the machine started with a release that reports them.
+    - ``api_https_port`` and ``admin_https_port``: its published ports, and
+      ``node_connect_https_port``: the port inference nodes dial, the API port when they
+      have none of their own. NULL until the machine started with a release that reports
+      them.
 
     ``lan_address_*`` and ``other_lan_addresses_detected`` are what the machine's own
     detector last answered, reported at registration and at every heartbeat: the file
@@ -860,6 +862,7 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     )
     api_address: Mapped[str | None] = mapped_column(String(255))
     api_https_port: Mapped[int | None] = mapped_column(Integer)
+    node_connect_https_port: Mapped[int | None] = mapped_column(Integer)
     admin_address: Mapped[str | None] = mapped_column(String(255))
     admin_https_port: Mapped[int | None] = mapped_column(Integer)
     # The address the license server saw for this machine's outbound traffic, and when

@@ -40,6 +40,7 @@ const (
 // (renamedSettings).
 var AdministratorConfigNames = map[string]SettingScope{
 	"API_HTTPS_PORT":                                ScopeCompose,
+	"NODE_CONNECT_HTTPS_PORT":                       ScopeCompose,
 	"ADMIN_HTTPS_PORT":                              ScopeCompose,
 	"SOFTWARE_RELEASE_URL":                          ScopeCompose,
 	"UPDATE_JOB_EXTRA_HOSTS":                        ScopeCompose,
@@ -293,11 +294,7 @@ func SortedNames(values map[string]string) []string {
 // port is the port a setting gives, or its default when the file does not
 // name one. A value that is not a port is a mistake (Check).
 func (s AdministratorConfig) port(name string, fallback int) int {
-	number, err := strconv.Atoi(s.Values[name])
-	if err != nil || number < 1 || number > 65535 {
-		return fallback
-	}
-	return number
+	return portOr(s.Values[name], fallback)
 }
 
 // Check checks every value of the file and changes nothing. It answers all
@@ -307,14 +304,18 @@ func (s AdministratorConfig) Check() error {
 	mistake := func(name, text string) {
 		mistakes = append(mistakes, fmt.Sprintf("line %d: %s", s.Lines[name], text))
 	}
-	for _, name := range []string{"API_HTTPS_PORT", "ADMIN_HTTPS_PORT"} {
+	for _, name := range []string{"API_HTTPS_PORT", "NODE_CONNECT_HTTPS_PORT", "ADMIN_HTTPS_PORT"} {
 		if value := s.Values[name]; value != "" && s.port(name, 0) == 0 {
 			mistake(name, fmt.Sprintf("%s=%s is not a port: write a number from 1 to 65535", name, value))
 		}
 	}
-	apiPort, adminPort := s.port("API_HTTPS_PORT", DefaultAPIHTTPSPort), s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
-	if len(mistakes) == 0 && apiPort == adminPort {
-		mistakes = append(mistakes, fmt.Sprintf("API_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", apiPort))
+	adminPort := s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	switch {
+	case len(mistakes) > 0:
+	case s.apiPort() == adminPort:
+		mistakes = append(mistakes, fmt.Sprintf("API_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
+	case s.nodePort() == adminPort:
+		mistakes = append(mistakes, fmt.Sprintf("NODE_CONNECT_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
 	}
 	for _, name := range SortedNames(addressPortSettings) {
 		if text := addressMistake(name, s.Values[name]); text != "" {
@@ -363,6 +364,15 @@ func isAddressOrRange(value string) bool {
 	return err == nil && address.Zone() == ""
 }
 
+// CheckWith answers the mistakes another check finds as the file's.
+func (s AdministratorConfig) CheckWith(check func(AdministratorConfig) ([]string, error)) error {
+	mistakes, err := check(s)
+	if err != nil || len(mistakes) == 0 {
+		return err
+	}
+	return &ConfigFileError{Path: s.Path, Mistakes: mistakes}
+}
+
 // ApplyToCompose sets the compose file's variables that the config file names;
 // a compose setting the file does not name gets its default. A file with a
 // mistake sets nothing.
@@ -370,7 +380,11 @@ func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment) err
 	if err := s.Check(); err != nil {
 		return err
 	}
-	environment.APIHTTPSPort = s.port("API_HTTPS_PORT", DefaultAPIHTTPSPort)
+	withPorts, mistake := environment.withPorts(s.apiPort(), s.nodePort())
+	if mistake != "" {
+		return &ConfigFileError{Path: s.Path, Mistakes: []string{s.atLine("NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT") + mistake}}
+	}
+	*environment = withPorts
 	environment.AdminHTTPSPort = s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
 	environment.SoftwareReleaseURL = DefaultSoftwareReleaseURL
 	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {

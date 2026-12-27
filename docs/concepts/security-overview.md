@@ -159,7 +159,10 @@ promises nothing that is not delivered.
   if it escaped, which is why only the two containers above are. Mapping containers to
   an unprivileged range of the machine's user ids is not in place yet.
 - Two ports are published: the inference port (443 by default) and the control plane
-  port (3443). Nothing else listens on the machine's network.
+  port (3443). A separate port for inference nodes is a third one, only when an
+  administrator sets it (`NODE_CONNECT_HTTPS_PORT`). While the port for inference nodes
+  changes, the previous one stays open until every inference node uses the new one.
+  Nothing else listens on the machine's network.
 
 ## Containers and GPUs
 

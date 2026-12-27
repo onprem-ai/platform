@@ -13,7 +13,7 @@ inference_nodes.py (recovery_fallback_to_storage), control_plane/settings_api.py
 
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -41,11 +41,13 @@ from control_plane.control_plane_instances import (
 from control_plane.database import get_session
 from control_plane.edge_certificate_writer import (
     EDGE_INFERENCE_API_ENDPOINT,
+    api_port_takes_inference_nodes,
     edge_subject_alternative_names,
     read_edge_addresses,
 )
 from control_plane.inference_nodes import InferenceNodeRegistry
 from control_plane.models import (
+    ControlPlaneAuditLogRow,
     ControlPlaneEndpointRow,
     ControlPlaneNodeRow,
     ControlPlaneTopologyRow,
@@ -53,6 +55,10 @@ from control_plane.models import (
     InferenceNodeSessionRow,
 )
 from control_plane.permissions import Role
+from control_plane.previous_node_connect_port import (
+    OPEN_AFTER_RETIREMENT,
+    previous_node_connect_port,
+)
 from control_plane.settings_api import config_router
 from control_plane.stored_moments import as_utc
 from tests.control_plane.accounts import account
@@ -179,6 +185,114 @@ async def _retire(session_factory, address: str) -> bool:
         retired = await retire_previous_endpoints_when_reached(database_session, address)
         await database_session.commit()
         return retired
+
+
+async def _previous_port(session_factory, port: int):
+    return await previous_node_connect_port(session_factory, port)
+
+
+async def _announced(session_factory) -> dict[tuple[str, int], bool]:
+    async with session_factory() as database_session:
+        rows = await database_session.scalars(select(ControlPlaneEndpointRow))
+        return {(row.management_address, row.management_port): row.enabled for row in rows}
+
+
+async def _api_port_takes_inference_nodes(session_factory) -> bool:
+    async with session_factory() as database_session:
+        return await api_port_takes_inference_nodes(database_session)
+
+
+@pytest.mark.asyncio
+async def test_a_changed_port_is_announced_beside_the_one_before_until_every_node_moved(
+    sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inference nodes get a port of their own: the API port stays announced, and takes
+    their connections, until every one of them reached the new port."""
+    monkeypatch.setattr(settings, "node_connect_address", OLD_ADDRESS)
+    connected = uuid.uuid4()
+    offline = uuid.uuid4()
+    await add_connected_inference_node(sessions, connected, display_name="gpu-a")
+    await add_connected_inference_node(sessions, offline, display_name="gpu-offline")
+    last_contact_at = await _disconnect(sessions, offline)
+    await _register_this_machine(sessions)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    assert await _api_port_takes_inference_nodes(sessions) is True
+
+    monkeypatch.setattr(settings, "node_connect_https_port", 8444)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    assert await _announced(sessions) == {(OLD_ADDRESS, 443): True, (OLD_ADDRESS, 8444): True}
+    assert await _api_port_takes_inference_nodes(sessions) is True
+
+    await _report_checks(sessions, connected, [f"{OLD_ADDRESS}:8444", OLD_ENDPOINT])
+    assert await _retire(sessions, OLD_ADDRESS) is False
+    answer = await _previous_port(sessions, 443)
+    assert (answer.announced, answer.can_be_closed) == (True, False)
+    assert answer.address_change is not None
+    assert answer.address_change.new_endpoint == f"{OLD_ADDRESS}:8444"
+    [waiting] = answer.address_change.waiting_for_inference_nodes
+    assert (waiting.display_name, waiting.connection_status) == ("gpu-offline", "disconnected")
+    assert waiting.last_contact_at == last_contact_at
+
+    await _report_checks(sessions, offline, [f"{OLD_ADDRESS}:8444"])
+    assert await _retire(sessions, OLD_ADDRESS) is True
+    assert await _announced(sessions) == {(OLD_ADDRESS, 443): False, (OLD_ADDRESS, 8444): True}
+    assert await _api_port_takes_inference_nodes(sessions) is False
+
+
+@pytest.mark.asyncio
+async def test_a_previous_port_closes_only_when_the_nodes_had_time_to_leave_it(
+    sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A node moves its connections off a retired port at its next check round, so the
+    port stays open for a while after its retirement."""
+    monkeypatch.setattr(settings, "node_connect_address", OLD_ADDRESS)
+    await _register_this_machine(sessions)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    monkeypatch.setattr(settings, "api_https_port", 8443)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    assert await _retire(sessions, OLD_ADDRESS) is True
+
+    just_retired = await _previous_port(sessions, 443)
+    assert (just_retired.can_be_closed, just_retired.address_change) == (False, None)
+    assert just_retired.announced is False
+
+    async with sessions() as database_session:
+        row = (
+            await database_session.scalars(
+                select(ControlPlaneEndpointRow).where(
+                    ControlPlaneEndpointRow.management_port == 443
+                )
+            )
+        ).one()
+        row.updated_at = datetime.now(UTC) - OPEN_AFTER_RETIREMENT - timedelta(seconds=5)
+        await database_session.commit()
+    assert (await _previous_port(sessions, 443)).can_be_closed is True
+    # A port nothing ever announced has nobody to wait for.
+    assert (await _previous_port(sessions, 9443)).can_be_closed is True
+
+
+@pytest.mark.asyncio
+async def test_going_back_to_the_previous_port_ends_the_change_the_other_way_round(
+    sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "node_connect_address", OLD_ADDRESS)
+    connected = uuid.uuid4()
+    await add_connected_inference_node(sessions, connected, display_name="gpu-a")
+    await _register_this_machine(sessions)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    monkeypatch.setattr(settings, "node_connect_https_port", 8444)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    await _report_checks(sessions, connected, [OLD_ENDPOINT])
+
+    monkeypatch.setattr(settings, "node_connect_https_port", None)
+    await _set_endpoint(sessions, OLD_ADDRESS)
+    change = await _address_change(sessions, OLD_ADDRESS)
+    assert change is not None
+    assert change.new_endpoint == OLD_ENDPOINT
+    assert change.previous_endpoints == [f"{OLD_ADDRESS}:8444"]
+    assert change.waiting_for_inference_nodes == []
+    assert await _retire(sessions, OLD_ADDRESS) is True
+    assert await _announced(sessions) == {(OLD_ADDRESS, 443): True, (OLD_ADDRESS, 8444): False}
 
 
 async def _address_change(session_factory, address: str | None):
@@ -534,6 +648,83 @@ async def test_with_no_inference_node_the_first_heartbeat_retires_the_previous_a
     read = await endpoints_api.get("/api/config/inference-node-endpoints")
     assert _machine(read.json())["address_change"] is None
     assert await _endpoints(sessions) == {OLD_ADDRESS: False, NEW_ADDRESS: True}
+
+
+async def _finish_change(endpoints_api, leave_behind: list[uuid.UUID]):
+    return await endpoints_api.post(
+        "/api/config/inference-node-endpoints/finish-change",
+        json={
+            "control_plane_node_id": str(settings.control_plane_node_id),
+            "leave_behind_inference_node_ids": [str(node_id) for node_id in leave_behind],
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_administrator_finishes_a_change_without_the_nodes_that_do_not_come_back(
+    endpoints_api, sessions, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    offline, moved = uuid.uuid4(), uuid.uuid4()
+    await add_connected_inference_node(sessions, offline, display_name="gpu-offline")
+    await add_connected_inference_node(sessions, moved, display_name="gpu-moved")
+    monkeypatch.setattr(settings, "api_https_port", 443)
+    await _start_with_address(sessions, monkeypatch, OLD_ADDRESS)
+    monkeypatch.setattr(settings, "api_https_port", 8443)
+    await _start_with_address(sessions, monkeypatch, OLD_ADDRESS)
+    await _report_checks(sessions, moved, [f"{OLD_ADDRESS}:8443", OLD_ENDPOINT])
+
+    # A node the caller did not name is never cut off unseen.
+    refused = await _finish_change(endpoints_api, [])
+    assert refused.status_code == 409
+    assert "gpu-offline" in refused.json()["detail"]
+    assert "gpu-moved" not in refused.json()["detail"]
+    assert "Nothing was changed" in refused.json()["detail"]
+    assert await _announced(sessions) == {(OLD_ADDRESS, 443): True, (OLD_ADDRESS, 8443): True}
+    revision = await _topology_revision(sessions)
+
+    finished = await _finish_change(endpoints_api, [offline])
+
+    assert finished.status_code == 200, finished.text
+    answer = finished.json()
+    assert answer["control_plane_endpoint"] == f"{OLD_ADDRESS}:8443"
+    assert answer["retired_endpoints"] == [OLD_ENDPOINT]
+    assert [node["display_name"] for node in answer["inference_nodes_left_behind"]] == [
+        "gpu-offline"
+    ]
+    assert answer["reconnect_command"] == (
+        f"sudo onprem-ai-node connect --control-plane-addresses {OLD_ADDRESS}:8443"
+    )
+    assert await _announced(sessions) == {(OLD_ADDRESS, 443): False, (OLD_ADDRESS, 8443): True}
+    assert await _topology_revision(sessions) == revision + 1
+    async with sessions() as database_session:
+        [record] = (
+            await database_session.scalars(
+                select(ControlPlaneAuditLogRow).where(
+                    ControlPlaneAuditLogRow.action == "settings.inference-node-endpoints.finish-change"
+                )
+            )
+        ).all()
+    assert record.parameters["inference_nodes_left_behind"] == ["gpu-offline"]
+    assert record.parameters["retired_endpoints"] == [OLD_ENDPOINT]
+
+    again = await _finish_change(endpoints_api, [offline])
+    assert again.status_code == 409
+    assert "No change is in progress" in again.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_finishing_the_change_of_a_machine_that_does_not_exist_changes_nothing(
+    endpoints_api,
+) -> None:
+    answer = await endpoints_api.post(
+        "/api/config/inference-node-endpoints/finish-change",
+        json={
+            "control_plane_node_id": str(uuid.uuid4()),
+            "leave_behind_inference_node_ids": [],
+        },
+    )
+    assert answer.status_code == 404
+    assert "There is no control-plane machine" in answer.json()["detail"]
 
 
 @pytest.mark.asyncio

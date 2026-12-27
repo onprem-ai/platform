@@ -115,6 +115,7 @@ It carries no `Origin` header.
 | `400` | The request does not offer the subprotocol | (a defect) |
 | `403` | The request carries an `Origin` header (a browser) | (never from a node) |
 | `404` | The path names no connection | (a defect, or a newer node) |
+| `421` | The port takes API clients only: inference nodes have a port of their own on this machine. The body names it | Reports the body; the address needs the other port |
 | Anything else | A refusal by the control plane or by a device in between | Reports the status, `Server` and `Via` headers, and up to 512 bytes of the body |
 
 After `101`, both sides send binary messages only:

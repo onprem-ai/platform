@@ -103,6 +103,7 @@ AUDIT_ACTIONS = frozenset({
     "env-file.delete-version",
     "settings.error-reports.update",
     "settings.beta-features.update",
+    "settings.inference-node-endpoints.finish-change",
     "settings.test-request-failures.update",
     "settings.replica-benchmark.update",
     "settings.replica-removal.update",

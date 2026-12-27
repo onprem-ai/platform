@@ -44,12 +44,12 @@
       class="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400"
     >
       <p data-testid="control-plane-address-change-summary">
-        Changing the address to
+        Inference nodes are moving to
         <span class="font-mono">{{ machine.address_change.new_endpoint }}</span>.
-        The previous address
+        The previous address and port
         <span class="font-mono">{{ machine.address_change.previous_endpoints.join(', ') }}</span>
-        stays in use until every inference node can reach the new one. Keep it reachable
-        until this list is empty; the control plane stops using it then.
+        stay in use until every inference node can reach the new ones. Keep them reachable
+        until this list is empty; the control plane stops using them then.
       </p>
       <ul
         v-if="machine.address_change.waiting_for_inference_nodes.length > 0"
@@ -68,13 +68,12 @@
             <span
               :title="node.last_contact_at === null ? 'The control plane never had a connection from this inference node.' : undefined"
             >{{ node.last_contact_at === null ? 'N/A' : formatTimestamp(node.last_contact_at) }}</span>;
-            it learns the new address when it connects through the previous one.
-            Removing the node on the
+            it moves when it connects through the previous one. If it does not come
+            back, finish the change without it, or remove it on the
             <router-link
               :to="serverPageLinkFor(node.display_name)"
               class="underline underline-offset-2"
-            >Servers page</router-link>
-            ends the wait; it must then join again.
+            >Servers page</router-link>.
           </template>
           <template v-else-if="node.new_endpoint_check !== null">
             cannot reach it:
@@ -88,9 +87,21 @@
         </li>
       </ul>
       <p v-else data-testid="control-plane-address-change-waiting-none">
-        Every inference node can reach the new address. The control plane stops using
-        the previous address at its next check.
+        Every inference node can reach the new address and port. The control plane stops
+        using the previous ones at its next check.
       </p>
+      <div class="flex items-center gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          data-testid="control-plane-address-change-finish"
+          :disabled="machine.address_change.waiting_for_inference_nodes.length === 0"
+          @click="emit('finish-change')"
+        >
+          Finish without them
+        </Button>
+        <InfoHint :text="FINISH_HINT" />
+      </div>
     </div>
   </section>
 </template>
@@ -99,12 +110,13 @@
 /**
  * One control-plane machine on the Configuration page's "Inference node endpoints"
  * card: the endpoint its inference nodes connect to, where the address comes from (the
- * machine's config file, or detected on the machine), and an address change in progress
- * with the inference nodes that cannot reach the new address yet, shown as the control
- * plane sends them. The component decides nothing.
+ * machine's config file, or detected on the machine), and a change of the address or the
+ * port in progress with the inference nodes that cannot reach the new endpoint yet, shown
+ * as the control plane sends them. The component decides nothing.
  */
 import { computed } from 'vue'
 import InfoHint from '@/components/InfoHint.vue'
+import { Button } from '@/components/ui/button'
 import { serverPageLinkFor } from '@/utils/inferenceNodeStatus'
 import type { ControlPlaneMachineEndpoint } from '@/utils/inferenceNodeEndpoints'
 
@@ -113,7 +125,11 @@ const DETECTED_ADDRESS_HINT =
 const SET_ADDRESS_HINT =
   'The host name or IP address in this machine\'s config file. Without the setting, inference nodes use the network address the machine detects.'
 
+const FINISH_HINT =
+  'Stops using the previous address and port now, without the inference nodes in this list. With none in the list, the change finishes by itself.'
+
 const props = defineProps<{ machine: ControlPlaneMachineEndpoint }>()
+const emit = defineEmits<{ 'finish-change': [] }>()
 
 const setByAdministrator = computed(() => props.machine.control_plane_address_mode === 'manual')
 

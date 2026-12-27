@@ -151,8 +151,11 @@ class ConfigFileAddresses(BaseModel):
 
     node_connect_address: str | None
     api_address: str | None
-    #: NULL for a machine that has not started with a release that reports it.
+    #: NULL for a machine that has not started with a release that reports it, as the
+    #: other ports are.
     api_https_port: int | None
+    #: The port inference nodes dial: NODE_CONNECT_HTTPS_PORT, or the API port.
+    node_connect_https_port: int | None
     admin_address: str | None
     admin_https_port: int | None
 
@@ -172,6 +175,7 @@ def config_file_addresses_of(machine: ControlPlaneNodeRow | None) -> ConfigFileA
             node_connect_address=settings.node_connect_address,
             api_address=settings.api_address,
             api_https_port=settings.api_https_port,
+            node_connect_https_port=settings.node_connect_https_port_in_effect,
             admin_address=settings.admin_address,
             admin_https_port=settings.admin_https_port,
         )
@@ -183,6 +187,7 @@ def config_file_addresses_of(machine: ControlPlaneNodeRow | None) -> ConfigFileA
         ),
         api_address=machine.api_address,
         api_https_port=machine.api_https_port,
+        node_connect_https_port=machine.node_connect_https_port,
         admin_address=machine.admin_address,
         admin_https_port=machine.admin_https_port,
     )
@@ -199,6 +204,7 @@ def reported_config_file_addresses() -> dict[str, object]:
         "control_plane_address": own.node_connect_address,
         "api_address": own.api_address,
         "api_https_port": own.api_https_port,
+        "node_connect_https_port": own.node_connect_https_port,
         "admin_address": own.admin_address,
         "admin_https_port": own.admin_https_port,
     }
@@ -278,13 +284,14 @@ async def every_machine(database_session: AsyncSession) -> list[ControlPlaneNode
 async def inference_port_of(
     database_session: AsyncSession, machine: ControlPlaneNodeRow, address: str
 ) -> int | None:
-    """The inference port inference nodes dial ``address`` of ``machine`` on.
+    """The port inference nodes dial ``address`` of ``machine`` on.
 
-    This machine's is its own setting (``API_HTTPS_PORT``). Another machine's is known
-    from the endpoint row it recorded for the address; None while it has not recorded
-    one yet (it does at its next heartbeat)."""
-    if machine.control_plane_node_id == settings.control_plane_node_id:
-        return settings.api_https_port
+    A machine reports it at every start. One that has not started with a release that
+    reports it is known from the endpoint row it recorded for the address; None while it
+    has not recorded one yet (it does at its next heartbeat)."""
+    reported = config_file_addresses_of(machine).node_connect_https_port
+    if reported is not None:
+        return reported
     return await database_session.scalar(
         select(ControlPlaneEndpointRow.management_port)
         .where(
@@ -340,7 +347,7 @@ async def every_machine_address_in_effect(
                 control_plane_node_id=settings.control_plane_node_id,
                 hostname=socket.gethostname(),
                 in_effect=in_effect,
-                inference_port=settings.api_https_port,
+                inference_port=settings.node_connect_https_port_in_effect,
                 api_address=settings.api_address,
                 admin_address=settings.admin_address,
             )

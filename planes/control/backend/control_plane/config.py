@@ -163,12 +163,18 @@ class Settings(BaseSettings):
     # The host name or IP address of the web UI, in every link the platform builds
     # itself. None: api_address, else the detected LAN address.
     admin_address: str | None = Field(default=None, alias="ADMIN_ADDRESS")
-    # The machine's two published ports (docs/architecture/network-requirements.md,
-    # R2), as clients dial them: the edge proxy's inference port (the inference API
-    # and every inference node connection) and its control plane port (the UI, this
-    # API, MCP). The control plane builds the addresses it shows and sends with them.
+    # The machine's published ports (docs/architecture/network-requirements.md, R2), as
+    # clients dial them: the edge proxy's API port (the inference API, and every
+    # inference node connection unless they have a port of their own) and its control
+    # plane port (the UI, this API, MCP). The control plane builds the addresses it shows
+    # and sends with them.
     api_https_port: int = Field(default=443, ge=1, le=65535, alias="API_HTTPS_PORT")
     admin_https_port: int = Field(default=3443, ge=1, le=65535, alias="ADMIN_HTTPS_PORT")
+    # The port of inference nodes when it is not the API port. None: they share it. Read
+    # node_connect_https_port_in_effect for the port they dial.
+    node_connect_https_port: int | None = Field(
+        default=None, ge=1, le=65535, alias="NODE_CONNECT_HTTPS_PORT"
+    )
     # Where the installer's certificate files (<install directory>/tls/) are mounted
     # read-only, so choosing Installer files on the Configuration page imports them at
     # once. Unset when the deployment mounts none.
@@ -245,6 +251,21 @@ class Settings(BaseSettings):
                 "is a base URL the gateway's routes are appended to"
             )
         return value.rstrip("/")
+
+    @field_validator("node_connect_https_port", mode="before")
+    @classmethod
+    def _blank_node_connect_https_port_is_unset(cls, value: object) -> object:
+        """``NODE_CONNECT_HTTPS_PORT=`` (a compose file's ``${...:-}``) is not set."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def node_connect_https_port_in_effect(self) -> int:
+        """The port inference nodes dial this machine on."""
+        if self.node_connect_https_port is not None:
+            return self.node_connect_https_port
+        return self.api_https_port
 
     @field_validator("api_address", "node_connect_address", "admin_address")
     @classmethod

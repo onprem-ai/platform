@@ -34,7 +34,7 @@ const earlierPublicBaseURL = "API_GATEWAY_PUBLIC_BASE_URL"
 // IP address alone, each with the setting that holds its port.
 var addressPortSettings = map[string]string{
 	"API_ADDRESS":          "API_HTTPS_PORT",
-	"NODE_CONNECT_ADDRESS": "API_HTTPS_PORT",
+	"NODE_CONNECT_ADDRESS": "NODE_CONNECT_HTTPS_PORT",
 	"ADMIN_ADDRESS":        "ADMIN_HTTPS_PORT",
 }
 

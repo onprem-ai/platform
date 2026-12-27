@@ -5,6 +5,18 @@
 
 export const INFERENCE_NODE_ENDPOINTS_PATH = '/api/config/inference-node-endpoints'
 
+/** Ends a machine's change now, without the inference nodes that are still waited for. */
+export const FINISH_ENDPOINT_CHANGE_PATH = '/api/config/inference-node-endpoints/finish-change'
+
+/** The answer of FINISH_ENDPOINT_CHANGE_PATH. */
+export interface FinishedInferenceNodeEndpointChange {
+  control_plane_endpoint: string
+  retired_endpoints: string[]
+  inference_nodes_left_behind: InferenceNodeAddressCheck[]
+  /** To run on the machine of each inference node that stays disconnected. */
+  reconnect_command: string
+}
+
 export type ControlPlaneAddressMode = 'automatic' | 'manual'
 
 /** Whether the inference node's connection to the control plane is up now. */

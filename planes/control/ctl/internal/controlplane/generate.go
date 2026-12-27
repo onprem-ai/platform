@@ -21,6 +21,9 @@ type GeneratedSettings struct {
 	Settings AdministratorConfig
 	// Changed says whether a generated file or the certificate changed.
 	Changed bool
+	// Before and After are the compose file's variables before and after: a
+	// start opens and closes the machine's ports by them.
+	Before, After ComposeEnvironment
 	// Previous holds each generated file's content before, to put back; nil is
 	// a file that did not exist.
 	Previous map[string][]byte
@@ -72,11 +75,13 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 	if err != nil {
 		return result, err
 	}
+	result.Before = environment
 	if found {
 		if err := settings.ApplyToCompose(&environment); err != nil {
 			return result, err
 		}
 	}
+	result.After = environment
 	if err := m.ensureMachineTrustStoreAbsentDirectory(layout); err != nil {
 		return result, err
 	}
@@ -152,18 +157,12 @@ func (m Machine) ComposeEnvironmentFor(layout Layout, onTheMachine bool) (Compos
 	if err != nil {
 		return ComposeEnvironment{}, err
 	}
-	port := func(name string, fallback int) int {
-		if number, err := strconv.Atoi(previous[name]); err == nil && number >= 1 && number <= 65535 {
-			return number
-		}
-		return fallback
-	}
 	environment := ComposeEnvironment{
 		InstallDirectory:   layout.Directory,
 		DataDirectory:      layout.Home(),
 		SoftwareReleaseURL: DefaultSoftwareReleaseURL,
-		APIHTTPSPort:       port("API_HTTPS_PORT", DefaultAPIHTTPSPort),
-		AdminHTTPSPort:     port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort),
+		APIHTTPSPort:       portOr(previous["API_HTTPS_PORT"], DefaultAPIHTTPSPort),
+		AdminHTTPSPort:     portOr(previous["ADMIN_HTTPS_PORT"], DefaultAdminHTTPSPort),
 		ContainerEngine:    engineInUse,
 	}
 	if value := strings.TrimRight(previous["SOFTWARE_RELEASE_URL"], "/"); value != "" {
@@ -183,6 +182,14 @@ func (m Machine) ComposeEnvironmentFor(layout Layout, onTheMachine bool) (Compos
 		}
 	}
 	return environment, nil
+}
+
+// portOr is the port text gives, or fallback when it gives none.
+func portOr(text string, fallback int) int {
+	if number, err := strconv.Atoi(text); err == nil && number >= 1 && number <= 65535 {
+		return number
+	}
+	return fallback
 }
 
 // WriteComposeEnvironment writes config.generated.env whole
@@ -290,6 +297,18 @@ func ConfigFileRefusal(err error) error {
 		fmt.Sprintf("The config file %s was not applied. Nothing was changed.", refusal.Path), refusal))
 }
 
+// NewInstallRefusal is ConfigFileRefusal on a machine without a control plane,
+// where there is nothing to apply the file to.
+func NewInstallRefusal(err error) error {
+	var refusal *ConfigFileError
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return Expected("config-file-invalid", configFileMessageWith(
+		fmt.Sprintf("The control plane was not installed: the config file %s cannot be used. Nothing was changed.", refusal.Path), refusal,
+		"Run the install again."))
+}
+
 // configFileNotAppliedAtStart is the message of a start that a config file
 // with a mistake did not stop.
 func configFileNotAppliedAtStart(refusal *ConfigFileError) error {
@@ -298,9 +317,13 @@ func configFileNotAppliedAtStart(refusal *ConfigFileError) error {
 }
 
 func configFileMessage(what string, refusal *ConfigFileError) string {
+	return configFileMessageWith(what, refusal, "Run sudo onprem-ai-ctl config apply.")
+}
+
+func configFileMessageWith(what string, refusal *ConfigFileError, lastStep string) string {
 	message := what + "\nCause:\n"
 	for _, mistake := range refusal.Mistakes {
 		message += "  - " + mistake + "\n"
 	}
-	return message + fmt.Sprintf("Fix:\n  1. Correct the lines above in %s.\n  2. Run sudo onprem-ai-ctl config apply.", refusal.Path)
+	return message + fmt.Sprintf("Fix:\n  1. Correct the lines above in %s.\n  2. %s", refusal.Path, lastStep)
 }

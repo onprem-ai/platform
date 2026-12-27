@@ -29,7 +29,7 @@ Two published ports, each changeable:
 
 | Setting | Default | Carries | The edge proxy (nginx) |
 |---|---|---|---|
-| Inference port (`API_HTTPS_PORT`) | 443 | The LLM inference API (OpenAI and Anthropic compatible), and every inference node connection: joining, management stream, file transfer, leaving, inference API tunnel, metrics writes | Decrypts the outer TLS and routes by path (R5) |
+| Inference port (`API_HTTPS_PORT`) | 443 | The LLM inference API (OpenAI and Anthropic compatible), and, without a port of their own, every inference node connection: joining, management stream, file transfer, leaving, inference API tunnel, metrics writes | Decrypts the outer TLS and routes by path (R5) |
 | Control plane port (`ADMIN_HTTPS_PORT`) | 3443 | Admin UI, the control-plane API, MCP | Decrypts (HTTPS) |
 
 - Telling the connections on the inference port apart works with plain IPs (R1): the
@@ -40,9 +40,18 @@ Two published ports, each changeable:
   the inference API, and so it can be firewalled to admin networks alone.
 - Port 8450 is not reused: it is the inference API's port today, and reusing it for the
   control plane would silently change what existing client URLs reach.
+- **Inference nodes can have a port of their own** (`NODE_CONNECT_HTTPS_PORT`; without
+  it they use the inference port). It is a third published port that carries their
+  connections and no inference API, and the inference port then refuses them. An operator
+  can so open the two to different networks. It works with plain IPs like the inference
+  port (R1): the port tells them apart, never a name.
+- **While the port for inference nodes changes, the previous one stays open** until every
+  inference node uses the new one
+  ([`control-plane-address.md`](control-plane-address.md), The previous port stays open
+  during the change).
 - Nothing else is published.
 
-### Every connection on the two ports
+### Every connection on the ports
 
 | Port | Traffic | Path (prefix) | Goes to |
 |---|---|---|---|
@@ -204,8 +213,8 @@ and only the endpoint and the edge proxy reach the services.
   name belongs to. The router never decrypts; each control plane's edge proxy does
   (R5). Behind such a router every control plane is reached by its DNS name.
 - One setting per port in the config file, both empty by default, names the router:
-  `API_TRUSTED_PROXY_ADDRESSES` for the inference port and
-  `ADMIN_TRUSTED_PROXY_ADDRESSES` for the control plane port (IP addresses or CIDR
+  `API_TRUSTED_PROXY_ADDRESSES` for the inference port and a separate port for inference
+  nodes, and `ADMIN_TRUSTED_PROXY_ADDRESSES` for the control plane port (IP addresses or CIDR
   ranges). Set, every connection on that port must open with a PROXY protocol header (so
   it must arrive through the router), and the original client address in that header is
   believed only from the listed addresses; the control plane and the API gateway then
@@ -222,9 +231,10 @@ and only the endpoint and the edge proxy reach the services.
 
 ## Where each requirement stands
 
-- **Built on the control plane:** the two ports (R2; `API_HTTPS_PORT`,
-  `ADMIN_HTTPS_PORT`, settings of `/etc/onprem-ai/control-plane/config.env`, and the
-  render gate refuses any other published port), TLS termination and routing by path on
+- **Built on the control plane:** the ports (R2; `API_HTTPS_PORT`, `ADMIN_HTTPS_PORT` and
+  the optional `NODE_CONNECT_HTTPS_PORT`, settings of
+  `/etc/onprem-ai/control-plane/config.env`, and the render gate refuses any other
+  published port), TLS termination and routing by path on
   the inference port, the inference node transport endpoint and its certificate check
   (R2, R5), the shared-router switch (R12), one site per port (R3, asserted by
   `dev/gates.sh control-plane-edge` and the frontend's `edgeRouting.test.ts`), TLS 1.3
@@ -235,11 +245,13 @@ and only the endpoint and the edge proxy reach the services.
   (`control_plane/edge_certificate_writer.py`) issues the edge's certificates for them
   and follows them when they change; DNS names stay optional (R1): an administrator adds
   one, or a virtual IP, under Configuration → Security → Certificates, Edit names. Each
-  machine's address for inference nodes is its own setting (`NODE_CONNECT_ADDRESS`), and
-  each machine announces its own address on its inference port in the topology (R6); the
+  machine's address and port for inference nodes are its own settings
+  (`NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT`), and each machine announces its own
+  in the topology (R6); the
   install command names every machine's address, the port only when it is not 443, an
-  IPv6 address bracketed. A changed address is announced beside the previous one, and
-  both are in that machine's certificates, until every inference node that is not
+  IPv6 address bracketed. A changed address or port is announced beside the previous one,
+  both addresses are in that machine's certificates and both ports are open, until every
+  inference node that is not
   removed reports it reaches the new one; with no inference node registered the previous
   one is retired at once ([`control-plane-address.md`](control-plane-address.md)). The
   edge is `planes/control/frontend/edge/nginx.conf`, the same in development and

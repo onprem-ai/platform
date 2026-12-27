@@ -16,7 +16,10 @@ before they have proven they can reach the new one
    passed check of the new address, connected or not: a node that is offline would
    otherwise lose the only address it knows. Until then the address change lists the
    nodes it waits for, each with its connection, its check of the new address and the
-   addresses it can reach.
+   addresses it can reach. An administrator can finish the change without them
+   (``finish_address_change``).
+
+An address here is a host and a port: a changed port is changed the same way.
 
 The rows are the record: nothing here is held in memory, so any control-plane backend
 instance can take the next step.
@@ -35,6 +38,7 @@ from control_plane.config import settings
 from control_plane.inference_node_liveness import connection_status_of_inference_node
 from control_plane.models import (
     ControlPlaneEndpointRow,
+    ControlPlaneNodeRow,
     ControlPlaneTopologyRow,
     InferenceNodeRow,
 )
@@ -260,7 +264,11 @@ async def read_address_change(
     machine_id = (
         control_plane_node_id if control_plane_node_id is not None else settings.control_plane_node_id
     )
-    port = management_port if management_port is not None else settings.api_https_port
+    port = (
+        management_port
+        if management_port is not None
+        else settings.node_connect_https_port_in_effect
+    )
     rows = (
         await database_session.scalars(
             select(ControlPlaneEndpointRow).where(
@@ -314,19 +322,77 @@ async def retire_previous_endpoints_when_reached(
     not removed has reported a passed check of the address in effect; answers whether
     anything was retired (the topology revision then advances). The caller commits.
 
-    Only the machine itself retires its rows (at its heartbeat or a save it handles):
-    the rows name its inference port, and its edge certificates follow them."""
+    Only the machine itself retires its rows this way, at its heartbeat: it knows its
+    port, and its edge certificates follow the rows."""
     change = await read_address_change(database_session, management_address)
-    if change is None or change.waiting_for_inference_nodes:
+    if change is None or change.waiting_for_inference_nodes or management_address is None:
         return False
+    return await _retire_other_endpoints(
+        database_session,
+        settings.control_plane_node_id,
+        management_address,
+        settings.node_connect_https_port_in_effect,
+    )
+
+
+class InferenceNodesNotNamedError(Exception):
+    """The change still waits for inference nodes that the caller did not name."""
+
+    def __init__(self, not_named: list[InferenceNodeAddressCheck]) -> None:
+        super().__init__(", ".join(node.display_name for node in not_named))
+        self.not_named = not_named
+
+
+async def finish_address_change(
+    database_session: AsyncSession,
+    machine: ControlPlaneNodeRow,
+    management_address: str,
+    management_port: int,
+    leave_behind_inference_node_ids: list[uuid.UUID],
+) -> ControlPlaneAddressChange | None:
+    """Finish ``machine``'s address change without the inference nodes named: retire its
+    previous endpoint rows now. Answers the change as it was, or None when none was in
+    progress. The caller commits.
+
+    Every inference node the change still waits for must be named, so a node that went
+    offline a moment ago is never cut off unseen: InferenceNodesNotNamedError otherwise."""
+    change = await read_address_change(
+        database_session,
+        management_address,
+        control_plane_node_id=machine.control_plane_node_id,
+        management_port=management_port,
+    )
+    if change is None:
+        return None
+    not_named = [
+        node
+        for node in change.waiting_for_inference_nodes
+        if node.inference_node_id not in leave_behind_inference_node_ids
+    ]
+    if not_named:
+        raise InferenceNodesNotNamedError(not_named)
+    await _retire_other_endpoints(
+        database_session, machine.control_plane_node_id, management_address, management_port
+    )
+    return change
+
+
+async def _retire_other_endpoints(
+    database_session: AsyncSession,
+    control_plane_node_id: uuid.UUID,
+    management_address: str,
+    management_port: int,
+) -> bool:
+    """Retire every enabled endpoint row of the machine but the one in effect, and advance
+    the topology revision. The caller commits."""
     current_time = datetime.now(UTC)
     retired = await database_session.execute(
         update(ControlPlaneEndpointRow)
         .where(
-            ControlPlaneEndpointRow.control_plane_node_id == settings.control_plane_node_id,
+            ControlPlaneEndpointRow.control_plane_node_id == control_plane_node_id,
             ControlPlaneEndpointRow.enabled.is_(True),
             (ControlPlaneEndpointRow.management_address != management_address)
-            | (ControlPlaneEndpointRow.management_port != settings.api_https_port),
+            | (ControlPlaneEndpointRow.management_port != management_port),
         )
         .values(enabled=False, updated_at=current_time)
     )

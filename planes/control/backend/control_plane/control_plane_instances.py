@@ -37,21 +37,21 @@ logger = logging.getLogger("uvicorn.error")
 async def _reconcile_management_endpoint_rows(
     database_session: AsyncSession, management_address: str, current_time: datetime
 ) -> bool:
-    """Enable this machine's (address, inference port) endpoint row and report whether
+    """Enable this machine's (address, node connect port) endpoint row and report whether
     anything changed. This machine's other enabled rows stay enabled: they are retired
     only once every inference node that is not removed reaches the new address
     (``control_plane.control_plane_address_change``), so a node never loses the address
-    it uses before it has proven it can reach the new one. The port is the machine's
-    inference port (``API_HTTPS_PORT``, default 443), where its edge proxy terminates
-    every inference node connection and routes it by path.
+    it uses before it has proven it can reach the new one. The port is the one inference
+    nodes dial this machine on: ``NODE_CONNECT_HTTPS_PORT``, or the API port.
     """
+    port = settings.node_connect_https_port_in_effect
     control_plane_endpoint = (
         await database_session.scalars(
             select(ControlPlaneEndpointRow).where(
                 ControlPlaneEndpointRow.control_plane_node_id
                 == settings.control_plane_node_id,
                 ControlPlaneEndpointRow.management_address == management_address,
-                ControlPlaneEndpointRow.management_port == settings.api_https_port,
+                ControlPlaneEndpointRow.management_port == port,
             )
         )
     ).one_or_none()
@@ -60,7 +60,7 @@ async def _reconcile_management_endpoint_rows(
             ControlPlaneEndpointRow(
                 control_plane_node_id=settings.control_plane_node_id,
                 management_address=management_address,
-                management_port=settings.api_https_port,
+                management_port=port,
                 enabled=True,
                 updated_at=current_time,
             )
@@ -79,7 +79,7 @@ async def set_control_plane_address_endpoint(
     """Record the control-plane address for inference nodes in effect on the topology.
 
     Called when the address in effect may have changed (this machine's detected network
-    address moved): it enables this machine's (address, inference port) endpoint row
+    address moved): it enables this machine's (address, node connect port) endpoint row
     beside the ones the nodes use now, which are retired once every inference node that
     is not removed reaches it (``control_plane.control_plane_address_change``). The
     topology revision advances when anything changed, and connected nodes learn the new

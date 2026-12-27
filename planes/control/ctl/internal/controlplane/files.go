@@ -32,6 +32,9 @@ type Machine struct {
 	// run the steps only a Linux machine takes (the container engine's
 	// certs.d files) on any machine.
 	OperatingSystem string
+	// PortHolder says which program listens on a port of this machine; nil
+	// asks the system, and a scratch machine (Root) has none.
+	PortHolder func(port int) (holder string, taken bool)
 }
 
 // operatingSystem is the operating system the machine runs.
@@ -474,13 +477,22 @@ type ComposeEnvironment struct {
 	// container-admission-control hands to the update job. onprem-ai-ctl gives
 	// compose the same value on every command (engine.Command.DataFolder); the
 	// line is for the files of a release before.
-	DataDirectory       string
-	SoftwareReleaseURL  string
-	APIHTTPSPort        int
-	AdminHTTPSPort      int
-	UpdateJobExtraHosts string
-	APITrustedProxies   string
-	AdminTrustedProxies string
+	DataDirectory      string
+	SoftwareReleaseURL string
+	APIHTTPSPort       int
+	AdminHTTPSPort     int
+	// NodeConnectHTTPSPort is the port of inference nodes when it is not the
+	// API port; 0 when they share it.
+	NodeConnectHTTPSPort int
+	// PreviousNodeConnectHTTPSPort is the port inference nodes connected to
+	// before the last change, until every one of them has moved; 0 when none
+	// has to move. PreviousNodeConnectPortListener is the listener that keeps
+	// it open; 0 when the edge proxy's own service publishes the port still.
+	PreviousNodeConnectHTTPSPort    int
+	PreviousNodeConnectPortListener int
+	UpdateJobExtraHosts             string
+	APITrustedProxies               string
+	AdminTrustedProxies             string
 	// HTTPSProxy and NoProxy are the forward proxy this machine's control
 	// plane reaches the internet through, HTTPS_PROXY and NO_PROXY: the
 	// config file's values, or on a machine without the file the ones kept
@@ -514,6 +526,13 @@ type ComposeEnvironment struct {
 // file.
 const TrustedCertificateAuthoritiesDirectoryVariable = "TRUSTED_CERTIFICATE_AUTHORITIES_DIRECTORY"
 
+// The compose file's variables for the port inference nodes connected to before
+// a change (node_port.go). They are the platform's own, never a setting.
+const (
+	previousNodeConnectHTTPSPortVariable    = "PREVIOUS_NODE_CONNECT_HTTPS_PORT"
+	previousNodeConnectPortListenerVariable = "PREVIOUS_NODE_CONNECT_PORT_LISTENER"
+)
+
 // Render is the .env content.
 func (e ComposeEnvironment) Render() []byte {
 	content := fmt.Appendf(nil, `CONTROL_PLANE_INSTALL_DIRECTORY=%s
@@ -528,6 +547,20 @@ CONTAINER_ENGINE=%s
 CONTAINER_ENGINE_SOCKET=%s
 `, e.InstallDirectory, e.DataDirectory, e.SoftwareReleaseURL, e.UpdateJobExtraHosts, e.APITrustedProxies,
 		e.AdminTrustedProxies, e.APIHTTPSPort, e.AdminHTTPSPort, e.engineName(), e.ContainerEngine.HostSocket())
+	for _, port := range []struct {
+		variable string
+		number   int
+	}{
+		{"NODE_CONNECT_HTTPS_PORT", e.NodeConnectHTTPSPort},
+		{previousNodeConnectHTTPSPortVariable, e.PreviousNodeConnectHTTPSPort},
+		{previousNodeConnectPortListenerVariable, e.PreviousNodeConnectPortListener},
+	} {
+		// Written only when set: a service of the compose file runs when its
+		// variable has a value.
+		if port.number != 0 {
+			content = fmt.Appendf(content, "%s=%d\n", port.variable, port.number)
+		}
+	}
 	if e.TrustedCertificateAuthoritiesDirectory != "" {
 		content = fmt.Appendf(content, "%s=%s\n", TrustedCertificateAuthoritiesDirectoryVariable, e.TrustedCertificateAuthoritiesDirectory)
 	}
@@ -569,6 +602,9 @@ func (e ComposeEnvironment) engineName() string {
 
 // KeepMachineValues carries the machine's own values over from the previous .env.
 func (e *ComposeEnvironment) KeepMachineValues(previous map[string]string) {
+	e.NodeConnectHTTPSPort = portOr(previous["NODE_CONNECT_HTTPS_PORT"], 0)
+	e.PreviousNodeConnectHTTPSPort = portOr(previous[previousNodeConnectHTTPSPortVariable], 0)
+	e.PreviousNodeConnectPortListener = portOr(previous[previousNodeConnectPortListenerVariable], 0)
 	e.UpdateJobExtraHosts = previous["UPDATE_JOB_EXTRA_HOSTS"]
 	e.APITrustedProxies = previous["API_TRUSTED_PROXY_ADDRESSES"]
 	if e.APITrustedProxies == "" {

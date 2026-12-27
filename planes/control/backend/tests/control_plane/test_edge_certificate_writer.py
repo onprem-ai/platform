@@ -39,6 +39,7 @@ from control_plane.edge_certificate_writer import (
     revoked_inference_node_serials_map,
 )
 from control_plane import edge_certificate_writer
+from control_plane.edge_node_connections_conf import API_PORT_INFERENCE_NODES_FILE
 from control_plane.edge_tls_policy import POLICY_FILE
 from control_plane.machine_addresses import MachineAddressesUnavailable
 from control_plane.models import ControlPlaneNodeRow, ControlPlaneSettingsRow, IssuedCertificateRow
@@ -129,6 +130,7 @@ async def test_it_writes_two_certificates_naming_the_machines_ip_addresses(
             TRUST_BUNDLE_FILE,
             REVOKED_INFERENCE_NODE_SERIALS_FILE,
             *POLICY_FILE.values(),
+            API_PORT_INFERENCE_NODES_FILE,
             READY_FILE,
         ]
     )
@@ -420,6 +422,24 @@ async def test_additional_names_reach_both_certificates_and_replace_them(
     # The two reissued certificates revoked the ones they replaced; the transport
     # endpoint's names no address and was not reissued.
     assert len(valid) == len(WRITTEN_ENDPOINTS)
+
+
+@pytest.mark.asyncio
+async def test_a_port_of_their_own_makes_the_api_port_refuse_inference_nodes(
+    session_factory, directory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edge proxy hears of it like of a new certificate: a file and a reload. The
+    refusal names the port inference nodes connect to."""
+    writer = EdgeCertificateWriter(session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES))
+    assert await writer.write_once() is True
+    rule = directory / API_PORT_INFERENCE_NODES_FILE
+    assert "return" not in rule.read_text(encoding="ascii")
+
+    monkeypatch.setattr(settings, "node_connect_https_port", 8444)
+    assert await writer.write_once() is True
+    assert "if ($server_port = 443)" in rule.read_text(encoding="ascii")
+    assert "Inference nodes connect to port 8444" in rule.read_text(encoding="ascii")
+    assert await writer.write_once() is False
 
 
 @pytest.mark.asyncio

@@ -100,8 +100,8 @@ path given), never replacing a file.
    `onprem-ai-ctl install` the digest of the release manifest it checked
    (`--release-manifest-sha256`), and no release.
 4. **The program installs itself, and only itself.** `onprem-ai-ctl install` takes no
-   release and no setting as an option: its options are `--container-engine` and
-   `--release-manifest-sha256`.
+   release as an option. Its options are settings of this machine (below, Settings at an
+   install), `--container-engine` and `--release-manifest-sha256`.
 
 The release is chosen in one place, `install.sh`: `--release X.Y.Z`, the release
 server's answer, or the installed release. The script then downloads the program of
@@ -151,7 +151,8 @@ failed answer of the release server stops the install with that answer.
 machine: `onprem-ai-ctl install`, then `onprem-ai-ctl join-token` (run as root, it
 prints a join token for this machine's inference node into a file written under
 `umask 077`), then `onprem-ai-node install` against `127.0.0.1` with that file
-(`--join-token-file`). `install.sh node` and `install.sh control-plane` install one
+(`--join-token-file`), on the port for inference nodes that
+`onprem-ai-ctl config show --json` names. `install.sh node` and `install.sh control-plane` install one
 plane. `onprem-ai-ctl` never installs an inference node.
 
 ## Where a setting lives

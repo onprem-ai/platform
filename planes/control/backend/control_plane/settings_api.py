@@ -28,10 +28,13 @@ from control_plane.permissions import Permission
 from control_plane.config import settings
 from control_plane.control_plane_address_change import (
     ControlPlaneAddressChange,
+    InferenceNodeAddressCheck,
+    InferenceNodesNotNamedError,
+    finish_address_change,
     node_endpoint,
     read_address_change,
 )
-from control_plane.control_plane_addresses import api_url
+from control_plane.control_plane_addresses import api_url, host_with_port
 from control_plane.database import get_session
 from control_plane.error_detail import ErrorDetailView
 from control_plane.error_reports import record_error_report
@@ -252,8 +255,8 @@ async def update_system_config(
 # The node-facing endpoints: the address inference nodes use to reach each control-plane
 # machine, decided in control_plane.control_plane_address (NODE_CONNECT_ADDRESS of the
 # machine's config file, or its detected network address), and pushed to every node on
-# the topology. Every inference node connection goes to a machine's address on its
-# inference port (control_plane.control_plane_addresses).
+# the topology. Every inference node connection goes to a machine's address on
+# NODE_CONNECT_HTTPS_PORT, or on its API port (control_plane.control_plane_addresses).
 # --------------------------------------------------------------------------------------
 
 
@@ -285,16 +288,18 @@ class ControlPlaneMachineEndpoint(BaseModel):
         description=(
             "host:port every inference node connection to this machine dials (the "
             "management stream, file transfers, the inference API tunnel, metrics), the "
-            "port always named, as inference nodes report the endpoints they use. Null "
+            "port always named, as inference nodes report the endpoints they use. The port "
+            "is NODE_CONNECT_HTTPS_PORT of the machine's config file, else its API port. Null "
             "while there is no address in effect, or while the machine has not "
             "announced a new address yet (it does within 10 seconds)."
         )
     )
-    #: An address change in progress on this machine: the addresses still announced
-    #: beside the one in effect, and the inference nodes (every one that is not
-    #: removed, connected or not) that have not reported a passed check of the new
-    #: one. The previous addresses are retired, from the topology and the machine's
-    #: certificates, once that list is empty. NULL when only the address in effect is
+    #: A change of the address or its port in progress on this machine: the endpoints
+    #: still announced beside the one in effect, and the inference nodes (every one that
+    #: is not removed, connected or not) that have not reported a passed check of the new
+    #: one. The previous endpoints are retired, from the topology and the machine's
+    #: certificates, once that list is empty, or when an administrator finishes the change
+    #: without those nodes (finish-change). NULL when only the endpoint in effect is
     #: announced.
     address_change: ControlPlaneAddressChange | None
     control_plane_address_warning: str | None = Field(
@@ -457,6 +462,149 @@ async def announce_desired_state_change_to_every_inference_node(
     ).all()
     for inference_node_id in inference_node_ids:
         await announce_desired_state_change(request, inference_node_id)
+
+
+class FinishInferenceNodeEndpointChange(BaseModel):
+    """Which machine's change to finish, and the inference nodes to leave behind."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    control_plane_node_id: uuid.UUID = Field(
+        description="The control-plane machine, from GET /api/config/inference-node-endpoints."
+    )
+    leave_behind_inference_node_ids: list[uuid.UUID] = Field(
+        max_length=10_000,
+        description=(
+            "Every inference node of address_change.waiting_for_inference_nodes. Each one "
+            "that does not know the new endpoint stays disconnected until someone runs "
+            "reconnect_command on its machine. Empty when the change waits for none; an id "
+            "the change does not wait for has no effect."
+        ),
+    )
+
+
+class FinishedInferenceNodeEndpointChange(BaseModel):
+    """The change is finished: only the new endpoint is announced."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    control_plane_endpoint: str = Field(description="host:port, the only one announced now.")
+    retired_endpoints: list[str] = Field(
+        description=(
+            "host:port of each previous endpoint: no longer announced, and removed from the "
+            "machine's certificates. A previous port closes within 5 minutes."
+        )
+    )
+    inference_nodes_left_behind: list[InferenceNodeAddressCheck] = Field(
+        description=(
+            "The inference nodes that had not reached the new endpoint. They keep their "
+            "registration and their models."
+        )
+    )
+    reconnect_command: str = Field(
+        description="Run on the machine of each inference node that stays disconnected."
+    )
+
+
+@config_router.post(
+    "/inference-node-endpoints/finish-change",
+    **admin_ui(audited("settings.inference-node-endpoints.finish-change")),
+)
+async def finish_inference_node_endpoint_change(
+    body: FinishInferenceNodeEndpointChange,
+    request: Request,
+    _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> FinishedInferenceNodeEndpointChange:
+    """Finish a machine's address or port change now, without the inference nodes that
+    have not reached the new endpoint. The previous endpoint stops working for them.
+
+    A change finishes by itself once every inference node has moved: call this only for
+    nodes that will not come back by themselves. Leaving one behind disconnects it; its
+    models stop serving through the control plane until it is connected again. Refused with
+    409 when the change waits for a node that leave_behind_inference_node_ids does not
+    name, or when no change is in progress. Cannot be undone.
+    """
+    machine = await session.get(ControlPlaneNodeRow, body.control_plane_node_id)
+    if machine is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"There is no control-plane machine {body.control_plane_node_id}. "
+                "GET /api/config/inference-node-endpoints lists every one."
+            ),
+        )
+    address = address_in_effect_of(machine).address
+    port = await inference_port_of(session, machine, address) if address is not None else None
+    if address is None or port is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{machine.hostname} has no address for inference nodes now, so no change of "
+                "it can be finished. Nothing was changed."
+            ),
+        )
+    try:
+        change = await finish_address_change(
+            session, machine, address, port, body.leave_behind_inference_node_ids
+        )
+    except InferenceNodesNotNamedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=_not_named_detail(exc.not_named)
+        ) from exc
+    if change is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"No change is in progress on {machine.hostname}: inference nodes use only "
+                f"{node_endpoint(address, port)}. Nothing was changed."
+            ),
+        )
+    left_behind = change.waiting_for_inference_nodes
+    # The audit record joins this transaction.
+    await record_audit(
+        session,
+        action="settings.inference-node-endpoints.finish-change",
+        trigger=AuditTrigger(
+            kind="api",
+            context={
+                "method": "POST",
+                "route": "/api/config/inference-node-endpoints/finish-change",
+                "request_id": str(uuid.uuid4()),
+            },
+        ),
+        actor=UserActor.of(_user),
+        parameters={
+            "control_plane_machine": machine.hostname,
+            "control_plane_endpoint": change.new_endpoint,
+            "retired_endpoints": change.previous_endpoints,
+            "inference_nodes_left_behind": [node.display_name for node in left_behind],
+        },
+        outcome="succeeded",
+    )
+    await session.commit()
+    await announce_desired_state_change_to_every_inference_node(request, session)
+    return FinishedInferenceNodeEndpointChange(
+        control_plane_endpoint=change.new_endpoint,
+        retired_endpoints=change.previous_endpoints,
+        inference_nodes_left_behind=left_behind,
+        reconnect_command=(
+            f"sudo onprem-ai-node connect --control-plane-addresses {host_with_port(address, port)}"
+        ),
+    )
+
+
+def _not_named_detail(not_named: list[InferenceNodeAddressCheck]) -> str:
+    shown = ", ".join(
+        f"{node.display_name} ({node.inference_node_id}, connection {node.connection_status})"
+        for node in not_named[:10]
+    )
+    more = f", and {len(not_named) - 10} more" if len(not_named) > 10 else ""
+    return (
+        f"The change still waits for inference nodes that were not named: {shown}{more}. "
+        "Nothing was changed. Wait until they have moved, or name them in "
+        "leave_behind_inference_node_ids too: they are then disconnected."
+    )
 
 
 class BetaFeatureView(BaseModel):

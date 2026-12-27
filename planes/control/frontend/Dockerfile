@@ -68,8 +68,9 @@ RUN chmod 644 /etc/nginx/nginx.conf /etc/nginx/edge/control-plane-ui.conf \
 # without a capability.
 USER 1000:1000
 
-# 443: the inference port. 3443: the control plane port.
-EXPOSE 443 3443
+# 443: the API port. 444: the port for inference nodes alone. 3443: the control
+# plane port.
+EXPOSE 443 444 3443
 
 # nginx in the foreground, reloaded whenever the certificate writer delivers new
 # certificates or new revocations. The entrypoint first renders each port's

@@ -109,7 +109,11 @@ once on the machine.
      service (PostgreSQL, Redis, object storage, metrics) is reported, never restarted
      for its health: a restart during a long checkpoint turns slowness into an outage;
    - drift (a hand-edited `compose.yaml` or generated file) is reported, never applied
-     outside `install` or `update`.
+     outside `install` or `update`;
+   - a previous port that is still open for inference nodes is closed when they have all
+     moved: every two minutes the keeper asks the control plane
+     ([control-plane-address.md](control-plane-address.md), The previous port stays open
+     during the change).
 3. **It reports, it does not hide.** Each repair is a line in the journal and in
    `status`. After three repairs of one service within 15 minutes it writes one error
    report for the streak and backs off: it retries that service after 15 minutes, then

@@ -51,13 +51,15 @@ without a port.
 | `--api-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address API clients use | This machine's own addresses, detected |
 | `--api-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | The port for API clients and inference nodes. This machine listens on it, so a router in front forwards it unchanged | 443 |
 | `--node-connect-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address inference nodes connect to on this machine | This machine's own address, detected |
+| `--node-connect-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | A port of its own for inference nodes. The API's port then takes none | The API's port |
 | `--admin-address HOST` | `install.sh`, `onprem-ai-ctl install`, `recovery sign-in-link` | The address of the web UI, the control plane API and MCP, in every link the platform makes | The API address, else this machine's own |
 | `--admin-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | Their port | 3443 |
 | `--control-plane-addresses HOST[:PORT],...` | `install.sh`, `onprem-ai-node install`, `connect` | The control-plane machines an inference node connects to, one or several | Port 443 |
 | `--software-release-url URL` | every installer, `onprem-ai-ctl update` | Where the platform's own programs and release manifests come from. Kept for updates. License checks, model weights and Docker images do not use it | `https://get.onprem.ai` |
 
 `install.sh` without a word installs both planes on one machine; its inference node connects
-to `127.0.0.1` on the control plane's `API_HTTPS_PORT`.
+to `127.0.0.1` on the control plane's port for inference nodes (`NODE_CONNECT_HTTPS_PORT`,
+else `API_HTTPS_PORT`).
 
 ## onprem-ai-node
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -195,9 +196,15 @@ type Keeper struct {
 	// BootID names the current start of the machine: another value after each
 	// one, empty where the system names none (macOS). nil reads Linux's.
 	BootID func() (string, error)
+	// Firewall lets the published ports in where the engine does not; nil
+	// leaves the machine's firewall alone.
+	Firewall Firewall
 
 	state  *KeeperState
 	loaded bool
+	// nextNodePortCheck is when the port inference nodes used before a change
+	// is looked at again.
+	nextNodePortCheck time.Time
 }
 
 // KeeperFailure is one failure the keeper reports: a service it could not keep
@@ -413,7 +420,7 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	}
 	k.log("Starting the control plane %s.", release)
 	start := settingsStart{
-		installer: Installer{Layout: k.Layout, Machine: k.Machine, Stack: k.Stack, Say: k.log},
+		installer: k.installer(),
 		start: func(context.Context) error {
 			return k.call(KeeperCallTimeout, func(ctx context.Context) error {
 				return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
@@ -424,7 +431,11 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	if err != nil {
 		return fmt.Errorf("the control plane %s did not become healthy: %w", release, err)
 	}
-	for _, failure := range []error{notApplied, notHealthy} {
+	var portsNotFollowed error
+	if notHealthy == nil {
+		portsNotFollowed = start.installer.followPorts(context.WithoutCancel(ctx), generated)
+	}
+	for _, failure := range []error{notApplied, notHealthy, portsNotFollowed} {
 		var reason *Failure
 		if errors.As(failure, &reason) {
 			k.fail(KeeperFailure{Service: StackService, Code: reason.Code, Message: reason.Message, Diagnostics: reason.Diagnostics})
@@ -432,6 +443,29 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	}
 	k.log("The control plane %s is running.", release)
 	return nil
+}
+
+func (k *Keeper) installer() Installer {
+	return Installer{Layout: k.Layout, Machine: k.Machine, Stack: k.Stack, Firewall: k.Firewall, Say: k.log}
+}
+
+// followNodePortChange closes the port inference nodes used before a change once
+// every one of them has moved, or an administrator finished the change without
+// the others. A control plane that cannot answer now is asked again later.
+func (k *Keeper) followNodePortChange(now time.Time) {
+	environment, err := k.Machine.ComposeEnvironmentFor(k.Layout, true)
+	if err == nil && (environment.PreviousNodeConnectHTTPSPort == 0 || now.Before(k.nextNodePortCheck)) {
+		return
+	}
+	k.nextNodePortCheck = now.Add(NodePortCheckInterval)
+	if err == nil {
+		err = k.call(ServiceStartTimeout+time.Minute, k.installer().closePreviousNodePort)
+	}
+	if err != nil {
+		k.fail(KeeperFailure{Service: PreviousNodeConnectPortService, Code: "previous-node-port-not-closed", Message: fmt.Sprintf(
+			"The port that inference nodes used before the last change stays open for now (%s). It is tried again every %s; nothing is to be done unless this stays.",
+			errorreportsCrop(err.Error(), 600), words(NodePortCheckInterval))})
+	}
 }
 
 // runningState is how much of the installed release runs.
@@ -592,6 +626,11 @@ func (k *Keeper) Round(ctx context.Context) (KeeperState, error) {
 	}
 	state.Activity = "kept"
 	k.repair(ctx, state, services, now)
+	if slices.ContainsFunc(services, func(service engine.ServiceState) bool {
+		return service.Service == "backend" && serviceView{ServiceState: service}.healthy()
+	}) {
+		k.followNodePortChange(now)
+	}
 	state.Recent = recentRepairs(state.Recent, now)
 	return *state, nil
 }
@@ -708,17 +747,31 @@ func (k *Keeper) repairStack(state *KeeperState, down []string, now time.Time) {
 // definition is what the release says of one service.
 type definition struct {
 	longRunning bool
-	dependsOn   []string
+	// onlyWith is the compose file's variable without which the service has no
+	// container (replicas: "0${NAME:+1}"); empty for a service that always runs.
+	onlyWith  string
+	dependsOn []string
 }
 
-// releaseServices reads the installed release's services: whether each runs
-// all the time (its restart policy is not "no") and what it depends on.
+// releaseServices reads the installed release's services that this machine's
+// settings switch on: whether each runs all the time (its restart policy is not
+// "no") and what it depends on.
 func (k *Keeper) releaseServices() (map[string]definition, error) {
 	content, err := k.Machine.ReadFile(k.Layout.ComposeFile())
 	if err != nil {
 		return nil, fmt.Errorf("could not read %s: %w", k.Layout.ComposeFile(), err)
 	}
-	return releaseDefinitions(string(content)), nil
+	environment, err := k.Machine.ReadEnvironment(k.Layout.EnvironmentFile())
+	if err != nil {
+		return nil, err
+	}
+	definitions := releaseDefinitions(string(content))
+	for name, definition := range definitions {
+		if definition.onlyWith != "" && environment[definition.onlyWith] == "" {
+			delete(definitions, name)
+		}
+	}
+	return definitions, nil
 }
 
 // longRunningServices are the services of a compose file that run all the
@@ -733,6 +786,10 @@ func longRunningServices(compose string) []string {
 	}
 	return names
 }
+
+// switchedOnPattern is a service that has one container when a variable has a
+// value, and none otherwise.
+var switchedOnPattern = regexp.MustCompile(`^      replicas: "0\$\{([A-Z_]+):\+1\}"$`)
 
 func serviceOrder(compose string) []string {
 	var names []string
@@ -753,8 +810,8 @@ func serviceOrder(compose string) []string {
 
 // releaseDefinitions reads the release's own layout, the one render-compose.sh
 // writes and its test checks: two-space service keys under services:,
-// four-space restart: and depends_on:, and depends_on as a list (six spaces,
-// "- name") or a map (six-space keys).
+// four-space restart:, deploy: and depends_on:, and depends_on as a list (six
+// spaces, "- name") or a map (six-space keys).
 func releaseDefinitions(compose string) map[string]definition {
 	definitions := map[string]definition{}
 	inServices, inDepends := false, false
@@ -784,6 +841,10 @@ func releaseDefinitions(compose string) map[string]definition {
 			inDepends = trimmed == "depends_on:"
 			if value, ok := strings.CutPrefix(trimmed, "restart:"); ok {
 				item.longRunning = strings.Trim(strings.TrimSpace(value), `"'`) != "no"
+			}
+		case !inDepends && strings.HasPrefix(line, "      replicas:"):
+			if match := switchedOnPattern.FindStringSubmatch(line); match != nil {
+				item.onlyWith = match[1]
 			}
 		case inDepends && strings.HasPrefix(line, "      ") && !strings.HasPrefix(line, "       "):
 			name := strings.TrimSuffix(strings.TrimPrefix(trimmed, "- "), ":")

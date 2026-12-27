@@ -77,15 +77,22 @@ var configFileSections = []struct {
 	{title: "Addresses and ports of this machine", text: `# An address is a host name or an IP address, without https:// and without a
 # port. A router or firewall in front of this machine must forward each port
 # to the same port number.`,
-		names: []string{"API_ADDRESS", "API_HTTPS_PORT", "NODE_CONNECT_ADDRESS", "ADMIN_ADDRESS", "ADMIN_HTTPS_PORT"},
-		examples: map[string]string{"API_ADDRESS": "ai.example.com", "API_HTTPS_PORT": "443", "NODE_CONNECT_ADDRESS": "10.0.4.10",
+		names: []string{"API_ADDRESS", "API_HTTPS_PORT", "NODE_CONNECT_ADDRESS", "NODE_CONNECT_HTTPS_PORT", "ADMIN_ADDRESS", "ADMIN_HTTPS_PORT"},
+		examples: map[string]string{"API_ADDRESS": "ai.example.com", "API_HTTPS_PORT": "443", "NODE_CONNECT_ADDRESS": "10.0.4.10", "NODE_CONNECT_HTTPS_PORT": "443",
 			"ADMIN_ADDRESS": "admin.example.com", "ADMIN_HTTPS_PORT": "3443"},
 		texts: map[string]string{
 			"API_ADDRESS": `# The address that API clients use. Default: this machine's own addresses,
 # which are detected.`,
-			"API_HTTPS_PORT": `# The port for API clients and inference nodes. Default: 443`,
+			"API_HTTPS_PORT": `# The port for API clients, and for inference nodes when they have no port of
+# their own. Default: 443`,
 			"NODE_CONNECT_ADDRESS": `# The address that inference nodes connect to. Default: this machine's own
 # address, which is detected.`,
+			"NODE_CONNECT_HTTPS_PORT": `# The port that inference nodes connect to. With another port than
+# API_HTTPS_PORT, a firewall can let inference nodes in on one network and API
+# clients on another: the API port then takes no inference nodes. Default: the
+# value of API_HTTPS_PORT.
+# After a change of their port, inference nodes move by themselves, and the port
+# before stays open until every one has moved (onprem-ai-ctl status shows it).`,
 			"ADMIN_ADDRESS": `# The address of the web UI, the control plane API and MCP, in every link the
 # platform makes. Default: API_ADDRESS, or this machine's own address.`,
 			"ADMIN_HTTPS_PORT": `# The port of the web UI, the control plane API and MCP. Default: 3443`,

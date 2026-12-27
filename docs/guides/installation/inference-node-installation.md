@@ -21,7 +21,7 @@ Run it as your own user. The installer checks the arguments and downloads and ch
 - `--join-token` is the control plane's permission to add one inference node. It works once and for 15 minutes; opening **Add Inference Node** again gives a new one without cancelling earlier ones.
 - `--release 5.7.1` installs one exact release. The command from **Servers**, **Add Inference Node** already names the control plane's own release: an inference node runs its control plane's release or an older one, never a newer one.
 
-The machine reaches the control plane on its inference port, 443, for everything: joining, its connection to the control plane, model traffic and metrics. That one port must be open from the machine to the control plane; nothing on the machine needs to be reachable from outside.
+The machine reaches the control plane on one port, 443 unless the address in the install command names another, for everything: joining, its connection to the control plane, model traffic and metrics. That one port must be open from the machine to the control plane; nothing on the machine needs to be reachable from outside.
 
 ### What the machine needs
 
@@ -182,13 +182,15 @@ If the machine no longer holds its identity (it was uninstalled, or its data was
 
 ## When the control plane has another address
 
-An inference node that is connected while the address changes learns the new one by itself. One that lost the control plane, because its machine got another IP address or its inference port changed, needs the new address once. Run this on the inference node:
+An inference node that is connected while the address or the port changes learns the new one by itself. One that lost the control plane, because it was offline during the change, needs the new address once, with the port when it is not 443. Run this on the inference node:
 
 ```sh
 sudo onprem-ai-node connect --control-plane-addresses <host[:port]>
 ```
 
 It needs no join token. It checks that the address belongs to the control plane the inference node is a member of, writes it into the configuration, restarts the inference node and waits up to a minute for the connection. The models, the data and the identity stay. An address that does not answer, or that belongs to another control plane, changes nothing.
+
+To set it without the command, for example with a configuration tool, write `CONTROL_PLANE_ADDRESSES=<host[:port]>` into `/etc/onprem-ai/inference-node/config.env` and run `sudo onprem-ai-node config apply`.
 
 Inference node software before release 5.11 takes no address without a join token. There, set `BOOTSTRAP_CONTROL_PLANE_ADDRESSES` to the new address in `/etc/onprem-ai/inference-node/config.env`, then run `sudo systemctl restart onprem-ai-inference-node`.
 

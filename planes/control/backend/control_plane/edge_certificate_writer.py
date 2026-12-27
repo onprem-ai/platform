@@ -23,7 +23,9 @@ Every ``EDGE_CERTIFICATE_REFRESH_SECONDS`` it
   serials of the revoked inference node certificates, derived from
   ``issued_certificates.revoked_at``)
   and each port's TLS policy (``edge-tls-policy-*.conf``, the lowest TLS version it
-  accepts; ``control_plane.edge_tls_policy``) into ``EDGE_CERTIFICATE_DIRECTORY``, a volume only this service and the edge proxy
+  accepts; ``control_plane.edge_tls_policy``) and ``edge-api-port-inference-nodes.conf``
+  (whether the API port takes inference node connections;
+  ``api_port_takes_inference_nodes``) into ``EDGE_CERTIFICATE_DIRECTORY``, a volume only this service and the edge proxy
   mount. Keys are mode 0600. Every file is written to a temporary name and renamed into
   place, and only when its content changed;
 - after a change, renames ``certificates.ready`` into place last. The edge proxy
@@ -134,6 +136,10 @@ from control_plane.certificate_authority import (
     server_issuing_root,
     sha256_fingerprint_of,
     trusted_roots,
+)
+from control_plane.edge_node_connections_conf import (
+    API_PORT_INFERENCE_NODES_FILE,
+    api_port_inference_nodes_conf,
 )
 from control_plane.edge_tls_policy import (
     POLICY_FILE,
@@ -295,6 +301,24 @@ async def read_edge_addresses(
             else []
         ),
     )
+
+
+async def api_port_takes_inference_nodes(database_session: AsyncSession) -> bool:
+    """Whether the edge proxy takes inference node connections on this machine's API port:
+    when they share it, and after they got a port of their own until every one of them has
+    moved there (the API port is announced to them until then)."""
+    if settings.node_connect_https_port_in_effect == settings.api_https_port:
+        return True
+    still_announced = await database_session.scalar(
+        select(ControlPlaneEndpointRow.control_plane_endpoint_id)
+        .where(
+            ControlPlaneEndpointRow.control_plane_node_id == settings.control_plane_node_id,
+            ControlPlaneEndpointRow.management_port == settings.api_https_port,
+            ControlPlaneEndpointRow.enabled.is_(True),
+        )
+        .limit(1)
+    )
+    return still_announced is not None
 
 
 async def ensure_edge_server_certificate(
@@ -673,6 +697,10 @@ class EdgeCertificateWriter:
                 files[POLICY_FILE[port_policy.port]] = edge_tls_policy_conf(
                     port_policy.minimum_tls_version
                 )
+            files[API_PORT_INFERENCE_NODES_FILE] = api_port_inference_nodes_conf(
+                await api_port_takes_inference_nodes(database_session),
+                settings.node_connect_https_port_in_effect,
+            )
         return EdgeCertificateFiles(files=files)
 
     async def write_once(self, now: datetime | None = None) -> bool:

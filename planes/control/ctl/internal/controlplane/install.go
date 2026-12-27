@@ -235,7 +235,14 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		return "", err
 	}
 	settings, configFound, err := i.Machine.ReadAdministratorConfig(i.Layout)
-	if err == nil {
+	switch {
+	case err != nil:
+	case configFound && !i.InJob && (len(previous) > 0 || !i.Machine.Exists(i.Layout.ComposeFile())):
+		_, err = i.Machine.checkConfigFile(i.Layout, settings)
+	default:
+		// The update job's container sees no port and no certificate file of
+		// the machine, and a machine installed before 5.7.0 has no record of
+		// its ports yet.
 		err = settings.Check()
 	}
 	if err != nil {
@@ -355,6 +362,17 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		i.say("    created compose.override.yaml (a notice only: settings belong elsewhere)")
 	}
 	environment.KeepMachineValues(previous)
+	if len(previous) > 0 {
+		// The ports in effect: the config file moves them below, which keeps
+		// the port inference nodes use now open.
+		environment.APIHTTPSPort = portOr(previous["API_HTTPS_PORT"], DefaultAPIHTTPSPort)
+		environment.AdminHTTPSPort = portOr(previous["ADMIN_HTTPS_PORT"], DefaultAdminHTTPSPort)
+	} else {
+		// No inference node knows a port of a new control plane, so the port of
+		// the config file moves none and keeps no port before it open.
+		environment.NodeConnectHTTPSPort = portOr(inEffect["NODE_CONNECT_HTTPS_PORT"], 0)
+	}
+	generated := GeneratedSettings{Before: environment, After: environment}
 	// The run's proxy choice replaces the saved one; a run that passed no
 	// flag gives nil and keeps it, which KeepMachineValues carried over.
 	if options.OutboundProxy != nil {
@@ -387,8 +405,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 		}
 	}
 	if i.Machine.Exists(i.Layout.AdministratorConfigFile()) {
-		generated, err := i.Machine.GenerateFromAdministratorConfig(i.Layout, !i.InJob, i.say)
-		if err != nil {
+		if generated, err = i.Machine.GenerateFromAdministratorConfig(i.Layout, !i.InJob, i.say); err != nil {
 			return "", ConfigFileRefusal(err)
 		}
 		for _, note := range generated.Settings.Renamed {
@@ -457,10 +474,13 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 			"The control plane did not become healthy within %s (%v). A service's log is '%s'. Run the install again once it is fixed; your data is kept.",
 			HealthTimeout, err, i.Stack.ServiceLogHint("<service>")), err)
 	}
-	if err := i.OpenPublishedPorts(ctx, i.Firewall, []int{environment.APIHTTPSPort, environment.AdminHTTPSPort}); err != nil {
+	if err := i.OpenPublishedPorts(ctx, i.Firewall, generated.After.PublishedPorts()); err != nil {
 		return "", err
 	}
-	i.CheckPublishedPorts(ctx, []int{environment.APIHTTPSPort, environment.AdminHTTPSPort})
+	if err := i.followPorts(ctx, generated); err != nil {
+		return "", err
+	}
+	i.CheckPublishedPorts(ctx, generated.After.PublishedPorts())
 	if err := i.placeProgram(program); err != nil {
 		return "", err
 	}
@@ -478,7 +498,7 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	if err := i.installKeeper(ctx); err != nil {
 		return "", err
 	}
-	return i.addressToOpen(settings.AdminAddress(), environment.AdminHTTPSPort), nil
+	return i.addressToOpen(settings.AdminAddress(), generated.After.AdminHTTPSPort), nil
 }
 
 // CheckOutboundProxy proves the forward proxy this run would save with a new

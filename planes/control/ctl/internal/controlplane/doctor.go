@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -170,16 +169,13 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 	checks = append(checks, Check{Name: "container engine", OK: true, Detail: stack.Words() + " and Docker's compose program answer"})
 	checks = append(checks, secretChecks(machine, layout)...)
 	checks = append(checks, doctorConfigFile(machine, layout))
+	var portChange *NodePortChange
 	if environment, err := machine.ReadEnvironment(layout.EnvironmentFile()); err == nil {
 		engine, _, _ := RecordedContainerEngine(environment)
-		ports := []int{DefaultAPIHTTPSPort, DefaultAdminHTTPSPort}
-		if port, err := strconv.Atoi(environment["API_HTTPS_PORT"]); err == nil {
-			ports[0] = port
+		if inEffect, err := machine.ComposeEnvironmentFor(layout, true); err == nil {
+			checks = append(checks, firewallChecks(ctx, firewall, engine, inEffect.PublishedPorts())...)
+			portChange = readNodePortChange(ctx, stack, inEffect)
 		}
-		if port, err := strconv.Atoi(environment["ADMIN_HTTPS_PORT"]); err == nil {
-			ports[1] = port
-		}
-		checks = append(checks, firewallChecks(ctx, firewall, engine, ports)...)
 		checks = append(checks, doctorRegistryCertificates(machine, engine)...)
 		// The saved forward proxy (issue #348, E5), proved the way the
 		// install proves a new one (E2): one request to the software
@@ -223,6 +219,7 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 			Fix: "Start it with sudo onprem-ai-ctl start; the data is kept."})
 		return report
 	}
+	checks = append(checks, nodePortChangeChecks(portChange)...)
 	for _, service := range services {
 		check := Check{Name: "service " + service.Service, Detail: strings.TrimSpace(service.State + " " + service.Status)}
 		switch {
@@ -241,6 +238,31 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 	}
 	report.Checks = checks
 	return report
+}
+
+// nodePortChangeChecks are doctor's findings on a change of the port inference
+// nodes connect to: one for each inference node that has not moved. None when no
+// change is under way.
+func nodePortChangeChecks(change *NodePortChange) []Check {
+	const name = "port for inference nodes"
+	switch {
+	case change == nil:
+		return nil
+	case change.ReadingProblem != "":
+		return []Check{{Name: name, Detail: change.Summary(),
+			Fix: "Run sudo onprem-ai-ctl doctor again in a few minutes, when the control plane has started."}}
+	case len(change.NotMoved) == 0:
+		return []Check{{Name: name, OK: true, Detail: change.Summary()}}
+	}
+	var checks []Check
+	for _, node := range change.NotMoved {
+		check := Check{Name: "inference node " + node.Name, OK: node.movesByItself(), Detail: fmt.Sprintf("has not moved from port %d to port %d: %s", change.PreviousPort, change.NewPort, node.Why())}
+		if !check.OK {
+			check.Fix = strings.Join(change.WhatToDo(), "\n")
+		}
+		checks = append(checks, check)
+	}
+	return checks
 }
 
 // doctorOutboundProxy is the saved forward proxy as the doctor reports it

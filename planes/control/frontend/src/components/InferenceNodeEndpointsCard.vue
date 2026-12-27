@@ -37,6 +37,7 @@
           v-for="machine in endpoints.control_plane_machines"
           :key="machine.control_plane_node_id"
           :machine="machine"
+          @finish-change="machineToFinish = machine"
         />
         <p class="text-xs text-muted-foreground">
           Every inference node connection goes to a machine's address and port: joining,
@@ -45,11 +46,16 @@
         </p>
       </template>
       <ConfigFileChangeHint
-        settings="NODE_CONNECT_ADDRESS"
+        settings="NODE_CONNECT_ADDRESS or NODE_CONNECT_HTTPS_PORT (without it, inference nodes use API_HTTPS_PORT)"
         test-id="inference-node-endpoints-change-command"
       />
     </CardContent>
   </Card>
+  <FinishEndpointChangeDialog
+    :machine="machineToFinish"
+    @close="machineToFinish = null"
+    @finished="load"
+  />
 </template>
 
 <script setup lang="ts">
@@ -57,7 +63,8 @@
  * The Configuration page's "Inference node endpoints" section: every control-plane
  * machine with its own address for inference nodes, as the control plane sends them.
  * The address is a setting of the machine, in its config file, so the card shows it and
- * names the file.
+ * names the file. A change that waits for inference nodes can be finished here without
+ * them.
  */
 import { onMounted, ref } from 'vue'
 import axios from 'axios'
@@ -66,17 +73,20 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
 import ConfigFileChangeHint from '@/components/ConfigFileChangeHint.vue'
 import ControlPlaneMachineEndpoint from '@/components/ControlPlaneMachineEndpoint.vue'
+import FinishEndpointChangeDialog from '@/components/FinishEndpointChangeDialog.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import {
   INFERENCE_NODE_ENDPOINTS_PATH,
+  type ControlPlaneMachineEndpoint as MachineEndpoint,
   type InferenceNodeEndpoints,
 } from '@/utils/inferenceNodeEndpoints'
 
 const loading = ref(true)
 const loadFailure = ref<ApiFailure | null>(null)
 const endpoints = ref<InferenceNodeEndpoints | null>(null)
+const machineToFinish = ref<MachineEndpoint | null>(null)
 
-onMounted(async () => {
+async function load(): Promise<void> {
   try {
     const response = await axios.get<InferenceNodeEndpoints>(INFERENCE_NODE_ENDPOINTS_PATH)
     endpoints.value = response.data
@@ -88,5 +98,7 @@ onMounted(async () => {
   } finally {
     loading.value = false
   }
-})
+}
+
+onMounted(load)
 </script>

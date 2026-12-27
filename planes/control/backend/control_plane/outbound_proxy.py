@@ -44,6 +44,8 @@ ALWAYS_ADDED_NO_PROXY_NAMES = frozenset(
         "edge-certificate-writer",
         "inference-node-transport-endpoint",
         "edge",
+        "edge-node-connect-port",
+        "edge-previous-node-connect-port",
     }
 )
 

@@ -92,13 +92,15 @@ One name per concept, the same in code, contracts, columns, UI and documents:
 
 ## Connections
 
-Each control-plane machine publishes two ports through its edge proxy, nginx
+Each control-plane machine publishes its ports through its edge proxy, nginx
 (`planes/control/frontend/edge/nginx.conf`), and nothing else
 (`network-requirements.md`, R2). The edge proxy decrypts the outer TLS of every
 connection and asks for no client certificate. On the inference port it passes every
 inference node connection, a WebSocket upgrade at `/inference-node/v1/connect/<connection>`,
 to the inference node transport endpoint, which runs the inner TLS and forwards each call
-to the internal listener in brackets, over plain HTTP/2 on the compose network only.
+to the internal listener in brackets, over plain HTTP/2 on the compose network only. On a
+machine with a port of its own for inference nodes (`NODE_CONNECT_HTTPS_PORT`), that port
+does the same with the same certificate, and carries no inference API.
 
 | Connection | Port | Server side | Client proves itself with | Server proves itself with |
 |---|---|---|---|---|
@@ -134,7 +136,7 @@ transport endpoint) is not encrypted: it never leaves the machine.
 
 **The edge proxy in development.** The development stack (`planes/control/compose.yaml`)
 runs the same edge proxy on the production edge's pinned nginx image, with the files
-mounted instead of baked in, and serves the control plane on the same two ports, so
+mounted instead of baked in, and serves the control plane on the same ports, so
 development exercises the same routing, headers, limits and TLS. `edge/nginx.conf` is
 the routing every deployment shares; the one part that differs is how the control plane
 port's `location /` answers: `control-plane-ui.production.conf` serves the built files,
@@ -216,10 +218,10 @@ days of expiry, when the expiry alerts start.
 
 ## Several control-plane machines
 
-The control plane runs on one or many machines, each with its own edge proxy on the same
-two ports and its own certificates naming its own addresses: each machine has its own
+The control plane runs on one or many machines, each with its own edge proxy, its own
+ports and its own certificates naming its own addresses: each machine has its own
 control-plane address for inference nodes (`NODE_CONNECT_ADDRESS` in its config file, or
-its detected LAN address), and its certificates name that address and the addresses it
+its detected LAN address) on its own port, and its certificates name that address and the addresses it
 still announces during a change, never another machine's. There is no virtual IP: the
 topology an inference node receives lists every machine's address with its inference
 port (`ControlPlaneEndpoint`, `control_plane_endpoints` rows, each machine writing only

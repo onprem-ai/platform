@@ -498,6 +498,8 @@ internal_only="
   edge-certificate-writer     reaches PostgreSQL
   inference-node-transport-endpoint   reaches the services of this stack
   edge                        reaches the services of this stack
+  edge-node-connect-port   reaches the services of this stack
+  edge-previous-node-connect-port   reaches the services of this stack
 "
 every_service="$(tr ',' '\n' <<<"${no_proxy_addresses#localhost,127.0.0.1,::1,}" | sort)"
 listed_services="$({ tr ' ' '\n' <<<"$connects_outside"; awk 'NF { print $1 }' <<<"$internal_only"; } | sort)"
@@ -594,17 +596,42 @@ fi
 printf '{"component": "backend"}' >"$SCRATCH/not-array.json"
 refuses "an image list that is not an array is refused" "$SCRATCH/not-array.json" "is not a JSON array"
 
-# Published ports: the edge proxy's two, on their installer variables, and
-# nothing else (docs/architecture/network-requirements.md, R2).
+# Published ports: the edge proxy's, on their variables, and nothing else
+# (docs/architecture/network-requirements.md, R2).
 published="$(awk '/^  [a-z-]+:$/ { service = $1 } /^    ports:$/ { in_ports = 1; next }
   in_ports && /^      - / { print service " " $2; next } { in_ports = 0 }' "$rendered")"
 expected_published='edge: "${API_HTTPS_PORT:-443}:443"
-edge: "${ADMIN_HTTPS_PORT:-3443}:3443"'
+edge: "${ADMIN_HTTPS_PORT:-3443}:3443"
+edge-node-connect-port: "${NODE_CONNECT_HTTPS_PORT:-444}:444"
+edge-previous-node-connect-port: "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"'
 if [[ "$published" == "$expected_published" ]]; then
-  pass "only the edge proxy publishes, the inference port and the control plane port"
+  pass "only the edge proxy publishes: the API port, the control plane port, and the two optional ports of inference nodes"
 else
-  flunk "only the edge proxy publishes, the inference port and the control plane port" "published: $published"
+  flunk "only the edge proxy publishes: the API port, the control plane port, and the two optional ports of inference nodes" "published: $published"
 fi
+# The optional services run only while their variable is set, and carry the
+# edge's own settings, so a port behaves the same whichever of them publishes it.
+for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node-connect-port PREVIOUS_NODE_CONNECT_PORT_LISTENER"; do
+  service="${pair% *}" variable="${pair#* }"
+  service_text="$(awk -v name="  $service:" '$0 == name { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
+  edge_text="$(awk '$0 == "  edge:" { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
+  if grep -qxF "      replicas: \"0\${$variable:+1}\"" <<<"$service_text"; then
+    pass "$service runs only while $variable is set"
+  else
+    flunk "$service runs only while $variable is set" "$service_text"
+  fi
+  missing=""
+  for line in "$(grep '^    image:' <<<"$edge_text")" "$(grep '^    user:' <<<"$edge_text")" \
+    "$(grep '^      API_TRUSTED_PROXY_ADDRESSES:' <<<"$edge_text")" "$(grep '^      ADMIN_TRUSTED_PROXY_ADDRESSES:' <<<"$edge_text")" \
+    "$(grep 'edge-certificates:' <<<"$edge_text")"; do
+    [[ -n "$line" ]] && grep -qxF "$line" <<<"$service_text" || missing+="$line; "
+  done
+  if [[ -z "$missing" ]]; then
+    pass "$service has the edge's image, user, trusted routers and certificates"
+  else
+    flunk "$service has the edge's image, user, trusted routers and certificates" "missing: $missing"
+  fi
+done
 
 mkdir -p "$SCRATCH/control/deploy"
 cp "$DEPLOY_DIRECTORY"/*.sh "$DEPLOY_DIRECTORY"/*.yaml "$DEPLOY_DIRECTORY"/*.list "$SCRATCH/control/deploy/"

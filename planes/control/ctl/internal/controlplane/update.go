@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -834,17 +833,10 @@ func (u *Updater) waitingEditsWords() string {
 // opened them. The update itself has succeeded by then: a port that could not
 // be opened is said in the log with its fix, never a failed update.
 func (u *Updater) openPublishedPorts(ctx context.Context) {
-	environment, err := u.Machine.ReadEnvironment(u.Layout.EnvironmentFile())
+	environment, err := u.Machine.ComposeEnvironmentFor(u.Layout, false)
 	if err != nil {
 		u.log("The control plane's ports were not checked in firewalld: %v", err)
 		return
-	}
-	ports := []int{DefaultAPIHTTPSPort, DefaultAdminHTTPSPort}
-	if port, err := strconv.Atoi(environment["API_HTTPS_PORT"]); err == nil {
-		ports[0] = port
-	}
-	if port, err := strconv.Atoi(environment["ADMIN_HTTPS_PORT"]); err == nil {
-		ports[1] = port
 	}
 	say := u.Say
 	u.Say = func(format string, arguments ...any) {
@@ -854,7 +846,7 @@ func (u *Updater) openPublishedPorts(ctx context.Context) {
 		}
 	}
 	defer func() { u.Say = say }()
-	if err := u.OpenPublishedPorts(ctx, u.Firewall, ports); err != nil {
+	if err := u.OpenPublishedPorts(ctx, u.Firewall, environment.PublishedPorts()); err != nil {
 		u.log("%v", err)
 	}
 }

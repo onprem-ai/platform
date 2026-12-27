@@ -1816,6 +1816,77 @@ func TestVersionPrintsTheReleaseAndWithBuildTheCandidateItWasBuiltAs(t *testing.
 // TestANewInstallRefusesAVariableThatCannotBeASetting: a variable whose value
 // cannot be applied is refused as a variable, with the way to give it again,
 // before anything runs; the refused install leaves no config file.
+// TestANewInstallOnAPortOfAnotherProgramChangesNothing: another web server on 443 is
+// the common case. The options, the defaults and a file written beforehand are
+// refused before anything is downloaded, and the message names a next step that a
+// machine without a control plane has.
+func TestANewInstallOnAPortOfAnotherProgramChangesNothing(t *testing.T) {
+	for name, scenario := range map[string]struct {
+		options []string
+		file    string
+		want    []string
+	}{
+		"the default port": {nil, "", []string{"The settings of this install cannot be applied.", "API_HTTPS_PORT=443: the program ___probe___",
+			"Stop the program, or choose another port: --api-https-port, --node-connect-https-port or --admin-https-port", "Run the install again"}},
+		"an option": {[]string{"--api-https-port", "8443", "--node-connect-https-port", "443"}, "", []string{"NODE_CONNECT_HTTPS_PORT=443: the program ___probe___"}},
+		"a file written beforehand": {nil, "# ours\nADMIN_HTTPS_PORT=443\nAPI_HTTPS_PORT=8443\n", []string{"The control plane was not installed: the config file /etc/onprem-ai/control-plane/config.env cannot be used. Nothing was changed.",
+			"line 2: ADMIN_HTTPS_PORT=443: the program ___probe___", "Run the install again"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := distributionServing(t, "4.5.0")
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.machine.machine.PortHolder = func(port int) (string, bool) { return "the program ___probe___ (process 812)", port == 443 }
+			if scenario.file != "" {
+				if err := os.MkdirAll(filepath.Dir(configFileOf(root)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(configFileOf(root), []byte(scenario.file), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var stdout, stderr bytes.Buffer
+
+			code := run(append([]string{"install"}, scenario.options...), environment, strings.NewReader(""), &stdout, &stderr)
+
+			if code != 1 || len(docker.Calls) != 0 {
+				t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
+			}
+			for _, want := range scenario.want {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
+				}
+			}
+			if strings.Contains(stderr.String(), "config apply") {
+				t.Errorf("the refusal names a command that needs an installed control plane:\n%s", stderr.String())
+			}
+			if after, _ := os.ReadFile(configFileOf(root)); string(after) != scenario.file {
+				t.Errorf("the refused install left another config file:\n%s", after)
+			}
+		})
+	}
+}
+
+// TestANewInstallHasNoPreviousPort: inference nodes of a new control plane know no
+// other port, so none is kept open, and 443 is free for the web UI.
+func TestANewInstallHasNoPreviousPort(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	environment, _, root := machineCommandEnvironment(t, server)
+	var stdout, stderr bytes.Buffer
+
+	code := run([]string{"install", "--admin-https-port", "443", "--api-https-port", "8443", "--node-connect-https-port", "9443"}, environment, strings.NewReader(""), &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	compose, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env"))
+	if strings.Contains(string(compose), "PREVIOUS_") || !strings.Contains(string(compose), "\nNODE_CONNECT_HTTPS_PORT=9443\n") {
+		t.Errorf("the generated file:\n%s", compose)
+	}
+	if strings.Contains(stdout.String(), "stays open") {
+		t.Errorf("a new install names a port change:\n%s", stdout.String())
+	}
+}
+
 func TestANewInstallRefusesAVariableThatCannotBeASetting(t *testing.T) {
 	server := distributionServing(t, "4.5.0")
 	environment, docker, root := machineCommandEnvironment(t, server)

@@ -60,10 +60,13 @@ Options for the addresses and ports of this machine:
       The address that API clients use. Default: this machine's own addresses,
       which are detected.
   --api-https-port PORT
-      The port for API clients and inference nodes. Default: 443
+      The port for API clients, and for inference nodes when they have no port
+      of their own. Default: 443
   --node-connect-address HOST
       The address that inference nodes connect to. Default: this machine's
       own address, which is detected.
+  --node-connect-https-port PORT
+      The port that inference nodes connect to. Default: the API port
   --admin-address HOST
       The address of the web UI, the control plane API and MCP, in every link
       the platform makes. Default: the API address, or this machine's own.
@@ -107,6 +110,7 @@ var installSettingOptions = []struct{ option, setting string }{
 	{"api-address", "API_ADDRESS"},
 	{"api-https-port", "API_HTTPS_PORT"},
 	{"node-connect-address", "NODE_CONNECT_ADDRESS"},
+	{"node-connect-https-port", "NODE_CONNECT_HTTPS_PORT"},
 	{"admin-address", "ADMIN_ADDRESS"},
 	{"admin-https-port", "ADMIN_HTTPS_PORT"},
 	{"tls-certificate-file", "TLS_CERTIFICATE_FILE"},
@@ -176,7 +180,7 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	if *printSettingsFromEnvironment {
 		// A mistyped option is refused here too, before the installer asks for root.
 		if len(fromOptions) > 0 {
-			if _, err := newInstallSettings(fromEnvironment, fromOptions, ""); err != nil {
+			if _, err := newInstallSettings(fromEnvironment, fromOptions, "", nil); err != nil {
 				return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 			}
 		}
@@ -216,15 +220,22 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	// machine's settings, as on every later run. An install that fails removes
 	// the file it wrote, so the next run writes it again from its own
 	// variables.
-	notWritten := false
+	notWritten, newInstall := false, machine.IsNewInstall(layout)
+	portMistakes := func(settings controlplane.AdministratorConfig) ([]string, error) {
+		return machine.PortMistakes(layout, settings)
+	}
+	refusal := controlplane.ConfigFileRefusal
+	if newInstall {
+		refusal = controlplane.NewInstallRefusal
+	}
 	switch {
-	case machine.Exists(layout.AdministratorConfigFile()), !machine.IsNewInstall(layout):
+	case machine.Exists(layout.AdministratorConfigFile()), !newInstall:
 		notWritten = true
 	default:
 		if err := controlplane.RefuseTwoProxyVariables(lookup); err != nil {
 			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 		}
-		active, err := newInstallSettings(fromEnvironment, fromOptions, environment.machine.distribution)
+		active, err := newInstallSettings(fromEnvironment, fromOptions, environment.machine.distribution, portMistakes)
 		if err != nil {
 			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 		}
@@ -253,7 +264,7 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	// (installed before the file existed) keeps the settings in effect.
 	settings, settingsFound, err := machine.ReadAdministratorConfig(layout)
 	if err != nil {
-		return machineResult(controlplane.ConfigFileRefusal(err), "onprem-ai-ctl install", environment, stderr)
+		return machineResult(refusal(err), "onprem-ai-ctl install", environment, stderr)
 	}
 	if notWritten {
 		// An option that gives another value than the config file is refused.
@@ -288,8 +299,12 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 			_, _ = fmt.Fprintf(stdout, "==> Warning: %s: %s\n", settings.Path, warning)
 		}
 		// The file is checked whole before anything is written.
-		if err := settings.Check(); err != nil {
-			return machineResult(controlplane.ConfigFileRefusal(err), "onprem-ai-ctl install", environment, stderr)
+		err := settings.Check()
+		if err == nil && newInstall {
+			err = settings.CheckWith(portMistakes)
+		}
+		if err != nil {
+			return machineResult(refusal(err), "onprem-ai-ctl install", environment, stderr)
 		}
 		previous = settings.OverlayCompose(inEffect)
 		softwareReleaseURL = controlplane.DefaultSoftwareReleaseURL
@@ -409,8 +424,12 @@ func runJoinTokenCommand(ctx context.Context, args []string, environment control
 // nothing says which one is meant. softwareReleaseURL is this program's own
 // software release URL: when it is not the default and nothing names another,
 // it becomes a line too, so later runs and updates download from the same
-// place.
-func newInstallSettings(fromEnvironment, fromOptions map[string]string, softwareReleaseURL string) (map[string]string, error) {
+// place. portMistakes names the ports that another program has; nil before the
+// install runs as root, because an installed control plane has ports itself.
+func newInstallSettings(
+	fromEnvironment, fromOptions map[string]string, softwareReleaseURL string,
+	portMistakes func(controlplane.AdministratorConfig) ([]string, error),
+) (map[string]string, error) {
 	if _, err := controlplane.NewOutboundProxy(fromEnvironment["HTTPS_PROXY"], fromEnvironment["NO_PROXY"], "The variable HTTPS_PROXY",
 		[]string{"Run the one-line installer again with HTTPS_PROXY=http://<host>:<port> before sh"}); err != nil {
 		return nil, err
@@ -440,6 +459,12 @@ func newInstallSettings(fromEnvironment, fromOptions map[string]string, software
 	if err == nil {
 		err = file.Check()
 	}
+	fix := []string{"Run the install again with the corrected options"}
+	if err == nil && portMistakes != nil {
+		if err = file.CheckWith(portMistakes); err != nil {
+			fix = []string{"Stop the program, or choose another port: --api-https-port, --node-connect-https-port or --admin-https-port", "Run the install again"}
+		}
+	}
 	var mistakes *controlplane.ConfigFileError
 	if errors.As(err, &mistakes) {
 		cause := []string{}
@@ -450,7 +475,7 @@ func newInstallSettings(fromEnvironment, fromOptions map[string]string, software
 		return nil, controlplane.ExpectedLayout("install-settings-invalid", controlplane.OperatorMessage{
 			What:  "The settings of this install cannot be applied.",
 			Cause: append(cause, "Nothing was changed."),
-			Fix:   []string{"Run the install again with the corrected options"},
+			Fix:   fix,
 		})
 	}
 	if err != nil {

@@ -1,9 +1,12 @@
 package grpctransport
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"fmt"
+	"net"
+	"net/http"
 
 	transport "github.com/onprem-ai/platform/contracts/transport/go"
 
@@ -94,7 +97,8 @@ func FromMaterial(material *nodeidentity.Material, proxy *outboundproxy.Proxy) C
 // operator's words: an unreachable proxy, a proxy refusing the tunnel, a
 // proxy decrypting TLS, or the address itself not answering. material may
 // be nil for a node that has not joined: the server is then verified against
-// this machine's trusted roots alone. It sends nothing after the handshake.
+// this machine's trusted roots alone. After the handshake it asks whether the
+// port takes inference nodes (portTakesInferenceNodes), and sends nothing else.
 func CheckControlPlaneReachable(
 	ctx context.Context, material *nodeidentity.Material, address string, proxy *outboundproxy.Proxy,
 ) error {
@@ -121,14 +125,43 @@ func CheckControlPlaneReachable(
 	if err := client.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("the TLS connection to the control plane at %s did not complete: %w", address, err)
 	}
-	return nil
+	return portTakesInferenceNodes(ctx, client, address)
+}
+
+// portTakesInferenceNodes asks the machine behind an open TLS connection for the
+// enrollment path without the WebSocket upgrade, and answers the refusal of a port
+// that is not for inference nodes (421 Misdirected Request), which names the right
+// one. The certificate cannot tell: a control plane with a port of its own for
+// inference nodes presents the same one on the API's port. No other answer says
+// that the port is wrong, so every other one passes, and so does none.
+func portTakesInferenceNodes(ctx context.Context, connection net.Conn, address string) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := connection.SetDeadline(deadline); err != nil {
+			return fmt.Errorf("the connection to the control plane at %s took no time limit: %w", address, err)
+		}
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+address+transport.ConnectionEnrollment.Path(), nil)
+	if err != nil {
+		return fmt.Errorf("the control plane address %s makes no request: %w", address, err)
+	}
+	request.Close = true
+	if err := request.Write(connection); err != nil {
+		return nil //nolint:nilerr // the control plane proved itself; a closed connection says nothing about the port
+	}
+	response, err := http.ReadResponse(bufio.NewReader(connection), request)
+	if err != nil {
+		return nil //nolint:nilerr // as above: no answer is not the refusal of this port
+	}
+	defer func() { _ = response.Body.Close() }()
+	return transport.PortRefusal(address, transport.ConnectionEnrollment, response)
 }
 
 // CheckControlPlaneAgainstPinnedRoot opens the outer TLS connection of a join
 // to the control-plane machine at address, and nothing more: TCP (through the
 // forward proxy when it applies), TLS 1.3 to the edge, and the one server rule
 // with the root the install command pinned as the control plane's own root,
-// the way the join verifies it. It sends no join token and no hello, and
+// the way the join verifies it. Then it asks whether the port takes inference
+// nodes (portTakesInferenceNodes). It sends no join token and no hello, and
 // answers nil once the handshake succeeded, or the complete reason:
 // nodeidentity.AnotherRootOf reads a chain issued by a root the server
 // presents itself, and whether that root is another control plane's, from it.
@@ -144,5 +177,5 @@ func CheckControlPlaneAgainstPinnedRoot(
 	if err := client.HandshakeContext(ctx); err != nil {
 		return fmt.Errorf("the TLS connection to the control plane at %s did not complete: %w", address, err)
 	}
-	return nil
+	return portTakesInferenceNodes(ctx, client, address)
 }

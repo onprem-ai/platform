@@ -45,7 +45,7 @@ usage() {
   printf 'The control plane:\n'
   printf '  --api-address HOST, --api-https-port PORT      where API clients reach it; default: the addresses of this machine, port 443\n'
   printf '  --admin-address HOST, --admin-https-port PORT  where people open it in a browser; default: the API address, port 3443\n'
-  printf '  --node-connect-address HOST                    where inference nodes reach it; default: the address of this machine\n'
+  printf '  --node-connect-address HOST, --node-connect-https-port PORT  where inference nodes connect; default: the address of this machine, the API port\n'
   printf '  --tls-certificate-file PATH, --tls-private-key-file PATH  your own certificate, in PEM format\n'
   printf '  a new install writes them into /etc/onprem-ai/control-plane/config.env, each under its own name (--api-address as API_ADDRESS); on an installed machine, one that differs from the file is refused. To change a setting later, edit that file and run sudo onprem-ai-ctl config apply. To set everything beforehand, write that file first and leave these options out\n'
   printf 'The inference node: copy the whole command from Servers, Add Inference Node\n'
@@ -74,7 +74,7 @@ while [ $# -gt 0 ]; do
     --release) [ $# -ge 2 ] || usage_error "$1 needs a value."; RELEASE=$2; shift 2 ;;
     --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL_OPTION=$2; shift 2 ;;
     --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_11=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
-    --api-address|--api-https-port|--node-connect-address|--admin-address|--admin-https-port)
+    --api-address|--api-https-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
       [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 OPTION_FROM_5_11=$1; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --control-plane-gateway-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; GATEWAY_ADDRESS=$2; shift 2 ;;
     --control-plane-admin-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 GATEWAY_ADMIN_ADDRESS=$2; shift 2 ;;
@@ -415,7 +415,7 @@ install_control_plane ||
   fail "the control plane runs, but its join token for the inference node of this machine was not made (the lines above say why). Add the node from Servers, Add Inference Node instead."
 # The node of this machine connects to the control plane beside it, on its own port.
 if [ "$CTL_HANDOVER" = settings-and-options ]; then
-  port=$("$CTL" config show --json </dev/null | awk "/\"name\": \"API_HTTPS_PORT\"/ { found = 1 } found && /\"value\": / { gsub(/[^0-9]/, \"\"); print; exit }")
+  port=$("$CTL" config show --json </dev/null | awk "/\"name\": \"NODE_CONNECT_HTTPS_PORT\"/ { found = 1 } found && /\"value\": / { gsub(/[^0-9]/, \"\"); print; exit }")
   [ -n "$port" ] || fail "the control plane runs, but the port that inference nodes connect to was not found (sudo onprem-ai-ctl config show). Add the node from Servers, Add Inference Node instead."
   set -- "$@" --control-plane-addresses "127.0.0.1:$port"
 else set -- "$@" --control-plane-gateway-address "${GATEWAY_ADDRESS:-127.0.0.1}"; fi

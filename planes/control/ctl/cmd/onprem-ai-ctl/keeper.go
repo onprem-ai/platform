@@ -77,9 +77,11 @@ const statusUsage = `Usage: onprem-ai-ctl status [--json]
   Show the control plane on this machine, as root (only root reaches its
   container engine): the installed release, whether it is kept running or
   stopped by an operator (onprem-ai-ctl stop), whether it runs with the
-  settings of the config file, every service's state and health, the automatic repairs of the last 24 hours, and an update or other
-  onprem-ai-ctl command that is running now, and when a service's next
-  automatic repair waits after repeated failures. Changes nothing.
+  settings of the config file, the inference nodes that have not moved after a
+  change of their port, every service's state and health, the automatic repairs
+  of the last 24 hours, an update or other onprem-ai-ctl command that is running
+  now, and when a service's next automatic repair waits after repeated failures.
+  Changes nothing.
 
   Exits 0 when every service is healthy. Exits 1 when one is not, when the
   control plane is stopped by an operator, or when the status cannot be read;
@@ -102,7 +104,9 @@ const runUsage = `Usage: onprem-ai-ctl run
   - a service that stays unhealthy for 3 minutes is restarted if it keeps no
     data; the database, object storage, the metrics store and Redis are
     reported instead, and a service whose dependency is unhealthy is left alone;
-  - a service that crashes again and again is reported.
+  - a service that crashes again and again is reported;
+  - after a change of the port inference nodes connect to, the port before is
+    closed once every inference node has moved (checked every 2 minutes).
   The first failed start of a service writes an error report (sudo onprem-ai-ctl
   error-reports list). After 3 starts in 15 minutes, it is started again only
   after 15 minutes, then once every hour, until it stays healthy.
@@ -118,7 +122,7 @@ func newOperator(environment controlPlaneEnvironmentValues, stdout io.Writer) co
 	return controlplane.Operator{
 		Layout: environment.machine.layout, Machine: environment.machine.machine,
 		Stack: environment.machine.stackOn(false), Keeper: environment.machine.keeper(),
-		Engine: environment.machine.engine,
+		Engine: environment.machine.engine, Firewall: controlplane.FirewallCommand{},
 		Say:    func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, "==> "+format+"\n", arguments...) },
 		Output: stdout,
 	}
@@ -230,6 +234,9 @@ func printStatus(stdout io.Writer, status controlplane.Status) {
 		_, _ = fmt.Fprintf(stdout, "Kept running: NO, %s is %s; run sudo onprem-ai-ctl start\n", controlplane.KeeperUnitName, unitWords(status.Keeper))
 	}
 	_, _ = fmt.Fprintf(stdout, "Config file:  %s\n", configFileWords(status.ConfigFile))
+	if status.NodePortChange != nil {
+		_, _ = fmt.Fprintf(stdout, "Node port:    %s\n", strings.Join(status.NodePortChange.Lines(len(status.NodePortChange.NotMoved)), "\n              "))
+	}
 	if status.LockHeldBy != nil {
 		_, _ = fmt.Fprintf(stdout, "Running now:  %s; do not stop it\n", status.LockHeldBy.Describe(time.Now()))
 	}
@@ -380,9 +387,10 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 	loop := keeperLoop{
 		keeper: &controlplane.Keeper{
 			Layout: environment.machine.layout, Machine: environment.machine.machine, Stack: environment.machine.stackOn(false),
-			Logger: func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) },
-			Report: func(failure controlplane.KeeperFailure) string { return keeperReport(environment, failure, stderr) },
-			Alive:  func() { notify("WATCHDOG=1") },
+			Firewall: controlplane.FirewallCommand{},
+			Logger:   func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) },
+			Report:   func(failure controlplane.KeeperFailure) string { return keeperReport(environment, failure, stderr) },
+			Alive:    func() { notify("WATCHDOG=1") },
 		},
 		rounds:         ticker.C,
 		notify:         notify,

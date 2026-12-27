@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import axios from 'axios'
 import InferenceNodeEndpointsCard from '@/components/InferenceNodeEndpointsCard.vue'
 
-vi.mock('axios', () => ({ default: { get: vi.fn() } }))
+vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 
 const MACHINE_ID = '4cbf4a5d-0000-4000-8000-000000000001'
 const OTHER_MACHINE_ID = '4cbf4a5d-0000-4000-8000-000000000002'
@@ -200,7 +200,7 @@ describe('InferenceNodeEndpointsCard', () => {
   it('names the setting, the file and the command that change the address', async () => {
     const wrapper = mountCard()
     await settle()
-    expect(wrapper.text()).toContain('set NODE_CONNECT_ADDRESS in')
+    expect(wrapper.text()).toContain('set NODE_CONNECT_ADDRESS or NODE_CONNECT_HTTPS_PORT')
     expect(wrapper.text()).toContain('/etc/onprem-ai/control-plane/config.env')
     expect(wrapper.get('[data-testid="inference-node-endpoints-change-command"]').text()).toBe(
       'sudo onprem-ai-ctl config apply',
@@ -222,9 +222,9 @@ describe('InferenceNodeEndpointsCard', () => {
     expect(
       wrapper.get('[data-testid="control-plane-address-change-summary"]').text().replace(/\s+/g, ' '),
     ).toBe(
-      'Changing the address to 192.168.0.246:443. The previous address 192.168.0.245:443 '
-        + 'stays in use until every inference node can reach the new one. Keep it reachable '
-        + 'until this list is empty; the control plane stops using it then.',
+      'Inference nodes are moving to 192.168.0.246:443. The previous address and port 192.168.0.245:443 '
+        + 'stay in use until every inference node can reach the new ones. Keep them reachable '
+        + 'until this list is empty; the control plane stops using them then.',
     )
     expect(textOf(FAILED_NODE_ID)).toBe(
       `gpu-a cannot reach it: ${CERTIFICATE_REASON} (checked ${new Date(CHECKED_AT).toLocaleString()})`,
@@ -232,13 +232,13 @@ describe('InferenceNodeEndpointsCard', () => {
     expect(textOf(NOT_CHECKED_NODE_ID)).toBe('gpu-b has not checked it yet')
     expect(textOf(OFFLINE_NODE_ID)).toBe(
       `gpu-c offline since ${new Date(LAST_CONTACT_AT).toLocaleString()}; `
-        + 'it learns the new address when it connects through the previous one. '
-        + 'Removing the node on the Servers page ends the wait; it must then join again.',
+        + 'it moves when it connects through the previous one. If it does not come back, '
+        + 'finish the change without it, or remove it on the Servers page.',
     )
     // A node that never connected has no time: the absence marker, with its reason.
     expect(textOf(NEVER_CONNECTED_NODE_ID)).toBe(
-      'gpu-d offline since N/A; it learns the new address when it connects through the previous one. '
-        + 'Removing the node on the Servers page ends the wait; it must then join again.',
+      'gpu-d offline since N/A; it moves when it connects through the previous one. '
+        + 'If it does not come back, finish the change without it, or remove it on the Servers page.',
     )
     expect(wrapper.find('[data-testid="control-plane-address-change-waiting-none"]').exists()).toBe(false)
   })
@@ -253,9 +253,60 @@ describe('InferenceNodeEndpointsCard', () => {
     const wrapper = mountCard()
     await settle()
     expect(wrapper.get('[data-testid="control-plane-address-change-waiting-none"]').text()).toContain(
-      'Every inference node can reach the new address.',
+      'Every inference node can reach the new address and port.',
     )
+    expect(
+      wrapper.get('[data-testid="control-plane-address-change-finish"]').attributes('disabled'),
+    ).toBeDefined()
     expect(wrapper.find('[data-testid="control-plane-address-change-waiting"]').exists()).toBe(false)
+  })
+
+  it('finishes the change without the waiting nodes only after a confirmation that names them', async () => {
+    vi.mocked(axios.get)
+      .mockResolvedValueOnce(view(ADDRESS_CHANGE_ENDPOINTS))
+      .mockResolvedValue(view({ ...ADDRESS_CHANGE_ENDPOINTS, address_change: null }))
+    const command = 'sudo onprem-ai-node connect --control-plane-addresses 192.168.0.246'
+    vi.mocked(axios.post).mockResolvedValue({
+      data: {
+        control_plane_endpoint: '192.168.0.246:443',
+        retired_endpoints: ['192.168.0.245:443'],
+        inference_nodes_left_behind: ADDRESS_CHANGE_ENDPOINTS.address_change.waiting_for_inference_nodes,
+        reconnect_command: command,
+      },
+    })
+    const wrapper = mountCard()
+    await settle()
+    await wrapper.get('[data-testid="control-plane-address-change-finish"]').trigger('click')
+    await settle()
+    const dialog = () => document.querySelector('[role="dialog"]')?.textContent ?? ''
+    for (const name of ['gpu-a', 'gpu-b', 'gpu-c', 'gpu-d']) expect(dialog()).toContain(name)
+    expect(axios.post).not.toHaveBeenCalled()
+
+    document.querySelector<HTMLElement>('[data-testid="finish-endpoint-change-confirm"]')?.click()
+    await settle()
+
+    expect(axios.post).toHaveBeenCalledWith('/api/config/inference-node-endpoints/finish-change', {
+      control_plane_node_id: MACHINE_ID,
+      leave_behind_inference_node_ids: [
+        FAILED_NODE_ID, NOT_CHECKED_NODE_ID, OFFLINE_NODE_ID, NEVER_CONNECTED_NODE_ID,
+      ],
+    })
+    // The command for the nodes left behind stays on screen until the dialog is closed.
+    expect(dialog()).toContain(command)
+    expect(wrapper.find('[data-testid="control-plane-address-change"]').exists()).toBe(false)
+  })
+
+  it('shows why the control plane refused to finish the change', async () => {
+    vi.mocked(axios.get).mockResolvedValue(view(ADDRESS_CHANGE_ENDPOINTS))
+    const detail = 'The change still waits for inference nodes that were not named: gpu-e'
+    vi.mocked(axios.post).mockRejectedValue({ response: { status: 409, data: { detail } } })
+    const wrapper = mountCard()
+    await settle()
+    await wrapper.get('[data-testid="control-plane-address-change-finish"]').trigger('click')
+    await settle()
+    document.querySelector<HTMLElement>('[data-testid="finish-endpoint-change-confirm"]')?.click()
+    await settle()
+    expect(document.querySelector('[data-testid="finish-endpoint-change-error"]')?.textContent).toContain(detail)
   })
 
   it('shows the reason when the endpoints failed to load', async () => {

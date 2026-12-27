@@ -17,6 +17,7 @@ ADDED = {
     "other_lan_addresses_detected",
     "api_address",
     "api_https_port",
+    "node_connect_https_port",
     "admin_address",
     "admin_https_port",
 }
@@ -61,8 +62,9 @@ def test_a_machine_keeps_its_row_and_has_reported_nothing_yet() -> None:
         assert ADDED <= _columns(connection)
         assert connection.exec_driver_sql(
             "SELECT control_plane_address, api_address, api_https_port, admin_address, "
-            "admin_https_port, other_lan_addresses_detected FROM control_plane_nodes"
-        ).tuples().all() == [("198.51.100.7", None, None, None, None, None)]
+            "admin_https_port, other_lan_addresses_detected, node_connect_https_port "
+            "FROM control_plane_nodes"
+        ).tuples().all() == [("198.51.100.7", None, None, None, None, None, None)]
 
 
 def test_the_downgrade_removes_only_the_added_columns() -> None:

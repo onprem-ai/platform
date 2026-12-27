@@ -3,7 +3,8 @@
 A machine's addresses are settings of its config file
 (/etc/onprem-ai/control-plane/config.env). ``control_plane_nodes`` gains the ones the
 machine runs with, written by the machine itself at every start: ``api_address``,
-``api_https_port``, ``admin_address`` and ``admin_https_port``, and
+``api_https_port``, ``node_connect_https_port`` (the port inference nodes dial),
+``admin_address`` and ``admin_https_port``, and
 ``other_lan_addresses_detected``, the IP addresses of its other network interfaces beside
 ``lan_address_detected``. The address for inference nodes keeps its columns.
 
@@ -42,6 +43,7 @@ def upgrade() -> None:
     )
     op.add_column(TABLE, sa.Column("api_address", sa.String(255)))
     op.add_column(TABLE, sa.Column("api_https_port", sa.Integer()))
+    op.add_column(TABLE, sa.Column("node_connect_https_port", sa.Integer()))
     op.add_column(TABLE, sa.Column("admin_address", sa.String(255)))
     op.add_column(TABLE, sa.Column("admin_https_port", sa.Integer()))
 
@@ -50,6 +52,7 @@ def downgrade() -> None:
     for column in (
         "admin_https_port",
         "admin_address",
+        "node_connect_https_port",
         "api_https_port",
         "api_address",
         "other_lan_addresses_detected",

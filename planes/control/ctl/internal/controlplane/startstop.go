@@ -20,8 +20,11 @@ type Operator struct {
 	Stack   engine.Stack
 	Keeper  KeeperUnit
 	Engine  ContainerEngine
-	Say     func(format string, arguments ...any)
-	Output  io.Writer
+	// Firewall lets the published ports in where the engine does not; nil
+	// leaves the machine's firewall alone.
+	Firewall Firewall
+	Say      func(format string, arguments ...any)
+	Output   io.Writer
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -140,8 +143,12 @@ func (o Operator) startUnderLock(ctx context.Context) (notApplied, err error) {
 	if err := certificates.Sync(ctx, installed); err != nil {
 		return nil, err
 	}
-	if notApplied, err = o.settingsStart().run(ctx, generated); err != nil {
+	start := o.settingsStart()
+	if notApplied, err = start.run(ctx, generated); err != nil {
 		return nil, err
+	}
+	if notApplied == nil {
+		notApplied = start.installer.followPorts(ctx, generated)
 	}
 	return errors.Join(mistake, notApplied), o.recordKeeperActivity("kept", "started by onprem-ai-ctl start")
 }
@@ -242,11 +249,14 @@ type Status struct {
 	// OneTimeSteps are the release's services that run once and end (their
 	// restart policy is "no"); every other service runs all the time, so one
 	// that exited is stopped, not done.
-	OneTimeSteps   []string         `json:"one_time_steps"`
-	ServicesError  string           `json:"services_error,omitempty"`
-	LockHeldBy     *LockHolder      `json:"running_command"`
-	ConfigFile     ConfigFileStatus `json:"config_file"`
-	ReadingProblem []string         `json:"reading_problems,omitempty"`
+	OneTimeSteps  []string         `json:"one_time_steps"`
+	ServicesError string           `json:"services_error,omitempty"`
+	LockHeldBy    *LockHolder      `json:"running_command"`
+	ConfigFile    ConfigFileStatus `json:"config_file"`
+	// NodePortChange is a change of the port inference nodes connect to that is
+	// not finished; nil when there is none.
+	NodePortChange *NodePortChange `json:"node_connect_port_change"`
+	ReadingProblem []string        `json:"reading_problems,omitempty"`
 }
 
 // ConfigFileStatus says whether the control plane runs with the settings of
@@ -311,6 +321,11 @@ func (o Operator) ReadStatus(ctx context.Context) (Status, error) {
 		status.ServicesError = err.Error()
 	}
 	status.Services = services
+	if environment, err := o.Machine.ComposeEnvironmentFor(o.Layout, true); err != nil {
+		status.ReadingProblem = append(status.ReadingProblem, err.Error())
+	} else if stop == nil {
+		status.NodePortChange = readNodePortChange(ctx, o.Stack, environment)
+	}
 	if content, err := o.Machine.ReadFile(o.Layout.ComposeFile()); err == nil {
 		for name, definition := range releaseDefinitions(string(content)) {
 			if !definition.longRunning {

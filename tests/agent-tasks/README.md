@@ -45,8 +45,8 @@ missing filters first.
 
 ## Run
 
-Needs [uv](https://docs.astral.sh/uv/), the agents' programs (`claude`, signed in;
-`opencode`), and a platform with some activity: the development stack (`./dev/run-dev.sh`)
+Needs [uv](https://docs.astral.sh/uv/), the agents' programs (`claude` and
+`codex`, signed in; `opencode`), and a platform with some activity: the development stack (`./dev/run-dev.sh`)
 after a few deploys will do. A task that finds nothing to ask about is skipped.
 
 ```bash
@@ -57,7 +57,7 @@ tests/agent-tasks/runner/run.py --list
 tests/agent-tasks/runner/run.py --dry-run --api-key-file KEY --ca-file ROOT.pem
 
 tests/agent-tasks/runner/run.py --api-key-file KEY --ca-file ROOT.pem \
-  --agent claude:claude-haiku-5-5 \
+  --agent claude:claude-haiku-5-5 --agent codex:gpt-6-luna \
   --agent opencode:MODEL --gateway-key-file GATEWAY_KEY \
   --task failed-replicas-of-a-day --runs 2
 ```

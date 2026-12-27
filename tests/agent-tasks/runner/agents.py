@@ -20,6 +20,13 @@ from pathlib import Path
 from typing import Any
 
 
+CODEX_IN_THE_MAC_APP = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
+CODEX_TOOLS_OFF = (
+    "shell_tool", "apps", "plugins", "goals", "image_generation", "view_image", "sleep_tool",
+    "daemon_auto_start",
+)  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Reply:
     answer: str
@@ -37,23 +44,32 @@ def _events(output: str) -> Iterator[dict[str, Any]]:
             yield event
 
 
+def _run(command: list[str], question: str, folder: Path, limit: int) -> tuple[str, float]:
+    """The events a client prints while it answers the question, and the seconds it took."""
+    environment = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
+    transcript = folder / "transcript.jsonl"
+    started = time.monotonic()
+    with (
+        tempfile.TemporaryDirectory() as empty,
+        transcript.open("w") as out,
+        (folder / "errors.log").open("w") as errors,
+    ):
+        subprocess.run(
+            command, input=question, cwd=empty, env=environment, stdout=out, stderr=errors,
+            text=True, timeout=limit, check=False,
+        )  # fmt: skip
+    return transcript.read_text(), time.monotonic() - started
+
+
 def claude_code(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
     servers = {"mcpServers": {"platform": {"type": "http", "url": f"{relay}/mcp"}}}
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
-    started = time.monotonic()
-    with tempfile.TemporaryDirectory() as empty:
-        done = subprocess.run(
-            [
-                "claude", "-p", "--model", model, "--setting-sources", "", "--strict-mcp-config",
-                "--mcp-config", json.dumps(servers), "--tools", "", "--allowedTools", "mcp__platform",
-                "--disable-slash-commands", "--output-format", "stream-json", "--verbose",
-            ],
-            input=question, cwd=empty, env=environment, capture_output=True, text=True, timeout=limit,
-            check=False,
-        )  # fmt: skip
-    seconds = time.monotonic() - started
-    (folder / "transcript.jsonl").write_text(done.stdout)
-    for event in _events(done.stdout):
+    command = [
+        "claude", "-p", "--model", model, "--setting-sources", "", "--strict-mcp-config",
+        "--mcp-config", json.dumps(servers), "--tools", "", "--allowedTools", "mcp__platform",
+        "--disable-slash-commands", "--output-format", "stream-json", "--verbose",
+    ]  # fmt: skip
+    output, seconds = _run(command, question, folder, limit)
+    for event in _events(output):
         if event.get("type") == "result" and not event.get("is_error"):
             usage = event.get("usage") or {}
             tokens = sum(
@@ -64,7 +80,40 @@ def claude_code(model: str, question: str, relay: str, folder: Path, limit: int)
                 )
             )  # fmt: skip
             return Reply(str(event.get("result") or ""), tokens, seconds)
-    raise RuntimeError(f"Claude Code gave no answer: {(done.stderr or done.stdout)[-400:]}")
+    raise RuntimeError(f"Claude Code gave no answer: {output[-400:]}")
+
+
+def codex(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
+    """Codex with the person's own sign-in, and without the settings, skills and tools that
+    come with it: its shell would run on this machine."""
+    program = shutil.which("codex") or CODEX_IN_THE_MAC_APP
+    settings = {
+        "mcp_servers.platform.url": f"{relay}/mcp",
+        "mcp_servers.platform.default_tools_approval_mode": "approve",
+        "approval_policy": "never",
+        "skills.include_instructions": False,
+        "project_doc_max_bytes": 0,
+    }
+    command = [
+        program, "exec", "--model", model, "--json", "--ephemeral", "--ignore-user-config",
+        "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only",
+        "--web-search", "disabled", "--no-subagents",
+        *(part for name in CODEX_TOOLS_OFF for part in ("--disable", name)),
+        *(part for key, value in settings.items() for part in ("-c", f"{key}={json.dumps(value)}")),
+    ]  # fmt: skip
+    output, seconds = _run(command, question, folder, limit)
+    answer, tokens = "", 0
+    for event in _events(output):
+        item = event.get("item") or {}
+        if event.get("type") == "item.completed" and item.get("type") == "agent_message":
+            answer = item.get("text") or answer
+        if event.get("type") == "turn.completed":
+            usage = event.get("usage") or {}
+            # Its input counts the cached tokens too, its output the reasoning.
+            tokens += sum(usage.get(name) or 0 for name in ("input_tokens", "output_tokens"))
+    if not tokens:
+        raise RuntimeError(f"Codex gave no answer: {output[-400:]}")
+    return Reply(answer, tokens, seconds)
 
 
 def opencode(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
@@ -162,4 +211,4 @@ def _wait_for_port(port: int) -> None:
 
 
 #: The clients by the name ``--agent client:model`` takes.
-CLIENTS = {"claude": claude_code, "opencode": opencode}
+CLIENTS = {"claude": claude_code, "codex": codex, "opencode": opencode}

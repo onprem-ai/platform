@@ -243,7 +243,7 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--task", action="append", default=[], help="a task id; repeat for more (default: all)")
     parser.add_argument("--group", action="append", default=[], help="a group of tasks: the name of a file under tasks/; repeat for more")
     parser.add_argument("--kind", action="append", default=[], choices=list(KINDS), help="only tasks of this kind; repeat for more")
-    parser.add_argument("--agent", action="append", default=[], help="client:model, such as claude:claude-haiku-5-5 or opencode:<a model this platform serves>; repeat for more")
+    parser.add_argument("--agent", action="append", default=[], help="client:model, such as claude:claude-haiku-5-5, codex:gpt-6-luna or opencode:<a model this platform serves>; repeat for more")
     parser.add_argument("--runs", type=int, default=2, help="runs per task and agent (default 2)")
     parser.add_argument("--day", type=dt.date.fromisoformat, help="the UTC day to ask about (default: the newest of the last 14 full days that fits the task)")
     parser.add_argument("--control-plane", default="https://127.0.0.1:3443", help="the control plane's address")

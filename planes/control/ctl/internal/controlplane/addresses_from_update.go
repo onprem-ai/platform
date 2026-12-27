@@ -120,6 +120,11 @@ func (u *Updater) takeAddressesFromDatabase(ctx context.Context, next engine.Rel
 	if err != nil {
 		return failed(err)
 	}
+	linesWithoutEffect, err := u.addressLinesWithoutEffect(values)
+	if err != nil {
+		return failed(err)
+	}
+	notes = append(notes, linesWithoutEffect...)
 	if err := u.Machine.setGeneratedServiceSettings(u.Layout, values); err != nil {
 		return failed(err)
 	}
@@ -139,13 +144,37 @@ func (u *Updater) takeAddressesFromDatabase(ctx context.Context, next engine.Rel
 	return nil
 }
 
-// addressesMovedWords is the sentence for the update's outcome that says where
-// this machine's addresses are now; empty when it had none of its own.
-func (u *Updater) addressesMovedWords() string {
-	if len(u.movedAddresses) == 0 {
-		return ""
+// addressLinesWithoutEffect are a note for each address line of the config
+// file that another address replaces or that is removed. The release before
+// read these lines at its first start only: a line written later had no
+// effect, and the update does not bring it into effect.
+func (u *Updater) addressLinesWithoutEffect(values map[string]string) ([]string, error) {
+	settings, _, err := u.Machine.ReadAdministratorConfig(u.Layout)
+	var mistake *ConfigFileError
+	if err != nil && !errors.As(err, &mistake) { // waitingEditsWords says that the file has a mistake
+		return nil, err
 	}
-	words := fmt.Sprintf(" This machine's addresses are now settings of its config file %s: %s.", u.Layout.AdministratorConfigFile(), strings.Join(u.movedAddresses, ", "))
+	var notes []string
+	for _, name := range SortedNames(values) {
+		line := settings.Values[name]
+		switch value := values[name]; {
+		case line == "" || line == value:
+		case value == "":
+			notes = append(notes, fmt.Sprintf("%s=%s in the config file had no effect and was removed. To use that address, set it again and run sudo onprem-ai-ctl config apply", name, line))
+		default:
+			notes = append(notes, fmt.Sprintf("%s=%s in the config file had no effect and was replaced", name, line))
+		}
+	}
+	return notes, nil
+}
+
+// addressesMovedWords is the sentence for the update's outcome that says where
+// this machine's addresses are now; empty when there is nothing to say.
+func (u *Updater) addressesMovedWords() string {
+	words := ""
+	if len(u.movedAddresses) > 0 {
+		words = fmt.Sprintf(" This machine's addresses are now settings of its config file %s: %s.", u.Layout.AdministratorConfigFile(), strings.Join(u.movedAddresses, ", "))
+	}
 	for _, note := range u.addressNotes {
 		words += " Note: " + note + "."
 	}

@@ -411,3 +411,34 @@ func TestOneProxyInTwoWordingsIsNoMistake(t *testing.T) {
 		}
 	}
 }
+
+// TestTheCheckNamesAValueNoServiceTakes: the service that reads the value does
+// not start with another one, so the check says it before anything restarts.
+func TestTheCheckNamesAValueNoServiceTakes(t *testing.T) {
+	for line, want := range map[string]string{
+		"API_MINIMUM_TLS_VERSION=1.3":                                    "",
+		"ADMIN_MINIMUM_TLS_VERSION=":                                     "",
+		"API_MINIMUM_TLS_VERSION=1.1":                                    "line 1: API_MINIMUM_TLS_VERSION=1.1 is not a version this port takes: write 1.2 or 1.3",
+		"MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT=TLSv1.3":                 "line 1: ADMIN_MINIMUM_TLS_VERSION=TLSv1.3 is not a version this port takes: write 1.2 or 1.3",
+		"API_TRUSTED_PROXY_ADDRESSES=10.0.0.10, 10.1.0.0/16 2001:db8::1": "",
+		"ADMIN_TRUSTED_PROXY_ADDRESSES=0.0.0.0/0,::/0":                   "",
+		"ADMIN_TRUSTED_PROXY_ADDRESSES=10.0.0.10,router.example.com":     "line 1: ADMIN_TRUSTED_PROXY_ADDRESSES: router.example.com is not an IP address or a range: write for example 10.0.0.10 or 10.0.0.0/24",
+		"API_TRUSTED_PROXY_ADDRESSES=10.0.0.0/33":                        "line 1: API_TRUSTED_PROXY_ADDRESSES: 10.0.0.0/33 is not an IP address or a range: write for example 10.0.0.10 or 10.0.0.0/24",
+	} {
+		settings, err := ParseAdministratorConfig("/etc/onprem-ai/control-plane/config.env", line+"\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = settings.Check()
+		if want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", line, err)
+			}
+			continue
+		}
+		var refusal *ConfigFileError
+		if !errors.As(err, &refusal) || !slices.Equal(refusal.Mistakes, []string{want}) {
+			t.Errorf("%s: got %v, want %q", line, err, want)
+		}
+	}
+}

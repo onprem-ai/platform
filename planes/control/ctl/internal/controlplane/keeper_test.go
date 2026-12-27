@@ -3,6 +3,7 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -523,5 +524,67 @@ func TestTheKeepersStartBringsUpAControlPlaneThatDoesNotRunWhole(t *testing.T) {
 				t.Fatalf("the keeper's start did not bring the control plane up: %v", fixture.fake.Calls)
 			}
 		})
+	}
+}
+
+// TestTheFirstStartAfterTheMachineStartedAppliesTheConfigFile: the engine
+// starts some containers itself while the machine starts, so what runs then
+// does not tell a start from a repair; the machine's boot id does.
+func TestTheFirstStartAfterTheMachineStartedAppliesTheConfigFile(t *testing.T) {
+	postgres := engine.ServiceState{Service: "postgres", State: "running", Health: "healthy"}
+	initDone := engine.ServiceState{Service: "init", State: "exited", ExitCode: 0}
+	inPart := []engine.ServiceState{postgres, initDone}
+	whole := []engine.ServiceState{postgres, initDone, {Service: "backend", State: "running", Health: "healthy"}}
+	for name, test := range map[string]struct {
+		services       []engine.ServiceState
+		recorded, boot string
+		applied        bool
+	}{
+		"the engine started a part":                         {services: inPart, recorded: "boot-1", boot: "boot-2", applied: true},
+		"the engine started everything":                     {services: whole, recorded: "boot-1", boot: "boot-2", applied: true},
+		"a repair since the machine started":                {services: inPart, recorded: "boot-1", boot: "boot-1"},
+		"the first keeper that records it, after an update": {services: whole, boot: "boot-1"},
+		"a system that names no boot":                       {services: inPart, recorded: "boot-1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fixture := newKeeperFixture(t)
+			fixture.withSettings(t)
+			fixture.machine.withConfigFile(t, fixture.keeper.Layout, "ADMIN_HTTPS_PORT=9444\n")
+			fixture.fake.Services = test.services
+			fixture.keeper.BootID = func() (string, error) { return test.boot, nil }
+			if err := fixture.machine.writeKeeperState(fixture.keeper.Layout, KeeperState{BootID: test.recorded}); err != nil {
+				t.Fatal(err)
+			}
+			if err := fixture.keeper.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			environment, err := fixture.machine.ReadEnvironment(fixture.keeper.Layout.EnvironmentFile())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if applied := environment["ADMIN_HTTPS_PORT"] == "9444"; applied != test.applied {
+				t.Errorf("the config file was applied: %v, want %v", applied, test.applied)
+			}
+			if state, err := fixture.machine.ReadKeeperState(fixture.keeper.Layout); err != nil || state.BootID != cmp.Or(test.boot, test.recorded) {
+				t.Errorf("the keeper recorded boot %q (%v)", state.BootID, err)
+			}
+		})
+	}
+}
+
+func TestAControlPlaneAnOperatorStoppedStaysStoppedAfterTheMachineStarted(t *testing.T) {
+	fixture := newKeeperFixture(t)
+	fixture.keeper.BootID = func() (string, error) { return "boot-2", nil }
+	if err := fixture.machine.writeKeeperState(fixture.keeper.Layout, KeeperState{BootID: "boot-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.machine.WriteOperatorStop(fixture.keeper.Layout, OperatorStop{Command: "onprem-ai-ctl stop", StoppedAt: fixture.now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.keeper.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(fixture.fake.Calls, "start") {
+		t.Errorf("the keeper started a control plane an operator stopped: %v", fixture.fake.Calls)
 	}
 }

@@ -133,3 +133,23 @@ func TestCommandsReadTheNewFileWithoutAWarningWhenBothExist(t *testing.T) {
 			settings.InferenceNodeDataDirectory, warnings.String())
 	}
 }
+
+// TestACommandNamesHowToFindAMistakeInTheConfigurationFile: every command reads
+// the settings first, so a mistake in the file is also the answer of a command
+// that has nothing to do with it.
+func TestACommandNamesHowToFindAMistakeInTheConfigurationFile(t *testing.T) {
+	_, err := loadCLISettingsFrom("linux", t.TempDir(), func(name string) string {
+		if name == "CONTROL_PLANE_ADDRESSES" {
+			return "https://___probe___"
+		}
+		return ""
+	}, io.Discard)
+	if err == nil {
+		t.Fatal("an address with a protocol was taken")
+	}
+	for _, want := range []string{"Nothing was changed", "Cause:", `"https://___probe___" is not usable`, "Fix:", "sudo onprem-ai-node config check"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q:\n%v", want, err)
+		}
+	}
+}

@@ -841,3 +841,16 @@ func TestTheInstallSavesAProxyThatCarriedTheRequestAndProvesANewValueAgain(t *te
 		t.Errorf(".env lacks the exceptions list the run replaces it with:\n%s", after)
 	}
 }
+
+func TestTheWebUIsAddressNamesNoPortOnHTTPSOwn(t *testing.T) {
+	for want, got := range map[string]string{
+		"https://admin.example.com:3443/": adminURL("admin.example.com", 3443),
+		"https://admin.example.com/":      adminURL("admin.example.com", 443),
+		"https://[2001:db8::1]:3443/":     adminURL("2001:db8::1", 3443),
+		"https://[2001:db8::1]/":          adminURL("2001:db8::1", 443),
+	} {
+		if got != want {
+			t.Errorf("got %s, want %s", got, want)
+		}
+	}
+}

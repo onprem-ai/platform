@@ -95,7 +95,7 @@ func checkEngineProxy(ctx context.Context, stdout io.Writer, install *installer.
 	}
 	answer, err := facts(ctx, engine.Socket())
 	if err != nil || !answer.ProxySettingsReported {
-		return nil
+		return nil //nolint:nilerr // an engine that does not answer is reported by the install step that needs it
 	}
 	own := enginesetup.Engine{Podman: engine == config.EnginePodman, HTTPSProxy: answer.HTTPSProxy, HTTPProxy: answer.HTTPProxy}
 	switch enginesetup.CompareProxy(own, proxy.HTTPSProxySetting()) {

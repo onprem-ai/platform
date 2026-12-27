@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The administrator's config file for the control plane on this machine,
@@ -335,10 +337,30 @@ func (s AdministratorConfig) Check() error {
 			mistake(name, fmt.Sprintf("%s=%s is not a proxy address: write http://HOST:PORT", name, redactProxySetting(value)))
 		}
 	}
+	for _, name := range []string{"API_MINIMUM_TLS_VERSION", "ADMIN_MINIMUM_TLS_VERSION"} {
+		if value := s.Values[name]; value != "" && value != "1.2" && value != "1.3" {
+			mistake(name, fmt.Sprintf("%s=%s is not a version this port takes: write 1.2 or 1.3", name, value))
+		}
+	}
+	for _, name := range []string{"API_TRUSTED_PROXY_ADDRESSES", "ADMIN_TRUSTED_PROXY_ADDRESSES"} {
+		for _, address := range strings.FieldsFunc(s.Values[name], func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+			if !isAddressOrRange(address) {
+				mistake(name, fmt.Sprintf("%s: %s is not an IP address or a range: write for example 10.0.0.10 or 10.0.0.0/24", name, address))
+			}
+		}
+	}
 	if len(mistakes) > 0 {
 		return &ConfigFileError{Path: s.Path, Mistakes: mistakes}
 	}
 	return nil
+}
+
+func isAddressOrRange(value string) bool {
+	if _, err := netip.ParsePrefix(value); err == nil {
+		return true
+	}
+	address, err := netip.ParseAddr(value)
+	return err == nil && address.Zone() == ""
 }
 
 // ApplyToCompose sets the compose file's variables that the config file names;

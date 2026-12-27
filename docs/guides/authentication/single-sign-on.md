@@ -122,7 +122,7 @@ chown 1000:1000 secrets/oidc_client_secret.tmp && chmod 0400 secrets/oidc_client
 mv secrets/oidc_client_secret.tmp secrets/oidc_client_secret
 ```
 
-Then run `sudo onprem-ai-ctl config apply` to apply them. While the file is still empty, a control plane whose config file names it does not start, and its log says to write the client secret into it.
+Then run `sudo onprem-ai-ctl config apply` to apply them. While that file is still empty, the new settings do not work: the control plane goes back to the settings it had before, and the command says so. Write the client secret into the file, then run the command again.
 
 Every instance of the control plane must receive the same values.
 

@@ -144,14 +144,15 @@ func TestApplyOnAStoppedControlPlaneNamesStart(t *testing.T) {
 	}
 }
 
-// TestTheKeepersStartAppliesTheConfigFileOnlyWhenNothingRuns: the start after
-// a reboot is a start; one that brings a missing service back is a repair.
-func TestTheKeepersStartAppliesTheConfigFileOnlyWhenNothingRuns(t *testing.T) {
+// TestTheKeepersStartAppliesTheConfigFileWhenNothingRuns: one that brings a
+// missing service back is a repair. The first start after a reboot is in
+// keeper_test.go.
+func TestTheKeepersStartAppliesTheConfigFileWhenNothingRuns(t *testing.T) {
 	for name, scenario := range map[string]struct {
 		services []engine.ServiceState
 		applied  bool
 	}{
-		"after a reboot":      {[]engine.ServiceState{{Service: "postgres", State: "exited"}, {Service: "backend", State: "exited", ExitCode: 137}}, true},
+		"nothing runs":        {[]engine.ServiceState{{Service: "postgres", State: "exited"}, {Service: "backend", State: "exited", ExitCode: 137}}, true},
 		"one service is down": {[]engine.ServiceState{{Service: "postgres", State: "running", Health: "healthy"}, {Service: "backend", State: "exited", ExitCode: 137}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -341,5 +342,56 @@ func TestApplyCopiesAnotherCertificateAndLeavesARenewedOne(t *testing.T) {
 	machine.withConfigFile(t, operator.Layout, "TLS_CERTIFICATE_FILE=/___probe___/missing.pem\nTLS_PRIVATE_KEY_FILE=/___probe___/missing.key\n")
 	if err := operator.CheckConfigFile(); err == nil || !strings.Contains(err.Error(), "Cannot read /___probe___/missing.pem") {
 		t.Fatalf("want the mistake, got %v", err)
+	}
+}
+
+// TestSettingsThatDoNotWorkAreRefusedWithTheServicesOwnReason: the service
+// that did not start says why in its log, and going back replaces its
+// container, so the message carries the reason.
+func TestSettingsThatDoNotWorkAreRefusedWithTheServicesOwnReason(t *testing.T) {
+	operator, machine, docker := installedOperator(t)
+	starts := 0
+	docker.Fail = func(operation string) error {
+		if operation != "start" {
+			return nil
+		}
+		if starts++; starts > 1 {
+			return nil
+		}
+		return &engine.NotHealthyError{
+			Services: []engine.ServiceState{{Service: "backend", Status: "Restarting (3) Less than a second ago"}},
+			Err:      errors.New("docker compose exited with 1:\n Container onprem-ai-control-plane-backend-1  Error"),
+			Diagnostics: []engine.DiagnosticFile{{Name: "services.txt", Text: "backend"}, {Name: "service-backend.log", Text: strings.Join([]string{
+				"2026-12-27T04:51:33.014133484Z   File \"/workspace/control_plane/single_sign_on_settings.py\", line 309, in verify",
+				"2026-12-27T04:51:33.014135307Z control_plane.single_sign_on_settings.SingleSignOnConfigurationError: ___probe___ secret file is empty, password=hunter2",
+				"2026-12-27T04:51:33.014137692Z ",
+				"2026-12-27T04:51:33.014687945Z ERROR:    Application startup failed. Exiting.",
+			}, "\n")}},
+		}
+	}
+	machine.withConfigFile(t, operator.Layout, "ADMIN_HTTPS_PORT=9443\nLOGIN_METHODS=oidc\n")
+	_, err := operator.Apply(context.Background())
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "control-plane-not-healthy" || !failure.AlsoReported || len(failure.Diagnostics) != 2 || failure.Layout() == nil {
+		t.Fatalf("got %#v", err)
+	}
+	want := `The settings in /etc/onprem-ai/control-plane/config.env were not applied: the control plane did not become healthy with them. It runs with the settings it had before.
+Cause:   the service backend failed: ___probe___ secret file is empty, password=[REDACTED]
+Fix:     1. Correct what the cause names
+         2. Run sudo onprem-ai-ctl config apply`
+	if failure.Message != want {
+		t.Errorf("got:\n%s\nwant:\n%s", failure.Message, want)
+	}
+}
+
+func TestTheReasonAServiceGivesInItsLog(t *testing.T) {
+	for name, scenario := range map[string]struct{ log, want string }{
+		"a Python service names its exception": {"2026-12-27T04:51:33.01Z ValueError: ___probe___ first\n2026-12-27T04:51:33.01Z a.b.OtherError: ___probe___ last\nERROR:    Application startup failed. Exiting.\n", "___probe___ last"},
+		"another one says it in its last line": {"starting\n2026-12-27T04:51:33.01Z edge: ___probe___ is not an address\n\n", "edge: ___probe___ is not an address"},
+		"it said nothing":                      {"\n", ""},
+	} {
+		if got := serviceReason(scenario.log); got != scenario.want {
+			t.Errorf("%s: got %q, want %q", name, got, scenario.want)
+		}
 	}
 }

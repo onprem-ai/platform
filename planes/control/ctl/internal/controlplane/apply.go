@@ -1,8 +1,15 @@
 package controlplane
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
+	"github.com/onprem-ai/platform/planes/control/ctl/internal/errorreports"
 )
 
 // ApplyResult is what Apply did.
@@ -21,7 +28,7 @@ func (o Operator) Apply(ctx context.Context) (ApplyResult, error) {
 	if err := o.requireInstalled(); err != nil {
 		return ApplyResult{}, err
 	}
-	o.writeConfigHelpFile()
+	o.Machine.refreshConfigHelpFile(o.Layout, o.say)
 	if !o.Machine.Exists(o.Layout.AdministratorConfigFile()) {
 		return ApplyResult{}, configFileMissing(o.Layout)
 	}
@@ -138,17 +145,64 @@ func (s settingsStart) run(ctx context.Context, generated GeneratedSettings) (no
 	if err := s.start(ctx); err != nil {
 		return nil, notHealthyFailure(notHealthyMessage(release, err, stack), err)
 	}
-	return notHealthyFailure(errorreportsCrop(fmt.Sprintf(
-		"The settings in %s were not applied: the control plane did not become healthy with them. It runs with the settings it had before.\nCause: %v\nFix:\n  1. Read why: %s\n  2. Correct %s, then run sudo onprem-ai-ctl config apply.",
-		layout.AdministratorConfigFile(), startErr, why, layout.AdministratorConfigFile()), 1000), startErr), nil
+	return settingsDoNotWork(layout, startErr), nil
 }
 
-// writeConfigHelpFile keeps config-help.env this release's. The file is only
-// for reading, so a write that fails stops nothing.
-func (o Operator) writeConfigHelpFile() {
-	if _, err := o.Machine.WriteConfigHelpFile(o.Layout); err != nil {
-		o.say("Warning: could not write %s (%v). The command continues.", o.Layout.AdministratorConfigHelpFile(), err)
+// settingsDoNotWork is the failure of settings the control plane did not become
+// healthy with. Its cause is each service's own reason: going back replaces the
+// container, and its log with it.
+func settingsDoNotWork(layout Layout, startErr error) *Failure {
+	var causes []string
+	var notHealthy *engine.NotHealthyError
+	if errors.As(startErr, &notHealthy) {
+		logs := map[string]string{}
+		for _, file := range notHealthy.Diagnostics {
+			logs[file.Name] = file.Text
+		}
+		names := notHealthy.Names()
+		for _, name := range names[:min(3, len(names))] {
+			cause := "the service " + name + " failed"
+			if reason := serviceReason(logs["service-"+name+".log"]); reason != "" {
+				cause += ": " + errorreports.RedactText(reason, 450/min(3, len(names)))
+			}
+			causes = append(causes, cause)
+		}
+		if len(names) > 3 {
+			causes = append(causes, errorreports.Crop("failed too: "+strings.Join(names[3:], ", "), 200))
+		}
 	}
+	if len(causes) == 0 {
+		causes = strings.Split(errorreports.RedactText(strings.TrimSpace(startErr.Error()), 500), "\n")
+	}
+	failure := ExpectedAndReportedLayout("control-plane-not-healthy", OperatorMessage{
+		What:  fmt.Sprintf("The settings in %s were not applied: the control plane did not become healthy with them. It runs with the settings it had before.", layout.AdministratorConfigFile()),
+		Cause: causes,
+		Fix:   []string{"Correct what the cause names", "Run sudo onprem-ai-ctl config apply"},
+	})
+	failure.Diagnostics = notHealthyDiagnostics(startErr)
+	return failure
+}
+
+var (
+	logTimePattern   = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\S+ ?`)
+	exceptionPattern = regexp.MustCompile(`^(?:\w+\.)*\w*(?:Error|Exception): (.+)$`)
+)
+
+// serviceReason is why a service ended, from its log: the message of the last
+// exception (the web server under the control plane writes a line of its own
+// after it), or the last line of a service that writes no exception.
+func serviceReason(log string) string {
+	last, exception := "", ""
+	for line := range strings.SplitSeq(log, "\n") {
+		line = strings.TrimRight(logTimePattern.ReplaceAllString(line, ""), " \r")
+		if match := exceptionPattern.FindStringSubmatch(line); match != nil {
+			exception = match[1]
+		}
+		if line != "" {
+			last = line
+		}
+	}
+	return cmp.Or(exception, last)
 }
 
 func configFileMissing(layout Layout) error {

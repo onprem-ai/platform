@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
@@ -41,10 +44,27 @@ func loadCLISettingsFrom(goos, fsRoot string, getenv func(string) string, warnin
 	}
 	withFile, proxySource, warning, err := config.WithConfigurationFileOrLegacy(fsRoot+layout.EnvFile, legacy, getenv)
 	if err != nil {
-		return config.Settings{}, err
+		return config.Settings{}, settingsNotUsable(err)
 	}
 	if warning != "" {
 		_, _ = fmt.Fprintln(warnings, warning)
 	}
-	return config.LoadWithProxyFrom(withFile, proxySource)
+	settings, err := config.LoadWithProxyFrom(withFile, proxySource)
+	if err != nil {
+		return settings, settingsNotUsable(err)
+	}
+	return settings, nil
+}
+
+// settingsNotUsable is a command's answer when it cannot read the inference
+// node's settings, before it does anything.
+func settingsNotUsable(err error) error {
+	return errors.New(operatormessage.Message{
+		What:  "Nothing was changed: this inference node's settings cannot be used.",
+		Cause: strings.Split(err.Error(), "\n"),
+		Fix: []string{
+			"See every mistake in the configuration file: sudo onprem-ai-node config check",
+			"Correct the file, then run this command again",
+		},
+	}.String())
 }

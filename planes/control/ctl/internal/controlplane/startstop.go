@@ -131,7 +131,7 @@ func (o Operator) startUnderLock(ctx context.Context) (notApplied, err error) {
 	// The config file is applied, and config.generated.env is written whole
 	// for this machine as it is now (the machine's trust store after a system
 	// upgrade moved it, the folders of this release).
-	o.writeConfigHelpFile()
+	o.Machine.refreshConfigHelpFile(o.Layout, o.say)
 	generated, mistake, err := o.Machine.GenerateForStart(o.Layout, o.say)
 	if err != nil {
 		return nil, err

@@ -220,3 +220,11 @@ func (m Machine) WriteConfigHelpFile(layout Layout) (bool, error) {
 	}
 	return true, m.WriteFile(layout.AdministratorConfigHelpFile(), content, 0o644)
 }
+
+// refreshConfigHelpFile keeps config-help.env this release's. The file is only
+// for reading, so a write that fails stops nothing.
+func (m Machine) refreshConfigHelpFile(layout Layout, say func(format string, arguments ...any)) {
+	if _, err := m.WriteConfigHelpFile(layout); err != nil {
+		say("Warning: could not write %s (%v). Everything else goes on.", layout.AdministratorConfigHelpFile(), err)
+	}
+}

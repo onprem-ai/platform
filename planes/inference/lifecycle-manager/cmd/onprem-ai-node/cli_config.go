@@ -28,7 +28,8 @@ const (
   apply it.
 
   onprem-ai-node config apply
-      check the config file and restart the inference node service with it
+      check the config file and restart the inference node service with it; the
+      models keep running
   onprem-ai-node config check
       check the config file and show what config apply would change; changes
       nothing

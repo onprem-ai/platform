@@ -245,13 +245,13 @@ and only the endpoint and the edge proxy reach the services.
   edge is `planes/control/frontend/edge/nginx.conf`, the same in development and
   production (R7). The control plane's own outbound connections take the forward proxy
   that the settings `HTTPS_PROXY` and `NO_PROXY` of
-  `/etc/onprem-ai/control-plane/config.env` name. `onprem-ai-ctl install` saves them in
-  `.env`, kept for every later run and update: the compose file passes the settings to
-  every service that connects outside the machine (the control plane, the API gateway,
-  the catalog git server, Alertmanager, the update-sidecar, every update-job container;
-  `x-outbound-proxy-environment` in `planes/control/deploy/compose.template.yaml`), and
-  `onprem-ai-ctl install` reads them from `config.env` for its own downloads (from
-  `.env` on a machine without that file), and `onprem-ai-ctl update` from `.env`. The
+  `/etc/onprem-ai/control-plane/config.env` name. Every install, start and
+  `onprem-ai-ctl config apply` writes them into the generated `config.generated.env`. The
+  compose file passes them to every service that connects outside the machine (the control
+  plane, the API gateway, the catalog git server, Alertmanager, the update-sidecar, every
+  update-job container; `x-outbound-proxy-environment` in
+  `planes/control/deploy/compose.template.yaml`), and `onprem-ai-ctl` takes them for its
+  own downloads: an install from `config.env`, an update from the settings in effect. The
   control-plane backend's outbound HTTP clients build through one factory
   (`control_plane/outbound_http.py`): `external_http_client` takes the proxy for
   destinations outside the machine, `internal_service_http_client` ignores it

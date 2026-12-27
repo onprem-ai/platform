@@ -204,6 +204,10 @@ by a fresh agent shown only the excerpt.
 | `model-weights remove`, `remove --all`, `remove-all` | All read as this node only; none said whether running models stop | Fails on scope. Not built: the control plane owns which weights a node keeps (H4). |
 | `stop`, `start` | Read as stopping the service and probably the models; unsure whether it stays stopped after a reboot | Passes with gaps, closed in the help text. |
 | `--allow-unreadable-profiles`, `--allow-unparsable-profiles`, `--allow-profiles-with-syntax-errors` | All read as "profiles that do not parse"; unsure whether a file without read permission counts | `--allow-unreadable-profiles`, the checker's own term; the help text defines it. |
+| ctl `config apply`, `check`, `show`, and `start` | Every command chosen right; a typo, a stopped control plane and a reboot read right; asked how a start after a reboot reports settings it could not use | Passes with a gap, closed in the help text: such a start runs with the last settings that worked, and `status` names the mistake. |
+| node `config`, and `connect --control-plane-addresses` | Read right; asked whether `config apply` stops the models, and whether the list replaces the addresses the node has | Passes with gaps, closed in the help text: the models keep running; the addresses replace the ones before. |
+| `install.sh --help` with `--api-address`, `--api-https-port`, `--node-connect-address`, `--admin-address`, `--admin-https-port`, `--control-plane-addresses` | Every command line right; asked for the settings' names in the file, what "without options" leaves out, and what a second run with another port does | Passes with gaps, closed in the help text: each option names its setting, and an option that differs from an installed machine's file is refused. |
+| `recovery sign-in-link --admin-address HOST` | A link that starts with that address; no stored setting changes; no port in it | Passes. |
 
 Every final help text is read cold again before the change that ships it; the readings
 go into that change's description.

@@ -55,15 +55,6 @@ func doctorConfigFile(machine Machine, layout Layout) Check {
 	return check
 }
 
-func contains(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
-}
-
 // doctorEngineProxy compares the container engine's own proxy, which it
 // downloads the images through, with the control plane's: an engine without
 // a proxy on a machine whose control plane uses one cannot download an image

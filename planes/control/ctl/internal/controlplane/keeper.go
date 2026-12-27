@@ -137,6 +137,10 @@ type KeeperState struct {
 	Services map[string]*ServiceTrack `json:"services"`
 	// Recent are the repairs of the last 24 hours, newest last.
 	Recent []Repair `json:"recent"`
+	// BootID is the start of the machine (Keeper.BootID) in which the keeper
+	// last started the control plane. Another one now means that the machine
+	// started since.
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // ReadKeeperState reads the keeper's record; a missing one is empty.
@@ -188,6 +192,9 @@ type Keeper struct {
 	// between engine calls and while the keeper waits for the lock. nil does
 	// nothing.
 	Alive func()
+	// BootID names the current start of the machine: another value after each
+	// one, empty where the system names none (macOS). nil reads Linux's.
+	BootID func() (string, error)
 
 	state  *KeeperState
 	loaded bool
@@ -310,6 +317,40 @@ func (k *Keeper) Start(ctx context.Context) error {
 			k.Machine.ReadLockHolder(k.Layout).Describe(k.now()), words(KeeperLockWait), err)
 	}
 	defer lock.Release()
+	bootID := k.bootID()
+	if err := k.startLocked(ctx, bootID); err != nil {
+		return err
+	}
+	if bootID != "" {
+		k.record().BootID = bootID
+		k.save()
+	}
+	return nil
+}
+
+// bootIDFile is where Linux names the current start of the machine.
+const bootIDFile = "/proc/sys/kernel/random/boot_id"
+
+func (k *Keeper) bootID() string {
+	read := k.BootID
+	if read == nil {
+		read = func() (string, error) {
+			content, err := os.ReadFile(bootIDFile)
+			if errors.Is(err, fs.ErrNotExist) { // not Linux
+				return "", nil
+			}
+			return strings.TrimSpace(string(content)), err
+		}
+	}
+	bootID, err := read()
+	if err != nil {
+		k.log("Could not read whether this machine started since the last check (%v). The config file is applied only when no service runs.", err)
+	}
+	return bootID
+}
+
+// startLocked is Start's work, with the lock held.
+func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	stop, err := k.Machine.ReadOperatorStop(k.Layout)
 	if err != nil {
 		return err
@@ -336,6 +377,7 @@ func (k *Keeper) Start(ctx context.Context) error {
 	// The update job cannot write the config file: the keeper of the release it
 	// installed does, here.
 	k.Machine.writeWaitingAddresses(k.Layout, k.log)
+	k.Machine.refreshConfigHelpFile(k.Layout, k.log)
 	release := k.releaseWords()
 	// A control plane that runs is kept as it is. The keeper's start comes
 	// right after an update too (the update replaced this program), and the
@@ -348,18 +390,23 @@ func (k *Keeper) Start(ctx context.Context) error {
 	// What does not run is brought up below, and by every round after.
 	// After an interrupted update was closed, the containers that run are
 	// the other release's: the start below brings up the release put back.
+	// The first start after the machine started is different: the engine
+	// starts some containers itself then, before the keeper runs, so what
+	// runs does not tell a start from a repair.
+	recordedBootID := k.record().BootID
+	machineStarted := bootID != "" && recordedBootID != "" && bootID != recordedBootID
 	running := k.running()
-	if !recovered.Closed && running == runsWhole {
+	if !recovered.Closed && !machineStarted && running == runsWhole {
 		k.log("The control plane %s runs already; nothing was started.", release)
 		return nil
 	}
-	// A control plane of which nothing runs is started, as after a reboot:
-	// every start applies the config file. One that runs in part is repaired:
-	// an edit of the config file waits for onprem-ai-ctl config apply or the
-	// next start.
+	// Every start applies the config file: the first one after the machine
+	// started, and one of a control plane of which nothing runs. One that runs
+	// in part is repaired otherwise: an edit of the config file waits for
+	// onprem-ai-ctl config apply or the next start.
 	var generated GeneratedSettings
 	var notApplied error
-	if running == runsNot {
+	if machineStarted || running == runsNot {
 		if generated, notApplied, err = k.Machine.GenerateForStart(k.Layout, k.log); err != nil {
 			return err
 		}
@@ -393,7 +440,7 @@ type runningState int
 const (
 	// runsInPart: some services run and some do not, or it cannot be read.
 	runsInPart runningState = iota
-	// runsNot: no service runs, as after the machine started.
+	// runsNot: no service runs.
 	runsNot
 	// runsWhole: the release runs as it is.
 	runsWhole

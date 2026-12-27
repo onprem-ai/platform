@@ -130,7 +130,7 @@ Each port accepts TLS 1.2 and TLS 1.3 by default. Every client that can speak TL
 
 To refuse TLS 1.2 on a port, choose **TLS 1.3 only** under Configuration → Security → Certificates, **Minimum TLS version**, separately for the inference port and the control plane port. It takes effect within 30 seconds, without a restart. A reverse proxy in front of this control plane that answers its clients with `502 Bad Gateway` while the control plane runs is often one that cannot speak TLS 1.3 to it: keep that port at TLS 1.2.
 
-To fix the value from the deployment instead, set `API_MINIMUM_TLS_VERSION` or `ADMIN_MINIMUM_TLS_VERSION` to `1.2` or `1.3` in `/etc/onprem-ai/control-plane/config.env` and run `sudo onprem-ai-ctl config apply`. The page then shows that port's value read-only, with the variable that sets it. Any other value stops the control plane from starting, and its log names the variable and the value.
+To fix the value from the deployment instead, set `API_MINIMUM_TLS_VERSION` or `ADMIN_MINIMUM_TLS_VERSION` to `1.2` or `1.3` in `/etc/onprem-ai/control-plane/config.env` and run `sudo onprem-ai-ctl config apply`. The page then shows that port's value read-only, with the variable that sets it. Any other value is refused, and nothing changes.
 
 ### Behind a shared router
 
@@ -143,7 +143,7 @@ ADMIN_TRUSTED_PROXY_ADDRESSES=192.0.2.5,198.51.100.0/24
 
 Set only the ports the router sends the header to. A router may front one port and not the other: for example the inference API public through the router, and the user interface reached directly from your administrators' network. A port cannot take both: once its setting is set, every connection to it must come through the router.
 
-IP addresses or ranges, separated by commas or spaces; empty by default. To trust any address, write `0.0.0.0/0,::/0`: then any machine that can reach that port directly can claim any client address, so use it only when nothing but the router can reach that port (a firewall that lets only the router in). Then run `sudo onprem-ai-ctl config apply`. Once set, that port accepts connections only through the router (each must start with the PROXY protocol header), and the address in that header is believed only from the addresses you named. A value that is not an IP address or a range keeps the `edge` service from starting, and its log names the setting and the value (`docker compose --project-name onprem-ai-control-plane logs edge`). The port numbers stay the same.
+IP addresses or ranges, separated by commas or spaces; empty by default. To trust any address, write `0.0.0.0/0,::/0`: then any machine that can reach that port directly can claim any client address, so use it only when nothing but the router can reach that port (a firewall that lets only the router in). Then run `sudo onprem-ai-ctl config apply`. Once set, that port accepts connections only through the router (each must start with the PROXY protocol header), and the address in that header is believed only from the addresses you named. A value that is not an IP address or a range is refused, and nothing changes. The port numbers stay the same.
 
 ## Your own certificate from files on the machine
 

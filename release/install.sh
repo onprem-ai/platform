@@ -47,7 +47,7 @@ usage() {
   printf '  --admin-address HOST, --admin-https-port PORT  where people open it in a browser; default: the API address, port 3443\n'
   printf '  --node-connect-address HOST                    where inference nodes reach it; default: the address of this machine\n'
   printf '  --tls-certificate-file PATH, --tls-private-key-file PATH  your own certificate, in PEM format\n'
-  printf '  a new install writes them into /etc/onprem-ai/control-plane/config.env. To change a setting later, edit that file and run sudo onprem-ai-ctl config apply. To set everything beforehand, write that file first and run this script without options\n'
+  printf '  a new install writes them into /etc/onprem-ai/control-plane/config.env, each under its own name (--api-address as API_ADDRESS); on an installed machine, one that differs from the file is refused. To change a setting later, edit that file and run sudo onprem-ai-ctl config apply. To set everything beforehand, write that file first and leave these options out\n'
   printf 'The inference node: copy the whole command from Servers, Add Inference Node\n'
   printf '  --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]  the control plane machines it connects to, port 443 when omitted\n'
   printf '  --join-token TOKEN, --control-plane-root-certificate-sha256 HEX  from that command\n'

@@ -41,7 +41,8 @@ import (
 const (
 	connectUsage = "Usage: onprem-ai-node connect --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] [--dry-run]\n" +
 		"           Connects this inference node through another address of its control plane. It needs no join token\n" +
-		"           and keeps everything it holds.\n" +
+		"           and keeps everything it holds. The addresses replace the ones it has. One of them must answer now,\n" +
+		"           and all that answer must be this node's control plane; otherwise nothing changes.\n" +
 		"       onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]]\n" +
 		"           [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]\n" +
 		"       onprem-ai-node connect --join-token-file PATH [--control-plane-addresses HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"

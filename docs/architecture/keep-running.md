@@ -88,11 +88,14 @@ once on the machine.
    - the operator stopped the plane: it reports ready and only watches the records;
    - an update is recorded as running but no update's process runs: the update died.
      It is closed as described below, then the stack is converged;
-   - otherwise it brings the stack to the installed release (`StartAndWaitHealthy`). When
-     no service of the stack runs, as after a reboot, this is a start and applies the
-     config file (below). A stack that runs in part is repaired with the settings in
-     effect, because a repair must not take an edit nobody applied. A stack that runs
-     whole is left alone.
+   - otherwise it brings the stack to the installed release (`StartAndWaitHealthy`). The
+     first start after the machine started, and one with no service of the stack running,
+     is a start and applies the config file (below). A stack that runs in part is
+     repaired with the settings in effect, because a repair must not take an edit nobody
+     applied. A stack that runs whole is left alone. Which services run does not say
+     whether the machine started: Docker starts some of them itself at boot, before the
+     keeper (Restart policies, below). So the keeper records the machine's boot id
+     (`/proc/sys/kernel/random/boot_id`) in `keeper.json`.
 2. **Every 30 seconds,** under the lock (skipping the round while someone else holds
    it), it reads the records again and lists the services (`ListServices`):
    - a service that is missing or stopped is started again, alone and without pulling
@@ -125,7 +128,7 @@ on Podman, which ignores `max-file`).
 
 | Command | What it does |
 |---|---|
-| `sudo onprem-ai-ctl start` | removes the stop record, installs the unit when it is missing, enables and starts it, and applies the config file, and waits until the stack is healthy; names the service that is not, with its log command. It downloads nothing but an image the machine lacks |
+| `sudo onprem-ai-ctl start` | removes the stop record, installs the unit when it is missing, enables and starts it, applies the config file, and waits until the stack is healthy; it names a service that is not, with its log command. It downloads nothing but an image the machine lacks |
 | `sudo onprem-ai-ctl stop` | writes the stop record and stops the stack's containers in order, removing none, the API gateway included; the unit keeps running so `status` still answers, and after a reboot the stack stays stopped |
 | `sudo onprem-ai-ctl restart` | checks the config file, and stops nothing when it has a mistake; then `stop` and `start` |
 | `onprem-ai-ctl status` | the release, whether the plane is kept running or stopped by an operator, each service's state, and the keeper's last repairs; changes nothing |
@@ -193,7 +196,7 @@ keeper never guesses. Paths and modes are in
 | `installed-release/release.json` | the release installed: its exact name with its suffix (`5.1.0-rc.2`) and the manifest digest; the backend mounts its directory alone, read-only, and reports this release as the control plane's version | `install`, `update` at the switch, and the return to the previous release |
 | `operator-stop.json` | the plane is kept stopped, since when and by which command: an operator's `stop`, or the recovery of a died update whose database could not be put back | `stop`, that recovery; removed by `start` |
 | `update-status.json` | the current or last update: its phase (`queued` first), the database save it took before its migrations (recorded before they start), the digest of the compose file it switched to, and its outcome | `update`; closed as failed by `run`, `start` and the next `update` when the update died |
-| `keeper.json` | what `status` shows of the keeper's last check and actions | `run`, `start`, `stop` |
+| `keeper.json` | what `status` shows of the keeper's last check and actions; and the machine's boot id at the keeper's last start, by which it knows the first start after a reboot | `run`, `start`, `stop` |
 
 - **The switch is crash-safe.** The previous pair is kept, then `compose.yaml`, then the
   record are renamed into place, each file and the directory synced. Which release runs

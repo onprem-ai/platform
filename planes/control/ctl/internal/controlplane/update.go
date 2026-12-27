@@ -440,6 +440,7 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		message += "." + u.addressesMovedWords() + u.waitingEditsWords()
 		if !u.InJob {
 			u.Machine.writeWaitingAddresses(u.Layout, u.log)
+			u.Machine.refreshConfigHelpFile(u.Layout, u.log)
 		}
 		u.status(PhaseHealthy, "", message)
 		if removed, err := u.Machine.RemoveLegacyFiles(u.Layout); err != nil {

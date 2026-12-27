@@ -27,7 +27,10 @@ const configUsage = `Usage: onprem-ai-ctl config apply | check | show [--json]
       not applied yet; changes nothing
 
   Every start of the control plane applies the config file too, also after a
-  reboot. 'onprem-ai-ctl config COMMAND --help' explains one command.
+  reboot. A start with a mistake in the file runs with the last settings that
+  worked; onprem-ai-ctl status names the mistake.
+
+  'onprem-ai-ctl config COMMAND --help' explains one command.
 `
 
 const configApplyUsage = `Usage: onprem-ai-ctl config apply

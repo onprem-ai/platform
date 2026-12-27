@@ -104,7 +104,8 @@ func TestAnUpdateMovesTheAddressesIntoTheConfigFile(t *testing.T) {
 	}
 	message := readStatus(t, machine, layout).Message
 	if !strings.HasPrefix(message, "The control plane runs 4.5.1 (was 4.5.0). This machine's addresses are now settings of its config file ") ||
-		!strings.Contains(message, ": API_ADDRESS=ai.example.com, NODE_CONNECT_ADDRESS=10.0.4.10.") || strings.Contains(message, "not applied") {
+		!strings.Contains(message, ": API_ADDRESS=ai.example.com, NODE_CONNECT_ADDRESS=10.0.4.10.") || strings.Contains(message, "not applied") ||
+		!strings.Contains(message, "NODE_CONNECT_ADDRESS=10.0.4.9") {
 		t.Errorf("message %q", message)
 	}
 	operator := Operator{Layout: layout, Machine: machine.Machine, Stack: docker}
@@ -135,6 +136,9 @@ func TestTheUpdateJobLeavesTheConfigFileToTheKeeper(t *testing.T) {
 	if message := readStatus(t, machine, layout).Message; strings.Contains(message, "not applied") {
 		t.Errorf("message %q", message)
 	}
+	if err := machine.WriteFile(layout.AdministratorConfigHelpFile(), []byte("# the release before's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	docker.Services = []engine.ServiceState{{Service: "backend", State: "running", Health: "healthy"}}
 	keeper := &Keeper{Layout: layout, Machine: machine.Machine, Stack: docker}
 	if err := keeper.Start(context.Background()); err != nil {
@@ -145,6 +149,40 @@ func TestTheUpdateJobLeavesTheConfigFileToTheKeeper(t *testing.T) {
 	}
 	if machine.Exists(layout.AddressesFromUpdateFile()) {
 		t.Error("the addresses still wait")
+	}
+	if machine.read(t, layout.AdministratorConfigHelpFile()) != string(AdministratorConfigHelpContent()) {
+		t.Error("config-help.env is still the release before's")
+	}
+}
+
+// TestAnUpdateSaysWhichAddressLinesItRemoves: the release before reads the
+// address lines of the file at its first start only. A line written later had
+// no effect, so the update does not bring it into effect; it says so.
+func TestAnUpdateSaysWhichAddressLinesItRemoves(t *testing.T) {
+	updater, machine, _, request := updateFromTheReleaseBefore(t,
+		`{"addresses_come_from_config_file": false, "control_plane_address": null, "api_gateway_public_base_url": null, "api_gateway_lan_base_url": null}`)
+	layout := updater.Layout
+	machine.withConfigFile(t, layout, "API_GATEWAY_PUBLIC_BASE_URL=https://ai.example.com:8443\nCONTROL_PLANE_ADDRESS=10.0.4.9\nMINIMUM_TLS_VERSION_INFERENCE_PORT=1.3\nDISTRIBUTION_BASE_URL="+updater.Distribution.BaseURL+"\n")
+	if err := machine.WriteFile(layout.AdministratorConfigHelpFile(), []byte("# the release before's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := updater.Update(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	if config := machine.read(t, layout.AdministratorConfigFile()); strings.Contains(config, "ADDRESS") || !strings.HasPrefix(config, "MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3\n") {
+		t.Errorf("the config file:\n%s", config)
+	}
+	message := readStatus(t, machine, layout).Message
+	for _, want := range []string{"API_ADDRESS=ai.example.com", "NODE_CONNECT_ADDRESS=10.0.4.9", "had no effect", "removed", "sudo onprem-ai-ctl config apply"} {
+		if !strings.Contains(message, want) {
+			t.Errorf("the message lacks %q: %q", want, message)
+		}
+	}
+	if len(message) > 1000 {
+		t.Errorf("the message has %d characters", len(message))
+	}
+	if machine.read(t, layout.AdministratorConfigHelpFile()) != string(AdministratorConfigHelpContent()) {
+		t.Error("config-help.env is still the release before's")
 	}
 }
 

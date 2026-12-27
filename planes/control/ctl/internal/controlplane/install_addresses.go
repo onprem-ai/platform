@@ -18,8 +18,15 @@ import (
 //   - ADMIN_ADDRESS: the address of the web UI, the control plane API and MCP,
 //     in every link the platform builds itself. Without it API_ADDRESS.
 
-// adminURL is the web UI's address, https://HOST:PORT/.
+// adminURL is the web UI's address, https://HOST:PORT/, without the port when
+// it is HTTPS' own.
 func adminURL(host string, port int) string {
+	if port == DefaultAPIHTTPSPort {
+		if strings.Contains(host, ":") { // an IPv6 address
+			host = "[" + host + "]"
+		}
+		return "https://" + host + "/"
+	}
 	return "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/"
 }
 

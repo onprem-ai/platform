@@ -60,17 +60,18 @@ Several control planes can share one public address behind a router that forward
 
 ### Through a proxy server (optional)
 
-Where the machine reaches the internet and the control plane only through a proxy server, give the proxy to `curl` first, because `curl` downloads the installer before the installer reads its options. Then name the proxy in the install command:
+Where the machine reaches the internet and the control plane only through a proxy server, set it in the usual variables first. `curl`, which downloads the installer, and the installer itself both take it from the shell:
 
 ```sh
-export HTTPS_PROXY=http://proxy.example.com:3128
+export HTTPS_PROXY=http://proxy.example.com:3128 NO_PROXY=192.168.0.0/16
 curl -fsSL https://get.onprem.ai/node | sh -s -- \
   --control-plane-gateway-address 192.168.0.250 \
-  --control-plane-root-certificate-sha256 <fingerprint> --join-token <token> \
-  --outbound-proxy-url http://proxy.example.com:3128 --outbound-proxy-exceptions 192.168.0.0/16
+  --control-plane-root-certificate-sha256 <fingerprint> --join-token <token>
 ```
 
-The install writes both into the node's configuration file, and every connection the inference node opens takes the proxy. Docker or Podman needs its own proxy setting for the model images, and a proxy that inspects TLS needs its certificate authority on this machine before the install. The guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) shows every step in order, who does what, how the connection to the control plane passes a proxy that inspects TLS, the checks, and what to do when a connection fails.
+**Add Inference Node** writes the first line for you when the control plane has an outbound proxy.
+
+A first install saves the proxy in the node's configuration file, and every connection the inference node opens takes the proxy. Docker or Podman needs its own proxy setting for the model images, and a proxy that inspects TLS needs its certificate authority on this machine before the install. The guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) shows every step in order, who does what, how the connection to the control plane passes a proxy that inspects TLS, the checks, and what to do when a connection fails.
 
 ### When the connection drops
 

@@ -228,11 +228,10 @@ that release's inference-node build, verifies every byte against the release man
 executes `onprem-ai-node install` from the verified binary with the
 operator's flags: `--software-release-url` for a mirror,
 `--control-plane-gateway-address HOST[:PORT]` for the control plane this
-inference node connects to, `--outbound-proxy-url` and
-`--outbound-proxy-exceptions` for the forward proxy the node's connections
-take (written into its configuration file as `HTTPS_PROXY` and `NO_PROXY`;
-the bootstrap's own downloads take it too, and its run header shows the
-proxy's password redacted), and `--if-installed` for an installed node. A
+inference node connects to, and `--if-installed` for an installed node. The
+outbound proxy has no option on either plane: the bootstrap's own downloads and
+the programs take the shell's `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and
+`ALL_PROXY`, which a first install saves in the configuration file. A
 run over an installed node installs nothing on its own: it says what is
 installed and which release this installer offers, and asks the operator to
 restart, reinstall (keeping the configuration and everything the node holds), or

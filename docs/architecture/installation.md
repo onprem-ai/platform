@@ -165,11 +165,14 @@ own name, written before `sh`:
 curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh
 ```
 
+The outbound proxy is given the same way on both planes, in the variables every program
+reads (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`), and has no option.
+
 A new install writes those variables into `config.env`. On an installed machine a
 variable changes nothing: edit `config.env` and run `sudo onprem-ai-ctl apply`.
 
 `install.sh` has setting options of its own, which are the inference node's
-(`--outbound-proxy-url`, `--control-plane-gateway-address`, ...). Given for a control
+(`--control-plane-gateway-address`, `--software-release-url`, ...). Given for a control
 plane, each becomes the same setting, and the program that turns it into the setting
 (`install --print-settings-from-environment`) also says which settings came from an
 option. Two refusals keep one value for one setting: an option and a variable that

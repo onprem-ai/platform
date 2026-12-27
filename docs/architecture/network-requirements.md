@@ -82,7 +82,7 @@ and only the endpoint and the edge proxy reach the services.
 - Works through NAT, corporate firewalls that allow only outbound 443, 5G and satellite
   links.
 - Works through forward proxies: `HTTPS_PROXY` and `NO_PROXY` in the node's
-  configuration file (written by `onprem-ai-node install --outbound-proxy-url --outbound-proxy-exceptions`).
+  configuration file (a first install saves them from the shell).
 - Works through proxies that decrypt and inspect TLS and speak only HTTP/1.1, without
   the site exempting anything: the inference node transport carries every connection
   in a WebSocket with its own TLS inside, which such a proxy passes on but cannot read.
@@ -249,7 +249,8 @@ and only the endpoint and the edge proxy reach the services.
   `HTTPS_PROXY` and `NO_PROXY` of `/etc/onprem-ai/control-plane/config.env` name.
   `onprem-ai-ctl install` saves them in `.env`, kept for every later run and update: the
   compose file passes the settings to every service that connects outside the machine
-  (the control plane, the API gateway, the update-sidecar, every update-job container;
+  (the control plane, the API gateway, the catalog git server, Alertmanager, the
+  update-sidecar, every update-job container;
   `x-outbound-proxy-environment` in `planes/control/deploy/compose.template.yaml`), and
   `onprem-ai-ctl install` reads them from `config.env` for its own downloads (from
   `.env` on a machine without that file), and `onprem-ai-ctl update` from `.env`. The
@@ -267,7 +268,8 @@ and only the endpoint and the edge proxy reach the services.
   output and error report. The Configuration page's Outbound proxy card and
   `onprem-ai-ctl doctor` show the saved settings and check the connections through
   them. Container image pulls go through the container engine, whose own proxy settings
-  apply.
+  apply; both planes compare them with the platform's before a first install downloads
+  its images (`planes/inference/container-admission-control/enginesetup`).
 - **Built on the inference node:** every connection (joining, management stream, file
   transfer, leaving, inference API tunnel, metrics writes) dials the control-plane machine
   the management stream is connected to, on its inference port, sending that machine's
@@ -281,7 +283,9 @@ and only the endpoint and the edge proxy reach the services.
   (`internal/telemetry`); both long-lived streams send the 3-second heartbeat (R5). Every
   outbound connection takes the forward proxy the node's configuration file names (R4;
   `HTTPS_PROXY` or `https_proxy`, `NO_PROXY` or `no_proxy`, read by Go's own rules, so
-  loopback addresses never take it; `internal/outboundproxy`): the transport dials
+  loopback addresses never take it; `internal/outboundproxy`). A first install saves the
+  shell's variables there; from then on the file alone counts, for the service and every
+  command. The transport dials
   through an HTTP CONNECT tunnel of the node's own dialer, with both TLS layers inside
   it; the HTTP downloads (software updates, model weights through signed URLs, the
   license server's address check) configure their transports with it. A proxy that

@@ -42,7 +42,7 @@ The control plane can run continuously in its own VM, and you add or remove GPU 
 
   With Flow Network Security, allow these ports in the security policy.
 
-- **Internet:** both VMs, directly or through a proxy. Behind a proxy, do the steps of the guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) on both VMs before the install: the proxy for Docker, the proxy's certificate authority when it inspects TLS, and the proxy in both install commands: the variable `HTTPS_PROXY` for the control plane VM, the option `--outbound-proxy-url` for the inference node VM.
+- **Internet:** both VMs, directly or through a proxy. Behind a proxy, do the steps of the guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) on both VMs before the install: the proxy for Docker, the proxy's certificate authority when it inspects TLS, and the proxy variables in the shell of both VMs.
 
 ## Step 1: Upload the Ubuntu image
 

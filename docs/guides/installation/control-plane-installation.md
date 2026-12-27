@@ -31,17 +31,12 @@ On a new machine, the installer installs the release the release server names fo
 
 ### Through a proxy server (optional)
 
-Where the machine reaches the internet only through a proxy server, name the proxy as the variable `HTTPS_PROXY`. `curl` needs the proxy too, because `curl` downloads the installer before the installer runs. A variable that you export in the shell reaches both, `curl` and the installer:
+Where the machine reaches the internet only through a proxy server, set it in the usual variables first. `curl`, which downloads the installer, and the installer itself both take it from the shell:
 
 ```sh
 export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=10.0.0.0/8,.corp.example.com
 curl -fsSL https://get.onprem.ai/control-plane | sh
-```
-
-A variable that you write before `sh` reaches only the installer. Then give the proxy to `curl` with its own option:
-
-```sh
-curl -x http://proxy.example.com:3128 -fsSL https://get.onprem.ai/control-plane | HTTPS_PROXY=http://proxy.example.com:3128 NO_PROXY=10.0.0.0/8 sh
 ```
 
 `NO_PROXY` lists the destinations the machine reaches without the proxy.

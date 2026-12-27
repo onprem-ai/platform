@@ -248,11 +248,16 @@ async def _inference_node_steps(
         else None
     )
     state: StepState = "waiting" if moving else _ends(ends_by, now) if ends_by else "in-progress"
+    # Unless the inference nodes need somebody first.
+    by_itself = state != "overdue" and steps[0].what_to_do is None
     steps.append(
         NetworkTransitionStep(
             step="close-previous-node-port",
             state=state,
-            now=f"port {previous_port} open" + (" for inference nodes too" if for_nodes else ""),
+            now=f"port {previous_port} open"
+            + (" for inference nodes too" if for_nodes else "")
+            # Said here, where it is read: agents waited minutes for a port that closes alone.
+            + (", ends by itself: no need to wait" if by_itself else ""),
             target=(
                 f"port {previous_port} open for the API only"
                 if for_nodes

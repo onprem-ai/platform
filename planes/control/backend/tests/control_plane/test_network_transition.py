@@ -184,8 +184,11 @@ async def test_a_changed_port_is_followed_until_the_port_before_is_closed(
     assert waits_for.startswith("gpu-b: not connected since ")
     assert (move["ends_by"], move["what_to_do"]) == (None, None)
     assert (close["state"], close["now"], close["target"], close["waits_for"]) == (
-        "waiting", "port 443 open", "port 443 closed", ["move-inference-nodes"],
+        "waiting", "port 443 open, ends by itself: no need to wait", "port 443 closed", ["move-inference-nodes"],
     )
+
+    await _checked(sessions, offline, f"{ADDRESS}:8443", error="connection timed out")
+    assert (await _steps(api))["close-previous-node-port"]["now"] == "port 443 open"
 
     await _checked(sessions, offline, f"{ADDRESS}:8443")
     assert await _retire(sessions, ADDRESS) is True
@@ -278,7 +281,7 @@ async def test_the_api_keeps_its_port_when_inference_nodes_get_one_of_their_own(
 
     close = (await _steps(api))["close-previous-node-port"]
     assert (close["now"], close["target"]) == (
-        "port 443 open for inference nodes too", "port 443 open for the API only",
+        "port 443 open for inference nodes too, ends by itself: no need to wait", "port 443 open for the API only",
     )
 
 

@@ -250,7 +250,7 @@ var baselineSchemaStatements = []string{
 
 // Endpoint is one usable control-plane endpoint row.
 type Endpoint struct {
-	ControlPlaneNodeID  string // empty for an address that no topology named
+	ControlPlaneNodeID  string // empty when only a bootstrap address is known
 	ControlPlaneAddress string
 	Source              string // 'bootstrap' or 'discovered'
 	// Connected reports whether this node ever connected through the

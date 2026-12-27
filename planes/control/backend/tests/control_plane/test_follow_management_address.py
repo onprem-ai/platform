@@ -16,6 +16,7 @@ control_plane/control_plane_instances.py (ControlPlaneInstanceRegistry.follow_ma
 import asyncio
 import uuid
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -377,3 +378,37 @@ async def test_two_machines_on_one_address_are_announced_as_one(registry) -> Non
         ("192.0.2.50", own.management_port, True),
         ("192.0.2.50", 8444, True),
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("newer_has_it", [True, False])
+async def test_a_shared_address_names_the_machine_that_has_it(registry, newer_has_it: bool) -> None:
+    """A connection that names another machine than the one it reaches is refused, so an
+    address that a newer machine only claims stays with the one that has it."""
+    instance, sessions = registry
+    other = uuid.uuid4()
+    async with sessions() as database_session:
+        own = (await database_session.scalars(select(ControlPlaneEndpointRow))).one()
+        this = await database_session.get(ControlPlaneNodeRow, own.control_plane_node_id)
+        this.lan_address_detected = "192.0.2.50"
+        row = this_machine_row(
+            lan_address_detected="192.0.2.50" if newer_has_it else "192.0.2.60", hostname="cp-b"
+        )
+        row.control_plane_node_id = other
+        database_session.add(row)
+        await database_session.flush()
+        database_session.add(
+            ControlPlaneEndpointRow(
+                control_plane_node_id=other,
+                management_address=own.management_address,
+                management_port=own.management_port,
+                enabled=True,
+                updated_at=own.updated_at + timedelta(minutes=1),
+            )
+        )
+        await database_session.commit()
+
+    topology = await instance.read_control_plane_topology()
+
+    expected = other if newer_has_it else own.control_plane_node_id
+    assert [e.control_plane_node_id for e in topology.endpoints] == [str(expected)]

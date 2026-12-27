@@ -646,7 +646,7 @@ printf '==> The root steps hand over to the verified programs, in order\n'
 # of the real ones. Root is not
 # needed for the test: the steps only copy, check and run.
 root_steps="$TEST_WORK/root-steps.sh"
-sed -n "/^ROOT_STEPS='/,/^\"\$ROOT_DIR\/onprem-ai-node\" install \"\$@\" --join-token-file/p" "$INSTALL_SH" |
+sed -n "/^ROOT_STEPS='/,/^  fail .*inference node of this machine was not installed (.*'\$/p" "$INSTALL_SH" |
   sed -e "1s/^ROOT_STEPS='//" -e '$s/'"'"'$//' >"$root_steps"
 grep -q 'join-token-file' "$root_steps" || { printf 'Error: the root steps were not found in install.sh.\n' >&2; exit 1; }
 programs="$TEST_WORK/programs"; mkdir -p "$programs"
@@ -666,9 +666,9 @@ root_calls() { # RELEASE MODE CTL_SHA GATEWAY ADMIN NODE_FLAGS...: the programs'
   elif takes_the_options_up_to_5_10 "$release"; then handover=settings; fi
   node_handover=variables; if new_node_takes_the_proxy_as_options "$release"; then node_handover=options; fi
   : >"$TEST_WORK/calls"
-  printf '%s\n' random "${CTL_FLAGS:-}" "${SETTINGS:-}" >"$programs/settings"
+  printf '%s\n' random u "${MIRROR:-}" "${CTL_FLAGS:-}" "${SETTINGS:-}" >"$programs/settings"
   printf '' | env -u HTTPS_PROXY -u HTTP_PROXY -u NO_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u no_proxy -u all_proxy \
-    sh -c "$(sed "s#/etc/onprem-ai#$TEST_WORK/etc-onprem-ai#g" "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m u "$gateway" "$admin" "${SETTINGS_SHA:-$(sha256_of "$programs/settings")}" "$handover" "$node_handover" "$@" >/dev/null 2>&1 || echo "exit $?"
+    sh -c "$(sed "s#/etc/onprem-ai#$TEST_WORK/etc-onprem-ai#g" "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m "$gateway" "$admin" "${SETTINGS_SHA:-$(sha256_of "$programs/settings")}" "$handover" "$node_handover" "$@" >/dev/null 2>&1 || echo "exit $?"
   sed -e 's#--join-token-file [^ ]*#--join-token-file F#' "$TEST_WORK/calls"
 }
 # A release up to 5.8.x: the control plane program gets its release and each
@@ -687,6 +687,9 @@ check_equal 'node: the node alone, with its flags' \
 check_equal 'node: a comma-separated list of control-plane addresses reaches the node unchanged' \
   'onprem-ai-node install --control-plane-gateway-address 10.0.0.5,10.0.0.6:8443,[fd00::10] --release 5.8.1 --release-manifest-sha256 m' \
   "$(root_calls 5.8.1 node - '' '' --control-plane-gateway-address '10.0.0.5,10.0.0.6:8443,[fd00::10]')"
+check_equal 'node: a mirror reaches the node as its option' \
+  'onprem-ai-node install --software-release-url https://mirror.example.test --release 5.8.1 --release-manifest-sha256 m' \
+  "$(MIRROR=https://mirror.example.test root_calls 5.8.1 node - '' '')"
 check_equal '5.8.x control-plane: the certificate files reach the control plane'"'"'s program' \
   'onprem-ai-ctl install --release 5.8.1 --release-manifest-sha256 m --software-release-url u --tls-certificate-file /c.pem --tls-private-key-file /k.pem' \
   "$(CTL_FLAGS=' --tls-certificate-file /c.pem --tls-private-key-file /k.pem' root_calls 5.8.1 control-plane "$ctl_sha" '' '')"
@@ -817,7 +820,7 @@ done
 # sudo writes the arguments of its command into the machine's log, so nothing that can
 # hold a password is one: neither a proxy variable nor the options and settings.
 # shellcheck disable=SC2016 # the needles are install.sh's literal text
-for secret in PROXY_VARIABLES CTL_FLAGS '{SETTINGS}' 'SETTINGS"' HTTPS_PROXY https_proxy; do
+for secret in SOFTWARE_RELEASE_URL MIRROR PROXY_VARIABLES CTL_FLAGS '{SETTINGS}' 'SETTINGS"' HTTPS_PROXY https_proxy; do
   check_equal "sudo's command holds no \$$secret" '' "$(sed -n '/^\$SUDO sh -c /p' "$INSTALL_SH" | grep -F "\$$secret")"
 done
 # Every option this script passes on is one that this release's program takes.
@@ -954,11 +957,11 @@ for name in SOFTWARE_RELEASE_URL DISTRIBUTION_BASE_URL; do
 done
 # What the script passes on to the node, for each way to name a mirror.
 mirror_lines="$TEST_WORK/mirror-lines.sh"
-sed -n -e '/^MIRROR_VARIABLE=/,/^SOFTWARE_RELEASE_URL=/p' -e '/^\[ -z "\$MIRROR_VARIABLE\$SOFTWARE_RELEASE_URL_OPTION" \]/p' "$INSTALL_SH" >"$mirror_lines"
-check_equal 'a mirror named as a variable reaches the node as its option' ' --software-release-url https://mirror.example.test' \
-  "$(env -i PATH="$PATH" SOFTWARE_RELEASE_URL=https://mirror.example.test sh -c "PASSTHROUGH=; . '$mirror_lines'; printf '%s' \"\$PASSTHROUGH\"")"
+sed -n -e '/^MIRROR_VARIABLE=/,/^SOFTWARE_RELEASE_URL=/p' -e '/^MIRROR=/p' "$INSTALL_SH" >"$mirror_lines"
+check_equal 'a mirror named as a variable reaches the node as its option' https://mirror.example.test \
+  "$(env -i PATH="$PATH" SOFTWARE_RELEASE_URL=https://mirror.example.test sh -c ". '$mirror_lines'; printf '%s' \"\$MIRROR\"")"
 check_equal 'without a mirror the node gets no option for it' '' \
-  "$(env -i PATH="$PATH" sh -c "PASSTHROUGH=; . '$mirror_lines'; printf '%s' \"\$PASSTHROUGH\"")"
+  "$(env -i PATH="$PATH" sh -c ". '$mirror_lines'; printf '%s' \"\$MIRROR\"")"
 
 printf '==> Old flags are usage errors that name the new one, never aliases\n'
 for renamed_pair in -v:--release --version:--release --base-url:--software-release-url \

@@ -13,16 +13,16 @@ import { usePlaygroundModels } from '@/composables/usePlaygroundModels'
 // undefined, and the configuration-error computed read them whenever no gateway
 // URL was populated yet.
 const playgroundModelsState = {
-  gatewayLanBaseUrl: ref<string | null>(null),
+  apiUrlChoices: ref<Array<{ label: string; url: string }>>([]),
+  noApiUrlReason: ref<string | null>(null),
   playgroundModels: ref<Array<{ aiModelId: string; playgroundType: string; schemas?: string[] }>>([]),
 }
 vi.mock('@/composables/usePlaygroundModels', () => ({
   usePlaygroundModels: () => ({
     playgroundModels: playgroundModelsState.playgroundModels,
-    gatewayLanBaseUrl: playgroundModelsState.gatewayLanBaseUrl,
-    gatewayPublicBaseUrl: ref(null),
-    gatewayLanBaseUrlMode: ref('automatic'),
-    gatewayLanUrlDetection: ref(null),
+    apiUrlForExamples: ref(null),
+    apiUrlChoices: playgroundModelsState.apiUrlChoices,
+    noApiUrlReason: playgroundModelsState.noApiUrlReason,
     loading: ref(false),
     modelListError: ref(null),
     endpointError: ref(null),
@@ -47,9 +47,10 @@ const SELECTION_STUBS = {
 }
 
 afterEach(() => {
-  // The mocked composable's state is module-level: one test's LAN URL must
+  // The mocked composable's state is module-level: one test's URL must
   // not leak into the next test's cold-load state.
-  playgroundModelsState.gatewayLanBaseUrl.value = null
+  playgroundModelsState.apiUrlChoices.value = []
+  playgroundModelsState.noApiUrlReason.value = null
   playgroundModelsState.playgroundModels.value = []
   mocks.useRoute.mockImplementation(() => ({ query: {} }))
   wrapper?.unmount()
@@ -60,7 +61,7 @@ afterEach(() => {
 describe('the playground page', () => {
   it('renders its cold-load state: no gateway URL known yet, no model picked', () => {
     // The whole point: this mount must not throw. The configuration-error
-    // computed evaluates with both gateway URLs null, the exact state a
+    // computed evaluates with no URL and no answer, the exact state a
     // reload onto /playground renders first.
     wrapper = mount(PlaygroundPage, {
       attachTo: document.body,
@@ -87,11 +88,15 @@ describe('the playground page', () => {
     })
     // The cold-load order: the page renders with no URL, then the endpoints
     // view answers. The seat fills without the operator touching anything.
-    playgroundModelsState.gatewayLanBaseUrl.value = 'http://192.168.0.240:8080'
+    playgroundModelsState.apiUrlChoices.value = [
+      { label: 'API address', url: 'https://ai.example.com' },
+      { label: 'LAN address', url: 'https://192.168.0.240:8443' },
+    ]
     await new Promise((resolve) => setTimeout(resolve, 0))
 
     const select = document.body.querySelector<HTMLSelectElement>('#playground-endpoint')
-    expect(select?.value).toBe('lan')
+    expect(select?.value).toBe('https://ai.example.com')
+    expect(select?.textContent).toContain('https://192.168.0.240:8443 (LAN address)')
   })
 
   it('selects the first model it can open once the list has loaded', async () => {
@@ -137,7 +142,8 @@ describe('the playground page', () => {
     expect(document.body.textContent).not.toContain('Select a model on the left to start.')
   })
 
-  it('names the unconfigured-gateway state to the operator', () => {
+  it('names the control plane\'s reason when there is no URL', () => {
+    playgroundModelsState.noApiUrlReason.value = 'This machine has no network address.'
     wrapper = mount(PlaygroundPage, {
       attachTo: document.body,
       global: {
@@ -149,7 +155,7 @@ describe('the playground page', () => {
     })
 
     const text = document.body.textContent ?? ''
-    expect(text).toContain('No API gateway endpoint is configured.')
+    expect(text).toContain('This machine has no network address.')
   })
 
   it('exposes the composable it actually holds: the destructured keys exist', () => {
@@ -158,10 +164,9 @@ describe('the playground page', () => {
     const composableKeys = Object.keys(usePlaygroundModels())
     const destructuredKeys = [
       'playgroundModels',
-      'gatewayLanBaseUrl',
-      'gatewayPublicBaseUrl',
-      'gatewayLanBaseUrlMode',
-      'gatewayLanUrlDetection',
+      'apiUrlForExamples',
+      'apiUrlChoices',
+      'noApiUrlReason',
       'loading',
       'modelListError',
       'endpointError',

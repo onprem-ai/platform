@@ -21,10 +21,8 @@ export interface PlaygroundGatewayApiKey {
   key: string
 }
 
-export type PlaygroundGatewayEndpointType = 'lan' | 'public'
-
+/** One URL of the API gateway: which address it is on, and the URL. */
 export interface PlaygroundGatewayEndpointOption {
-  type: PlaygroundGatewayEndpointType
   label: string
   baseUrl: string
 }

@@ -1,15 +1,11 @@
 /**
- * The one frontend view of the API gateway's client-facing endpoints.
+ * The one frontend view of the URLs API clients reach the inference API at.
  *
- * Four pages once each carried their own copy of the `/api/gateway/endpoints`
- * fetch and their own local spelling of its response. This composable is the
- * single reader now: it fetches once per browser page load (all pages share
- * the result), and it shows the LAN URL the way the mode says -- the
- * operator's stored statement in 'manual' mode; in 'automatic' mode the URL the
- * control plane detected from this machine's network address, once it
- * checked that the API gateway answers, or its reason why there is none. The
- * browser checks nothing itself: a browser that does not trust the inference
- * port's certificate could not, and the detection must work on every computer.
+ * It fetches once per browser page load; every page shares the result. Each
+ * control-plane machine answers with the URL on the address an administrator chose
+ * (API_ADDRESS in its config file) and the URLs on the network addresses it detected.
+ * The control plane also names the one URL to put into an example, so every page and
+ * the code examples show the same one. The browser derives and checks nothing.
  */
 
 import { computed, ref, type ComputedRef, type Ref } from 'vue'
@@ -17,71 +13,81 @@ import axios from 'axios'
 
 import { formatApiErrorWithReport } from '@/utils/error'
 
-export type ApiGatewayLanBaseUrlMode = 'automatic' | 'manual'
+/** One control-plane machine's URLs, field names exactly as sent. */
+export interface ControlPlaneMachineApiUrls {
+  control_plane_node_id: string
+  hostname: string
+  /** On the machine's API_ADDRESS; null when none is set. */
+  api_url: string | null
+  /** On the machine's detected network addresses, the default route's first. */
+  lan_api_urls: string[]
+  /** Why none was detected, in operator terms; null when there are some. */
+  lan_api_urls_unavailable_reason: string | null
+}
 
-/** 'automatic' mode's verdict, as the control plane answered it. */
-export type ApiGatewayLanUrlDetection =
-  | { status: 'detected'; base_url: string }
-  | { status: 'unavailable'; reason: string }
+/** Why a machine shows no API address. */
+export const NO_API_ADDRESS_REASON =
+  'No API address is set on this machine: API clients use its LAN addresses. Set API_ADDRESS in /etc/onprem-ai/control-plane/config.env on the machine, then run: sudo onprem-ai-ctl config apply'
+
+/** What an example shows in place of the URL while there is none: visibly not an
+ * address, never a guessed one. */
+export const API_URL_PLACEHOLDER = 'https://<API_ADDRESS>'
 
 /** The response of GET /api/gateway/endpoints, field names exactly as sent. */
 export interface ApiGatewayEndpoints {
-  /** The operator's manual statement; null in automatic mode. */
-  api_gateway_lan_base_url: string | null
-  api_gateway_lan_base_url_mode: ApiGatewayLanBaseUrlMode
-  api_gateway_public_base_url: string | null
-  /** 'automatic' mode's LAN URL: the inference API on this machine's network
-   * address, once the API gateway answered the control plane; null otherwise. */
-  api_gateway_lan_base_url_detected: string | null
-  /** Why 'automatic' mode detected none, in operator terms; null when it did. */
-  api_gateway_lan_base_url_detection_unavailable_reason: string | null
+  /** Every control-plane machine, by hostname. */
+  control_plane_machines: ControlPlaneMachineApiUrls[]
+  /** The URL for an example or a client's settings; null when there is none. */
+  api_url_for_examples: string | null
+  /** Why requests to these URLs fail now; null while the API gateway runs. */
+  api_gateway_not_running_reason: string | null
+}
+
+/** One URL a person can choose: which address it is on, and the URL. */
+export interface ApiUrlChoice {
+  label: string
+  url: string
+}
+
+function isTextOrNull(value: unknown): boolean {
+  return value === null || typeof value === 'string'
+}
+
+function isMachineApiUrls(value: unknown): value is ControlPlaneMachineApiUrls {
+  if (typeof value !== 'object' || value === null) return false
+  const machine = value as Partial<ControlPlaneMachineApiUrls>
+  return (
+    typeof machine.control_plane_node_id === 'string'
+    && typeof machine.hostname === 'string'
+    && isTextOrNull(machine.api_url)
+    && Array.isArray(machine.lan_api_urls)
+    && machine.lan_api_urls.every((url) => typeof url === 'string')
+    && isTextOrNull(machine.lan_api_urls_unavailable_reason)
+  )
 }
 
 export function isApiGatewayEndpoints(value: unknown): value is ApiGatewayEndpoints {
   if (typeof value !== 'object' || value === null) return false
   const endpoints = value as Partial<ApiGatewayEndpoints>
   return (
-    (endpoints.api_gateway_lan_base_url === null
-      || typeof endpoints.api_gateway_lan_base_url === 'string')
-    && (endpoints.api_gateway_lan_base_url_mode === 'automatic'
-      || endpoints.api_gateway_lan_base_url_mode === 'manual')
-    && (endpoints.api_gateway_public_base_url === null
-      || typeof endpoints.api_gateway_public_base_url === 'string')
-    && (endpoints.api_gateway_lan_base_url_detected === null
-      || typeof endpoints.api_gateway_lan_base_url_detected === 'string')
-    && (endpoints.api_gateway_lan_base_url_detection_unavailable_reason === null
-      || typeof endpoints.api_gateway_lan_base_url_detection_unavailable_reason === 'string')
+    Array.isArray(endpoints.control_plane_machines)
+    && endpoints.control_plane_machines.every(isMachineApiUrls)
+    && isTextOrNull(endpoints.api_url_for_examples)
+    && isTextOrNull(endpoints.api_gateway_not_running_reason)
   )
 }
 
-// Shared module state: one endpoints fetch and one detection verdict per
-// browser page load, no matter how many pages mount this composable.
+// Shared module state: one fetch per browser page load, no matter how many pages
+// mount this composable.
 const endpoints: Ref<ApiGatewayEndpoints | null> = ref(null)
-const lanUrlDetection: Ref<ApiGatewayLanUrlDetection | null> = ref(null)
 const loading = ref(false)
 const error: Ref<string | null> = ref(null)
 let inFlight: Promise<void> | null = null
-let loadedForThisPageLoad = false
 
-/** 'automatic' mode's verdict from the response; the control plane always says why
- * when it detected nothing. */
-function detectionOf(response: ApiGatewayEndpoints): ApiGatewayLanUrlDetection {
-  if (response.api_gateway_lan_base_url_detected !== null) {
-    return { status: 'detected', base_url: response.api_gateway_lan_base_url_detected }
-  }
-  return {
-    status: 'unavailable',
-    reason:
-      response.api_gateway_lan_base_url_detection_unavailable_reason
-      ?? 'The control plane detected no LAN URL and gave no reason. Reload this page, or '
-        + "clear 'Detect the LAN URL automatically' and enter the LAN URL manually.",
-  }
-}
-
-async function load(force: boolean): Promise<void> {
-  if (!force && (loadedForThisPageLoad || inFlight !== null)) {
-    return inFlight ?? Promise.resolve()
-  }
+/** Load once per browser page load; concurrent callers share one request. */
+function refresh(): Promise<void> {
+  if (inFlight !== null) return inFlight
+  if (endpoints.value !== null) return Promise.resolve()
   loading.value = true
   inFlight = (async () => {
     error.value = null
@@ -91,11 +97,6 @@ async function load(force: boolean): Promise<void> {
         throw new TypeError('The API gateway endpoints response is invalid')
       }
       endpoints.value = response.data
-      lanUrlDetection.value =
-        response.data.api_gateway_lan_base_url_mode === 'automatic'
-          ? detectionOf(response.data)
-          : null
-      loadedForThisPageLoad = true
     } catch (err: unknown) {
       // Prefix the context so the message names what the system was doing even
       // when the underlying error carries only its own detail.
@@ -108,54 +109,63 @@ async function load(force: boolean): Promise<void> {
   return inFlight
 }
 
-/** The effective LAN base URL: the manual statement, or the detected one. */
-const lanBaseUrl: ComputedRef<string | null> = computed(() => {
-  const value = endpoints.value
-  if (value === null) return null
-  if (value.api_gateway_lan_base_url_mode === 'manual') {
-    return value.api_gateway_lan_base_url
+/** Every machine's URLs; null until the control plane answered. */
+const machines: ComputedRef<ControlPlaneMachineApiUrls[] | null> = computed(
+  () => endpoints.value?.control_plane_machines ?? null,
+)
+
+const apiUrlForExamples: ComputedRef<string | null> = computed(
+  () => endpoints.value?.api_url_for_examples ?? null,
+)
+
+/** Every URL once, the one for examples first. With several machines the label names
+ * the machine; a name that several machines share is one choice. */
+const apiUrlChoices: ComputedRef<ApiUrlChoice[]> = computed(() => {
+  const answered = machines.value ?? []
+  const labels = new Map<string, string>()
+  const add = (url: string, label: string): void => {
+    if (!labels.has(url)) labels.set(url, label)
   }
-  const detection = lanUrlDetection.value
-  return detection !== null && detection.status === 'detected'
-    ? detection.base_url
-    : null
+  for (const machine of answered) {
+    const ofMachine = answered.length > 1 ? ` of ${machine.hostname}` : ''
+    if (machine.api_url !== null) add(machine.api_url, `API address${ofMachine}`)
+    for (const url of machine.lan_api_urls) add(url, `LAN address${ofMachine}`)
+  }
+  const choices = [...labels].map(([url, label]) => ({ label, url }))
+  return [
+    ...choices.filter((choice) => choice.url === apiUrlForExamples.value),
+    ...choices.filter((choice) => choice.url !== apiUrlForExamples.value),
+  ]
 })
 
-const publicBaseUrl: ComputedRef<string | null> = computed(
-  () => endpoints.value?.api_gateway_public_base_url ?? null,
-)
-
-const lanBaseUrlMode: ComputedRef<ApiGatewayLanBaseUrlMode | null> = computed(
-  () => endpoints.value?.api_gateway_lan_base_url_mode ?? null,
-)
+/** Why there is no URL at all, the control plane's own reasons; null when there is
+ * one, and until the control plane answered. */
+const noApiUrlReason: ComputedRef<string | null> = computed(() => {
+  if (machines.value === null || apiUrlForExamples.value !== null) return null
+  const reasons = machines.value.flatMap(
+    (machine) => machine.lan_api_urls_unavailable_reason ?? [],
+  )
+  return reasons.length > 0 ? reasons.join(' ') : 'No control-plane machine has registered yet.'
+})
 
 export function useApiGatewayEndpoints() {
-  /** Load once per browser page load; concurrent callers share one request. */
-  const refresh = (): Promise<void> => load(false)
-  /** Load again, after the Configuration page saved a mode or URL change. */
-  const reload = (): Promise<void> => load(true)
-
   return {
-    /** The raw response as sent, for pages that need the mode or port itself. */
+    machines,
+    apiUrlForExamples,
+    apiUrlChoices,
+    noApiUrlReason,
+    /** The raw response as sent. */
     endpoints,
-    lanBaseUrl,
-    publicBaseUrl,
-    lanBaseUrlMode,
-    /** Detection's own verdict: the reason is operator-facing and actionable. */
-    lanUrlDetection,
     loading,
     error,
     refresh,
-    reload,
   }
 }
 
 /** Test seam: the shared state is real module state and must reset between tests. */
 export function resetApiGatewayEndpointsForTests(): void {
   endpoints.value = null
-  lanUrlDetection.value = null
   loading.value = false
   error.value = null
   inFlight = null
-  loadedForThisPageLoad = false
 }

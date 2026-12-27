@@ -16,7 +16,7 @@
     </CardHeader>
     <CardContent class="space-y-4">
       <div v-if="loading" data-testid="inference-node-endpoints-loading" class="flex items-center text-muted-foreground">
-        <Loader2 class="h-4 w-4 animate-spin" />
+        <Loader2 class="h-4 w-4 animate-spin" aria-label="Loading" />
       </div>
       <!-- The control plane's refusal, complete and selectable. -->
       <ApiFailureMessage
@@ -37,7 +37,6 @@
           v-for="machine in endpoints.control_plane_machines"
           :key="machine.control_plane_node_id"
           :machine="machine"
-          @saved="endpoints = $event"
         />
         <p class="text-xs text-muted-foreground">
           Every inference node connection goes to a machine's address and port: joining,
@@ -45,6 +44,10 @@
           metrics.
         </p>
       </template>
+      <ConfigFileChangeHint
+        settings="NODE_CONNECT_ADDRESS"
+        test-id="inference-node-endpoints-change-command"
+      />
     </CardContent>
   </Card>
 </template>
@@ -53,14 +56,15 @@
 /**
  * The Configuration page's "Inference node endpoints" section: every control-plane
  * machine with its own address for inference nodes, as the control plane sends them.
- * Each machine is edited and saved on its own (ControlPlaneMachineEndpoint); this card
- * loads the list and shows the control plane's answer to a save.
+ * The address is a setting of the machine, in its config file, so the card shows it and
+ * names the file.
  */
 import { onMounted, ref } from 'vue'
 import axios from 'axios'
 import { Loader2, Network } from 'lucide-vue-next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import ConfigFileChangeHint from '@/components/ConfigFileChangeHint.vue'
 import ControlPlaneMachineEndpoint from '@/components/ControlPlaneMachineEndpoint.vue'
 import { apiFailureOf, type ApiFailure } from '@/utils/error'
 import {

@@ -144,7 +144,7 @@ import CurlExamplesDialog from '@/components/CurlExamplesDialog.vue'
 import { RouteNames } from '@/router/route-names'
 import { documentationPageLocation } from '@/composables/useDocumentation'
 import { copyToClipboard } from '@/utils/clipboard'
-import { useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
+import { API_URL_PLACEHOLDER, useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
 import { undeployInferenceService } from '@/utils/inferenceServiceCommands'
 import { showFailureToast } from '@/utils/error'
 import type { ModelIntegrationContext } from '@/types'
@@ -204,10 +204,8 @@ const apiDocsSlug = computed<string | null>(() => {
 // clicks resolve instantly; a failure surfaces as an error toast when (and
 // only when) an item that needs the data is clicked.
 const {
-  lanBaseUrl: gatewayLanBaseUrl,
-  publicBaseUrl: gatewayPublicBaseUrl,
-  lanBaseUrlMode: gatewayLanBaseUrlMode,
-  lanUrlDetection: gatewayLanUrlDetection,
+  apiUrlForExamples,
+  noApiUrlReason,
   error: gatewayEndpointsError,
   refresh: refreshGatewayUrls,
 } = useApiGatewayEndpoints()
@@ -215,10 +213,6 @@ const {
 function onMenuOpenChange(open: boolean): void {
   if (!open) return
   void refreshGatewayUrls()
-}
-
-function resolveGatewayBaseUrl(): string | null {
-  return gatewayPublicBaseUrl.value ?? gatewayLanBaseUrl.value ?? null
 }
 
 function openInPlayground(): void {
@@ -240,8 +234,10 @@ async function openCodeExamples(): Promise<void> {
     })
     return
   }
-  const baseUrl = resolveGatewayBaseUrl()
-  curlDialogRef.value?.openDialog(props.context.aiModelId, baseUrl ?? 'https://<GATEWAY_IP>')
+  curlDialogRef.value?.openDialog(
+    props.context.aiModelId,
+    apiUrlForExamples.value ?? API_URL_PLACEHOLDER,
+  )
 }
 
 function copyModelId(): void {
@@ -256,25 +252,9 @@ async function copyEndpointUrl(): Promise<void> {
     })
     return
   }
-  const endpointUrl = resolveGatewayBaseUrl()
-  if (!endpointUrl) {
-    // Detection that could not verify a URL carries its own actionable reason;
-    // everything else is genuinely unconfigured.
-    const detectionUnavailable =
-      gatewayLanBaseUrlMode.value === 'automatic'
-      && gatewayLanUrlDetection.value?.status === 'unavailable'
-    toast.error(
-      detectionUnavailable
-        ? 'No API gateway endpoint is available'
-        : 'No gateway endpoint configured',
-      {
-        description:
-          detectionUnavailable
-            && gatewayLanUrlDetection.value?.status === 'unavailable'
-            ? gatewayLanUrlDetection.value.reason
-            : "Configure the API gateway's LAN or public URL on the Configuration page.",
-      },
-    )
+  const endpointUrl = apiUrlForExamples.value
+  if (endpointUrl === null) {
+    toast.error('No API address is available', { description: noApiUrlReason.value ?? undefined })
     return
   }
   void copyToClipboard(endpointUrl, 'Endpoint URL copied')

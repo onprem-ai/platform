@@ -1,9 +1,6 @@
 /**
- * The endpoints composable shows the LAN URL the way the mode says: the stored
- * manual statement in 'manual' mode, and in 'automatic' mode the URL the control
- * plane detected (or its reason why there is none). The browser checks nothing
- * itself, so detection works on a computer that does not trust the inference
- * port's certificate.
+ * The endpoints composable shows the URLs the control plane answered, for every
+ * control-plane machine, and derives none itself.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,21 +10,29 @@ import {
   resetApiGatewayEndpointsForTests,
   useApiGatewayEndpoints,
   type ApiGatewayEndpoints,
+  type ControlPlaneMachineApiUrls,
 } from '@/composables/useApiGatewayEndpoints'
 
 vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
 const axiosGet = vi.mocked(axios.get)
 
-function endpointsResponse(
-  overrides: Partial<ApiGatewayEndpoints> = {},
-): ApiGatewayEndpoints {
+function machine(overrides: Partial<ControlPlaneMachineApiUrls> = {}): ControlPlaneMachineApiUrls {
   return {
-    api_gateway_lan_base_url: null,
-    api_gateway_lan_base_url_mode: 'automatic',
-    api_gateway_public_base_url: null,
-    api_gateway_lan_base_url_detected: 'https://192.168.1.20',
-    api_gateway_lan_base_url_detection_unavailable_reason: null,
+    control_plane_node_id: '4cbf4a5d-0000-4000-8000-000000000001',
+    hostname: 'cp-1',
+    api_url: null,
+    lan_api_urls: ['https://192.168.1.20'],
+    lan_api_urls_unavailable_reason: null,
+    ...overrides,
+  }
+}
+
+function endpointsResponse(overrides: Partial<ApiGatewayEndpoints> = {}): ApiGatewayEndpoints {
+  return {
+    control_plane_machines: [machine()],
+    api_url_for_examples: 'https://192.168.1.20',
+    api_gateway_not_running_reason: null,
     ...overrides,
   }
 }
@@ -37,96 +42,97 @@ beforeEach(() => {
   resetApiGatewayEndpointsForTests()
 })
 
-describe('manual mode', () => {
-  it('uses the stored statement and shows no detection', async () => {
-    axiosGet.mockResolvedValue({
-      data: endpointsResponse({
-        api_gateway_lan_base_url: 'http://10.0.0.5:8450',
-        api_gateway_lan_base_url_mode: 'manual',
-        api_gateway_lan_base_url_detected: null,
-      }),
-    })
-    const { refresh, lanBaseUrl, lanBaseUrlMode, lanUrlDetection } = useApiGatewayEndpoints()
-
-    await refresh()
-
-    expect(lanBaseUrl.value).toBe('http://10.0.0.5:8450')
-    expect(lanBaseUrlMode.value).toBe('manual')
-    expect(lanUrlDetection.value).toBeNull()
-  })
-})
-
-describe('automatic mode', () => {
-  it('shows the URL the control plane detected, and the browser fetches nothing else', async () => {
+describe('the URLs', () => {
+  it('are the ones the control plane answered, and the browser fetches nothing else', async () => {
     axiosGet.mockResolvedValue({ data: endpointsResponse() })
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    const { refresh, lanBaseUrl, lanUrlDetection } = useApiGatewayEndpoints()
+    const { refresh, machines, apiUrlForExamples, apiUrlChoices } = useApiGatewayEndpoints()
 
+    expect(machines.value).toBeNull()
     await refresh()
 
-    expect(lanBaseUrl.value).toBe('https://192.168.1.20')
-    expect(lanUrlDetection.value).toEqual({
-      status: 'detected',
-      base_url: 'https://192.168.1.20',
-    })
+    expect(machines.value).toEqual([machine()])
+    expect(apiUrlForExamples.value).toBe('https://192.168.1.20')
+    expect(apiUrlChoices.value).toEqual([{ label: 'LAN address', url: 'https://192.168.1.20' }])
     expect(fetchSpy).not.toHaveBeenCalled()
     fetchSpy.mockRestore()
   })
 
-  it('shows the control plane\'s reason when it detected none', async () => {
-    const reason = 'The API gateway is not answering, so there is no LAN URL to show.'
+  it('offer the URL for examples first, and name the machine only when there are several', async () => {
+    const shared = 'https://ai.example.com'
     axiosGet.mockResolvedValue({
       data: endpointsResponse({
-        api_gateway_lan_base_url_detected: null,
-        api_gateway_lan_base_url_detection_unavailable_reason: reason,
+        control_plane_machines: [
+          machine({ api_url: shared, lan_api_urls: ['https://192.168.1.20', 'https://10.0.0.20'] }),
+          machine({
+            control_plane_node_id: '4cbf4a5d-0000-4000-8000-000000000002',
+            hostname: 'cp-2',
+            api_url: shared,
+            lan_api_urls: ['https://192.168.1.21:8443'],
+          }),
+        ],
+        api_url_for_examples: shared,
       }),
     })
-    const { refresh, lanBaseUrl, lanUrlDetection } = useApiGatewayEndpoints()
+    const { refresh, apiUrlChoices } = useApiGatewayEndpoints()
 
     await refresh()
 
-    expect(lanBaseUrl.value).toBeNull()
-    expect(lanUrlDetection.value).toEqual({ status: 'unavailable', reason })
+    // The name both machines share is one choice.
+    expect(apiUrlChoices.value).toEqual([
+      { label: 'API address of cp-1', url: shared },
+      { label: 'LAN address of cp-1', url: 'https://192.168.1.20' },
+      { label: 'LAN address of cp-1', url: 'https://10.0.0.20' },
+      { label: 'LAN address of cp-2', url: 'https://192.168.1.21:8443' },
+    ])
+  })
+
+  it('carry the control plane\'s reason when there is none', async () => {
+    const reason = 'This machine has no network address that other machines can reach.'
+    axiosGet.mockResolvedValue({
+      data: endpointsResponse({
+        control_plane_machines: [
+          machine({ lan_api_urls: [], lan_api_urls_unavailable_reason: reason }),
+        ],
+        api_url_for_examples: null,
+      }),
+    })
+    const { refresh, noApiUrlReason, apiUrlChoices } = useApiGatewayEndpoints()
+
+    expect(noApiUrlReason.value).toBeNull()
+    await refresh()
+
+    expect(noApiUrlReason.value).toBe(reason)
+    expect(apiUrlChoices.value).toEqual([])
   })
 })
 
 describe('the shared load', () => {
-  it('serves every page from one request, and reload after a save', async () => {
-    axiosGet.mockResolvedValue({
-      data: endpointsResponse({
-        api_gateway_lan_base_url: 'http://10.0.0.5:8450',
-        api_gateway_lan_base_url_mode: 'manual',
-      }),
-    })
+  it('serves every page from one request', async () => {
+    axiosGet.mockResolvedValue({ data: endpointsResponse() })
     const first = useApiGatewayEndpoints()
-    await first.refresh()
     const second = useApiGatewayEndpoints()
+    await Promise.all([first.refresh(), second.refresh()])
     await second.refresh()
 
     expect(axiosGet).toHaveBeenCalledTimes(1)
-
-    axiosGet.mockResolvedValue({
-      data: endpointsResponse({
-        api_gateway_lan_base_url: 'http://10.0.0.6:8450',
-        api_gateway_lan_base_url_mode: 'manual',
-      }),
-    })
-    await second.reload()
-
-    expect(axiosGet).toHaveBeenCalledTimes(2)
-    expect(second.lanBaseUrl.value).toBe('http://10.0.0.6:8450')
-    expect(first.lanBaseUrl.value).toBe('http://10.0.0.6:8450')
+    expect(second.machines.value).toEqual(first.machines.value)
   })
 
-  it('carries the complete reason when the endpoints request fails', async () => {
-    axiosGet.mockRejectedValue(new Error('network is down'))
-    const { refresh, error, lanBaseUrl } = useApiGatewayEndpoints()
+  it('carries the complete reason when the request fails, and asks again the next time', async () => {
+    axiosGet.mockRejectedValueOnce(new Error('network is down'))
+    const { refresh, error, machines } = useApiGatewayEndpoints()
 
     await refresh()
 
     expect(error.value).toContain('Failed to load the API gateway endpoints')
     expect(error.value).toContain('network is down')
-    expect(lanBaseUrl.value).toBeNull()
+    expect(machines.value).toBeNull()
+
+    axiosGet.mockResolvedValue({ data: endpointsResponse() })
+    await refresh()
+    expect(error.value).toBeNull()
+    expect(machines.value).toHaveLength(1)
   })
 
   it('refuses a response that is not the endpoints shape', async () => {

@@ -13,16 +13,21 @@
             <thead>
               <tr class="border-b">
                 <th class="w-72 text-left p-3 font-medium">Throughput</th>
-                <th class="w-32 text-left p-3 font-medium">Type</th>
-                <th class="text-left p-3 font-medium">URL</th>
+                <th class="text-left p-3 font-medium">Control plane machine</th>
+                <th class="text-left p-3 font-medium">API address</th>
+                <th class="text-left p-3 font-medium">LAN addresses</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <!-- One chart for both endpoints: the API gateway's traffic is one
+              <tr
+                v-for="(row, index) in apiAddressRows"
+                :key="row?.control_plane_node_id ?? 'not-answered'"
+                :data-testid="row === null ? 'api-addresses-pending' : `api-addresses-${row.control_plane_node_id}`"
+              >
+                <!-- One chart for every address: the API gateway's traffic is one
                      total, not split by the address a client used, so the cell
-                     spans the LAN and Public rows. -->
-                <td rowspan="2" class="pb-3 pl-3 pr-6 pt-0 align-middle" data-testid="gateway-traffic-cell">
+                     spans the rows of all machines. -->
+                <td v-if="index === 0" :rowspan="apiAddressRows.length" class="pb-3 pl-3 pr-6 pt-0 align-middle" data-testid="gateway-traffic-cell">
                   <div class="w-72">
                     <Sparkline
                       v-if="gatewayTrafficChartLabel"
@@ -50,77 +55,45 @@
                     </Sparkline>
                   </div>
                 </td>
-                <td class="px-3 pt-3 pb-1 align-bottom font-mono text-sm">
-                  <span class="inline-flex items-center gap-4">
-                    <Network class="h-4 w-4 text-muted-foreground" />
-                    LAN
+                <td v-if="row === null" colspan="3" class="p-3">
+                  <span v-if="gatewayUrlsError" class="text-destructive">{{ gatewayUrlsError }}</span>
+                  <span v-else-if="controlPlaneMachines !== null" class="text-muted-foreground">
+                    No control plane machine has registered yet.
                   </span>
+                  <Loader2 v-else class="h-4 w-4 animate-spin text-muted-foreground" aria-label="Loading the API addresses" />
                 </td>
-                <td class="px-3 pt-3 pb-1 align-bottom">
-                  <span v-if="gatewayLanUrl" class="inline-flex items-center gap-1">
-                    <code :class="valuePillClass">{{ gatewayLanUrl }}</code>
-                    <span
-                      v-if="gatewayLanBaseUrlMode === 'automatic'"
-                      class="text-xs text-muted-foreground"
-                      title="Detected by the control plane from this machine's network address, once the API gateway answered"
-                    >
-                      detected
-                    </span>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      :class="copyButtonClass"
-                      title="Copy LAN URL"
-                      @click="copyToClipboard(gatewayLanUrl, 'LAN URL copied')"
-                    >
-                      <Copy class="h-3.5 w-3.5" />
-                    </Button>
-                  </span>
-                  <span v-else-if="gatewayLanUrlNotice" class="text-xs text-muted-foreground">
-                    {{ gatewayLanUrlNotice }}
-                    <router-link
-                      :to="{ name: RouteNames.Config }"
-                      class="underline-offset-2 hover:underline"
-                    >
-                      Set it manually on the Configuration page.
-                    </router-link>
-                  </span>
-                  <span v-else class="text-muted-foreground">Not configured.</span>
-                </td>
-              </tr>
-              <tr>
-                <td class="p-3 font-mono text-sm">
-                  <span class="inline-flex items-center gap-4">
-                    <Globe class="h-4 w-4 text-muted-foreground" />
-                    Public
-                  </span>
-                </td>
-                <td class="p-3">
-                  <span v-if="gatewayPublicUrl" class="inline-flex items-center gap-1">
-                    <code :class="valuePillClass">{{ gatewayPublicUrl }}</code>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      :class="copyButtonClass"
-                      title="Copy public URL"
-                      @click="copyToClipboard(gatewayPublicUrl, 'Public URL copied')"
-                    >
-                      <Copy class="h-3.5 w-3.5" />
-                    </Button>
-                  </span>
-                  <router-link
-                    v-else
-                    :to="{ name: RouteNames.Config }"
-                    class="text-muted-foreground underline-offset-2 hover:underline"
-                  >
-                    Set in configuration page
-                  </router-link>
-                </td>
+                <template v-else>
+                  <td class="p-3 font-mono text-sm">{{ row.hostname }}</td>
+                  <td class="p-3">
+                    <ApiUrlList
+                      :urls="row.api_url === null ? [] : [row.api_url]"
+                      label="API address"
+                      :absent-reason="NO_API_ADDRESS_REASON"
+                    />
+                  </td>
+                  <td class="p-3">
+                    <ApiUrlList
+                      :urls="row.lan_api_urls"
+                      label="LAN address"
+                      :absent-reason="row.lan_api_urls_unavailable_reason"
+                    />
+                  </td>
+                </template>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
+
+      <!-- The control plane's own sentence, while requests to these addresses fail. -->
+      <p
+        v-if="apiGatewayNotRunningReason !== null"
+        role="status"
+        data-testid="api-gateway-not-running"
+        class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-400"
+      >
+        {{ apiGatewayNotRunningReason }}
+      </p>
 
       <!-- API paths table -->
       <div class="space-y-4">
@@ -137,10 +110,6 @@
             </Button>
           </div>
         </div>
-
-        <p v-if="gatewayUrlsError" class="text-sm text-destructive">
-          Gateway endpoints unavailable: {{ gatewayUrlsError }}
-        </p>
 
         <div class="surface overflow-x-auto">
           <table class="w-full text-sm">
@@ -827,7 +796,7 @@ import { useRoute, useRouter } from 'vue-router'
 defineOptions({ name: 'ApisPage' })
 import { RouteNames } from '@/router/route-names'
 import {
-  Activity, Ban, Check, Copy, Eye, Globe, Info, Loader2, Lock, Menu, MoreHorizontal, Network, Plus,
+  Activity, Ban, Check, Copy, Eye, Info, Loader2, Lock, Menu, MoreHorizontal, Network, Plus,
   RefreshCw, X,
 } from 'lucide-vue-next'
 import { toast } from 'vue-sonner'
@@ -868,7 +837,13 @@ import type {
   ApiGatewayKeyView,
   RevealedApiGatewayKeySecret,
 } from '@/composables/useApiKeys'
-import { useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
+import {
+  API_URL_PLACEHOLDER,
+  NO_API_ADDRESS_REASON,
+  useApiGatewayEndpoints,
+  type ControlPlaneMachineApiUrls,
+} from '@/composables/useApiGatewayEndpoints'
+import ApiUrlList from '@/components/ApiUrlList.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useLiveStream, type RoutingModelAvailability } from '@/stores/liveStats'
 import { routableModelsView } from '@/utils/routableModelGroups'
@@ -1110,40 +1085,32 @@ async function handleRegenerateKey(): Promise<void> {
 
 const curlDialogRef = ref<InstanceType<typeof CurlExamplesDialog> | null>(null)
 
-// The endpoints view every page shares: the stored public URL, and the LAN URL
-// resolved the way its mode says -- the operator's statement, or the control
-// plane's detection from this machine's network address.
+// The endpoints view every page shares: every control-plane machine's URLs.
 const {
-  lanBaseUrl: gatewayLanUrl,
-  publicBaseUrl: gatewayPublicUrl,
-  lanBaseUrlMode: gatewayLanBaseUrlMode,
-  lanUrlDetection: gatewayLanUrlDetection,
+  endpoints: apiGatewayEndpoints,
+  machines: controlPlaneMachines,
+  apiUrlForExamples,
   error: gatewayUrlsError,
   refresh: refreshGatewayUrls,
 } = useApiGatewayEndpoints()
 
-/** The LAN row's state when no URL can be shown: nothing configured manually,
- * or a detection that found none (the control plane's reason is the title). */
-const gatewayLanUrlNotice = computed<string | null>(() => {
-  if (gatewayLanUrl.value) return null
-  if (gatewayLanBaseUrlMode.value === 'automatic') {
-    return gatewayLanUrlDetection.value?.status === 'unavailable'
-      ? gatewayLanUrlDetection.value.reason
-      : null
-  }
-  return null
+/** One row per machine; one row without a machine until the control plane answered
+ * with some: the chart beside it is drawn from the start. */
+const apiAddressRows = computed<(ControlPlaneMachineApiUrls | null)[]>(() => {
+  const answered = controlPlaneMachines.value ?? []
+  return answered.length > 0 ? answered : [null]
 })
 
-/** What the curl examples use: the configured public URL, then LAN, then a visible
- * placeholder rather than a guessed address. The LAN URL here is never a guess:
- * in automatic mode it is detected only once the API gateway answered the
- * control plane, and otherwise reported as undetected with the reason. */
-const effectiveGatewayBaseUrl = computed(
-  () => gatewayPublicUrl.value || gatewayLanUrl.value || 'https://<GATEWAY_IP>',
+const apiGatewayNotRunningReason = computed(
+  () => apiGatewayEndpoints.value?.api_gateway_not_running_reason ?? null,
 )
 
+/** What the curl examples use: the URL the control plane names for examples, or a
+ * visible placeholder rather than a guessed address. */
+const effectiveGatewayBaseUrl = computed(() => apiUrlForExamples.value ?? API_URL_PLACEHOLDER)
+
 function navigateToPage(
-  routeName: typeof RouteNames.Status | typeof RouteNames.Models | typeof RouteNames.Config,
+  routeName: typeof RouteNames.Status | typeof RouteNames.Models,
 ): void {
   void router.push({ name: routeName })
 }

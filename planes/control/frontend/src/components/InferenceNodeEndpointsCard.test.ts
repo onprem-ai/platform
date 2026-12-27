@@ -2,11 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import axios from 'axios'
 import InferenceNodeEndpointsCard from '@/components/InferenceNodeEndpointsCard.vue'
-import { copyToClipboard } from '@/utils/clipboard'
 
-vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
-vi.mock('vue-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-vi.mock('@/utils/clipboard', () => ({ copyToClipboard: vi.fn(() => Promise.resolve()) }))
+vi.mock('axios', () => ({ default: { get: vi.fn() } }))
 
 const MACHINE_ID = '4cbf4a5d-0000-4000-8000-000000000001'
 const OTHER_MACHINE_ID = '4cbf4a5d-0000-4000-8000-000000000002'
@@ -22,10 +19,11 @@ const AUTOMATIC_FROM_LAN_ENDPOINTS = {
   control_plane_address_in_effect: '192.168.0.245',
   control_plane_endpoint: '192.168.0.245:443',
   address_change: null,
+  control_plane_address_warning: null,
 }
 
 const AUTOMATIC_UNAVAILABLE_REASON =
-  'This machine has no network address that inference nodes can reach. Set the address manually.'
+  'This machine has no network address that inference nodes can reach. Set NODE_CONNECT_ADDRESS.'
 
 const AUTOMATIC_UNAVAILABLE_ENDPOINTS = {
   ...AUTOMATIC_FROM_LAN_ENDPOINTS,
@@ -34,6 +32,7 @@ const AUTOMATIC_UNAVAILABLE_ENDPOINTS = {
   control_plane_address_in_effect: null,
   control_plane_endpoint: null,
   address_change: null,
+  control_plane_address_warning: null,
 }
 
 const MANUAL_ENDPOINTS = {
@@ -47,6 +46,7 @@ const MANUAL_ENDPOINTS = {
   control_plane_address_in_effect: 'cp.example.com',
   control_plane_endpoint: 'cp.example.com:443',
   address_change: null,
+  control_plane_address_warning: null,
 }
 
 const FAILED_NODE_ID = '7f3c2a10-0000-4000-8000-000000000001'
@@ -107,9 +107,8 @@ const ADDRESS_CHANGE_ENDPOINTS = {
 /** The control plane's answer: every machine, here the one given. */
 const view = (...machines: object[]) => ({ data: { control_plane_machines: machines } })
 
-const ADDRESS_INPUT = '[data-testid="control-plane-address"]'
-const DETECT_CHECKBOX = '[data-testid="control-plane-address-detect-automatically"]'
-const SAVE_BUTTON = '[data-testid="save-inference-node-endpoints"]'
+const ENDPOINT = '[data-testid="control-plane-endpoint"]'
+const SOURCE = '[data-testid="control-plane-address-source"]'
 
 function mountCard() {
   return mount(InferenceNodeEndpointsCard, {
@@ -122,8 +121,6 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 beforeEach(() => {
   vi.mocked(axios.get).mockReset().mockResolvedValue(view(AUTOMATIC_FROM_LAN_ENDPOINTS))
-  vi.mocked(axios.put).mockReset().mockResolvedValue(view(AUTOMATIC_FROM_LAN_ENDPOINTS))
-  vi.mocked(copyToClipboard).mockReset().mockResolvedValue(undefined)
 })
 
 afterEach(() => {
@@ -143,18 +140,23 @@ describe('InferenceNodeEndpointsCard', () => {
     expect(wrapper.find('[data-testid="inference-node-endpoints-loading"]').exists()).toBe(false)
   })
 
-  it('in automatic mode shows the detected address and that it is the machine network address', async () => {
+  it('shows the detected address and that the machine detected it', async () => {
     const wrapper = mountCard()
     await settle()
     expect(axios.get).toHaveBeenCalledWith('/api/config/inference-node-endpoints')
-    expect((wrapper.get(DETECT_CHECKBOX).element as HTMLInputElement).checked).toBe(true)
-    expect(wrapper.get('[data-testid="control-plane-address-detected"]').text()).toBe(
-      '192.168.0.245',
-    )
-    expect(wrapper.find(ADDRESS_INPUT).exists()).toBe(false)
+    expect(wrapper.get(ENDPOINT).text()).toBe('192.168.0.245:443')
+    expect(wrapper.get(SOURCE).text()).toBe('Detected on this machine')
   })
 
-  it('lists every machine with its own address, each saved on its own', async () => {
+  it('shows an address of the config file, and that it comes from there', async () => {
+    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
+    const wrapper = mountCard()
+    await settle()
+    expect(wrapper.get(ENDPOINT).text()).toBe('cp.example.com:443')
+    expect(wrapper.get(SOURCE).text()).toBe('NODE_CONNECT_ADDRESS in the config file')
+  })
+
+  it('lists every machine with its own address and port', async () => {
     vi.mocked(axios.get).mockResolvedValue(
       view(AUTOMATIC_FROM_LAN_ENDPOINTS, {
         ...MANUAL_ENDPOINTS,
@@ -170,78 +172,39 @@ describe('InferenceNodeEndpointsCard', () => {
     const first = wrapper.get(`[data-testid="control-plane-machine-${MACHINE_ID}"]`)
     const second = wrapper.get(`[data-testid="control-plane-machine-${OTHER_MACHINE_ID}"]`)
     expect(first.text()).toContain('cp-1')
-    expect(first.get('[data-testid="control-plane-endpoint"]').text()).toBe('192.168.0.245:443')
+    expect(first.get(ENDPOINT).text()).toBe('192.168.0.245:443')
     expect(second.text()).toContain('cp-2')
-    expect(second.get('[data-testid="control-plane-endpoint"]').text()).toBe('192.168.0.250:8443')
-    await second.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(axios.put).toHaveBeenCalledWith('/api/config/inference-node-endpoints', {
-      control_plane_node_id: OTHER_MACHINE_ID,
-      control_plane_address_mode: 'manual',
-      control_plane_address: '192.168.0.250',
-    })
+    expect(second.get(ENDPOINT).text()).toBe('192.168.0.250:8443')
   })
 
-  it('copies the detected address', async () => {
-    const wrapper = mountCard()
-    await settle()
-    await wrapper.get('[data-testid="copy-control-plane-address-detected"]').trigger('click')
-    expect(copyToClipboard).toHaveBeenCalledWith('192.168.0.245', 'Address copied')
-  })
-
-  it('in automatic mode shows the reason when no address could be detected', async () => {
+  it('draws the absence marker with the reason while there is no address', async () => {
     vi.mocked(axios.get).mockResolvedValue(view(AUTOMATIC_UNAVAILABLE_ENDPOINTS))
     const wrapper = mountCard()
     await settle()
-    expect(
-      wrapper.get('[data-testid="control-plane-address-detection-unavailable"]').text(),
-    ).toBe(AUTOMATIC_UNAVAILABLE_REASON)
-    expect(wrapper.find('[data-testid="control-plane-address-detected"]').exists()).toBe(false)
+    expect(wrapper.get(ENDPOINT).text()).toBe('N/A')
+    expect(wrapper.get('[data-testid="control-plane-endpoint-why"]').attributes('aria-label')).toBe(
+      AUTOMATIC_UNAVAILABLE_REASON,
+    )
   })
 
-  it('shows the input when the operator switches to manual, and the stored manual address', async () => {
+  it('shows the control plane\'s warning about an address no other machine reaches', async () => {
+    const warning = '127.0.0.1 is this machine\'s own loopback address.'
+    vi.mocked(axios.get).mockResolvedValue(
+      view({ ...MANUAL_ENDPOINTS, control_plane_address_warning: warning }),
+    )
     const wrapper = mountCard()
     await settle()
-    await wrapper.get(DETECT_CHECKBOX).setValue(false)
-    expect(wrapper.find(ADDRESS_INPUT).exists()).toBe(true)
-    expect(wrapper.find('[data-testid="control-plane-address-detected"]').exists()).toBe(false)
-
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    const manual = mountCard()
-    await settle()
-    expect((manual.get(DETECT_CHECKBOX).element as HTMLInputElement).checked).toBe(false)
-    expect((manual.get(ADDRESS_INPUT).element as HTMLInputElement).value).toBe('cp.example.com')
+    expect(wrapper.get('[data-testid="control-plane-address-warning"]').text()).toBe(warning)
   })
 
-  it('never mentions the address this page is opened on, and offers no proposal', async () => {
-    for (const machine of [
-      AUTOMATIC_FROM_LAN_ENDPOINTS,
-      AUTOMATIC_UNAVAILABLE_ENDPOINTS,
-      MANUAL_ENDPOINTS,
-    ]) {
-      vi.mocked(axios.get).mockResolvedValue(view(machine))
-      const wrapper = mountCard()
-      await settle()
-      expect(wrapper.text()).not.toMatch(/opened on|this page|proposed/i)
-      expect(wrapper.find('[data-testid="use-proposed-management-address"]').exists()).toBe(false)
-      wrapper.unmount()
-    }
-  })
-
-  it('always draws the control plane endpoint, with an absence marker while there is no address', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(AUTOMATIC_UNAVAILABLE_ENDPOINTS))
+  it('names the setting, the file and the command that change the address', async () => {
     const wrapper = mountCard()
     await settle()
-    const endpoint = wrapper.get('[data-testid="control-plane-endpoint"]')
-    expect(endpoint.text()).toBe('N/A')
-    expect(endpoint.attributes('title')).toContain('no address for inference nodes')
-  })
-
-  it('shows the control plane endpoint exactly as the control plane sent it', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    const wrapper = mountCard()
-    await settle()
-    expect(wrapper.get('[data-testid="control-plane-endpoint"]').text()).toBe('cp.example.com:443')
+    expect(wrapper.text()).toContain('set NODE_CONNECT_ADDRESS in')
+    expect(wrapper.text()).toContain('/etc/onprem-ai/control-plane/config.env')
+    expect(wrapper.get('[data-testid="inference-node-endpoints-change-command"]').text()).toBe(
+      'sudo onprem-ai-ctl config apply',
+    )
   })
 
   it('draws no address change box while only the address in effect is used', async () => {
@@ -295,91 +258,7 @@ describe('InferenceNodeEndpointsCard', () => {
     expect(wrapper.find('[data-testid="control-plane-address-change-waiting"]').exists()).toBe(false)
   })
 
-  it('shows the address change the save answers', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    vi.mocked(axios.put).mockResolvedValue(view(ADDRESS_CHANGE_ENDPOINTS))
-    const wrapper = mountCard()
-    await settle()
-    expect(wrapper.find('[data-testid="control-plane-address-change"]').exists()).toBe(false)
-    await wrapper.get(ADDRESS_INPUT).setValue('192.168.0.246')
-    await wrapper.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(wrapper.get('[data-testid="control-plane-address-change"]').text()).toContain('gpu-a')
-  })
-
-  it('in automatic mode saves only the mode', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    const wrapper = mountCard()
-    await settle()
-    await wrapper.get(DETECT_CHECKBOX).setValue(true)
-    await wrapper.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(axios.put).toHaveBeenCalledWith('/api/config/inference-node-endpoints', {
-      control_plane_node_id: MACHINE_ID,
-      control_plane_address_mode: 'automatic',
-    })
-    expect(wrapper.get('[data-testid="control-plane-address-detected"]').text()).toBe(
-      '192.168.0.245',
-    )
-  })
-
-  it('in manual mode saves the mode and the typed address, trimmed, empty as null', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    vi.mocked(axios.put).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    const wrapper = mountCard()
-    await settle()
-    await wrapper.get(ADDRESS_INPUT).setValue(' 10.1.2.3 ')
-    await wrapper.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(axios.put).toHaveBeenCalledWith('/api/config/inference-node-endpoints', {
-      control_plane_node_id: MACHINE_ID,
-      control_plane_address_mode: 'manual',
-      control_plane_address: '10.1.2.3',
-    })
-    await wrapper.get(ADDRESS_INPUT).setValue('  ')
-    await wrapper.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(axios.put).toHaveBeenLastCalledWith('/api/config/inference-node-endpoints', {
-      control_plane_node_id: MACHINE_ID,
-      control_plane_address_mode: 'manual',
-      control_plane_address: null,
-    })
-  })
-
-  it('warns when a loopback address is entered, without rewriting it', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    const wrapper = mountCard()
-    await settle()
-    expect(wrapper.find('[data-testid="loopback-note"]').exists()).toBe(false)
-    await wrapper.get(ADDRESS_INPUT).setValue('127.0.0.1')
-    expect(wrapper.get('[data-testid="loopback-note"]').text()).toContain(
-      'only when the inference nodes run on this same machine',
-    )
-    expect((wrapper.get(ADDRESS_INPUT).element as HTMLInputElement).value).toBe('127.0.0.1')
-  })
-
-  it('renders the control plane refusal inline when the save is refused', async () => {
-    vi.mocked(axios.get).mockResolvedValue(view(MANUAL_ENDPOINTS))
-    vi.mocked(axios.put).mockRejectedValue({
-      response: {
-        status: 422,
-        data: {
-          detail:
-            'The control-plane address for inference nodes must be a hostname or IP address without a port',
-        },
-      },
-    })
-    const wrapper = mountCard()
-    await settle()
-    await wrapper.get(ADDRESS_INPUT).setValue('h')
-    await wrapper.get(SAVE_BUTTON).trigger('click')
-    await settle()
-    expect(wrapper.get('[data-testid="inference-node-endpoints-error"]').text()).toContain(
-      'must be a hostname or IP address without a port',
-    )
-  })
-
-  it('shows the reason and offers no save when the endpoints failed to load', async () => {
+  it('shows the reason when the endpoints failed to load', async () => {
     const detail = 'the control plane database is not readable'
     vi.mocked(axios.get).mockRejectedValue({
       response: { status: 500, data: { detail } },
@@ -387,7 +266,5 @@ describe('InferenceNodeEndpointsCard', () => {
     const wrapper = mountCard()
     await settle()
     expect(wrapper.get('[data-testid="inference-node-endpoints-error"]').text()).toContain(detail)
-    expect(wrapper.find(SAVE_BUTTON).exists()).toBe(false)
-    expect(axios.put).not.toHaveBeenCalled()
   })
 })

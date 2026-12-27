@@ -31,7 +31,7 @@ const fetchApiKeys = vi.mocked(useApiKeys().fetchApiKeys)
 const revealApiSecret = vi.mocked(useApiKeys().revealApiSecret)
 
 const ENDPOINT_OPTIONS = [
-  { type: 'public', label: 'Gateway public endpoint', baseUrl: 'https://gw.example' },
+  { label: 'API address', baseUrl: 'https://gw.example' },
 ] as const
 
 function keyFixture(name: string): ApiGatewayKeyView {
@@ -79,7 +79,7 @@ afterEach(() => {
 function mountSelector(): VueWrapper {
   wrapper = mount(PlaygroundGatewaySelector, {
     props: {
-      selectedEndpointType: null,
+      selectedBaseUrl: null,
       endpointOptions: [...ENDPOINT_OPTIONS],
       configurationError: null,
     },

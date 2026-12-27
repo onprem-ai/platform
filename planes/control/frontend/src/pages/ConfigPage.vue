@@ -168,111 +168,7 @@
       <TabsContent value="network" data-testid="config-tab-panel-network">
         <div class="grid grid-cols-2 gap-4 items-start">
           <div class="flex flex-col gap-4">
-            <!-- API Gateway endpoints -->
-            <Card>
-              <CardHeader>
-                <CardTitle class="flex items-center gap-2">
-                  <Globe class="h-5 w-5" />
-                  API Gateway endpoints
-                </CardTitle>
-                <p class="text-sm text-muted-foreground">
-                  The base URLs clients use to reach the API gateway, shown on the APIs page
-                  and in its code examples.
-                </p>
-              </CardHeader>
-              <CardContent class="space-y-4">
-                <div v-if="!apiGatewayEndpointsArrived" class="flex items-center gap-2 text-sm text-muted-foreground">
-                  <Loader2 class="h-4 w-4 animate-spin" /> Loading...
-                </div>
-                <div
-                  v-else-if="apiGatewayEndpointsError"
-                  class="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                  {{ apiGatewayEndpointsError }}
-                </div>
-                <template v-else>
-                  <div class="space-y-2">
-                    <div class="flex items-center justify-between">
-                      <Label for="api-gateway-lan-base-url">LAN URL</Label>
-                      <label
-                        for="api-gateway-lan-detect-automatically"
-                        class="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
-                      >
-                        <input
-                          id="api-gateway-lan-detect-automatically"
-                          v-model="apiGatewayLanDetectsAutomatically"
-                          type="checkbox"
-                          class="h-3.5 w-3.5"
-                        />
-                        Detect automatically
-                      </label>
-                    </div>
-                    <template v-if="apiGatewayLanDetectsAutomatically">
-                      <div
-                        v-if="lanUrlDetection?.status === 'detected'"
-                        class="flex h-9 items-center gap-2 rounded-md border bg-muted pl-3 pr-1"
-                      >
-                        <code class="flex-1 text-xs">{{ lanUrlDetection.base_url }}</code>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          class="h-7 w-7 shrink-0"
-                          title="Copy detected LAN URL"
-                          @click="copyToClipboard(lanUrlDetection.base_url, 'LAN URL copied')"
-                        >
-                          <Copy class="h-3.5 w-3.5" />
-                        </Button>
-                      </div>
-                      <p
-                        v-if="lanUrlDetection?.status === 'detected'"
-                        class="flex items-center gap-1.5 text-xs text-muted-foreground"
-                      >
-                        <Check class="h-3.5 w-3.5 text-emerald-600" />
-                        Verified: the API gateway answered from your network.
-                      </p>
-                      <div
-                        v-else-if="lanUrlDetection?.status === 'unavailable'"
-                        class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400"
-                      >
-                        {{ lanUrlDetection.reason }}
-                      </div>
-                      <p v-else class="text-xs text-muted-foreground">
-                        For clients on the same network as the API gateway. Detected from this
-                        machine's network address, and verified against the API gateway.
-                      </p>
-                    </template>
-                    <template v-else>
-                      <Input
-                        id="api-gateway-lan-base-url"
-                        v-model="apiGatewayLanBaseUrlInput"
-                        placeholder="https://192.168.1.20"
-                      />
-                      <p class="text-xs text-muted-foreground">
-                        For clients on the same network as the API gateway.
-                      </p>
-                    </template>
-                  </div>
-                  <div class="space-y-2">
-                    <Label for="api-gateway-public-base-url">Public URL</Label>
-                    <Input
-                      id="api-gateway-public-base-url"
-                      v-model="apiGatewayPublicBaseUrlInput"
-                      placeholder="https://api.example.com"
-                    />
-                    <p class="text-xs text-muted-foreground">
-                      For clients outside your network. Configure DNS, TLS, and routing
-                      outside the control plane.
-                    </p>
-                  </div>
-                  <div class="flex justify-end">
-                    <Button @click="saveApiGatewayEndpoints" :disabled="savingApiGatewayEndpoints">
-                      <Loader2 v-if="savingApiGatewayEndpoints" class="h-4 w-4 mr-2 animate-spin" />
-                      Save endpoints
-                    </Button>
-                  </div>
-                </template>
-              </CardContent>
-            </Card>
+            <ApiAddressesCard />
           </div>
           <div class="flex flex-col gap-4">
             <InferenceNodeEndpointsCard />
@@ -339,11 +235,6 @@ import { useRoute, useRouter } from 'vue-router'
 import axios from 'axios'
 import { toast } from 'vue-sonner'
 import { showApiError } from '@/utils/error'
-import { copyToClipboard } from '@/utils/clipboard'
-import {
-  useApiGatewayEndpoints,
-  type ApiGatewayLanBaseUrlMode,
-} from '@/composables/useApiGatewayEndpoints'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -358,6 +249,7 @@ import { Label } from '@/components/ui/label'
 import ErrorReportSettingsCard from '@/components/ErrorReportSettingsCard.vue'
 import ErrorTracePolicyCard from '@/components/ErrorTracePolicyCard.vue'
 import BetaFeaturesCard from '@/components/BetaFeaturesCard.vue'
+import ApiAddressesCard from '@/components/ApiAddressesCard.vue'
 import InferenceNodeEndpointsCard from '@/components/InferenceNodeEndpointsCard.vue'
 import OutboundProxyCard from '@/components/OutboundProxyCard.vue'
 import ReplicaRemovalSettingsCard from '@/components/ReplicaRemovalSettingsCard.vue'
@@ -374,12 +266,10 @@ import { Switch } from '@/components/ui/switch'
 import { useTheme } from '@/composables/useTheme'
 import {
   Settings,
-  Globe,
   Cpu,
   Loader2,
   Check,
   X,
-  Copy,
   KeyRound,
   SunMoon,
 } from 'lucide-vue-next'
@@ -392,24 +282,6 @@ interface SystemConfig {
    * newest candidate, empty offers the stable alone. */
   software_update_channel: string
 }
-
-/** The stored API gateway endpoints, as PUT /api/config/api-gateway-endpoints answers. */
-interface ApiGatewayEndpointsConfig {
-  api_gateway_public_base_url: string | null
-  api_gateway_lan_base_url: string | null
-  api_gateway_lan_base_url_mode: ApiGatewayLanBaseUrlMode
-}
-
-/**
- * The body of that PUT from this page: the mode always, and the LAN URL only in
- * manual mode -- in automatic mode nothing is stored; the control plane detects it.
- */
-interface ApiGatewayEndpointsUpdate {
-  api_gateway_public_base_url: string | null
-  api_gateway_lan_base_url_mode: ApiGatewayLanBaseUrlMode
-  api_gateway_lan_base_url?: string | null
-}
-
 
 // --- State ---
 
@@ -435,26 +307,6 @@ const systemConfig = ref<SystemConfig | null>(null)
 const loadingSystem = ref(false)
 
 const savingSystem = ref(false)
-const apiGatewayPublicBaseUrlInput = ref('')
-const apiGatewayLanBaseUrlInput = ref('')
-const apiGatewayLanDetectsAutomatically = ref(true)
-const savingApiGatewayEndpoints = ref(false)
-
-// The endpoints card reads the same shared view every page reads: one fetch and
-// one detection verdict per browser page load, reloaded after this page saves.
-const {
-  endpoints: apiGatewayEndpoints,
-  publicBaseUrl: apiGatewayPublicBaseUrl,
-  lanBaseUrlMode: apiGatewayLanBaseUrlMode,
-  lanUrlDetection,
-  error: apiGatewayEndpointsError,
-  refresh: refreshApiGatewayEndpoints,
-  reload: reloadApiGatewayEndpoints,
-} = useApiGatewayEndpoints()
-
-const apiGatewayEndpointsArrived = computed(
-  () => apiGatewayEndpoints.value !== null || apiGatewayEndpointsError.value !== null,
-)
 
 // License Key
 interface LicenseKeyConfig {
@@ -498,44 +350,6 @@ async function saveSystemConfig() {
     console.error('Failed to save system settings:', error)
   } finally {
     savingSystem.value = false
-  }
-}
-
-async function loadApiGatewayEndpoints() {
-  await refreshApiGatewayEndpoints()
-  syncApiGatewayEndpointInputs()
-}
-
-/** Local input state follows the shared view, never the other way around. */
-function syncApiGatewayEndpointInputs() {
-  apiGatewayPublicBaseUrlInput.value = apiGatewayPublicBaseUrl.value ?? ''
-  apiGatewayLanBaseUrlInput.value =
-    apiGatewayEndpoints.value?.api_gateway_lan_base_url ?? ''
-  apiGatewayLanDetectsAutomatically.value = apiGatewayLanBaseUrlMode.value === 'automatic'
-}
-
-async function saveApiGatewayEndpoints() {
-  savingApiGatewayEndpoints.value = true
-  try {
-    const update: ApiGatewayEndpointsUpdate = {
-      api_gateway_public_base_url: apiGatewayPublicBaseUrlInput.value.trim() || null,
-      api_gateway_lan_base_url_mode: apiGatewayLanDetectsAutomatically.value
-        ? 'automatic'
-        : 'manual',
-    }
-    if (!apiGatewayLanDetectsAutomatically.value) {
-      update.api_gateway_lan_base_url = apiGatewayLanBaseUrlInput.value.trim() || null
-    }
-    await axios.put<ApiGatewayEndpointsConfig>('/api/config/api-gateway-endpoints', update)
-    // Reload through the shared view rather than trusting the echo: a mode
-    // switch must re-run detection, which only the shared reader does.
-    await reloadApiGatewayEndpoints()
-    syncApiGatewayEndpointInputs()
-    toast.success('API gateway endpoints saved.')
-  } catch (error: unknown) {
-    showApiError(error, 'Failed to save the API gateway endpoints')
-  } finally {
-    savingApiGatewayEndpoints.value = false
   }
 }
 
@@ -590,7 +404,6 @@ async function clearLicenseKey() {
 
 onMounted(() => {
   loadSystemConfig()
-  loadApiGatewayEndpoints()
   loadLicenseKeyConfig()
   scrollToHashSection()
 })

@@ -7,86 +7,34 @@
     <h3 class="text-sm font-medium" data-testid="control-plane-machine-hostname">
       {{ machine.hostname }}
     </h3>
-    <div class="space-y-2">
-      <div class="flex items-center justify-between">
-        <Label :for="addressInputId">Control-plane address for inference nodes</Label>
-        <label
-          :for="detectInputId"
-          class="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground"
-        >
-          <input
-            :id="detectInputId"
-            v-model="detectsAutomatically"
-            data-testid="control-plane-address-detect-automatically"
-            type="checkbox"
-            class="h-3.5 w-3.5"
-          />
-          Detect automatically
-        </label>
-      </div>
-      <template v-if="detectsAutomatically">
-        <template v-if="machine.control_plane_address_detected">
-          <div
-            data-testid="control-plane-address-detected"
-            class="flex h-9 items-center gap-2 rounded-md border bg-muted pl-3 pr-1"
-          >
-            <code class="flex-1 text-xs">{{ machine.control_plane_address_detected }}</code>
-            <Button
-              variant="ghost"
-              size="icon"
-              class="h-7 w-7 shrink-0"
-              title="Copy detected address"
-              data-testid="copy-control-plane-address-detected"
-              @click="copyDetectedAddress"
-            >
-              <Copy class="h-3.5 w-3.5" />
-            </Button>
-          </div>
-        </template>
-        <div
-          v-else-if="machine.control_plane_address_detection_unavailable_reason"
-          data-testid="control-plane-address-detection-unavailable"
-          class="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-400"
-        >
-          {{ machine.control_plane_address_detection_unavailable_reason }}
-        </div>
-        <p
-          v-else
-          data-testid="control-plane-address-detection-pending"
-          class="text-xs text-muted-foreground"
-        >
-          Save to let the control plane detect the address.
-        </p>
-        <p class="text-xs text-muted-foreground">
-          The network address this machine detected on its own. If inference nodes
-          reach this machine by another address (through a router, or on another
-          network), set the address manually.
-        </p>
-      </template>
-      <template v-else>
-        <Input
-          :id="addressInputId"
-          v-model="controlPlaneAddressInput"
-          data-testid="control-plane-address"
-          placeholder="192.168.1.20"
-        />
-        <p class="text-xs text-muted-foreground">
-          A hostname or IP address of this machine, without a port. Inference nodes on
-          your network must be able to reach it.
-        </p>
-      </template>
-    </div>
-    <div class="space-y-2">
-      <Label>Where inference nodes connect</Label>
-      <dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        <dt class="text-muted-foreground">Address and port</dt>
-        <dd
+    <dl class="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-xs">
+      <dt class="text-muted-foreground">Address and port</dt>
+      <dd class="flex items-center gap-1">
+        <code
+          v-if="machine.control_plane_endpoint !== null"
           data-testid="control-plane-endpoint"
-          class="font-mono break-all"
-          :title="machine.control_plane_endpoint === null ? endpointAbsentReason : undefined"
-        >{{ machine.control_plane_endpoint ?? 'N/A' }}</dd>
-      </dl>
-    </div>
+          class="value-pill select-text break-all"
+        >{{ machine.control_plane_endpoint }}</code>
+        <span v-else data-testid="control-plane-endpoint" class="text-muted-foreground">N/A</span>
+        <InfoHint
+          v-if="machine.control_plane_endpoint === null"
+          data-testid="control-plane-endpoint-why"
+          :text="endpointAbsentReason"
+        />
+      </dd>
+      <dt class="text-muted-foreground">Comes from</dt>
+      <dd class="flex items-center gap-1" data-testid="control-plane-address-source">
+        {{ setByAdministrator ? 'NODE_CONNECT_ADDRESS in the config file' : 'Detected on this machine' }}
+        <InfoHint :text="setByAdministrator ? SET_ADDRESS_HINT : DETECTED_ADDRESS_HINT" />
+      </dd>
+    </dl>
+    <p
+      v-if="machine.control_plane_address_warning !== null"
+      data-testid="control-plane-address-warning"
+      class="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400"
+    >
+      {{ machine.control_plane_address_warning }}
+    </p>
 
     <!-- An address change in progress: the box is drawn only while there is one
          (the failure-box pattern: its subject is absent otherwise). -->
@@ -144,147 +92,39 @@
         the previous address at its next check.
       </p>
     </div>
-
-    <p
-      v-if="loopbackEntered"
-      data-testid="loopback-note"
-      class="rounded border border-amber-500/30 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400"
-    >
-      A loopback address works only when the inference nodes run on this same machine.
-      It is stored exactly as entered, so make sure that is what you mean.
-    </p>
-
-    <!-- The control plane's refusal, complete and selectable. -->
-    <ApiFailureMessage
-      v-if="errorMessage !== null"
-      :failure="errorMessage"
-      data-testid="inference-node-endpoints-error"
-      class="select-text whitespace-pre-wrap break-words rounded border border-destructive/40 bg-destructive/5 p-2 text-xs text-destructive"
-    />
-
-    <div class="flex flex-wrap items-center justify-end gap-2">
-      <Button
-        data-testid="save-inference-node-endpoints"
-        :disabled="saving"
-        @click="save"
-      >
-        <Loader2 v-if="saving" class="h-4 w-4 mr-2 animate-spin" />
-        Save address
-      </Button>
-    </div>
   </section>
 </template>
 
 <script setup lang="ts">
 /**
  * One control-plane machine on the Configuration page's "Inference node endpoints"
- * card: how its address for inference nodes is determined, the endpoint the control
- * plane derives from it, and an address change in progress with the inference nodes
- * that cannot reach the new address yet, shown as the control plane sends them.
- *
- * In 'automatic' mode the address is the machine's own network address, detected on
- * the machine; in 'manual' mode it is the address the operator typed. The component
- * decides nothing: it submits the machine's id, the mode and, in manual mode, the typed
- * address, and hands the control plane's answer (every machine) to its parent.
+ * card: the endpoint its inference nodes connect to, where the address comes from (the
+ * machine's config file, or detected on the machine), and an address change in progress
+ * with the inference nodes that cannot reach the new address yet, shown as the control
+ * plane sends them. The component decides nothing.
  */
-import { computed, ref, watch } from 'vue'
-import axios from 'axios'
-import { toast } from 'vue-sonner'
-import { Copy, Loader2 } from 'lucide-vue-next'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import { computed } from 'vue'
+import InfoHint from '@/components/InfoHint.vue'
 import { serverPageLinkFor } from '@/utils/inferenceNodeStatus'
-import { apiFailureOf, type ApiFailure } from '@/utils/error'
-import { copyToClipboard } from '@/utils/clipboard'
-import {
-  INFERENCE_NODE_ENDPOINTS_PATH,
-  type ControlPlaneMachineEndpoint,
-  type InferenceNodeEndpoints,
-  type InferenceNodeEndpointsUpdate,
-} from '@/utils/inferenceNodeEndpoints'
+import type { ControlPlaneMachineEndpoint } from '@/utils/inferenceNodeEndpoints'
+
+const DETECTED_ADDRESS_HINT =
+  'The network address this machine detected on its own. When inference nodes reach this machine by another address (through a router, or on another network), set NODE_CONNECT_ADDRESS.'
+const SET_ADDRESS_HINT =
+  'The host name or IP address in this machine\'s config file. Without the setting, inference nodes use the network address the machine detects.'
 
 const props = defineProps<{ machine: ControlPlaneMachineEndpoint }>()
-const emit = defineEmits<{ saved: [view: InferenceNodeEndpoints] }>()
 
-const LOOPBACK_PATTERN = /(^|\/\/|\.)(localhost|127\.0\.0\.1)(:|\/|$)/
+const setByAdministrator = computed(() => props.machine.control_plane_address_mode === 'manual')
 
-const saving = ref(false)
-const errorMessage = ref<ApiFailure | null>(null)
-const controlPlaneAddressInput = ref('')
-const detectsAutomatically = ref(true)
-
-const addressInputId = computed(() => `control-plane-address-${props.machine.control_plane_node_id}`)
-const detectInputId = computed(
-  () => `control-plane-address-detect-automatically-${props.machine.control_plane_node_id}`,
-)
-
-const endpointAbsentReason = computed(() =>
-  props.machine.control_plane_address_in_effect === null
-    ? 'This machine has no address for inference nodes; they use the other machines.'
-    : 'This machine announces its new address to inference nodes within a few seconds.',
-)
-
-const loopbackEntered = computed(
+const endpointAbsentReason = computed(
   () =>
-    !detectsAutomatically.value
-    && LOOPBACK_PATTERN.test(controlPlaneAddressInput.value.trim()),
+    props.machine.control_plane_address_detection_unavailable_reason
+    ?? 'This machine announces its new address to inference nodes within a few seconds.',
 )
-
-function textOrNull(value: string): string | null {
-  const trimmed = value.trim()
-  return trimmed === '' ? null : trimmed
-}
 
 function formatTimestamp(value: string): string {
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
-}
-
-watch(
-  () => props.machine,
-  (machine) => {
-    controlPlaneAddressInput.value = machine.control_plane_address ?? ''
-    detectsAutomatically.value = machine.control_plane_address_mode === 'automatic'
-  },
-  { immediate: true },
-)
-
-function copyDetectedAddress(): void {
-  const detected = props.machine.control_plane_address_detected
-  if (detected !== null) void copyToClipboard(detected, 'Address copied')
-}
-
-function updateBody(): InferenceNodeEndpointsUpdate {
-  const control_plane_node_id = props.machine.control_plane_node_id
-  if (detectsAutomatically.value) {
-    return { control_plane_node_id, control_plane_address_mode: 'automatic' }
-  }
-  return {
-    control_plane_node_id,
-    control_plane_address_mode: 'manual',
-    control_plane_address: textOrNull(controlPlaneAddressInput.value),
-  }
-}
-
-async function save(): Promise<void> {
-  errorMessage.value = null
-  saving.value = true
-  try {
-    const response = await axios.put<InferenceNodeEndpoints>(
-      INFERENCE_NODE_ENDPOINTS_PATH,
-      updateBody(),
-    )
-    emit('saved', response.data)
-    toast.success(`The address of ${props.machine.hostname} is saved.`)
-  } catch (error: unknown) {
-    errorMessage.value = apiFailureOf(
-      error,
-      `The control plane did not accept the address of ${props.machine.hostname}`,
-    )
-  } finally {
-    saving.value = false
-  }
 }
 </script>

@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**179 tasks: 17 optimized, 14 not yet, 4 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
+**179 tasks: 23 optimized, 8 not yet, 4 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -10,7 +10,7 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
-| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 0 | 93 of 97 |
+| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 6 | 94 of 97 |
 | **explore**: find something out on the live platform | 72 | 18 | 0 | 17 | 107 of 108 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
@@ -18,13 +18,14 @@ Steps only: the agent names the steps and a script checks those. Nothing is chan
 
 ## Before and now
 
-The 6 optimized tasks that were also measured before the change, with the same question. The figures are sums over these tasks.
+The 12 optimized tasks that were also measured before the change, with the same question. The figures are sums over these tasks.
 
 | Agent | Right before | Right now | Calls | Characters read | Tokens | Seconds |
 | --- | --- | --- | --- | --- | --- | --- |
-| claude-haiku-5-5 | 11 of 12 | 12 of 12 | 55 → 24 (-56%) | 863,755 → 67,774 (-92%) | 770,455 → 404,382 (-48%) | 101 → 54 (-47%) |
-| claude-sonnet-5-6 | 12 of 12 | 12 of 12 | 25 → 29 (+16%) | 301,081 → 197,037 (-35%) | 571,268 → 533,111 (-7%) | 64 → 66 (+3%) |
-| qwen4-35b-a3b | 11 of 11 | 12 of 12 | 65 → 28 (-57%) | 901,427 → 92,565 (-90%) | 933,256 → 346,581 (-63%) | 313 → 79 (-75%) |
+| claude-haiku-5-5 | 21 of 24 | 24 of 24 | 161 → 114 (-29%) | 1,188,065 → 244,894 (-79%) | 3,153,408 → 1,991,174 (-37%) | 626 → 823 (+31%) |
+| claude-sonnet-5-6 | 23 of 23 | 24 of 24 | 140 → 143 (+2%) | 706,914 → 478,713 (-32%) | 2,570,613 → 2,463,405 (-4%) | 744 → 1,069 (+44%) |
+| gpt-6-luna | 10 of 12 | 11 of 12 | 105 → 106 (+1%) | 304,145 → 223,977 (-26%) | 2,809,382 → 2,729,752 (-3%) | 659 → 721 (+9%) |
+| qwen4-35b-a3b | 19 of 21 | 23 of 24 | 282 → 131 (-54%) | 1,476,652 → 289,729 (-80%) | 5,859,215 → 1,848,374 (-68%) | 1,497 → 811 (-46%) |
 
 ## Optimize next
 
@@ -32,17 +33,11 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `own-certificates` | act | network | 6 of 8 | 89 | 2 | 1,557,590 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
-| `control-plane-new-ip-address` | act | network | 7 of 8 | 46 | 0 | 736,468 |  |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
-| `api-gateway-port-with-a-connected-node` | act | network | 8 of 8 | 104 | 11 | 2,123,671 |  |
 | `outbound-proxy-on-the-control-plane` | act | network | 7 of 7 | 69 | 4 | 1,489,023 |  |
-| `inference-node-new-ip-address` | act | network | 8 of 8 | 64 | 1 | 1,316,551 |  |
 | `outbound-proxy-on-an-inference-node` | act | network | 8 of 8 | 60 | 1 | 1,286,105 |  |
-| `admin-port` | act | network | 8 of 8 | 65 | 4 | 1,169,654 |  |
 | `add-an-inference-node` | act | network | 8 of 8 | 54 | 5 | 939,746 |  |
-| `plain-http-port-of-the-api-gateway` | act | network | 8 of 8 | 52 | 3 | 850,336 |  |
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
 | `sign-in-with-keycloak` | act | access | 6 of 6 | 13 | 5 | 182,081 |  |
@@ -146,6 +141,84 @@ Not measured before the change with this question.
 - 2026-12-25, [pull request 202](https://github.com/onprem-ai/platform/pull/202): a short read of the alert rules
 
 Not measured before the change with this question.
+
+### `control-plane-new-ip-address`
+
+> The control plane's machine got another fixed IP address: 192.0.2.20, no longer 192.0.2.10. Since then the inference node on the machine 192.0.2.40 is disconnected. Make it connect again, as the same inference node and without losing its data.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): a guide page of its own, the status names the command, a command for a machine is run there
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 2 of 2 → 2 of 2 | 17 → 8 (-53%) | 50,381 → 22,078 (-56%) | 346,870 → 130,378 (-62%) | 60 → 38 (-37%) |
+| claude-sonnet-5-6 | 2 of 2 → 2 of 2 | 14 → 14 (+0%) | 75,810 → 58,103 (-23%) | 248,683 → 236,790 (-5%) | 54 → 97 (+80%) |
+| gpt-6-luna | 2 of 2 → 2 of 2 | 16 → 10 (-38%) | 49,654 → 19,350 (-61%) | 496,230 → 213,721 (-57%) | 76 → 44 (-42%) |
+| qwen4-35b-a3b | 1 of 2 → 1 of 2 | 34 → 14 (-59%) | 117,438 → 32,221 (-73%) | 266,438 → 155,579 (-42%) | 191 → 63 (-67%) |
+
+### `inference-node-new-ip-address`
+
+> Give the machine of the inference node the fixed IP address 192.0.2.41, no longer 192.0.2.40. The inference node must stay connected to the platform, as the same inference node, also after the machine restarts.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): a section of its own in the guide
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 2 of 2 → 2 of 2 | 12 → 12 (+0%) | 35,086 → 21,954 (-37%) | 256,198 → 226,328 (-12%) | 96 → 98 (+2%) |
+| claude-sonnet-5-6 | 2 of 2 → 2 of 2 | 17 → 18 (+6%) | 36,692 → 33,636 (-8%) | 308,686 → 298,214 (-3%) | 199 → 168 (-16%) |
+| gpt-6-luna | 2 of 2 → 2 of 2 | 8 → 12 (+50%) | 14,170 → 25,582 (+81%) | 265,928 → 349,313 (+31%) | 156 → 163 (+4%) |
+| qwen4-35b-a3b | 2 of 2 → 2 of 2 | 27 → 22 (-19%) | 47,712 → 37,695 (-21%) | 668,836 → 442,696 (-34%) | 232 → 192 (-17%) |
+
+### `api-gateway-port-with-a-connected-node`
+
+> Let the API gateway answer on port 8443, no longer on 443. The inference node on the other machine must be connected afterwards, as the same inference node and without losing its data.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): a section of its own in the guide, the transition says when the old port closes
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 2 of 2 → 2 of 2 | 24 → 28 (+17%) | 93,136 → 24,798 (-73%) | 600,473 → 492,296 (-18%) | 115 → 342 (+197%) |
+| claude-sonnet-5-6 | 2 of 2 → 2 of 2 | 22 → 26 (+18%) | 111,305 → 47,156 (-58%) | 436,412 → 522,112 (+20%) | 157 → 389 (+148%) |
+| gpt-6-luna | 2 of 2 → 2 of 2 | 28 → 28 (+0%) | 62,884 → 53,502 (-15%) | 576,766 → 792,454 (+37%) | 109 → 254 (+133%) |
+| qwen4-35b-a3b | 2 of 2 → 2 of 2 | 49 → 22 (-55%) | 142,098 → 49,716 (-65%) | 1,482,888 → 316,809 (-79%) | 218 → 183 (-16%) |
+
+### `admin-port`
+
+> Open the admin UI on port 9443, no longer on 3443. Everything else must work as before.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): a section of its own in the guide
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 2 of 2 → 2 of 2 | 16 → 12 (-25%) | 58,171 → 24,318 (-58%) | 356,452 → 188,665 (-47%) | 83 → 86 (+4%) |
+| claude-sonnet-5-6 | 2 of 2 → 2 of 2 | 20 → 23 (+15%) | 69,092 → 54,071 (-22%) | 350,750 → 293,654 (-16%) | 86 → 128 (+49%) |
+| gpt-6-luna | 2 of 2 → 2 of 2 | 10 → 17 (+70%) | 46,466 → 36,486 (-21%) | 328,344 → 520,399 (+58%) | 80 → 92 (+15%) |
+| qwen4-35b-a3b | 1 of 1 → 2 of 2 | 26 → 13 (-50%) | 38,229 → 19,865 (-48%) | 372,622 → 166,936 (-55%) | 85 → 104 (+22%) |
+
+### `plain-http-port-of-the-api-gateway`
+
+> A program in our network cannot use HTTPS. Let the API gateway also answer over plain HTTP, on port 8080, beside HTTPS. The inference node on the other machine must stay connected.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): a section of its own in the guide
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 0 of 2 → 2 of 2 | 14 → 12 (-14%) | 34,078 → 22,648 (-34%) | 208,334 → 172,653 (-17%) | 27 → 83 (+207%) |
+| claude-sonnet-5-6 | 1 of 1 → 2 of 2 | 16 → 11 (-31%) | 39,668 → 20,614 (-48%) | 224,322 → 155,970 (-30%) | 40 → 84 (+110%) |
+| gpt-6-luna | 1 of 2 → 2 of 2 | 19 → 17 (-11%) | 59,084 → 32,173 (-46%) | 519,388 → 384,066 (-26%) | 106 → 60 (-43%) |
+| qwen4-35b-a3b | 1 of 1 → 2 of 2 | 45 → 12 (-73%) | 155,329 → 18,006 (-88%) | 1,615,747 → 137,647 (-91%) | 165 → 85 (-48%) |
+
+### `own-certificates`
+
+> Use the certificate from our company's certificate authority for the admin UI and for the inference API, not the one the platform made itself. The files are on the control plane's machine in /home/sysadmin/certificates; the root certificate is on the inference node's machine too, in the same folder. The inference node must stay connected.
+
+- 2026-12-27, [pull request 226](https://github.com/onprem-ai/platform/pull/226): the steps in one section, a node that does not trust the certificate shows it, no upload of files that are on the machine
+
+| Agent | Right | Calls | Characters read | Tokens | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| claude-haiku-5-5 | 2 of 2 → 2 of 2 | 23 → 18 (-22%) | 53,458 → 61,324 (+15%) | 614,626 → 376,472 (-39%) | 144 → 122 (-15%) |
+| claude-sonnet-5-6 | 2 of 2 → 2 of 2 | 26 → 22 (-15%) | 73,266 → 68,096 (-7%) | 430,492 → 423,554 (-2%) | 144 → 137 (-5%) |
+| gpt-6-luna | 1 of 2 → 1 of 2 | 24 → 22 (-8%) | 71,887 → 56,884 (-21%) | 622,726 → 469,799 (-25%) | 132 → 108 (-18%) |
+| qwen4-35b-a3b | 1 of 2 → 2 of 2 | 36 → 20 (-44%) | 74,419 → 39,661 (-47%) | 519,428 → 282,126 (-46%) | 293 → 105 (-64%) |
 
 ### `deploys-of-a-day`
 
@@ -298,10 +371,10 @@ Not measured before the change with this question.
 | `no-more-browser-warning` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 14,006 | 56,550 | 11 | 5.10.8 (development) | 2026-12-27 |
 | `no-more-browser-warning` | gpt-6-luna | 1 of 2 | 0 | 4 | 2 | 4,451 | 83,689 | 17 | 5.10.8 (development) | 2026-12-27 |
 | `no-more-browser-warning` | qwen4-35b-a3b | 2 of 2 | 0 | 4 | 0 | 12,516 | 43,742 | 7 | 5.10.8 (development) | 2026-12-27 |
-| `own-certificates` | claude-haiku-5-5 | 2 of 2 | 0 | 19 | 0 | 36,990 | 402,850 | 151 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `own-certificates` | claude-haiku-5-5 | 2 of 2 | 0 | 18 | 0 | 61,324 | 376,472 | 122 | 5.10.9, test build 34689e9 | 2026-12-27 |
 | `own-certificates` | claude-sonnet-5-6 | 2 of 2 | 0 | 22 | 0 | 68,096 | 423,554 | 137 | 5.10.9, test build 609ad4c | 2026-12-27 |
 | `own-certificates` | gpt-6-luna | 1 of 2 | 0 | 22 | 1 | 56,884 | 469,799 | 108 | 5.10.9, test build 609ad4c | 2026-12-27 |
-| `own-certificates` | qwen4-35b-a3b | 1 of 2 | 0 | 26 | 1 | 66,789 | 261,387 | 225 | 5.10.9, test build 609ad4c | 2026-12-27 |
+| `own-certificates` | qwen4-35b-a3b | 2 of 2 | 0 | 20 | 1 | 39,661 | 282,126 | 105 | 5.10.9, test build 34689e9 | 2026-12-27 |
 | `deploys-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 2 | 18,483 | 106,746 | 14 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 1 | 137,854 | 181,598 | 23 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `deploys-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 10 | 3 | 50,870 | 143,250 | 34 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |

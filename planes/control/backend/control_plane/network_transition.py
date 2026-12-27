@@ -20,6 +20,7 @@ from control_plane.control_plane_address_change import (
     REMOVED,
     InferenceNodeAddressCheck,
     node_endpoint,
+    previous_addresses_gone,
     read_address_change,
 )
 from control_plane.control_plane_addresses import host_with_port
@@ -207,6 +208,7 @@ async def _inference_node_steps(
             management_port=port,
         )
         waiting = change.waiting_for_inference_nodes if change is not None else []
+        gone = previous_addresses_gone(machine, announced - {endpoint})
         steps = [
             NetworkTransitionStep(
                 step="move-inference-nodes",
@@ -216,12 +218,12 @@ async def _inference_node_steps(
                     f"reach {endpoint}"
                 ),
                 target=everyone,
-                waits_for=[f"{node.display_name}: {_why(node)}" for node in waiting],
+                waits_for=[f"{node.display_name}: {_why(node, gone)}" for node in waiting],
                 ends_by=None,
                 what_to_do=(
                     None
-                    if all(_moves_by_itself(node) for node in waiting)
-                    else _bring_nodes_back(host_with_port(address, port), endpoint)
+                    if all(_moves_by_itself(node, gone) for node in waiting)
+                    else _bring_nodes_back(host_with_port(address, port), endpoint, gone)
                 ),
             )
         ]
@@ -282,15 +284,16 @@ def _web_ui_port_step(machine: ControlPlaneNodeRow) -> NetworkTransitionStep | N
     )
 
 
-def _moves_by_itself(node: InferenceNodeAddressCheck) -> bool:
+def _moves_by_itself(node: InferenceNodeAddressCheck, gone: list[str]) -> bool:
     return (
         node.new_endpoint_check is None
         and node.last_contact_at is not None
         and node.connection_status != "lost"
+        and (node.connection_status == "connected" or not gone)
     )
 
 
-def _why(node: InferenceNodeAddressCheck) -> str:
+def _why(node: InferenceNodeAddressCheck, gone: list[str]) -> str:
     """Why the inference node has not moved, as ``onprem-ai-ctl status`` says it
     (planes/control/ctl/internal/controlplane/node_port.go)."""
     if node.new_endpoint_check is not None:
@@ -300,17 +303,27 @@ def _why(node: InferenceNodeAddressCheck) -> str:
     last_contact = f"{node.last_contact_at:%Y-%m-%d %H:%M:%S} UTC"
     if node.connection_status == "lost":
         return f"offline, no contact since {last_contact}"
+    if node.connection_status == "disconnected" and gone:
+        return (
+            f"not connected since {last_contact}, and cannot find the new endpoint: "
+            f"{', '.join(gone)} is no address of this machine any more"
+        )
     if node.connection_status == "disconnected":
         return f"not connected since {last_contact}, moves by itself when it connects again"
     return "connected, moves by itself within about a minute"
 
 
-def _bring_nodes_back(dialled: str, endpoint: str) -> str:
+def _bring_nodes_back(dialled: str, endpoint: str, gone: list[str]) -> str:
+    command = f"sudo onprem-ai-node connect --control-plane-addresses {dialled}"
     return (
-        f"Start each inference node that is offline, or let its network reach {endpoint}: it "
-        "then moves by itself. Or run on its machine: sudo onprem-ai-node connect "
-        f"--control-plane-addresses {dialled}. Or go on without it: POST "
-        "/api/config/inference-node-endpoints/finish-change disconnects it."
+        f"Run on the machine of each inference node named here: {command}. It keeps its "
+        "identity, models and data."
+        if gone
+        else f"Start each inference node that is offline, or let its network reach {endpoint}: "
+        f"it then moves by itself. Or run on its machine: {command}."
+    ) + (
+        " Or go on without it: POST /api/config/inference-node-endpoints/finish-change "
+        "disconnects it."
     )
 
 

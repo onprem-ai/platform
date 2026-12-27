@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -244,6 +245,33 @@ func TestAnUpdateThatCannotSwitchPutsTheDatabaseBack(t *testing.T) {
 	if !strings.Contains(failure.Message, "4.5.0 keeps serving") || !strings.Contains(machine.read(t, layout.ComposeFile()), "4.5.0") ||
 		machine.read(t, layout.SettingsFile()) != services || machine.Exists(layout.AddressesFromUpdateFile()) {
 		t.Errorf("message %q", failure.Message)
+	}
+}
+
+// TestAnUpdateThatCannotPutItsFilesBackLeavesTheReleaseRunning: with a full
+// disk, stopping first would leave nothing that serves.
+func TestAnUpdateThatCannotPutItsFilesBackLeavesTheReleaseRunning(t *testing.T) {
+	updater, machine, docker, request := updateFromTheReleaseBefore(t, "")
+	settings := machine.Path(updater.Layout.SettingsFile())
+	docker.Answer = func(operation string) string {
+		if strings.Contains(operation, storedAddressesModule) {
+			if err := errors.Join(os.Remove(settings), os.MkdirAll(filepath.Join(settings, "in the way"), 0o755)); err != nil {
+				t.Error(err)
+			}
+		}
+		return ""
+	}
+	var failure *UpdateFailure
+	if err := updater.Update(context.Background(), request); !errors.As(err, &failure) || failure.Phase != PhaseFailed {
+		t.Fatalf("want an update that stopped, got %v", err)
+	}
+	if slices.Contains(docker.Calls, "stop") || slices.Contains(docker.Calls, "start") {
+		t.Errorf("the release before was stopped: %q", docker.Calls)
+	}
+	for _, want := range []string{"It keeps serving", "restore the save ", testRequestID} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the message lacks %q: %s", want, failure.Message)
+		}
 	}
 }
 

@@ -467,6 +467,55 @@ func TestABusyDatabaseShowsTheAttemptWhileTheUpdateWaits(t *testing.T) {
 	}
 }
 
+// TestAnInitStepThatFailsAfterItsMigrationsHasTheDatabasePutBack: the release
+// before would refuse the migrated database at its next start.
+func TestAnInitStepThatFailsAfterItsMigrationsHasTheDatabasePutBack(t *testing.T) {
+	const committed = "INFO [control_plane.initialize] The database schema is now at revision 0142_probe."
+	for name, scenario := range map[string]struct {
+		said    string
+		putBack bool
+	}{
+		"after them":                   {said: committed + "\n___probe___ the schema differs", putBack: true},
+		"before they were committed":   {said: "Applying 2 schema revision(s)\n___probe___ a migration"},
+		"with nothing left to migrate": {said: "The database schema is already at revision 0142_probe; nothing to apply.\n___probe___ the role"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			updater, machine, docker, sha := installedForUpdate(t)
+			docker.Answer = func(operation string) string {
+				if operation == "run init" {
+					return scenario.said + "\n"
+				}
+				return ""
+			}
+			docker.Fail = func(operation string) error {
+				if strings.HasPrefix(operation, "run init") {
+					return errors.New("docker compose exited with 1: " + scenario.said)
+				}
+				return nil
+			}
+
+			err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID})
+
+			var failure *UpdateFailure
+			if !errors.As(err, &failure) || failure.Phase != PhaseFailed || !strings.Contains(failure.Message, "___probe___") {
+				t.Fatalf("want a failed update that says why, got %v", err)
+			}
+			if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") {
+				t.Error("the release was switched")
+			}
+			if restored := docker.Ran(restoreCall); restored != scenario.putBack {
+				t.Errorf("the database was put back: %v, want %v: %v", restored, scenario.putBack, docker.Calls)
+			}
+			if lost := strings.Contains(failure.Message, "changes made in the control plane while the update ran are not kept"); lost != scenario.putBack {
+				t.Errorf("the message %q", failure.Message)
+			}
+			if scenario.putBack {
+				callOrder(t, docker, "run init", "stop", "start postgres", restoreCall, "start")
+			}
+		})
+	}
+}
+
 func TestADatabaseThatStayedBusyFailsWithItsOwnMessageOnly(t *testing.T) {
 	updater, machine, docker, sha := installedForUpdate(t)
 	const stayedBusy = "The database stayed busy, so its update was not applied. Nothing was changed.\nCause: ___probe___-session\nFix: 1. Start the update again."
@@ -694,6 +743,20 @@ func TestPlainHTTPOnItsDefaultPortIsNoSettingOutsideTheConfigFile(t *testing.T) 
 	}
 	if names, _, err := machine.SettingsOutsideTheConfigFile(layout); err != nil || len(names) != 0 {
 		t.Fatalf("want none, got %v %v", names, err)
+	}
+
+	// Switched off in the file, and not applied yet: the port of before is no
+	// setting that the update would lose.
+	config := machine.read(t, layout.AdministratorConfigFile())
+	machine.withConfigFile(t, layout, strings.Replace(config, "API_TLS_MODE=allow-http", "API_TLS_MODE=https-only", 1))
+	if names, _, err := machine.SettingsOutsideTheConfigFile(layout); err != nil || len(names) != 0 {
+		t.Fatalf("want none, got %v %v", names, err)
+	}
+	// The line is gone: the port alone would not keep plain HTTP open.
+	machine.withConfigFile(t, layout, strings.Replace(config, "API_TLS_MODE=allow-http\n", "", 1))
+	if err := machine.RefuseSettingsOutsideTheConfigFile(layout, "4.5.1"); err == nil ||
+		!strings.Contains(err.Error(), "To keep plain HTTP, write API_TLS_MODE=allow-http beside API_HTTP_PORT.") {
+		t.Fatalf("the refusal: %v", err)
 	}
 }
 

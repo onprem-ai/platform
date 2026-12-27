@@ -711,8 +711,9 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 		if value == "" || value == settingDefaults[name] {
 			continue
 		}
-		// The port that plain HTTP has without a line of its own.
-		if name == "API_HTTP_PORT" && value == strconv.Itoa(settings.apiHTTPPort()) {
+		// The port that plain HTTP has without a line of its own, and the port of a
+		// plain HTTP that the file switches off.
+		if name == "API_HTTP_PORT" && (value == strconv.Itoa(settings.apiHTTPPort()) || named("API_TLS_MODE") && settings.apiHTTPPort() == 0) {
 			continue
 		}
 		// HTTPS_PROXY carries ALL_PROXY's address when the file names only
@@ -786,13 +787,18 @@ func (m Machine) RefuseSettingsOutsideTheConfigFile(layout Layout, release strin
 		return nil
 	}
 	file := layout.AdministratorConfigFile()
+	keepPlainHTTP := ""
+	if slices.Contains(names, "API_HTTP_PORT") {
+		// The port alone opens nothing, and the mode is in no generated file.
+		keepPlainHTTP = " To keep plain HTTP, write API_TLS_MODE=" + apiTLSModeAllowHTTP + " beside API_HTTP_PORT."
+	}
 	return Expected("settings-outside-config-file", fmt.Sprintf(
 		"The update to %s was not started. Nothing was changed.\n"+
 			"Cause: these settings are in effect on this machine and are not in %s: %s. From %s on, that file is the only place of the settings, so the update would reset them to their defaults.\n"+
 			"Fix:\n"+
 			"  1. Print the lines: sudo grep -hE '^(%s)=' %s\n"+
-			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.\n"+
+			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.%s\n"+
 			"  3. Run "+applyOnTheReleaseBefore+".\n"+
 			"  4. Start the update again.",
-		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file))
+		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file, keepPlainHTTP))
 }

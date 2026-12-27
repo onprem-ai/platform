@@ -25,7 +25,11 @@ from control_plane import network_settings_api
 from control_plane.auth import require_user
 from control_plane.config import settings
 from control_plane.database import get_session
-from control_plane.models import ControlPlaneAuditLogRow, ControlPlaneNodeRow
+from control_plane.models import (
+    ControlPlaneAuditLogRow,
+    ControlPlaneBackendInstanceRow,
+    ControlPlaneNodeRow,
+)
 from control_plane.network_settings_change import NetworkSettingsFollower, wait_until_taken
 from control_plane.permissions import Role
 from control_plane.web_ui_port import SignedInBrowser, signed_in_browser
@@ -195,6 +199,21 @@ async def _add_machine(sessions, hostname: str, **columns) -> uuid.UUID:
         database_session.add(row)
         await database_session.commit()
     return node_id
+
+
+async def _runs(sessions, node_id: uuid.UUID, for_seconds: int = 60) -> None:
+    """The control plane runs on that machine, or ran until ``-for_seconds`` ago."""
+    async with sessions() as database_session:
+        database_session.add(
+            ControlPlaneBackendInstanceRow(
+                cp_backend_instance_id=uuid.uuid4(),
+                control_plane_node_id=node_id,
+                process_started_at=_now() - timedelta(hours=1),
+                lease_renewed_at=_now(),
+                lease_expires_at=_now() + timedelta(seconds=for_seconds),
+            )
+        )
+        await database_session.commit()
 
 
 async def _set(sessions, node_id: uuid.UUID, **columns) -> None:
@@ -373,6 +392,7 @@ async def test_a_change_gives_no_two_machines_the_same_address_and_port(
         api_https_port=443, node_connect_https_port=443,
     )
     await follower.follow_once(_now())
+    await _runs(sessions, second)
 
     refused = await _change(api, settings={"node_connect_address": "192.0.2.30"})
     assert refused.status_code == 409
@@ -392,7 +412,59 @@ async def test_a_change_gives_no_two_machines_the_same_address_and_port(
         api_https_port=443, node_connect_https_port=443,
         config_file_lines=["NODE_CONNECT_ADDRESS=192.0.2.31"],
     )
+    await _runs(sessions, third)
     assert (await _change(api, [second, third], settings={"api_https_port": 9443})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_machine_that_was_replaced_holds_no_address(api, sessions, follower, ctl) -> None:
+    replaced = await _add_machine(
+        sessions, "cp-a", control_plane_address_mode="manual", control_plane_address="192.0.2.30",
+        api_https_port=443, node_connect_https_port=443,
+    )
+    await _runs(sessions, replaced, for_seconds=-60)
+    await follower.follow_once(_now())
+
+    assert (await _change(api, settings={"node_connect_address": "192.0.2.30"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_an_address_that_another_change_is_giving_out_is_taken(
+    api, sessions, follower, ctl
+) -> None:
+    other = await _add_machine(
+        sessions, "cp-a", lan_address_detected="192.0.2.31", api_https_port=443,
+        node_connect_https_port=443, settings_change_state="requested",
+        settings_change_requested_at=_now(),
+        settings_change_lines=["NODE_CONNECT_ADDRESS=192.0.2.30"],
+    )
+    await _runs(sessions, other)
+    await follower.follow_once(_now())
+
+    refused = await _change(api, settings={"node_connect_address": "192.0.2.30"})
+
+    assert refused.status_code == 409 and "cp-a" in refused.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_an_edit_that_a_change_applies_too_is_checked(api, sessions, follower, ctl) -> None:
+    other = await _add_machine(
+        sessions, "cp-a", control_plane_address_mode="manual", control_plane_address="192.0.2.30",
+        api_https_port=443, node_connect_https_port=443,
+    )
+    await _runs(sessions, other)
+    await follower.follow_once(_now())
+    await _set(
+        sessions, settings.control_plane_node_id,
+        config_file_lines=["NODE_CONNECT_ADDRESS=192.0.2.30"],
+        config_file_edits_not_applied=["NODE_CONNECT_ADDRESS"],
+    )
+
+    refused = await _change(
+        api, settings={"api_address": "ai.example.test"}, also_apply_edits=["NODE_CONNECT_ADDRESS"]
+    )
+
+    assert refused.status_code == 409 and "cp-a" in refused.json()["detail"]
 
 
 @pytest.mark.asyncio

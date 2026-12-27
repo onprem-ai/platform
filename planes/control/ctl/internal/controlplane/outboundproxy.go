@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -237,6 +238,10 @@ func RefuseTwoProxyVariables(lookup func(name string) (string, bool)) error {
 	return nil
 }
 
+// proxyScheme is a URL's scheme (RFC 3986): a user name in front of a password that
+// begins with :// is none.
+var proxyScheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+
 // redactProxySetting is a proxy setting as written, with or without a
 // scheme, with its credentials removed: everything between the scheme and the
 // last @ is replaced by [REDACTED], so a reader sees that the proxy signs in
@@ -245,10 +250,7 @@ func RefuseTwoProxyVariables(lookup func(name string) (string, bool)) error {
 // looks like is used. The inference node redacts its own setting the same way.
 func redactProxySetting(value string) string {
 	if at := strings.LastIndex(value, "@"); at >= 0 {
-		scheme := ""
-		if end := strings.Index(value, "://"); end >= 0 && end < at {
-			scheme = value[:end+len("://")]
-		}
+		scheme := proxyScheme.FindString(value[:at])
 		return scheme + errorreports.Redacted + "@" + errorreports.RedactText(value[at+1:], proxySettingRedactionLimit)
 	}
 	return errorreports.RedactText(value, proxySettingRedactionLimit)

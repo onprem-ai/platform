@@ -27,8 +27,6 @@ down_revision = "0141_machine_addresses_reported"
 branch_labels = None
 depends_on = None
 
-_MAXIMUM_NAMES = 32
-
 
 def _host_of(url: str | None) -> str | None:
     """The host as ``additional_certificate_names`` spells it; None when there is none."""
@@ -61,7 +59,9 @@ def upgrade() -> None:
     # Without a public base URL, the LAN base URL's host becomes API_ADDRESS.
     if host is None or not public_url or host in {_host_of(public_url), "localhost", "127.0.0.1"}:
         return
-    if host in names or len(names) >= _MAXIMUM_NAMES:
+    # Also past the most names a person can set: a certificate without this one would
+    # refuse clients that work today.
+    if host in names:
         return
     is_postgresql = connection.dialect.name == "postgresql"
     connection.execute(

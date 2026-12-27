@@ -32,6 +32,7 @@ def _load():
         (PUBLIC, "manual", PUBLIC, [], []),
         (PUBLIC, "manual", None, [], []),
         (PUBLIC, "automatic", "https://192.0.2.40", [], []),
+        (PUBLIC, "manual", "https://b.test", [f"a{n}.test" for n in range(32)], [f"a{n}.test" for n in range(32)] + ["b.test"]),
         # The host of the only URL becomes API_ADDRESS.
         (None, "manual", "https://ai.lan.example.test", [], []),
     ],

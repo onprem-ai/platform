@@ -101,9 +101,11 @@ type Updater struct {
 	previous string
 	work     string
 	// databaseDump is the dump taken before the migrations; empty before them.
-	databaseDump  string
-	logFile       *os.File
-	composeSHA256 string
+	databaseDump string
+	// databaseUpdated says that the new release's migrations are committed.
+	databaseUpdated bool
+	logFile         *os.File
+	composeSHA256   string
 	// dataMove is what this update moved out of the install directory into
 	// the data folder; dataMovedBack says it was moved back.
 	dataMove      DataMove
@@ -419,9 +421,14 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	_, err = u.Stack.RunOnce(ctx, next, "init", nil, lines)
 	lines.flush()
 	if err != nil {
-		return u.stopBefore(Unexpected("migration-failed", fmt.Sprintf(
+		failure := Unexpected("migration-failed", fmt.Sprintf(
 			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %s",
-			release.Name, u.previousOr("the running release"), databaseUpdateReason(err))))
+			release.Name, u.previousOr("the running release"), databaseUpdateReason(err)))
+		if u.databaseUpdated {
+			// The init step does more after its migrations, and that failed.
+			return u.stopAfterDatabaseUpdate(ctx, release, false, failure)
+		}
+		return u.stopBefore(failure)
 	}
 	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
 		return u.stopAfterDatabaseUpdate(ctx, release, false, err)
@@ -504,13 +511,23 @@ func (u *Updater) stopAfterDatabaseUpdate(ctx context.Context, release Release, 
 	if err := u.startPreviousRelease(ctx, release, fmt.Sprintf("The update to %s stopped after its database update", release.Name), switched, reason); err != nil {
 		return err
 	}
-	return u.stopBefore(reason)
+	return u.stopBeforeSaying(reason, fmt.Sprintf("%v %s was started again on the database as it was before the update; changes made in the control plane while the update ran are not kept.",
+		reason, u.previousOr("The release before")))
 }
 
 // startPreviousRelease starts the release before the update again, with its own
 // files and its own database. what is what went wrong with the update, for the
 // message of a step that fails.
 func (u *Updater) startPreviousRelease(ctx context.Context, release Release, what string, switched bool, reason error) error {
+	if !switched {
+		// The release before still serves. Its files go back first: when even that
+		// fails (a full disk), it is left running.
+		if err := u.putBackGeneratedFiles(); err != nil {
+			return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf(
+				"%s, and the generated files of %s could not be put back (%v). It keeps serving, but its next start refuses the updated database. Remove the cause (a full disk?), then start the update again, or restore the save %s as the guide Backing up and restoring says. %s said: %v",
+				what, u.previousOr("the previous release"), err, u.Machine.displayPath(u.databaseDump), release.Name, reason))
+		}
+	}
 	// The previous release refuses a database a newer one migrated: the
 	// database goes back to the save taken before the migrations, before the
 	// previous release starts. The new release's services are stopped first,
@@ -643,14 +660,16 @@ func (u *Updater) switchRelease(composeFile []byte, release Release) error {
 
 // stopBefore stops an update before the switch: the release before serves as it
 // did.
-func (u *Updater) stopBefore(err error) error {
+func (u *Updater) stopBefore(err error) error { return u.stopBeforeSaying(err, err.Error()) }
+
+func (u *Updater) stopBeforeSaying(err error, message string) error {
 	_ = os.Remove(u.Machine.path(u.Layout.NextComposeFile()))
 	cause := CauseUnexpected
 	var failure *Failure
 	if errors.As(err, &failure) && failure.IsExpected {
 		cause = CauseExpected
 	}
-	return u.stop(PhaseFailed, cause, err.Error())
+	return u.stop(PhaseFailed, cause, message)
 }
 
 func (u *Updater) stop(phase, cause, message string) error {
@@ -730,10 +749,18 @@ var databaseBusyPattern = regexp.MustCompile(`The database is busy: attempt (\d+
 // (database_busy_message, same file).
 const databaseStayedBusy = "The database stayed busy"
 
-// databaseUpdateLine logs one line of the init step, and shows on the Updates
-// page when it waits for a busy database.
+// databaseUpdatedLine begins what the new release's init step says once its
+// migrations are committed (planes/control/backend/control_plane/initialize.py).
+const databaseUpdatedLine = "The database schema is now at revision"
+
+// databaseUpdateLine logs one line of the init step, shows on the Updates page
+// when it waits for a busy database, and remembers that the migrations are
+// committed.
 func (u *Updater) databaseUpdateLine(release Release, line string) {
 	u.log("%s", line)
+	if strings.Contains(line, databaseUpdatedLine) {
+		u.databaseUpdated = true
+	}
 	if attempt := databaseBusyPattern.FindStringSubmatch(line); attempt != nil {
 		u.status(PhaseMigrating, "", fmt.Sprintf(
 			"Updating the database for %s: the database is busy, attempt %s of %s; the control plane keeps serving.", release.Name, attempt[1], attempt[2]))

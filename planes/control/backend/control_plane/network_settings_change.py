@@ -350,6 +350,13 @@ def has_open_change(machine: ControlPlaneNodeRow, now: datetime) -> bool:
     )
 
 
+def lines_of_the_open_change(
+    machine: ControlPlaneNodeRow, now: datetime
+) -> dict[str, str] | None:
+    """What a change in progress writes into the machine's config file; None without one."""
+    return _by_name(machine.settings_change_lines or []) if has_open_change(machine, now) else None
+
+
 def request_change(
     machine: ControlPlaneNodeRow,
     *,

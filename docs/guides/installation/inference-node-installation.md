@@ -180,25 +180,11 @@ The command stops the inference node, joins the control plane under the inferenc
 
 If the machine no longer holds its identity (it was uninstalled, or its data was removed with `--reset-identity`), the command is refused with "this machine cannot prove it is that node". Add it as a new inference node instead, with the install command from **Servers**, **Add Inference Node**; if the **Servers** page then shows that it matches the removed inference node's hardware, confirm the match there and its history comes back.
 
-## When the control plane has another address
-
-An inference node that is connected while the address or the port changes learns the new one by itself. One that lost the control plane, because it was offline during the change, needs the new address once, with the port when it is not 443. Run this on the inference node:
-
-```sh
-sudo onprem-ai-node connect --control-plane-addresses <host[:port]>
-```
-
-It needs no join token. It checks that the address belongs to the control plane the inference node is a member of, writes it into the configuration, restarts the inference node and waits up to a minute for the connection. The models, the data and the identity stay. An address that does not answer, or that belongs to another control plane, changes nothing.
-
-How to change the address so that no inference node loses the control plane, and how long each step takes, is in [Installing and updating the control plane](control-plane-installation.md), **Changing the IP address of the control plane's machine**.
-
-To set it without the command, for example with a configuration tool, write `CONTROL_PLANE_ADDRESSES=<host[:port]>` into `/etc/onprem-ai/inference-node/config.env` and run `sudo onprem-ai-node config apply`.
-
-Inference node software before release 5.10.9 takes no address without a join token. There, set `BOOTSTRAP_CONTROL_PLANE_ADDRESSES` to the new address in `/etc/onprem-ai/inference-node/config.env`, then run `sudo systemctl restart onprem-ai-inference-node`.
-
 ## Moving an inference node to another control plane
 
 The step-by-step guide for both jobs, adding a machine and moving one, with the one fix for every refusal on the way, is **Adding or moving an inference node**. This section is the commands themselves.
+
+When only the address or the port of its control plane changed, the inference node stays a member and needs no move: see [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md).
 
 Three commands change which control plane an inference node belongs to. Each runs as root, shows what it is going to do, and asks you to type the machine's name; `--yes` skips the question, for scripts, and `--dry-run` only shows the plan.
 

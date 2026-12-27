@@ -124,8 +124,7 @@ func (r releaseSteps) input(release version.ReleaseVersion, manifestSHA256 strin
 		CacheDirectory:      r.executor.CacheDirectory,
 		Target:              r.executor.Target,
 		ManifestSHA256:      manifestSHA256,
-		HTTPSProxy:          r.executor.OutboundProxy.HTTPSProxySetting(),
-		NoProxy:             r.executor.OutboundProxy.NoProxy(),
+		OutboundProxy:       proxyStepInputOf(r.executor.OutboundProxy),
 	}
 	if !release.IsZero() {
 		input.Release = release.Exact()

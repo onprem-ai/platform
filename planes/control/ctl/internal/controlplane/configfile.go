@@ -191,7 +191,7 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 			continue
 		}
 		if previous, set := settings.Values[canonical]; set {
-			if previous != value {
+			if !sameProxySetting(canonical, previous, value) {
 				mistakes = append(mistakes, fmt.Sprintf("line %d sets %s and line %d sets %s to another value: give both lines the same value, or remove one",
 					settings.Lines[canonical], spelledAs[canonical], number, name))
 			}
@@ -398,20 +398,17 @@ var settingDefaults = map[string]string{
 // RefuseDifferingOption refuses an option of the one-line installer whose
 // setting the config file gives another value: the file is the machine's
 // settings, and the option would be lost. A line the file does not hold means
-// the setting's default. The values are shown with a proxy's sign-in removed.
+// the setting's default. The values are shown with an address's sign-in removed.
 func (s AdministratorConfig) RefuseDifferingOption(option, optionValue, settingName string) error {
 	fileValue := s.Values[settingName]
-	if settingName == "HTTPS_PROXY" && fileValue == "" {
-		fileValue = s.Values["ALL_PROXY"]
-	}
 	fileWords := redactProxySetting(fileValue)
 	if fileValue == "" {
-		fileValue, fileWords = settingDefaults[settingName], "not set"
-		if fileValue != "" {
-			fileWords = "not set, so it is the default " + fileValue
+		fileWords = "not set"
+		if fallback := settingDefaults[settingName]; fallback != "" {
+			fileWords = "not set, so it is the default " + fallback
 		}
 	}
-	if strings.TrimRight(strings.TrimSpace(optionValue), "/") == strings.TrimRight(strings.TrimSpace(fileValue), "/") {
+	if s.Holds(settingName, optionValue) {
 		return nil
 	}
 	return ExpectedLayout("install-option-differs-from-settings-file", OperatorMessage{
@@ -426,6 +423,19 @@ func (s AdministratorConfig) RefuseDifferingOption(option, optionValue, settingN
 			fmt.Sprintf("To change the setting, write %s in %s, then run the one-line installer again without %s", settingName, s.Path, option),
 		},
 	})
+}
+
+// Holds says whether the file gives the setting name this value already, in
+// these or in equivalent words.
+func (s AdministratorConfig) Holds(name, value string) bool {
+	fileValue := s.Values[name]
+	if fileValue == "" {
+		fileValue = settingDefaults[name]
+	}
+	if slices.Contains(proxyNames, name) {
+		return sameProxySetting(name, fileValue, value)
+	}
+	return strings.TrimRight(strings.TrimSpace(fileValue), "/") == strings.TrimRight(strings.TrimSpace(value), "/")
 }
 
 // SettingsFromEnvironment are the config file's settings that the process

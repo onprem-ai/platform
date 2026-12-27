@@ -644,7 +644,7 @@ func TestConnectJoinsThroughTheConfiguredForwardProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(tunnel.Stop)
-	proxy, err := outboundproxy.New(tunnel.URL("", ""), "")
+	proxy, err := outboundproxy.New(outboundproxy.ConfigurationFile, tunnel.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}

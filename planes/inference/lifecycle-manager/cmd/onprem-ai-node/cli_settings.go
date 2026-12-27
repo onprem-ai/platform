@@ -8,6 +8,7 @@ import (
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
 // loadCLISettings is the configuration every operator command runs with:
@@ -16,7 +17,8 @@ import (
 // a command typed at a shell does not, and without the fallback a root
 // command would open the default data directory's database instead of the
 // installed node's. `onprem-ai-node run` keeps reading its environment alone: the
-// service manager (or the development launcher) is its one source.
+// service manager (or the development launcher) is its one source. The proxy
+// variables come from the file alone while it exists (withConfigurationFile).
 func loadCLISettings() (config.Settings, error) {
 	return loadCLISettingsFrom(runtime.GOOS, "", os.Getenv, os.Stderr)
 }
@@ -31,18 +33,18 @@ func loadCLISettingsFrom(goos, fsRoot string, getenv func(string) string, warnin
 	if err != nil {
 		// No installation layout exists on this operating system, so there
 		// is no configuration file to fall back to.
-		return config.Load(getenv)
+		return config.LoadWithProxyFrom(getenv, outboundproxy.Shell)
 	}
 	legacy := ""
 	if layout.LegacyEnvFile != "" {
 		legacy = fsRoot + layout.LegacyEnvFile
 	}
-	withFile, warning, err := config.WithConfigurationFileOrLegacy(fsRoot+layout.EnvFile, legacy, getenv)
+	withFile, proxySource, warning, err := config.WithConfigurationFileOrLegacy(fsRoot+layout.EnvFile, legacy, getenv)
 	if err != nil {
 		return config.Settings{}, err
 	}
 	if warning != "" {
 		_, _ = fmt.Fprintln(warnings, warning)
 	}
-	return config.Load(withFile)
+	return config.LoadWithProxyFrom(withFile, proxySource)
 }

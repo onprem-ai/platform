@@ -14,7 +14,7 @@ import (
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/controlplane"
 )
 
-const uninstallUsage = `Usage: onprem-ai-ctl uninstall [--remove-data] [--dry-run] [--yes]
+const uninstallUsage = `Usage: onprem-ai-ctl uninstall [--remove-data] [--dry-run] [-y|--yes]
 
   Remove the control plane from this machine, as root. It stops and removes
   its containers and its release files, and the files
@@ -56,6 +56,7 @@ func runUninstallCommand(ctx context.Context, args []string, environment control
 	removeData := flags.Bool("remove-data", false, "")
 	dryRun := flags.Bool("dry-run", false, "")
 	yes := flags.Bool("yes", false, "")
+	flags.BoolVar(yes, "y", false, "")
 	if code, proceed := parseFlags(flags, args, uninstallUsage, stdout, stderr); !proceed {
 		return code
 	}

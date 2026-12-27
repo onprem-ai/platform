@@ -57,7 +57,7 @@ func TestTheInstallKeepsAnExistingTrustedCertificateAuthoritiesFolder(t *testing
 // the operator's, and a control plane on the same machine reads it too.
 func TestUninstallLeavesTheTrustedCertificateAuthoritiesFolder(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := install.EnsureTrustedCertificateAuthoritiesDirectory(); err != nil {

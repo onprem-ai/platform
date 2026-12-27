@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
 // LinuxConfigFile is the inference node's config file on Linux: root's,
@@ -85,38 +87,50 @@ func ReadConfigurationFile(path string) (map[string]string, error) {
 // means no fallback. A file that exists but cannot be read is refused with
 // the path and the next step, never silently skipped: the command would
 // otherwise inspect or change a different node's state.
-func withConfigurationFile(path string, getenv func(string) string) (func(string) string, error) {
+//
+// The proxy variables are the exception: while the file exists they come from
+// the file alone, set there or not, and proxySource says so. The service reads
+// nothing else, so a command that took the shell's proxy would test, or join
+// through, a route the inference node does not take.
+func withConfigurationFile(path string, getenv func(string) string) (lookup func(string) string, proxySource outboundproxy.Source, err error) {
 	values, err := ReadConfigurationFile(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrPermission) {
-			return nil, fmt.Errorf(
+			return nil, proxySource, fmt.Errorf(
 				"this inference node's configuration file %s cannot be read by this user (%v); "+
 					"run the command with sudo", path, err)
 		}
-		return nil, fmt.Errorf("could not read this inference node's configuration file %s: %w", path, err)
+		return nil, proxySource, fmt.Errorf("could not read this inference node's configuration file %s: %w", path, err)
+	}
+	proxySource = outboundproxy.ConfigurationFile
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		proxySource = outboundproxy.Shell
 	}
 	return func(name string) string {
-		if value := getenv(name); strings.TrimSpace(value) != "" {
+		if value := getenv(name); strings.TrimSpace(value) != "" &&
+			(proxySource == outboundproxy.Shell || !isProxyVariable(name)) {
 			return value
 		}
 		return values[name]
-	}, nil
+	}, proxySource, nil
 }
 
 // WithConfigurationFileOrLegacy is withConfigurationFile over the file
 // ResolveConfigurationFile finds: path, or legacyPath when only that exists. The
 // warning is not empty when the older file was read; the caller shows it.
-func WithConfigurationFileOrLegacy(path, legacyPath string, getenv func(string) string) (lookup func(string) string, warning string, err error) {
+func WithConfigurationFileOrLegacy(
+	path, legacyPath string, getenv func(string) string,
+) (lookup func(string) string, proxySource outboundproxy.Source, warning string, err error) {
 	resolved, usedLegacy, err := ResolveConfigurationFile(path, legacyPath)
 	if err != nil {
-		return nil, "", err
+		return nil, proxySource, "", err
 	}
-	lookup, err = withConfigurationFile(resolved, getenv)
+	lookup, proxySource, err = withConfigurationFile(resolved, getenv)
 	if err != nil {
-		return nil, "", err
+		return nil, proxySource, "", err
 	}
 	if usedLegacy {
 		warning = legacyFallbackWarning(path, legacyPath)
 	}
-	return lookup, warning, nil
+	return lookup, proxySource, warning, nil
 }

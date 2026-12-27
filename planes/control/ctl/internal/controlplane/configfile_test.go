@@ -335,18 +335,17 @@ func TestAGeneratedFileNotWrittenYetIsReadFromItsLegacyFile(t *testing.T) {
 
 // TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused: the config
 // file is the machine's settings, so an option of the one-line installer that
-// gives another value is refused, with the option and the file named and a
-// proxy's sign-in removed. The same value is accepted, and a line the file
+// gives another value is refused, with the option and the file named. The same
+// value is accepted, and a line the file
 // does not hold means the setting's default.
 func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
-	settings, err := ParseAdministratorConfig("/etc/x/config.env", "HTTPS_PROXY=http://___probe___user:___probe___password@10.0.0.9:3128\n")
+	settings, err := ParseAdministratorConfig("/etc/x/config.env", "DISTRIBUTION_BASE_URL=https://mirror.example.test\n")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, accepted := range map[string][3]string{
-		"the same proxy, with a trailing slash": {"--outbound-proxy-url", "http://___probe___user:___probe___password@10.0.0.9:3128/", "HTTPS_PROXY"},
-		"the default port of a missing line":    {"--control-plane-gateway-address", "443", "INFERENCE_PORT"},
-		"the default software release URL":      {"--software-release-url", DefaultDistributionBaseURL, "DISTRIBUTION_BASE_URL"},
+		"the same address, with a trailing slash": {"--software-release-url", "https://mirror.example.test/", "DISTRIBUTION_BASE_URL"},
+		"the default port of a missing line":      {"--control-plane-gateway-address", "443", "INFERENCE_PORT"},
 	} {
 		if err := settings.RefuseDifferingOption(accepted[0], accepted[1], accepted[2]); err != nil {
 			t.Errorf("%s must be accepted: %v", name, err)
@@ -356,9 +355,9 @@ func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 		option, value, setting string
 		want                   []string
 	}{
-		"another proxy": {"--outbound-proxy-url", "http://10.0.0.8:3128", "HTTPS_PROXY",
-			[]string{"The option --outbound-proxy-url of the one-line installer differs from the config file.",
-				"In /etc/x/config.env, HTTPS_PROXY is http://[REDACTED]@10.0.0.9:3128."}},
+		"another release server": {"--software-release-url", DefaultDistributionBaseURL, "DISTRIBUTION_BASE_URL",
+			[]string{"The option --software-release-url of the one-line installer differs from the config file.",
+				"In /etc/x/config.env, DISTRIBUTION_BASE_URL is https://mirror.example.test."}},
 		"another port than the default": {"--control-plane-admin-address", "9443", "CONTROL_PLANE_PORT",
 			[]string{"The option gives CONTROL_PLANE_PORT=9443.", "CONTROL_PLANE_PORT is not set, so it is the default 3443."}},
 		"an address the file does not name": {"--control-plane-gateway-address", "platform.example.test", "CONTROL_PLANE_ADDRESS",
@@ -375,8 +374,26 @@ func TestAnInstallerOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T) {
 				t.Errorf("%s: the refusal lacks %q:\n%s", name, want, failure.Message)
 			}
 		}
-		if strings.Contains(failure.Message, "___probe___password") {
-			t.Errorf("%s: the refusal shows the proxy password:\n%s", name, failure.Message)
+	}
+}
+
+// TestOneProxyInTwoWordingsIsNoMistake: the two spellings of a proxy variable
+// may name one proxy, or one list of exceptions, in different words.
+func TestOneProxyInTwoWordingsIsNoMistake(t *testing.T) {
+	settings, err := ParseAdministratorConfig("/etc/x/config.env",
+		"HTTPS_PROXY=http://proxy.example.test:80\nhttps_proxy=PROXY.example.test/\nNO_PROXY=10.0.0.1,.example.test\nno_proxy=.EXAMPLE.test, 10.0.0.1\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settings.Values["HTTPS_PROXY"] != "http://proxy.example.test:80" {
+		t.Fatalf("HTTPS_PROXY = %q", settings.Values["HTTPS_PROXY"])
+	}
+	for _, two := range []string{
+		"HTTPS_PROXY=http://proxy.example.test:80\nhttps_proxy=http://proxy.example.test:3128\n",
+		"NO_PROXY=10.0.0.1\nno_proxy=10.0.0.1,10.0.0.2\n",
+	} {
+		if _, err := ParseAdministratorConfig("/etc/x/config.env", two); err == nil {
+			t.Fatalf("two different values must be refused:\n%s", two)
 		}
 	}
 }

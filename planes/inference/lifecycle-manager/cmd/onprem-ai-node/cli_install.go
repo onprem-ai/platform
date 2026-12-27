@@ -41,10 +41,12 @@ import (
 
 const installUsage = "Usage: onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN\n" +
 	"           [--release X.Y.Z[-rc.N] [--release-manifest-sha256 DIGEST]] [--software-release-url URL]\n" +
-	"           [--outbound-proxy-url URL] [--outbound-proxy-exceptions LIST] [--if-installed restart|reinstall|reset] [--yes]\n" +
+	"           [--if-installed restart|reinstall|reset] [-y|--yes]\n" +
 	"       onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --join-token-file PATH [...]\n" +
 	"  A run over a node that already joined a control plane needs no join token.\n" +
-	"  Over an installed node it asks what to do; --if-installed answers without asking."
+	"  Over an installed node it asks what to do; --if-installed answers without asking.\n" +
+	"  An outbound proxy is given in the usual variables, HTTPS_PROXY and NO_PROXY. A first install saves them in the\n" +
+	"  configuration file; afterwards that file is where they change."
 
 // installRemovedFlags are the flags install no longer takes.
 var installRemovedFlags = joinRemovedFlags.with(removedFlags{
@@ -52,10 +54,13 @@ var installRemovedFlags = joinRemovedFlags.with(removedFlags{
 	"version":         replacedByRelease,
 	"v":               replacedByRelease,
 	"manifest-sha256": replacedByReleaseManifest,
-	"https-proxy":     replacedByOutboundProxy,
-	"no-proxy":        replacedByProxyExceptions,
 	"takeover":        replacedByIfInstalledAgain,
 	"action":          replacedByIfInstalled,
+
+	"outbound-proxy-url":        replacedByProxyVariable,
+	"https-proxy":               replacedByProxyVariable,
+	"outbound-proxy-exceptions": replacedByNoProxyVariable,
+	"no-proxy":                  replacedByNoProxyVariable,
 })
 
 // The help texts of the flags install, update and connect share.
@@ -101,6 +106,8 @@ type installSeams struct {
 	// (the reset's own seams); nil is the real Docker daemon and hostname.
 	resetDocker func() (uninstallDocker, error)
 	hostname    func() string
+	// getenv is the operator's shell; nil is os.Getenv.
+	getenv func(string) string
 }
 
 func runInstallCommand(settings config.Settings, args []string) int {
@@ -140,14 +147,10 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 		"reinstall (install the release again over the installed one, keeping its data), or "+
 		"reset (remove everything onprem-ai-node remove-data removes, then install again as the same inference node)")
 	yesFlag := flags.Bool("yes", false, "confirm without asking (--if-installed reset asks for the machine's name)")
+	flags.BoolVar(yesFlag, "y", false, "short for --yes")
 	containerEngineFlag := flags.String("container-engine", "", "the container engine this inference node runs its containers on, "+
 		"docker or podman, chosen at the first install and kept by every later one. Default: Podman when its socket "+
 		"(/run/podman/podman.sock) is here and Docker's is not, Docker otherwise")
-	httpsProxyFlag := flags.String("outbound-proxy-url", "", "the forward proxy for every outbound connection of this inference node: "+
-		"http://[USER:PASSWORD@]HOST:PORT. Docker image pulls do not use it (Docker has its own proxy settings). "+
-		"Written to the configuration file as HTTPS_PROXY")
-	noProxyFlag := flags.String("outbound-proxy-exceptions", "", "the destinations reached without the proxy, comma-separated: "+
-		"host names, .domain suffixes, IP addresses, CIDR ranges. Written to the configuration file as NO_PROXY")
 	join := registerJoinFlags(flags)
 	if refuseRemovedFlags("install", args, installRemovedFlags, stderr) {
 		_, _ = fmt.Fprintln(stderr, installUsage)
@@ -175,25 +178,13 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	if *baseURLFlag != "" {
 		baseURL = *baseURLFlag
 	}
-	// The proxy the operator passed is validated before anything happens and
-	// used for this install's own downloads and its join; it is written to
-	// the configuration file with the rest. A flag not passed keeps what the
-	// configuration file already says.
-	forwardProxy := installer.ForwardProxy{HTTPSProxy: strings.TrimSpace(*httpsProxyFlag), NoProxy: strings.TrimSpace(*noProxyFlag)}
+	// A first install reads the shell's proxy variables, uses them for its own
+	// downloads and its join, and saves them. Once the configuration file
+	// exists, its proxy is the one in use and nothing is saved.
 	outboundProxy := settings.OutboundProxy
-	if forwardProxy.HTTPSProxy != "" || forwardProxy.NoProxy != "" {
-		httpsProxy, noProxy := forwardProxy.HTTPSProxy, forwardProxy.NoProxy
-		if httpsProxy == "" {
-			httpsProxy = settings.OutboundProxy.HTTPSProxySetting()
-		}
-		if noProxy == "" {
-			noProxy = settings.OutboundProxy.NoProxy()
-		}
-		outboundProxy, err = config.NewOutboundProxy(httpsProxy, noProxy)
-		if err != nil {
-			return installFailureExit(stderr, &installer.Failure{Code: "https-proxy-invalid", Expected: true,
-				Message: strings.Replace(err.Error(), "HTTPS_PROXY in this inference node's configuration file", "--outbound-proxy-url", 1)})
-		}
+	var newProxyVariables map[string]string
+	if outboundProxy.Source() == outboundproxy.Shell {
+		newProxyVariables = outboundProxy.Variables()
 	}
 	flagAction, actionOK := parseExistingNodeAction(*actionFlag)
 	if !actionOK && strings.TrimSpace(*actionFlag) == "update" {
@@ -254,6 +245,8 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 		Target:                target,
 	}
 	install.RunHeader(ctx, stdout, redactedOptions(options), settings.Version)
+	sayOutboundProxy(stdout, stderr, outboundProxy, layout)
+	sayIgnoredShellProxy(stdout, outboundProxy, seams.getenv, layout)
 	if err := install.LinuxPreflight(ctx); err != nil {
 		return installFailureExit(stderr, err)
 	}
@@ -319,8 +312,7 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 			PinnedRootFingerprint: credentials.pinnedRootFingerprint,
 			DataDirectory:         dataDirectory,
 			DatabasePath:          filepath.Join(dataDirectory, "inference-node.sqlite"),
-			HTTPSProxy:            outboundProxy.HTTPSProxySetting(),
-			NoProxy:               outboundProxy.NoProxy(),
+			OutboundProxy:         proxyStepInputOf(outboundProxy),
 		}, stdout, stderr); err != nil {
 			return installFailureExit(stderr, err)
 		}
@@ -412,7 +404,7 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 	if err := releases.installRelease(ctx, pin); err != nil {
 		return installFailureExit(stderr, err)
 	}
-	if _, err := install.WriteConfiguration(options.ControlPlaneAddresses, baseURL, forwardProxy); err != nil {
+	if _, err := install.WriteConfiguration(options.ControlPlaneAddresses, baseURL, newProxyVariables); err != nil {
 		return 1, err
 	}
 	// The operator's own certificate authorities go into the machine's one
@@ -480,14 +472,6 @@ func installCommand(settings config.Settings, args []string, seams installSeams)
 func redactedOptions(options installer.Options) installer.Options {
 	words := strings.Fields(options.Arguments)
 	for index := range words {
-		// The proxy address may carry its sign-in: the run header shows it
-		// redacted.
-		if index > 0 && words[index-1] == "--outbound-proxy-url" {
-			words[index] = outboundproxy.RedactSetting(words[index])
-		}
-		if value, found := strings.CutPrefix(words[index], "--outbound-proxy-url="); found && value != "" {
-			words[index] = "--outbound-proxy-url=" + outboundproxy.RedactSetting(value)
-		}
 		if index > 0 && words[index-1] == "--join-token" {
 			words[index] = "<join token>"
 		}

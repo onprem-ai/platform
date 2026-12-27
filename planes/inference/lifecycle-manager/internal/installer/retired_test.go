@@ -74,7 +74,7 @@ func TestTheEarlierAdmissionControlServiceIsStoppedAndRemoved(t *testing.T) {
 func TestAnInstallThatAlreadyWroteTheNewSettingOnlyLosesTheEarlierOne(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	_, _, _, envFile := earlierAdmissionControl(t, root, layout)
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := install.RemoveRetiredAdmissionControl(context.Background()); err != nil {
@@ -96,7 +96,7 @@ func TestAnInstallThatAlreadyWroteTheNewSettingOnlyLosesTheEarlierOne(t *testing
 func TestAMachineWithoutTheEarlierServiceIsLeftAsItIs(t *testing.T) {
 	runner := newFakeRunner()
 	install, layout, root := newTestInstaller(t, "linux", runner)
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))

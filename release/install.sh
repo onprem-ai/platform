@@ -24,12 +24,12 @@
 # of a new install. The setting options of this script are the inference
 # node's (onprem-ai-node install --help); for the control plane each one
 # becomes its setting (control_plane_program_takes_settings_as_options below).
+# The outbound proxy is never an option: this script's own downloads and both
+# programs read HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY, in upper or
+# lower case.
 set -eu
 
 SOFTWARE_RELEASE_URL=https://get.onprem.ai
-# The proxy variables as the caller set them: --outbound-proxy-url replaces
-# HTTPS_PROXY for this script's own downloads.
-CALLER_HTTPS_PROXY=${HTTPS_PROXY:-} CALLER_NO_PROXY=${NO_PROXY:-}
 RELEASE= # a release's own published copy (get.onprem.ai/<namespace>/v<release>) sets its release here
 PASSTHROUGH=
 # The flags `onprem-ai-node uninstall` takes (the release and source are not its).
@@ -43,26 +43,26 @@ BLUE= RED= RESET=
 if [ -z "${NO_COLOR:-}" ] && [ -t 1 ] && [ -t 2 ]; then BLUE=$(printf '\033[34m') RED=$(printf '\033[31m') RESET=$(printf '\033[0m'); fi
 fail() { printf '%sError: %s%s\n' "$RED" "$*" "$RESET" >&2; exit 1; }
 usage() {
-  printf 'Usage: install.sh [node | control-plane] [--release X.Y.Z[-rc.N]] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--control-plane-gateway-address ADDRESS --control-plane-root-certificate-sha256 HEX --join-token TOKEN] [--outbound-proxy-url URL] [--outbound-proxy-exceptions LIST] [--software-release-url URL] [--yes]\n'
-  printf '       install.sh uninstall [--remove-data] [--dry-run] [--yes]\n'
+  printf 'Usage: install.sh [node | control-plane] [--release X.Y.Z[-rc.N]] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--control-plane-gateway-address ADDRESS --control-plane-root-certificate-sha256 HEX --join-token TOKEN] [--software-release-url URL] [-y|--yes]\n'
+  printf '       install.sh uninstall [--remove-data] [--dry-run] [-y|--yes]\n'
   printf '  no word installs the control plane and an inference node on this machine\n'
+  printf '  behind an outbound proxy, set the usual variables first: export HTTPS_PROXY=http://proxy:3128 NO_PROXY=10.0.0.0/8,.example.com; the downloads, the control plane and the node use them, and a new install saves them\n'
   printf '  --release  the release to install on a new machine; without it, the one the release server names. An installed control plane is installed again as the release it runs\n'
   printf 'The control plane: a setting is a variable before sh, with the name it has in /etc/onprem-ai/control-plane/config.env\n'
-  printf '    curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 HTTPS_PROXY=http://proxy:3128 sh\n'
+  printf '    curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh\n'
   printf '  a new install writes the variables into that file; on an installed machine edit the file and run sudo onprem-ai-ctl apply; config-help.env beside it lists every setting\n'
   printf 'The inference node: copy the whole command from Servers, Add Inference Node\n'
   printf '  --control-plane-gateway-address  the address of the control plane the node dials, port 443 when omitted\n'
   printf '  --join-token, --control-plane-root-certificate-sha256  node only, from that command\n'
-  printf '  --outbound-proxy-url             the proxy for every outbound connection of the node, of the control plane and of this script\n'
-  printf '  --outbound-proxy-exceptions      the destinations reached without the proxy, comma-separated\n'
   printf '  --software-release-url           a mirror: where this script and the programs download releases from\n'
-  printf 'The control plane takes its settings as variables. When one of these options, --control-plane-admin-address [HOST]:PORT, --tls-certificate-file PATH or --tls-private-key-file PATH is given for it, it becomes the same setting (HTTPS_PROXY, NO_PROXY, DISTRIBUTION_BASE_URL, INFERENCE_PORT, CONTROL_PLANE_PORT, ...); an option and a variable that name two values for one setting stop the install\n'
+  printf 'The control plane takes its settings as variables. When one of these options, --control-plane-admin-address [HOST]:PORT, --tls-certificate-file PATH or --tls-private-key-file PATH is given for it, it becomes the same setting (DISTRIBUTION_BASE_URL, INFERENCE_PORT, CONTROL_PLANE_PORT, ...); an option and a variable that name two values for one setting stop the install\n'
 }
 usage_error() { usage >&2; printf '%sError: %s%s\n' "$RED" "$*" "$RESET" >&2; exit 2; }
 renamed() { usage_error "$1 is renamed: use $2."; }
+proxy_option() { usage_error "${1%%=*} is not an option any more: the proxy is given in the usual variables. Set them and run the same command without the option: export HTTPS_PROXY=http://HOST:PORT NO_PROXY=HOST,.DOMAIN,10.0.0.0/8"; }
 
-redacted_arguments() { # the arguments as printed: never the join token, never a proxy password
-  printf '%s' "$*" | sed -e 's/--join-token[ =][^ ]*/--join-token <join token>/g' -e 's#\(--outbound-proxy-url[ =]\)\([^ ]*://\)\{0,1\}[^ @]*@#\1\2[REDACTED]@#g'
+redacted_arguments() { # the arguments as printed: never the join token
+  printf '%s' "$*" | sed -e 's/--join-token[ =][^ ]*/--join-token <join token>/g'
 }
 # The flags this script needs (the release, the source) are read and passed on.
 ARGUMENTS=$(redacted_arguments "$@")
@@ -70,8 +70,9 @@ while [ $# -gt 0 ]; do
   case "$1" in
     node|control-plane) MODE=$1; shift ;;
     uninstall) MODE=uninstall; shift ;;
-    --remove-data|--dry-run|--yes)
-      [ "$MODE" = uninstall ] || [ "$1" = --yes ] || usage_error "$1 belongs to install.sh uninstall."; UNINSTALL_FLAGS="$UNINSTALL_FLAGS $1"; PASSTHROUGH="$PASSTHROUGH $1"; shift ;;
+    -y|--yes) UNINSTALL_FLAGS="$UNINSTALL_FLAGS --yes"; PASSTHROUGH="$PASSTHROUGH --yes"; shift ;;
+    --remove-data|--dry-run)
+      [ "$MODE" = uninstall ] || usage_error "$1 belongs to install.sh uninstall."; UNINSTALL_FLAGS="$UNINSTALL_FLAGS $1"; PASSTHROUGH="$PASSTHROUGH $1"; shift ;;
     --if-installed) [ $# -ge 2 ] || usage_error "$1 needs a value."
       [ "$2" != update ] || fail "--if-installed update is removed: an inference node is updated only from its control plane (Updates page). To install it again, use --if-installed reinstall."
       PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
@@ -82,15 +83,14 @@ while [ $# -gt 0 ]; do
     --tls-certificate-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; TLS_CERTIFICATE_OPTION=$2; CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
     --tls-private-key-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; TLS_PRIVATE_KEY_OPTION=$2; CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
     --container-engine) [ $# -ge 2 ] || usage_error "$1 needs a value."; CONTAINER_ENGINE=$2; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --outbound-proxy-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; PROXY_URL_OPTION=$2; export HTTPS_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --outbound-proxy-exceptions) [ $# -ge 2 ] || usage_error "$1 needs a value."; PROXY_EXCEPTIONS_OPTION=$2; export NO_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
     --join-token) [ $# -ge 2 ] || usage_error "$1 needs a value."; JOIN_TOKEN=$2; shift 2 ;;
     --control-plane-root-certificate-sha256) [ $# -ge 2 ] || usage_error "$1 needs a value."; ROOT_CERTIFICATE_SHA256=$2; shift 2 ;;
     -v|--version) renamed "$1" --release ;; --base-url) renamed "$1" --software-release-url ;;
     -cp|--control-plane-address|--api-gateway-public-base-url) renamed "$1" --control-plane-gateway-address ;;
     --ca-sha256) renamed "$1" --control-plane-root-certificate-sha256 ;; --takeover) renamed "$1" '--if-installed reinstall' ;;
-    --action) renamed "$1" --if-installed ;; --https-proxy) renamed "$1" --outbound-proxy-url ;; --no-proxy) renamed "$1" --outbound-proxy-exceptions ;;
-    --help) usage; exit 0 ;;
+    --action) renamed "$1" --if-installed ;;
+    --outbound-proxy-url|--outbound-proxy-url=*|--https-proxy|--https-proxy=*|--outbound-proxy-exceptions|--outbound-proxy-exceptions=*|--no-proxy|--no-proxy=*) proxy_option "$1" ;;
+    -h|--help) usage; exit 0 ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -105,7 +105,7 @@ case "$MODE:${ADMIN_ADDRESS:+1}${CTL_FLAGS:+1}" in node:1*|uninstall:1*) fail "-
 case "$MODE:$PASSTHROUGH" in control-plane:*--if-installed*) fail "--if-installed is the inference node's: use install.sh node, or no word to install both." ;; esac
 case "$MODE:${GATEWAY_ADDRESS:+g}$PASSTHROUGH" in
   uninstall:g*|uninstall:*--if-installed*)
-    fail "uninstall takes only --remove-data, --dry-run and --yes (and --release, --software-release-url and the outbound proxy flags for the build to run)." ;;
+    fail "uninstall takes only --remove-data, --dry-run and --yes (and --release and --software-release-url for the build to run)." ;;
 esac
 
 # The programs' build target.
@@ -251,13 +251,15 @@ fi
 # A control plane installed here, or its kept data, is installed again only as the
 # release that wrote it: any other release reaches it by an update, which the
 # release server names (docs/architecture/updates.md, "The principle").
-if [ -z "$RELEASE" ] && [ "$MODE" != node ]; then
+INSTALLED_CONTROL_PLANE=
+if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   # The record is in the data folder; a machine whose data is still in the
   # install directory has it there.
   for INSTALLED_RECORD in /var/lib/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/var/control-plane/state/installed-release/release.json \
     /opt/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/control-plane/state/installed-release/release.json; do
-    if [ -r "$INSTALLED_RECORD" ]; then RELEASE=$(json_value release "$INSTALLED_RECORD"); break; fi
+    if [ -r "$INSTALLED_RECORD" ]; then INSTALLED_CONTROL_PLANE=$(json_value release "$INSTALLED_RECORD"); break; fi
   done
+  [ -n "$RELEASE" ] || RELEASE=$INSTALLED_CONTROL_PLANE
 fi
 if [ -z "$RELEASE" ] && [ "$MODE" = node ]; then
   # An inference node is installed at the release its control plane names
@@ -317,13 +319,27 @@ fetch_program() {
 # onprem-ai-ctl install. The programs up to 5.8.x do, and they are called as
 # they always were. From 5.9.0 on the program takes neither: a setting is a
 # variable, and the program installs only itself. This script is one file for
-# every release, so it must call both kinds, and this is the only check of that
-# kind in it: it decides by the release chosen above, never by a probe of the
+# every release, so it must call both kinds. This check and the two of the
+# proxy below decide by the release chosen above, never by a probe of the
 # program.
 control_plane_program_takes_settings_as_options() {
   case "$1" in [0-4].*|5.[0-8].*) return 0 ;; esac
   return 1
 }
+# The proxy reaches the programs in its variables. Two kinds of older programs
+# save it only when they get it as options, --outbound-proxy-url and
+# --outbound-proxy-exceptions: a new control plane of 5.6 to 5.8, and a new
+# inference node up to 5.10. An installed one keeps the proxy it has saved.
+new_control_plane_takes_the_proxy_as_options() { case "$1" in 5.[6-8].*) return 0 ;; esac; return 1; }
+new_node_takes_the_proxy_as_options() { case "$1" in 4.[6-9].*|5.[0-9].*|5.10.*) return 0 ;; esac; return 1; }
+NODE_HANDOVER=variables; if new_node_takes_the_proxy_as_options "$RELEASE"; then NODE_HANDOVER=options; fi
+# sudo drops the variables, so the root steps get them as NAME=value lines.
+PROXY_VARIABLES= value=
+for name in HTTPS_PROXY HTTP_PROXY NO_PROXY ALL_PROXY https_proxy http_proxy no_proxy all_proxy; do
+  eval "value=\${$name:-}"
+  [ -z "$value" ] || PROXY_VARIABLES="$PROXY_VARIABLES$name=$value
+"
+done
 CTL_SHA=- CTL_HANDOVER=options SETTINGS=
 if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   fetch_program control-plane-cli onprem-ai-ctl; CTL_SHA=$PROGRAM_SHA
@@ -333,6 +349,10 @@ if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   # sudo drops the variables, so they are read here.
   if control_plane_program_takes_settings_as_options "$RELEASE"; then
     [ -z "${TLS_CERTIFICATE_FILE:-}" ] || CTL_FLAGS="--tls-certificate-file $TLS_CERTIFICATE_FILE --tls-private-key-file ${TLS_PRIVATE_KEY_FILE:-} ${CTL_FLAGS:-}"
+    if [ -z "$INSTALLED_CONTROL_PLANE" ] && new_control_plane_takes_the_proxy_as_options "$RELEASE"; then
+      proxy=${HTTPS_PROXY:-${https_proxy:-}} exceptions=$(printf '%s' "${NO_PROXY:-${no_proxy:-}}" | tr -d ' ')
+      [ -z "$proxy" ] || CTL_FLAGS="--outbound-proxy-url $proxy ${exceptions:+--outbound-proxy-exceptions $exceptions }${CTL_FLAGS:-}"
+    fi
     # A program up to 5.8.0 reads no variable and does not know the option.
     SETTINGS=$("$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment 2>/dev/null) || SETTINGS=
   else
@@ -342,9 +362,7 @@ if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
     # answer also names the settings that came from an option, so the install
     # refuses an option that differs from a config file that exists.
     CTL_HANDOVER=settings CTL_FLAGS=${CONTAINER_ENGINE:+--container-engine $CONTAINER_ENGINE}
-    SETTINGS=$(HTTPS_PROXY=$CALLER_HTTPS_PROXY NO_PROXY=$CALLER_NO_PROXY \
-      INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL=${PROXY_URL_OPTION:-} INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS=${PROXY_EXCEPTIONS_OPTION:-} \
-      INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=${SOFTWARE_RELEASE_URL_OPTION:-} \
+    SETTINGS=$(INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=${SOFTWARE_RELEASE_URL_OPTION:-} \
       INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE=${TLS_CERTIFICATE_OPTION:-} INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE=${TLS_PRIVATE_KEY_OPTION:-} \
       INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS=${GATEWAY_ADDRESS:-} INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS=${ADMIN_ADDRESS:-} \
       "$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment) || exit 1
@@ -362,7 +380,7 @@ ROOT_STEPS='set -eu
 RED= RESET=; if [ -t 2 ]; then RED=$(printf "\033[31m") RESET=$(printf "\033[0m"); fi
 fail() { printf "%sError: %s%s\n" "$RED" "$*" "$RESET" >&2; exit 1; }
 MODE=$1 WORKDIR=$2 CTL_SHA=$3 NODE_SHA=$4 RELEASE=$5 MANIFEST_SHA=$6 URL=$7 GATEWAY_ADDRESS=$8 ADMIN_ADDRESS=$9; shift 9; CTL_FLAGS=$1; shift
-[ -z "$1" ] || export HTTPS_PROXY="$1"; [ -z "$2" ] || export NO_PROXY="$2"; SETTINGS=$3 CTL_HANDOVER=$4; shift 4
+SETTINGS=$1 CTL_HANDOVER=$2 NODE_HANDOVER=$3; shift 3
 while IFS= read -r setting; do [ -z "$setting" ] || export "$setting"; done <<SETTINGS_END
 $SETTINGS
 SETTINGS_END
@@ -374,6 +392,12 @@ for program in onprem-ai-ctl:$CTL_SHA onprem-ai-node:$NODE_SHA; do
   [ "$got" = "$sha" ] || fail "$name changed after it was verified (expected $sha, got $got), so nothing was installed. Run the installer again."
 done
 [ "$MODE" != uninstall ] || { "$ROOT_DIR/onprem-ai-node" uninstall "$@"; exit; }
+# A new node of an older release saves the proxy only from its options.
+if [ "$NODE_HANDOVER" = options ] && [ ! -e /etc/onprem-ai/inference-node/config.env ] && [ ! -e /etc/onprem-ai/inference-node.env ] && [ ! -e "/Library/Application Support/onprem.ai/inference-node.env" ]; then
+  proxy=${HTTPS_PROXY:-${https_proxy:-}} exceptions=${NO_PROXY:-${no_proxy:-}}
+  [ -z "$proxy" ] || set -- "$@" --outbound-proxy-url "$proxy"
+  [ -z "$proxy" ] || [ -z "$exceptions" ] || set -- "$@" --outbound-proxy-exceptions "$exceptions"
+fi
 set -- "$@" --release "$RELEASE" --release-manifest-sha256 "$MANIFEST_SHA"
 [ "$MODE" != node ] || { "$ROOT_DIR/onprem-ai-node" install "$@"; exit; }
 CTL="$ROOT_DIR/onprem-ai-ctl"
@@ -466,4 +490,4 @@ fi
 TTY=/dev/stdin; [ -t 0 ] || { (: </dev/tty) 2>/dev/null && TTY=/dev/tty; } # piped from curl: ask on the terminal
 [ "$MODE" != uninstall ] || PASSTHROUGH=$UNINSTALL_FLAGS
 # shellcheck disable=SC2086 # SUDO and PASSTHROUGH are deliberately word-split
-$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "${GATEWAY_ADDRESS:-}" "${ADMIN_ADDRESS:-}" "${CTL_FLAGS:-}" "${HTTPS_PROXY:-}" "${NO_PROXY:-}" "$SETTINGS" "$CTL_HANDOVER" $PASSTHROUGH <"$TTY"
+$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "${GATEWAY_ADDRESS:-}" "${ADMIN_ADDRESS:-}" "${CTL_FLAGS:-}" "$PROXY_VARIABLES$SETTINGS" "$CTL_HANDOVER" "$NODE_HANDOVER" $PASSTHROUGH <"$TTY"

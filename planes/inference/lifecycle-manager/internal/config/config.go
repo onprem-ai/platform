@@ -187,6 +187,12 @@ type Settings struct {
 // path is refused because this node's service, its error report collector,
 // and an operator's command line would each resolve it differently.
 func Load(getenv func(string) string) (Settings, error) {
+	return LoadWithProxyFrom(getenv, outboundproxy.ConfigurationFile)
+}
+
+// LoadWithProxyFrom is Load for a configuration whose proxy variables were
+// read from proxySource, which every refusal of one names.
+func LoadWithProxyFrom(getenv func(string) string, proxySource outboundproxy.Source) (Settings, error) {
 	settings := Settings{
 		Getenv:                   getenv,
 		InferenceNodeDisplayName: hostnameOrDefault(),
@@ -444,7 +450,7 @@ func Load(getenv func(string) string) (Settings, error) {
 		)
 	}
 
-	outboundProxy, err := ResolveOutboundProxy(getenv)
+	outboundProxy, err := ResolveOutboundProxyFrom(proxySource, getenv)
 	if err != nil {
 		return settings, err
 	}
@@ -481,16 +487,18 @@ func ResolveDistributionBaseURL(getenv func(string) string) (string, error) {
 // reads it; the node's connections are all HTTPS, so HTTP_PROXY is checked
 // but never used. A SOCKS address in any of them is refused.
 func ResolveOutboundProxy(getenv func(string) string) (*outboundproxy.Proxy, error) {
-	values := map[string]string{}
-	for _, variable := range proxyVariables {
-		value, err := proxyVariableValue(getenv, variable)
-		if err != nil {
-			return nil, err
-		}
-		values[variable] = value
+	return ResolveOutboundProxyFrom(outboundproxy.ConfigurationFile, getenv)
+}
+
+// ResolveOutboundProxyFrom is ResolveOutboundProxy over the variables of
+// source: the configuration file, or the shell of a first install.
+func ResolveOutboundProxyFrom(source outboundproxy.Source, getenv func(string) string) (*outboundproxy.Proxy, error) {
+	values, err := proxyVariableValues(source, getenv)
+	if err != nil {
+		return nil, err
 	}
 	if values["HTTP_PROXY"] != "" {
-		if _, err := outboundproxy.ParseSetting("HTTP_PROXY", values["HTTP_PROXY"]); err != nil {
+		if _, err := outboundproxy.ParseSetting(source, "HTTP_PROXY", values["HTTP_PROXY"]); err != nil {
 			return nil, err
 		}
 	}
@@ -500,35 +508,68 @@ func ResolveOutboundProxy(getenv func(string) string) (*outboundproxy.Proxy, err
 	} else if values["ALL_PROXY"] != "" {
 		// Validated even though HTTPS_PROXY wins: a SOCKS address left in the
 		// file is refused now, not when the other line is removed.
-		if _, err := outboundproxy.ParseSetting("ALL_PROXY", values["ALL_PROXY"]); err != nil {
+		if _, err := outboundproxy.ParseSetting(source, "ALL_PROXY", values["ALL_PROXY"]); err != nil {
 			return nil, err
 		}
 	}
-	proxy, err := outboundproxy.NewNamed(httpsName, httpsAddress, values["NO_PROXY"])
+	proxy, err := outboundproxy.NewNamed(source, httpsName, httpsAddress, values["NO_PROXY"])
 	if err != nil {
 		return nil, err
 	}
-	return proxy.TrustingRoots(machineroots.Machine().Pool), nil
+	return proxy.WithVariables(values).TrustingRoots(machineroots.Machine().Pool), nil
 }
 
 // proxyVariables are the proxy variables the node reads; each also has its
 // lower-case spelling.
 var proxyVariables = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"}
 
+// isProxyVariable says whether name is one of the proxy variables, in either
+// spelling.
+func isProxyVariable(name string) bool {
+	return slices.Contains(proxyVariables, strings.ToUpper(name))
+}
+
+// proxyVariableValues are the proxy variables source sets, by their upper-case
+// name; one that is not set is absent. Two spellings of one variable may name
+// the same proxy or the same destinations in different words; two different
+// ones are refused.
+func proxyVariableValues(source outboundproxy.Source, getenv func(string) string) (map[string]string, error) {
+	values := map[string]string{}
+	for _, variable := range proxyVariables {
+		value, err := proxyVariableValue(source, getenv, variable)
+		if err != nil {
+			return nil, err
+		}
+		if value != "" {
+			values[variable] = value
+		}
+	}
+	return values, nil
+}
+
 // proxyVariableValue is the value of one proxy variable across its two
 // spellings: the one that is set, or the shared value when both are set
 // alike. Two different values are refused, naming both spellings.
-func proxyVariableValue(getenv func(string) string, variable string) (string, error) {
+func proxyVariableValue(source outboundproxy.Source, getenv func(string) string, variable string) (string, error) {
 	lower := strings.ToLower(variable)
 	upperValue, lowerValue := strings.TrimSpace(getenv(variable)), strings.TrimSpace(getenv(lower))
-	if upperValue != "" && lowerValue != "" && upperValue != lowerValue {
+	same := outboundproxy.SameAddress
+	if variable == "NO_PROXY" {
+		same = outboundproxy.SameExceptions
+	}
+	if upperValue != "" && lowerValue != "" && !same(upperValue, lowerValue) {
+		where := "in this inference node's configuration"
+		fix := fmt.Sprintf("  1. Keep one of them in %s and delete the other, or give both the same value.\n"+
+			"  2. Restart the inference node: sudo systemctl restart onprem-ai-inference-node", LinuxConfigFile)
+		if source == outboundproxy.Shell {
+			where = "in your shell"
+			fix = fmt.Sprintf("  1. Remove one of them: unset %s\n  2. Run the command again.", lower)
+		}
 		return "", fmt.Errorf(
-			"%[1]s and %[2]s are both set in this inference node's configuration, with different values.\n"+
+			"%[1]s and %[2]s are both set %[5]s, with different values.\n"+
 				"Cause: %[1]s is %[3]s and %[2]s is %[4]s; the node cannot tell which one you mean.\n"+
-				"Fix:\n"+
-				"  1. Keep one of them in %[5]s and delete the other, or give both the same value.\n"+
-				"  2. Restart the inference node: sudo systemctl restart onprem-ai-inference-node",
-			variable, lower, redactProxyValue(variable, upperValue), redactProxyValue(variable, lowerValue), LinuxConfigFile)
+				"Fix:\n%[6]s",
+			variable, lower, redactProxyValue(variable, upperValue), redactProxyValue(variable, lowerValue), where, fix)
 	}
 	if upperValue != "" {
 		return upperValue, nil
@@ -545,12 +586,13 @@ func redactProxyValue(variable, value string) string {
 	return outboundproxy.RedactSetting(value)
 }
 
-// NewOutboundProxy is the forward proxy of the two settings (outboundproxy.New),
-// trusting this machine's roots in every HTTP transport it configures: the
-// system roots plus the trusted certificate authorities folder, read once per
-// process (machineroots.Machine).
-func NewOutboundProxy(httpsProxy, noProxy string) (*outboundproxy.Proxy, error) {
-	proxy, err := outboundproxy.New(httpsProxy, noProxy)
+// NewOutboundProxy is the forward proxy of two settings another process of
+// this node resolved (outboundproxy.New), trusting this machine's roots in
+// every HTTP transport it configures: the system roots plus the trusted
+// certificate authorities folder, read once per process
+// (machineroots.Machine).
+func NewOutboundProxy(source outboundproxy.Source, httpsProxy, noProxy string) (*outboundproxy.Proxy, error) {
+	proxy, err := outboundproxy.New(source, httpsProxy, noProxy)
 	if err != nil {
 		return nil, err
 	}

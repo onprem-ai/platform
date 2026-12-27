@@ -54,7 +54,7 @@ func inspectingNetwork(t *testing.T) (*connectproxy.Proxy, *outboundproxy.Proxy)
 		t.Fatal(err)
 	}
 	t.Cleanup(proxy.Stop)
-	outbound, err := outboundproxy.New(proxy.URL("", ""), "")
+	outbound, err := outboundproxy.New(outboundproxy.ConfigurationFile, proxy.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}

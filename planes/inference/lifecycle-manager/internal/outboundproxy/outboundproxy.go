@@ -36,6 +36,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -68,32 +69,63 @@ type Proxy struct {
 	noProxy    string
 	proxyFor   func(*url.URL) (*url.URL, error)
 	roots      *x509.CertPool
+	source     Source
+	variables  map[string]string
 }
 
-// New validates the two settings. An empty httpsProxy is no proxy, whatever
-// noProxy says. A proxy address without a scheme is read as http://, the way
-// curl and Go read it; any scheme but http is refused, because the node
-// speaks to its proxy in plain HTTP CONNECT and the tunnel inside is already
-// encrypted end to end. The refusal never repeats the credentials.
-func New(httpsProxy, noProxy string) (*Proxy, error) {
-	return NewNamed("HTTPS_PROXY", httpsProxy, noProxy)
+// Source is where the proxy variables were read from. A message that asks an
+// operator to correct one names that place: a first install reads the shell,
+// when no configuration file exists yet, and everything else reads the file.
+type Source int
+
+const (
+	// ConfigurationFile is the inference node's configuration file.
+	ConfigurationFile Source = iota
+	// Shell is the environment of the command the operator typed.
+	Shell
+)
+
+// where completes "HTTPS_PROXY in ...".
+func (s Source) where() string {
+	if s == Shell {
+		return "your shell"
+	}
+	return "the inference node's configuration file"
+}
+
+// again is the step after a value was corrected there.
+func (s Source) again() string {
+	if s == Shell {
+		return "run the command again"
+	}
+	return "restart the inference node"
+}
+
+// New validates the two settings source holds. An empty
+// httpsProxy is no proxy, whatever noProxy says. A proxy address without a
+// scheme is read as http://, the way curl and Go read it; any scheme but http
+// is refused, because the node speaks to its proxy in plain HTTP CONNECT and
+// the tunnel inside is already encrypted end to end. The refusal never repeats
+// the credentials.
+func New(source Source, httpsProxy, noProxy string) (*Proxy, error) {
+	return NewNamed(source, "HTTPS_PROXY", httpsProxy, noProxy)
 }
 
 // NewNamed is New for an address that came from the setting called name
-// (HTTPS_PROXY, or ALL_PROXY when that is the one the file sets), so a
-// refusal names the setting the operator wrote.
-func NewNamed(name, httpsProxy, noProxy string) (*Proxy, error) {
+// (HTTPS_PROXY, or ALL_PROXY when that is the one that is set), so a refusal
+// names what the operator wrote.
+func NewNamed(source Source, name, httpsProxy, noProxy string) (*Proxy, error) {
 	httpsProxy = strings.TrimSpace(httpsProxy)
 	noProxy = strings.TrimSpace(noProxy)
 	if httpsProxy == "" {
-		return &Proxy{noProxy: noProxy}, nil
+		return &Proxy{noProxy: noProxy, source: source}, nil
 	}
-	parsed, err := ParseSetting(name, httpsProxy)
+	parsed, err := ParseSetting(source, name, httpsProxy)
 	if err != nil {
 		return nil, err
 	}
 	configuration := httpproxy.Config{HTTPSProxy: parsed.String(), NoProxy: noProxy}
-	return &Proxy{httpsProxy: parsed, noProxy: noProxy, proxyFor: configuration.ProxyFunc()}, nil
+	return &Proxy{httpsProxy: parsed, noProxy: noProxy, proxyFor: configuration.ProxyFunc(), source: source}, nil
 }
 
 // ParseSetting validates one proxy setting (HTTPS_PROXY, HTTP_PROXY or
@@ -103,37 +135,122 @@ func NewNamed(name, httpsProxy, noProxy string) (*Proxy, error) {
 // speaks SOCKS; any other scheme but http is refused too, because the node
 // speaks to its proxy in plain HTTP CONNECT and the tunnel inside is already
 // encrypted end to end. The refusal never repeats the credentials.
-func ParseSetting(name, value string) (*url.URL, error) {
+func ParseSetting(source Source, name, value string) (*url.URL, error) {
 	value = strings.TrimSpace(value)
-	candidate := value
-	if !strings.Contains(candidate, "://") {
-		candidate = "http://" + candidate
-	}
-	parsed, err := url.Parse(candidate)
+	parsed, err := parseAddress(value)
 	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
 		return nil, fmt.Errorf(
-			"%s in this inference node's configuration file is not a proxy address (%s); write it as "+
+			"%s in %s is not a proxy address (%s); write it as "+
 				"http://<host>:<port> (with user:password@ before the host when the proxy requires sign-in), "+
-				"then restart the inference node", name, RedactSetting(value))
+				"then %s", name, source.where(), RedactSetting(value), source.again())
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	switch {
 	case strings.HasPrefix(scheme, "socks"):
 		return nil, fmt.Errorf(
-			"%s in this inference node's configuration file names a SOCKS proxy (%s).\n"+
+			"%s in %s names a SOCKS proxy (%s).\n"+
 				"Cause: nothing in the inference node speaks SOCKS; it reaches a proxy with plain HTTP CONNECT only.\n"+
 				"Fix:\n"+
-				"  1. Write %s as http://<host>:<port> of an HTTP proxy, or remove it from the file.\n"+
-				"  2. Restart the inference node: sudo systemctl restart onprem-ai-inference-node",
-			name, Redacted(parsed), name)
+				"  1. Write %s as http://<host>:<port> of an HTTP proxy, or remove it from %s.\n"+
+				"  2. %s",
+			name, source.where(), Redacted(parsed), name, source.where(), source.lastStep())
 	case scheme != "http":
 		return nil, fmt.Errorf(
-			"%s in this inference node's configuration file names a %s:// proxy (%s); the inference node "+
-				"reaches its proxy with plain HTTP CONNECT, so write it as http://<host>:<port>, then restart the "+
-				"inference node", name, parsed.Scheme, Redacted(parsed))
+			"%s in %s names a %s:// proxy (%s); the inference node "+
+				"reaches its proxy with plain HTTP CONNECT, so write it as http://<host>:<port>, then %s",
+			name, source.where(), parsed.Scheme, Redacted(parsed), source.again())
 	}
 	parsed.Scheme = "http"
 	return parsed, nil
+}
+
+// lastStep is the last Fix step of a refusal laid out in lines.
+func (s Source) lastStep() string {
+	if s == Shell {
+		return "Run the command again."
+	}
+	return "Restart the inference node: sudo systemctl restart onprem-ai-inference-node"
+}
+
+// parseAddress reads a proxy address, one without a scheme as http://.
+func parseAddress(value string) (*url.URL, error) {
+	if !strings.Contains(value, "://") {
+		value = "http://" + value
+	}
+	return url.Parse(value)
+}
+
+// SameAddress says whether two values of a proxy variable name one proxy:
+// proxy:3128, http://proxy:3128 and http://PROXY:3128/ do. A value that is no
+// address equals only itself.
+func SameAddress(first, second string) bool {
+	first, second = strings.TrimSpace(first), strings.TrimSpace(second)
+	if first == second {
+		return true
+	}
+	one, oneErr := parseAddress(first)
+	other, otherErr := parseAddress(second)
+	if oneErr != nil || otherErr != nil || one.Host == "" || other.Host == "" {
+		return false
+	}
+	return strings.EqualFold(one.Scheme, other.Scheme) &&
+		strings.EqualFold(canonicalAddress(one), canonicalAddress(other)) &&
+		one.User.String() == other.User.String() &&
+		strings.TrimRight(one.Path, "/") == strings.TrimRight(other.Path, "/")
+}
+
+// SameExceptions says whether two values of NO_PROXY name the same
+// destinations, whatever their order, spaces and case.
+func SameExceptions(first, second string) bool {
+	return maps.Equal(exceptions(first), exceptions(second))
+}
+
+func exceptions(value string) map[string]bool {
+	named := map[string]bool{}
+	for destination := range strings.SplitSeq(value, ",") {
+		if destination = strings.ToLower(strings.TrimSpace(destination)); destination != "" {
+			named[destination] = true
+		}
+	}
+	return named
+}
+
+// Same says whether two proxies route every connection alike.
+func (p *Proxy) Same(other *Proxy) bool {
+	if !p.InUse() || !other.InUse() {
+		return p.InUse() == other.InUse()
+	}
+	return SameAddress(p.httpsProxy.String(), other.httpsProxy.String()) && SameExceptions(p.noProxy, other.noProxy)
+}
+
+// WithVariables answers a copy of the proxy that holds the variables it was
+// resolved from, by their upper-case names.
+func (p *Proxy) WithVariables(variables map[string]string) *Proxy {
+	resolved := *p
+	resolved.variables = variables
+	return &resolved
+}
+
+// Variables are the proxy variables as they were set, sign-in included: only
+// for writing them into the configuration file.
+func (p *Proxy) Variables() map[string]string {
+	if p == nil {
+		return nil
+	}
+	return p.variables
+}
+
+// OnlyHTTPProxySet says whether HTTP_PROXY is set and no proxy for HTTPS is.
+func (p *Proxy) OnlyHTTPProxySet() bool {
+	return !p.InUse() && p.Variables()["HTTP_PROXY"] != ""
+}
+
+// Source is where the proxy's variables were read from.
+func (p *Proxy) Source() Source {
+	if p == nil {
+		return ConfigurationFile
+	}
+	return p.source
 }
 
 // TrustingRoots answers a copy of the proxy whose configured transports
@@ -282,9 +399,9 @@ func (p *Proxy) DialContext(ctx context.Context, address string) (net.Conn, erro
 	dialer := net.Dialer{Timeout: dialTimeout}
 	connection, err := dialer.DialContext(ctx, "tcp", proxyAddress)
 	if err != nil {
-		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Err: err}
+		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Err: err, Source: p.source}
 	}
-	tunnel, err := connectThrough(ctx, connection, proxyURL, address)
+	tunnel, err := connectThrough(ctx, connection, proxyURL, address, p.source)
 	if err != nil {
 		_ = connection.Close()
 		return nil, err
@@ -304,7 +421,7 @@ func unixSocketPath(address string) (string, bool) {
 // connectThrough asks the proxy on connection for a tunnel to address and
 // answers the connection the tunnel runs on. The context's end interrupts a
 // proxy that never answers.
-func connectThrough(ctx context.Context, connection net.Conn, proxyURL *url.URL, address string) (net.Conn, error) {
+func connectThrough(ctx context.Context, connection net.Conn, proxyURL *url.URL, address string, source Source) (net.Conn, error) {
 	stop := context.AfterFunc(ctx, func() { _ = connection.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 	request := "CONNECT " + address + " HTTP/1.1\r\nHost: " + address + "\r\n"
@@ -315,12 +432,12 @@ func connectThrough(ctx context.Context, connection net.Conn, proxyURL *url.URL,
 	}
 	request += "\r\n"
 	if _, err := io.WriteString(connection, request); err != nil {
-		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Err: contextError(ctx, err)}
+		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Err: contextError(ctx, err), Source: source}
 	}
 	reader := bufio.NewReader(connection)
 	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
 	if err != nil {
-		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Err: fmt.Errorf(
+		return nil, &UnreachableError{Proxy: Redacted(proxyURL), Target: address, Source: source, Err: fmt.Errorf(
 			"the proxy did not answer the request for a tunnel: %w", contextError(ctx, err))}
 	}
 	if response.StatusCode != http.StatusOK {
@@ -329,7 +446,7 @@ func connectThrough(ctx context.Context, connection net.Conn, proxyURL *url.URL,
 		return nil, &RefusedError{
 			Proxy: Redacted(proxyURL), Target: address, Status: response.Status,
 			StatusCode: response.StatusCode, Detail: strings.TrimSpace(string(detail)),
-			CredentialsSent: proxyURL.User != nil,
+			CredentialsSent: proxyURL.User != nil, Source: source,
 		}
 	}
 	if reader.Buffered() > 0 {
@@ -382,7 +499,7 @@ func (p *Proxy) ConfigureTransport(transport *http.Transport) {
 	transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		connection, err := dial(ctx, network, address)
 		if err != nil && address == proxyAddress {
-			return nil, &UnreachableError{Proxy: p.Address(), Err: err}
+			return nil, &UnreachableError{Proxy: p.Address(), Err: err, Source: p.source}
 		}
 		return connection, err
 	}
@@ -396,7 +513,7 @@ func (p *Proxy) ConfigureTransport(transport *http.Transport) {
 		return &RefusedError{
 			Proxy: Redacted(proxyURL), Target: request.URL.Host, Status: response.Status,
 			StatusCode: response.StatusCode, Detail: strings.TrimSpace(string(detail)),
-			CredentialsSent: proxyURL.User != nil,
+			CredentialsSent: proxyURL.User != nil, Source: p.source,
 		}
 	}
 }
@@ -415,6 +532,7 @@ type UnreachableError struct {
 	Proxy  string
 	Target string
 	Err    error
+	Source Source
 }
 
 func (e *UnreachableError) Error() string {
@@ -422,11 +540,15 @@ func (e *UnreachableError) Error() string {
 	if e.Target != "" {
 		target = " on the way to " + e.Target
 	}
-	return fmt.Sprintf(
-		"This inference node could not reach its proxy server at %s%s (%v). Check that HTTPS_PROXY in the "+
-			"inference node's configuration file names the proxy this network uses and that the proxy is running; "+
-			"the node tries again on its own. If this network needs no proxy, remove HTTPS_PROXY and restart the "+
-			"inference node.", e.Proxy, target, e.Err)
+	next := fmt.Sprintf("Check that HTTPS_PROXY in %s names the proxy this network uses and that the proxy is running, then %s. "+
+		"If this network needs no proxy, remove HTTPS_PROXY.", e.Source.where(), e.Source.again())
+	if e.Source == ConfigurationFile {
+		next = "Check that HTTPS_PROXY in the " +
+			"inference node's configuration file names the proxy this network uses and that the proxy is running; " +
+			"the node tries again on its own. If this network needs no proxy, remove HTTPS_PROXY and restart the " +
+			"inference node."
+	}
+	return fmt.Sprintf("This inference node could not reach its proxy server at %s%s (%v). %s", e.Proxy, target, e.Err, next)
 }
 
 func (e *UnreachableError) Unwrap() error { return e.Err }
@@ -440,6 +562,7 @@ type RefusedError struct {
 	StatusCode      int
 	Detail          string
 	CredentialsSent bool
+	Source          Source
 }
 
 func (e *RefusedError) Error() string {
@@ -447,15 +570,15 @@ func (e *RefusedError) Error() string {
 	if e.Detail != "" {
 		detail = fmt.Sprintf(" It answered: %q.", e.Detail)
 	}
+	where, again := e.Source.where(), e.Source.again()
 	next := fmt.Sprintf("Allow connections to %s through the proxy, or, if this node can reach that address "+
-		"directly, add it to NO_PROXY in the inference node's configuration file and restart the inference node.",
-		e.Target)
+		"directly, add it to NO_PROXY in %s and %s.", e.Target, where, again)
 	if e.StatusCode == http.StatusProxyAuthRequired {
-		next = "The proxy requires sign-in: write its user name and password into HTTPS_PROXY in the inference " +
-			"node's configuration file (http://user:password@<host>:<port>), then restart the inference node."
+		next = fmt.Sprintf("The proxy requires sign-in: write its user name and password into HTTPS_PROXY in %s "+
+			"(http://user:password@<host>:<port>), then %s.", where, again)
 		if e.CredentialsSent {
-			next = "The proxy did not accept the user name and password in HTTPS_PROXY in the inference node's " +
-				"configuration file: correct them, then restart the inference node."
+			next = fmt.Sprintf("The proxy did not accept the user name and password in HTTPS_PROXY in %s: "+
+				"correct them, then %s.", where, again)
 		}
 	}
 	return fmt.Sprintf("The proxy server at %s refused to open a connection to %s (%s).%s %s",
@@ -470,6 +593,7 @@ type InspectedError struct {
 	Proxy   string
 	Target  string
 	Refusal error
+	Source  Source
 }
 
 func (e *InspectedError) Error() string {
@@ -477,15 +601,19 @@ func (e *InspectedError) Error() string {
 	if split, _, err := net.SplitHostPort(e.Target); err == nil {
 		host = split
 	}
+	again, onItsOwn := "run the command again", ""
+	if e.Source == ConfigurationFile {
+		again = "restart the inference node (sudo systemctl restart onprem-ai-inference-node)"
+		onItsOwn = " The node tries again on its own."
+	}
 	return fmt.Sprintf(
 		"The control plane's certificate did not arrive intact through the proxy server at %s: the proxy "+
 			"decrypts and inspects TLS connections with a certificate this machine does not trust. Copy the "+
-			"proxy's certificate authority into "+trustedauthorities.LinuxDirectory+"/ on this machine and restart "+
-			"the inference node (sudo systemctl restart onprem-ai-inference-node), or exempt the control "+
+			"proxy's certificate authority into "+trustedauthorities.LinuxDirectory+"/ on this machine and %s, "+
+			"or exempt the control "+
 			"plane's address %s from TLS inspection on the proxy (or, if this node can reach it directly, add it to "+
-			"NO_PROXY in the inference node's configuration file and restart the inference node). The node tries "+
-			"again on its own. What the node saw: %v",
-		e.Proxy, host, e.Refusal)
+			"NO_PROXY in %s and %s).%s What the node saw: %v",
+		e.Proxy, again, host, e.Source.where(), e.Source.again(), onItsOwn, e.Refusal)
 }
 
 func (e *InspectedError) Unwrap() error { return e.Refusal }
@@ -502,5 +630,5 @@ func (p *Proxy) ExplainServerCertificateRefusal(address string, refusal error) e
 	if errors.As(refusal, &inspected) {
 		return refusal
 	}
-	return &InspectedError{Proxy: p.Address(), Target: address, Refusal: refusal}
+	return &InspectedError{Proxy: p.Address(), Target: address, Refusal: refusal, Source: p.source}
 }

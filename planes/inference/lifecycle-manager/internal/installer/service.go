@@ -11,26 +11,18 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
-	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
-// configurationLine is one setting the installer writes into the
-// configuration file. An operator line is a value the operator passed to
-// this install (a flag): it replaces the file's value, where a required
+// configurationLine is one setting an installed inference node needs. A
 // setting the file already has stays the operator's.
 type configurationLine struct {
-	key      string
-	value    string
-	operator bool
+	key   string
+	value string
 }
 
-// ForwardProxy is the forward proxy the operator passed to the install
-// (--outbound-proxy-url, --outbound-proxy-exceptions); an empty field was not passed and leaves the
-// file's value as it is.
-type ForwardProxy struct {
-	HTTPSProxy string
-	NoProxy    string
-}
+// proxyVariableOrder is the order a new configuration file holds the proxy
+// variables in.
+var proxyVariableOrder = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"}
 
 // admissionControlSetting is the configuration setting naming the docker
 // admission control's socket, the inference node's only way to Docker.
@@ -41,11 +33,7 @@ const admissionControlSetting = "CONTAINER_ADMISSION_CONTROL_SOCKET_PATH"
 // an existing one are written from, so a setting a later release needs is
 // never missing from a file an earlier release wrote. distributionBaseURL is
 // the download source this install used; the default service needs no line.
-//
-// The forward proxy the operator passed is written as operator lines: the
-// operator is stating how this machine reaches the network, and a stale
-// proxy in the file is exactly what they correct.
-func (i *Installer) requiredConfiguration(distributionBaseURL string, proxy ForwardProxy) []configurationLine {
+func (i *Installer) requiredConfiguration(distributionBaseURL string) []configurationLine {
 	lines := []configurationLine{
 		{key: "INFERENCE_NODE_DATA_DIRECTORY", value: i.layout.DataDirectory},
 		{key: "INFERENCE_NODE_CACHE_DIRECTORY", value: i.layout.CacheDirectory},
@@ -75,12 +63,6 @@ func (i *Installer) requiredConfiguration(distributionBaseURL string, proxy Forw
 		// service, which a site that needs a mirror cannot reach.
 		lines = append(lines, configurationLine{key: "DISTRIBUTION_BASE_URL", value: distributionBaseURL})
 	}
-	if proxy.HTTPSProxy != "" {
-		lines = append(lines, configurationLine{key: "HTTPS_PROXY", value: proxy.HTTPSProxy, operator: true})
-	}
-	if proxy.NoProxy != "" {
-		lines = append(lines, configurationLine{key: "NO_PROXY", value: proxy.NoProxy, operator: true})
-	}
 	return lines
 }
 
@@ -93,15 +75,16 @@ func (i *Installer) requiredConfiguration(distributionBaseURL string, proxy Forw
 // (--control-plane-gateway-address): the operator is stating where the node
 // connects, and a stale address in the file is exactly what they correct.
 // The addresses are written comma-separated, in the given order, as
-// BOOTSTRAP_CONTROL_PLANE_ADDRESSES. The forward proxy the operator passed
-// (--outbound-proxy-url, --outbound-proxy-exceptions) replaces the file's the
-// same way. The return says whether those addresses are now the file's.
-func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distributionBaseURL string, proxy ForwardProxy) (applied bool, err error) {
+// BOOTSTRAP_CONTROL_PLANE_ADDRESSES. proxyVariables are the proxy variables of
+// the operator's shell, by upper-case name: a new file gets them, and an
+// existing one never does, because its proxy is the one in use. The return
+// says whether those addresses are now the file's.
+func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distributionBaseURL string, proxyVariables map[string]string) (applied bool, err error) {
 	if err := i.adoptLegacyConfiguration(); err != nil {
 		return false, err
 	}
 	path := i.path(i.layout.EnvFile)
-	required := i.requiredConfiguration(distributionBaseURL, proxy)
+	required := i.requiredConfiguration(distributionBaseURL)
 	content, readErr := os.ReadFile(path) //nolint:gosec // the node's own configuration file, named by the layout
 	if readErr == nil {
 		i.say("Keeping the existing configuration at %s", i.layout.EnvFile)
@@ -135,6 +118,11 @@ func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distribut
 	for _, line := range required {
 		fmt.Fprintf(&b, "%s=%s\n", line.key, line.value)
 	}
+	for _, variable := range proxyVariableOrder {
+		if value := proxyVariables[variable]; value != "" {
+			fmt.Fprintf(&b, "%s=%s\n", variable, value)
+		}
+	}
 	if err := writeConfigurationFile(path, b.String()); err != nil {
 		return false, fmt.Errorf("could not write the configuration file %s: %w", i.layout.EnvFile, err)
 	}
@@ -143,9 +131,7 @@ func (i *Installer) WriteConfiguration(controlPlaneAddresses []string, distribut
 
 // addMissingConfiguration appends every required setting the existing file
 // does not set, and says which. A key the file already has, with whatever
-// value, is the operator's and stays; an operator line (a value passed to
-// this install) replaces the file's value instead, and the run says so
-// with the value redacted.
+// value, is the operator's and stays.
 func (i *Installer) addMissingConfiguration(path, content string, required []configurationLine) error {
 	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
 	present := map[string]int{}
@@ -158,7 +144,8 @@ func (i *Installer) addMissingConfiguration(path, content string, required []con
 			present[strings.TrimSpace(key)] = index
 		}
 	}
-	var added, replaced []string
+	var added []string
+	retiredAddressRemoved := false
 	// A DISTRIBUTION_BASE_URL naming the retired default download address
 	// goes: the node reads a missing line as the current default, and an
 	// address the operator meant as a mirror is any other one, kept.
@@ -173,56 +160,28 @@ func (i *Installer) addMissingConfiguration(path, content string, required []con
 					present[strings.TrimSpace(key)] = position
 				}
 			}
-			replaced = append(replaced, "DISTRIBUTION_BASE_URL")
+			retiredAddressRemoved = true
 		}
 	}
 	for _, line := range required {
-		index, found := present[line.key]
-		switch {
-		case !found:
+		if _, found := present[line.key]; !found {
 			lines = append(lines, fmt.Sprintf("%s=%s", line.key, line.value))
 			added = append(added, line.key)
-		case line.operator && lines[index] != line.key+"="+line.value:
-			lines[index] = line.key + "=" + line.value
-			replaced = append(replaced, line.key)
 		}
 	}
-	// A proxy the operator passed replaces the file's value in every
-	// spelling: a lower-case line left beside the new upper-case one would be
-	// a second, different value for the same variable, which the node refuses.
-	var otherSpellings []string
-	for _, line := range required {
-		if line.operator && (line.key == "HTTPS_PROXY" || line.key == "NO_PROXY") {
-			var dropped []string
-			lines, dropped = withoutSetting(lines, strings.ToLower(line.key))
-			otherSpellings = append(otherSpellings, dropped...)
-		}
-	}
-	if len(added) == 0 && len(replaced) == 0 && len(otherSpellings) == 0 {
+	if len(added) == 0 && !retiredAddressRemoved {
 		return nil
 	}
 	if err := writeConfigurationFile(path, strings.Join(lines, "\n")+"\n"); err != nil {
-		return fmt.Errorf("could not write %s to the configuration file %s: %w",
-			strings.Join(append(added, replaced...), ", "), i.layout.EnvFile, err)
-	}
-	for _, key := range otherSpellings {
-		i.say("Removed %s from %s: the proxy passed to this install replaces it, and two spellings of one variable are refused", key, i.layout.EnvFile)
+		return fmt.Errorf("could not write the settings this release needs to the configuration file %s: %w", i.layout.EnvFile, err)
 	}
 	if len(added) > 0 {
 		i.say("Added the settings this release needs to %s: %s", i.layout.EnvFile, strings.Join(added, ", "))
 	}
-	for _, key := range replaced {
-		if key == "DISTRIBUTION_BASE_URL" {
-			i.say("Removed DISTRIBUTION_BASE_URL=%s from %s: this inference node downloads its updates from %s, "+
-				"the same releases at their current address", config.RetiredDistributionBaseURL, i.layout.EnvFile,
-				config.DefaultDistributionBaseURL)
-			continue
-		}
-		for _, line := range required {
-			if line.key == key {
-				i.say("Set %s in %s to %s", key, i.layout.EnvFile, redaction.RedactSensitiveText(line.value, redaction.DefaultTextLimit))
-			}
-		}
+	if retiredAddressRemoved {
+		i.say("Removed DISTRIBUTION_BASE_URL=%s from %s: this inference node downloads its updates from %s, "+
+			"the same releases at their current address", config.RetiredDistributionBaseURL, i.layout.EnvFile,
+			config.DefaultDistributionBaseURL)
 	}
 	return nil
 }
@@ -281,20 +240,6 @@ func (i *Installer) adoptLegacyConfiguration() error {
 	return nil
 }
 
-// withoutSetting is lines without the ones that set key, and the key once for
-// each removed line.
-func withoutSetting(lines []string, key string) (kept, removed []string) {
-	kept = make([]string, 0, len(lines))
-	for _, line := range lines {
-		if settingKey(line) == key {
-			removed = append(removed, key)
-			continue
-		}
-		kept = append(kept, line)
-	}
-	return kept, removed
-}
-
 // writeConfigurationFile writes the file beside its destination and renames
 // it into place, mode 0600: a crash never leaves a half-written
 // configuration the service would start from.
@@ -319,7 +264,7 @@ func (i *Installer) SetControlPlaneAddresses(controlPlaneAddresses []string) err
 	path := i.path(i.layout.EnvFile)
 	content, err := os.ReadFile(path) //nolint:gosec // the node's own configuration file, named by the layout
 	if errors.Is(err, fs.ErrNotExist) {
-		_, err := i.WriteConfiguration(controlPlaneAddresses, "", ForwardProxy{})
+		_, err := i.WriteConfiguration(controlPlaneAddresses, "", nil)
 		return err
 	}
 	if err != nil {
@@ -374,7 +319,7 @@ func xmlEscape(value string) string {
 // macOSServiceDefinition renders the launchd plist. EnvironmentVariables
 // carries exactly the keys the macOS node consumes: the ones the env file
 // always holds, the download mirror when the node was installed from one,
-// and the forward proxy (HTTPS_PROXY, NO_PROXY) when the file names one.
+// and the proxy variables when the file sets them.
 func (i *Installer) macOSServiceDefinition(env map[string]string) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
@@ -385,7 +330,7 @@ func (i *Installer) macOSServiceDefinition(env map[string]string) string {
 	fmt.Fprintf(&b, "    <string>%s</string>\n", xmlEscape(filepath.Join(i.layout.CurrentLink(), ProgramName)))
 	b.WriteString("    <string>run</string>\n  </array>\n")
 	b.WriteString("  <key>EnvironmentVariables</key>\n  <dict>\n")
-	for _, key := range []string{"BOOTSTRAP_CONTROL_PLANE_ADDRESSES", "INFERENCE_NODE_DATA_DIRECTORY", "INFERENCE_NODE_CACHE_DIRECTORY", "VMAGENT_EXECUTABLE", "DISTRIBUTION_BASE_URL", "HTTPS_PROXY", "NO_PROXY"} {
+	for _, key := range []string{"BOOTSTRAP_CONTROL_PLANE_ADDRESSES", "INFERENCE_NODE_DATA_DIRECTORY", "INFERENCE_NODE_CACHE_DIRECTORY", "VMAGENT_EXECUTABLE", "DISTRIBUTION_BASE_URL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"} {
 		if value := env[key]; value != "" {
 			fmt.Fprintf(&b, "    <key>%s</key><string>%s</string>\n", key, xmlEscape(value))
 		}

@@ -1,8 +1,12 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 )
 
 func lookupOf(values map[string]string) func(string) string {
@@ -110,5 +114,65 @@ func TestLoadReadsTheProxyFromAnySpelling(t *testing.T) {
 	}
 	if settings.OutboundProxy.Address() != "http://10.0.0.9:3128" || settings.OutboundProxy.NoProxy() != ".corp.example" {
 		t.Fatalf("proxy = %q, %q", settings.OutboundProxy.Address(), settings.OutboundProxy.NoProxy())
+	}
+}
+
+// TestOneProxyInTwoWordingsIsOneValue: a trailing slash, the default scheme and
+// port, letter case and the order of NO_PROXY make no second value.
+func TestOneProxyInTwoWordingsIsOneValue(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"http://proxy.example:80", "http://proxy.example:80/"},
+		{"http://proxy.example:80", "http://proxy.example"},
+		{"proxy.example:3128", "http://PROXY.example:3128"},
+	} {
+		proxy, err := ResolveOutboundProxy(lookupOf(map[string]string{
+			"HTTPS_PROXY": pair[0], "https_proxy": pair[1],
+			"NO_PROXY": "10.0.0.1, .corp.example", "no_proxy": ".CORP.example,10.0.0.1,",
+		}))
+		if err != nil || !proxy.InUse() {
+			t.Fatalf("%v: %v, %v", pair, proxy, err)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"http://proxy.example:80", "http://proxy.example:3128"},
+		{"http://a:___probe___@proxy.example", "http://proxy.example"},
+	} {
+		if _, err := ResolveOutboundProxy(lookupOf(map[string]string{"HTTPS_PROXY": pair[0], "https_proxy": pair[1]})); err == nil {
+			t.Fatalf("%v: two different proxies must be refused", pair)
+		}
+	}
+}
+
+// TestTheFilesProxyIsTheOnlyOneWhileTheFileExists: the service reads the file
+// alone, so no command mixes the shell's proxy into it. Without the file the
+// shell's variables count, and a refusal names the shell.
+func TestTheFilesProxyIsTheOnlyOneWhileTheFileExists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.env")
+	shell := lookupOf(map[string]string{"HTTPS_PROXY": "http://10.0.0.8:3128", "https_proxy": "http://10.0.0.7:3128", "NO_PROXY": "10.0.0.1"})
+	for content, address := range map[string]string{"https_proxy=http://10.0.0.9:3128\n": "http://10.0.0.9:3128", "": ""} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lookup, source, err := withConfigurationFile(path, shell)
+		if err != nil {
+			t.Fatal(err)
+		}
+		settings, err := LoadWithProxyFrom(lookup, source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if settings.OutboundProxy.Address() != address || settings.OutboundProxy.NoProxy() != "" ||
+			settings.OutboundProxy.Source() != outboundproxy.ConfigurationFile {
+			t.Fatalf("with %q: proxy = %q, not for %q", content, settings.OutboundProxy.Address(), settings.OutboundProxy.NoProxy())
+		}
+	}
+	lookup, source, err := withConfigurationFile(filepath.Join(t.TempDir(), "absent.env"), shell)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = LoadWithProxyFrom(lookup, source)
+	if err == nil || !strings.Contains(err.Error(), "in your shell") || !strings.Contains(err.Error(), "unset https_proxy") ||
+		strings.Contains(err.Error(), "config.env") {
+		t.Fatalf("error = %v, want both spellings named with the shell", err)
 	}
 }

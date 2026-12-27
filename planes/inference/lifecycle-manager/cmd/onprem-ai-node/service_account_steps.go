@@ -28,6 +28,7 @@ import (
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/state"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/updater"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
@@ -149,10 +150,8 @@ type joinStepInput struct {
 	DataDirectory         string `json:"data_directory"`
 	DatabasePath          string `json:"database_path"`
 	AsNewNode             bool   `json:"as_new_node"`
-	// The forward proxy the join dials through, as the configuration (or the
-	// install command's flags) name it.
-	HTTPSProxy string `json:"https_proxy"`
-	NoProxy    string `json:"no_proxy"`
+	// OutboundProxy is the forward proxy the join dials through.
+	OutboundProxy proxyStepInput `json:"outbound_proxy"`
 }
 
 type joinStepResult struct {
@@ -173,16 +172,29 @@ type controlPlaneAddressesStepInput struct {
 
 // releaseStepInput names an executor and, for an install, the release pin.
 type releaseStepInput struct {
-	DistributionBaseURL string `json:"distribution_base_url"`
-	InstallRoot         string `json:"install_root"`
-	CacheDirectory      string `json:"cache_directory"`
-	Target              string `json:"target"`
-	Release             string `json:"release"`
-	ManifestSHA256      string `json:"manifest_sha256"`
-	// The forward proxy the downloads take, as the configuration (or the
-	// install command's flags) name it.
-	HTTPSProxy string `json:"https_proxy"`
-	NoProxy    string `json:"no_proxy"`
+	DistributionBaseURL string         `json:"distribution_base_url"`
+	InstallRoot         string         `json:"install_root"`
+	CacheDirectory      string         `json:"cache_directory"`
+	Target              string         `json:"target"`
+	Release             string         `json:"release"`
+	ManifestSHA256      string         `json:"manifest_sha256"`
+	OutboundProxy       proxyStepInput `json:"outbound_proxy"`
+}
+
+// proxyStepInput is the forward proxy of the command that starts a step: the
+// step dials the way the command does.
+type proxyStepInput struct {
+	HTTPSProxy string               `json:"https_proxy"`
+	NoProxy    string               `json:"no_proxy"`
+	Source     outboundproxy.Source `json:"source"`
+}
+
+func proxyStepInputOf(proxy *outboundproxy.Proxy) proxyStepInput {
+	return proxyStepInput{HTTPSProxy: proxy.HTTPSProxySetting(), NoProxy: proxy.NoProxy(), Source: proxy.Source()}
+}
+
+func (input proxyStepInput) proxy() (*outboundproxy.Proxy, error) {
+	return config.NewOutboundProxy(input.Source, input.HTTPSProxy, input.NoProxy)
 }
 
 type rollbackStepResult struct {
@@ -196,7 +208,7 @@ var serviceAccountSteps = map[string]installer.StepHandler{
 		if err := decodeStepInput(stepJoin, raw, &input); err != nil {
 			return nil, err
 		}
-		proxy, err := config.NewOutboundProxy(input.HTTPSProxy, input.NoProxy)
+		proxy, err := input.OutboundProxy.proxy()
 		if err != nil {
 			return nil, err
 		}
@@ -281,7 +293,7 @@ var serviceAccountSteps = map[string]installer.StepHandler{
 }
 
 func (input releaseStepInput) executor(stdout io.Writer) (*updater.Executor, error) {
-	proxy, err := config.NewOutboundProxy(input.HTTPSProxy, input.NoProxy)
+	proxy, err := input.OutboundProxy.proxy()
 	if err != nil {
 		return nil, err
 	}

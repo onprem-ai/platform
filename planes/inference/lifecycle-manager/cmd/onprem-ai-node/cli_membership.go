@@ -43,10 +43,10 @@ const (
 		"           Connects this inference node through another address of its control plane. It needs no join token\n" +
 		"           and keeps everything it holds.\n" +
 		"       onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]]\n" +
-		"           [--remove-data [--reset-identity]] [--dry-run] [--yes]\n" +
-		"       onprem-ai-node connect --join-token-file PATH [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [--yes]"
-	disconnectUsage = "Usage: onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [--yes]"
-	removeDataUsage = "Usage: onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [--yes]\n" +
+		"           [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]\n" +
+		"       onprem-ai-node connect --join-token-file PATH [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"
+	disconnectUsage = "Usage: onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]"
+	removeDataUsage = "Usage: onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [-y|--yes]\n" +
 		"  Stops this inference node and its running models, then removes everything it holds: its models, their\n" +
 		"  containers, images and weights, and its database, audit log, error reports and console logs. The installed\n" +
 		"  software stays. The node stays stopped until onprem-ai-node start, and the control plane keeps listing it\n" +
@@ -220,6 +220,7 @@ func (c *membershipCommand) removeData(args []string) (int, error) {
 	flags.BoolVar(&options.keepModelImages, "keep-model-images", false, "keep the model container images in Docker")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "print what would be removed and change nothing")
 	flags.BoolVar(&options.yes, "yes", false, "confirm without asking for the machine's name")
+	flags.BoolVar(&options.yes, "y", false, "short for --yes")
 	if !c.parse(flags, args, removedFlags{}) {
 		return 2, nil
 	}
@@ -278,6 +279,7 @@ func (c *membershipCommand) disconnect(args []string) (int, error) {
 	flags.BoolVar(&options.resetIdentity, "reset-identity", false, resetIdentityUsage+" (with --remove-data)")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "print what would happen and change nothing")
 	flags.BoolVar(&options.yes, "yes", false, "confirm without asking for the machine's name")
+	flags.BoolVar(&options.yes, "y", false, "short for --yes")
 	if !c.parse(flags, args, disconnectRemovedFlags) || !c.resetIdentityNeedsWipe(options, *wipe) {
 		return 2, nil
 	}
@@ -347,6 +349,7 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 	flags.BoolVar(&options.resetIdentity, "reset-identity", false, resetIdentityUsage+" (with --remove-data)")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "print what would happen and change nothing; a join token file is not read")
 	flags.BoolVar(&options.yes, "yes", false, "confirm without asking for the machine's name (only --remove-data asks)")
+	flags.BoolVar(&options.yes, "y", false, "short for --yes")
 	if !c.parse(flags, args, connectRemovedFlags) || !c.resetIdentityNeedsWipe(options, *wipe) {
 		return 2, nil
 	}
@@ -369,6 +372,7 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 	if run == nil {
 		return code, err
 	}
+	sayIgnoredShellProxy(c.stdout, c.settings.OutboundProxy, c.seams.getenv, run.layout)
 	if credentials == nil {
 		return c.changeAddresses(run, *controlPlaneAddress)
 	}
@@ -423,8 +427,7 @@ func (c *membershipCommand) connect(args []string) (int, error) {
 		AsNewNode:             *wipe,
 		// The join dials the way the check before it did: through the
 		// forward proxy the node's configuration names.
-		HTTPSProxy: c.settings.OutboundProxy.HTTPSProxySetting(),
-		NoProxy:    c.settings.OutboundProxy.NoProxy(),
+		OutboundProxy: proxyStepInputOf(c.settings.OutboundProxy),
 	}, c.stdout, c.stderr)
 	if !*wipe && isStillMember(err) {
 		// The control plane still lists this node, so there is nothing to

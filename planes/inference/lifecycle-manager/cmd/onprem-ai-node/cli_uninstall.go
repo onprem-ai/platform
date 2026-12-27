@@ -44,7 +44,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/state"
 )
 
-const uninstallUsage = "Usage: onprem-ai-node uninstall [--remove-data] [--dry-run] [--yes] [--json]"
+const uninstallUsage = "Usage: onprem-ai-node uninstall [--remove-data] [--dry-run] [-y|--yes] [--json]"
 
 // uninstallDocker is the Docker surface the uninstall uses: the node's
 // labelled containers and networks, and the model images it pulled.
@@ -98,6 +98,8 @@ type uninstallSeams struct {
 	// decides whether this installation can have left a container label rule
 	// to remove; nil asks the machine.
 	selinuxEnabled func() bool
+	// getenv is the operator's shell; nil is os.Getenv.
+	getenv func(string) string
 }
 
 // uninstallOptions are the operator's flags.
@@ -202,6 +204,7 @@ func uninstallCommand(settings config.Settings, args []string, seams uninstallSe
 		"the service account, and the node's record in the control plane")
 	flags.BoolVar(&options.dryRun, "dry-run", false, "print what would be removed and change nothing")
 	flags.BoolVar(&options.yes, "yes", false, "confirm without asking for the machine's name")
+	flags.BoolVar(&options.yes, "y", false, "short for --yes")
 	flags.BoolVar(&options.json, "json", false, "print what was removed and kept (with --dry-run: what would be) as one JSON document "+
 		"on standard output; the progress lines go to standard error")
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {

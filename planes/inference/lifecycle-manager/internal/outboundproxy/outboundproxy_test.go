@@ -42,7 +42,7 @@ func startProxy(t *testing.T, options ...connectproxy.Option) *connectproxy.Prox
 
 func newProxy(t *testing.T, httpsProxy, noProxy string) *outboundproxy.Proxy {
 	t.Helper()
-	proxy, err := outboundproxy.New(httpsProxy, noProxy)
+	proxy, err := outboundproxy.New(outboundproxy.ConfigurationFile, httpsProxy, noProxy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,8 +311,8 @@ func TestTheSettingsAreValidatedAndNeverRepeatTheCredentials(t *testing.T) {
 		t.Fatal("NO_PROXY must exempt the listed address and domain, and only them")
 	}
 	for _, bad := range []string{"socks5://proxyuser:" + proxyPassword + "@10.0.0.9:1080", "http://proxyuser:" + proxyPassword + "@"} {
-		_, err := outboundproxy.New(bad, "")
-		if err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY in this inference node's configuration file") {
+		_, err := outboundproxy.New(outboundproxy.ConfigurationFile, bad, "")
+		if err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY in the inference node's configuration file") {
 			t.Fatalf("New(%q) = %v, want a refusal naming the setting", bad, err)
 		}
 		assertNoSecretAndNoInternalName(t, err.Error())

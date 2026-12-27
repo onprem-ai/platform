@@ -15,7 +15,7 @@ import (
 // wrapping transports, so a failed download's report names the proxy
 // (credentials removed) or that the request went direct.
 func TestTheDownloadClientNamesTheProxyARequestTakes(t *testing.T) {
-	proxy, err := outboundproxy.New("http://___probe___user:___probe___password@proxy.example:3128", "direct.example")
+	proxy, err := outboundproxy.New(outboundproxy.ConfigurationFile, "http://___probe___user:___probe___password@proxy.example:3128", "direct.example")
 	if err != nil {
 		t.Fatal(err)
 	}

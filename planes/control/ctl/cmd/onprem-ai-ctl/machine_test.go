@@ -1447,8 +1447,6 @@ func TestTheInstallScriptsOptionsBecomeSettings(t *testing.T) {
 	}{
 		"every option": {
 			map[string]string{
-				"INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL":            "http://10.0.0.9:3128",
-				"INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS":     "10.0.0.0/8",
 				"INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL":          "https://mirror.example.test/",
 				"INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE":          "/c.pem",
 				"INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE":          "/k.pem",
@@ -1457,12 +1455,12 @@ func TestTheInstallScriptsOptionsBecomeSettings(t *testing.T) {
 				"LOGIN_METHODS": "oidc",
 			},
 			"API_GATEWAY_PUBLIC_BASE_URL=https://[fd00::5]:8443\nCONTROL_PLANE_ADDRESS=fd00::5\nCONTROL_PLANE_PORT=9443\n" +
-				"DISTRIBUTION_BASE_URL=https://mirror.example.test\nHTTPS_PROXY=http://10.0.0.9:3128\nINFERENCE_PORT=8443\n" +
-				"LOGIN_METHODS=oidc\nNO_PROXY=10.0.0.0/8\nTLS_CERTIFICATE_FILE=/c.pem\nTLS_PRIVATE_KEY_FILE=/k.pem\n" +
+				"DISTRIBUTION_BASE_URL=https://mirror.example.test\nINFERENCE_PORT=8443\n" +
+				"LOGIN_METHODS=oidc\nTLS_CERTIFICATE_FILE=/c.pem\nTLS_PRIVATE_KEY_FILE=/k.pem\n" +
 				"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS=API_GATEWAY_PUBLIC_BASE_URL:--control-plane-gateway-address," +
 				"CONTROL_PLANE_ADDRESS:--control-plane-gateway-address,CONTROL_PLANE_PORT:--control-plane-admin-address," +
-				"DISTRIBUTION_BASE_URL:--software-release-url,HTTPS_PROXY:--outbound-proxy-url,INFERENCE_PORT:--control-plane-gateway-address," +
-				"NO_PROXY:--outbound-proxy-exceptions,TLS_CERTIFICATE_FILE:--tls-certificate-file,TLS_PRIVATE_KEY_FILE:--tls-private-key-file\n",
+				"DISTRIBUTION_BASE_URL:--software-release-url,INFERENCE_PORT:--control-plane-gateway-address," +
+				"TLS_CERTIFICATE_FILE:--tls-certificate-file,TLS_PRIVATE_KEY_FILE:--tls-private-key-file\n",
 		},
 		"a gateway host without a port is the default port, as a value": {
 			map[string]string{"INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "platform.example.test"},
@@ -1533,10 +1531,6 @@ func TestAVariableAndAnInstallScriptOptionThatDifferAreRefused(t *testing.T) {
 		"the control plane port": {
 			map[string]string{"CONTROL_PLANE_PORT": "8443", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS": ":9443"},
 			[]string{"--control-plane-admin-address", "CONTROL_PLANE_PORT"},
-		},
-		"the proxy": {
-			map[string]string{"https_proxy": "http://10.0.0.8:3128", "INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL": "http://___probe___user:___probe___password@10.0.0.9:3128"},
-			[]string{"--outbound-proxy-url", "HTTPS_PROXY"},
 		},
 		"the address of the gateway": {
 			map[string]string{"CONTROL_PLANE_ADDRESS": "192.0.2.10", "INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS": "192.0.2.11"},
@@ -1705,10 +1699,6 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 			map[string]string{"INFERENCE_PORT": "8443", "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "INFERENCE_PORT:--control-plane-gateway-address"},
 			[]string{"--control-plane-gateway-address", "The option gives INFERENCE_PORT=8443.", "INFERENCE_PORT is not set, so it is the default 443"},
 		},
-		"another proxy": {
-			map[string]string{"HTTPS_PROXY": "http://___probe___user:___probe___other@10.0.0.8:3128", "INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "HTTPS_PROXY:--outbound-proxy-url"},
-			[]string{"--outbound-proxy-url", "HTTPS_PROXY", "[REDACTED]@10.0.0.9:3128", "[REDACTED]@10.0.0.8:3128"},
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			environment.getenv = settingsInEnvironment(scenario.variables)
@@ -1729,7 +1719,7 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 					t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
 				}
 			}
-			if strings.Contains(stdout.String()+stderr.String(), "___probe___password") || strings.Contains(stdout.String()+stderr.String(), "___probe___other") {
+			if strings.Contains(stdout.String()+stderr.String(), "___probe___password") {
 				t.Errorf("the refusal shows a proxy password:\n%s", stderr.String())
 			}
 			if after, _ := os.ReadFile(filepath.Join(root, "/var/lib/onprem-ai/control-plane/config.generated.env")); string(after) != string(before) {
@@ -1739,10 +1729,10 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 	}
 
 	// The option with the file's own value installs again, and a plain
-	// variable beside it is named as not used.
+	// variable beside it is named as not used, unless the file holds its value.
 	environment.getenv = settingsInEnvironment(map[string]string{
 		"HTTPS_PROXY": "http://___probe___user:___probe___password@10.0.0.9:3128", "INFERENCE_PORT": "443", "LOGIN_METHODS": "oidc",
-		"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "HTTPS_PROXY:--outbound-proxy-url,INFERENCE_PORT:--control-plane-gateway-address",
+		"INSTALL_SCRIPT_SETTINGS_FROM_OPTIONS": "INFERENCE_PORT:--control-plane-gateway-address",
 	})
 	stdout.Reset()
 	stderr.Reset()
@@ -1751,6 +1741,99 @@ func TestAnInstallScriptOptionThatDiffersFromTheConfigFileIsRefused(t *testing.T
 	}
 	if !strings.Contains(stdout.String(), "The variables LOGIN_METHODS were not written") {
 		t.Errorf("the install did not name exactly the variable it did not use:\n%s", stdout.String())
+	}
+}
+
+// TestTheInstallSaysWhichProxyItUsesAndWhereItCameFrom: a new install takes
+// the shell's proxy and saves it; from then on the config file's is the one in
+// use, and an equivalent value in the shell is no difference.
+func TestTheInstallSaysWhichProxyItUsesAndWhereItCameFrom(t *testing.T) {
+	const file = "/etc/onprem-ai/control-plane/config.env"
+	const proxy = "http://___probe___user:___probe___password@10.0.0.9:3128"
+	for name, scenario := range map[string]struct {
+		first, second         map[string]string
+		wantFirst, wantSecond string
+		warned                bool
+	}{
+		"a proxy with exceptions": {
+			map[string]string{"https_proxy": proxy, "no_proxy": "10.0.0.0/8,.example.test"},
+			map[string]string{"HTTPS_PROXY": proxy + "/", "NO_PROXY": ".example.test, 10.0.0.0/8"},
+			"==> Outbound proxy: http://[REDACTED]@10.0.0.9:3128, not for 10.0.0.0/8,.example.test (from your shell, saved in " + file + ")\n",
+			"==> Outbound proxy: http://[REDACTED]@10.0.0.9:3128, not for 10.0.0.0/8,.example.test (from " + file + ")\n",
+			false,
+		},
+		"no proxy": {
+			nil, nil,
+			"==> Outbound proxy: none, every connection goes directly (HTTPS_PROXY is not set in your shell)\n",
+			"==> Outbound proxy: none, every connection goes directly (HTTPS_PROXY is not set in " + file + ")\n",
+			false,
+		},
+		"only HTTP_PROXY": {
+			map[string]string{"HTTP_PROXY": "http://10.0.0.9:3128"}, nil,
+			"HTTPS_PROXY is not set in your shell", "HTTPS_PROXY is not set in " + file,
+			true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, _, _ := machineCommandEnvironment(t, distributionServing(t, "4.5.0"))
+			for _, step := range []struct {
+				variables map[string]string
+				want      string
+			}{{scenario.first, scenario.wantFirst}, {scenario.second, scenario.wantSecond}} {
+				environment.getenv = settingsInEnvironment(step.variables)
+				var stdout, stderr bytes.Buffer
+				if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+					t.Fatalf("install: %s", stderr.String())
+				}
+				if !strings.Contains(stdout.String(), step.want) {
+					t.Errorf("the install does not say %q:\n%s", step.want, stdout.String())
+				}
+				if strings.Contains(stdout.String(), "were not written") {
+					t.Errorf("a value the file holds already was called not used:\n%s", stdout.String())
+				}
+				if warned := strings.Contains(stdout.String(), "Warning: HTTP_PROXY is set and HTTPS_PROXY is not."); warned != scenario.warned {
+					t.Errorf("warned about HTTP_PROXY alone: %v, want %v:\n%s", warned, scenario.warned, stdout.String())
+				}
+				if strings.Contains(stdout.String(), "___probe___password") {
+					t.Errorf("the proxy password was printed:\n%s", stdout.String())
+				}
+			}
+		})
+	}
+}
+
+// TestTwoDifferentProxiesInTheShellAreRefused: both spellings of one variable
+// with two values name the shell, and nothing is written; an installed
+// control plane does not read them, so it is not refused.
+func TestTwoDifferentProxiesInTheShellAreRefused(t *testing.T) {
+	environment, docker, root := machineCommandEnvironment(t, distributionServing(t, "4.5.0"))
+	two := settingsInEnvironment(map[string]string{"HTTPS_PROXY": "http://10.0.0.9:3128", "https_proxy": "http://___probe___user:___probe___password@10.0.0.8:3128"})
+	environment.getenv = two
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 1 || len(docker.Calls) != 0 {
+		t.Fatalf("exit %d, docker ran %v; want the refusal before anything runs", code, docker.Calls)
+	}
+	assertPrintedMessageLayout(t, stderr.String())
+	for _, want := range []string{"HTTPS_PROXY and https_proxy are both set in your shell", "[REDACTED]@10.0.0.8:3128", "unset https_proxy", "Nothing was changed."} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("the refusal lacks %q:\n%s", want, stderr.String())
+		}
+	}
+	if strings.Contains(stderr.String(), "___probe___password") {
+		t.Errorf("the refusal shows the proxy password:\n%s", stderr.String())
+	}
+	if _, err := os.Stat(configFileOf(root)); err == nil {
+		t.Error("the refused install wrote a config file")
+	}
+
+	environment.getenv = settingsInEnvironment(nil)
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("install: %s", stderr.String())
+	}
+	environment.getenv = two
+	stderr.Reset()
+	if code := run([]string{"install"}, environment, strings.NewReader(""), &stdout, &stderr); code != 0 {
+		t.Fatalf("an installed control plane does not use the shell's proxy, but refused it: %s", stderr.String())
 	}
 }
 

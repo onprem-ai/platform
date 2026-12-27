@@ -345,8 +345,6 @@ func TestScenarioTheRemovedInstallFlagsAreRefusedWithTheirReplacement(t *testing
 		"-v":                      "--release X.Y.Z",
 		"--manifest-sha256":       "--release-manifest-sha256 DIGEST",
 		"--base-url":              "--software-release-url URL",
-		"--https-proxy":           "--outbound-proxy-url URL",
-		"--no-proxy":              "--outbound-proxy-exceptions LIST",
 		"--control-plane-address": "--control-plane-gateway-address HOST[:PORT]",
 		"-cp":                     "--control-plane-gateway-address HOST[:PORT]",
 		"--ca-sha256":             "--control-plane-root-certificate-sha256 HEX",

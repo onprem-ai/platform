@@ -12,7 +12,7 @@ import (
 
 func doctorProxySettings(t *testing.T, httpsProxy, noProxy string, addresses ...string) config.Settings {
 	t.Helper()
-	proxy, err := outboundproxy.New(httpsProxy, noProxy)
+	proxy, err := outboundproxy.New(outboundproxy.ConfigurationFile, httpsProxy, noProxy)
 	if err != nil {
 		t.Fatal(err)
 	}

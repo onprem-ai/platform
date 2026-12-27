@@ -45,7 +45,7 @@ func TestTheConnectionToTheControlPlaneRunsThroughTheProxy(t *testing.T) {
 	proxy := startConnectProxy(t, connectproxy.WithBasicAuth("proxyuser", "___probe___proxy-secret"))
 	address := proxiedControlPlaneAddress(t, fake)
 	store, nodeID, _ := openStoreWithEndpoints(t, address)
-	outbound, err := outboundproxy.New(proxy.URL("proxyuser", "___probe___proxy-secret"), "")
+	outbound, err := outboundproxy.New(outboundproxy.ConfigurationFile, proxy.URL("proxyuser", "___probe___proxy-secret"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestADecryptingProxyIsNamedWhenTheControlPlaneCertificateIsRefused(t *testi
 	proxy := startConnectProxy(t, connectproxy.WithTLSInspection(&tls.Config{Certificates: []tls.Certificate{inspectorCertificate}}))
 	address := proxiedControlPlaneAddress(t, fake)
 	store, nodeID, databasePath := openStoreWithEndpoints(t, address)
-	outbound, err := outboundproxy.New(proxy.URL("", ""), "")
+	outbound, err := outboundproxy.New(outboundproxy.ConfigurationFile, proxy.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}

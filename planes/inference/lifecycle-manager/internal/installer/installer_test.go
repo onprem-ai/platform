@@ -746,7 +746,7 @@ func TestOwnershipChangeCarriesChownsOwnReason(t *testing.T) {
 
 func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-	applied, err := install.WriteConfiguration([]string{"cp.example.com:8451"}, "", ForwardProxy{})
+	applied, err := install.WriteConfiguration([]string{"cp.example.com:8451"}, "", nil)
 	if err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want applied", applied, err)
 	}
@@ -761,7 +761,7 @@ func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("configuration mode = %o, want 0600", info.Mode().Perm())
 	}
-	applied, err = install.WriteConfiguration(nil, "", ForwardProxy{})
+	applied, err = install.WriteConfiguration(nil, "", nil)
 	if err != nil || applied {
 		t.Fatalf("a second install without an address must keep the file as it is: %v, %v", applied, err)
 	}
@@ -777,7 +777,7 @@ func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 func TestANewConfigurationGetsEveryAddressInTheGivenOrder(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	addresses := []string{"10.0.0.6:8443", "10.0.0.5:443", "[fd00::10]:443"}
-	if applied, err := install.WriteConfiguration(addresses, "", ForwardProxy{}); err != nil || !applied {
+	if applied, err := install.WriteConfiguration(addresses, "", nil); err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want applied", applied, err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
@@ -804,7 +804,7 @@ func TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress(t *testing.T) {
 	}
 	var said bytes.Buffer
 	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	applied, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", ForwardProxy{})
+	applied, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", nil)
 	if err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want the address applied", applied, err)
 	}
@@ -825,7 +825,7 @@ func TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress(t *testing.T) {
 	}
 
 	said.Reset()
-	if _, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(said.String(), "are already 192.168.0.245:443") {
@@ -849,7 +849,7 @@ func TestAnExistingConfigurationGetsTheSettingsItLacks(t *testing.T) {
 	if err := os.WriteFile(path, []byte(earlier), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)
@@ -886,7 +886,7 @@ func TestAMirrorIsWrittenSoLaterUpdatesUseIt(t *testing.T) {
 		{"", false},
 	} {
 		install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-		if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, tc.baseURL, ForwardProxy{}); err != nil {
+		if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, tc.baseURL, nil); err != nil {
 			t.Fatal(err)
 		}
 		content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
@@ -918,7 +918,7 @@ func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
 		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+		if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		content, _ := os.ReadFile(path)
@@ -936,7 +936,7 @@ func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
 
 func TestMacOSConfigurationCarriesNoAdmissionControlSocket(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "darwin", newFakeRunner())
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
@@ -1732,66 +1732,46 @@ func TestRootProgramLabelsAreRestoredOnlyWithSELinux(t *testing.T) {
 	}
 }
 
-// TestAnInstallWritesTheOperatorsForwardProxy: --outbound-proxy-url and --outbound-proxy-exceptions
-// are written into a new configuration file, and over an existing one they
-// replace the file's values the way --control-plane-gateway-address does, every
-// other value kept; a flag not passed leaves the file's value as it is; the
-// run never prints the proxy's password.
-func TestAnInstallWritesTheOperatorsForwardProxy(t *testing.T) {
+// TestANewConfigurationHoldsTheProxyVariables: a new file gets the shell's
+// proxy variables as they were given; an existing file keeps its own, set or
+// not, because its proxy is the one in use.
+func TestANewConfigurationHoldsTheProxyVariables(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	path := filepath.Join(root, layout.EnvFile)
-	proxy := ForwardProxy{HTTPSProxy: "http://proxyuser:___probe___secret@10.0.0.9:3128", NoProxy: "10.0.0.0/8,.corp.example"}
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", proxy); err != nil {
+	var said bytes.Buffer
+	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
+	variables := map[string]string{
+		"HTTPS_PROXY": "http://proxyuser:___probe___secret@10.0.0.9:3128", "HTTP_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.0/8,.corp.example",
+	}
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", variables); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)
-	for _, want := range []string{"HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\n", "NO_PROXY=10.0.0.0/8,.corp.example\n"} {
-		if !strings.Contains(string(content), want) {
-			t.Fatalf("a new configuration lacks %q:\n%s", want, content)
+	want := "HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\nHTTP_PROXY=http://10.0.0.9:3128\nNO_PROXY=10.0.0.0/8,.corp.example\n"
+	if !strings.HasSuffix(string(content), want) {
+		t.Fatalf("a new configuration lacks the proxy variables:\n%s", content)
+	}
+
+	for _, existing := range []string{string(content), "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n"} {
+		if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := install.WriteConfiguration(nil, "", map[string]string{"HTTPS_PROXY": "http://10.0.0.8:3128"}); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := os.ReadFile(path)
+		if strings.Contains(string(after), "10.0.0.8") {
+			t.Fatalf("an existing configuration took the shell's proxy:\n%s", after)
 		}
 	}
-
-	earlier := "# kept\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nHTTPS_PROXY=http://10.0.0.8:3128\nNO_PROXY=.corp.example\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
-	if err := os.WriteFile(path, []byte(earlier), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var said bytes.Buffer
-	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{HTTPSProxy: proxy.HTTPSProxy}); err != nil {
-		t.Fatal(err)
-	}
-	content, _ = os.ReadFile(path)
-	text := string(content)
-	if !strings.Contains(text, "HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\n") || strings.Contains(text, "10.0.0.8") {
-		t.Fatalf("the operator's proxy must replace the file's:\n%s", text)
-	}
-	if strings.Count(text, "HTTPS_PROXY=") != 1 {
-		t.Fatalf("the proxy must be replaced in place, not added again:\n%s", text)
-	}
-	if !strings.Contains(text, "NO_PROXY=.corp.example\n") || !strings.HasPrefix(text, "# kept\n") || !strings.Contains(text, "INFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n") {
-		t.Fatalf("every value the operator did not pass must stay:\n%s", text)
-	}
-	output := said.String()
-	if !strings.Contains(output, "Set HTTPS_PROXY in /etc/onprem-ai/inference-node/config.env to http://[REDACTED]@10.0.0.9:3128") {
-		t.Fatalf("the run must say what it set, redacted:\n%s", output)
-	}
-	if strings.Contains(output, "___probe___secret") {
-		t.Fatalf("the run printed the proxy password:\n%s", output)
-	}
-
-	said.Reset()
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
-		t.Fatal(err)
-	}
-	again, _ := os.ReadFile(path)
-	if !bytes.Equal(again, content) || strings.Contains(said.String(), "Set ") {
-		t.Fatalf("an install without the flags must change nothing:\n%s\n%s", again, said.String())
+	if strings.Contains(said.String(), "___probe___secret") {
+		t.Fatalf("the run printed the proxy password:\n%s", said.String())
 	}
 }
 
 func TestThePlistCarriesTheForwardProxy(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "darwin", newFakeRunner())
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", ForwardProxy{HTTPSProxy: "http://10.0.0.9:3128", NoProxy: "10.0.0.1"}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", map[string]string{"HTTPS_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := install.WriteServiceDefinitions(); err != nil {
@@ -1828,7 +1808,7 @@ func TestAPodmanMachineRunsTheNodeOnPodman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	configuration, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
@@ -2031,7 +2011,7 @@ func TestTheInstallWritesTheNewFileFromTheOlderOneAndLeavesTheOlderOne(t *testin
 	}
 	var said bytes.Buffer
 	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	if _, err := install.WriteConfiguration([]string{"10.0.0.2:443"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.2:443"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	newPath := filepath.Join(root, layout.EnvFile)
@@ -2070,30 +2050,12 @@ func TestTheInstallLeavesAnExistingNewFileAloneWhenTheOlderOneExists(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
 	if !strings.Contains(string(content), "INFERENCE_NODE_DISPLAY_NAME=new\n") || strings.Contains(string(content), "older") {
 		t.Fatalf("the new file must keep its own values and take nothing from the older one:\n%s", content)
-	}
-}
-
-func TestTheInstallReplacesALowerCaseProxyLineWhenTheOperatorPassesOne(t *testing.T) {
-	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-	path := filepath.Join(root, layout.EnvFile)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nhttps_proxy=http://10.0.0.8:3128\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{HTTPSProxy: "http://10.0.0.9:3128"}); err != nil {
-		t.Fatal(err)
-	}
-	content, _ := os.ReadFile(path)
-	if strings.Contains(string(content), "https_proxy=") || !strings.Contains(string(content), "HTTPS_PROXY=http://10.0.0.9:3128\n") {
-		t.Fatalf("one spelling must be left, the operator's:\n%s", content)
 	}
 }
 

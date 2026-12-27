@@ -77,7 +77,7 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
-	case "version":
+	case "version", "--version":
 		os.Exit(runCLICommand("onprem-ai-node version", func() (int, error) {
 			settings, err := loadCLISettings()
 			if err != nil {
@@ -244,15 +244,15 @@ func usage(output *os.File) {
 	_, _ = fmt.Fprint(output, `Usage:
   onprem-ai-node install --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN
                          [--join-token-file PATH] [--release X.Y.Z[-rc.N] [--release-manifest-sha256 DIGEST]] [--software-release-url URL]
-                         [--outbound-proxy-url URL] [--outbound-proxy-exceptions LIST] [--if-installed restart|reinstall|reset] [--yes]
+                         [--if-installed restart|reinstall|reset] [-y|--yes]
   onprem-ai-node run [--replace-running] [--join-token-file PATH]
   onprem-ai-node connect --control-plane-root-certificate-sha256 HEX --join-token TOKEN | --join-token-file PATH
-                         [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [--yes]
-  onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [--yes]
-  onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [--yes]
+                         [--control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...]] [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
+  onprem-ai-node disconnect [--remove-data [--reset-identity]] [--dry-run] [-y|--yes]
+  onprem-ai-node remove-data [--reset-identity] [--keep-model-weights] [--keep-model-images] [--dry-run] [-y|--yes]
   onprem-ai-node stop
   onprem-ai-node start
-  onprem-ai-node uninstall [--remove-data] [--dry-run] [--yes] [--json]
+  onprem-ai-node uninstall [--remove-data] [--dry-run] [-y|--yes] [--json]
   onprem-ai-node doctor [--verify-containers] [--json]
   onprem-ai-node error-reports list [--limit N]
   onprem-ai-node error-reports export ERROR_REPORT_ID [DESTINATION]
@@ -262,7 +262,7 @@ func usage(output *os.File) {
   onprem-ai-node maintenance start [--note TEXT] [--grace-period 3m]
   onprem-ai-node maintenance end
   onprem-ai-node maintenance status
-  onprem-ai-node version
+  onprem-ai-node version | --version
 
 'install' is the first install of this machine as an inference node, run as
 root by the one-line installer after it has placed a digest-verified copy of

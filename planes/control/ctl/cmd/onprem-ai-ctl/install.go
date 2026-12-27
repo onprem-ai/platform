@@ -126,10 +126,11 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	fromEnvironment := controlplane.SettingsFromEnvironment(func(name string) (string, bool) {
+	lookup := func(name string) (string, bool) {
 		value := getenv(name)
 		return value, value != ""
-	})
+	}
+	fromEnvironment := controlplane.SettingsFromEnvironment(lookup)
 	if *printSettingsFromEnvironment {
 		settings, options, err := withInstallScriptOptions(fromEnvironment, getenv)
 		if err != nil {
@@ -183,6 +184,9 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	case machine.Exists(layout.AdministratorConfigFile()), !machine.IsNewInstall(layout):
 		notWritten = true
 	default:
+		if err := controlplane.RefuseTwoProxyVariables(lookup); err != nil {
+			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
+		}
 		active, err := newInstallSettings(fromEnvironment, environment.machine.distribution)
 		if err != nil {
 			return machineResult(err, "onprem-ai-ctl install", environment, stderr)
@@ -230,7 +234,9 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		for _, name := range controlplane.SortedNames(fromEnvironment) {
 			option, fromOption := fromOptions[name]
 			if !fromOption {
-				unused = append(unused, name)
+				if !settingsFound || !settings.Holds(name, fromEnvironment[name]) {
+					unused = append(unused, name)
+				}
 				continue
 			}
 			if err := settings.RefuseDifferingOption(option, fromEnvironment[name], name); err != nil {
@@ -280,6 +286,15 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 		return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 	}
 	options.OutboundProxy = outboundProxy
+	savedIn := ""
+	if !notWritten {
+		savedIn = layout.AdministratorConfigFile()
+	}
+	_, _ = fmt.Fprintf(stdout, "==> %s\n", outboundProxy.Describe(proxySource, savedIn))
+	if !outboundProxy.InUse() && previous["HTTP_PROXY"] != "" {
+		_, _ = fmt.Fprintf(stdout, "==> Warning: HTTP_PROXY is set and HTTPS_PROXY is not. The control plane connects with HTTPS, "+
+			"so its connections do not go through that proxy. If they must, set HTTPS_PROXY too.\n")
+	}
 	installer := newInstaller(environment, softwareReleaseURL, outboundProxy, stdout)
 	installed, err := controlplane.InstalledRelease(machine, layout)
 	if err != nil {
@@ -452,8 +467,6 @@ func withInstallScriptOptions(fromEnvironment map[string]string, getenv func(str
 			fromOptions[name], options[name] = value, "--"+flagName
 		}
 	}
-	give("HTTPS_PROXY", handedOver("outbound-proxy-url"), "outbound-proxy-url")
-	give("NO_PROXY", handedOver("outbound-proxy-exceptions"), "outbound-proxy-exceptions")
 	give("DISTRIBUTION_BASE_URL", strings.TrimRight(handedOver("software-release-url"), "/"), "software-release-url")
 	give("TLS_CERTIFICATE_FILE", handedOver("tls-certificate-file"), "tls-certificate-file")
 	give("TLS_PRIVATE_KEY_FILE", handedOver("tls-private-key-file"), "tls-private-key-file")

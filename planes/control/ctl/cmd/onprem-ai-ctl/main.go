@@ -48,7 +48,7 @@ On any machine, about this program itself:
   onprem-ai-ctl error-reports list
   onprem-ai-ctl error-reports export ERROR_REPORT_ID [DESTINATION]
       this program's own error reports, not the control plane's
-  onprem-ai-ctl version [--build]
+  onprem-ai-ctl version | --version [--build]
       the release version; with --build, also the release candidate this
       program was built as
 
@@ -104,7 +104,7 @@ func run(args []string, environment controlPlaneEnvironmentValues, stdin io.Read
 	case "help", "--help", "-h":
 		_, _ = fmt.Fprint(stdout, usageText)
 		return 0
-	case "version":
+	case "version", "--version":
 		// The first form is read by programs (onprem-ai-ctl X.Y.Z) and
 		// stays as it is. --build adds the release candidate this program
 		// was built as, the exact build.
@@ -114,8 +114,8 @@ func run(args []string, environment controlPlaneEnvironmentValues, stdin io.Read
 		}
 		_, _ = fmt.Fprintf(stdout, "onprem-ai-ctl %s\n", version.StableReleaseVersion)
 		return 0
-	case "--version", "-v":
-		_, _ = fmt.Fprintf(stderr, "Error: onprem-ai-ctl no longer takes %s: use onprem-ai-ctl version. Nothing was changed.\n", args[0])
+	case "-v":
+		_, _ = fmt.Fprintf(stderr, "Error: onprem-ai-ctl no longer takes -v: use onprem-ai-ctl --version. Nothing was changed.\n")
 		return 2
 	case "login":
 		return runReportingDefects("onprem-ai-ctl login", environment, stderr, func() int {

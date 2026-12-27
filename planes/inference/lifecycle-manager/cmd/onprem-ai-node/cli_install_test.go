@@ -57,6 +57,8 @@ type installFixture struct {
 	// The fixture default is a machine with the plain package install at
 	// /usr/bin/docker; the refusal tests aim it at /snap.
 	lookPath func(string) (string, error)
+	// shell is the operator's shell; the fixture's default sets nothing.
+	shell func(string) string
 }
 
 type scriptedRunner struct {
@@ -316,7 +318,12 @@ func (f *installFixture) runWith(t *testing.T, settings config.Settings, args ..
 			return "/usr/bin/docker", nil
 		}
 	}
+	shell := f.shell
+	if shell == nil {
+		shell = func(string) string { return "" }
+	}
 	return runInstallCommandWith(settings, args, installSeams{
+		getenv:         shell,
 		layout:         &f.layout,
 		fsRoot:         f.root,
 		runner:         f.ownershipRunner,

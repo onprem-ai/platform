@@ -264,7 +264,8 @@ behind_an_outbound_proxy() {
     [[ -z "$past" ]] || fail "the machine $machine tried to connect without the proxy: $past"
     past="$(jq -r --arg client "${PROXY_MACHINES[$machine]}" 'select(.client == $client and .lookup) | .lookup[]' "$WORK/proxy/requests.jsonl" | sort | uniq -c)"
     printf '    names %s looked up, which its name server does not know:\n%s\n' "$machine" "${past:-      none}"
-    no_secret_in "the journal of $machine" "$(on "$machine" 'sudo journalctl --no-pager -o cat -u "onprem-ai-*"')"
+    # The whole journal: sudo writes there what it runs, with every argument.
+    no_secret_in "the journal of $machine" "$(on "$machine" 'sudo journalctl --no-pager -o cat')"
   done
   no_secret_in "a service's log" "$(on control-plane 'for one in $(sudo docker ps -q); do sudo docker logs "$one" 2>&1; done')"
 

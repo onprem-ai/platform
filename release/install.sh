@@ -11,15 +11,13 @@
 # one installed here; for a new machine the one the release server names; or
 # --release), fetches the release's programs and verifies them against the
 # release manifest's digests. Then it names what it does as root and asks sudo
-# once: root copies the verified programs into a directory only root can write,
-# checks them again, and hands over to onprem-ai-ctl install (then join-token)
-# and onprem-ai-node install, or onprem-ai-node uninstall.
+# once: root copies the verified programs into its own directory, checks them
+# again, and hands over to onprem-ai-ctl and onprem-ai-node.
 #
-# This is the one place a release is chosen: the programs install only
-# themselves. The options for addresses, ports and TLS files go on to them as
-# they are; every other setting is in their config files. The outbound proxy is
-# never an option: this script's own downloads and both programs read
-# HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY, in upper or lower case.
+# This is the one place a release is chosen: the programs install only themselves.
+# The options for addresses, ports and TLS files go on to them as they are; every
+# other setting is in their config files. The outbound proxy is never an option: the
+# downloads here and both programs read HTTPS_PROXY, HTTP_PROXY, NO_PROXY, ALL_PROXY.
 set -eu
 
 # A mirror the caller names as a variable, as --software-release-url does.
@@ -148,10 +146,8 @@ Fix:   1. Check the files the lines above name as trusted in $TRUSTED_CA_DIRECTO
   esac
   fail "$3 (curl exit $status)"
 }
-case "$TARGET" in
-  darwin-*) TRUSTED_CA_DIRECTORY=/Users/Shared/onprem-ai/trusted-certificate-authorities ;;
-  *) TRUSTED_CA_DIRECTORY=/etc/onprem-ai/trusted-certificate-authorities ;;
-esac
+TRUSTED_CA_DIRECTORY=/etc/onprem-ai/trusted-certificate-authorities
+case "$TARGET" in darwin-*) TRUSTED_CA_DIRECTORY=/Users/Shared/onprem-ai/trusted-certificate-authorities ;; esac
 TRUSTED_BUNDLE=""
 sha256_of() {
   if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
@@ -257,8 +253,7 @@ fi
 # release server names (docs/architecture/updates.md, "The principle").
 INSTALLED_CONTROL_PLANE=
 if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
-  # The record is in the data folder; a machine whose data is still in the
-  # install directory has it there.
+  # The record is in the data folder, or still in the install directory.
   for INSTALLED_RECORD in /var/lib/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/var/control-plane/state/installed-release/release.json \
     /opt/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/control-plane/state/installed-release/release.json; do
     if [ -r "$INSTALLED_RECORD" ]; then INSTALLED_CONTROL_PLANE=$(json_value release "$INSTALLED_RECORD"); break; fi
@@ -269,6 +264,7 @@ if [ -z "$RELEASE" ] && [ "$MODE" = node ]; then
   # An inference node is installed at the release its control plane names
   # (--release in the command from Servers, Add Inference Node). A control plane
   # up to 5.7.0 names none: the frozen pointer then names the newest 5.7.x.
+  [ -z "$OPTION_FROM_5_11" ] || fail "$OPTION_FROM_5_11 needs the release of your control plane beside it. Nothing was changed. Copy the whole command from Servers, Add Inference Node, or add --release X.Y.Z, the release your control plane runs."
   fetch_or_fail "$(downloads_url platform/latest.json)" "$WORKDIR/latest.json" \
     "could not read the latest-release pointer from $(downloads_url platform/latest.json). Check the network (or pass --software-release-url for a mirror) and retry."
   RELEASE=$(json_value version "$WORKDIR/latest.json")
@@ -279,8 +275,7 @@ if [ -z "$RELEASE" ]; then
   NEXT_UPDATE_URL="$SOFTWARE_RELEASE_URL/v1/updates/get-next-update"
   case "$TARGET" in *-amd64) ARCHITECTURE=amd64 ;; *) ARCHITECTURE=arm64 ;; esac
   printf '{"channel": "stable", "control_planes": [{"operating_system": "%s", "architecture": "%s"}]}' "${TARGET%%-*}" "$ARCHITECTURE" >"$WORKDIR/next-update-request.json"
-  CACERT_OPTION=
-  if [ -n "$TRUSTED_BUNDLE" ]; then CACERT_OPTION="--cacert=$TRUSTED_BUNDLE"; fi
+  CACERT_OPTION=; if [ -n "$TRUSTED_BUNDLE" ]; then CACERT_OPTION="--cacert=$TRUSTED_BUNDLE"; fi
   curl --fail-with-body --location --silent --show-error ${CACERT_OPTION:+"$CACERT_OPTION"} -X POST -H 'Content-Type: application/json' \
     --data-binary @"$WORKDIR/next-update-request.json" "$NEXT_UPDATE_URL" -o "$WORKDIR/next-update.json" ||
     fail "could not ask the release server which release to install ($NEXT_UPDATE_URL): $(head -c 500 "$WORKDIR/next-update.json" 2>/dev/null). Check the network (or pass --software-release-url for a mirror) and retry."
@@ -374,24 +369,25 @@ fi
 fetch_program inference-node onprem-ai-node
 [ "$MODE" != node ] || [ -z "$GATEWAY_ADDRESS" ] || PASSTHROUGH="$PASSTHROUGH --control-plane-gateway-address $GATEWAY_ADDRESS"
 
-# The root steps: one sh run as root, the facts as its arguments (never a file
-# another process could change), the node's flags after them.
+# The settings and options can hold a proxy's password, and sudo logs the arguments of its
+# command: they go to the root steps in a file. Its first line is random, for its digest.
+( umask 077; printf '%s\n' "$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" "$CTL_FLAGS" "$PROXY_VARIABLES$SETTINGS" >"$WORKDIR/settings" )
+# The root steps: one sh run as root, the facts as its arguments, the node's flags after them.
 # shellcheck disable=SC2016 # expanded by the root sh
 ROOT_STEPS='set -eu
 RED= RESET=; if [ -t 2 ]; then RED=$(printf "\033[31m") RESET=$(printf "\033[0m"); fi
 fail() { printf "%sError: %s%s\n" "$RED" "$*" "$RESET" >&2; exit 1; }
-MODE=$1 WORKDIR=$2 CTL_SHA=$3 NODE_SHA=$4 RELEASE=$5 MANIFEST_SHA=$6 URL=$7 GATEWAY_ADDRESS=$8 GATEWAY_ADMIN_ADDRESS=$9; shift 9; CTL_FLAGS=$1; shift
-SETTINGS=$1 CTL_HANDOVER=$2 NODE_HANDOVER=$3; shift 3
-while IFS= read -r setting; do [ -z "$setting" ] || export "$setting"; done <<SETTINGS_END
-$SETTINGS
-SETTINGS_END
+MODE=$1 WORKDIR=$2 CTL_SHA=$3 NODE_SHA=$4 RELEASE=$5 MANIFEST_SHA=$6 URL=$7 GATEWAY_ADDRESS=$8 GATEWAY_ADMIN_ADDRESS=$9; shift 9
+SETTINGS_SHA=$1 CTL_HANDOVER=$2 NODE_HANDOVER=$3; shift 3
 ROOT_DIR=$(mktemp -d); trap "rm -rf \"$ROOT_DIR\"" EXIT HUP INT TERM
-for program in onprem-ai-ctl:$CTL_SHA onprem-ai-node:$NODE_SHA; do
-  name=${program%%:*} sha=${program#*:}; [ "$sha" != - ] || continue
-  cp "$WORKDIR/$name" "$ROOT_DIR/$name"; chmod 0755 "$ROOT_DIR/$name"
+for file in settings:$SETTINGS_SHA onprem-ai-ctl:$CTL_SHA onprem-ai-node:$NODE_SHA; do
+  name=${file%%:*} sha=${file#*:}; [ "$sha" != - ] || continue
+  cp "$WORKDIR/$name" "$ROOT_DIR/$name"; [ "$name" = settings ] || chmod 0755 "$ROOT_DIR/$name"
   if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$ROOT_DIR/$name" | cut -d" " -f1); else got=$(sha256sum "$ROOT_DIR/$name" | cut -d" " -f1); fi
   [ "$got" = "$sha" ] || fail "$name changed after it was verified (expected $sha, got $got), so nothing was installed. Run the installer again."
 done
+{ read -r setting; IFS= read -r CTL_FLAGS; while IFS= read -r setting; do [ -z "$setting" ] || export "$setting"; done; } <"$ROOT_DIR/settings"
+rm "$ROOT_DIR/settings" "$WORKDIR/settings"
 [ "$MODE" != uninstall ] || { "$ROOT_DIR/onprem-ai-node" uninstall "$@"; exit; }
 # A new node of an older release saves the proxy only from its options.
 if [ "$NODE_HANDOVER" = options ] && [ ! -e /etc/onprem-ai/inference-node/config.env ] && [ ! -e /etc/onprem-ai/inference-node.env ] && [ ! -e "/Library/Application Support/onprem.ai/inference-node.env" ]; then
@@ -414,11 +410,15 @@ install_control_plane ||
   fail "the control plane was not installed (the lines above say why), so the inference node of this machine was not installed either. Run the installer again once it is fixed; your data is kept."
 ( umask 077; "$CTL" join-token >"$ROOT_DIR/join-token" </dev/null ) ||
   fail "the control plane runs, but its join token for the inference node of this machine was not made (the lines above say why). Add the node from Servers, Add Inference Node instead."
-# The node of this machine connects to the control plane beside it, on its own port.
+# The node of this machine connects to the control plane beside it, on its own port. A
+# certificate of your own does not name 127.0.0.1: then on the address it must name.
 if [ "$CTL_HANDOVER" = settings-and-options ]; then
-  port=$("$CTL" config show --json </dev/null | awk "/\"name\": \"NODE_CONNECT_HTTPS_PORT\"/ { found = 1 } found && /\"value\": / { gsub(/[^0-9]/, \"\"); print; exit }")
+  in_effect() { "$CTL" config show --json </dev/null | awk -v name="\"name\": \"$1\"" "/\"name\": / { found = index(\$0, name) } found && /\"value\": \"/ { sub(/.*\"value\": \"/, \"\"); sub(/\".*/, \"\"); print; exit }"; }
+  port=$(in_effect NODE_CONNECT_HTTPS_PORT) address=
+  [ -z "$(in_effect TLS_CERTIFICATE_FILE)" ] || { address=$(in_effect NODE_CONNECT_ADDRESS); [ -n "$address" ] || address=$(in_effect API_ADDRESS); }
+  case "$address" in *:*) address="[$address]" ;; esac
   [ -n "$port" ] || fail "the control plane runs, but the port that inference nodes connect to was not found (sudo onprem-ai-ctl config show). Add the node from Servers, Add Inference Node instead."
-  set -- "$@" --control-plane-addresses "127.0.0.1:$port"
+  set -- "$@" --control-plane-addresses "${address:-127.0.0.1}:$port"
 else set -- "$@" --control-plane-gateway-address "${GATEWAY_ADDRESS:-127.0.0.1}"; fi
 "$ROOT_DIR/onprem-ai-node" install "$@" --join-token-file "$ROOT_DIR/join-token"'
 # What the one sudo call does, and what runs as root afterwards. The facts are
@@ -496,4 +496,4 @@ fi
 TTY=/dev/stdin; [ -t 0 ] || { (: </dev/tty) 2>/dev/null && TTY=/dev/tty; } # piped from curl: ask on the terminal
 [ "$MODE" != uninstall ] || PASSTHROUGH=$UNINSTALL_FLAGS
 # shellcheck disable=SC2086 # SUDO and PASSTHROUGH are deliberately word-split
-$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "$GATEWAY_ADDRESS" "$GATEWAY_ADMIN_ADDRESS" "$CTL_FLAGS" "$PROXY_VARIABLES$SETTINGS" "$CTL_HANDOVER" "$NODE_HANDOVER" $PASSTHROUGH <"$TTY"
+$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "$GATEWAY_ADDRESS" "$GATEWAY_ADMIN_ADDRESS" "$(sha256_of "$WORKDIR/settings")" "$CTL_HANDOVER" "$NODE_HANDOVER" $PASSTHROUGH <"$TTY"

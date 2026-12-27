@@ -642,7 +642,8 @@ esac
 
 printf '==> The root steps hand over to the verified programs, in order\n'
 # The root steps of install.sh, run as install.sh runs them (sh -c with the facts
-# as arguments), with recording programs in place of the real ones. Root is not
+# as arguments, the settings and options in a file), with recording programs in place
+# of the real ones. Root is not
 # needed for the test: the steps only copy, check and run.
 root_steps="$TEST_WORK/root-steps.sh"
 sed -n "/^ROOT_STEPS='/,/^\"\$ROOT_DIR\/onprem-ai-node\" install \"\$@\" --join-token-file/p" "$INSTALL_SH" |
@@ -665,8 +666,9 @@ root_calls() { # RELEASE MODE CTL_SHA GATEWAY ADMIN NODE_FLAGS...: the programs'
   elif takes_the_options_up_to_5_10 "$release"; then handover=settings; fi
   node_handover=variables; if new_node_takes_the_proxy_as_options "$release"; then node_handover=options; fi
   : >"$TEST_WORK/calls"
+  printf '%s\n' random "${CTL_FLAGS:-}" "${SETTINGS:-}" >"$programs/settings"
   printf '' | env -u HTTPS_PROXY -u HTTP_PROXY -u NO_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u no_proxy -u all_proxy \
-    sh -c "$(sed "s#/etc/onprem-ai#$TEST_WORK/etc-onprem-ai#g" "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m u "$gateway" "$admin" "${CTL_FLAGS:-}" "${SETTINGS:-}" "$handover" "$node_handover" "$@" >/dev/null 2>&1 || echo "exit $?"
+    sh -c "$(sed "s#/etc/onprem-ai#$TEST_WORK/etc-onprem-ai#g" "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m u "$gateway" "$admin" "${SETTINGS_SHA:-$(sha256_of "$programs/settings")}" "$handover" "$node_handover" "$@" >/dev/null 2>&1 || echo "exit $?"
   sed -e 's#--join-token-file [^ ]*#--join-token-file F#' "$TEST_WORK/calls"
 }
 # A release up to 5.8.x: the control plane program gets its release and each
@@ -742,6 +744,28 @@ check_equal '5.11.0 both: the node connects to the control plane beside it, on i
   "$(printf '%s\n' 'onprem-ai-ctl install --release-manifest-sha256 m --node-connect-https-port 8443' 'onprem-ai-ctl join-token' \
     'onprem-ai-node install --if-installed restart --release 5.11.0 --release-manifest-sha256 m --control-plane-addresses 127.0.0.1:8443 --join-token-file F')" \
   "$(CTL_FLAGS=' --node-connect-https-port 8443' root_calls 5.11.0 both "$ctl_sha" '' '' --if-installed restart)"
+# A certificate of your own names no loopback address: the node of this machine then
+# connects to the address the certificate must name.
+config_shown() { # NAME=VALUE...: what onprem-ai-ctl config show --json prints; no value is null
+  printf '{\n  "settings": [\n' >"$TEST_WORK/config-own.json"
+  for setting in "$@" NODE_CONNECT_HTTPS_PORT=8443; do
+    case "$setting" in *=) shown_value=null ;; *) shown_value="\"${setting#*=}\"" ;; esac
+    printf '    {\n      "name": "%s",\n      "value": %s,\n      "source": "config-file"\n    },\n' "${setting%%=*}" "$shown_value" >>"$TEST_WORK/config-own.json"
+  done
+}
+node_address_with() { config_shown "$@"; CONFIG_SHOWN="$TEST_WORK/config-own.json" root_calls 5.11.0 both "$ctl_sha" '' '' | sed -n 's/.*--control-plane-addresses \([^ ]*\).*/\1/p'; }
+check_equal 'an own certificate: the node connects to the address for inference nodes' 'nodes.example.com:8443' \
+  "$(node_address_with API_ADDRESS=ai.example.com NODE_CONNECT_ADDRESS=nodes.example.com TLS_CERTIFICATE_FILE=/c.pem)"
+check_equal 'an own certificate without one: the node connects to the API address' 'ai.example.com:8443' \
+  "$(node_address_with API_ADDRESS=ai.example.com NODE_CONNECT_ADDRESS= TLS_CERTIFICATE_FILE=/c.pem)"
+check_equal 'an own certificate and an IPv6 address: in brackets' '[fd00::5]:8443' \
+  "$(node_address_with API_ADDRESS=fd00::5 NODE_CONNECT_ADDRESS= TLS_CERTIFICATE_FILE=/c.pem)"
+check_equal 'an own certificate and no address: the loopback address, whose check says why it does not fit' '127.0.0.1:8443' \
+  "$(node_address_with API_ADDRESS= NODE_CONNECT_ADDRESS= TLS_CERTIFICATE_FILE=/c.pem)"
+check_equal 'the built-in certificate names the loopback address: no way over a router or a DNS name' '127.0.0.1:8443' \
+  "$(node_address_with API_ADDRESS=ai.example.com NODE_CONNECT_ADDRESS=nodes.example.com TLS_CERTIFICATE_FILE=)"
+check_equal 'settings that changed after the check are refused, and no program runs' 'exit 1' \
+  "$(SETTINGS_SHA=0000 SETTINGS='LD_PRELOAD=/x' root_calls 5.11.0 control-plane "$ctl_sha" '' '')"
 check_equal '5.11.0 both: without the port the node is not installed' \
   "$(printf '%s\n' 'exit 1' 'onprem-ai-ctl install --release-manifest-sha256 m' 'onprem-ai-ctl join-token')" \
   "$(CONFIG_SHOWN=/dev/null root_calls 5.11.0 both "$ctl_sha" '' '')"
@@ -789,6 +813,12 @@ check_equal 'a release candidate of 5.9.0 is called as 5.9.0 is' \
 check_file_contains 'for a 5.9.0 program only the container engine stays an option' "$INSTALL_SH" 'CTL_HANDOVER=settings CTL_FLAGS=${CONTAINER_ENGINE:+--container-engine $CONTAINER_ENGINE}'
 for option in SOFTWARE_RELEASE_URL TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE CONTROL_PLANE_GATEWAY_ADDRESS CONTROL_PLANE_ADMIN_ADDRESS; do
   check_file_contains "the option is handed over to the program as INSTALL_SCRIPT_OPTION_$option" "$INSTALL_SH" "INSTALL_SCRIPT_OPTION_$option="
+done
+# sudo writes the arguments of its command into the machine's log, so nothing that can
+# hold a password is one: neither a proxy variable nor the options and settings.
+# shellcheck disable=SC2016 # the needles are install.sh's literal text
+for secret in PROXY_VARIABLES CTL_FLAGS '{SETTINGS}' 'SETTINGS"' HTTPS_PROXY https_proxy; do
+  check_equal "sudo's command holds no \$$secret" '' "$(sed -n '/^\$SUDO sh -c /p' "$INSTALL_SH" | grep -F "\$$secret")"
 done
 # Every option this script passes on is one that this release's program takes.
 for option in api-address api-https-port api-tls-mode api-http-port node-connect-address node-connect-https-port admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
@@ -852,7 +882,7 @@ done
 check_file_contains '-y is --yes, passed on in the spelling every release knows' "$INSTALL_SH" '-y|--yes) UNINSTALL_FLAGS="$UNINSTALL_FLAGS --yes"; PASSTHROUGH="$PASSTHROUGH --yes"; shift ;;'
 # shellcheck disable=SC2016 # the needles are install.sh's literal text
 check_file_contains 'the root steps run as root once, with the programs just verified' "$INSTALL_SH" '$SUDO sh -c "$ROOT_STEPS" install.sh'
-check_file_lacks 'no sudo -E: the proxy and the settings reach the root steps as arguments' "$INSTALL_SH" 'sudo -E'
+check_file_lacks 'no sudo -E: the proxy and the settings reach the root steps in their file' "$INSTALL_SH" 'sudo -E'
 check_file_lacks 'nothing up front demands root' "$INSTALL_SH" 'must run as root'
 # shellcheck disable=SC2016
 check_file_contains 'without a terminal, sudo never waits for a password' "$INSTALL_SH" 'elif sudo -n true 2>/dev/null; then SUDO="sudo -n"'
@@ -952,6 +982,13 @@ for proxy_option in --outbound-proxy-url --outbound-proxy-exceptions --https-pro
     *) record_failure "install.sh node ${proxy_option%%=*} must be a usage error naming the variables, got status $old_status [$old_output]" ;;
   esac
 done
+# Without a release, a node's command would install the newest 5.7.x, which knows no
+# --control-plane-addresses: the refusal says what is missing, before any download.
+set +e; no_release_output=$(SOFTWARE_RELEASE_URL=http://127.0.0.1:9 sh "$INSTALL_SH" node --control-plane-addresses 10.0.0.5 2>&1); no_release_status=$?; set -e
+case "$no_release_status:$no_release_output" in
+  "1:"*'--control-plane-addresses needs the release of your control plane'*'add --release X.Y.Z'*) pass ;;
+  *) record_failure "a node's command without a release must say so, got status $no_release_status [$no_release_output]" ;;
+esac
 check_file_lacks 'the script does not turn an address into settings itself: the program does' "$INSTALL_SH" 'API_GATEWAY_PUBLIC_BASE_URL'
 check_file_lacks 'the script exports no address of its own making' "$INSTALL_SH" 'export CONTROL_PLANE_ADDRESS'
 

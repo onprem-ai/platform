@@ -149,6 +149,30 @@ Inference nodes use `API_HTTPS_PORT`, or `NODE_CONNECT_HTTPS_PORT` when it is se
 
 The same happens when you edit the file while the control plane is stopped and then start it.
 
+How long it takes when every inference node is connected:
+
+| Step | Time |
+|---|---|
+| The control plane restarts with the new port. Both ports are open then. | about a minute |
+| Every connected inference node checks the new port and moves to it. | about a minute |
+| The previous port closes. | 2 to 4 minutes after the last inference node moved |
+
+So keep both ports open in your firewall for about 6 minutes. While an inference node is offline there is no limit: the previous port stays open until that inference node has moved, you remove it, or you choose **Finish without them**. The previous port then closes 2 to 4 minutes later.
+
+### Changing the IP address of the control plane's machine
+
+Inference nodes learn a new address from the control plane, so they must still reach it on the old one. Keep both addresses on the machine for a few minutes:
+
+1. Give the machine the new address and keep the old one.
+2. Set the address for inference nodes to the new one: `NODE_CONNECT_ADDRESS`, under **Configuration → Network → Network settings** or in `config.env`. The control plane is away for some seconds.
+3. Wait until **Configuration → Network → Inference node endpoints** shows the new address and no inference node it waits for. That takes about a minute when every inference node is connected. An offline inference node is waited for.
+4. Remove the old address from the machine.
+5. Give the users of the API and of the web UI the new address. When `API_ADDRESS` or `ADMIN_ADDRESS` names the old one, change it too.
+
+**When the old address is gone at once,** the inference nodes lose the control plane and cannot learn the new address. The control plane finds its new address and names it in its certificates within about a minute. Then run this once on each inference node: `sudo onprem-ai-node connect --control-plane-addresses <new address>`. It keeps its models and its data.
+
+**With a DNS name** in `NODE_CONNECT_ADDRESS`, point the name to the new address. The inference nodes then connect again by themselves, within about a minute.
+
 Both ports present certificates from the control plane's own root certificate, naming every IP address of this machine and the addresses its config file names, so everything works with plain IP addresses. Inference nodes check that the certificate names the address in their install command: a DNS name, or an address the machine does not have itself, is in the certificate when `NODE_CONNECT_ADDRESS` names it, or when you add it under Configuration → Security → Certificates, **Edit names**. Your browser warns about the certificate until you install the root certificate (Configuration → Security → Certificates, Download Root CA; see the guide **Trusting the control plane in your browser**). The database, the object storage and the metrics store are not reachable from outside the machine.
 
 The user interface and the inference API can present your own certificate instead, from your company's or a public certificate authority: upload it under Configuration → Security → Certificates, or hand it to the installer as files (next section). Inference nodes connect to the inference port too, so the certificate there must name the address in every inference node's install command, and come from a certificate authority the inference node's machine trusts.

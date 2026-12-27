@@ -1461,8 +1461,9 @@ async def set_minimum_tls_version(
             detail=(
                 f"The lowest TLS version on {_PORT_LABEL[body.port]} is set by the "
                 f"deployment ({current.deployment_variable}={current.minimum_tls_version}), "
-                "so it cannot be changed here. Change it in settings.env in the control "
-                "plane's folder and run the installer again (or docker compose up -d)."
+                "so it cannot be changed here. Change that line in "
+                "/etc/onprem-ai/control-plane/config.env on the control plane's machine, "
+                "then run sudo onprem-ai-ctl config apply."
             ),
         )
     if control_plane_settings is None:

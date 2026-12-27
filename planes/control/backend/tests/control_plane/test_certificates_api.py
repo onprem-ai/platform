@@ -608,7 +608,8 @@ async def test_a_deployment_minimum_tls_version_is_shown_and_cannot_be_changed(
     detail = response.json()["detail"]
     # Names the variable, its value, and where to change it.
     assert "API_MINIMUM_TLS_VERSION=1.3" in detail
-    assert "settings.env" in detail
+    assert "/etc/onprem-ai/control-plane/config.env" in detail
+    assert "sudo onprem-ai-ctl config apply" in detail
     # The other port is still the page's to change.
     other = await browser.post(
         "/api/certificates/set-minimum-tls-version",

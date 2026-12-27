@@ -1,0 +1,189 @@
+# One model on several GPUs and servers: how requests are spread, what the prompt cache brings,
+# what happens when a part fails, and more requests than a model can take.
+
+- id: how-a-replica-is-chosen
+  kind: explain
+  question: >-
+    We run the same model on four GPUs in two servers. Which of them answers a request, and why
+    is that better than taking turns?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: prompts-that-use-the-cache
+  kind: explain
+  question: >-
+    Our assistant sends a long system prompt, tool definitions and today's date with every
+    request. The model runs with several replicas. How must we build the prompt so that answers
+    start fast?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: balancer-in-front-of-the-replicas
+  kind: explain
+  question: >-
+    We want to put our own load balancer, nginx or LiteLLM, in front of the replicas of a model
+    and spread the requests evenly. Is that a good idea here?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: embeddings-over-replicas
+  kind: explain
+  question: >-
+    We added a second replica of our embedding model. How are its requests spread, and does the
+    prompt cache help there?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the concept page
+
+- id: model-larger-than-one-server
+  kind: explain
+  question: >-
+    A model does not fit into the GPUs of one server. Can this platform run it across two
+    servers? What are my options?
+  source: README.md
+  todo: >-
+    write the facts: what one replica can use today, and what several replicas do not solve
+
+- id: is-the-cache-routing-working
+  kind: explore
+  question: >-
+    Does the routing by prompt cache really help the model {model}? Show me the figures for each
+    replica.
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: repeated-prompts-got-slower
+  kind: explore
+  question: >-
+    Since this morning, repeated prompts to the model {model} are slow, although all its
+    replicas run. What is wrong?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a routing component that fails on purpose, or recorded data of it; then write the
+    facts
+
+- id: load-is-uneven
+  kind: explore
+  question: >-
+    One replica of the model {model} has much more to do than the others. Is that a fault or
+    intended?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: second-replica-or-second-model
+  kind: explore
+  question: >-
+    The model {model} is at its limit. Does a second replica help, where would it fit, and how
+    much more load can we then take?
+  source: docs/concepts/concurrency-and-overload.md
+  todo: >-
+    needs a model with two or more replicas and traffic on it; then write the facts
+
+- id: which-replica-answered
+  kind: explore
+  question: >-
+    One user gets strange answers from the model {model}. How do I find out which replica
+    answered, and ask each replica on its own?
+  source: docs/guides/inference-api/one-service-or-replica.md
+  todo: >-
+    write the facts from the guide and the running replicas
+
+- id: one-server-fails-under-load
+  kind: explain
+  question: >-
+    The model {model} runs on two servers. What do our clients notice when one of them fails in
+    the middle of answers, and is a request sent again by itself?
+  source: docs/concepts/replica-routing.md
+  todo: >-
+    write the facts from the gateway's retry settings and the guides
+
+- id: replicas-over-two-servers
+  kind: act
+  question: >-
+    Run the model {model} so that one server can fail without an outage, and prove it to me.
+  source: README.md
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts. needs a GPU and two inference nodes. Start: {model}, 1 replica on node A. Check: 2 ready
+    replicas on 2 nodes; request succeeds with node A stopped
+
+- id: new-version-without-a-gap
+  kind: act
+  question: >-
+    Move the model {model}, which has two replicas, to the newest version of its profile without
+    an outage.
+  source: https://github.com/onprem-ai/platform/issues/24
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts; until the issue is done, the replicas have to be moved one by one. needs a GPU and
+    two inference nodes. Start: {model}, 2 replicas on old revision. Check: replicas on the current
+    revision; downtime ±60 s of the uptime timeline
+
+- id: compare-two-versions-side-by-side
+  kind: act
+  question: >-
+    Let the new version of the model {model} run next to the old one, send only my test requests
+    to the new one, and tell me which is faster.
+  source: docs/guides/inference-api/one-service-or-replica.md
+  todo: >-
+    needs two inference nodes and a runner that undoes the change after each run; then write the
+    facts
+
+- id: gpu-swap-tomorrow
+  kind: act
+  question: >-
+    node {node} gets a GPU swap tomorrow: keep {model} serving elsewhere, send nothing new
+    there.
+  source: docs/guides/models-and-deployments/deploying-models.md
+  todo: >-
+    needs a GPU and two inference nodes. Start: {model} only on node A, room on node B. Check: node A
+    in maintenance; {model} ready on node B before it began (audit times)
+
+- id: scale-down-to-one-replica
+  kind: act
+  question: >-
+    Scale {model} down to one replica and free the GPU it used.
+  source: planes/control/backend/agent-skills/deploy-model/SKILL.md
+  todo: >-
+    needs a GPU. Start: {model}, 2 replicas. Check: 1 replica; freed GPU holds under 1 GiB
+
+- id: clients-beyond-the-capacity
+  kind: explore
+  question: >-
+    What do {model}'s clients get beyond its capacity, and why?
+  source: https://github.com/onprem-ai/platform/issues/114, docs/concepts/concurrency-and-overload.md
+  todo: >-
+    needs a GPU. Start: inject: flood of requests. Check: refusal codes and counts ±10% of the
+    rejections metric
+
+- id: slower-first-token-this-hour
+  kind: explore
+  question: >-
+    Time to first token of {model} climbed this hour; load or the model?
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: full KV cache (long prompts). Check: KV cache use near full,
+    value ±5%
+
+- id: how-close-to-the-limit
+  kind: explore
+  question: >-
+    How many requests is {model} serving now, and how close to its limit?
+  source: https://github.com/onprem-ai/platform/issues/22
+  todo: >-
+    needs a GPU. Start: steady load of N concurrent. Check: in-flight ±20% of N; engine limit as
+    in the profile
+
+- id: a-batch-job-floods-the-gateway
+  kind: act
+  question: >-
+    One team's batch job floods the gateway; stop it without hurting the others.
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: flood from key T1. Check: T1 named and refused after; other key
+    200

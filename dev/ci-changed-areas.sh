@@ -48,6 +48,8 @@ else
       planes/inference/directory-preparation/*) mark dirprep inference_node ;;
       planes/inference/*) mark inference_node backend ;;
       tests/integration/*) mark integration ;;
+      # A person runs these, on a live platform.
+      tests/agent-tasks/*) ;;
       release/*) mark backend ;;
       *) all ;;
     esac

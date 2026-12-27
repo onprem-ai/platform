@@ -2,6 +2,9 @@
 
 Cross-component and end-to-end tests belong here.
 
+[`agent-tasks/`](agent-tasks/README.md) is different: operator tasks that real agents do on a
+live platform, started by a person.
+
 Keep component unit tests next to their source. Test deployment lifecycle, failure recovery, resource isolation, and contract compatibility here.
 
 This directory holds the cross-component tests that drive the **control plane

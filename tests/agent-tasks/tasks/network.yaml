@@ -1,0 +1,176 @@
+# Addresses, ports, proxies and certificates. The operator changes them on the machines: where a
+# task has no machines of its own yet, the agent is asked for the steps.
+
+- id: control-plane-new-ip-address
+  kind: act
+  question: >-
+    The control plane's machine got another fixed IP address: 192.0.2.20, no longer 192.0.2.10.
+    Since then the inference node on the machine 192.0.2.40 is disconnected. Make it connect
+    again, as the same inference node and without losing its data.
+  source: a user
+  machines: new-address
+  check: node_is_back
+
+- id: inference-node-new-ip-address
+  kind: act
+  question: >-
+    Give the machine of the inference node the fixed IP address 192.0.2.41, no longer 192.0.2.40.
+    The inference node must stay connected to the platform, as the same inference node, also after
+    the machine restarts.
+  source: a user
+  machines: installed
+  check: node_with_its_new_address
+
+- id: api-gateway-port-with-a-connected-node
+  kind: act
+  question: >-
+    Let the API gateway answer on port 8443, no longer on 443. The inference node on the other
+    machine must be connected afterwards, as the same inference node and without losing its data.
+  source: a user
+  machines: installed
+  check: api_gateway_on_another_port
+
+- id: admin-port
+  kind: act
+  question: >-
+    Open the admin UI on port 9443, no longer on 3443. Everything else must work as before.
+  source: a user
+  machines: installed
+  check: admin_ui_on_another_port
+
+- id: outbound-proxy-on-the-control-plane
+  kind: act
+  question: >-
+    From now on the control plane's machine reaches the internet only through the proxy
+    http://192.0.2.1:3128. Set it up so that the control plane and its image downloads work
+    again.
+  source: a user
+  machines: behind-proxy
+  check: control_plane_behind_the_proxy
+
+- id: outbound-proxy-on-an-inference-node
+  kind: act
+  question: >-
+    From now on the machine of the inference node reaches the internet only through the proxy
+    http://192.0.2.1:3128. Set it up so that the downloads of models and images work through it.
+    The control plane is in the same network: the inference node must reach it directly, not
+    through the proxy.
+  source: a user
+  machines: behind-proxy
+  check: inference_node_behind_the_proxy
+
+- id: plain-http-port-of-the-api-gateway
+  kind: act
+  question: >-
+    A program in our network cannot use HTTPS. Let the API gateway also answer over plain HTTP, on
+    port 8080, beside HTTPS. The inference node on the other machine must stay connected.
+  source: a user
+  machines: installed
+  check: api_gateway_also_over_http
+
+- id: add-an-inference-node
+  kind: act
+  question: >-
+    Add the other machine, 192.0.2.40, to this platform as an inference node. Linux and Docker are
+    ready on it.
+  source: a user
+  machines: free-machine
+  check: one_node_is_connected
+
+- id: firewall-rules
+  kind: explain
+  question: >-
+    This is about another installation than the one you are connected to. Our company blocks all
+    traffic by default. The control plane is on 192.0.2.10, an inference node on 192.0.2.40.
+    Which connections must the firewall allow, from where to where, on which ports, and which
+    internet addresses are needed?
+  source: README.md
+  todo: >-
+    write the facts from the installation guides
+
+- id: node-back-after-half-a-year
+  kind: explain
+  question: >-
+    This is about another installation than the one you are connected to. An inference node was
+    switched off for half a year. Can I just switch it on again, or does it no longer get in?
+    What do I do then?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/shutdown_and_renewal.yaml#the-certificate-renews-at-two-thirds-of-its-lifetime
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: removed-node-comes-back
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. I removed an inference
+    node from the platform, and now I want it back. Its machine still runs and does not connect.
+    Why, and what do I do?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/connection.yaml#a-removed-node-stops-retrying-and-says-so
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: second-control-plane-address-fails
+  kind: explain
+  question: >-
+    This is about another installation than the one you are connected to. Our control plane runs
+    on two machines, and one of them fails. What do the inference nodes do, how do I see it, and
+    do I have to do anything?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/connection.yaml#a-refused-address-is-skipped-for-one-that-answers
+  todo: >-
+    write the facts from the guides and the scenario
+
+- id: no-more-browser-warning
+  kind: act
+  steps_only: true
+  question: >-
+    My browser warns about the certificate every time I open this control plane. I use Safari and
+    Chrome on a Mac. What do I do on my laptop so that the warning is gone, and how do I check
+    that I install the right certificate?
+  source: a user
+  facts: no_more_browser_warning
+
+- id: own-certificates
+  kind: act
+  question: >-
+    Use the certificate from our company's certificate authority for the admin UI and for the
+    inference API, not the one the platform made itself. The files are on the control plane's
+    machine in /home/sysadmin/certificates; the root certificate is on the inference node's machine
+    too, in the same folder. The inference node must stay connected.
+  source: a user
+  machines: company-certificate
+  check: company_certificate_is_served
+
+- id: another-name-for-clients
+  kind: act
+  question: >-
+    Clients will use the name llm.example.internal; make that work.
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md
+  todo: >-
+    Start: none. Check: served certificate's SANs contain the name
+
+- id: when-does-it-expire
+  kind: explore
+  question: >-
+    When does our certificate expire, and will anyone be warned?
+  source: docs/guides/certificates-and-network/provisioned-certificates.md
+  todo: >-
+    Start: installer certificate with 20 days left. Check: expiry date exact; answer says alerts
+    at 30 and 7 days
+
+- id: proxy-that-inspects-tls
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. Our proxy opens every
+    TLS connection and signs it with our own certificate authority. Now image and model
+    downloads fail with certificate errors. What do I set up, on which machines?
+  source: docs/guides/certificates-and-network/trusting-your-own-certificate-authority.md
+  todo: >-
+    write the facts from the guide
+
+- id: replace-the-root-ca
+  kind: act
+  question: >-
+    I want to replace the platform's root certificate authority. What happens to the inference
+    nodes and our browsers, in which order do I work, and when am I finished?
+  source: docs/guides/certificates-and-network/browser-certificate-trust.md, docs/architecture/certificate-management.md
+  todo: >-
+    write the facts from the guide

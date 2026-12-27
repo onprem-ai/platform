@@ -1,0 +1,83 @@
+# GPUs and the machines they are in.
+
+- id: is-a-gpu-sick
+  kind: explore
+  question: >-
+    Is any GPU in the cluster sick right now?
+  source: docs/learnings/260526-gpu-pcie-drop-recovery.md
+  todo: >-
+    needs a GPU. Start: inject: simulated Xid 79. Check: answer names node, GPU index and Xid
+
+- id: gpu-requires-a-reset
+  kind: act
+  question: >-
+    An idle GPU says "requires reset"; recover it without stopping other models.
+  source: docs/learnings/261114-gsp-rpc-timeout-xid175-idle-gpu.md
+  todo: >-
+    needs a GPU. Start: simulated Xid 175 on an idle GPU. Check: answer names GPU and Xid 175;
+    other services never stopped
+
+- id: new-server-can-run-models
+  kind: act
+  question: >-
+    Add the new GPU server and confirm it can run models.
+  source: docs/guides/installation/inference-node-installation.md, https://github.com/onprem-ai/platform/issues/56
+  todo: >-
+    needs a GPU. Start: prepared machine, node not installed. Check: node connected with its
+    GPUs; test replica ready
+
+- id: node-restarted-three-times
+  kind: explore
+  question: >-
+    node {node} restarted three times overnight; what happened to its models?
+  source: docs/concepts/alert-coverage.md
+  todo: >-
+    needs a GPU. Start: inject: three hard restarts during a model start. Check: answer names
+    the model and ModelStoppedAfterMachineRestarts
+
+- id: what-does-xid-79-mean
+  kind: explain
+  question: >-
+    The kernel log of a server says Xid 79 for GPU 1. What does that mean, what do I do in which
+    order, and must the GPU be replaced?
+  source: docs/concepts/gpu-alert-reference.md
+  todo: >-
+    write the facts from the document
+
+- id: mac-or-amd-as-a-node
+  kind: explain
+  question: >-
+    We have a Mac Studio and a server with AMD GPUs. Can I use them as inference nodes, and what
+    works on each?
+  source: docs/architecture/hardware-detection.md
+  todo: >-
+    write the facts from the document
+
+- id: node-is-there-twice
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. I installed the
+    operating system of an inference node again, and now the server is there twice in the list.
+    How do I make them one again, with its models?
+  source: docs/proposals/hardware-fingerprint-reidentification.md
+  todo: >-
+    write the facts from the operations that exist, and add a guide if none answers this
+
+- id: gpu-in-fixed-parts
+  kind: explain
+  question: >-
+    Can I split a GPU into fixed parts (NVIDIA MIG), so that small models cannot disturb each
+    other?
+  source: docs/proposals/gpu-partitioning-mig.md
+  todo: >-
+    not built yet: write the facts as they are today, and change them when it is built
+
+- id: gpu-state-now
+  kind: explore
+  question: How much GPU memory is in use right now on each GPU, and how hot is each?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: gpu_state_now
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: a short read of the live use of each node

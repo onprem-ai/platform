@@ -1,0 +1,79 @@
+# The platform's models in other programs.
+
+- id: model-in-litellm
+  kind: act
+  steps_only: true
+  question: >-
+    I want to use the running model {model} in our LiteLLM proxy, with a key of its own. What do
+    I do, and what do I write into LiteLLM's config.yaml?
+  source: a user
+  facts: model_in_litellm
+
+- id: model-in-opencode
+  kind: act
+  question: Add the running model {model} to the opencode configuration on my machine.
+  source: a user
+  later: needs a guide for opencode, and an agent that may write files on its machine
+
+- id: metrics-in-grafana
+  kind: act
+  question: >-
+    I want to see this platform's metrics in our own Grafana. What do I set up on both sides,
+    and with which permissions?
+  source: docs/guides/integrations/grafana.md
+  todo: >-
+    write the facts from the guide
+
+- id: app-with-an-sdk
+  kind: explain
+  question: >-
+    Our app uses the OpenAI Python SDK, another one the Anthropic SDK. What do I change in each
+    so that they use the model {model} on this platform?
+  source: docs/guides/inference-api/api-overview.md
+  todo: >-
+    write the facts from the guide and the running models
+
+- id: codex-gets-a-400
+  kind: explain
+  question: >-
+    Codex gets error 400 from our model {model}, while other apps work with it. Why, and what
+    can I do?
+  source: https://github.com/onprem-ai/platform/issues/138
+  todo: >-
+    write the facts; when the issue is fixed, the question no longer fits
+
+- id: long-answers-break-off
+  kind: explain
+  question: >-
+    Behind our nginx, long answers of the model break off after 60 seconds. Is that the platform
+    or nginx, and what do I set?
+  source: docs/concepts/long-requests-and-timeouts.md
+  todo: >-
+    write the facts from the document
+
+- id: send-a-picture
+  kind: explore
+  question: >-
+    How does my app send a picture to a model on this platform, and which of the running models
+    can read it? Give me a request that works.
+  source: docs/guides/inference-api/chat-completions.md
+  todo: >-
+    write the facts from the guide and the running models
+
+- id: call-an-ocr-model
+  kind: explore
+  question: >-
+    How do I call the OCR model on this platform? It is not a chat model. Give me a request that
+    works.
+  source: docs/guides/inference-api/passthrough-apis.md
+  todo: >-
+    write the facts from the guide; needs a running OCR model
+
+- id: what-to-do-on-each-error
+  kind: explain
+  question: >-
+    Our developers ask which errors the inference API can give, and at which of them an app
+    should try again and after how long.
+  source: docs/concepts/concurrency-and-overload.md
+  todo: >-
+    write the facts from the document

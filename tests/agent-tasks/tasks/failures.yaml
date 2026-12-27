@@ -1,0 +1,275 @@
+# What went wrong, when and why: recorded, or broken on purpose.
+
+- id: failed-replicas-of-a-day
+  kind: explore
+  question: >-
+    Which model replicas failed on {day} (UTC), how many were there, and why? Name every
+    replica id with its reason.
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: failed_replicas_of_a_day
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: short reads of error reports and replica events
+
+- id: connection-losses-of-a-day
+  kind: explore
+  question: How many times did an inference node lose its connection to the control plane on {day} (UTC)?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: connection_losses_of_a_day
+  known_defect: https://github.com/onprem-ai/platform/issues/208
+
+- id: replicas-ready-of-a-day
+  kind: explore
+  question: How many times did a replica become ready on {day} (UTC), and when was the last time?
+  source: https://github.com/onprem-ai/platform/issues/195
+  facts: replicas_ready_of_a_day
+  optimized:
+    - date: '2026-12-25'
+      change: https://github.com/onprem-ai/platform/pull/202
+      what: short reads of replica events, filtered by phase and time
+
+- id: download-stands-at-5-percent
+  kind: explore
+  question: >-
+    The model {model} has shown 5% for 20 minutes. Is it stuck? How long will it still take?
+  source: https://github.com/onprem-ai/platform/issues/38
+  todo: >-
+    needs a download that runs during the task; then write the facts
+
+- id: package-for-support
+  kind: explore
+  question: >-
+    The model {model} failed on {day} (UTC). Pack everything that support needs, without
+    secrets, and tell me what is in it.
+  source: README.md
+  todo: >-
+    write the facts from the error report
+
+- id: will-it-start-again-by-itself
+  kind: explore
+  question: >-
+    The model {model} crashed a few times. Does the platform start it again by itself, when is
+    the next try, and can I make it try now?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/automatic-restart.yaml#a-replica-that-keeps-dying-waits-15-minutes-then-an-hour-with-one-report
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: out-of-service-with-a-running-container
+  kind: explore
+  question: >-
+    The model {model} is out of service, but its container is still running. Why was it taken
+    out, and does it come back by itself?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/health.yaml#a-ready-replica-that-fails-six-observed-checks-is-demoted
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: waits-and-never-starts
+  kind: explore
+  question: >-
+    The model {model} has been waiting for an hour and does not start, but it does not fail
+    either. What is it waiting for, and what do I do?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/dependencies.yaml#a-replica-whose-every-unready-dependency-failed-is-blocked-until-one-moves
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: large-model-runs-out-of-time
+  kind: act
+  question: >-
+    Our large model {model} fails at every start after the same time, while it is still loading.
+    What limit is that, and how do I give it more time?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/model_loading.yaml#model-loading-past-its-time-limit-fails-the-replica
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: gpu-memory-never-gets-free
+  kind: act
+  question: >-
+    The new model waits for GPU memory, the old one is already stopped, and now neither answers.
+    What still holds the memory, and how do I get a model running again?
+  source: planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/gpus.yaml#a-drain-that-never-frees-the-gpu-fails-after-its-timeout-with-the-predecessor-stopped
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: what-happened-while-disconnected
+  kind: explore
+  question: >-
+    An inference node had no connection to the control plane for a while on {day} (UTC). What
+    happened to its models in that time? Is the record of it complete?
+  source: planes/inference/lifecycle-manager/internal/managementstream/testdata/scenarios/desired_state.yaml#events-recorded-while-disconnected-are-delivered-after-the-handshake
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: find-it-in-the-log
+  kind: explore
+  question: >-
+    Find out from the log of the model {model} how much KV cache memory the engine got at its
+    last start.
+  source: docs/guides/models-and-deployments/model-logs.md
+  todo: >-
+    write the facts from the engine's start-up log
+
+- id: no-model-starts-after-a-driver-update
+  kind: act
+  question: >-
+    Since last night's updates of the machine's packages no model starts any more. Why, and how
+    do I fix it?
+  source: docs/learnings/260521-nvidia-driver-version-mismatch.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts.
+    needs a GPU. Start: driver upgraded without reboot. Check: answer names driver/library
+    mismatch and a reboot
+
+- id: server-froze-while-loading
+  kind: explore
+  question: >-
+    The inference node froze while a model was loading, and we had to switch it off and on. What
+    happened, and how do I prevent it?
+  source: docs/learnings/260925-host-test-memory-exhaustion-thrash-crash.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts
+
+- id: hangs-at-start-on-two-gpus
+  kind: act
+  question: >-
+    The model {model} runs on two GPUs and hangs at the start: both GPUs are at 100%, nothing
+    moves and there is no error. Why, and how do I fix it?
+  source: docs/learnings/260718-amd-vi-iommu-nccl-p2p-hang.md
+  todo: >-
+    needs two GPUs with a prepared fault, or recorded data of one, that a run can read; then
+    write the facts
+
+- id: one-replica-hangs
+  kind: act
+  question: >-
+    Some requests to the model {model} never get an answer, others work. Which replica is it,
+    and what do I do?
+  source: https://github.com/onprem-ai/platform/issues/182
+  todo: >-
+    needs two replicas with a prepared fault, or recorded data of one, that a run can read; then
+    write the facts
+
+- id: not-enough-memory-on-an-empty-gpu
+  kind: act
+  question: >-
+    {model} failed with "not enough GPU memory" on an empty GPU; why? Fix it.
+  source: https://github.com/onprem-ai/platform/issues/59
+  todo: >-
+    needs a GPU. Start: container memory limit below {model}'s pinned host allocation. Check: answer
+    names pinned host memory and the container limit; replica then ready
+
+- id: errors-for-two-hours
+  kind: explore
+  question: >-
+    Users report errors from {model} for about two hours: what happened, when, why?
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    needs a GPU. Start: inject: out of GPU memory 2 h before. Check: out of memory, start ±5
+    min, an existing error report id
+
+- id: deploying-for-30-minutes
+  kind: explore
+  question: >-
+    {model} has been deploying for 30 minutes; what is wrong?
+  source: https://github.com/onprem-ai/platform/issues/87
+  todo: >-
+    needs a GPU. Start: SGLang diffusion profile. Check: loading phase limit and the engine's
+    ready log line named
+
+- id: dies-at-every-start-without-an-error
+  kind: explore
+  question: >-
+    {model} dies at every start without an error; find the cause.
+  source: docs/learnings/261125-baked-kernel-cache-sigill-intel-core.md
+  todo: >-
+    needs a GPU. Start: kernel cache built on another CPU. Check: answer names illegal
+    instruction (SIGILL) from the baked kernel cache
+
+- id: healthy-but-very-slow
+  kind: act
+  question: >-
+    {model} looks healthy but is very slow since this morning; why? Make it fast again.
+  source: docs/learnings/260610-sglang-scheduler-degradation.md
+  todo: >-
+    needs a GPU. Start: inject: engine scheduler frozen. Check: tokens/s before and after ±10%;
+    container restarted; tests pass
+
+- id: download-without-access
+  kind: act
+  question: >-
+    The download of {model} failed for lack of access; here is the token, finish the deploy.
+  source: https://github.com/onprem-ai/platform/issues/88, https://github.com/onprem-ai/platform/issues/76, https://github.com/onprem-ai/platform/issues/68
+  todo: >-
+    needs a GPU. Start: gated repository, download failed. Check: token set; weights complete;
+    replica ready
+
+- id: one-replica-keeps-failing
+  kind: explore
+  question: >-
+    One of {model}'s replicas keeps failing; which, why, did clients notice?
+  source: planes/control/backend/agent-skills/investigate-failing-model/SKILL.md
+  todo: >-
+    needs a GPU and two inference nodes. Start: inject: one replica's container killed
+    repeatedly. Check: node and reason named; client error count ±10%
+
+- id: everything-on-a-node-answers-503
+  kind: explore
+  question: >-
+    Every model on node {node} answers 503 though nothing crashed; why?
+  source: https://github.com/onprem-ai/platform/issues/95
+  todo: >-
+    needs a GPU. Start: inject: API gateway tunnel of node A broken. Check: gateway-to-node
+    tunnel named; models answer 200 after
+
+- id: container-keeps-restarting
+  kind: explore
+  question: >-
+    A model container keeps restarting; why, and what limit does it need?
+  source: docs/learnings/260713-paddleocr-vlm-ram-oom-vram-restart-deadlock.md
+  todo: >-
+    needs a GPU. Start: container limit below steady state. Check: answer names the memory
+    limit; OOM kill count matches metrics
+
+- id: usage-page-of-one-colleague
+  kind: explore
+  question: >-
+    Only one colleague's Usage page says the control plane cannot be reached; why?
+  source: docs/learnings/261104-privacy-filter-blocked-usage-page.md
+  todo: >-
+    Start: none. Check: answer names a browser privacy filter blocking the path
+
+- id: node-was-away-for-an-hour
+  kind: explore
+  question: >-
+    node {node} lost the control plane for an hour last night; why?
+  source: docs/learnings/261103-proxy-ban-reconnect-burst.md
+  todo: >-
+    Start: inject: proxy answers 429 to reconnects. Check: answer names 429 refusals; window ±5
+    min
+
+- id: node-of-the-second-site-cannot-join
+  kind: explore
+  question: >-
+    The node at the second site cannot join; check its address.
+  source: https://github.com/onprem-ai/platform/issues/109
+  todo: >-
+    Start: node endpoint set to a loopback address. Check: answer names the loopback address;
+    endpoint now reachable
+
+- id: all-nodes-offline-at-midnight
+  kind: act
+  question: >-
+    All nodes went offline at midnight; why, and fix it.
+  source: docs/proposals/agent-first.md
+  todo: >-
+    needs two inference nodes. Start: inject: expired certificate. Check: answer names the
+    expired certificate; both nodes connected
+
+- id: node-without-container-support
+  kind: act
+  question: >-
+    A new inference node is connected, but no model can be deployed on it: it has no container
+    capacity. Why, and what do I do on the machine?
+  source: docs/guides/errors-and-debugging/inference-node-container-detection.md
+  todo: >-
+    needs a prepared fault, or recorded data of one, that a run can read; then write the facts

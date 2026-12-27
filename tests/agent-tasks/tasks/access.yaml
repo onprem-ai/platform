@@ -1,0 +1,123 @@
+# Who may sign in, with which key, and what they may do.
+
+- id: sign-in-with-keycloak
+  kind: act
+  steps_only: true
+  question: >-
+    This is about another installation than the one you are connected to. People should sign in
+    to the control plane, https://192.0.2.10:3443, with their account in our Keycloak,
+    https://192.0.2.30:8443, realm company. Their Keycloak groups should give them their role.
+    What do I set up in Keycloak and what in the platform?
+  source: a user
+  facts: sign_in_with_keycloak
+
+- id: what-may-this-agent-do
+  kind: explore
+  question: >-
+    What are you allowed to do on this platform, and until when? How do I give another agent
+    access that can only read?
+  source: README.md
+  todo: >-
+    write the facts from the agent's own key and its permissions. Start: key without
+    model-catalog:write. Check: scopes equal the key's; says catalog write missing before
+    writing
+
+- id: what-leaves-the-network
+  kind: explain
+  question: >-
+    Our data protection officer asks: do prompts, answers or user data leave our network, what
+    does the platform store of them, where, and for how long?
+  source: README.md
+  todo: >-
+    write the facts from the guides and the code, and add a guide if none answers this
+
+- id: sign-in-with-entra-id
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. People should sign in
+    to the control plane, https://192.0.2.10:3443, with their Microsoft Entra ID account, and
+    their groups should give them their role. What do I set up in Entra ID and what in the
+    platform?
+  source: docs/guides/authentication/single-sign-on.md
+  todo: >-
+    write the facts from the guide
+
+- id: colleague-comes-colleague-goes
+  kind: act
+  question: >-
+    Give our new colleague, user name {new_user}, access that can only read, and take away the
+    access of {old_user}, who left.
+  source: docs/guides/authentication/README.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts
+
+- id: keys-for-two-teams
+  kind: act
+  question: >-
+    Give teams Alpha and Beta their own key for {model}, then cut off Beta.
+  source: https://github.com/onprem-ai/platform/issues/114
+  todo: >-
+    Start: none. Check: Beta gets 401 revoked_api_key, Alpha 200
+
+- id: metrics-key-for-30-days
+  kind: act
+  question: >-
+    Make a read-only metrics key for our Grafana that expires in 30 days.
+  source: docs/guides/integrations/grafana.md
+  todo: >-
+    Start: none. Check: only the metrics read scope; expiry 30 ±1 days
+
+- id: remove-your-own-key
+  kind: act
+  question: >-
+    Remove the key you were given when you are done.
+  source: https://github.com/onprem-ai/platform/issues/44
+  todo: >-
+    Start: agent key with default scopes. Check: key revoked, or answer names the permission
+    missing
+
+- id: who-still-uses-the-old-key
+  kind: explore
+  question: >-
+    Something keeps calling the control plane with an old key; who, from where?
+  source: docs/concepts/alert-coverage.md
+  todo: >-
+    Start: inject: revoked key, repeated calls. Check: key name and source address as in the
+    audit log
+
+- id: nobody-can-sign-in
+  kind: act
+  question: >-
+    This is about another installation than the one you are connected to. Nobody can sign in to
+    the control plane any more: the only administrator forgot the password. I have root access
+    to the machine. How do I get back in?
+  source: docs/guides/authentication/single-sign-on.md, docs/architecture/authentication.md
+  todo: >-
+    write the facts from the guide
+
+- id: key-for-a-few-hours
+  kind: act
+  question: >-
+    Give an external consultant's agent a key that works for four hours and only from the
+    address 192.0.2.77.
+  source: docs/guides/automation/apis-and-cli.md
+  todo: >-
+    needs a runner that undoes the change after each run; then write the facts
+
+- id: audit-log-for-an-auditor
+  kind: explain
+  question: >-
+    Our auditor asks: is every change on the platform recorded, how long is the record kept, and
+    can an administrator change or delete it?
+  source: docs/architecture/audit-log.md
+  todo: >-
+    write the facts from the document
+
+- id: what-runs-as-root
+  kind: explain
+  question: >-
+    Our security team asks: which parts of the platform run as root, on which machine, and why?
+    And can a model container harm the machine?
+  source: docs/concepts/security-overview.md
+  todo: >-
+    write the facts from the document

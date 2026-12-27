@@ -7,6 +7,7 @@ is outside the repository: a client tells its model the branch, the changed file
 latest commits of the repository it runs in, which can give away what a task asks for.
 """
 
+import base64
 import json
 import os
 import shutil
@@ -14,11 +15,12 @@ import socket
 import subprocess
 import tempfile
 import time
+import urllib.parse
+import urllib.request
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-
 
 CODEX_IN_THE_MAC_APP = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"
 CODEX_TOOLS_OFF = (
@@ -117,8 +119,8 @@ def codex(model: str, question: str, relay: str, folder: Path, limit: int) -> Re
 
 
 def opencode(model: str, question: str, relay: str, folder: Path, limit: int) -> Reply:
-    """opencode with a model this platform serves. Its server starts first and answers one
-    short message, because a fresh opencode asks the model before its MCP tools are there."""
+    """opencode with a model this platform serves. Its server starts first and connects to the
+    tools, because a fresh opencode asks the model before its MCP tools are there."""
     program = shutil.which("opencode") or str(Path.home() / ".opencode/bin/opencode")
     home = folder / "home"
     home.mkdir()
@@ -172,7 +174,7 @@ def opencode(model: str, question: str, relay: str, folder: Path, limit: int) ->
         )  # fmt: skip
         try:
             _wait_for_port(port)
-            ask("Reply with OK.", 90, empty)
+            _wait_for_tools(port, empty)
             started = time.monotonic()
             output = ask(question, limit, empty)
             seconds = time.monotonic() - started
@@ -192,6 +194,25 @@ def opencode(model: str, question: str, relay: str, folder: Path, limit: int) ->
     if not answer:
         raise RuntimeError(f"opencode gave no answer: {output[-400:]}")
     return Reply(answer, tokens, seconds)
+
+
+def _wait_for_tools(port: int, folder: str) -> None:
+    """Until opencode's server, which connects at the first question about this folder, holds
+    the tools of the MCP server."""
+    place = urllib.parse.urlencode({"location[directory]": os.path.realpath(folder)})
+    login = base64.b64encode(b"opencode:local").decode()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/mcp?{place}", headers={"Authorization": f"Basic {login}"}
+    )
+    deadline = time.monotonic() + 60
+    while True:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            states = [server["status"] for server in json.load(answer)["data"]]
+        if states and all(state["status"] == "connected" for state in states):
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"opencode did not connect to the tools: {states}")
+        time.sleep(0.3)
 
 
 def _finished(output: str) -> bool:

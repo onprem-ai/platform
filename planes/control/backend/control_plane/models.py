@@ -824,6 +824,20 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     at start and every 15 minutes (``control_plane.public_address``), with the time the
     answer arrived: the same two columns ``inference_nodes`` has. Where the machine is
     (``MachineLocationColumns``) is looked up from it.
+
+    ``config_file_*`` and ``previous_admin_https_port`` are what onprem-ai-ctl on the
+    machine last said of the config file: the lines for the addresses and ports (NAME=value;
+    NULL without a file), its mistakes, and the names of the settings that somebody edited
+    and did not apply. They are only shown; nothing runs by them.
+
+    ``settings_change_*`` is the last change of the addresses and ports asked for in the UI,
+    the API or MCP, and what became of it (``control_plane.network_settings_change``). These
+    columns are the request and its outcome, never the settings in effect: the machine
+    writes the values into its config file. ``settings_change_state``: 'requested' = the
+    machine did not begin, 'applying' = its services restart, 'applied' = in effect,
+    'refused' = nothing was changed, 'taken-back' = the control plane was not healthy with
+    it, and settings and config file are as before, 'not-taken' = the machine did not react,
+    and nothing was changed.
     """
 
     __tablename__ = "control_plane_nodes"
@@ -837,6 +851,11 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
         CheckConstraint(
             "control_plane_address_mode = 'manual' OR control_plane_address IS NULL",
             name="ck_control_plane_nodes_cp_address_manual",
+        ),
+        CheckConstraint(
+            "settings_change_state IN ('requested', 'applying', 'applied', 'refused', "
+            "'taken-back', 'not-taken')",
+            name="ck_control_plane_nodes_settings_change_state",
         ),
         *machine_location_check_constraints("control_plane_nodes"),
     )
@@ -874,6 +893,35 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     observed_public_address_observed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    config_file_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    config_file_lines: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    config_file_mistakes: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    config_file_edits_not_applied: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    # Open beside admin_https_port until somebody signed in on that; NULL when none is.
+    previous_admin_https_port: Mapped[int | None] = mapped_column(Integer)
+    # The same id on every machine the change was asked for.
+    settings_change_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    settings_change_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    # NAME=value; no value gives the setting its default.
+    settings_change_lines: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    # The names of config_file_edits_not_applied that the user agreed to apply too.
+    settings_change_also_apply_edits: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    settings_change_state: Mapped[str | None] = mapped_column(String(16))
+    settings_change_message: Mapped[str | None] = mapped_column(Text)
+    settings_change_error_report_id: Mapped[str | None] = mapped_column(String(64))
+    settings_change_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ControlPlaneTopologyRow(Base):

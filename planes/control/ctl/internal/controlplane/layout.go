@@ -298,6 +298,36 @@ func (l Layout) KeeperErrorReportsDirectory() string {
 	return filepath.Join(l.StateDirectory(), "error-reports")
 }
 
+// SettingsRequestDirectory is where the control plane, which runs as
+// ControlPlaneUID, writes what it asks the keeper for, and the only folder it
+// shares with it for writing (settings_request.go).
+func (l Layout) SettingsRequestDirectory() string {
+	return filepath.Join(l.StateDirectory(), "settings-request")
+}
+
+// SettingsRequestFile holds the last requested change of the config file.
+func (l Layout) SettingsRequestFile() string {
+	return filepath.Join(l.SettingsRequestDirectory(), "request.json")
+}
+
+// WebUIReachedFile says that somebody signed in to the web UI on its new port
+// (admin_port.go).
+func (l Layout) WebUIReachedFile() string {
+	return filepath.Join(l.SettingsRequestDirectory(), "web-ui-reached.json")
+}
+
+// SettingsAnswerDirectory is where the keeper answers: the control plane mounts
+// it read-only.
+func (l Layout) SettingsAnswerDirectory() string {
+	return filepath.Join(l.StateDirectory(), "settings-answer")
+}
+
+// SettingsAnswerFile holds the config file's state and what became of the last
+// requested change.
+func (l Layout) SettingsAnswerFile() string {
+	return filepath.Join(l.SettingsAnswerDirectory(), "answer.json")
+}
+
 // KeeperFile records the keeper's repairs and its view of the stack, for
 // status and doctor (onprem-ai-ctl run writes it).
 func (l Layout) KeeperFile() string { return filepath.Join(l.StateDirectory(), "keeper.json") }

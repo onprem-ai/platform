@@ -310,7 +310,7 @@ bundle_missing=""
 for service in $bundle_images_services; do
   block="$(awk -v s="  $service:" '$0 == s { inside = 1; next } inside && /^  [a-z]/ { exit } inside { print }' "$rendered")"
   if ! grep -q '^      - \*trusted-certificate-authorities-bundle-mount$' <<<"$block" ||
-     ! grep -A1 '^      trusted-certificate-authorities-bundle-writer:$' <<<"$block" | grep -q 'condition: service_completed_successfully'; then
+     ! grep -q 'condition: service_completed_successfully' <<<"$(grep -A1 '^      trusted-certificate-authorities-bundle-writer:$' <<<"$block")"; then
     bundle_missing+="$service "
   fi
 done
@@ -501,6 +501,7 @@ internal_only="
   edge-node-connect-port   reaches the services of this stack
   edge-previous-node-connect-port   reaches the services of this stack
   edge-api-http-port       reaches the services of this stack
+  edge-previous-admin-port   reaches the services of this stack
 "
 every_service="$(tr ',' '\n' <<<"${no_proxy_addresses#localhost,127.0.0.1,::1,}" | sort)"
 listed_services="$({ tr ' ' '\n' <<<"$connects_outside"; awk 'NF { print $1 }' <<<"$internal_only"; } | sort)"
@@ -511,23 +512,23 @@ else
 fi
 service_block() { awk -v service="  $1:" '$0 == service { inside = 1; next } inside && /^  [a-z]/ { exit } inside && /^[a-z]/ { exit } inside { print }' "$rendered"; }
 for service in $connects_outside; do
-  if service_block "$service" | grep -qE '^      <<: \*outbound-proxy-environment$|^        - \*outbound-proxy-environment$' &&
-     service_block "$service" | grep -qFx '      - *trusted-certificate-authorities-bundle-mount' &&
-     service_block "$service" | grep -qFx '      trusted-certificate-authorities-bundle-writer:'; then
+  if grep -qE '^      <<: \*outbound-proxy-environment$|^        - \*outbound-proxy-environment$' <<<"$(service_block "$service")" &&
+     grep -qFx '      - *trusted-certificate-authorities-bundle-mount' <<<"$(service_block "$service")" &&
+     grep -qFx '      trusted-certificate-authorities-bundle-writer:' <<<"$(service_block "$service")"; then
     pass "$service has the proxy settings and the machine's certificate authorities"
   else
     flunk "$service has the proxy settings and the machine's certificate authorities" "$(service_block "$service")"
   fi
 done
-if service_block catalog-git | grep -qF '      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem' &&
-   service_block vmalertmanager | grep -qFx '      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file'; then
+if grep -qF '      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem' <<<"$(service_block catalog-git)" &&
+   grep -qFx '      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file' <<<"$(service_block vmalertmanager)"; then
   pass "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 else
   flunk "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 fi
 for service in $(awk 'NF { print $1 }' <<<"$internal_only"); do
   [[ "$service" != container-admission-control ]] || continue
-  if service_block "$service" | grep -qE 'HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy'; then
+  if grep -qE 'HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy' <<<"$(service_block "$service")"; then
     flunk "$service, which connects nowhere outside, carries no proxy setting" "$(service_block "$service")"
   else
     pass "$service, which connects nowhere outside, carries no proxy setting"
@@ -605,16 +606,17 @@ expected_published='edge: "${API_HTTPS_PORT:-443}:443"
 edge: "${ADMIN_HTTPS_PORT:-3443}:3443"
 edge-node-connect-port: "${NODE_CONNECT_HTTPS_PORT:-444}:444"
 edge-previous-node-connect-port: "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"
-edge-api-http-port: "${API_HTTP_PORT:-80}:8080"'
+edge-api-http-port: "${API_HTTP_PORT:-80}:8080"
+edge-previous-admin-port: "${PREVIOUS_ADMIN_HTTPS_PORT:-3443}:3444"'
 if [[ "$published" == "$expected_published" ]]; then
-  pass "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes and the API's optional plain HTTP port"
+  pass "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes, the API's optional plain HTTP port and the control plane port before a change"
 else
-  flunk "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes and the API's optional plain HTTP port" "published: $published"
+  flunk "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes, the API's optional plain HTTP port and the control plane port before a change" "published: $published"
 fi
 # The optional services run only while their variable is set, and carry the
 # edge's own settings, so a port behaves the same whichever of them publishes it.
 for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node-connect-port PREVIOUS_NODE_CONNECT_PORT_LISTENER" \
-  "edge-api-http-port API_HTTP_PORT"; do
+  "edge-api-http-port API_HTTP_PORT" "edge-previous-admin-port PREVIOUS_ADMIN_HTTPS_PORT"; do
   service="${pair% *}" variable="${pair#* }"
   service_text="$(awk -v name="  $service:" '$0 == name { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
   edge_text="$(awk '$0 == "  edge:" { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
@@ -760,7 +762,7 @@ if [[ -z "$outside" ]]; then
 else
   flunk "every directory the preparation list names is under /prepared" "$outside"
 fi
-prepared_mounts="$(grep -oE ':/prepared/(install|trusted-certificate-authorities|volumes/[a-z-]+)' <<<"$preparation_block" | sort -u)"
+prepared_mounts="$(grep -oE ':/prepared/(data|trusted-certificate-authorities|volumes/[a-z-]+)' <<<"$preparation_block" | sort -u)"
 for path in $(grep -vE '^[[:space:]]*(#|$)' "$DEPLOY_DIRECTORY/directory-preparation.list" | awk '{ print $1 }'); do
   under_mount=false
   while IFS= read -r mount; do
@@ -781,6 +783,20 @@ if grep -q '^      INSTALLED_RELEASE_FILE: /var/lib/onprem-ai/installed-release/
   pass "the backend reads the installed release's record, read-only"
 else
   flunk "the backend reads the installed release's record, read-only" "$backend_block"
+fi
+# The way the backend asks onprem-ai-ctl to change the addresses and ports: it
+# writes one folder and only reads the other, and onprem-ai-ctl names both.
+layout="$DEPLOY_DIRECTORY/../ctl/internal/controlplane/layout.go"
+if grep -qxF '      - ./state/settings-request:/var/lib/onprem-ai/settings-request' <<<"$backend_block" &&
+   grep -qxF '      - ./state/settings-answer:/var/lib/onprem-ai/settings-answer:ro' <<<"$backend_block" &&
+   [[ "$(grep -c 'state/settings-' "$rendered")" == 2 ]] &&
+   grep -qxF '/prepared/data/state/settings-request 1000:1000 0700 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qxF '/prepared/data/state/settings-answer 0:0 0755 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qF 'filepath.Join(l.StateDirectory(), "settings-request")' "$layout" &&
+   grep -qF 'filepath.Join(l.StateDirectory(), "settings-answer")' "$layout"; then
+  pass "the backend alone writes requests to change the settings, and only reads the answers"
+else
+  flunk "the backend alone writes requests to change the settings, and only reads the answers" "$(grep 'state/settings-' "$rendered")"
 fi
 if grep -Eq '/state(/)?:' <<<"$backend_block"; then
   flunk "the backend does not mount the whole state directory" "$(grep -E '/state(/)?:' <<<"$backend_block")"

@@ -12,11 +12,12 @@
 # /tmp/edge/control-plane-port-listen.conf, included by nginx.conf) follow their
 # own setting: API_TRUSTED_PROXY_ADDRESSES for 443, 444 and 8080 (the API port,
 # the port of inference nodes and the API's plain HTTP port) and
-# ADMIN_TRUSTED_PROXY_ADDRESSES for 3443, the addresses of a shared
-# router that forwards connections to that port still encrypted and announces
-# each client's address in a PROXY protocol header. One setting per port, because
-# a router may front one port and not the other; nginx cannot take the header
-# from some connections of a port and not from others.
+# ADMIN_TRUSTED_PROXY_ADDRESSES for 3443 and 3444 (the control plane port, and
+# the one before a change of it), the addresses of a shared router that forwards
+# connections to that port still encrypted and announces each client's address in
+# a PROXY protocol header. One setting per port, because a router may front one
+# port and not the other; nginx cannot take the header from some connections of a
+# port and not from others.
 # 8080 is without `ssl` in both cases:
 #   empty (the default)    `listen <port> ssl;`: clients connect directly, and
 #                          the client's address is the connection's
@@ -177,7 +178,7 @@ render_resolver
 
 render_port_listen "$INFERENCE_PORT_LISTEN" "443:ssl 444:ssl 8080" \
   API_TRUSTED_PROXY_ADDRESSES "${API_TRUSTED_PROXY_ADDRESSES:-}"
-render_port_listen "$CONTROL_PLANE_PORT_LISTEN" 3443:ssl \
+render_port_listen "$CONTROL_PLANE_PORT_LISTEN" "3443:ssl 3444:ssl" \
   ADMIN_TRUSTED_PROXY_ADDRESSES "${ADMIN_TRUSTED_PROXY_ADDRESSES:-}"
 
 # The pattern makes a missing file no error: a certificate writer that has not

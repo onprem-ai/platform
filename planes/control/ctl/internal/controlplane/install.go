@@ -88,6 +88,9 @@ type Installer struct {
 	// Dial connects to one address, for the check that the published ports
 	// answer; nil is a TCP connection with a short timeout.
 	Dial func(ctx context.Context, address string) error
+	// SaysOnlyWhatLasts is true when what Say gets is kept and read later: it
+	// then leaves out which inference nodes have not moved to a new port yet.
+	SaysOnlyWhatLasts bool
 }
 
 // BuildTarget is this machine's GOOS-GOARCH.
@@ -416,6 +419,9 @@ func (i Installer) install(ctx context.Context, options InstallOptions, move *Da
 	}
 
 	if err := i.Machine.PrepareInstalledReleaseDirectory(i.Layout); err != nil {
+		return "", err
+	}
+	if err := i.Machine.PrepareSettingsRequestDirectories(i.Layout); err != nil {
 		return "", err
 	}
 

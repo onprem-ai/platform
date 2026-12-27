@@ -233,7 +233,7 @@ events {}
 http {
   access_log off;
   client_max_body_size 0;
-  server { listen 8437; location / { return 200 "stub control plane $request_method $uri from $http_x_forwarded_for\n"; } }
+  server { listen 8437; location / { return 200 "stub control plane $request_method $uri from $http_x_forwarded_for listener=[$http_x_edge_listener_port]\n"; } }
   server { listen 8450; location / { return 200 "stub api-gateway $request_method $uri from $http_x_forwarded_for identity=[$http_x_inference_node_certificate]\n"; } }
   server { listen 8428; location / { return 200 "stub victoria-metrics $request_method $uri identity=[$http_x_inference_node_certificate]\n"; } }
   # The inference node transport endpoint: answers a WebSocket upgrade with 101
@@ -448,6 +448,14 @@ done
 expect "plain http on the control plane port is redirected to https on the same address and port" \
   "status=301 location=https://edge:3443/servers?x=1" \
   "$(client -o /dev/null -w 'status=%{http_code} location=%{redirect_url}' 'http://edge:3443/servers?x=1')"
+expect "a browser that reached the control plane port through another port of the machine stays on that port" \
+  "location=https://192.0.2.10:9443/servers?x=1" \
+  "$(client -o /dev/null -w 'location=%{redirect_url}' -H 'Host: 192.0.2.10:9443' 'http://edge:3443/servers?x=1')"
+expect "the control plane port before a change serves the same site, and the control plane is told" \
+  "stub control plane GET /api/auth/status from $NETWORK_PREFIX" "$(client -k https://edge:3444/api/auth/status)"
+expect "a request on the port before a change says so, whatever the client claims" "listener=[3444]" \
+  "$(client -k -H 'X-Edge-Listener-Port: 3443' https://edge:3444/api/auth/status)"
+expect "a request on the control plane port says so" "listener=[3443]" "$(client -k https://edge:3443/api/auth/status)"
 expect "the control plane port serves the UI" "nginx" "$(client -k https://edge:3443/)"
 expect "the control plane port passes /api/ to the control plane" "stub control plane GET /api/auth/status" \
   "$(client -k https://edge:3443/api/auth/status)"

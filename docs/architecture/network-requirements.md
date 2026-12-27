@@ -45,6 +45,9 @@ Two published ports, each changeable:
   connections and no inference API, and the inference port then refuses them. An operator
   can so open the two to different networks. It works with plain IPs like the inference
   port (R1): the port tells them apart, never a name.
+- **While the control plane port changes through the web UI or MCP, the previous one stays
+  open** until somebody signed in on the new one, so a firewall that blocks the new port locks
+  nobody out.
 - **While the port for inference nodes changes, the previous one stays open** until every
   inference node uses the new one
   ([`control-plane-address.md`](control-plane-address.md), The previous port stays open

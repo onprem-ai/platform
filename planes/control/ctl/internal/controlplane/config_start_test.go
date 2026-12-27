@@ -384,6 +384,30 @@ Fix:     1. Correct what the cause names
 	}
 }
 
+// A container the engine cannot start writes no log: only the engine says why.
+func TestAStartTheEngineRefusesNamesTheEnginesReason(t *testing.T) {
+	const bind = "docker compose exited with 1:\n Container onprem-ai-control-plane-edge-1  Starting\nError response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint onprem-ai-control-plane-edge-1 (fcfbdd2cd687ab9ee632c3c5961492110a1aaba56808b3e29ee9463a71b0191f): "
+	for name, scenario := range map[string]struct{ err, want string }{
+		"Docker, a used port":       {bind + "failed to bind host port 0.0.0.0:7443/tcp: address already in use", "port 7443 is in use: another program on this machine listens on it"},
+		"an older Docker":           {bind + "Bind for 0.0.0.0:7443 failed: port is already allocated\n", "port 7443 is in use: another program on this machine listens on it"},
+		"Podman, a used port":       {"exit status 125: Error response from daemon: rootlessport listen tcp 0.0.0.0:7443: bind: address already in use", "port 7443 is in use: another program on this machine listens on it"},
+		"another reason":            {"exited with 1:\nError response from daemon: ___probe___ no space left on device", "___probe___ no space left on device"},
+		"compose names the service": {"exited with 1:\ndependency failed to start: container onprem-ai-control-plane-edge-1 is unhealthy", ""},
+	} {
+		err := &engine.NotHealthyError{Services: []engine.ServiceState{{Service: "edge", Status: "Created"}}, Err: errors.New(scenario.err)}
+		if got := engineReason(err); got != scenario.want {
+			t.Errorf("%s: got %q, want %q", name, got, scenario.want)
+		}
+		if message := notHealthyMessage("4.5.0", err, &engine.Fake{}); scenario.want != "" && !strings.Contains(message, "these services did not: edge ("+scenario.want+")") {
+			t.Errorf("%s: the message of a start does not say why: %s", name, message)
+		}
+		failure := settingsStart{installer: Installer{}, requested: true}.settingsDoNotWork(err)
+		if scenario.want != "" && !strings.Contains(failure.Message, "Cause:   the service edge did not start: "+scenario.want+"\n") {
+			t.Errorf("%s: the message of a change does not say why:\n%s", name, failure.Message)
+		}
+	}
+}
+
 func TestTheReasonAServiceGivesInItsLog(t *testing.T) {
 	for name, scenario := range map[string]struct{ log, want string }{
 		"a Python service names its exception": {"2026-12-27T04:51:33.01Z ValueError: ___probe___ first\n2026-12-27T04:51:33.01Z a.b.OtherError: ___probe___ last\nERROR:    Application startup failed. Exiting.\n", "___probe___ last"},

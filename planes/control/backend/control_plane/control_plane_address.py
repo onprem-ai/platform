@@ -61,8 +61,8 @@ def where_to_set(setting: str, machine: str) -> str:
     """How an operator sets one of a machine's addresses, as the end of a sentence that
     says what to set: the one place every message takes it from."""
     return (
-        f"{setting} in the config file of {machine} "
-        "(/etc/onprem-ai/control-plane/config.env), then run "
+        f"{setting} of {machine} under Configuration → Network → Network settings, or in "
+        "its config file (/etc/onprem-ai/control-plane/config.env), then run "
         "'sudo onprem-ai-ctl config apply' there"
     )
 
@@ -101,6 +101,9 @@ class LanAddressDetection(BaseModel):
     detector_answered: bool = True
     #: The API's plain HTTP port; None while plain HTTP is off.
     api_http_port: int | None = None
+    #: The machine's own name. This process's is its container's: another random one after
+    #: every update and every changed setting.
+    hostname: str | None = None
 
 
 def _is_ip_address(name: str) -> bool:
@@ -131,6 +134,10 @@ async def detect_lan_address() -> LanAddressDetection:
         unavailable_reason=_NO_DEFAULT_ROUTE if detected.lan_address is None else None,
         other_lan_addresses=other,
         api_http_port=detected.api_http_port,
+        hostname=next(
+            (name for name in reversed(detected.machine_addresses) if not _is_ip_address(name)),
+            None,
+        ),
     )
 
 
@@ -151,6 +158,8 @@ def record_lan_address_detection(
     machine.lan_address_reported_at = reported_at
     if detection.detector_answered:
         machine.api_http_port = detection.api_http_port
+    if detection.hostname is not None:
+        machine.hostname = detection.hostname
 
 
 class ConfigFileAddresses(BaseModel):
@@ -342,9 +351,9 @@ async def every_machine_address_in_effect(
         machine.control_plane_node_id != settings.control_plane_node_id for machine in machines
     ):
         in_effect = address_in_effect_of(None)
+        # Not reported yet: the detector's file on this machine is the answer.
+        detection = await detect_lan_address()
         if in_effect.mode == "automatic":
-            # Not reported yet: the detector's file on this machine is the answer.
-            detection = await detect_lan_address()
             in_effect = ControlPlaneAddress(
                 mode="automatic",
                 address=detection.lan_address,
@@ -354,7 +363,7 @@ async def every_machine_address_in_effect(
         answers.append(
             MachineAddressInEffect(
                 control_plane_node_id=settings.control_plane_node_id,
-                hostname=socket.gethostname(),
+                hostname=detection.hostname or socket.gethostname(),
                 in_effect=in_effect,
                 inference_port=settings.node_connect_https_port_in_effect,
                 api_address=settings.api_address,

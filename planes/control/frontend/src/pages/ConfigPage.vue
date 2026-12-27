@@ -168,10 +168,11 @@
       <TabsContent value="network" data-testid="config-tab-panel-network">
         <div class="grid grid-cols-2 gap-4 items-start">
           <div class="flex flex-col gap-4">
+            <NetworkSettingsCard @changed="networkSettingsChanged" />
             <ApiAddressesCard />
           </div>
           <div class="flex flex-col gap-4">
-            <InferenceNodeEndpointsCard />
+            <InferenceNodeEndpointsCard :key="networkSettingsChanges" />
             <OutboundProxyCard />
             <ReplicaRemovalSettingsCard />
             <ApiGatewayRetrySettingsCard />
@@ -251,6 +252,7 @@ import ErrorTracePolicyCard from '@/components/ErrorTracePolicyCard.vue'
 import BetaFeaturesCard from '@/components/BetaFeaturesCard.vue'
 import ApiAddressesCard from '@/components/ApiAddressesCard.vue'
 import InferenceNodeEndpointsCard from '@/components/InferenceNodeEndpointsCard.vue'
+import NetworkSettingsCard from '@/components/NetworkSettingsCard.vue'
 import OutboundProxyCard from '@/components/OutboundProxyCard.vue'
 import ReplicaRemovalSettingsCard from '@/components/ReplicaRemovalSettingsCard.vue'
 import ApiGatewayRetrySettingsCard from '@/components/ApiGatewayRetrySettingsCard.vue'
@@ -263,6 +265,7 @@ import { RouteNames } from '@/router/route-names'
 import ModelWeightProvidersSettings from '@/components/ModelWeightProvidersSettings.vue'
 import EnvFilesSettings from '@/components/EnvFilesSettings.vue'
 import { Switch } from '@/components/ui/switch'
+import { useApiGatewayEndpoints } from '@/composables/useApiGatewayEndpoints'
 import { useTheme } from '@/composables/useTheme'
 import {
   Settings,
@@ -292,6 +295,14 @@ const { isDark, toggleTheme } = useTheme()
 
 /** The open tab, kept in the path (/config/catalogs); General at /config. Each tab is
  * its own history entry, so the browser's back button returns to the tab before. */
+/** A change of a machine's addresses or ports ended: the cards that show URLs read again. */
+const networkSettingsChanges = ref(0)
+const { reload: reloadApiUrls } = useApiGatewayEndpoints()
+function networkSettingsChanged(): void {
+  networkSettingsChanges.value += 1
+  void reloadApiUrls()
+}
+
 const activeTab = computed<ConfigPageTab>({
   get: () => {
     const requested = route.params.tab

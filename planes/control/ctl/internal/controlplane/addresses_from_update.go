@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -296,11 +295,7 @@ func (m Machine) WriteAddressesIntoConfigFile(layout Layout) ([]string, error) {
 			return nil, err
 		}
 	case !missing && !bytes.Equal(before, after):
-		mode := fs.FileMode(0o600)
-		if information, err := os.Stat(m.path(path)); err == nil {
-			mode = information.Mode().Perm()
-		}
-		if err := m.WriteFile(path, after, mode); err != nil {
+		if err := m.changeConfigFile(layout, values); err != nil {
 			return nil, err
 		}
 	default:

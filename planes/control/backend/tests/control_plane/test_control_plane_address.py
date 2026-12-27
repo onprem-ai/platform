@@ -161,8 +161,31 @@ async def test_the_detection_reads_the_detectors_file(
     machine_addresses_file.write("192.0.2.70", ["192.0.2.70", "10.9.0.4", "cp-1"])
 
     assert await detect_lan_address() == LanAddressDetection(
-        lan_address="192.0.2.70", unavailable_reason=None, other_lan_addresses=["10.9.0.4"]
+        lan_address="192.0.2.70",
+        unavailable_reason=None,
+        other_lan_addresses=["10.9.0.4"],
+        hostname="cp-1",
     )
+
+
+def test_a_machine_is_named_by_its_own_name_never_by_its_containers() -> None:
+    machine = _machine(reported=False)
+    machine.hostname = "36d3d54e77cf"
+
+    # The detector has not answered: the name stays.
+    record_lan_address_detection(
+        machine,
+        LanAddressDetection(lan_address=None, unavailable_reason="x", detector_answered=False),
+        REPORTED_AT,
+    )
+    assert machine.hostname == "36d3d54e77cf"
+
+    record_lan_address_detection(
+        machine,
+        LanAddressDetection(lan_address="192.0.2.70", unavailable_reason=None, hostname="cp-1"),
+        REPORTED_AT,
+    )
+    assert machine.hostname == "cp-1"
 
 
 async def test_the_detection_without_a_default_route_names_the_way_out(

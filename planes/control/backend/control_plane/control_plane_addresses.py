@@ -24,6 +24,8 @@ import re
 
 from fastapi import Request
 
+from control_plane.request_identity import origin_of
+
 #: The port HTTPS clients dial when a URL names none.
 HTTPS_DEFAULT_PORT = 443
 #: The same for http:// URLs.
@@ -85,12 +87,7 @@ def admin_url(host: str, admin_https_port: int) -> str:
 
 def browser_origin_url(http_request: Request, path: str) -> str | None:
     """``path`` on the origin this request reached the control plane at -- the address
-    the operator's own browser already uses -- exactly as it is served (no trailing
-    slash added), or None when the request carried no Host header: no guess at an
-    address. The scheme is the one the edge proxy states (``X-Forwarded-Proto``), else
-    the request's own."""
-    host = http_request.headers.get("host")
-    if not host:
-        return None
-    scheme = http_request.headers.get("x-forwarded-proto") or http_request.url.scheme
-    return f"{scheme}://{host}{path}"
+    the operator's own browser, or the agent, already uses -- exactly as it is served (no
+    trailing slash added), or None when it is not known (``request_identity.origin_of``)."""
+    origin = origin_of(http_request)
+    return None if origin is None else f"{origin}{path}"

@@ -469,7 +469,7 @@ async def test_a_wildcard_certificate_installs_beside_a_private_address_detected
     assert status == 0, message
     assert "in use" in message
     assert f"Inference nodes connect to {_PRIVATE_LAN_ADDRESS}" in message
-    assert "NODE_CONNECT_ADDRESS in the config file of cp-test-machine" in message
+    assert "NODE_CONNECT_ADDRESS of cp-test-machine under Configuration" in message
     assert "sudo onprem-ai-ctl config apply" in message
 
 

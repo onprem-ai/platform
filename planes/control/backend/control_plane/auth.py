@@ -80,6 +80,7 @@ from control_plane.request_identity import (
 )
 from control_plane.smoke_test_failures import operator_message
 from control_plane.source_ranges import source_address_is_allowed
+from control_plane.web_ui_port import signed_in_browser
 from control_plane.recovery import (
     RECOVERY_CREATE_ADMINISTRATOR_COMMAND,
     RECOVERY_SIGN_IN_LINK_COMMAND,
@@ -1072,6 +1073,7 @@ async def _authenticated_session_user(request: Request, session: AsyncSession) -
             user_id=str(row.user_id),
             username=row.username,
         )
+        signed_in_browser.note(request)
     elif presented_a_session:
         mark_rejected(request.scope)
     else:

@@ -46,6 +46,10 @@ type GeneratedSettings struct {
 // cannot see the machine's own facts (ComposeEnvironmentFor), and no
 // certificate files. say gets each warning.
 func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine bool, say func(format string, arguments ...any)) (GeneratedSettings, error) {
+	return m.generate(layout, onTheMachine, keepAdminPortBefore, say)
+}
+
+func (m Machine) generate(layout Layout, onTheMachine bool, adminPort adminPortBefore, say func(format string, arguments ...any)) (GeneratedSettings, error) {
 	result := GeneratedSettings{Previous: map[string][]byte{}}
 	if _, err := m.AdoptLegacyFiles(layout); err != nil {
 		return result, err
@@ -54,6 +58,7 @@ func (m Machine) GenerateFromAdministratorConfig(layout Layout, onTheMachine boo
 		m.writeWaitingAddresses(layout, say)
 	}
 	settings, found, err := m.ReadAdministratorConfig(layout)
+	settings.adminPortBefore = adminPort
 	result.Settings, result.Found = settings, found
 	for _, warning := range settings.Warnings {
 		say("Warning: %s: %s", settings.Path, warning)

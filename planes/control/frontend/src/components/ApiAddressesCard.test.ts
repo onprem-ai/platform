@@ -91,9 +91,8 @@ describe('ApiAddressesCard', () => {
     const second = wrapper.get(`[data-testid="api-addresses-${SECOND}"]`)
     expect(second.get('[data-testid="plain-http-addresses"]').text()).toBe('N/A')
     const reason = second.get('[data-testid="plain-http-addresses"] button').attributes('aria-label')
-    expect(reason).toContain('API_TLS_MODE=allow-http')
+    expect(reason).toContain('Configuration → Network → Network settings')
     expect(reason).toContain('without encryption')
-    expect(reason).toContain('sudo onprem-ai-ctl config apply')
   })
 
   it('copies an address', async () => {

@@ -8,7 +8,8 @@ import (
 // configFileWithSettings is a config file's content with each setting of
 // values on one line, NAME=value; an empty value leaves the setting without a
 // line, so it has its default. Every other line stays byte for byte: the file
-// is the administrator's. A setting's line is replaced where it stands, also
+// is the administrator's. Only the platform's own header from an earlier
+// release is replaced (withCurrentHeader): it says that no page writes the file. A setting's line is replaced where it stands, also
 // one with an earlier name of the setting; a new line goes below the
 // setting's commented example, or to the end of the file.
 func configFileWithSettings(content string, values map[string]string) string {
@@ -18,7 +19,7 @@ func configFileWithSettings(content string, values map[string]string) string {
 	}
 	var lines []string
 	if content != "" {
-		lines = strings.Split(strings.TrimSuffix(strings.ReplaceAll(content, "\r\n", "\n"), "\n"), "\n")
+		lines = strings.Split(strings.TrimSuffix(withCurrentHeader(strings.ReplaceAll(content, "\r\n", "\n")), "\n"), "\n")
 	}
 	var kept []string
 	written := map[string]bool{}

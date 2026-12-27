@@ -122,6 +122,9 @@ func (o Operator) startUnderLock(ctx context.Context) (notApplied, err error) {
 	if err := o.Machine.PrepareInstalledReleaseDirectory(o.Layout); err != nil {
 		return nil, err
 	}
+	if err := o.Machine.PrepareSettingsRequestDirectories(o.Layout); err != nil {
+		return nil, err
+	}
 	// A start pulls an image the machine lacks, and a change to the
 	// machine's trusted-certificate-authorities folder applies from here on:
 	// the engine's certs.d files are written again first. The keeper's own
@@ -163,9 +166,13 @@ func notHealthyMessage(release string, err error, stack engine.Stack) string {
 		for _, name := range notHealthy.Names() {
 			hints = append(hints, stack.ServiceLogHint(name))
 		}
+		names := strings.Join(notHealthy.Names(), ", ")
+		if reason := engineReason(err); reason != "" {
+			names += " (" + errorreportsCrop(reason, 300) + ")"
+		}
 		return errorreportsCrop(fmt.Sprintf(
-			"The control plane %s did not become healthy within %s, because these services did not: %s. The other services keep running, and nothing was removed. Read why: %s. Fix the cause, then run sudo onprem-ai-ctl start again.",
-			release, words(HealthTimeout), strings.Join(notHealthy.Names(), ", "), strings.Join(hints, " ; ")), 1000)
+			"The control plane %s did not become healthy, because these services did not: %s. The other services keep running, and nothing was removed. Read why: %s. Fix the cause, then run sudo onprem-ai-ctl start again.",
+			release, names, strings.Join(hints, " ; ")), 1000)
 	}
 	text := err.Error()
 	if strings.Contains(text, "No such image") || strings.Contains(text, "image not known") || strings.Contains(text, "pull access denied") ||

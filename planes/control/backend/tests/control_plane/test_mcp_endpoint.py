@@ -99,13 +99,15 @@ async def _mcp_client(
     *,
     path: str = "/mcp",
     agent_address: tuple[str, int] = ("127.0.0.1", 123),
+    dialled_origin: str = "http://test",
 ) -> AsyncIterator[Client]:
     """An MCP client connected to the application, with the endpoint's session
     managers running for the connection's lifetime -- entered and left in the test's
     own task, as the application lifespan does in production (an anyio task group
     must be left in the task that entered it). ``path`` picks the view: ``/mcp``
     the hierarchical one, ``/mcp/flat`` the flat one. ``agent_address`` is the address
-    and port the agent's requests come from."""
+    and port the agent's requests come from, ``dialled_origin`` the scheme, host and
+    port it reaches the control plane at."""
     headers = (
         {"Authorization": f"Bearer {control_plane_api_key}"}
         if control_plane_api_key is not None
@@ -113,12 +115,12 @@ async def _mcp_client(
     )
     http_client = httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=main.fastapi_app, client=agent_address),
-        base_url="http://test",
+        base_url=dialled_origin,
         headers=headers,
     )
     async with main.run_mcp_session_manager():
         async with Client(
-            streamable_http_client(f"http://test{path}", http_client=http_client)
+            streamable_http_client(f"{dialled_origin}{path}", http_client=http_client)
         ) as client:
             yield client
 
@@ -773,6 +775,25 @@ async def test_a_valid_control_plane_api_key_lists_the_tools(harness) -> None:
 # ---------------------------------------------------------------------------
 # Where a tool call came from
 # ---------------------------------------------------------------------------
+
+
+async def test_a_tool_calls_answer_names_the_url_the_agent_dialled(harness) -> None:
+    """The route behind a tool runs in process, so its own Host header names this
+    process: a URL in the answer is on the address the agent's request came to."""
+    main, browser = harness
+    created = await browser.post(
+        "/api/v1/control-plane/api-keys/create",
+        json={"name": "key-manager", "scopes": ["control-plane-api-keys:write"]},
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+
+    async with _mcp_client(
+        main, created.json()["key"], dialled_origin="https://192.0.2.20:3443"
+    ) as client:
+        result = await client.call_tool("control_plane_read", {"operation": "api_keys_list"})
+
+    assert not result.is_error, _text_of(result)
+    assert json.loads(_text_of(result))["mcp_endpoint_url"] == "https://192.0.2.20:3443/mcp"
 
 
 async def test_an_audit_record_of_a_tool_call_carries_the_agents_address(harness) -> None:

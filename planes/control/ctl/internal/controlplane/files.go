@@ -490,6 +490,10 @@ type ComposeEnvironment struct {
 	// it open; 0 when the edge proxy's own service publishes the port still.
 	PreviousNodeConnectHTTPSPort    int
 	PreviousNodeConnectPortListener int
+	// PreviousAdminHTTPSPort is the port the web UI had before a change made in
+	// the web UI or through MCP, open until somebody has signed in on
+	// AdminHTTPSPort (admin_port.go). 0 when there is none.
+	PreviousAdminHTTPSPort int
 	// APIHTTPPort is the API's plain HTTP port; 0 while plain HTTP is off.
 	APIHTTPPort         int
 	UpdateJobExtraHosts string
@@ -557,6 +561,7 @@ CONTAINER_ENGINE_SOCKET=%s
 		{previousNodeConnectHTTPSPortVariable, e.PreviousNodeConnectHTTPSPort},
 		{previousNodeConnectPortListenerVariable, e.PreviousNodeConnectPortListener},
 		{"API_HTTP_PORT", e.APIHTTPPort},
+		{previousAdminHTTPSPortVariable, e.PreviousAdminHTTPSPort},
 	} {
 		// Written only when set: a service of the compose file runs when its
 		// variable has a value.
@@ -609,6 +614,7 @@ func (e *ComposeEnvironment) KeepMachineValues(previous map[string]string) {
 	e.PreviousNodeConnectHTTPSPort = portOr(previous[previousNodeConnectHTTPSPortVariable], 0)
 	e.PreviousNodeConnectPortListener = portOr(previous[previousNodeConnectPortListenerVariable], 0)
 	e.APIHTTPPort = portOr(previous["API_HTTP_PORT"], 0)
+	e.PreviousAdminHTTPSPort = portOr(previous[previousAdminHTTPSPortVariable], 0)
 	e.UpdateJobExtraHosts = previous["UPDATE_JOB_EXTRA_HOSTS"]
 	e.APITrustedProxies = previous["API_TRUSTED_PROXY_ADDRESSES"]
 	if e.APITrustedProxies == "" {

@@ -106,15 +106,20 @@ const runUsage = `Usage: onprem-ai-ctl run
     reported instead, and a service whose dependency is unhealthy is left alone;
   - a service that crashes again and again is reported;
   - after a change of the port inference nodes connect to, the port before is
-    closed once every inference node has moved (checked every 2 minutes).
+    closed once every inference node has moved (checked every 2 minutes);
+  - after a change of the web UI's port in the web UI or through MCP, the port
+    before is closed once somebody has signed in on the new one.
+  Every second it looks for a change of this machine's addresses and ports made
+  in the web UI or through MCP: it writes it into the config file and applies the
+  file. A change the control plane does not become healthy with is taken back.
+
   The first failed start of a service writes an error report (sudo onprem-ai-ctl
   error-reports list). After 3 starts in 15 minutes, it is started again only
   after 15 minutes, then once every hour, until it stays healthy.
 
   It downloads nothing, and a repair applies no edit of the config file. It does
-  nothing while an
-  update, install, start or stop runs, or while the control plane is stopped by
-  an operator. Every action is in the journal (journalctl -u
+  nothing while an update, install, start or stop runs, or while the control
+  plane is stopped by an operator. Every action is in the journal (journalctl -u
   onprem-ai-control-plane) and in sudo onprem-ai-ctl status.
 `
 
@@ -386,6 +391,8 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 	started := programFingerprint(program)
 	ticker := time.NewTicker(controlplane.KeeperRound)
 	defer ticker.Stop()
+	requests := time.NewTicker(controlplane.SettingsRequestInterval)
+	defer requests.Stop()
 	loop := keeperLoop{
 		keeper: &controlplane.Keeper{
 			Layout: environment.machine.layout, Machine: environment.machine.machine, Stack: environment.machine.stackOn(false),
@@ -393,8 +400,11 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 			Logger:   func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) },
 			Report:   func(failure controlplane.KeeperFailure) string { return keeperReport(environment, failure, stderr) },
 			Alive:    func() { notify("WATCHDOG=1") },
+			// The control plane looks for the record twice a second.
+			BeforeRequestedRestart: func() { time.Sleep(3 * time.Second) },
 		},
 		rounds:         ticker.C,
+		requests:       requests.C,
 		notify:         notify,
 		programChanged: func() bool { return programFingerprint(program) != started },
 	}
@@ -497,6 +507,9 @@ type keeperLoop struct {
 	keeper *controlplane.Keeper
 	// rounds delivers one value per round.
 	rounds <-chan time.Time
+	// requests delivers one value each time the keeper looks for a change of
+	// the settings from the web UI or MCP.
+	requests <-chan time.Time
 	// notify sends a line of systemd's notify protocol.
 	notify func(state string)
 	// programChanged answers whether the program file was replaced (an
@@ -506,27 +519,38 @@ type keeperLoop struct {
 }
 
 func (l keeperLoop) run(ctx context.Context) loopEnd {
-	if err := l.keeper.Start(ctx); err != nil {
+	if err := l.keeper.Start(ctx); err != nil && ctx.Err() != nil {
+		l.keeper.Log("The start was not finished, because %s is being stopped: %v", controlplane.KeeperUnitName, err)
+	} else if err != nil {
 		// The keeper keeps going: a stack that did not come up is what its
 		// rounds repair. The report names the reason.
 		l.keeper.Fail(controlplane.KeeperFailure{Service: controlplane.StackService, Code: "control-plane-not-started",
 			Message: fmt.Sprintf("The control plane did not start when %s started (%v). It is checked again every %s; sudo onprem-ai-ctl status shows its services.",
 				controlplane.KeeperUnitName, err, "30 seconds")})
 	}
+	l.keeper.AnswerSettings()
 	l.notify("READY=1")
 	for {
+		requested := false
 		select {
 		case <-ctx.Done():
 			l.notify("STOPPING=1")
 			return loopStopped
+		case <-l.requests:
+			requested = true
 		case <-l.rounds:
 		}
 		if l.programChanged() {
 			l.keeper.Log("onprem-ai-ctl was replaced by an update; %s starts the new program.", controlplane.KeeperUnitName)
 			return loopProgramChanged
 		}
+		if requested {
+			l.keeper.TakeSettingsRequest(ctx)
+			continue
+		}
 		// Round reports its own failures; the error is only for the tests.
 		_, _ = l.keeper.Round(ctx)
+		l.keeper.AnswerSettings()
 		l.notify("WATCHDOG=1")
 	}
 }

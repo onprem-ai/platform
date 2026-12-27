@@ -216,7 +216,8 @@ def process_architecture() -> str | None:
 
 
 def new_machine_row_values(current_time: datetime) -> dict[str, object]:
-    """The row of this machine when it registers for the first time."""
+    """The row of this machine when it registers for the first time. Its detector's answer
+    replaces the hostname, which is this process's container's here."""
     return {
         "control_plane_node_id": settings.control_plane_node_id,
         "hostname": socket.gethostname(),
@@ -233,6 +234,7 @@ def _detection_changed(machine: ControlPlaneNodeRow, detection: LanAddressDetect
         machine.lan_address_reported_at is None
         or machine.lan_address_detected != detection.lan_address
         or machine.other_lan_addresses_detected != detection.other_lan_addresses
+        or (detection.hostname is not None and machine.hostname != detection.hostname)
         or machine.lan_address_detection_unavailable_reason
         != stored_detection_reason(detection)
         or (detection.detector_answered and machine.api_http_port != detection.api_http_port)
@@ -256,7 +258,6 @@ class ControlPlaneInstanceRegistry:
                 control_plane_node = ControlPlaneNodeRow(**new_machine_row_values(current_time))
                 database_session.add(control_plane_node)
             else:
-                control_plane_node.hostname = socket.gethostname()
                 control_plane_node.last_registered_at = current_time
                 # The config file is the one home of the machine's addresses and
                 # ports: every start reports the ones it gives now.

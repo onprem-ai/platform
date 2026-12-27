@@ -225,6 +225,9 @@ func (u *Updater) Update(ctx context.Context, request UpdateRequest) (err error)
 	if err := u.Machine.PrepareInstalledReleaseDirectory(u.Layout); err != nil {
 		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf("The update did not start: %v. Nothing was changed. Report this message.", err))
 	}
+	if err := u.Machine.PrepareSettingsRequestDirectories(u.Layout); err != nil {
+		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf("The update did not start: %v. Nothing was changed. Report this message.", err))
+	}
 	u.removeFinishedJobs(ctx)
 	return u.carryOut(ctx)
 }

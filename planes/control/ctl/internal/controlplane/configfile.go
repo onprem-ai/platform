@@ -106,6 +106,9 @@ type AdministratorConfig struct {
 	// Renamed names each line with a setting's earlier name, and the name to
 	// write in its place. The line works as it is.
 	Renamed []string
+	// adminPortBefore is what applying the file does with the port that the web
+	// UI had before.
+	adminPortBefore adminPortBefore
 }
 
 // Value is the file's value for name and whether it sets it.
@@ -411,8 +414,11 @@ func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment) err
 		return &ConfigFileError{Path: s.Path, Mistakes: []string{s.atLine("NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT") + mistake}}
 	}
 	*environment = withPorts
-	environment.AdminHTTPSPort = s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	*environment = environment.withAdminPort(s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort), s.adminPortBefore)
 	environment.APIHTTPPort = s.apiHTTPPort()
+	if slices.Contains([]int{environment.APIHTTPSPort, environment.NodeConnectHTTPSPort, environment.APIHTTPPort}, environment.PreviousAdminHTTPSPort) {
+		environment.PreviousAdminHTTPSPort = 0
+	}
 	environment.SoftwareReleaseURL = DefaultSoftwareReleaseURL
 	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
 		environment.SoftwareReleaseURL = strings.TrimRight(value, "/")

@@ -61,6 +61,9 @@ func (e ComposeEnvironment) PublishedPorts() []int {
 	if e.APIHTTPPort != 0 {
 		ports = append(ports, e.APIHTTPPort)
 	}
+	if e.PreviousAdminHTTPSPort != 0 {
+		ports = append(ports, e.PreviousAdminHTTPSPort)
+	}
 	return ports
 }
 
@@ -131,9 +134,20 @@ func (s AdministratorConfig) portMistakes(machine Machine, before ComposeEnviron
 	if mistake != "" {
 		return []string{s.atLine("NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT") + mistake}
 	}
-	after.AdminHTTPSPort = s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	after = after.withAdminPort(s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort), s.adminPortBefore)
 	after.APIHTTPPort = s.apiHTTPPort()
 	var mistakes []string
+	for _, setting := range []struct {
+		name string
+		port int
+	}{{"API_HTTPS_PORT", after.APIHTTPSPort}, {"NODE_CONNECT_HTTPS_PORT", after.NodeConnectHTTPSPort}, {"API_HTTP_PORT", after.APIHTTPPort}} {
+		// A person on the machine takes the port: only a change made in the web
+		// UI or through MCP could lock its own user out.
+		if s.adminPortBefore == openAdminPortBefore && setting.port != 0 && setting.port == after.PreviousAdminHTTPSPort {
+			mistakes = append(mistakes, fmt.Sprintf("%s%s cannot be %d now: this port stays open for the web UI until somebody has signed in on port %d. Do that first, or give another port",
+				s.atLine(setting.name), setting.name, setting.port, after.AdminHTTPSPort))
+		}
+	}
 	for _, setting := range []struct {
 		name string
 		port int
@@ -348,13 +362,17 @@ func (e ComposeEnvironment) apiPorts() []int {
 }
 
 // portChangeWords is what a start says about the ports it changed: what moves by
-// itself, what stays open until when, and what the administrator must do.
+// itself, what stays open until when, and what the administrator must do. change
+// is nil in a text that is read later too.
 func portChangeWords(before, after ComposeEnvironment, change *NodePortChange) []string {
 	var lines []string
 	if after.NodePort() != before.NodePort() {
-		lines = append(lines, fmt.Sprintf("The port for inference nodes is %d now. Port %d stays open for them until every one has moved.",
-			after.NodePort(), after.PreviousNodeConnectHTTPSPort))
-		if change != nil {
+		if change == nil {
+			lines = append(lines, fmt.Sprintf("The port for inference nodes is %d now. Port %d closes by itself when every one has moved.",
+				after.NodePort(), after.PreviousNodeConnectHTTPSPort))
+		} else {
+			lines = append(lines, fmt.Sprintf("The port for inference nodes is %d now. Port %d stays open for them until every one has moved.",
+				after.NodePort(), after.PreviousNodeConnectHTTPSPort))
 			lines = append(lines, change.Lines(10)...)
 		}
 	}
@@ -370,7 +388,7 @@ func portChangeWords(before, after ComposeEnvironment, change *NodePortChange) [
 			lines = append(lines, fmt.Sprintf("The API is on port %d, and no longer on port %d: change the base URL of every API client that uses port %d.", after.APIHTTPSPort, port, port))
 		}
 	}
-	return append(lines, apiHTTPPortWords(before, after)...)
+	return append(append(lines, apiHTTPPortWords(before, after)...), adminPortWords(before, after)...)
 }
 
 // followPorts finishes a start that became healthy and may have changed the ports: the machine's
@@ -384,7 +402,11 @@ func (i Installer) followPorts(ctx context.Context, generated GeneratedSettings)
 	i.Engine = after.ContainerEngine
 	err := i.OpenPublishedPorts(ctx, i.Firewall, after.PublishedPorts())
 	err = errors.Join(err, i.closeUnusedPorts(ctx, i.Firewall, after.PublishedPorts()))
-	for _, line := range portChangeWords(before, after, readNodePortChange(ctx, i.Stack, after)) {
+	var change *NodePortChange
+	if !i.SaysOnlyWhatLasts {
+		change = readNodePortChange(ctx, i.Stack, after)
+	}
+	for _, line := range portChangeWords(before, after, change) {
 		i.say("%s", line)
 	}
 	return err

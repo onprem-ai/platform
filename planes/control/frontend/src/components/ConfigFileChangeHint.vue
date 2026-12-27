@@ -2,8 +2,8 @@
 <template>
   <div class="space-y-2">
     <p class="text-xs text-muted-foreground">
-      Change it on the machine itself: set {{ settings }} in
-      <code class="select-text break-all">/etc/onprem-ai/control-plane/config.env</code>, then run:
+      Change it under Network settings on this page, or on the machine itself: set {{ settings }} in
+      <code class="select-text break-words">/etc/onprem-ai/control-plane/config.env</code>, then run:
     </p>
     <CopyValueField
       value="sudo onprem-ai-ctl config apply"

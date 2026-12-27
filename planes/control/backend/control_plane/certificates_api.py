@@ -103,7 +103,7 @@ from control_plane.public_certificates import (
     uncovered_detected_address_warning,
     validate_public_certificate,
 )
-from control_plane.request_identity import AuthenticationMethod
+from control_plane.request_identity import AuthenticationMethod, origin_of
 from control_plane.schemas import User
 from control_plane.trusted_certificate_authorities import (
     TrustedCertificateAuthority,
@@ -1066,11 +1066,12 @@ class PublicCertificateChangeResponse(BaseModel):
 
 
 def browser_address(request: Request) -> str | None:
-    """The host the administrator's browser reached the control plane on, from the
-    request's Host header, without its port."""
-    host = request.headers.get("host")
-    if not host:
+    """The host the administrator's browser, or the agent, reached the control plane on,
+    without its port."""
+    origin = origin_of(request)
+    if origin is None:
         return None
+    host = origin.split("://", 1)[1]
     if host.startswith("["):
         return host[1:].split("]", 1)[0]
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host

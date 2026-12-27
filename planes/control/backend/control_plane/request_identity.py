@@ -68,11 +68,15 @@ class AuthenticationOutcome(StrEnum):
 
 class McpToolCall:
     """The agent request a tool call's route call is made for: where the agent's request
-    came from, and whether it came through the MCP endpoint (``/mcp``, ``/mcp/flat``) or
-    from the built-in DevOps agent, which calls the tools in process."""
+    came from, the origin it reached this control plane at, and whether it came through
+    the MCP endpoint (``/mcp``, ``/mcp/flat``) or from the built-in DevOps agent, which
+    calls the tools in process."""
 
-    def __init__(self, source_address: str | None, *, through_mcp_endpoint: bool) -> None:
+    def __init__(
+        self, source_address: str | None, *, origin: str | None, through_mcp_endpoint: bool
+    ) -> None:
         self.source_address = source_address
+        self.origin = origin
         self.through_mcp_endpoint = through_mcp_endpoint
 
 
@@ -80,13 +84,15 @@ _mcp_tool_call: ContextVar[McpToolCall | None] = ContextVar("mcp_tool_call", def
 
 
 @contextmanager
-def mcp_tool_call(source_address: str | None, *, through_mcp_endpoint: bool) -> Iterator[None]:
+def mcp_tool_call(
+    source_address: str | None, *, origin: str | None, through_mcp_endpoint: bool
+) -> Iterator[None]:
     """Mark the route calls made inside this block as an MCP tool call's.
 
     ``through_mcp_endpoint`` is True for a tool call an agent made through the MCP
     endpoint, False for one the built-in DevOps agent made in process."""
     token = _mcp_tool_call.set(
-        McpToolCall(source_address, through_mcp_endpoint=through_mcp_endpoint)
+        McpToolCall(source_address, origin=origin, through_mcp_endpoint=through_mcp_endpoint)
     )
     try:
         yield
@@ -115,6 +121,25 @@ def source_address_of(request: Request) -> str | None:
     if tool_call is not None:
         return tool_call.source_address
     return request.client.host if request.client else None
+
+
+def origin_from_headers(host: str | None, forwarded_proto: str | None, scheme: str) -> str | None:
+    """``https://host:port`` as the caller dialled it, or None without a Host header: no
+    guess at an address. The scheme is the one the edge proxy states
+    (``X-Forwarded-Proto``), else the connection's own."""
+    return f"{forwarded_proto or scheme}://{host}" if host else None
+
+
+def origin_of(request: Request) -> str | None:
+    """The origin the caller reached this control plane at: for an MCP tool call, the one
+    of the agent's own request (the route call runs in process, so its own Host header
+    names this process); otherwise the request's. None when it is not known."""
+    tool_call = _mcp_tool_call.get()
+    if tool_call is not None:
+        return tool_call.origin
+    return origin_from_headers(
+        request.headers.get("host"), request.headers.get("x-forwarded-proto"), request.url.scheme
+    )
 
 
 def _state_of(scope: Scope) -> dict[str, Any]:

@@ -58,6 +58,7 @@ from control_plane.models import ControlPlaneNodeRow, ControlPlaneSettingsRow, I
 from control_plane.outbound_http import AsyncHttpClient, external_http_client
 from control_plane.outbound_proxy import operator_proxy_settings, redacted_proxy_address
 from control_plane.redaction import redact_text
+from control_plane.request_identity import source_address_of
 from control_plane.stored_moments import as_utc
 from control_plane.schemas import User
 from control_plane.smoke_test_failures import (
@@ -594,6 +595,7 @@ async def finish_inference_node_endpoint_change(
             "inference_nodes_left_behind": [node.display_name for node in left_behind],
         },
         outcome="succeeded",
+        client_ip=source_address_of(request),
     )
     await session.commit()
     await announce_desired_state_change_to_every_inference_node(request, session)

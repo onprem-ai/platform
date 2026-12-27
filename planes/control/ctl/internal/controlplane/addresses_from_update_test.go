@@ -3,6 +3,8 @@ package controlplane
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -263,5 +265,31 @@ func TestAnUpdateNamesTheEditsItDoesNotApply(t *testing.T) {
 	}
 	if compose := machine.read(t, updater.Layout.EnvironmentFile()); !strings.Contains(compose, "\nADMIN_HTTPS_PORT=3443\n") {
 		t.Errorf("the update applied the edit:\n%s", compose)
+	}
+}
+
+// The header of a file that an earlier release wrote says that no page writes
+// the file, and names a command that is gone. Whoever writes a line replaces it.
+func TestAWrittenLineReplacesTheHeaderOfAnEarlierRelease(t *testing.T) {
+	for _, release := range []string{"5.7.0", "5.8.1"} {
+		header, err := os.ReadFile(filepath.Join("testdata", "config-file-headers", release+".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const lines = "# ___probe___ my own comment\nAPI_HTTPS_PORT=8443\nLOGIN_METHODS=oidc\n"
+		values := map[string]string{"API_HTTPS_PORT": "9443"}
+		want := configFileHeader + strings.Replace(lines, "8443", "9443", 1)
+		if got := configFileWithSettings(string(header)+lines, values); got != want {
+			t.Errorf("%s: got:\n%s", release, got)
+		}
+		windows := strings.ReplaceAll(string(header)+lines, "\n", "\r\n")
+		if got := configFileWithSettings(windows, values); got != strings.ReplaceAll(want, "\n", "\r\n") {
+			t.Errorf("%s with Windows line ends: got:\n%q", release, got)
+		}
+		// A header somebody edited is the administrator's text.
+		edited := strings.Replace(string(header), "# To change a setting", "# ___probe___ ask the network team first\n# To change a setting", 1)
+		if got := configFileWithSettings(edited+lines, values); got != edited+strings.Replace(lines, "8443", "9443", 1) {
+			t.Errorf("%s, edited: got:\n%s", release, got)
+		}
 	}
 }

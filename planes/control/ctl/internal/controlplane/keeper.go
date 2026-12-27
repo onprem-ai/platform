@@ -199,12 +199,19 @@ type Keeper struct {
 	// Firewall lets the published ports in where the engine does not; nil
 	// leaves the machine's firewall alone.
 	Firewall Firewall
+	// BeforeRequestedRestart is called once a change from the web UI or MCP is
+	// recorded as begun and before the services restart on it, so the person or
+	// agent still gets an answer through them. nil does not wait.
+	BeforeRequestedRestart func()
 
 	state  *KeeperState
 	loaded bool
 	// nextNodePortCheck is when the port inference nodes used before a change
 	// is looked at again.
 	nextNodePortCheck time.Time
+	// unreadableRequest is why the last settings request could not be read, so
+	// it is said once.
+	unreadableRequest string
 }
 
 // KeeperFailure is one failure the keeper reports: a service it could not keep
@@ -381,6 +388,9 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	if err := k.Machine.PrepareInstalledReleaseDirectory(k.Layout); err != nil {
 		return err
 	}
+	if err := k.Machine.PrepareSettingsRequestDirectories(k.Layout); err != nil {
+		return err
+	}
 	// The update job cannot write the config file: the keeper of the release it
 	// installed does, here.
 	k.Machine.writeWaitingAddresses(k.Layout, k.log)
@@ -419,14 +429,7 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 		}
 	}
 	k.log("Starting the control plane %s.", release)
-	start := settingsStart{
-		installer: k.installer(),
-		start: func(context.Context) error {
-			return k.call(KeeperCallTimeout, func(ctx context.Context) error {
-				return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
-			})
-		},
-	}
+	start := k.settingsStart(ctx)
 	notHealthy, err := start.run(context.WithoutCancel(ctx), generated)
 	if err != nil {
 		return fmt.Errorf("the control plane %s did not become healthy: %w", release, err)
@@ -443,6 +446,19 @@ func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	}
 	k.log("The control plane %s is running.", release)
 	return nil
+}
+
+// settingsStart starts with the settings while ctx, the keeper's own, is not done.
+func (k *Keeper) settingsStart(ctx context.Context) settingsStart {
+	return settingsStart{
+		installer: k.installer(),
+		stopped:   func() bool { return ctx.Err() != nil },
+		start: func(context.Context) error {
+			return k.call(KeeperCallTimeout, func(ctx context.Context) error {
+				return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
+			})
+		},
+	}
 }
 
 func (k *Keeper) installer() Installer {
@@ -630,6 +646,7 @@ func (k *Keeper) Round(ctx context.Context) (KeeperState, error) {
 		return service.Service == "backend" && serviceView{ServiceState: service}.healthy()
 	}) {
 		k.followNodePortChange(now)
+		k.followAdminPortChange()
 	}
 	state.Recent = recentRepairs(state.Recent, now)
 	return *state, nil

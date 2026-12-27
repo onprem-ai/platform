@@ -32,11 +32,11 @@ export const PLAIN_HTTP_ADDRESSES_LABEL = 'Plain HTTP (not encrypted)'
 
 /** Why a machine shows no plain HTTP address. */
 export const NO_PLAIN_HTTP_REASON =
-  'Plain HTTP is off on this machine. It is for API clients that cannot use HTTPS: API keys, prompts and answers cross the network without encryption. To switch it on, set API_TLS_MODE=allow-http in /etc/onprem-ai/control-plane/config.env on the machine, then run: sudo onprem-ai-ctl config apply'
+  'Plain HTTP is off on this machine. It is for API clients that cannot use HTTPS: API keys, prompts and answers cross the network without encryption. An administrator switches it on under Configuration → Network → Network settings.'
 
 /** Why a machine shows no API address. */
 export const NO_API_ADDRESS_REASON =
-  'No API address is set on this machine: API clients use its LAN addresses. Set API_ADDRESS in /etc/onprem-ai/control-plane/config.env on the machine, then run: sudo onprem-ai-ctl config apply'
+  'No API address is set on this machine: API clients use its LAN addresses. An administrator sets one under Configuration → Network → Network settings.'
 
 /** What an example shows in place of the URL while there is none: visibly not an
  * address, never a guessed one. */
@@ -97,8 +97,11 @@ let inFlight: Promise<void> | null = null
 
 /** Load once per browser page load; concurrent callers share one request. */
 function refresh(): Promise<void> {
+  return endpoints.value !== null && inFlight === null ? Promise.resolve() : load()
+}
+
+function load(): Promise<void> {
   if (inFlight !== null) return inFlight
-  if (endpoints.value !== null) return Promise.resolve()
   loading.value = true
   inFlight = (async () => {
     error.value = null
@@ -118,6 +121,13 @@ function refresh(): Promise<void> {
     }
   })()
   return inFlight
+}
+
+/** Ask again after a machine's addresses or ports changed. The last answer stays until the
+ * new one is there. */
+async function reload(): Promise<void> {
+  await inFlight
+  await load()
 }
 
 /** Every machine's URLs; null until the control plane answered. */
@@ -170,6 +180,7 @@ export function useApiGatewayEndpoints() {
     loading,
     error,
     refresh,
+    reload,
   }
 }
 

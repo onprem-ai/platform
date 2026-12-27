@@ -1,8 +1,11 @@
 package controlplane
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -23,12 +26,38 @@ const configFileHeader = `# /etc/onprem-ai/control-plane/config.env
 #     sudo onprem-ai-ctl config check    what would change, without changing it
 #     sudo onprem-ai-ctl config show     the settings in effect
 #
+# The web UI (Configuration, Network) and MCP change the addresses and ports in
+# this file too: they write their lines and leave every other line as it is.
+# When the file has edits that are not applied, they ask first, because the
+# change applies these too. A tool that writes this file on its own (Ansible)
+# writes its values over them.
+#
 # Every setting, with its explanation and an example line to copy, is in
 #     /etc/onprem-ai/control-plane/config-help.env
 #
 # Format: NAME=value, one per line. A line that starts with "#" is a comment.
 # Owner root, mode 0600: the proxy address can hold a password.
 `
+
+// earlierConfigFileHeaders are the SHA-256 digests of the headers that earlier
+// releases wrote (testdata/config-file-headers): 5.7.0 to 5.8.0, and 5.8.1 to
+// 5.10.8. Each ends with the same line as configFileHeader.
+var earlierConfigFileHeaders = []string{
+	"9c3eb19c1eb0f032c57af7b28214bd297919b54feb81473f2d0b672040c7efd0",
+	"b7ab1c963d5e44bec83b4d82ae9e1e988bee4fbcb7ae337c4c3d6c87029630a3",
+}
+
+// withCurrentHeader is a config file's content with this release's header in
+// place of an earlier release's. A header that somebody edited stays.
+func withCurrentHeader(content string) string {
+	const last = "# Owner root, mode 0600: the proxy address can hold a password.\n"
+	start, rest, found := strings.Cut(content, last)
+	digest := sha256.Sum256([]byte(start + last))
+	if !found || !slices.Contains(earlierConfigFileHeaders, hex.EncodeToString(digest[:])) {
+		return content
+	}
+	return configFileHeader + rest
+}
 
 // configHelpHeader opens config-help.env: every setting as a commented
 // example. Nothing reads the file; each release writes it again.
@@ -43,7 +72,8 @@ const configHelpHeader = `# /etc/onprem-ai/control-plane/config-help.env
 # remove the "#", give it your value, then run:
 #     sudo onprem-ai-ctl config apply
 # A setting that is not in config.env has its default. Settings that are not
-# listed here are chosen on the control plane's Configuration page.
+# listed here are chosen on the control plane's Configuration page. The addresses
+# and ports can be changed there too: it writes them into config.env.
 #
 # config apply checks the whole file first. A file with a mistake changes
 # nothing: the control plane keeps running with the settings it had, and the

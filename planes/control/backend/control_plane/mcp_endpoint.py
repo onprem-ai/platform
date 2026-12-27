@@ -132,7 +132,7 @@ from control_plane.jmespath_selection import (
 )
 from control_plane.outbound_http import AsyncHttpClient
 from control_plane.permissions import Permission
-from control_plane.request_identity import mark_unauthenticated, mcp_tool_call
+from control_plane.request_identity import mark_unauthenticated, mcp_tool_call, origin_of
 from control_plane.short_rows import SHORT_ROWS_KEY
 from control_plane.text_sections import (
     LONG_ANSWER_CHARACTERS,
@@ -1641,7 +1641,8 @@ class ControlPlaneMcpServer:
         tool_arguments = params.arguments or {}
         client = getattr(context.request, "client", None)
         client_ip = getattr(client, "host", None)
-        with mcp_tool_call(client_ip, through_mcp_endpoint=True):
+        origin = origin_of(context.request) if context.request is not None else None
+        with mcp_tool_call(client_ip, origin=origin, through_mcp_endpoint=True):
             try:
                 return await self._call_tool_as(context, params, tool_arguments)
             except Exception as error:  # noqa: BLE001 -- the endpoint's boundary: reported and answered

@@ -325,7 +325,7 @@ class TestTheMcpTriggerKind:
 
         engine, sessions = await create_sqlite_sessions(tmp_path / "audit-mcp.sqlite")
         try:
-            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+            with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
                 row = await _one_record(sessions)
                 async with sessions() as session:
                     returned = await record_audit(
@@ -350,7 +350,7 @@ class TestTheMcpTriggerKind:
 
         engine, sessions = await create_sqlite_sessions(tmp_path / "audit-devops.sqlite")
         try:
-            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=False):
+            with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=False):
                 row = await _one_record(sessions)
             assert row.trigger_kind == "api"
         finally:
@@ -370,7 +370,7 @@ class TestTheMcpTriggerKind:
 
         engine, sessions = await create_sqlite_sessions(tmp_path / "audit-kinds.sqlite")
         try:
-            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+            with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
                 internal = await _one_record(
                     sessions,
                     trigger=AuditTrigger(
@@ -392,7 +392,7 @@ class TestTheMcpTriggerKind:
 
         engine, sessions = await create_sqlite_sessions(tmp_path / "audit-refusal.sqlite")
         try:
-            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+            with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
                 record = await record_refusal(
                     sessions,
                     action="inference-service.deploy",
@@ -410,7 +410,7 @@ class TestTheMcpTriggerKind:
 
         engine, sessions = await create_sqlite_sessions(tmp_path / "audit-filter.sqlite")
         try:
-            with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+            with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
                 through_mcp = await _one_record(sessions)
             await _one_record(sessions)
             administrator = account("admin", Role.ADMINISTRATOR, user_id=uuid.uuid4())

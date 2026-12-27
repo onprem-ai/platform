@@ -49,7 +49,7 @@ func (o Operator) Apply(ctx context.Context) (ApplyResult, error) {
 		return ApplyResult{}, err
 	}
 	defer lock.Release()
-	generated, err := o.Machine.GenerateFromAdministratorConfig(o.Layout, true, o.say)
+	generated, err := o.Machine.generate(o.Layout, true, closeAdminPortBefore, o.say)
 	if err != nil {
 		return ApplyResult{}, ConfigFileRefusal(err)
 	}
@@ -106,7 +106,19 @@ type settingsStart struct {
 	installer Installer
 	// start starts every service and waits until each is healthy.
 	start func(ctx context.Context) error
+	// requested says that the settings come from the web UI or MCP, whose user
+	// has no config file at hand.
+	requested bool
+	// stopped says that the program itself is being stopped. Its service manager
+	// ends what it runs too, so a start that fails then says nothing about the
+	// settings. nil is never.
+	stopped func() bool
 }
+
+// errStopped is a start that ended because the program is being stopped. The
+// generated files are the ones before, so the next start applies the settings
+// again, and can go back.
+var errStopped = errors.New("onprem-ai-ctl was stopped before the control plane had started")
 
 func (o Operator) settingsStart() settingsStart {
 	return settingsStart{
@@ -138,6 +150,10 @@ func (s settingsStart) run(ctx context.Context, generated GeneratedSettings) (no
 	} else {
 		why = notHealthyMessage(release, startErr, stack)
 	}
+	interrupted := s.stopped != nil && s.stopped()
+	if !generated.Changed && interrupted {
+		return nil, errStopped
+	}
 	if !generated.Changed {
 		return nil, notHealthyFailure(why, startErr)
 	}
@@ -145,17 +161,26 @@ func (s settingsStart) run(ctx context.Context, generated GeneratedSettings) (no
 		return nil, Unexpected("settings-not-put-back", fmt.Sprintf(
 			"The control plane did not become healthy with the new settings (%v), and the previous settings could not be put back (%v). Report this message.", startErr, err))
 	}
+	if interrupted {
+		return nil, errStopped
+	}
 	s.installer.say("The control plane did not become healthy with the new settings: starting it with the previous settings")
 	if err := s.start(ctx); err != nil {
 		return nil, notHealthyFailure(notHealthyMessage(release, err, stack), err)
 	}
-	return settingsDoNotWork(layout, startErr), nil
+	return s.settingsDoNotWork(startErr), nil
 }
 
 // settingsDoNotWork is the failure of settings the control plane did not become
 // healthy with. Its cause is each service's own reason: going back replaces the
 // container, and its log with it.
-func settingsDoNotWork(layout Layout, startErr error) *Failure {
+func (s settingsStart) settingsDoNotWork(startErr error) *Failure {
+	what := fmt.Sprintf("The settings in %s were not applied: the control plane did not become healthy with them. It runs with the settings it had before.", s.installer.Layout.AdministratorConfigFile())
+	fix := []string{"Correct what the cause names", "Run sudo onprem-ai-ctl config apply"}
+	if s.requested {
+		what = "The settings were not changed: the control plane did not become healthy with them. It runs with the settings it had before."
+		fix = []string{"Correct what the cause names", "Change the settings again"}
+	}
 	var causes []string
 	var notHealthy *engine.NotHealthyError
 	if errors.As(startErr, &notHealthy) {
@@ -163,10 +188,14 @@ func settingsDoNotWork(layout Layout, startErr error) *Failure {
 		for _, file := range notHealthy.Diagnostics {
 			logs[file.Name] = file.Text
 		}
-		names := notHealthy.Names()
+		names, engineSays := notHealthy.Names(), engineReason(startErr)
 		for _, name := range names[:min(3, len(names))] {
 			cause := "the service " + name + " failed"
-			if reason := serviceReason(logs["service-"+name+".log"]); reason != "" {
+			reason := serviceReason(logs["service-"+name+".log"])
+			if reason == "" && engineSays != "" {
+				cause, reason = "the service "+name+" did not start", engineSays
+			}
+			if reason != "" {
 				cause += ": " + errorreports.RedactText(reason, 450/min(3, len(names)))
 			}
 			causes = append(causes, cause)
@@ -179,9 +208,9 @@ func settingsDoNotWork(layout Layout, startErr error) *Failure {
 		causes = strings.Split(errorreports.RedactText(strings.TrimSpace(startErr.Error()), 500), "\n")
 	}
 	failure := ExpectedAndReportedLayout("control-plane-not-healthy", OperatorMessage{
-		What:  fmt.Sprintf("The settings in %s were not applied: the control plane did not become healthy with them. It runs with the settings it had before.", layout.AdministratorConfigFile()),
+		What:  what,
 		Cause: causes,
-		Fix:   []string{"Correct what the cause names", "Run sudo onprem-ai-ctl config apply"},
+		Fix:   fix,
 	})
 	failure.Diagnostics = notHealthyDiagnostics(startErr)
 	return failure
@@ -191,6 +220,30 @@ var (
 	logTimePattern   = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\S+ ?`)
 	exceptionPattern = regexp.MustCompile(`^(?:\w+\.)*\w*(?:Error|Exception): (.+)$`)
 )
+
+var (
+	engineRefusalPattern = regexp.MustCompile(`(?m)^.*Error response from daemon: (.+)$`)
+	usedPortPattern      = regexp.MustCompile(`:(\d+)(?:/tcp)?(?:: bind)?(?:: address already in use| failed: port is already allocated)`)
+)
+
+// engineReason is why the engine could not start a container. Such a container
+// writes no log, so nothing else says it. Empty when a container started and
+// then failed: its own log has the reason.
+func engineReason(err error) string {
+	var notHealthy *engine.NotHealthyError
+	if !errors.As(err, &notHealthy) {
+		return ""
+	}
+	refusals := engineRefusalPattern.FindAllStringSubmatch(notHealthy.Err.Error(), -1)
+	if len(refusals) == 0 {
+		return ""
+	}
+	reason := strings.TrimSpace(refusals[len(refusals)-1][1])
+	if port := usedPortPattern.FindStringSubmatch(reason); port != nil {
+		return "port " + port[1] + " is in use: another program on this machine listens on it"
+	}
+	return reason
+}
 
 // serviceReason is why a service ended, from its log: the message of the last
 // exception (the web server under the control plane writes a line of its own

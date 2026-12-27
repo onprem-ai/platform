@@ -181,6 +181,9 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/config/license-key GET",
         "/api/config/system GET",
         "/api/config/inference-node-endpoints GET",
+        # The addresses and ports of every control-plane machine; the change is the
+        # administrator's.
+        "/api/config/network-settings",
         "/api/config/error-reports GET",
         "/api/config/test-request-failures GET",
         # Added with the replica benchmark image setting: an Operator reads settings;

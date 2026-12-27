@@ -5,6 +5,7 @@ this release yet, and its addresses are still to be taken into its config file."
 import importlib.util
 from pathlib import Path
 
+import pytest
 import sqlalchemy as sa
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
@@ -21,6 +22,19 @@ ADDED = {
     "admin_address",
     "admin_https_port",
     "api_http_port",
+    "config_file_reported_at",
+    "config_file_lines",
+    "config_file_mistakes",
+    "config_file_edits_not_applied",
+    "previous_admin_https_port",
+    "settings_change_id",
+    "settings_change_requested_at",
+    "settings_change_lines",
+    "settings_change_also_apply_edits",
+    "settings_change_state",
+    "settings_change_message",
+    "settings_change_error_report_id",
+    "settings_change_ended_at",
 }
 
 
@@ -67,6 +81,11 @@ def test_a_machine_keeps_its_row_and_has_reported_nothing_yet() -> None:
             "api_http_port "
             "FROM control_plane_nodes"
         ).tuples().all() == [("198.51.100.7", None, None, None, None, None, None, None)]
+        connection.exec_driver_sql("UPDATE control_plane_nodes SET settings_change_state = 'taken-back'")
+        with pytest.raises(sa.exc.IntegrityError):
+            connection.exec_driver_sql(
+                "UPDATE control_plane_nodes SET settings_change_state = '___probe___'"
+            )
 
 
 def test_the_downgrade_removes_only_the_added_columns() -> None:

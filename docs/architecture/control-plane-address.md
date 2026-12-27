@@ -50,9 +50,11 @@ node (below, The ports of one edge proxy).
 A machine reads its config file at every start and reports what it runs with into its own
 row of `control_plane_nodes` (`record_config_file_addresses`): `control_plane_address_mode`
 and `control_plane_address`, `node_connect_https_port` (the port inference nodes dial),
-`api_address`, `api_https_port`, `admin_address` and `admin_https_port`. So any control-plane backend instance answers for every machine, and
-the file stays the only home of the setting: no page and no API route changes it
-(`docs/architecture/installation.md`, Where a setting lives).
+`api_address`, `api_https_port`, `admin_address` and `admin_https_port`. So any
+control-plane backend instance answers for every machine, and the file stays the only home
+of the setting (`docs/architecture/installation.md`, Where a setting lives): a change
+through the web UI, the API or MCP writes the file on the machine (below, Changing the
+settings through the web UI or MCP).
 
 The address in effect, and where it came from (`manual` or `machine-lan-address`), is
 decided in one place (`control_plane/control_plane_address.py`).
@@ -143,8 +145,9 @@ control-plane backend instance builds the same desired state.
 Who moves a machine's address:
 
 - **`onprem-ai-ctl config apply`** on that machine, or its next start, after an edit of
-  `NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT` or `API_HTTPS_PORT`: the machine starts
-  with the new address and port, adds its endpoint row and announces it.
+  `NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT` or `API_HTTPS_PORT`, or a change of them
+  through the web UI or MCP: the machine starts with the new address and port, adds its
+  endpoint row and announces it.
 - **The heartbeat** of every control-plane backend instance (every 10 seconds): reports
   the machine's detected LAN address, reads its address in effect again, so a detected
   address that changed (a new DHCP lease, a moved machine) gets its row and is
@@ -271,6 +274,7 @@ without TLS; the compose file decides which of them the machine publishes:
 | `edge-node-connect-port` | `NODE_CONNECT_HTTPS_PORT` to 444 | with a port of its own for inference nodes |
 | `edge-previous-node-connect-port` | the previous port, to 443 when it was the API's port and to 444 when it was a port of its own | while a change keeps it open |
 | `edge-api-http-port` | `API_HTTP_PORT` to 8080 | with `API_TLS_MODE=allow-http` |
+| `edge-previous-admin-port` | the previous port of the web UI, to 3444 | after a change of `ADMIN_HTTPS_PORT` through the web UI or MCP, until somebody signed in on the new port |
 
 A machine with a port of its own for inference nodes refuses them on the API's port with
 421 (Misdirected Request) and the number of the right port, which `onprem-ai-node install`,
@@ -326,6 +330,121 @@ certificate presented by 192.0.2.20:443 does not name 192.0.2.20 (it names
 under Configuration, Security, Certificates, Edit names, or use an address the
 certificate names."
 
+## Changing the settings through the web UI or MCP
+
+The Network settings card (Configuration, Network) and
+`POST /api/config/network-settings/change` (MCP: `config_change`,
+`network_settings_change`) change the eight address and port settings of one control-plane
+machine, of several, or of all: `API_ADDRESS`, `API_HTTPS_PORT`, `API_TLS_MODE`,
+`API_HTTP_PORT`, `NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT`, `ADMIN_ADDRESS` and
+`ADMIN_HTTPS_PORT`. The value is saved in that machine's `config.env` and nowhere else. The
+control plane never reads or writes the file: the keeper of the machine
+(`onprem-ai-ctl run`, [keep-running.md](keep-running.md)) does both, for these eight names
+only, and applies the file as `config apply` does.
+
+### The way of a change
+
+1. **The request is recorded** in the row of each machine it names
+   (`control_plane_nodes.settings_change_*`), by whichever backend instance the request
+   reached, with an audit record. A setting left out stays as it is; `null` removes its line,
+   so the default counts.
+2. **The machine's own backend instance hands it to the machine's keeper**
+   (`NetworkSettingsFollower`, `control_plane/network_settings_change.py`), through two small
+   folders on the machine. It takes only the row of its own machine, so no instance needs a
+   way to another machine:
+
+   | File | Written by | Holds |
+   |---|---|---|
+   | `state/settings-request/request.json` | the backend | `change_id`, the `settings` to write, `also_apply_edits`, and `take_before`, the time after which the keeper leaves the request alone |
+   | `state/settings-answer/answer.json` | the keeper | the eight settings as the file has them, its mistakes, the edits not applied, the previous port of the web UI, and `change`: how far the last request came |
+
+   The backend's container can write the first folder and only read the second. Neither file
+   holds a secret: the answer names every edit that waits, and the value of an address or a
+   port only.
+3. **The keeper checks the request** (`settings_request.go`) and does not trust the control
+   plane: a name outside the eight, a value with other characters than an address, a port or a
+   mode has, a file with a mistake, a port that another program uses, and edits that wait and
+   that the request does not name are all refused before anything changes.
+4. **It writes the lines and applies the file.** Before the first service restarts, it writes
+   the state `applying` and waits three seconds, so the caller still gets that answer from the
+   control plane that restarts.
+5. **A change the control plane does not become healthy with is taken back.** The file is put
+   back byte for byte, the control plane runs with the settings before, and the keeper writes
+   an error report.
+6. **The backend instance that runs then reads the answer** and records how the change ended,
+   with a second audit record. So the outcome is known also when the control plane restarted
+   in between, and also when the keeper itself was restarted: the next keeper finds the request
+   and its own `applying`, and finishes.
+
+`settings_change_state` is one of:
+
+| State | Means |
+|---|---|
+| `requested` | recorded; the keeper has not taken it yet |
+| `applying` | the machine writes the file and restarts its services |
+| `applied` | the control plane runs with the settings |
+| `refused` | nothing was changed; the message says why |
+| `taken-back` | the control plane was not healthy with them and runs with the settings before |
+| `not-taken` | the machine did not take the request in time (30 seconds; 5 minutes for a machine whose control plane is off), and does not take it later |
+
+Every state that is not `applied` at the end carries the keeper's own message and an error
+report.
+
+### Edits of the file that wait
+
+Somebody can have edited the file without applying it. A change applies the whole file, so it
+would take these edits too. The keeper names them in its answer at every round; the card and
+`GET /api/config/network-settings` show them as `edits_not_applied`, and a change is refused
+(409) until `also_apply_edits` names each one. The keeper checks the names again: an edit made
+since the person looked refuses the change.
+
+### Several machines
+
+Addresses and ports belong to one machine, so a change names the machines
+(`control_plane_node_ids`). They change one after the other, by hostname, so one machine
+still answers while another restarts. The first that does not succeed ends the change of the
+machines after it as `refused`, and the message names the machine that failed.
+`NODE_CONNECT_ADDRESS` can only be set for one machine at a time: inference nodes tell the
+machines apart by it.
+
+### The previous port of the web UI
+
+`ADMIN_HTTPS_PORT` carries the web UI, the API and MCP, so a new port that a firewall blocks
+would lock everybody out of the place where it can be changed back. After a change through the
+web UI or MCP the previous port therefore stays open:
+
+1. The keeper records it as `PREVIOUS_ADMIN_HTTPS_PORT` in `config.generated.env` and starts
+   `edge-previous-admin-port`, a second container of the edge proxy.
+2. The edge proxy tells the backend which of the two ports a request came through
+   (`X-Edge-Listener-Port`). The first request of a signed-in browser through the new port
+   proves that a person reaches it (`control_plane/web_ui_port.py`); a key does not, because an
+   agent on the machine itself reaches every port.
+3. The backend writes the port into `state/settings-request/web-ui-reached.json`, and the
+   keeper closes the previous one at its next round.
+
+A change on the machine (`config apply` or a start) keeps no previous port of the web UI: the
+person at the machine can change it back there.
+
+### When a change is not possible
+
+`changes_unavailable_reason` says why, and the card's button is disabled with the same
+sentence: the machine has no `config.env`, the file has a mistake, or the keeper has not
+reported for two minutes (it is stopped) or never (the machine is a Mac, where no keeper
+runs). A change that is not finished refuses the next one (409).
+
+### Who may change them
+
+The routes ask for `settings:read` and `settings:write`. A configuration management tool that
+writes the file, such as Ansible, writes over a change made here at its next run; the header of
+`config.env` says so. A machine that is managed that way is changed there.
+
+## The name of a machine
+
+`control_plane_nodes.hostname` is the machine's own name, as `machine-address-detector` reads
+it on the host network. A container's hostname is a random id that changes at every update, so
+it is never used: messages, the order of several machines and the pages all use the machine's
+name.
+
 ## A connection that works while new ones fail
 
 The change above keeps this state from arising. When it arises anyway (a
@@ -359,6 +478,9 @@ that stopped accepting), it is shown, not hidden:
 | Each machine's report of its detected LAN address | `control_plane_nodes.lan_address_detected`, `other_lan_addresses_detected`, `lan_address_detection_unavailable_reason`, `lan_address_reported_at` |
 | The endpoints each machine announces, and since when | `control_plane_endpoints` (`enabled`, `updated_at`) |
 | The previous port a machine keeps open | `PREVIOUS_NODE_CONNECT_HTTPS_PORT` in that machine's `config.generated.env` |
+| The previous port of the web UI while it is open | `PREVIOUS_ADMIN_HTTPS_PORT` in that machine's `config.generated.env`; `control_plane_nodes.previous_admin_https_port` is the machine's report of it |
+| The settings as the config file has them, its mistakes and the edits not applied | the file; `control_plane_nodes.config_file_lines`, `config_file_mistakes` and `config_file_edits_not_applied` are the keeper's report, with its time in `config_file_reported_at` |
+| A change through the web UI, the API or MCP: what was asked, and how it ended | `control_plane_nodes.settings_change_*`; the audit log keeps the earlier ones |
 | The API's plain HTTP port while it is open | `API_HTTP_PORT` in that machine's `config.generated.env`; `control_plane_nodes.api_http_port` is the machine's report of it |
 | The topology revision | `control_plane_topology.topology_revision` |
 | What the certificates name | `issued_certificates` (each certificate with its subject alternative names) |
@@ -391,6 +513,12 @@ machine's address change.
   different addresses, and the addresses of a database that are taken into a machine's
   config file by its update (`test_addresses_for_config_file.py`), so no inference node
   moves.
+- **Changes through the web UI and MCP**: the keeper's side in
+  `planes/control/ctl/internal/controlplane/settings_request_test.go` (every refusal, a change
+  taken back, a keeper stopped in the middle, the previous port of the web UI), the control
+  plane's in `tests/control_plane/test_network_settings_change.py` (several machines, an
+  answer after a restart, a machine that does not answer, the audit records), and the card in
+  `NetworkSettingsCard.test.ts`.
 - **The ports of a machine** (`planes/control/ctl/internal/controlplane/node_port_test.go`):
   the previous port recorded by an apply and by a start, the port that stays published
   anyway, a third port, a port another program has, and the keeper that closes it. The

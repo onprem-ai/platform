@@ -104,6 +104,7 @@ AUDIT_ACTIONS = frozenset({
     "settings.error-reports.update",
     "settings.beta-features.update",
     "settings.inference-node-endpoints.finish-change",
+    "settings.network-settings.change",
     "settings.test-request-failures.update",
     "settings.replica-benchmark.update",
     "settings.replica-removal.update",

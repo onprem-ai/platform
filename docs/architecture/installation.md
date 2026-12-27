@@ -161,7 +161,7 @@ Each setting has exactly one home, so nobody has to know which of two values win
 
 | Question | Home |
 |---|---|
-| Is it needed to start or to reach the control plane, or does it differ between machines? For example addresses, ports, the proxy, certificate files | `/etc/onprem-ai/control-plane/config.env` on that machine |
+| Is it needed to start or to reach the control plane, or does it differ between machines? For example addresses, ports, the proxy, certificate files | `/etc/onprem-ai/control-plane/config.env` on that machine. The web UI, the API and MCP change addresses and ports in this file ([control-plane-address.md](control-plane-address.md), Changing the settings through the web UI or MCP) |
 | Everything else. For example users, the license, alert settings | The database, through the pages, the API and MCP |
 
 - **Before anything runs.** The ports, the proxy and the certificates are needed before an

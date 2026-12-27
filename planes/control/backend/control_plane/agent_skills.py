@@ -380,7 +380,10 @@ async def get_agent_skill(
         known = ", ".join(summary.name for summary in await asyncio.to_thread(list_skills))
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"There is no skill {get_request.name!r}. The skills are: {known}.",
+            detail=(
+                f"There is no skill {get_request.name!r}. The skills are: {known}. None fits "
+                "your task: read its guide (docs_read, operation search) and go on."
+            ),
         )
     contents = table_of_contents(skill.body)
     if get_request.section is not None:

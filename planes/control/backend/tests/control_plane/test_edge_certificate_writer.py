@@ -39,10 +39,11 @@ from control_plane.edge_certificate_writer import (
     revoked_inference_node_serials_map,
 )
 from control_plane import edge_certificate_writer
+from control_plane.edge_node_connections_conf import API_PORT_INFERENCE_NODES_FILE
 from control_plane.edge_tls_policy import POLICY_FILE
 from control_plane.machine_addresses import MachineAddressesUnavailable
 from control_plane.models import ControlPlaneNodeRow, ControlPlaneSettingsRow, IssuedCertificateRow
-from tests.control_plane.machine_address_support import fixed_machine_addresses, this_machine_row
+from tests.control_plane.machine_address_support import fixed_machine_addresses
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.test_certificate_authority import signing_request
 
@@ -81,30 +82,11 @@ def certificate_names(chain_pem: bytes) -> tuple[x509.Certificate, list[str]]:
     return leaf, names
 
 
-async def set_control_plane_address(session_factory, address: str | None) -> None:
-    """This machine's control-plane address for inference nodes, set manually."""
-    async with session_factory() as database_session:
-        row = await database_session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
-        if row is None:
-            row = this_machine_row()
-            database_session.add(row)
-        row.control_plane_address_mode = "manual"
-        row.control_plane_address = address
-        if await database_session.get(ControlPlaneSettingsRow, 1) is None:
-            database_session.add(
-                ControlPlaneSettingsRow(
-                    singleton_key=1, timezone="UTC", api_gateway_lan_base_url_mode="automatic"
-                )
-            )
-        await database_session.commit()
-
-
-
 @pytest.mark.asyncio
 async def test_it_writes_two_certificates_naming_the_machines_ip_addresses(
-    session_factory, directory
+    session_factory, directory, monkeypatch
 ) -> None:
-    await set_control_plane_address(session_factory, "198.51.100.7")
+    monkeypatch.setattr(settings, "node_connect_address", "198.51.100.7")
     writer = EdgeCertificateWriter(session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES))
     assert await writer.write_once() is True
 
@@ -148,6 +130,7 @@ async def test_it_writes_two_certificates_naming_the_machines_ip_addresses(
             TRUST_BUNDLE_FILE,
             REVOKED_INFERENCE_NODE_SERIALS_FILE,
             *POLICY_FILE.values(),
+            API_PORT_INFERENCE_NODES_FILE,
             READY_FILE,
         ]
     )
@@ -212,11 +195,11 @@ async def test_an_unchanged_pass_writes_nothing_and_signals_no_reload(
 
 @pytest.mark.asyncio
 async def test_a_changed_address_reissues_the_certificates_naming_it(
-    session_factory, directory
+    session_factory, directory, monkeypatch
 ) -> None:
     writer = EdgeCertificateWriter(session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES))
     await writer.write_once()
-    await set_control_plane_address(session_factory, "203.0.113.44")
+    monkeypatch.setattr(settings, "node_connect_address", "203.0.113.44")
     assert await writer.write_once() is True
     for endpoint in EDGE_ENDPOINTS:
         _leaf, names = certificate_names((directory / f"{endpoint}.crt").read_bytes())
@@ -291,17 +274,22 @@ async def test_a_certificate_past_two_thirds_of_its_life_is_renewed(
 
 
 @pytest.mark.asyncio
-async def test_the_inference_port_certificate_names_every_address_a_node_dials(
-    session_factory, directory
+async def test_the_inference_port_certificate_names_every_address_a_client_dials(
+    session_factory, directory, monkeypatch
 ) -> None:
     """The edge terminates every inference node connection on the inference port, so
-    its one certificate names the control-plane address for inference nodes too."""
-    await set_control_plane_address(session_factory, "cp-nodes.example.test")
+    its one certificate names the address for inference nodes beside API_ADDRESS."""
+    monkeypatch.setattr(settings, "node_connect_address", "cp-nodes.example.test")
+    monkeypatch.setattr(settings, "api_address", "api.example.test")
     async with session_factory() as database_session:
-        row = await database_session.get(ControlPlaneSettingsRow, 1)
-        assert row is not None
-        row.api_gateway_public_base_url = "https://api.example.test"
-        row.additional_certificate_names = ["vip.example.test"]
+        database_session.add(
+            ControlPlaneSettingsRow(
+                singleton_key=1,
+                timezone="UTC",
+                api_gateway_lan_base_url_mode="automatic",
+                additional_certificate_names=["vip.example.test"],
+            )
+        )
         await database_session.commit()
     await EdgeCertificateWriter(session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES)).write_once()
     _leaf, names = certificate_names((directory / f"{EDGE_INFERENCE_API_ENDPOINT}.crt").read_bytes())
@@ -316,6 +304,30 @@ async def test_the_inference_port_certificate_names_every_address_a_node_dials(
         "127.0.0.1",
     ):
         assert name in names, name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("admin_address", ["admin.example.test", None])
+async def test_the_web_uis_certificate_names_the_address_its_links_name(
+    session_factory, directory, monkeypatch, admin_address: str | None
+) -> None:
+    """Links to the web UI name ADMIN_ADDRESS, else API_ADDRESS: a browser that opens one
+    must find that name in the certificate."""
+    monkeypatch.setattr(settings, "api_address", "api.example.test")
+    monkeypatch.setattr(settings, "admin_address", admin_address)
+    await EdgeCertificateWriter(
+        session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES)
+    ).write_once()
+
+    _leaf, web_ui = certificate_names(
+        (directory / f"{EDGE_CONTROL_PLANE_ENDPOINT}.crt").read_bytes()
+    )
+    _leaf, inference_api = certificate_names(
+        (directory / f"{EDGE_INFERENCE_API_ENDPOINT}.crt").read_bytes()
+    )
+    assert (admin_address or "api.example.test") in web_ui
+    assert "api.example.test" in inference_api
+    assert "admin.example.test" not in inference_api
 
 
 @pytest.mark.parametrize(
@@ -410,6 +422,24 @@ async def test_additional_names_reach_both_certificates_and_replace_them(
     # The two reissued certificates revoked the ones they replaced; the transport
     # endpoint's names no address and was not reissued.
     assert len(valid) == len(WRITTEN_ENDPOINTS)
+
+
+@pytest.mark.asyncio
+async def test_a_port_of_their_own_makes_the_api_port_refuse_inference_nodes(
+    session_factory, directory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The edge proxy hears of it like of a new certificate: a file and a reload. The
+    refusal names the port inference nodes connect to."""
+    writer = EdgeCertificateWriter(session_factory, directory, fixed_machine_addresses(MACHINE_ADDRESSES))
+    assert await writer.write_once() is True
+    rule = directory / API_PORT_INFERENCE_NODES_FILE
+    assert "return" not in rule.read_text(encoding="ascii")
+
+    monkeypatch.setattr(settings, "node_connect_https_port", 8444)
+    assert await writer.write_once() is True
+    assert "if ($server_port = 443)" in rule.read_text(encoding="ascii")
+    assert "Inference nodes connect to port 8444" in rule.read_text(encoding="ascii")
+    assert await writer.write_once() is False
 
 
 @pytest.mark.asyncio

@@ -3,6 +3,7 @@ package transport
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,6 +59,9 @@ func (e *UpgradeRefusedError) Error() string {
 			"this inference node to retry its %s connection in %s; it retries on its own.",
 			e.Address, e.Connection, e.RetryAfter)
 	}
+	if e.StatusCode == http.StatusMisdirectedRequest && e.Detail != "" {
+		return fmt.Sprintf("The control plane at %s takes no inference nodes on this port: %s", e.Address, e.Detail)
+	}
 	if e.StatusCode >= 500 {
 		return fmt.Sprintf("The control plane at %s answered this inference node's %s connection with %s%s%s. "+
 			"The inference node retries on its own; if this persists, check that the control plane is running.",
@@ -68,6 +72,16 @@ func (e *UpgradeRefusedError) Error() string {
 		"connections to %s and must not inspect them; otherwise check that the control plane runs the same release "+
 		"as this inference node.",
 		e.Address, e.Connection, e.Status, e.answeredBy(), e.detail(), e.Address)
+}
+
+// PortRefusal is the refusal of a port that is not for inference nodes, read from an
+// answer to a request for a connection's path; nil for every other answer.
+func PortRefusal(address string, connection Connection, response *http.Response) error {
+	if response.StatusCode != http.StatusMisdirectedRequest {
+		return nil
+	}
+	body, _ := io.ReadAll(io.LimitReader(response.Body, upgradeDetailLimit+1))
+	return upgradeRefused(address, connection, response, body)
 }
 
 // upgradeRefused builds the error from the answer to the upgrade request.

@@ -15,7 +15,7 @@ with one version.
 | `update-paths.json`, `update-steps.json` | Frozen as published on the release server for control planes up to 5.7.0, which read them for their inference nodes; kept here only as the record of what is published. The release server's update API decides every update ([docs/architecture/updates.md](../docs/architecture/updates.md)) |
 | `notes/` | The operator notes of each release that has some, `X.Y.Z.md`: what `release.sh --notes-file` adds to the version commit and the cut writes into the candidate tag's message |
 | `test-install.sh`, `test-release-notes.sh`, `test-release.sh`, `test-frozen-update-files.sh`, `test-scan-image.sh` | Their gates (`dev/gates.sh release-notes` runs `test-frozen-update-files.sh`, which refuses a change to the frozen files, and `test-scan-image.sh` too; `dev/gates.sh release` runs `test-release.sh`, which opens a release and cuts its candidates in a scratch repository) |
-| `e2e/run-machine-e2e.sh` | Tests a release candidate on a clean Ubuntu machine, the two ways a customer reaches its release ([docs/architecture/updates.md](../docs/architecture/updates.md), "Release candidates"). `fresh-install` (the default) tests the tree before it is published: it builds four releases from the tree, serves them from a scratch release server and registry on the machine, installs the first for both planes with the one-line installer piped into `sudo sh`, and updates between them through the control plane, once to a release whose root programs are byte-identical (they must not be reinstalled), once to one whose container admission control changed (root reinstalls it), and to a broken release that goes back with the database put back. `update-from-promoted-release` tests a candidate that is published and not yet promoted (`E2E_CANDIDATE`): it asks the release server for the newest promoted release, installs it as published (its own install script and programs from `get.onprem.ai`, its images from `platform.registry.onprem.ai` by the digests in its manifest, without credentials), asserts that the control plane is offered exactly the candidate by the real release server (`E2E_CHANNEL`, `rc` by default), takes the update through the control plane's API (or, with `E2E_UPDATE_STARTED_WITH=command` in the stable channel, with `sudo onprem-ai-ctl update`), and checks the machine, the inference node's update and the keeper afterwards; it builds nothing and redirects nothing. `E2E_STARTING_RELEASE` names another published release to start from, only to develop and check the test without a new candidate. It installs into `/opt` and `/etc`: it runs on a disposable GitHub Actions `ubuntu-24.04` runner (`.github/workflows/machine-e2e.yml`). The publish workflow runs `fresh-install` for every candidate beside its upload and `update-from-promoted-release` after the upload; a push to an `e2e/**` branch runs `fresh-install`; a run by hand chooses. `fresh-install` pulls the third-party images (`third-party-images.txt`) that a release already published to `platform.registry.onprem.ai`, without credentials, and builds one itself only when no release has built that pin and Dockerfile yet |
+| `e2e/run-machine-e2e.sh` | Tests a release candidate on a clean Ubuntu machine, the two ways a customer reaches its release ([docs/architecture/updates.md](../docs/architecture/updates.md), "Release candidates"). `fresh-install` (the default) tests the tree before it is published: it builds four releases from the tree, serves them from a scratch release server and registry on the machine, installs the first for both planes with the one-line installer piped into `sudo sh`, and updates between them through the control plane, once to a release whose root programs are byte-identical (they must not be reinstalled), once to one whose container admission control changed (root reinstalls it), and to a broken release that goes back with the database put back. `update-from-promoted-release` tests a candidate that is published and not yet promoted (`E2E_CANDIDATE`): it asks the release server for the newest promoted release, installs it as published (its own install script and programs from `get.onprem.ai`, its images from `platform.registry.onprem.ai` by the digests in its manifest, without credentials), asserts that the control plane is offered exactly the candidate by the real release server (`E2E_CHANNEL`, `rc` by default), takes the update through the control plane's API (or, with `E2E_UPDATE_STARTED_WITH=command` in the stable channel, with `sudo onprem-ai-ctl update`), and checks the machine, the inference node's update and the keeper afterwards; it builds nothing and redirects nothing. `E2E_STARTING_RELEASE` names another published release to start from, only to develop and check the test without a new candidate. `behind-an-outbound-proxy` tests the tree too, on two machines it makes itself as privileged containers, which reach the internet only through a proxy that inspects TLS and asks for a sign-in (`e2e/outbound-proxy/`): it needs no root and also runs on a development machine with Docker. The other two install into `/opt` and `/etc`: they run on a disposable GitHub Actions `ubuntu-24.04` runner (`.github/workflows/machine-e2e.yml`). The publish workflow runs the two tests of the tree for every candidate beside its upload and `update-from-promoted-release` after the upload; a push to `main` or to an `e2e/**` branch runs the two tests of the tree; a run by hand chooses. `fresh-install` pulls the third-party images (`third-party-images.txt`) that a release already published to `platform.registry.onprem.ai`, without credentials, and builds one itself only when no release has built that pin and Dockerfile yet |
 
 Each plane keeps its own build and install files in its `deploy/` folder:
 `planes/inference/deploy/` (the inference node's build and its pinned vmagent)
@@ -175,7 +175,7 @@ The renderer's gate is `./release/test-release-notes.sh`; the gate of
 
 ```sh
 curl -fsSL https://get.onprem.ai/platform | sh                       # both: control plane and inference node
-curl -fsSL https://get.onprem.ai/node | sh -s -- --control-plane-gateway-address HOST[:PORT]   # an inference node
+curl -fsSL https://get.onprem.ai/node | sh -s -- --control-plane-addresses HOST[:PORT]   # an inference node
 curl -fsSL https://get.onprem.ai/control-plane | sh   # the control plane
 ```
 
@@ -193,56 +193,54 @@ temporary directory, checks its digest against the release manifest again, and
 runs that copy, so no process of the operator's user can replace it after the
 check.
 
-`install.sh` here is the thin bootstrap. Each stable release publishes it three
-times, one per namespace `get.onprem.ai` serves: `platform/install.sh` as it is,
-and `node/install.sh` and `control-plane/install.sh` with their mode word set (the
-one `MODE=both` line, rewritten by `publish.yml`). Each namespace also holds the
-same frozen `latest.json`, `update-paths.json` and `update-steps.json` for control
-planes up to 5.7.0 ([docs/architecture/updates.md](../docs/architecture/updates.md),
-"The frozen files"): the publish workflow writes `latest.json` only for a 5.7.x release
-and no update path record. The release's versioned files stay under `platform/`. Every download after the script starts goes to
-`--software-release-url` (`https://get.onprem.ai` by default), which serves the
-whole tree under `/v1/downloads/<key>`. A candidate replaces none of the three
-scripts. Every release, candidates included, also publishes its own three scripts,
-`platform/releases/v<release>/<platform|node|control-plane>/install.sh`, each with
-its release written in: `curl -fsSL https://get.onprem.ai/control-plane/v5.0.0-rc.3 | sh`
-installs that release with its own bootstrap, and the publish run fetches each one
-that way after the upload. `license.api.onprem.ai/v1/downloads/<key>` serves the
-same files for machines that still store it; an install or update moves a stored
-`https://license.api.onprem.ai` to `https://get.onprem.ai`, never a mirror. It resolves the release and verifies its
-record: `--release` for an exact pin (a candidate is an exact version pin); without
-it, for a control plane installed on this machine or its kept data, the release that
-wrote the data (`state/installed-release/release.json`); for a fresh control plane, the
+`install.sh` here is the thin bootstrap. Each stable release publishes it three times,
+one per namespace `get.onprem.ai` serves: `platform/install.sh` as it is, and
+`node/install.sh` and `control-plane/install.sh` with their mode word set (the one
+`MODE=both` line, rewritten by `publish.yml`). Each namespace also holds the same frozen
+`latest.json`, `update-paths.json` and `update-steps.json` for control planes up to
+5.7.0 ([docs/architecture/updates.md](../docs/architecture/updates.md), "The frozen
+files"): the publish workflow writes `latest.json` only for a 5.7.x release and no
+update path record. The release's versioned files stay under `platform/`. Every download
+after the script starts goes to `--software-release-url` (`https://get.onprem.ai` by
+default), which serves the whole tree under `/v1/downloads/<key>`. A candidate replaces
+none of the three scripts. Every release, candidates included, also publishes its own
+three scripts, `platform/releases/v<release>/<platform|node|control-plane>/install.sh`,
+each with its release written in: `curl -fsSL
+https://get.onprem.ai/control-plane/v5.0.0-rc.3 | sh` installs that release with its own
+bootstrap, and the publish run fetches each one that way after the upload.
+`license.api.onprem.ai/v1/downloads/<key>` serves the same files for machines that still
+store it; an install or update moves a stored `https://license.api.onprem.ai` to
+`https://get.onprem.ai`, never a mirror. It resolves the release and verifies its
+record: `--release` for an exact pin (a candidate is an exact version pin); without it,
+for a control plane installed on this machine or its kept data, the release that wrote
+the data (`state/installed-release/release.json`); for a fresh control plane, the
 release the release server's update API names for a new machine; and for an inference
-node, the release the frozen `platform/latest.json` names. The control plane's part fetches the release's `onprem-ai-ctl` for this
-machine, verifies it, and hands over to `onprem-ai-ctl install` with the digest of the
-release manifest it checked (`--release-manifest-sha256`). `onprem-ai-ctl install`
-takes no release and no setting as an option: a setting of the control plane is a
-variable with the setting's own name before `sh`
-(`curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh`), and a
-new install writes it into `/etc/onprem-ai/control-plane/config.env`
+node, the release the frozen `platform/latest.json` names. The control plane's part
+fetches the release's `onprem-ai-ctl` for this machine, verifies it, and hands over to
+`onprem-ai-ctl install` with the digest of the release manifest it checked
+(`--release-manifest-sha256`). `onprem-ai-ctl install` takes no release as an option. It
+takes the addresses, the ports and the TLS files of the machine (`curl -fsSL
+https://get.onprem.ai/control-plane | sh -s -- --admin-https-port 8443`), and a new
+install writes them into `/etc/onprem-ai/control-plane/config.env`
 ([docs/architecture/installation.md](../docs/architecture/installation.md)). Installing
-both planes then runs `onprem-ai-ctl join-token` for the inference node. The
-inference node's part detects the operating system and architecture, fetches
-that release's inference-node build, verifies every byte against the release manifest, and
-executes `onprem-ai-node install` from the verified binary with the
-operator's flags: `--software-release-url` for a mirror,
-`--control-plane-gateway-address HOST[:PORT]` for the control plane this
-inference node connects to, `--outbound-proxy-url` and
-`--outbound-proxy-exceptions` for the forward proxy the node's connections
-take (written into its configuration file as `HTTPS_PROXY` and `NO_PROXY`;
-the bootstrap's own downloads take it too, and its run header shows the
-proxy's password redacted), and `--if-installed` for an installed node. A
-run over an installed node installs nothing on its own: it says what is
-installed and which release this installer offers, and asks the operator to
-restart, reinstall (keeping the configuration and everything the node holds), or
-reset (`onprem-ai-node remove-data`, keeping the node's identity, then the
-install again). It never updates an installed node: the control plane does, from
-the Updates page. `--if-installed restart|reinstall|reset` answers
-without asking, and `--yes` skips the reset's confirmation. Piped from curl,
-the bootstrap's stdin is the script, so it hands the binary the terminal
-(`/dev/tty`) to ask on; with no terminal and no `--if-installed`, nothing
-changes and the binary names the flag
+both planes then runs `onprem-ai-ctl join-token` for the inference node. The inference
+node's part detects the operating system and architecture, fetches that release's
+inference-node build, verifies every byte against the release manifest, and executes
+`onprem-ai-node install` from the verified binary with the operator's flags:
+`--software-release-url` for a mirror, `--control-plane-addresses HOST[:PORT]` for the
+control plane this inference node connects to, and `--if-installed` for an installed
+node. The outbound proxy has no option on either plane: the bootstrap's own downloads
+and the programs take the shell's `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and
+`ALL_PROXY`, which a first install saves in the configuration file. A run over an
+installed node installs nothing on its own: it says what is installed and which release
+this installer offers, and asks the operator to restart, reinstall (keeping the
+configuration and everything the node holds), or reset (`onprem-ai-node remove-data`,
+keeping the node's identity, then the install again). It never updates an installed
+node: the control plane does, from the Updates page. `--if-installed
+restart|reinstall|reset` answers without asking, and `--yes` skips the reset's
+confirmation. Piped from curl, the bootstrap's stdin is the script, so it hands the
+binary the terminal (`/dev/tty`) to ask on; with no terminal and no `--if-installed`,
+nothing changes and the binary names the flag
 (`cmd/onprem-ai-node/cli_install_existing.go`, scenario tests beside it).
 
 Everything after the bootstrap is the binary's: `onprem-ai-node install`

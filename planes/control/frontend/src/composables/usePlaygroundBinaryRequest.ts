@@ -1,7 +1,7 @@
 /**
  * Binary playground request transport for media-producing passthrough APIs.
  *
- * Calls an explicit public AI Gateway URL with an explicit gateway key.
+ * Calls an explicit API URL with an explicit gateway key.
  * Successful bodies remain Blob objects and are exposed through a
  * lifecycle-managed object URL.
  */

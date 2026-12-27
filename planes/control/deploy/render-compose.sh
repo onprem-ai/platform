@@ -51,12 +51,22 @@ placeholder_for() {
 }
 
 #: The ports the deployed control plane publishes, as "container-port|host-port"
-#: pairs: the edge proxy's inference port and control plane port, each on the
-#: machine port the installer's variable names (default 443 and 3443). Nothing
-#: else is published (docs/architecture/network-requirements.md, R2): a published
-#: 8437 or an unguarded state component would put a service where the edge
-#: proxy's client-address rule cannot protect it.
-ALLOWED_PUBLISHED_PORTS=('443|${INFERENCE_PORT:-443}' '3443|${CONTROL_PLANE_PORT:-3443}')
+#: pairs: the edge proxy's API port and control plane port, each on the
+#: machine port the installer's variable names (default 443 and 3443), and the
+#: four whose services run only while their variable is set: the port for
+#: inference nodes alone, the port they used before a change, the API's plain
+#: HTTP port, and the port the web UI had before a change. Nothing else is published
+#: (docs/architecture/network-requirements.md, R2): a published 8437 or an
+#: unguarded state component would put a service where the edge proxy's
+#: client-address rule cannot protect it.
+ALLOWED_PUBLISHED_PORTS=(
+  '443|${API_HTTPS_PORT:-443}'
+  '3443|${ADMIN_HTTPS_PORT:-3443}'
+  '444|${NODE_CONNECT_HTTPS_PORT:-444}'
+  '${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}|${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}'
+  '8080|${API_HTTP_PORT:-80}'
+  '3444|${PREVIOUS_ADMIN_HTTPS_PORT:-3443}'
+)
 
 fail() { printf 'render-compose: %s\n' "$*" >&2; exit 1; }
 
@@ -158,13 +168,14 @@ while IFS= read -r image_line; do
     fail "an image is not pinned by digest: ${image_line#"${image_line%%[![:space:]]*}"}"
 done < <(grep -E '^\s*(image:|x-control-plane-image:)' <<<"$rendered" | grep -v '\*control-plane-image$')
 
-# Published ports: exactly the design's two, each on its installer variable.
+# Published ports: exactly the design's, each on its variable.
 allowed_description="${ALLOWED_PUBLISHED_PORTS[*]//|/ on }"
 published=()
 while IFS= read -r port_line; do
   mapping="$(sed -E 's/^[[:space:]]*-[[:space:]]*"?([^"]*)"?[[:space:]]*$/\1/' <<<"$port_line")"
-  container_port="${mapping##*:}"
-  host_port="${mapping%:*}"
+  # The container's port is the last part, a number or a whole ${VARIABLE:-default}.
+  container_port="$(sed -E 's/^.*:(\$\{[^}]*\}|[^:}]+)$/\1/' <<<"$mapping")"
+  host_port="${mapping%":$container_port"}"
   allowed=false
   for pair in "${ALLOWED_PUBLISHED_PORTS[@]}"; do
     [[ "$container_port" == "${pair%%|*}" && "$host_port" == "${pair#*|}" ]] && allowed=true

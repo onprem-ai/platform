@@ -6,63 +6,59 @@
 #   curl -fsSL https://get.onprem.ai/control-plane | sh              the control plane only
 #   curl -fsSL https://get.onprem.ai/node | sh -s -- uninstall       remove the inference node
 #
-# One file, published three times (/node and /control-plane set MODE below),
-# for every release. Every download after the start goes to
-# --software-release-url. It runs as you: it checks the arguments, chooses the
-# release (the release installed here; for a new machine the one the release
-# server names; or --release), fetches the release's programs for this machine
-# and verifies them against the release manifest's digests. Then it names what
-# it does as root and asks sudo once (already root, it asks nothing): root
-# copies the verified programs into a directory only root can write, checks
-# them again, and hands over to onprem-ai-ctl install (then join-token) and
-# onprem-ai-node install, or onprem-ai-node uninstall.
+# One file for every release, published three times (/node and /control-plane set
+# MODE below). It runs as you: it checks the arguments, chooses the release (the
+# one installed here; for a new machine the one the release server names; or
+# --release), fetches the release's programs and verifies them against the
+# release manifest's digests. Then it names what it does as root and asks sudo
+# once: root copies the verified programs into a directory only root can write,
+# checks them again, and hands over to onprem-ai-ctl install (then join-token)
+# and onprem-ai-node install, or onprem-ai-node uninstall.
 #
 # This is the one place a release is chosen: the programs install only
-# themselves. A setting of the control plane is a variable with the setting's
-# own name before sh (... | CONTROL_PLANE_PORT=8443 sh): onprem-ai-ctl install
-# takes no setting as an option and writes the variables into the config file
-# of a new install. The setting options of this script are the inference
-# node's (onprem-ai-node install --help); for the control plane each one
-# becomes its setting (control_plane_program_takes_settings_as_options below).
+# themselves. The options for addresses, ports and TLS files go on to them as
+# they are; every other setting is in their config files. The outbound proxy is
+# never an option: this script's own downloads and both programs read
+# HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY, in upper or lower case.
 set -eu
 
-SOFTWARE_RELEASE_URL=https://get.onprem.ai
-# The proxy variables as the caller set them: --outbound-proxy-url replaces
-# HTTPS_PROXY for this script's own downloads.
-CALLER_HTTPS_PROXY=${HTTPS_PROXY:-} CALLER_NO_PROXY=${NO_PROXY:-}
+# A mirror the caller names as a variable, as --software-release-url does.
+MIRROR_VARIABLE=${SOFTWARE_RELEASE_URL:-${DISTRIBUTION_BASE_URL:-}}
+SOFTWARE_RELEASE_URL=${MIRROR_VARIABLE:-https://get.onprem.ai} SOFTWARE_RELEASE_URL_OPTION=
 RELEASE= # a release's own published copy (get.onprem.ai/<namespace>/v<release>) sets its release here
-PASSTHROUGH=
-# The flags `onprem-ai-node uninstall` takes (the release and source are not its).
-UNINSTALL_FLAGS=
-# both, node, control-plane, or uninstall; see the usage line.
+PASSTHROUGH='' CTL_FLAGS='' UNINSTALL_FLAGS='' # for onprem-ai-node install, onprem-ai-ctl install, onprem-ai-node uninstall
+CTL_OPTION='' NODE_OPTION='' OPTION_FROM_5_11='' # the last option given of the kind
+GATEWAY_ADDRESS='' GATEWAY_ADMIN_ADDRESS=''         # the two address options of releases up to 5.10
 MODE=both # the published node/ and control-plane/ copies set this to their own word
 
-# Color for a person at a terminal (https://no-color.org): the "==>" prefix
-# blue, errors red. The programs it hands over to color their own lines the same way.
-BLUE= RED= RESET=
+# Color for a person at a terminal (https://no-color.org), as the programs do it.
+BLUE='' RED='' RESET=''
 if [ -z "${NO_COLOR:-}" ] && [ -t 1 ] && [ -t 2 ]; then BLUE=$(printf '\033[34m') RED=$(printf '\033[31m') RESET=$(printf '\033[0m'); fi
 fail() { printf '%sError: %s%s\n' "$RED" "$*" "$RESET" >&2; exit 1; }
 usage() {
-  printf 'Usage: install.sh [node | control-plane] [--release X.Y.Z[-rc.N]] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--control-plane-gateway-address ADDRESS --control-plane-root-certificate-sha256 HEX --join-token TOKEN] [--outbound-proxy-url URL] [--outbound-proxy-exceptions LIST] [--software-release-url URL] [--yes]\n'
-  printf '       install.sh uninstall [--remove-data] [--dry-run] [--yes]\n'
+  printf 'Usage: install.sh [node | control-plane] [--release X.Y.Z[-rc.N]] [--container-engine docker|podman] [--if-installed restart|reinstall|reset] [--software-release-url URL] [-y|--yes]\n'
+  printf '       install.sh uninstall [--remove-data] [--dry-run] [-y|--yes]\n'
   printf '  no word installs the control plane and an inference node on this machine\n'
+  printf '  behind an outbound proxy, set the usual variables first: export HTTPS_PROXY=http://proxy:3128 NO_PROXY=10.0.0.0/8,.example.com; the downloads, the control plane and the node use them, and a new install saves them\n'
   printf '  --release  the release to install on a new machine; without it, the one the release server names. An installed control plane is installed again as the release it runs\n'
-  printf 'The control plane: a setting is a variable before sh, with the name it has in /etc/onprem-ai/control-plane/config.env\n'
-  printf '    curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 HTTPS_PROXY=http://proxy:3128 sh\n'
-  printf '  a new install writes the variables into that file; on an installed machine edit the file and run sudo onprem-ai-ctl apply; config-help.env beside it lists every setting\n'
+  printf '  --software-release-url  a mirror: where this script and the programs download releases from\n'
+  printf 'The control plane:\n'
+  printf '  --api-address HOST, --api-https-port PORT      where API clients reach it; default: the addresses of this machine, port 443\n'
+  printf '  --api-tls-mode allow-http, --api-http-port PORT  the API answers over plain HTTP too, without encryption, for clients that cannot use HTTPS; default: https-only, port 80 when allowed\n'
+  printf '  --admin-address HOST, --admin-https-port PORT  where people open it in a browser; default: the API address, port 3443\n'
+  printf '  --node-connect-address HOST, --node-connect-https-port PORT  where inference nodes connect; default: the address of this machine, the API port\n'
+  printf '  --tls-certificate-file PATH, --tls-private-key-file PATH  your own certificate, in PEM format\n'
+  printf '  a new install writes them into /etc/onprem-ai/control-plane/config.env, each under its own name (--api-address as API_ADDRESS); on an installed machine, one that differs from the file is refused. To change a setting later, edit that file and run sudo onprem-ai-ctl config apply. To set everything beforehand, write that file first and leave these options out\n'
   printf 'The inference node: copy the whole command from Servers, Add Inference Node\n'
-  printf '  --control-plane-gateway-address  the address of the control plane the node dials, port 443 when omitted\n'
-  printf '  --join-token, --control-plane-root-certificate-sha256  node only, from that command\n'
-  printf '  --outbound-proxy-url             the proxy for every outbound connection of the node, of the control plane and of this script\n'
-  printf '  --outbound-proxy-exceptions      the destinations reached without the proxy, comma-separated\n'
-  printf '  --software-release-url           a mirror: where this script and the programs download releases from\n'
-  printf 'The control plane takes its settings as variables. When one of these options, --control-plane-admin-address [HOST]:PORT, --tls-certificate-file PATH or --tls-private-key-file PATH is given for it, it becomes the same setting (HTTPS_PROXY, NO_PROXY, DISTRIBUTION_BASE_URL, INFERENCE_PORT, CONTROL_PLANE_PORT, ...); an option and a variable that name two values for one setting stop the install\n'
+  printf '  --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]  the control plane machines it connects to, port 443 when omitted\n'
+  printf '  --join-token TOKEN, --control-plane-root-certificate-sha256 HEX  from that command\n'
 }
 usage_error() { usage >&2; printf '%sError: %s%s\n' "$RED" "$*" "$RESET" >&2; exit 2; }
 renamed() { usage_error "$1 is renamed: use $2."; }
+proxy_option() { usage_error "${1%%=*} is not an option any more: the proxy is given in the usual variables. Set them and run the same command without the option: export HTTPS_PROXY=http://HOST:PORT NO_PROXY=HOST,.DOMAIN,10.0.0.0/8"; }
 
-redacted_arguments() { # the arguments as printed: never the join token, never a proxy password
-  printf '%s' "$*" | sed -e 's/--join-token[ =][^ ]*/--join-token <join token>/g' -e 's#\(--outbound-proxy-url[ =]\)\([^ ]*://\)\{0,1\}[^ @]*@#\1\2[REDACTED]@#g'
+redacted_arguments() { # the arguments as printed: never the join token
+  printf '%s' "$*" | sed -e 's/--join-token[ =][^ ]*/--join-token <join token>/g'
 }
 # The flags this script needs (the release, the source) are read and passed on.
 ARGUMENTS=$(redacted_arguments "$@")
@@ -70,27 +66,30 @@ while [ $# -gt 0 ]; do
   case "$1" in
     node|control-plane) MODE=$1; shift ;;
     uninstall) MODE=uninstall; shift ;;
-    --remove-data|--dry-run|--yes)
-      [ "$MODE" = uninstall ] || [ "$1" = --yes ] || usage_error "$1 belongs to install.sh uninstall."; UNINSTALL_FLAGS="$UNINSTALL_FLAGS $1"; PASSTHROUGH="$PASSTHROUGH $1"; shift ;;
+    -y|--yes) UNINSTALL_FLAGS="$UNINSTALL_FLAGS --yes"; PASSTHROUGH="$PASSTHROUGH --yes"; shift ;;
+    --remove-data|--dry-run)
+      [ "$MODE" = uninstall ] || usage_error "$1 belongs to install.sh uninstall."; UNINSTALL_FLAGS="$UNINSTALL_FLAGS $1"; PASSTHROUGH="$PASSTHROUGH $1"; shift ;;
     --if-installed) [ $# -ge 2 ] || usage_error "$1 needs a value."
       [ "$2" != update ] || fail "--if-installed update is removed: an inference node is updated only from its control plane (Updates page). To install it again, use --if-installed reinstall."
       PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
     --release) [ $# -ge 2 ] || usage_error "$1 needs a value."; RELEASE=$2; shift 2 ;;
-    --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL=$2; SOFTWARE_RELEASE_URL_OPTION=$2; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
+    --software-release-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; SOFTWARE_RELEASE_URL_OPTION=$2; shift 2 ;;
+    --control-plane-addresses) [ $# -ge 2 ] || usage_error "$1 needs a value."; NODE_OPTION=$1 OPTION_FROM_5_11=$1; PASSTHROUGH="$PASSTHROUGH $1 $2"; shift 2 ;;
+    --api-address|--api-https-port|--api-tls-mode|--api-http-port|--node-connect-address|--node-connect-https-port|--admin-address|--admin-https-port)
+      [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 OPTION_FROM_5_11=$1; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --control-plane-gateway-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; GATEWAY_ADDRESS=$2; shift 2 ;;
-    --control-plane-admin-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; ADMIN_ADDRESS=$2; shift 2 ;;
-    --tls-certificate-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; TLS_CERTIFICATE_OPTION=$2; CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --tls-private-key-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; TLS_PRIVATE_KEY_OPTION=$2; CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --container-engine) [ $# -ge 2 ] || usage_error "$1 needs a value."; CONTAINER_ENGINE=$2; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --outbound-proxy-url) [ $# -ge 2 ] || usage_error "$1 needs a value."; PROXY_URL_OPTION=$2; export HTTPS_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
-    --outbound-proxy-exceptions) [ $# -ge 2 ] || usage_error "$1 needs a value."; PROXY_EXCEPTIONS_OPTION=$2; export NO_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"; shift 2 ;;
+    --control-plane-admin-address) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 GATEWAY_ADMIN_ADDRESS=$2; shift 2 ;;
+    --tls-certificate-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 TLS_CERTIFICATE_OPTION=$2; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
+    --tls-private-key-file) [ $# -ge 2 ] || usage_error "$1 needs a value."; CTL_OPTION=$1 TLS_PRIVATE_KEY_OPTION=$2; CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
+    --container-engine) [ $# -ge 2 ] || usage_error "$1 needs a value."; CONTAINER_ENGINE=$2; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || CTL_FLAGS="$CTL_FLAGS $1 $2"; shift 2 ;;
     --join-token) [ $# -ge 2 ] || usage_error "$1 needs a value."; JOIN_TOKEN=$2; shift 2 ;;
     --control-plane-root-certificate-sha256) [ $# -ge 2 ] || usage_error "$1 needs a value."; ROOT_CERTIFICATE_SHA256=$2; shift 2 ;;
     -v|--version) renamed "$1" --release ;; --base-url) renamed "$1" --software-release-url ;;
-    -cp|--control-plane-address|--api-gateway-public-base-url) renamed "$1" --control-plane-gateway-address ;;
+    -cp|--control-plane-address) renamed "$1" --control-plane-addresses ;; --api-gateway-public-base-url) renamed "$1" --api-address ;;
     --ca-sha256) renamed "$1" --control-plane-root-certificate-sha256 ;; --takeover) renamed "$1" '--if-installed reinstall' ;;
-    --action) renamed "$1" --if-installed ;; --https-proxy) renamed "$1" --outbound-proxy-url ;; --no-proxy) renamed "$1" --outbound-proxy-exceptions ;;
-    --help) usage; exit 0 ;;
+    --action) renamed "$1" --if-installed ;;
+    --outbound-proxy-url|--outbound-proxy-url=*|--https-proxy|--https-proxy=*|--outbound-proxy-exceptions|--outbound-proxy-exceptions=*|--no-proxy|--no-proxy=*) proxy_option "$1" ;;
+    -h|--help) usage; exit 0 ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -101,12 +100,19 @@ case "$MODE:${JOIN_TOKEN:+t}${ROOT_CERTIFICATE_SHA256:+c}" in
   node:tc) ;;
   *:tc) fail "--join-token joins an inference node to a control plane on another machine: use install.sh node. Installing both joins this machine's inference node by itself." ;;
 esac
-case "$MODE:${ADMIN_ADDRESS:+1}${CTL_FLAGS:+1}" in node:1*|uninstall:1*) fail "--control-plane-admin-address and the --tls-* files are the control plane's: use install.sh control-plane, or no word to install both." ;; esac
+case "$MODE:${CTL_OPTION:+c}${NODE_OPTION:+n}" in
+  node:c*|uninstall:c*) fail "$CTL_OPTION is the control plane's: use install.sh control-plane, or no word to install both." ;;
+  control-plane:*n|both:*n) fail "--control-plane-addresses is the inference node's: use install.sh node. With no word, the node of this machine connects to the control plane installed beside it." ;;
+esac
 case "$MODE:$PASSTHROUGH" in control-plane:*--if-installed*) fail "--if-installed is the inference node's: use install.sh node, or no word to install both." ;; esac
 case "$MODE:${GATEWAY_ADDRESS:+g}$PASSTHROUGH" in
-  uninstall:g*|uninstall:*--if-installed*)
-    fail "uninstall takes only --remove-data, --dry-run and --yes (and --release, --software-release-url and the outbound proxy flags for the build to run)." ;;
+  uninstall:g*|uninstall:*--if-installed*|uninstall:*--control-plane-addresses*)
+    fail "uninstall takes only --remove-data, --dry-run and --yes (and --release and --software-release-url for the build to run)." ;;
 esac
+[ "${MIRROR_VARIABLE:-$SOFTWARE_RELEASE_URL_OPTION}" = "${SOFTWARE_RELEASE_URL_OPTION:-$MIRROR_VARIABLE}" ] ||
+  fail "--software-release-url $SOFTWARE_RELEASE_URL_OPTION and the variable SOFTWARE_RELEASE_URL (or DISTRIBUTION_BASE_URL), $MIRROR_VARIABLE, name two servers. Nothing was changed. Run the same command without one of them."
+SOFTWARE_RELEASE_URL=${SOFTWARE_RELEASE_URL_OPTION:-$SOFTWARE_RELEASE_URL}
+[ -z "$MIRROR_VARIABLE$SOFTWARE_RELEASE_URL_OPTION" ] || PASSTHROUGH="$PASSTHROUGH --software-release-url $SOFTWARE_RELEASE_URL"
 
 # The programs' build target.
 case "$(uname -s)/$(uname -m)" in
@@ -115,12 +121,10 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) TARGET=darwin-arm64 ;;
   *) fail "onprem.ai runs on linux-amd64, linux-arm64 and darwin-arm64, not on $(uname -s) $(uname -m)." ;;
 esac
-
 # The one place a download URL is built: the route root plus a platform/ key.
 downloads_url() { printf '%s/v1/downloads/%s' "$SOFTWARE_RELEASE_URL" "$1"; }
 # Every download trusts the system's certificate authorities plus the machine's
-# own folder, as the planes do: behind a proxy that inspects TLS, the proxy's
-# certificate authority in that folder is what lets the first download through.
+# own folder, as the planes do (a proxy that inspects TLS needs its own there).
 fetch() {
   if [ -n "$TRUSTED_BUNDLE" ]; then curl --fail --location --silent --show-error --cacert "$TRUSTED_BUNDLE" "$1" -o "$2"
   else curl --fail --location --silent --show-error "$1" -o "$2"; fi
@@ -251,13 +255,15 @@ fi
 # A control plane installed here, or its kept data, is installed again only as the
 # release that wrote it: any other release reaches it by an update, which the
 # release server names (docs/architecture/updates.md, "The principle").
-if [ -z "$RELEASE" ] && [ "$MODE" != node ]; then
+INSTALLED_CONTROL_PLANE=
+if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   # The record is in the data folder; a machine whose data is still in the
   # install directory has it there.
   for INSTALLED_RECORD in /var/lib/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/var/control-plane/state/installed-release/release.json \
     /opt/onprem-ai/control-plane/state/installed-release/release.json /Users/Shared/onprem-ai/control-plane/state/installed-release/release.json; do
-    if [ -r "$INSTALLED_RECORD" ]; then RELEASE=$(json_value release "$INSTALLED_RECORD"); break; fi
+    if [ -r "$INSTALLED_RECORD" ]; then INSTALLED_CONTROL_PLANE=$(json_value release "$INSTALLED_RECORD"); break; fi
   done
+  [ -n "$RELEASE" ] || RELEASE=$INSTALLED_CONTROL_PLANE
 fi
 if [ -z "$RELEASE" ] && [ "$MODE" = node ]; then
   # An inference node is installed at the release its control plane names
@@ -283,6 +289,25 @@ if [ -z "$RELEASE" ]; then
   [ -n "$RELEASE" ] ||
     fail "the release server names no release to install ($NEXT_UPDATE_URL answered: $(head -c 500 "$WORKDIR/next-update.json")). Retry in a moment, or name the release with --release."
 fi
+# How the older programs are called, decided by the release and never by a probe:
+# - Up to 5.8 the control plane's program takes its release and every setting as
+#   an option. In 5.9 and 5.10 a setting is a variable. From 5.11 on it takes the
+#   options of this script.
+# - Up to 5.10 the addresses had two other options. The command that such a
+#   control plane shows for a new inference node has them, so they work for
+#   exactly those releases.
+# - The proxy is in its variables. A new control plane of 5.6 to 5.8 and a new
+#   inference node up to 5.10 save it only when they get it as options.
+control_plane_program_takes_settings_as_options() { case "$1" in [0-4].*|5.[0-8].*) return 0 ;; esac; return 1; }
+takes_the_options_up_to_5_10() { case "$1" in [0-4].*|5.[0-9].*|5.10.*) return 0 ;; esac; return 1; }
+new_control_plane_takes_the_proxy_as_options() { case "$1" in 5.[6-8].*) return 0 ;; esac; return 1; }
+new_node_takes_the_proxy_as_options() { case "$1" in 4.[6-9].*|5.[0-9].*|5.10.*) return 0 ;; esac; return 1; }
+if takes_the_options_up_to_5_10 "$RELEASE"; then
+  [ -z "$OPTION_FROM_5_11" ] || fail "$OPTION_FROM_5_11 is an option of release 5.11.0 and later, and this command installs $RELEASE. Nothing was changed. For $RELEASE use --control-plane-gateway-address HOST[:PORT], and --control-plane-admin-address [HOST]:PORT for the control plane's own pages."
+elif [ -n "$GATEWAY_ADDRESS" ]; then
+  [ "$MODE" != node ] || renamed --control-plane-gateway-address --control-plane-addresses
+  renamed --control-plane-gateway-address "--api-address HOST, and --api-https-port PORT for another port than 443"
+elif [ -n "$GATEWAY_ADMIN_ADDRESS" ]; then renamed --control-plane-admin-address "--admin-address HOST, and --admin-https-port PORT for another port than 3443"; fi
 MANIFEST_KEY="platform/releases/v$RELEASE/manifest.json"
 fetch_or_fail "$(downloads_url "$MANIFEST_KEY")" "$WORKDIR/manifest.json" \
   "could not read the release manifest at $(downloads_url "$MANIFEST_KEY"). If you pinned --release $RELEASE, check that this release exists; otherwise the release may not be published yet. Retry in a moment."
@@ -312,57 +337,51 @@ fetch_program() {
   chmod 0755 "$WORKDIR/$2"
   PROGRAM_SHA=$(sha256_of "$WORKDIR/$2")
 }
-# control_plane_program_takes_settings_as_options RELEASE: whether the control
-# plane's program of RELEASE takes its release and its settings as options of
-# onprem-ai-ctl install. The programs up to 5.8.x do, and they are called as
-# they always were. From 5.9.0 on the program takes neither: a setting is a
-# variable, and the program installs only itself. This script is one file for
-# every release, so it must call both kinds, and this is the only check of that
-# kind in it: it decides by the release chosen above, never by a probe of the
-# program.
-control_plane_program_takes_settings_as_options() {
-  case "$1" in [0-4].*|5.[0-8].*) return 0 ;; esac
-  return 1
-}
+NODE_HANDOVER=variables; if new_node_takes_the_proxy_as_options "$RELEASE"; then NODE_HANDOVER=options; fi
+PROXY_VARIABLES='' value=''
+for name in HTTPS_PROXY HTTP_PROXY NO_PROXY ALL_PROXY https_proxy http_proxy no_proxy all_proxy; do
+  eval "value=\${$name:-}"
+  [ -z "$value" ] || PROXY_VARIABLES="$PROXY_VARIABLES$name=$value
+"
+done
 CTL_SHA=- CTL_HANDOVER=options SETTINGS=
 if [ "$MODE" != node ] && [ "$MODE" != uninstall ]; then
   fetch_program control-plane-cli onprem-ai-ctl; CTL_SHA=$PROGRAM_SHA
-  # The settings this command names as variables (HTTPS_PROXY=... sh, the names
-  # of the control plane's config file): the control plane's own program says
-  # which ones it reads, and a new install writes them into the config file.
-  # sudo drops the variables, so they are read here.
+  # The program says which settings the caller's variables name; a new install
+  # writes them into the config file. sudo drops variables, so they are read here.
   if control_plane_program_takes_settings_as_options "$RELEASE"; then
-    [ -z "${TLS_CERTIFICATE_FILE:-}" ] || CTL_FLAGS="--tls-certificate-file $TLS_CERTIFICATE_FILE --tls-private-key-file ${TLS_PRIVATE_KEY_FILE:-} ${CTL_FLAGS:-}"
+    [ -z "${TLS_CERTIFICATE_FILE:-}" ] || CTL_FLAGS="--tls-certificate-file $TLS_CERTIFICATE_FILE --tls-private-key-file ${TLS_PRIVATE_KEY_FILE:-} $CTL_FLAGS"
+    if [ -z "$INSTALLED_CONTROL_PLANE" ] && new_control_plane_takes_the_proxy_as_options "$RELEASE"; then
+      proxy=${HTTPS_PROXY:-${https_proxy:-}} exceptions=$(printf '%s' "${NO_PROXY:-${no_proxy:-}}" | tr -d ' ')
+      [ -z "$proxy" ] || CTL_FLAGS="--outbound-proxy-url $proxy ${exceptions:+--outbound-proxy-exceptions $exceptions }$CTL_FLAGS"
+    fi
     # A program up to 5.8.0 reads no variable and does not know the option.
     SETTINGS=$("$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment 2>/dev/null) || SETTINGS=
-  else
-    # The program turns each setting option of this script into its setting
-    # (the INSTALL_SCRIPT_OPTION_ variables are this hand-over, not settings)
-    # and refuses an option and a variable that name two values for one. Its
-    # answer also names the settings that came from an option, so the install
-    # refuses an option that differs from a config file that exists.
+  elif takes_the_options_up_to_5_10 "$RELEASE"; then
+    # Its options reach a program of 5.9 or 5.10 as INSTALL_SCRIPT_OPTION_ variables.
     CTL_HANDOVER=settings CTL_FLAGS=${CONTAINER_ENGINE:+--container-engine $CONTAINER_ENGINE}
-    SETTINGS=$(HTTPS_PROXY=$CALLER_HTTPS_PROXY NO_PROXY=$CALLER_NO_PROXY \
-      INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL=${PROXY_URL_OPTION:-} INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS=${PROXY_EXCEPTIONS_OPTION:-} \
-      INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=${SOFTWARE_RELEASE_URL_OPTION:-} \
+    SETTINGS=$(DISTRIBUTION_BASE_URL=$MIRROR_VARIABLE INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=$SOFTWARE_RELEASE_URL_OPTION \
       INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE=${TLS_CERTIFICATE_OPTION:-} INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE=${TLS_PRIVATE_KEY_OPTION:-} \
-      INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS=${GATEWAY_ADDRESS:-} INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS=${ADMIN_ADDRESS:-} \
+      INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS=$GATEWAY_ADDRESS INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS=$GATEWAY_ADMIN_ADDRESS \
       "$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment) || exit 1
+  else
+    # The program checks its options here too, before this script asks for root.
+    CTL_HANDOVER=settings-and-options CTL_FLAGS="$CTL_FLAGS${SOFTWARE_RELEASE_URL_OPTION:+ --software-release-url $SOFTWARE_RELEASE_URL_OPTION}"
+    # shellcheck disable=SC2086 # CTL_FLAGS is deliberately word-split
+    SETTINGS=$("$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment $CTL_FLAGS) || exit 1
   fi
 fi
 fetch_program inference-node onprem-ai-node
-[ "$MODE" != node ] || [ -z "${GATEWAY_ADDRESS:-}" ] || PASSTHROUGH="$PASSTHROUGH --control-plane-gateway-address $GATEWAY_ADDRESS"
+[ "$MODE" != node ] || [ -z "$GATEWAY_ADDRESS" ] || PASSTHROUGH="$PASSTHROUGH --control-plane-gateway-address $GATEWAY_ADDRESS"
 
 # The root steps: one sh run as root, the facts as its arguments (never a file
-# another process could change), the node's flags after them. It copies the
-# verified programs into a directory only root can write, checks their digests
-# again, and hands over to them.
+# another process could change), the node's flags after them.
 # shellcheck disable=SC2016 # expanded by the root sh
 ROOT_STEPS='set -eu
 RED= RESET=; if [ -t 2 ]; then RED=$(printf "\033[31m") RESET=$(printf "\033[0m"); fi
 fail() { printf "%sError: %s%s\n" "$RED" "$*" "$RESET" >&2; exit 1; }
-MODE=$1 WORKDIR=$2 CTL_SHA=$3 NODE_SHA=$4 RELEASE=$5 MANIFEST_SHA=$6 URL=$7 GATEWAY_ADDRESS=$8 ADMIN_ADDRESS=$9; shift 9; CTL_FLAGS=$1; shift
-[ -z "$1" ] || export HTTPS_PROXY="$1"; [ -z "$2" ] || export NO_PROXY="$2"; SETTINGS=$3 CTL_HANDOVER=$4; shift 4
+MODE=$1 WORKDIR=$2 CTL_SHA=$3 NODE_SHA=$4 RELEASE=$5 MANIFEST_SHA=$6 URL=$7 GATEWAY_ADDRESS=$8 GATEWAY_ADMIN_ADDRESS=$9; shift 9; CTL_FLAGS=$1; shift
+SETTINGS=$1 CTL_HANDOVER=$2 NODE_HANDOVER=$3; shift 3
 while IFS= read -r setting; do [ -z "$setting" ] || export "$setting"; done <<SETTINGS_END
 $SETTINGS
 SETTINGS_END
@@ -374,6 +393,12 @@ for program in onprem-ai-ctl:$CTL_SHA onprem-ai-node:$NODE_SHA; do
   [ "$got" = "$sha" ] || fail "$name changed after it was verified (expected $sha, got $got), so nothing was installed. Run the installer again."
 done
 [ "$MODE" != uninstall ] || { "$ROOT_DIR/onprem-ai-node" uninstall "$@"; exit; }
+# A new node of an older release saves the proxy only from its options.
+if [ "$NODE_HANDOVER" = options ] && [ ! -e /etc/onprem-ai/inference-node/config.env ] && [ ! -e /etc/onprem-ai/inference-node.env ] && [ ! -e "/Library/Application Support/onprem.ai/inference-node.env" ]; then
+  proxy=${HTTPS_PROXY:-${https_proxy:-}} exceptions=${NO_PROXY:-${no_proxy:-}}
+  [ -z "$proxy" ] || set -- "$@" --outbound-proxy-url "$proxy"
+  [ -z "$proxy" ] || [ -z "$exceptions" ] || set -- "$@" --outbound-proxy-exceptions "$exceptions"
+fi
 set -- "$@" --release "$RELEASE" --release-manifest-sha256 "$MANIFEST_SHA"
 [ "$MODE" != node ] || { "$ROOT_DIR/onprem-ai-node" install "$@"; exit; }
 CTL="$ROOT_DIR/onprem-ai-ctl"
@@ -381,7 +406,7 @@ CTL="$ROOT_DIR/onprem-ai-ctl"
 # settings as options gets the release and each setting as an option; any
 # other program installs itself, with its settings in the environment above.
 install_control_plane() {
-  if [ "$CTL_HANDOVER" = options ]; then "$CTL" install --release "$RELEASE" --release-manifest-sha256 "$MANIFEST_SHA" --software-release-url "$URL" ${GATEWAY_ADDRESS:+--control-plane-gateway-address "$GATEWAY_ADDRESS"} ${ADMIN_ADDRESS:+--control-plane-admin-address "$ADMIN_ADDRESS"} $CTL_FLAGS </dev/null
+  if [ "$CTL_HANDOVER" = options ]; then "$CTL" install --release "$RELEASE" --release-manifest-sha256 "$MANIFEST_SHA" --software-release-url "$URL" ${GATEWAY_ADDRESS:+--control-plane-gateway-address "$GATEWAY_ADDRESS"} ${GATEWAY_ADMIN_ADDRESS:+--control-plane-admin-address "$GATEWAY_ADMIN_ADDRESS"} $CTL_FLAGS </dev/null
   else "$CTL" install --release-manifest-sha256 "$MANIFEST_SHA" $CTL_FLAGS </dev/null; fi
 }
 [ "$MODE" = both ] || { install_control_plane; exit; }
@@ -389,7 +414,13 @@ install_control_plane ||
   fail "the control plane was not installed (the lines above say why), so the inference node of this machine was not installed either. Run the installer again once it is fixed; your data is kept."
 ( umask 077; "$CTL" join-token >"$ROOT_DIR/join-token" </dev/null ) ||
   fail "the control plane runs, but its join token for the inference node of this machine was not made (the lines above say why). Add the node from Servers, Add Inference Node instead."
-"$ROOT_DIR/onprem-ai-node" install "$@" --join-token-file "$ROOT_DIR/join-token" --control-plane-gateway-address "${GATEWAY_ADDRESS:-127.0.0.1}"'
+# The node of this machine connects to the control plane beside it, on its own port.
+if [ "$CTL_HANDOVER" = settings-and-options ]; then
+  port=$("$CTL" config show --json </dev/null | awk "/\"name\": \"NODE_CONNECT_HTTPS_PORT\"/ { found = 1 } found && /\"value\": / { gsub(/[^0-9]/, \"\"); print; exit }")
+  [ -n "$port" ] || fail "the control plane runs, but the port that inference nodes connect to was not found (sudo onprem-ai-ctl config show). Add the node from Servers, Add Inference Node instead."
+  set -- "$@" --control-plane-addresses "127.0.0.1:$port"
+else set -- "$@" --control-plane-gateway-address "${GATEWAY_ADDRESS:-127.0.0.1}"; fi
+"$ROOT_DIR/onprem-ai-node" install "$@" --join-token-file "$ROOT_DIR/join-token"'
 # What the one sudo call does, and what runs as root afterwards. The facts are
 # docs/concepts/security-overview.md's ("Privileged access at runtime"); a change there
 # changes these lines in the same commit.
@@ -457,8 +488,7 @@ $NODE_ROOT_PARTS
 
 $CHECKED" ;;
 esac
-SUDO=
-if [ "$(id -u)" -ne 0 ]; then
+SUDO=; if [ "$(id -u)" -ne 0 ]; then
   command -v sudo >/dev/null 2>&1 || fail "the next step needs root, and this machine has no sudo. Run the installer as root: curl -fsSL $SOFTWARE_RELEASE_URL/install.sh | sh"
   printf '%s==>%s%s\n' "$BLUE" "$RESET" "${NOTICE#==>}"
   if (: </dev/tty) 2>/dev/null; then SUDO=sudo; elif sudo -n true 2>/dev/null; then SUDO="sudo -n"; else fail "the next step needs root, and sudo asks for a password, but there is no terminal to type it. Run the installer as root (... | sudo sh)."; fi
@@ -466,4 +496,4 @@ fi
 TTY=/dev/stdin; [ -t 0 ] || { (: </dev/tty) 2>/dev/null && TTY=/dev/tty; } # piped from curl: ask on the terminal
 [ "$MODE" != uninstall ] || PASSTHROUGH=$UNINSTALL_FLAGS
 # shellcheck disable=SC2086 # SUDO and PASSTHROUGH are deliberately word-split
-$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "${GATEWAY_ADDRESS:-}" "${ADMIN_ADDRESS:-}" "${CTL_FLAGS:-}" "${HTTPS_PROXY:-}" "${NO_PROXY:-}" "$SETTINGS" "$CTL_HANDOVER" $PASSTHROUGH <"$TTY"
+$SUDO sh -c "$ROOT_STEPS" install.sh "$MODE" "$WORKDIR" "$CTL_SHA" "$PROGRAM_SHA" "$RELEASE" "$MANIFEST_SHA" "$SOFTWARE_RELEASE_URL" "$GATEWAY_ADDRESS" "$GATEWAY_ADMIN_ADDRESS" "$CTL_FLAGS" "$PROXY_VARIABLES$SETTINGS" "$CTL_HANDOVER" "$NODE_HANDOVER" $PASSTHROUGH <"$TTY"

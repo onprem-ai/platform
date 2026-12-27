@@ -32,7 +32,7 @@ Today the move erases what the node holds on the machine: its models with their 
 
    ```sh
    sudo onprem-ai-node connect \
-     --control-plane-gateway-address <address> \
+     --control-plane-addresses <address> \
      --control-plane-root-certificate-sha256 <fingerprint> \
      --join-token <token> \
      --remove-data --reset-identity
@@ -48,12 +48,15 @@ Every refusal names its one fix.
 
 | The command says | The fix |
 |---|---|
+| "This machine is still inference node ... of the control plane" | It is a member already. When only the control plane's address changed, run `sudo onprem-ai-node connect --control-plane-addresses <address>`. It keeps everything. |
 | The control plane "does not hold inference node ... as removed", so the machine cannot come back under that identity | You are moving the machine: run the `connect` command with `--remove-data --reset-identity`, as in the steps above. |
 | "The join token expired (a join token is valid for 15 minutes)" | Copy a fresh command from **Servers**, **Add Inference Node**, and run the `connect` command again with its token and with `--remove-data --reset-identity --yes`. |
 | The machine's database "names inference node ..., but the machine no longer holds that node's key and certificate" | A join that failed left an inference node id on the machine without its key. Run the `connect` command with `--remove-data --reset-identity --yes` and the token from the same command: it removes the leftover and joins in one run. Do not run `remove-data` first and the join after it: a failed command between the two writes a new leftover. |
+| The control plane "takes no inference nodes on this port" | Inference nodes have a port of their own on this control plane, and the address names the API's port. The message names the right port: run the command again with `<address>:<that port>`. |
 | The **Servers** page lists a node that never connected | A join that failed after the control plane accepted it. Remove the node there, the node's menu, **Remove**, and join again. |
 
 ## Which command, when
 
 - The machine has no inference node software on it: run the command from the page, the `curl` line.
+- The machine is an inference node of this control plane, and only the control plane's address or port changed: run `sudo onprem-ai-node connect --control-plane-addresses <address>`, without a join token and without `--remove-data`.
 - The machine has the software, joined or not: run `sudo onprem-ai-node connect` with the values from the copied command. When the machine served another control plane, or a join on it failed, add `--remove-data --reset-identity --yes`.

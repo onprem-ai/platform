@@ -149,9 +149,9 @@ type progress func(stage, detail string)
 
 // Executor performs updates against one install root and one cache.
 type Executor struct {
-	// DistributionBaseURL is the download service's base (for example
+	// SoftwareReleaseURL is the download service's base (for example
 	// https://get.onprem.ai); every artifact path is built from it.
-	DistributionBaseURL string
+	SoftwareReleaseURL string
 	// InstallRoot holds the version directories, the `current` symlink, the
 	// vmagent binary, and the marker.
 	InstallRoot string
@@ -264,7 +264,7 @@ func (p distributionPaths) componentURL(version, component, file string) string 
 
 // paths is this executor's address set, derived from its configured base.
 func (e *Executor) paths() distributionPaths {
-	return newDistributionPaths(e.DistributionBaseURL)
+	return newDistributionPaths(e.SoftwareReleaseURL)
 }
 
 // FetchManifest downloads the release manifest and verifies it against the
@@ -307,13 +307,13 @@ func (e *Executor) fetchManifestVerifying(ctx context.Context, release version.R
 	if actual != strings.ToLower(digest) {
 		return nil, unexpectedFailure("release-manifest-digest-mismatch",
 			"the release manifest for %s served by %s does not match %s, so nothing was installed (expected %s, got %s). This is either a defect on the distribution service or tampering; an error report has the detail; contact support with the error report id.",
-			release.Exact(), e.DistributionBaseURL, digestSource, digest, actual)
+			release.Exact(), e.SoftwareReleaseURL, digestSource, digest, actual)
 	}
 	var manifest manifest
 	if err := json.Unmarshal(body, &manifest); err != nil {
 		return nil, unexpectedFailure("release-manifest-unreadable",
 			"the release manifest for %s served by %s is not valid JSON, so nothing was installed (%v). This is a defect on the distribution service; an error report has the detail; contact support with the error report id.",
-			release.Exact(), e.DistributionBaseURL, err)
+			release.Exact(), e.SoftwareReleaseURL, err)
 	}
 	if manifest.Release != release {
 		return nil, unexpectedFailure("release-manifest-release-mismatch",
@@ -389,7 +389,7 @@ func (e *Executor) ensureFile(ctx context.Context, version string, file manifest
 	if actual != strings.ToLower(file.SHA256) {
 		return "", unexpectedFailure("release-file-digest-mismatch",
 			"the file %s served by %s does not match the release manifest, so nothing was installed (expected %s, got %s). This is either a defect on the distribution service or tampering; an error report has the detail; contact support with the error report id.",
-			file.File, e.DistributionBaseURL, file.SHA256, actual)
+			file.File, e.SoftwareReleaseURL, file.SHA256, actual)
 	}
 	if err := atomicWrite(cached, body, 0o644); err != nil {
 		return "", directoryFailure(cacheDir, "update cache", err,
@@ -886,7 +886,7 @@ func (e *Executor) download(ctx context.Context, url, what string, maxBytes int6
 		}
 		if status != http.StatusOK {
 			return nil, expectedFailure("download-not-available",
-				"could not download %s from %s (HTTP %d). If the version is right, the release may not be published yet or the network is down; check the address and retry; if a mirror is in use, its base URL is the DISTRIBUTION_BASE_URL setting.",
+				"could not download %s from %s (HTTP %d). If the version is right, the release may not be published yet or the network is down; check the address and retry; if a mirror is in use, its base URL is the SOFTWARE_RELEASE_URL setting.",
 				what, url, status)
 		}
 		return body, nil

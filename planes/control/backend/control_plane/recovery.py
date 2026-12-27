@@ -47,7 +47,6 @@ import sys
 import uuid
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import select
@@ -56,7 +55,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from control_plane.audit import AuditTarget, AuditTrigger, SystemActor, record_audit
 from control_plane.config import settings
-from control_plane.control_plane_addresses import host_with_port
+from control_plane.control_plane_address import admin_address_in_effect_of, this_machine
+from control_plane.control_plane_addresses import admin_url, is_hostname_or_ip_address
 from control_plane.models import ControlPlaneApiKeyRow, UserRoleRow, UserRow
 from control_plane.permissions import Role
 from control_plane.single_sign_on_settings import read_single_sign_on_settings_uncached
@@ -502,14 +502,13 @@ def _argument_parser() -> argparse.ArgumentParser:
         help=_CREATE_ADMINISTRATOR_HELP.format(what="the link"),
     )
     link.add_argument(
-        "--control-plane-admin-address",
-        metavar="HOST[:PORT]",
+        "--admin-address",
+        metavar="HOST",
         help=(
-            "The address you open the control plane's pages at, for example "
-            "10.0.4.10:3443 or control-plane.example.com, to print the whole link "
-            "(https://HOST:PORT/recovery#token=...). PORT is this machine's admin port "
-            "when left out. Nothing is sent to it. Without it, the path to append to that "
-            "address is printed."
+            "The host name or IP address to put into the link, when you open the control "
+            "plane's pages at another one than this machine's (ADMIN_ADDRESS, else "
+            "API_ADDRESS in its config file, else its network address). For this link "
+            "only: no setting is changed, and nothing is sent to the address."
         ),
     )
     api_key = commands.add_parser(
@@ -618,28 +617,21 @@ def _lifetime_days(arguments: argparse.Namespace) -> int | None:
     return lifetime_days
 
 
-def _admin_address_link_base(address: str | None) -> str:
-    """``https://HOST:PORT`` for --control-plane-admin-address HOST[:PORT], the port this
-    machine's control plane port when none is written; "" for no address."""
-    if address is None or not address.strip():
-        return ""
-    text = address.strip()
-    refusal = RecoveryRefused(
-        f"--control-plane-admin-address {address!r} is not HOST[:PORT]: give the host and "
-        "the port you open the control plane's pages at, without https:// or a path (for "
-        "example 10.0.4.10:3443, control-plane.example.com or [fd00::10]:3443)."
-    )
-    if "://" in text or any(character in text for character in "/?#@ "):
-        raise refusal
-    try:
-        parsed = urlsplit(f"https://{text}")
-        port = parsed.port
-    except ValueError as exc:
-        raise refusal from exc
-    host = parsed.hostname
-    if not host:
-        raise refusal
-    return f"https://{host_with_port(host, port or settings.control_plane_port)}"
+async def _link_base(database_session: AsyncSession, named: str | None) -> str:
+    """``https://HOST:PORT`` of this machine's web UI, on the ``--admin-address`` named
+    for this link, else on the machine's own; "" when it has no address at all."""
+    if named is not None:
+        address = named.strip()
+        if not is_hostname_or_ip_address(address):
+            raise RecoveryRefused(
+                f"--admin-address {named!r} is not a host name or an IP address. Give it "
+                "without https://, a port or a path, for example 10.0.4.10 or "
+                f"admin.example.com: the port is this machine's, {settings.admin_https_port}."
+            )
+        return admin_url(address, settings.admin_https_port)
+    machine = await this_machine(database_session)
+    own = admin_address_in_effect_of(machine) if machine is not None else None
+    return admin_url(own, settings.admin_https_port) if own is not None else ""
 
 
 async def run(arguments: argparse.Namespace, sessions: async_sessionmaker[AsyncSession]) -> str:
@@ -680,7 +672,7 @@ async def run(arguments: argparse.Namespace, sessions: async_sessionmaker[AsyncS
                 file=sys.stderr,
             )
             return control_plane_api_key
-        base_url = _admin_address_link_base(arguments.control_plane_admin_address)
+        base_url = await _link_base(database_session, arguments.admin_address)
         token = await issue_sign_in_link(
             database_session,
             username=arguments.create_administrator if create else arguments.username,
@@ -688,7 +680,10 @@ async def run(arguments: argparse.Namespace, sessions: async_sessionmaker[AsyncS
         )
     path = f"{RECOVERY_PAGE_PATH}#token={token}"
     link = f"{base_url}{path}" if base_url else path
-    where = "" if base_url else " after the control plane's admin address (https://HOST:PORT)"
+    # A machine that detected no address and has none in its config file.
+    where = (
+        "" if base_url else f" after this machine's address (https://HOST:{settings.admin_https_port})"
+    )
     return (
         f"Open this link in a browser{where}. It works one time, for 15 minutes:\n\n"
         f"{link}\n"
@@ -708,13 +703,13 @@ def _removed_command_refusal(argv: list[str]) -> str | None:
     for words, replacement in _REMOVED_COMMANDS.items():
         if tuple(argv[: len(words)]) == words:
             return f"'{' '.join(words)}' is now '{replacement}'. Nothing was changed."
-    if argv[:1] == ["sign-in-link"] and any(
-        argument == "--base-url" or argument.startswith("--base-url=") for argument in argv
-    ):
-        return (
-            "sign-in-link no longer takes --base-url: use --control-plane-admin-address "
-            "HOST[:PORT]. Nothing was changed."
-        )
+    if argv[:1] == ["sign-in-link"]:
+        for removed in ("--base-url", "--control-plane-admin-address"):
+            if any(argument.split("=", 1)[0] == removed for argument in argv):
+                return (
+                    f"sign-in-link no longer takes {removed}: use --admin-address HOST. "
+                    "Nothing was changed."
+                )
     return None
 
 

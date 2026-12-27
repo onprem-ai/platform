@@ -86,6 +86,7 @@ class DevopsAgentService:
         routing_model_id: str,
         credential_headers: dict[str, str],
         source_address: str | None,
+        origin: str | None,
         emit: Emit,
         run_task: Callable[[DevopsAgentRun], asyncio.Task[None]],
     ) -> None:
@@ -96,6 +97,7 @@ class DevopsAgentService:
             client=self._in_process_client,
             credential_headers=credential_headers,
             source_address=source_address,
+            origin=origin,
         )
         run = DevopsAgentRun(
             store=self.store,

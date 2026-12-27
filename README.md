@@ -74,7 +74,7 @@ That installs the control plane and makes the same machine an inference node con
 |---|---|
 | The control plane and an inference node (one machine) | `curl -fsSL https://get.onprem.ai/platform \| sh` |
 | The control plane only | `curl -fsSL https://get.onprem.ai/control-plane \| sh` |
-| Another inference node | `curl -fsSL https://get.onprem.ai/node \| sh -s -- --control-plane-gateway-address HOST[:PORT]` |
+| Another inference node | `curl -fsSL https://get.onprem.ai/node \| sh -s -- --control-plane-addresses HOST[:PORT]` |
 
 The *Add inference node* dialog on the Servers page hands you the last command with the address filled in. `--release 5.7.1` installs one exact release on a new machine.
 

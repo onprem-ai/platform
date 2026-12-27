@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 )
 
 // ContainerEngine is the container engine an inference node runs its
@@ -76,7 +77,7 @@ func ResolveContainerEngine(getenv func(string) string) (ContainerEngine, error)
 	case EnginePodman:
 		return EnginePodman, nil
 	default:
-		return "", fmt.Errorf("CONTAINER_ENGINE is %q, which is neither docker nor podman; set it to the engine this inference node runs its containers on and restart the service", string(value))
+		return "", fmt.Errorf("CONTAINER_ENGINE is %q, which is neither docker nor podman; set it to the engine this inference node runs its containers on and run %s", string(value), operatormessage.ConfigApplyCommand)
 	}
 }
 

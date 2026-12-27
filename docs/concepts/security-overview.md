@@ -14,9 +14,9 @@ promises nothing that is not delivered.
 > create a container with privileges, added capabilities, host namespaces or host mounts,
 > even if it is compromised. Root is kept by a few small programs with one job each and
 > named below: three on an inference node (`container-admission-control`,
-> `collect-machine-identity`, `update-root-programs`) and two on the control plane's
-> machine (`container-admission-control`, `directory-preparation`). Every other process
-> runs as an unprivileged user.
+> `collect-machine-identity`, `update-root-programs`) and three on the control plane's
+> machine (`container-admission-control`, `directory-preparation`, `onprem-ai-ctl run`).
+> Every other process runs as an unprivileged user.
 
 ## Deployment model
 
@@ -138,6 +138,16 @@ promises nothing that is not delivered.
      directory changes at most the owner, for a data volume the list marks
      (`planes/inference/directory-preparation`, its `control-plane` policy; the
      program imports only the Go standard library).
+- One program on the machine itself runs as root: **`onprem-ai-ctl run`**, the systemd
+  unit that keeps the control plane running (`docs/architecture/keep-running.md`). Its unit
+  lets it write only the control plane's own three folders (`ProtectSystem=strict`,
+  `NoNewPrivileges=yes`). It takes one request from the control plane: a change of this
+  machine's addresses and ports, through a folder that the backend can write. It does not
+  trust the request: it accepts eight setting names and nothing else, only the characters
+  an address, a port or a mode can have, and never a file name, a command or a secret; it
+  opens the request without following a link; and it takes a change back that the control
+  plane does not become healthy with
+  (`planes/control/ctl/internal/controlplane/settings_request.go`).
 - One program runs as root on the host, outside the containers: the keeper,
   `onprem-ai-ctl run`, run by the systemd unit `onprem-ai-control-plane.service` that
   `onprem-ai-ctl install` and `start` enable (with `onprem-ai-control-plane-shutdown.service`,
@@ -159,7 +169,14 @@ promises nothing that is not delivered.
   if it escaped, which is why only the two containers above are. Mapping containers to
   an unprivileged range of the machine's user ids is not in place yet.
 - Two ports are published: the inference port (443 by default) and the control plane
-  port (3443). Nothing else listens on the machine's network.
+  port (3443). A separate port for inference nodes is a third one, only when an
+  administrator sets it (`NODE_CONNECT_HTTPS_PORT`). While the port for inference nodes
+  changes, the previous one stays open until every inference node uses the new one.
+  Nothing else listens on the machine's network.
+- The API answers over HTTPS only. An administrator can also allow plain HTTP on a port
+  of its own (`API_TLS_MODE=allow-http`), for API clients that cannot use HTTPS: API keys,
+  prompts and answers are then readable on the network between those clients and the
+  machine. That port takes no inference nodes and serves nothing of the control plane.
 
 ## Containers and GPUs
 
@@ -289,9 +306,8 @@ promises nothing that is not delivered.
   (`release/README.md`, Software bills of materials). The first release built with this
   workflow publishes them.
 - Air-gapped installation: today through a mirror of the distribution service and of the
-  image registry (the control plane's setting `DISTRIBUTION_BASE_URL`, and
-  `--software-release-url` of the one-line installer and of the inference node's
-  install); an offline bundle per release is not in place yet.
+  image registry (`--software-release-url` of both installs, the setting
+  `SOFTWARE_RELEASE_URL` afterwards); an offline bundle per release is not in place yet.
 
 ## Keeping this document true
 

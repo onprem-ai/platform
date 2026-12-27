@@ -10,6 +10,7 @@ import (
 	"io"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/updater"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
 )
@@ -101,7 +102,7 @@ func switchAndVerify(ctx context.Context, step releaseSwitch) (bool, int, error)
 		return false, 1, nil
 	}
 	_, _ = fmt.Fprintf(step.stderr, "Error: the inference node did not become healthy in time. The service log has the complete reason:\n%s", excerpt)
-	_, _ = fmt.Fprintf(step.stderr, "Error: the software is installed at %s but not healthy; check the log, fix the configuration at %s, and restart the service.\n", step.layout.VersionDir(step.release), step.layout.EnvFile)
+	_, _ = fmt.Fprintf(step.stderr, "Error: the software is installed at %s but not healthy; check the log, correct the config file %s, and run %s\n", step.layout.VersionDir(step.release), step.layout.EnvFile, operatormessage.ConfigApplyCommand)
 	return false, 1, nil
 }
 
@@ -119,13 +120,12 @@ type releaseSteps struct {
 
 func (r releaseSteps) input(release version.ReleaseVersion, manifestSHA256 string) releaseStepInput {
 	input := releaseStepInput{
-		DistributionBaseURL: r.executor.DistributionBaseURL,
-		InstallRoot:         r.executor.InstallRoot,
-		CacheDirectory:      r.executor.CacheDirectory,
-		Target:              r.executor.Target,
-		ManifestSHA256:      manifestSHA256,
-		HTTPSProxy:          r.executor.OutboundProxy.HTTPSProxySetting(),
-		NoProxy:             r.executor.OutboundProxy.NoProxy(),
+		SoftwareReleaseURL: r.executor.SoftwareReleaseURL,
+		InstallRoot:        r.executor.InstallRoot,
+		CacheDirectory:     r.executor.CacheDirectory,
+		Target:             r.executor.Target,
+		ManifestSHA256:     manifestSHA256,
+		OutboundProxy:      proxyStepInputOf(r.executor.OutboundProxy),
 	}
 	if !release.IsZero() {
 		input.Release = release.Exact()

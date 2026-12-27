@@ -85,6 +85,7 @@ func TestEngineProxyReadsTheEnginesOwnProxySettingFromItsOwnAnswer(t *testing.T)
 				HTTPProxy:  "http://http-proxy.example.com:3128",
 				HTTPSProxy: "http://user:password@https-proxy.example.com:3128",
 				NoProxy:    "localhost",
+				Reported:   true,
 			}) {
 				t.Fatalf("%s: got %+v, %v", name, setting, err)
 			}
@@ -101,8 +102,16 @@ func TestEngineProxyReadsTheEnginesOwnProxySettingFromItsOwnAnswer(t *testing.T)
 	}
 	r := &recorder{answers: map[string]string{"{{json .}}": `{"HTTPProxy":"http://proxy.example.com:3128"}`}}
 	setting, err := newCommand(Docker, "", r).EngineProxy(context.Background())
-	if err != nil || setting != (EngineProxySetting{HTTPProxy: "http://proxy.example.com:3128"}) {
+	if err != nil || setting != (EngineProxySetting{HTTPProxy: "http://proxy.example.com:3128", Reported: true}) {
 		t.Fatalf("fields the answer does not carry are unset, got %+v, %v", setting, err)
+	}
+	r = &recorder{answers: map[string]string{"{{json .}}": `{"HttpProxy":"","HttpsProxy":"","NoProxy":""}`}}
+	if setting, err = newCommand(Docker, "", r).EngineProxy(context.Background()); err != nil || setting != (EngineProxySetting{Reported: true}) {
+		t.Fatalf("an engine without a proxy says so, got %+v, %v", setting, err)
+	}
+	r = &recorder{answers: map[string]string{"{{json .}}": `{"ServerVersion":"1"}`}}
+	if setting, err = newCommand(Podman, "", r).EngineProxy(context.Background()); err != nil || setting != (EngineProxySetting{}) {
+		t.Fatalf("an answer without the fields reports no setting, got %+v, %v", setting, err)
 	}
 	r = &recorder{answers: map[string]string{"{{json .}}": `not the engine's answer`}}
 	if _, err = newCommand(Docker, "", r).EngineProxy(context.Background()); err == nil ||

@@ -826,6 +826,25 @@ async def test_the_start_imports_each_enabled_catalog_that_was_never_imported(st
     assert provider_row.sigstore_issuer is None
 
 
+async def test_a_failed_first_import_is_tried_again_at_start_and_on_schedule(starting) -> None:
+    """After the network or the proxy is corrected, the catalog arrives without anyone
+    starting the import. A catalog that has content, one that is off, one an import runs
+    for and one without an upstream are left alone."""
+    sessions, object_store, started = starting
+    failed = {"last_fetch_started_at": datetime.now(UTC), "last_fetch_status": "failed", "last_fetch_reason": "___probe___"}
+    await add_registry_row(sessions, ACME, **failed)
+    await add_registry_row(sessions, OTHER, enabled=False, **failed)
+    await add_registry_row(
+        sessions, "0199e1a2-0000-7000-8000-0000000d0e00", current_model_catalog_revision_id=REVISION, **failed
+    )
+    await add_registry_row(sessions, "0199e1a2-0000-7000-8000-0000000d0e01", source_location=None, **failed)
+
+    assert await catalog_import.retry_first_imports(object_store) == [ACME]
+    assert started == [ACME]
+    await catalog_import.prepare_model_catalogs_at_start(object_store)
+    assert started == [ACME, ACME]
+
+
 async def test_the_start_deletes_the_stored_content_of_catalogs_no_longer_registered(starting) -> None:
     sessions, object_store, _started = starting
     await add_registry_row(sessions, ACME)

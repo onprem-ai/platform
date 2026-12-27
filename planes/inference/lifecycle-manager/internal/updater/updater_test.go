@@ -189,10 +189,10 @@ func newTestExecutor(t *testing.T, fake *fakeDistribution) (*Executor, string, s
 	installRoot := t.TempDir()
 	cacheRoot := t.TempDir()
 	executor := &Executor{
-		DistributionBaseURL: fake.server.URL,
-		InstallRoot:         installRoot,
-		CacheDirectory:      cacheRoot,
-		Target:              RuntimeTarget(),
+		SoftwareReleaseURL: fake.server.URL,
+		InstallRoot:        installRoot,
+		CacheDirectory:     cacheRoot,
+		Target:             RuntimeTarget(),
 	}
 	return executor, installRoot, cacheRoot
 }
@@ -837,7 +837,7 @@ func tarWithFiles(t *testing.T, files map[string]string) []byte {
 // proxy (the tunnel itself and the refusals are outboundproxy's tests,
 // against an in-process proxy); NO_PROXY exempts the hosts it names.
 func TestDownloadsTakeTheNodesForwardProxy(t *testing.T) {
-	outbound, err := outboundproxy.New("http://10.0.0.9:3128", "mirror.example.internal")
+	outbound, err := outboundproxy.New(outboundproxy.ConfigurationFile, "http://10.0.0.9:3128", "mirror.example.internal")
 	if err != nil {
 		t.Fatal(err)
 	}

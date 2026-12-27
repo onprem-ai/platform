@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -11,15 +12,14 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The administrator's config file for the control plane on this machine,
-// /etc/onprem-ai/control-plane/config.env (docs/proposals/
-// control-plane-configuration.md, Step 1). It holds today's variable names. Its
-// syntax is a systemd EnvironmentFile's, with two differences: a line systemd
+// /etc/onprem-ai/control-plane/config.env (docs/architecture/installation.md,
+// Where a setting lives). Its syntax is a systemd EnvironmentFile's, with two differences: a line systemd
 // would skip silently is skipped with a warning, and a name set twice is
-// refused. onprem-ai-ctl reads it at install, apply, restart and update on the
-// machine; a reboot and onprem-ai-ctl start run the generated files.
+// refused. onprem-ai-ctl reads it at install, config apply and every start.
 
 // SettingScope says where a setting goes: the compose file's variables
 // (config.generated.env), the control plane's services
@@ -35,57 +35,56 @@ const (
 	ScopeInstall
 )
 
-// AdministratorConfigNames are every name the config file takes, with its
-// scope: the administrator settings of the inventory, today's names.
+// AdministratorConfigNames are every setting of the config file, with its
+// scope. The file takes the earlier names of some of them too
+// (renamedSettings).
 var AdministratorConfigNames = map[string]SettingScope{
-	"INFERENCE_PORT":                                         ScopeCompose,
-	"CONTROL_PLANE_PORT":                                     ScopeCompose,
-	"DISTRIBUTION_BASE_URL":                                  ScopeCompose,
-	"UPDATE_JOB_EXTRA_HOSTS":                                 ScopeCompose,
-	"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT":                 ScopeCompose,
-	"TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT":             ScopeCompose,
-	"HTTPS_PROXY":                                            ScopeCompose,
-	"HTTP_PROXY":                                             ScopeCompose,
-	"NO_PROXY":                                               ScopeCompose,
-	"ALL_PROXY":                                              ScopeCompose,
-	"TLS_CERTIFICATE_FILE":                                   ScopeInstall,
-	"TLS_PRIVATE_KEY_FILE":                                   ScopeInstall,
-	"MINIMUM_TLS_VERSION_INFERENCE_PORT":                     ScopeServices,
-	"MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT":                 ScopeServices,
-	"LOGIN_METHODS":                                          ScopeServices,
-	"AUTH_FORCE_LOCAL_LOGIN":                                 ScopeServices,
-	"OIDC_ISSUER_URL":                                        ScopeServices,
-	"OIDC_CLIENT_ID":                                         ScopeServices,
-	"OIDC_CLIENT_SECRET_FILE":                                ScopeServices,
-	"OIDC_ALLOWED_GROUP":                                     ScopeServices,
-	"OIDC_ADMINISTRATOR_GROUP":                               ScopeServices,
-	"OIDC_OPERATOR_GROUP":                                    ScopeServices,
-	"OIDC_VIEWER_GROUP":                                      ScopeServices,
-	"OIDC_DISPLAY_NAME":                                      ScopeServices,
-	"OIDC_GROUPS_CLAIM":                                      ScopeServices,
-	"OIDC_USERNAME_CLAIM":                                    ScopeServices,
-	"OIDC_ACCOUNT_URL":                                       ScopeServices,
-	"SECURE_COOKIES":                                         ScopeServices,
-	"SESSION_MAX_AGE":                                        ScopeServices,
-	"PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE":          ScopeServices,
-	"PROVISIONED_CONTROL_PLANE_API_KEY_USERNAME":             ScopeServices,
-	"PROVISIONED_CONTROL_PLANE_API_KEY_NAME":                 ScopeServices,
-	"PROVISIONED_CONTROL_PLANE_API_KEY_SCOPES":               ScopeServices,
+	"API_HTTPS_PORT":                                ScopeCompose,
+	"API_TLS_MODE":                                  ScopeCompose,
+	"API_HTTP_PORT":                                 ScopeCompose,
+	"NODE_CONNECT_HTTPS_PORT":                       ScopeCompose,
+	"ADMIN_HTTPS_PORT":                              ScopeCompose,
+	"SOFTWARE_RELEASE_URL":                          ScopeCompose,
+	"UPDATE_JOB_EXTRA_HOSTS":                        ScopeCompose,
+	"API_TRUSTED_PROXY_ADDRESSES":                   ScopeCompose,
+	"ADMIN_TRUSTED_PROXY_ADDRESSES":                 ScopeCompose,
+	"HTTPS_PROXY":                                   ScopeCompose,
+	"HTTP_PROXY":                                    ScopeCompose,
+	"NO_PROXY":                                      ScopeCompose,
+	"ALL_PROXY":                                     ScopeCompose,
+	"TLS_CERTIFICATE_FILE":                          ScopeInstall,
+	"TLS_PRIVATE_KEY_FILE":                          ScopeInstall,
+	"API_MINIMUM_TLS_VERSION":                       ScopeServices,
+	"ADMIN_MINIMUM_TLS_VERSION":                     ScopeServices,
+	"LOGIN_METHODS":                                 ScopeServices,
+	"AUTH_FORCE_LOCAL_LOGIN":                        ScopeServices,
+	"OIDC_ISSUER_URL":                               ScopeServices,
+	"OIDC_CLIENT_ID":                                ScopeServices,
+	"OIDC_CLIENT_SECRET_FILE":                       ScopeServices,
+	"OIDC_ALLOWED_GROUP":                            ScopeServices,
+	"OIDC_ADMINISTRATOR_GROUP":                      ScopeServices,
+	"OIDC_OPERATOR_GROUP":                           ScopeServices,
+	"OIDC_VIEWER_GROUP":                             ScopeServices,
+	"OIDC_DISPLAY_NAME":                             ScopeServices,
+	"OIDC_GROUPS_CLAIM":                             ScopeServices,
+	"OIDC_USERNAME_CLAIM":                           ScopeServices,
+	"OIDC_ACCOUNT_URL":                              ScopeServices,
+	"SECURE_COOKIES":                                ScopeServices,
+	"SESSION_MAX_AGE":                               ScopeServices,
+	"PROVISIONED_CONTROL_PLANE_API_KEY_DIGEST_FILE": ScopeServices,
+	"PROVISIONED_CONTROL_PLANE_API_KEY_USERNAME":    ScopeServices,
+	"PROVISIONED_CONTROL_PLANE_API_KEY_NAME":        ScopeServices,
+	"PROVISIONED_CONTROL_PLANE_API_KEY_SCOPES":      ScopeServices,
 	"PROVISIONED_CONTROL_PLANE_API_KEY_CREATE_ADMINISTRATOR": ScopeServices,
 	"CATALOG_GIT_TIMEOUT_SECONDS":                            ScopeServices,
 	"CATALOG_UPDATE_CHECK_INTERVAL_SECONDS":                  ScopeServices,
 	"OBJECT_STORAGE_ENDPOINT_URL":                            ScopeServices,
 	"OBJECT_STORAGE_BUCKET":                                  ScopeServices,
 	"OBJECT_STORAGE_REGION":                                  ScopeServices,
-	"API_GATEWAY_PUBLIC_BASE_URL":                            ScopeServices,
-	"CONTROL_PLANE_ADDRESS":                                  ScopeServices,
+	"API_ADDRESS":                                            ScopeServices,
+	"NODE_CONNECT_ADDRESS":                                   ScopeServices,
+	"ADMIN_ADDRESS":                                          ScopeServices,
 }
-
-// firstStartSettings are the services' settings the control plane adopts at
-// its first start only. A config file that does not name one keeps the line
-// the generated file holds: a machine installed with a gateway address has
-// its address there and in no other file.
-var firstStartSettings = []string{"API_GATEWAY_PUBLIC_BASE_URL", "CONTROL_PLANE_ADDRESS"}
 
 // proxyNames are the proxy variables, taken in upper and lower case.
 var proxyNames = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"}
@@ -94,13 +93,22 @@ var proxyNames = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"}
 type AdministratorConfig struct {
 	// Path is the file read.
 	Path string
-	// Values are the settings it sets, by name (proxy names in upper case).
+	// Values are the settings it sets, by name: proxy names in upper case, and
+	// a setting under an earlier name by its name of today.
 	Values map[string]string
 	// Lines are the line number of each value.
 	Lines map[string]int
 	// Warnings name each line skipped or read differently: an unknown name, a
 	// line that is not NAME=value. They never stop the file.
 	Warnings []string
+	// WithoutEffect names each line whose setting changes nothing as the file is.
+	WithoutEffect []string
+	// Renamed names each line with a setting's earlier name, and the name to
+	// write in its place. The line works as it is.
+	Renamed []string
+	// adminPortBefore is what applying the file does with the port that the web
+	// UI had before.
+	adminPortBefore adminPortBefore
 }
 
 // Value is the file's value for name and whether it sets it.
@@ -134,6 +142,8 @@ func (e *ConfigFileError) Error() string {
 // ReadAdministratorConfig reads and checks the config file. found is false
 // when the file does not exist: the machine then runs with the settings in
 // effect (a machine installed before 5.7.0, whose values are in the old files).
+// Addresses that an update took from the database count until a run on the
+// machine has written them into the file (addresses_from_update.go).
 func (m Machine) ReadAdministratorConfig(layout Layout) (settings AdministratorConfig, found bool, err error) {
 	path := layout.AdministratorConfigFile()
 	content, err := m.ReadFile(path)
@@ -141,9 +151,13 @@ func (m Machine) ReadAdministratorConfig(layout Layout) (settings AdministratorC
 		return AdministratorConfig{Path: path}, false, nil
 	}
 	if err != nil {
-		return AdministratorConfig{Path: path}, false, fmt.Errorf("could not read the config file %s: %w", path, err)
+		return AdministratorConfig{Path: path}, true, &ConfigFileError{Path: path, Mistakes: []string{fmt.Sprintf("the file cannot be read: %v", err)}}
 	}
 	settings, err = ParseAdministratorConfig(path, string(content))
+	if err != nil {
+		return settings, true, err
+	}
+	settings, err = m.withWaitingAddresses(layout, settings)
 	return settings, true, err
 }
 
@@ -152,7 +166,9 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 	settings := AdministratorConfig{Path: path, Values: map[string]string{}, Lines: map[string]int{}}
 	var mistakes []string
 	written := map[string]int{}      // the name as written, to its line
-	spelledAs := map[string]string{} // canonical proxy name to the spelling first seen
+	spelledAs := map[string]string{} // the setting to the name first seen for it
+	earlierPort := 0                 // the port of earlierPublicBaseURL
+	renamed := []string{}            // the earlier names seen, in the file's order
 	lines := strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")
 	for index := 0; index < len(lines); index++ {
 		number := index + 1
@@ -182,18 +198,28 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 			continue
 		}
 		written[name] = number
-		canonical := name
-		if upper := strings.ToUpper(name); slices.Contains(proxyNames, upper) {
-			canonical = upper
-		}
+		canonical := settingOf(name)
 		if _, known := AdministratorConfigNames[canonical]; !known {
 			settings.Warnings = append(settings.Warnings, unknownNameWarning(number, name))
 			continue
 		}
+		if name == earlierPublicBaseURL {
+			host, port, err := hostOfEarlierPublicBaseURL(value)
+			if err != nil {
+				mistakes = append(mistakes, fmt.Sprintf("line %d: %v", number, err))
+				continue
+			}
+			value, earlierPort = host, port
+		}
+		if isAddressSetting(canonical) {
+			value = bareAddress(value)
+		}
+		if _, isEarlier := renamedSettings[name]; isEarlier {
+			renamed = append(renamed, name)
+		}
 		if previous, set := settings.Values[canonical]; set {
-			if previous != value {
-				mistakes = append(mistakes, fmt.Sprintf("line %d sets %s and line %d sets %s to another value: give both lines the same value, or remove one",
-					settings.Lines[canonical], spelledAs[canonical], number, name))
+			if !sameSettingValue(canonical, previous, value) {
+				mistakes = append(mistakes, twoValues(canonical, spelledAs[canonical], settings.Lines[canonical], name, number))
 			}
 			continue
 		}
@@ -205,10 +231,22 @@ func ParseAdministratorConfig(path, content string) (AdministratorConfig, error)
 		mistakes = append(mistakes, fmt.Sprintf("line %d: ALL_PROXY=%s is a SOCKS proxy, which no part of the control plane speaks: use an http:// proxy in HTTPS_PROXY, or remove the line",
 			settings.Lines["ALL_PROXY"], redactProxySetting(all)))
 	}
+	for _, name := range renamed {
+		settings.Renamed = append(settings.Renamed, renamedNote(name, written[name], settings, earlierPort))
+	}
+	if note := settings.apiHTTPPortWithoutEffect(); note != "" {
+		settings.WithoutEffect = append(settings.WithoutEffect, note)
+	}
 	if len(mistakes) > 0 {
 		return settings, &ConfigFileError{Path: path, Mistakes: mistakes}
 	}
 	return settings, nil
+}
+
+// Notes are the lines that work, or change nothing, and are worth a word: every
+// command that applies the file says them.
+func (s AdministratorConfig) Notes() []string {
+	return append(append([]string{}, s.Renamed...), s.WithoutEffect...)
 }
 
 // unquote removes one pair of matching double or single quotes, as systemd
@@ -269,34 +307,55 @@ func SortedNames(values map[string]string) []string {
 	return names
 }
 
-// ApplyToCompose sets the compose file's variables the config file names;
-// a compose setting the file does not name gets its default.
-func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment, defaultDistribution string) error {
+// port is the port a setting gives, or its default when the file does not
+// name one. A value that is not a port is a mistake (Check).
+func (s AdministratorConfig) port(name string, fallback int) int {
+	return portOr(s.Values[name], fallback)
+}
+
+// Check checks every value of the file and changes nothing. It answers all
+// mistakes at once, each with its line and what to write.
+func (s AdministratorConfig) Check() error {
 	var mistakes []string
-	port := func(name string, fallback int) int {
-		value, set := s.Values[name]
-		if !set || value == "" {
-			return fallback
-		}
-		number, err := strconv.Atoi(value)
-		if err != nil || number < 1 || number > 65535 {
-			mistakes = append(mistakes, fmt.Sprintf("line %d: %s=%s is not a port: write a number from 1 to 65535", s.Lines[name], name, value))
-			return fallback
-		}
-		return number
+	mistake := func(name, text string) {
+		mistakes = append(mistakes, fmt.Sprintf("line %d: %s", s.Lines[name], text))
 	}
-	environment.InferencePort = port("INFERENCE_PORT", DefaultInferencePort)
-	environment.ControlPlanePort = port("CONTROL_PLANE_PORT", DefaultControlPlanePort)
-	if len(mistakes) == 0 && environment.InferencePort == environment.ControlPlanePort {
-		mistakes = append(mistakes, fmt.Sprintf("INFERENCE_PORT and CONTROL_PLANE_PORT are both %d: give them two ports, because each port carries its own site", environment.InferencePort))
+	if text := s.apiTLSModeMistake(); text != "" {
+		mistake("API_TLS_MODE", text)
 	}
-	environment.DistributionBaseURL = defaultDistribution
-	if value := s.Values["DISTRIBUTION_BASE_URL"]; value != "" {
+	for _, name := range []string{"API_HTTPS_PORT", "NODE_CONNECT_HTTPS_PORT", "ADMIN_HTTPS_PORT", "API_HTTP_PORT"} {
+		if value := s.Values[name]; value != "" && s.port(name, 0) == 0 {
+			mistake(name, fmt.Sprintf("%s=%s is not a port: write a number from 1 to 65535", name, value))
+		}
+	}
+	adminPort := s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort)
+	switch {
+	case len(mistakes) > 0:
+	case s.apiPort() == adminPort:
+		mistakes = append(mistakes, fmt.Sprintf("API_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
+	case s.nodePort() == adminPort:
+		mistakes = append(mistakes, fmt.Sprintf("NODE_CONNECT_HTTPS_PORT and ADMIN_HTTPS_PORT are both %d: give them two ports, because each port carries its own site", adminPort))
+	default:
+		for _, other := range []struct {
+			name string
+			port int
+		}{{"API_HTTPS_PORT", s.apiPort()}, {"NODE_CONNECT_HTTPS_PORT", s.nodePort()}, {"ADMIN_HTTPS_PORT", adminPort}} {
+			if other.port == s.apiHTTPPort() {
+				mistakes = append(mistakes, fmt.Sprintf("API_HTTP_PORT and %s are both %d: give them two ports, because one is plain HTTP and the other HTTPS", other.name, other.port))
+				break
+			}
+		}
+	}
+	for _, name := range SortedNames(addressPortSettings) {
+		if text := addressMistake(name, s.Values[name]); text != "" {
+			mistake(name, text)
+		}
+	}
+	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
 		parsed, err := url.Parse(value)
 		if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" {
-			mistakes = append(mistakes, fmt.Sprintf("line %d: DISTRIBUTION_BASE_URL=%s is not an address: write https://HOST", s.Lines["DISTRIBUTION_BASE_URL"], value))
+			mistake("SOFTWARE_RELEASE_URL", fmt.Sprintf("SOFTWARE_RELEASE_URL=%s is not an address: write https://HOST", value))
 		}
-		environment.DistributionBaseURL = strings.TrimRight(value, "/")
 	}
 	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
 		value := s.Values[name]
@@ -305,8 +364,64 @@ func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment, def
 		}
 		parsed, err := url.Parse(value)
 		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-			mistakes = append(mistakes, fmt.Sprintf("line %d: %s=%s is not a proxy address: write http://HOST:PORT", s.Lines[name], name, redactProxySetting(value)))
+			mistake(name, fmt.Sprintf("%s=%s is not a proxy address: write http://HOST:PORT", name, redactProxySetting(value)))
 		}
+	}
+	for _, name := range []string{"API_MINIMUM_TLS_VERSION", "ADMIN_MINIMUM_TLS_VERSION"} {
+		if value := s.Values[name]; value != "" && value != "1.2" && value != "1.3" {
+			mistake(name, fmt.Sprintf("%s=%s is not a version this port takes: write 1.2 or 1.3", name, value))
+		}
+	}
+	for _, name := range []string{"API_TRUSTED_PROXY_ADDRESSES", "ADMIN_TRUSTED_PROXY_ADDRESSES"} {
+		for _, address := range strings.FieldsFunc(s.Values[name], func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+			if !isAddressOrRange(address) {
+				mistake(name, fmt.Sprintf("%s: %s is not an IP address or a range: write for example 10.0.0.10 or 10.0.0.0/24", name, address))
+			}
+		}
+	}
+	if len(mistakes) > 0 {
+		return &ConfigFileError{Path: s.Path, Mistakes: mistakes}
+	}
+	return nil
+}
+
+func isAddressOrRange(value string) bool {
+	if _, err := netip.ParsePrefix(value); err == nil {
+		return true
+	}
+	address, err := netip.ParseAddr(value)
+	return err == nil && address.Zone() == ""
+}
+
+// CheckWith answers the mistakes another check finds as the file's.
+func (s AdministratorConfig) CheckWith(check func(AdministratorConfig) ([]string, error)) error {
+	mistakes, err := check(s)
+	if err != nil || len(mistakes) == 0 {
+		return err
+	}
+	return &ConfigFileError{Path: s.Path, Mistakes: mistakes}
+}
+
+// ApplyToCompose sets the compose file's variables that the config file names;
+// a compose setting the file does not name gets its default. A file with a
+// mistake sets nothing.
+func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment) error {
+	if err := s.Check(); err != nil {
+		return err
+	}
+	withPorts, mistake := environment.withPorts(s.apiPort(), s.nodePort())
+	if mistake != "" {
+		return &ConfigFileError{Path: s.Path, Mistakes: []string{s.atLine("NODE_CONNECT_HTTPS_PORT", "API_HTTPS_PORT") + mistake}}
+	}
+	*environment = withPorts
+	*environment = environment.withAdminPort(s.port("ADMIN_HTTPS_PORT", DefaultAdminHTTPSPort), s.adminPortBefore)
+	environment.APIHTTPPort = s.apiHTTPPort()
+	if slices.Contains([]int{environment.APIHTTPSPort, environment.NodeConnectHTTPSPort, environment.APIHTTPPort}, environment.PreviousAdminHTTPSPort) {
+		environment.PreviousAdminHTTPSPort = 0
+	}
+	environment.SoftwareReleaseURL = DefaultSoftwareReleaseURL
+	if value := s.Values["SOFTWARE_RELEASE_URL"]; value != "" {
+		environment.SoftwareReleaseURL = strings.TrimRight(value, "/")
 	}
 	// ALL_PROXY is the proxy for every scheme when HTTPS_PROXY is not set,
 	// as curl reads it: the services' libraries and the update job read
@@ -319,18 +434,15 @@ func (s AdministratorConfig) ApplyToCompose(environment *ComposeEnvironment, def
 	environment.AllProxy = s.Values["ALL_PROXY"]
 	environment.NoProxy = s.Values["NO_PROXY"]
 	environment.UpdateJobExtraHosts = s.Values["UPDATE_JOB_EXTRA_HOSTS"]
-	environment.TrustedProxiesInference = s.Values["TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT"]
-	environment.TrustedProxiesControl = s.Values["TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT"]
-	if len(mistakes) > 0 {
-		return &ConfigFileError{Path: s.Path, Mistakes: mistakes}
-	}
+	environment.APITrustedProxies = s.Values["API_TRUSTED_PROXY_ADDRESSES"]
+	environment.AdminTrustedProxies = s.Values["ADMIN_TRUSTED_PROXY_ADDRESSES"]
 	return nil
 }
 
 // ApplyToServices writes the services' settings the file names into
 // backend.generated.env, and removes the lines of the services' settings it
-// does not name (they get their defaults). The platform's own lines
-// (DATABASE_URL) and a first-start setting the file does not name stay.
+// does not name (they get their defaults), under their earlier names too. The
+// platform's own lines (DATABASE_URL) stay.
 func (m Machine) ApplyToServices(layout Layout, settings AdministratorConfig) error {
 	content, err := m.ReadFile(layout.SettingsFile())
 	if err != nil {
@@ -340,15 +452,9 @@ func (m Machine) ApplyToServices(layout Layout, settings AdministratorConfig) er
 	var lines []string
 	for line := range strings.Lines(string(content)) {
 		line = strings.TrimRight(line, "\n")
-		name, _, isSetting := strings.Cut(line, "=")
-		if isSetting && AdministratorConfigNames[name] == ScopeServices {
-			if _, known := AdministratorConfigNames[name]; known {
-				_, set := wanted[name]
-				// The file's line replaces it below; a name the file
-				// does not set gets its default, except a first-start one.
-				if set || !slices.Contains(firstStartSettings, name) {
-					continue
-				}
+		if name, _, isSetting := strings.Cut(line, "="); isSetting {
+			if scope, known := AdministratorConfigNames[settingOf(name)]; known && scope == ScopeServices {
+				continue
 			}
 		}
 		lines = append(lines, line)
@@ -390,48 +496,99 @@ func (s AdministratorConfig) OverlayCompose(previous map[string]string) map[stri
 // settingDefaults are the values of the settings whose missing line is not
 // "no value": a file that does not name one has this value.
 var settingDefaults = map[string]string{
-	"INFERENCE_PORT":        strconv.Itoa(DefaultInferencePort),
-	"CONTROL_PLANE_PORT":    strconv.Itoa(DefaultControlPlanePort),
-	"DISTRIBUTION_BASE_URL": DefaultDistributionBaseURL,
+	"API_HTTPS_PORT":       strconv.Itoa(DefaultAPIHTTPSPort),
+	"ADMIN_HTTPS_PORT":     strconv.Itoa(DefaultAdminHTTPSPort),
+	"API_TLS_MODE":         apiTLSModeHTTPSOnly,
+	"SOFTWARE_RELEASE_URL": DefaultSoftwareReleaseURL,
+	// The control plane's own default (control_plane/config.py).
+	"API_MINIMUM_TLS_VERSION":   "1.2",
+	"ADMIN_MINIMUM_TLS_VERSION": "1.2",
 }
 
-// RefuseDifferingOption refuses an option of the one-line installer whose
-// setting the config file gives another value: the file is the machine's
+// RefuseDifferingOption refuses an option of the install whose setting the
+// config file gives another value: the file is the machine's
 // settings, and the option would be lost. A line the file does not hold means
-// the setting's default. The values are shown with a proxy's sign-in removed.
+// the setting's default. The values are shown with an address's sign-in removed.
 func (s AdministratorConfig) RefuseDifferingOption(option, optionValue, settingName string) error {
 	fileValue := s.Values[settingName]
-	if settingName == "HTTPS_PROXY" && fileValue == "" {
-		fileValue = s.Values["ALL_PROXY"]
-	}
 	fileWords := redactProxySetting(fileValue)
 	if fileValue == "" {
-		fileValue, fileWords = settingDefaults[settingName], "not set"
-		if fileValue != "" {
-			fileWords = "not set, so it is the default " + fileValue
+		fileWords = "not set"
+		if fallback := settingDefaults[settingName]; fallback != "" {
+			fileWords = "not set, so it is the default " + fallback
 		}
 	}
-	if strings.TrimRight(strings.TrimSpace(optionValue), "/") == strings.TrimRight(strings.TrimSpace(fileValue), "/") {
+	if s.Holds(settingName, optionValue) {
 		return nil
 	}
 	return ExpectedLayout("install-option-differs-from-settings-file", OperatorMessage{
-		What: fmt.Sprintf("The option %s of the one-line installer differs from the config file.", option),
+		What: fmt.Sprintf("The option %s differs from the config file.", option),
 		Cause: []string{
 			fmt.Sprintf("The option gives %s=%s.", settingName, redactProxySetting(optionValue)),
 			fmt.Sprintf("In %s, %s is %s.", s.Path, settingName, fileWords),
 			"The config file is the settings of this machine. Nothing was changed.",
 		},
 		Fix: []string{
-			fmt.Sprintf("To keep the config file's value, run the one-line installer again without %s", option),
-			fmt.Sprintf("To change the setting, write %s in %s, then run the one-line installer again without %s", settingName, s.Path, option),
+			fmt.Sprintf("To keep the config file's value, run the install again without %s", option),
+			fmt.Sprintf("To change the setting, write %s in %s, then run the install again without %s", settingName, s.Path, option),
 		},
 	})
+}
+
+// Holds says whether the file gives the setting name this value already, in
+// these or in equivalent words.
+func (s AdministratorConfig) Holds(name, value string) bool {
+	fileValue := s.Values[name]
+	if fileValue == "" {
+		fileValue = settingDefaults[name]
+	}
+	return sameSettingValue(name, fileValue, value)
+}
+
+// sameSettingValue says whether two values of one setting mean the same.
+func sameSettingValue(name, first, second string) bool {
+	if slices.Contains(proxyNames, name) {
+		return sameProxySetting(name, first, second)
+	}
+	if isAddressSetting(name) {
+		return bareAddress(strings.TrimSpace(first)) == bareAddress(strings.TrimSpace(second))
+	}
+	return strings.TrimRight(strings.TrimSpace(first), "/") == strings.TrimRight(strings.TrimSpace(second), "/")
+}
+
+// twoValues is the mistake of a file that gives one setting two values, in
+// two spellings of a proxy variable or under its earlier and its current name.
+func twoValues(setting, firstName string, firstLine int, secondName string, secondLine int) string {
+	text := fmt.Sprintf("line %d sets %s and line %d sets %s to another value", firstLine, firstName, secondLine, secondName)
+	for _, name := range []string{firstName, secondName} {
+		if _, isEarlier := renamedSettings[name]; isEarlier {
+			return text + fmt.Sprintf(". %s is the earlier name of %s: keep only the line with %s", name, setting, setting)
+		}
+	}
+	return text + ": give both lines the same value, or remove one"
+}
+
+// renamedNote says which name to write in place of the earlier one of a line.
+// The port of the earlier public base URL has a setting of its own: the note
+// says when the two are not the same port.
+func renamedNote(earlier string, line int, settings AdministratorConfig, urlPort int) string {
+	name := renamedSettings[earlier]
+	note := fmt.Sprintf("line %d: %s is named %s now. The line works as it is", line, earlier, name)
+	if earlier != earlierPublicBaseURL || urlPort == 0 {
+		return note
+	}
+	note += fmt.Sprintf(", as %s=%s", name, settings.Values[name])
+	if port := settings.port("API_HTTPS_PORT", DefaultAPIHTTPSPort); port != urlPort {
+		note += fmt.Sprintf(". Its port %d is not used: the API is on API_HTTPS_PORT, %d", urlPort, port)
+	}
+	return note
 }
 
 // SettingsFromEnvironment are the config file's settings that the process
 // environment names with a value: the one-line install passes a setting as a
 // variable of the same name. The proxy names are taken in upper and in lower
-// case, the upper case first.
+// case, the upper case first. An earlier name of a setting is taken too, when
+// the setting is not named by its name of today.
 func SettingsFromEnvironment(lookup func(name string) (string, bool)) map[string]string {
 	found := map[string]string{}
 	for name := range AdministratorConfigNames {
@@ -445,6 +602,20 @@ func SettingsFromEnvironment(lookup func(name string) (string, bool)) map[string
 				break
 			}
 		}
+	}
+	for earlier, name := range renamedSettings {
+		value, set := lookup(earlier)
+		value = strings.TrimSpace(value)
+		if _, named := found[name]; !set || named || value == "" {
+			continue
+		}
+		if earlier == earlierPublicBaseURL {
+			// A URL without a host is refused as the address it becomes.
+			if host, _, err := hostOfEarlierPublicBaseURL(value); err == nil {
+				value = host
+			}
+		}
+		found[name] = value
 	}
 	return found
 }
@@ -491,7 +662,8 @@ func (m Machine) RemoveAdministratorConfigFile(layout Layout) error {
 // only place. It answers their names, sorted, and the generated files that
 // hold them. A setting with its default value is none, and neither is a
 // setting the config file names with another value: that one is an edit that
-// waits for apply.
+// waits for apply. The addresses are none either: an update writes them into
+// the config file itself.
 func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, files []string, err error) {
 	settings, _, err := m.ReadAdministratorConfig(layout)
 	var refusal *ConfigFileError
@@ -507,13 +679,8 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 		return nil, nil, err
 	}
 	// The router's address under the name releases before 4.1.0 wrote.
-	if compose["TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT"] == "" {
-		compose["TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT"] = compose["EDGE_TRUSTED_ROUTER_ADDRESSES"]
-	}
-	defaults := map[string]string{
-		"INFERENCE_PORT":        strconv.Itoa(DefaultInferencePort),
-		"CONTROL_PLANE_PORT":    strconv.Itoa(DefaultControlPlanePort),
-		"DISTRIBUTION_BASE_URL": DefaultDistributionBaseURL,
+	if compose["API_TRUSTED_PROXY_ADDRESSES"] == "" {
+		compose["API_TRUSTED_PROXY_ADDRESSES"] = compose["EDGE_TRUSTED_ROUTER_ADDRESSES"]
 	}
 	found := map[string]bool{}
 	fromCompose, fromServices := false, false
@@ -522,7 +689,7 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 			continue
 		}
 		value := strings.TrimRight(compose[name], "/")
-		if value == "" || value == defaults[name] {
+		if value == "" || value == settingDefaults[name] {
 			continue
 		}
 		// HTTPS_PROXY carries ALL_PROXY's address when the file names only
@@ -537,7 +704,7 @@ func (m Machine) SettingsOutsideTheConfigFile(layout Layout) (names []string, fi
 		return nil, nil, err
 	}
 	for name, value := range services {
-		if AdministratorConfigNames[name] != ScopeServices || named(name) || value == "" || slices.Contains(firstStartSettings, name) {
+		if AdministratorConfigNames[name] != ScopeServices || named(name) || value == "" || isAddressSetting(name) {
 			continue
 		}
 		if _, known := AdministratorConfigNames[name]; !known {
@@ -578,7 +745,7 @@ func (m Machine) RefuseSettingsOutsideTheConfigFile(layout Layout, release strin
 			"Fix:\n"+
 			"  1. Print the lines: sudo grep -hE '^(%s)=' %s\n"+
 			"  2. Write the lines you want to keep into %s (owner root, mode 0600). A line you leave out gets its default.\n"+
-			"  3. Run sudo onprem-ai-ctl apply.\n"+
+			"  3. Run "+applyOnTheReleaseBefore+".\n"+
 			"  4. Start the update again.",
 		release, file, strings.Join(names, ", "), release, strings.Join(names, "|"), strings.Join(files, " "), file))
 }

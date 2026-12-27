@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # When a machine e2e run of one commit also tests another (issue #465, #256).
 #
-# The machine e2e test (run-machine-e2e.sh fresh-install) never installs the
-# tree's own version: it copies the tree, writes its test releases' versions
-# (9.9.0-rc.1 to rc.4) into exactly the lines a release bump writes, and builds
+# The machine e2e tests of the tree (run-machine-e2e.sh fresh-install and
+# behind-an-outbound-proxy) never install the
+# tree's own version: they copy the tree, write their test releases' versions
+# (9.9.0-rc.1 to rc.4) into exactly the lines a release bump writes, and build
 # those. Two commits whose trees differ only in those version lines, in docs/, in
 # the operator notes files (release/notes/), or in the repository's top-level
 # Markdown files therefore give the test byte for byte the same releases. The
@@ -76,11 +77,17 @@ runs_of() {
     --jq '.workflow_runs | sort_by(.created_at) | reverse | .[] | "\(.id) \(.status) \(.conclusion // "none")"'
 }
 
-# The fresh-install job's conclusion in one run ("skipped" for a commit the
-# run's plan found to change nothing the test builds).
-fresh_install_of() {
+# The conclusion of one run's two tests of the tree, as one word: "success" when
+# both passed, "failure" when one failed, otherwise the conclusion that says why
+# the tree was not tested ("skipped" for a commit the run's plan found to change
+# nothing the tests build, "none" for a run without one of the jobs).
+tree_tests_of() {
   gh api "repos/$GH_REPO/actions/runs/$1/jobs?per_page=50" \
-    --jq '[.jobs[] | select(.name == "fresh-install")][0].conclusion // "none"'
+    --jq '[.jobs as $jobs | ("fresh-install", "behind-an-outbound-proxy") as $name
+           | [$jobs[] | select(.name == $name)][0].conclusion // "none"]
+          | if all(.[]; . == "success") then "success"
+            elif any(.[]; . == "failure" or . == "timed_out") then "failure"
+            else map(select(. != "success"))[0] end'
 }
 
 find_run() {
@@ -114,20 +121,20 @@ find_run() {
         sleep 30
         read -r status conclusion < <(gh api "repos/$GH_REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion // "none")"')
       done
-      job="$(fresh_install_of "$run")"
+      job="$(tree_tests_of "$run")"
       case "$job" in
         success)
           echo "The machine e2e run $run of ${commit:0:12} passed, and it tested this candidate's tree: https://github.com/$GH_REPO/actions/runs/$run"
           echo "reused=true"
           return 0
           ;;
-        failure | timed_out)
+        failure)
           echo "::error::The machine e2e run $run of ${commit:0:12} tested this candidate's tree and failed: https://github.com/$GH_REPO/actions/runs/$run. Its log names the cause; fix it on main and cut the next candidate."
           exit 1
           ;;
         *)
           # Cancelled, or skipped by the run's plan: it tested nothing.
-          echo "The machine e2e run $run of ${commit:0:12} did not test it (fresh-install: $job); looking further."
+          echo "The machine e2e run $run of ${commit:0:12} did not test it completely ($job); looking further."
           ;;
       esac
     done < <(runs_of "$commit")

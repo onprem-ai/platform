@@ -126,7 +126,11 @@ services:
     # Root for the same reason as object-storage: it reads the developer's 0600 secrets.
     user: "0:0"
     entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    environment:
+      <<: *outbound-proxy-environment
+      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
     volumes:
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
       - ./catalog-git/walgit.toml:/etc/walgit/walgit.toml:ro
       - ./catalog-git/start-catalog-git.sh:/usr/local/bin/start-catalog-git.sh:ro
       - catalog-git-cache:/var/lib/walgit
@@ -139,6 +143,8 @@ services:
       timeout: 3s
       retries: 30
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
     restart: unless-stopped
@@ -245,8 +251,8 @@ services:
       # Empty leaves each port's lowest TLS version to Configuration → Security →
       # Certificates (TLS 1.2 by default); 1.2 or 1.3 overrides it there. The
       # certificate writer below reads the same two.
-      MINIMUM_TLS_VERSION_INFERENCE_PORT: ${MINIMUM_TLS_VERSION_INFERENCE_PORT:-}
-      MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT: ${MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT:-}
+      API_MINIMUM_TLS_VERSION: ${API_MINIMUM_TLS_VERSION:-}
+      ADMIN_MINIMUM_TLS_VERSION: ${ADMIN_MINIMUM_TLS_VERSION:-}
       # Browsers reach the dev stack over HTTPS too (the edge's control plane port).
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       # The replica benchmark's load generator image, by digest or local image id
@@ -254,24 +260,20 @@ services:
       # with the reason.
       # The machine's two published ports, as clients dial them (the edge service
       # publishes them on the same numbers).
-      INFERENCE_PORT: ${INFERENCE_PORT:-443}
-      CONTROL_PLANE_PORT: ${CONTROL_PLANE_PORT:-3443}
+      API_HTTPS_PORT: ${API_HTTPS_PORT:-443}
+      ADMIN_HTTPS_PORT: ${ADMIN_HTTPS_PORT:-3443}
       # The machine's addresses, as the machine-address-detector service writes
       # them: the Configuration page names the ones an uploaded certificate does
       # not cover. The dev stack has no installer, so no installer certificate
       # files either (PROVISIONED_CERTIFICATE_DIRECTORY unset: Installer files is
       # unavailable).
       MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
-      # This machine's control-plane address for inference nodes is an operator
-      # choice stored in the machine's row and edited on the Configuration page.
-      # This variable is an installation-time seed only: adopted once, when the
-      # machine first registers, and never read again -- an empty value seeds
-      # nothing, so the machine starts with its own detected network address. The
-      # dev stack passes the loopback address a single-machine layout needs
-      # (dev/run-dev.sh).
-      CONTROL_PLANE_ADDRESS: ${CONTROL_PLANE_ADDRESS:-}
-      # The API gateway public base URL's installation-time seed, the same ruling.
-      API_GATEWAY_PUBLIC_BASE_URL: ${API_GATEWAY_PUBLIC_BASE_URL:-}
+      # This machine's addresses, read again at every start; empty: the machine's
+      # detected network address. The dev stack's inference node runs on this machine,
+      # so dev/run-dev.sh gives it the loopback address.
+      API_ADDRESS: ${API_ADDRESS:-}
+      ADMIN_ADDRESS: ${ADMIN_ADDRESS:-}
+      NODE_CONNECT_ADDRESS: ${NODE_CONNECT_ADDRESS:-}
       # Where this backend's own samples go: the smoke test's trend series.
       VICTORIA_METRICS_IMPORT_URL: ${VICTORIA_METRICS_IMPORT_URL:-http://victoria-metrics:8428/api/v1/import/prometheus}
       # The alert evaluation services this backend relays for the Alerts page
@@ -531,9 +533,15 @@ services:
       CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
       EDGE_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/edge-certificates
       MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
-      # Each port's lowest TLS version, as the backend above reads it.
-      MINIMUM_TLS_VERSION_INFERENCE_PORT: ${MINIMUM_TLS_VERSION_INFERENCE_PORT:-}
-      MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT: ${MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT:-}
+      # The addresses the certificates name and each port's lowest TLS version, as the
+      # backend above reads them.
+      API_HTTPS_PORT: ${API_HTTPS_PORT:-443}
+      ADMIN_HTTPS_PORT: ${ADMIN_HTTPS_PORT:-3443}
+      API_ADDRESS: ${API_ADDRESS:-}
+      ADMIN_ADDRESS: ${ADMIN_ADDRESS:-}
+      NODE_CONNECT_ADDRESS: ${NODE_CONNECT_ADDRESS:-}
+      API_MINIMUM_TLS_VERSION: ${API_MINIMUM_TLS_VERSION:-}
+      ADMIN_MINIMUM_TLS_VERSION: ${ADMIN_MINIMUM_TLS_VERSION:-}
     secrets:
       - config_encryption_key
     volumes:
@@ -596,8 +604,8 @@ services:
       # address, which is safe only when nothing but the router can reach that
       # port. Any other value keeps the edge from starting, and its log names
       # the setting and the value (edge-entrypoint.sh).
-      TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}
-      TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
     volumes:
       - ./frontend/edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./frontend/edge/control-plane-ui.development.conf:/etc/nginx/edge/control-plane-ui.conf:ro
@@ -613,8 +621,8 @@ services:
       timeout: 3s
       retries: 20
     ports:
-      - "${INFERENCE_PORT:-443}:443"
-      - "${CONTROL_PLANE_PORT:-3443}:3443"
+      - "${API_HTTPS_PORT:-443}:443"
+      - "${ADMIN_HTTPS_PORT:-3443}:3443"
     depends_on:
       edge-certificate-writer:
         condition: service_healthy
@@ -685,7 +693,11 @@ services:
       - --config.file=/etc/alertmanager/generated/alertmanager.yaml
       - --storage.path=/alertmanager
       - --web.listen-address=:9093
+    environment:
+      <<: *outbound-proxy-environment
+      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file
     volumes:
+      - trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
       - vmalertmanager-data:/alertmanager
       - alertmanager-config:/etc/alertmanager/generated:ro
     depends_on:

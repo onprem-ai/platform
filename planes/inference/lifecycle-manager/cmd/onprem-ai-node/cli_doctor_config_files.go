@@ -83,7 +83,7 @@ func doctorConfigFiles(goos, fsRoot string) (doctorConfigFilesRow, error) {
 			Fix: []string{
 				fmt.Sprintf("Move the settings: sudo install -D -m 0600 %s %s", layout.LegacyEnvFile, layout.EnvFile),
 				fmt.Sprintf("Remove the older file: sudo rm %s", layout.LegacyEnvFile),
-				"Restart the service: sudo " + layout.RestartCommand,
+				"Apply the settings: " + operatormessage.ConfigApplyCommand,
 			},
 		}
 	case !current:
@@ -113,7 +113,7 @@ func doctorBothSettingsFiles(layout installer.Layout, fsRoot string) ([]string, 
 		Fix: []string{
 			fmt.Sprintf("Move any setting only the older file has into %s", layout.EnvFile),
 			fmt.Sprintf("Remove the older file: sudo rm %s", layout.LegacyEnvFile),
-			"Restart the service: sudo " + layout.RestartCommand,
+			"Apply the settings: " + operatormessage.ConfigApplyCommand,
 		},
 	}
 	shadowed, err := sharedSettingNames(filepath.Join(fsRoot, layout.EnvFile), filepath.Join(fsRoot, layout.LegacyEnvFile))

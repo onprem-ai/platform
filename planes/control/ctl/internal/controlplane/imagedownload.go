@@ -8,9 +8,9 @@
 // message with its secret shapes redacted (redactPullAnswer): the message is
 // printed as it is and written into the update's status file, and a pull
 // error carries signed blob URLs and proxy addresses with a sign-in.
-// Everything here runs after a pull failed: a working download pays nothing
-// for it (the engine's own setting is read only then), and nothing on the
-// machine is changed.
+// Everything here runs after a pull failed, but for one check: before a first
+// install downloads anything through an outbound proxy, the engine's own proxy
+// is compared with it (checkEngineProxy). Nothing on the machine is changed.
 package controlplane
 
 import (
@@ -22,6 +22,7 @@ import (
 
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/errorreports"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
 )
 
@@ -119,6 +120,41 @@ func (i Installer) savedOutboundProxy() (*OutboundProxy, error) {
 		"HTTPS_PROXY in "+i.Layout.EnvironmentFile(), savedOutboundProxyFixSteps())
 }
 
+// checkEngineProxy compares the engine's own proxy with the saved outbound
+// proxy before a first install downloads its images: an engine without one
+// cannot reach the registry, and waiting for its timeouts says nothing more.
+// The install stops with the setting to paste. Another proxy than the saved
+// one can work, so it is said and the download goes ahead. An installed
+// control plane's images came through the engine's setting before, so only a
+// first install asks. A setting that cannot be read here stops nothing: the
+// download is tried, and its failure names the reason (imagesNotDownloaded).
+func (i Installer) checkEngineProxy(ctx context.Context, release Release) error {
+	if i.Machine.Exists(i.Layout.ComposeFile()) || i.Machine.operatingSystem() != "linux" {
+		return nil
+	}
+	saved, err := i.savedOutboundProxy()
+	if err != nil || !saved.InUse() || !saved.carries(&url.URL{Scheme: "https", Host: release.registryHost()}) {
+		return nil
+	}
+	setting, err := i.Stack.EngineProxy(ctx)
+	if err != nil || !setting.Reported {
+		return nil
+	}
+	own := enginesetup.Engine{
+		Podman: i.containerEngine().Name == EnginePodman, HTTPSProxy: setting.HTTPSProxy, HTTPProxy: setting.HTTPProxy,
+	}
+	switch enginesetup.CompareProxy(own, saved.HTTPSProxySetting()) {
+	case enginesetup.ProxyMissing:
+		message := enginesetup.MissingProxy(own, saved.HTTPSProxySetting(), saved.NoProxy(), "install")
+		return ExpectedAndReported("engine-has-no-proxy",
+			OperatorMessage{What: message.What, Cause: message.Cause, Fix: message.Fix}.Render())
+	case enginesetup.ProxyDiffers:
+		i.say("%s", enginesetup.DifferentProxy(own, saved.HTTPSProxySetting(), "install"))
+	case enginesetup.ProxyAgrees:
+	}
+	return nil
+}
+
 // imagesNotDownloaded is the failure a release's image download answers when
 // the container engine could not download its images (issue #348): an
 // expected failure that also writes an error report (the message names the
@@ -149,6 +185,9 @@ func (i Installer) imagesNotDownloaded(ctx context.Context, release Release, pul
 		savedProxy:             savedOutboundProxyDisplay(saved, savedErr),
 		savedProxyReadFailure:  readFailureWords(savedErr),
 		proxyHostPort:          proxyHostPort(engineProxy.HTTPSProxy, engineProxy.HTTPProxy, savedOutboundProxyAddress(saved)),
+	}
+	if class == pullCertificateUntrusted && !diagnosis.podman {
+		diagnosis.unreadTrustStore = enginesetup.TrustStoreDockerHasNotRead(i.Machine.path("/"))
 	}
 	return ExpectedAndReported("images-not-downloaded", diagnosis.message(run))
 }
@@ -266,6 +305,9 @@ type imagePullDiagnosis struct {
 	// savedProxyReadFailure names why the saved outbound proxy could not be
 	// read, empty when it was.
 	savedProxyReadFailure string
+	// unreadTrustStore is the machine's trust store when it changed after
+	// Docker started, nil when it did not or this machine does not say.
+	unreadTrustStore *enginesetup.UnreadTrustStore
 	// proxyHostPort is the host:port of the proxy a Fix step's example
 	// shows the sign-in in: the engine's own proxy's, else the saved one's,
 	// else the placeholder.
@@ -324,10 +366,11 @@ func (d imagePullDiagnosis) causeLines(run string) []string {
 	default:
 		setting = fmt.Sprintf("%s has no proxy setting. No outbound proxy is saved.", d.words)
 	}
-	return []string{
-		setting,
-		fmt.Sprintf("%s said: %s", d.words, d.answer),
+	lines := []string{setting, fmt.Sprintf("%s said: %s", d.words, d.answer)}
+	if d.unreadTrustStore != nil {
+		return append([]string{d.unreadTrustStore.Cause()}, lines...)
 	}
+	return lines
 }
 
 // fixSteps answers the numbered steps of the case, one exact command, path
@@ -342,15 +385,16 @@ func (d imagePullDiagnosis) fixSteps(run string) []string {
 	case pullCertificateUntrusted:
 		steps = append(steps, d.certificateAuthoritySteps()...)
 	default:
-		steps = append(steps, d.networkSteps()...)
+		steps = append(steps, d.networkSteps(run)...)
 	}
 	return append(steps, fmt.Sprintf("Run the %s again.", run))
 }
 
 // networkSteps are the steps of the classes the network on the way to the
 // registry broke: what to check depends on which proxy, if any, the engine
-// used for the download.
-func (d imagePullDiagnosis) networkSteps() []string {
+// used for the download. The install run again applies the config file; an update
+// applies no edit of it.
+func (d imagePullDiagnosis) networkSteps(run string) []string {
 	registry := d.registryWords()
 	switch {
 	case d.engineProxy != "":
@@ -363,9 +407,13 @@ func (d imagePullDiagnosis) networkSteps() []string {
 		steps := []string{fmt.Sprintf("Set %s's proxy in %s", d.words, d.proxySettingPlace(d.savedProxy))}
 		return append(steps, d.applySettingSteps()...)
 	default:
+		setProxy := "Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env"
+		if run == "update" {
+			setProxy += ", then " + applyOnTheReleaseBefore
+		}
 		return []string{
 			fmt.Sprintf("Allow outbound HTTPS from this machine to %s:443", registry),
-			"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+			setProxy,
 			fmt.Sprintf("And set the same proxy in %s", d.proxySettingPlace("http://<host>:<port>")),
 		}
 	}
@@ -407,8 +455,12 @@ func (d imagePullDiagnosis) restartStep() string {
 // writes into the engine's certs.d before every download, so no restart is
 // needed -- except for Docker Hub on Docker, for which Docker never reads
 // certs.d (D1-c of docs/proposals/trusted-certificate-authorities-per-machine.md).
-// Docker Desktop on a Mac trusts the System keychain.
+// Docker Desktop on a Mac trusts the System keychain. An authority Docker has
+// not read yet needs only the restart.
 func (d imagePullDiagnosis) certificateAuthoritySteps() []string {
+	if d.unreadTrustStore != nil {
+		return []string{enginesetup.RestartDockerStep}
+	}
 	whose := fmt.Sprintf("that signed the certificate of %s", d.registryWords())
 	if d.engineProxy != "" {
 		whose = "of the TLS-inspecting proxy"

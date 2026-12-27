@@ -59,7 +59,7 @@ type openedPort struct {
 	zone string
 }
 
-// OpenPublishedPorts opens the inference port and the control plane port in
+// OpenPublishedPorts opens the control plane's ports in
 // firewalld on a Podman control plane: permanently, in the zone of each of the
 // machine's interfaces (the default zone when none is bound), then reloaded.
 // A machine without firewalld, or whose firewalld does not run, is left as it
@@ -122,11 +122,29 @@ func (i Installer) OpenPublishedPorts(ctx context.Context, firewall Firewall, po
 // ClosePublishedPorts closes the ports OpenPublishedPorts opened, and only
 // those, then forgets them.
 func (i Installer) ClosePublishedPorts(ctx context.Context, firewall Firewall) error {
+	return i.closeUnusedPorts(ctx, firewall, nil)
+}
+
+// closeUnusedPorts closes the ports OpenPublishedPorts opened, and only those,
+// but the published ones, then forgets the ones it closed.
+func (i Installer) closeUnusedPorts(ctx context.Context, firewall Firewall, published []int) error {
 	recorded, err := i.readOpenedPorts()
-	if err != nil || len(recorded) == 0 || firewall == nil {
+	if err != nil || firewall == nil {
 		return err
 	}
+	var kept, unused []openedPort
 	for _, port := range recorded {
+		number, _ := strconv.Atoi(strings.TrimSuffix(port.port, "/tcp"))
+		if slices.Contains(published, number) {
+			kept = append(kept, port)
+		} else {
+			unused = append(unused, port)
+		}
+	}
+	if len(unused) == 0 {
+		return nil
+	}
+	for _, port := range unused {
 		if _, err := firewall.Run(ctx, "--permanent", "--zone="+port.zone, "--remove-port="+port.port); err != nil {
 			return Expected("firewall-port-not-closed", fmt.Sprintf(
 				"Port %s, which the install opened in the firewalld zone %s, could not be closed (%v). "+
@@ -142,7 +160,7 @@ func (i Installer) ClosePublishedPorts(ctx context.Context, firewall Firewall) e
 	if err := i.restorePodmanNetworks(ctx); err != nil {
 		return err
 	}
-	return i.Machine.WriteFile(i.Layout.firewallPortsFile(), nil, 0o644)
+	return i.writeOpenedPorts(kept)
 }
 
 // firewallZones are the zones of the machine's interfaces, or the default

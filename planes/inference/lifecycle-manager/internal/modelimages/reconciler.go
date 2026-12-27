@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/knownerrors"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/machineroots"
@@ -1106,7 +1107,7 @@ func (r *Reconciler) finishPull(ctx context.Context, pull *pullAttempt, pinned s
 		// can resolve it — the reason names what the registry or the
 		// network said, and the next step is checking that access and
 		// waiting for the retry a newer revision brings.
-		message := redaction.RedactSensitiveText(PullFailureMessage(pinned, streamErr), redaction.DefaultTextLimit)
+		message := redaction.RedactSensitiveText(PullFailureMessage(pinned, streamErr, enginesetup.TrustStoreDockerHasNotRead("/")), redaction.DefaultTextLimit)
 		failure := &ResourceError{
 			Code: reasonPullFailed, Message: message, Retryable: true, Context: specContext(pull.spec),
 		}
@@ -1356,11 +1357,12 @@ func isDamagedLayerTransfer(cause string) bool {
 // evidence. A full disk is the node's storage, not the registry: its fix is
 // freeing space. A registry certificate the engine does not trust is fixed by
 // the machine's trusted certificate authorities folder, which the next pull
-// uses.
-func PullFailureMessage(pinned string, streamErr error) string {
+// uses, or by restarting Docker when unread names a trust store it has not read
+// (enginesetup.TrustStoreDockerHasNotRead).
+func PullFailureMessage(pinned string, streamErr error, unread *enginesetup.UnreadTrustStore) string {
 	cause := containers.DockerErrorText(streamErr)
 	if machineroots.IsCertificateRefusal(cause) {
-		return machineroots.ImagePullCertificateRefusal(pinned, cause)
+		return machineroots.ImagePullCertificateRefusal(pinned, cause, unread)
 	}
 	if strings.Contains(strings.ToLower(cause), noSpaceLeftOnDevice) {
 		return fmt.Sprintf(

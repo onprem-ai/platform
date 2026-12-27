@@ -50,6 +50,9 @@ type EngineProxySetting struct {
 	HTTPProxy  string
 	HTTPSProxy string
 	NoProxy    string
+	// Reported: the engine's answer carries its proxy setting at all. An
+	// engine that does not say may have one.
+	Reported bool
 }
 
 // ServiceState is one service of the stack as the engine reports it.

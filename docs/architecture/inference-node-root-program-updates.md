@@ -36,10 +36,10 @@ Two consequences:
 - **Root trusts nothing the service supplies except as a request.** Not the manifest's
   digest (the service could write its own manifest and hash it), not a cached file
   without verifying it against a manifest root fetched itself, not a path.
-- **Root fetches the manifest itself**, from `DISTRIBUTION_BASE_URL` in
-  `/etc/onprem-ai/inference-node.env`, a file only root writes. A manifest root fetched
-  from there is a published release; every file it names is verified by its digest
-  before root uses it.
+- **Root fetches the manifest itself**, from `SOFTWARE_RELEASE_URL` in
+  `/etc/onprem-ai/inference-node/config.env`, a file only root writes. A manifest root
+  fetched from there is a published release; every file it names is verified by its
+  digest before root uses it.
 
 ## The pieces
 

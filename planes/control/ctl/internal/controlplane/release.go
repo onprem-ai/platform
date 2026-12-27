@@ -76,21 +76,21 @@ func (m Manifest) OnDemandImages() []OnDemandImage {
 	return images
 }
 
-// DefaultDistributionBaseURL is where releases are published: the download
+// DefaultSoftwareReleaseURL is where releases are published: the download
 // address a machine stores when it was not installed from a mirror.
-const DefaultDistributionBaseURL = "https://get.onprem.ai"
+const DefaultSoftwareReleaseURL = "https://get.onprem.ai"
 
-// RetiredDistributionBaseURL is the download address releases before 5.0
+// RetiredSoftwareReleaseURL is the download address releases before 5.0
 // stored by default. It serves the same files, but a machine moves to
-// DefaultDistributionBaseURL at its next install or update.
-const RetiredDistributionBaseURL = "https://license.api.onprem.ai"
+// DefaultSoftwareReleaseURL at its next install or update.
+const RetiredSoftwareReleaseURL = "https://license.api.onprem.ai"
 
-// CurrentDistributionBaseURL is the download address a stored one becomes:
+// CurrentSoftwareReleaseURL is the download address a stored one becomes:
 // the retired default moves to the current one, written exactly as stored or
 // with a trailing slash; any other address is a mirror and stays as it is.
-func CurrentDistributionBaseURL(stored string) string {
-	if strings.TrimRight(strings.TrimSpace(stored), "/") == RetiredDistributionBaseURL {
-		return DefaultDistributionBaseURL
+func CurrentSoftwareReleaseURL(stored string) string {
+	if strings.TrimRight(strings.TrimSpace(stored), "/") == RetiredSoftwareReleaseURL {
+		return DefaultSoftwareReleaseURL
 	}
 	return stored
 }

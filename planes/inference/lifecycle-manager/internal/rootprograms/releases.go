@@ -57,10 +57,10 @@ func releaseRootPrograms(ctx context.Context, deps Dependencies, asked version.R
 		return nil, installer.RootSet{}, err
 	}
 	service := &updater.Executor{
-		DistributionBaseURL: baseURL,
-		CacheDirectory:      cacheDirectory,
-		Target:              updater.RuntimeTarget(),
-		Client:              deps.HTTP,
+		SoftwareReleaseURL: baseURL,
+		CacheDirectory:     cacheDirectory,
+		Target:             updater.RuntimeTarget(),
+		Client:             deps.HTTP,
 		// The machine's forward proxy, from root's own configuration file:
 		// behind one, the release cannot be reached any other way.
 		OutboundProxy: proxy,

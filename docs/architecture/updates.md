@@ -95,6 +95,13 @@ machine fails (`docs/learnings/261126-data-move-under-the-release-before.md`). A
 published control plane takes its update job's image only from the registry that its
 own compose file names, so it can take only a published release.
 
+One more test runs on the tree beside the fresh install: `behind-an-outbound-proxy`.
+It is not another way to a release. It takes the same two steps, install and update,
+on two machines that reach the internet only through a proxy that inspects TLS and
+asks for a sign-in, with nothing but the steps of
+`docs/guides/certificates-and-network/outbound-proxy.md`. It fails when a connection
+goes past the proxy or a log shows the proxy's password.
+
 ## The database update gives way to the control plane that serves
 
 The new release's init step changes the database while the previous release still
@@ -412,9 +419,9 @@ The platform holds no update rule and compares no releases as older or newer. It
   `/etc/onprem-ai/control-plane/config.env` does not name: the config file is the only
   place of the settings, so the release would run without it. The refusal names each
   setting, the command that prints its line, and the steps (write the line into the
-  config file, `sudo onprem-ai-ctl apply`, start the update again). A setting with its
-  default value is none, and neither is an edit in the config file that waits for
-  `apply` (`SettingsOutsideTheConfigFile`).
+  config file, `sudo onprem-ai-ctl config apply`, start the update again). A setting
+  with its default value is none, and neither is an edit in the config file that is not
+  applied yet (`SettingsOutsideTheConfigFile`).
 - **A target release protects its own data.** Its update job refuses to start when a
   folder it must write is not mounted into it, with the fact and no release name.
 - **An answer that cannot be fetched or read** offers no update, to the control plane

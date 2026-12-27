@@ -15,6 +15,8 @@ from control_plane.request_identity import (
     mark_rejected,
     mark_unauthenticated,
     mcp_tool_call,
+    origin_from_headers,
+    origin_of,
     source_address_of,
 )
 
@@ -83,24 +85,45 @@ def test_outside_a_tool_call_the_source_address_is_the_requests_own_peer() -> No
 def test_inside_a_tool_call_the_source_address_is_the_agents() -> None:
     in_process = _request_from(("127.0.0.1", 123))
 
-    with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+    with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
         assert source_address_of(in_process) == "203.0.113.9"
-    with mcp_tool_call("203.0.113.10", through_mcp_endpoint=False):
+    with mcp_tool_call("203.0.113.10", origin=None, through_mcp_endpoint=False):
         assert source_address_of(in_process) == "203.0.113.10"
     # An agent address nobody knows is no address, never the in-process peer.
-    with mcp_tool_call(None, through_mcp_endpoint=True):
+    with mcp_tool_call(None, origin=None, through_mcp_endpoint=True):
         assert source_address_of(in_process) is None
 
     assert source_address_of(in_process) == "127.0.0.1"
 
 
+def test_the_origin_is_the_one_the_agent_dialled_never_this_process() -> None:
+    in_process = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/",
+            "headers": [(b"host", b"___probe___"), (b"x-forwarded-proto", b"https")],
+        }
+    )
+    assert origin_of(in_process) == "https://___probe___"
+
+    with mcp_tool_call(None, origin="https://192.0.2.20:3443", through_mcp_endpoint=True):
+        assert origin_of(in_process) == "https://192.0.2.20:3443"
+    with mcp_tool_call(None, origin=None, through_mcp_endpoint=False):
+        assert origin_of(in_process) is None
+
+    assert origin_from_headers("192.0.2.20:3443", None, "http") == "http://192.0.2.20:3443"
+    assert origin_from_headers(None, "https", "http") is None
+
+
 def test_only_a_tool_call_through_the_mcp_endpoint_came_through_it() -> None:
     assert came_through_mcp_endpoint() is False
 
-    with mcp_tool_call("203.0.113.9", through_mcp_endpoint=True):
+    with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=True):
         assert came_through_mcp_endpoint() is True
     # The built-in DevOps agent sets the same mark and never passes the endpoint.
-    with mcp_tool_call("203.0.113.9", through_mcp_endpoint=False):
+    with mcp_tool_call("203.0.113.9", origin=None, through_mcp_endpoint=False):
         assert came_through_mcp_endpoint() is False
 
     assert came_through_mcp_endpoint() is False

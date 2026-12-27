@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -137,6 +138,10 @@ type KeeperState struct {
 	Services map[string]*ServiceTrack `json:"services"`
 	// Recent are the repairs of the last 24 hours, newest last.
 	Recent []Repair `json:"recent"`
+	// BootID is the start of the machine (Keeper.BootID) in which the keeper
+	// last started the control plane. Another one now means that the machine
+	// started since.
+	BootID string `json:"boot_id,omitempty"`
 }
 
 // ReadKeeperState reads the keeper's record; a missing one is empty.
@@ -188,9 +193,25 @@ type Keeper struct {
 	// between engine calls and while the keeper waits for the lock. nil does
 	// nothing.
 	Alive func()
+	// BootID names the current start of the machine: another value after each
+	// one, empty where the system names none (macOS). nil reads Linux's.
+	BootID func() (string, error)
+	// Firewall lets the published ports in where the engine does not; nil
+	// leaves the machine's firewall alone.
+	Firewall Firewall
+	// BeforeRequestedRestart is called once a change from the web UI or MCP is
+	// recorded as begun and before the services restart on it, so the person or
+	// agent still gets an answer through them. nil does not wait.
+	BeforeRequestedRestart func()
 
 	state  *KeeperState
 	loaded bool
+	// nextNodePortCheck is when the port inference nodes used before a change
+	// is looked at again.
+	nextNodePortCheck time.Time
+	// unreadableRequest is why the last settings request could not be read, so
+	// it is said once.
+	unreadableRequest string
 }
 
 // KeeperFailure is one failure the keeper reports: a service it could not keep
@@ -310,6 +331,40 @@ func (k *Keeper) Start(ctx context.Context) error {
 			k.Machine.ReadLockHolder(k.Layout).Describe(k.now()), words(KeeperLockWait), err)
 	}
 	defer lock.Release()
+	bootID := k.bootID()
+	if err := k.startLocked(ctx, bootID); err != nil {
+		return err
+	}
+	if bootID != "" {
+		k.record().BootID = bootID
+		k.save()
+	}
+	return nil
+}
+
+// bootIDFile is where Linux names the current start of the machine.
+const bootIDFile = "/proc/sys/kernel/random/boot_id"
+
+func (k *Keeper) bootID() string {
+	read := k.BootID
+	if read == nil {
+		read = func() (string, error) {
+			content, err := os.ReadFile(bootIDFile)
+			if errors.Is(err, fs.ErrNotExist) { // not Linux
+				return "", nil
+			}
+			return strings.TrimSpace(string(content)), err
+		}
+	}
+	bootID, err := read()
+	if err != nil {
+		k.log("Could not read whether this machine started since the last check (%v). The config file is applied only when no service runs.", err)
+	}
+	return bootID
+}
+
+// startLocked is Start's work, with the lock held.
+func (k *Keeper) startLocked(ctx context.Context, bootID string) error {
 	stop, err := k.Machine.ReadOperatorStop(k.Layout)
 	if err != nil {
 		return err
@@ -333,6 +388,13 @@ func (k *Keeper) Start(ctx context.Context) error {
 	if err := k.Machine.PrepareInstalledReleaseDirectory(k.Layout); err != nil {
 		return err
 	}
+	if err := k.Machine.PrepareSettingsRequestDirectories(k.Layout); err != nil {
+		return err
+	}
+	// The update job cannot write the config file: the keeper of the release it
+	// installed does, here.
+	k.Machine.writeWaitingAddresses(k.Layout, k.log)
+	k.Machine.refreshConfigHelpFile(k.Layout, k.log)
 	release := k.releaseWords()
 	// A control plane that runs is kept as it is. The keeper's start comes
 	// right after an update too (the update replaced this program), and the
@@ -345,30 +407,105 @@ func (k *Keeper) Start(ctx context.Context) error {
 	// What does not run is brought up below, and by every round after.
 	// After an interrupted update was closed, the containers that run are
 	// the other release's: the start below brings up the release put back.
-	if !recovered.Closed && k.runsAlready() {
+	// The first start after the machine started is different: the engine
+	// starts some containers itself then, before the keeper runs, so what
+	// runs does not tell a start from a repair.
+	recordedBootID := k.record().BootID
+	machineStarted := bootID != "" && recordedBootID != "" && bootID != recordedBootID
+	running := k.running()
+	if !recovered.Closed && !machineStarted && running == runsWhole {
 		k.log("The control plane %s runs already; nothing was started.", release)
 		return nil
 	}
+	// Every start applies the config file: the first one after the machine
+	// started, and one of a control plane of which nothing runs. One that runs
+	// in part is repaired otherwise: an edit of the config file waits for
+	// onprem-ai-ctl config apply or the next start.
+	var generated GeneratedSettings
+	var notApplied error
+	if machineStarted || running == runsNot {
+		if generated, notApplied, err = k.Machine.GenerateForStart(k.Layout, k.log); err != nil {
+			return err
+		}
+	}
 	k.log("Starting the control plane %s.", release)
-	if err := k.call(KeeperCallTimeout, func(ctx context.Context) error {
-		return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
-	}); err != nil {
+	start := k.settingsStart(ctx)
+	notHealthy, err := start.run(context.WithoutCancel(ctx), generated)
+	if err != nil {
 		return fmt.Errorf("the control plane %s did not become healthy: %w", release, err)
+	}
+	var portsNotFollowed error
+	if notHealthy == nil {
+		portsNotFollowed = start.installer.followPorts(context.WithoutCancel(ctx), generated)
+	}
+	for _, failure := range []error{notApplied, notHealthy, portsNotFollowed} {
+		var reason *Failure
+		if errors.As(failure, &reason) {
+			k.fail(KeeperFailure{Service: StackService, Code: reason.Code, Message: reason.Message, Diagnostics: reason.Diagnostics})
+		}
 	}
 	k.log("The control plane %s is running.", release)
 	return nil
 }
 
-// runsAlready reports whether the installed release runs as it is: every
-// service that runs all the time has its container, running and healthy (or
-// without a health check), and no one-shot ended with an error. It does not
-// compare a container's configuration with the release. When the release or
-// the services cannot be read, the answer is no: the start then brings the
-// control plane up and reports what fails.
-func (k *Keeper) runsAlready() bool {
+// settingsStart starts with the settings while ctx, the keeper's own, is not done.
+func (k *Keeper) settingsStart(ctx context.Context) settingsStart {
+	return settingsStart{
+		installer: k.installer(),
+		stopped:   func() bool { return ctx.Err() != nil },
+		start: func(context.Context) error {
+			return k.call(KeeperCallTimeout, func(ctx context.Context) error {
+				return k.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, nil)
+			})
+		},
+	}
+}
+
+func (k *Keeper) installer() Installer {
+	return Installer{Layout: k.Layout, Machine: k.Machine, Stack: k.Stack, Firewall: k.Firewall, Say: k.log}
+}
+
+// followNodePortChange closes the port inference nodes used before a change once
+// every one of them has moved, or an administrator finished the change without
+// the others. A control plane that cannot answer now is asked again later.
+func (k *Keeper) followNodePortChange(now time.Time) {
+	environment, err := k.Machine.ComposeEnvironmentFor(k.Layout, true)
+	if err == nil && (environment.PreviousNodeConnectHTTPSPort == 0 || now.Before(k.nextNodePortCheck)) {
+		return
+	}
+	k.nextNodePortCheck = now.Add(NodePortCheckInterval)
+	if err == nil {
+		err = k.call(ServiceStartTimeout+time.Minute, k.installer().closePreviousNodePort)
+	}
+	if err != nil {
+		k.fail(KeeperFailure{Service: PreviousNodeConnectPortService, Code: "previous-node-port-not-closed", Message: fmt.Sprintf(
+			"The port that inference nodes used before the last change stays open for now (%s). It is tried again every %s; nothing is to be done unless this stays.",
+			errorreportsCrop(err.Error(), 600), words(NodePortCheckInterval))})
+	}
+}
+
+// runningState is how much of the installed release runs.
+type runningState int
+
+const (
+	// runsInPart: some services run and some do not, or it cannot be read.
+	runsInPart runningState = iota
+	// runsNot: no service runs.
+	runsNot
+	// runsWhole: the release runs as it is.
+	runsWhole
+)
+
+// running answers how much of the installed release runs. The whole of it does
+// when every service that runs all the time has its container, running and
+// healthy (or without a health check), and no one-shot ended with an error. It
+// does not compare a container's configuration with the release. When the
+// release or the services cannot be read, the start brings the control plane
+// up as it was and reports what fails.
+func (k *Keeper) running() runningState {
 	release, err := k.releaseServices()
 	if err != nil || len(release) == 0 {
-		return false
+		return runsInPart
 	}
 	var listed []engine.ServiceState
 	if err := k.call(ListTimeout, func(ctx context.Context) error {
@@ -376,24 +513,28 @@ func (k *Keeper) runsAlready() bool {
 		listed, listErr = k.Stack.ListServices(ctx)
 		return listErr
 	}); err != nil {
-		return false
+		return runsInPart
 	}
 	states := map[string]engine.ServiceState{}
+	state := runsNot
 	for _, service := range listed {
 		states[service.Service] = service
-	}
-	for name, definition := range release {
-		state, exists := states[name]
-		view := serviceView{ServiceState: state}
-		switch {
-		case definition.longRunning && (!exists || !view.healthy()):
-			return false
-		case !definition.longRunning && exists && !state.Finished() && !state.Running():
-			// A one-shot that ended with an error, or was only created.
-			return false
+		if service.Running() {
+			state = runsInPart
 		}
 	}
-	return true
+	for name, definition := range release {
+		service, exists := states[name]
+		view := serviceView{ServiceState: service}
+		switch {
+		case definition.longRunning && (!exists || !view.healthy()):
+			return state
+		case !definition.longRunning && exists && !service.Finished() && !service.Running():
+			// A one-shot that ended with an error, or was only created.
+			return state
+		}
+	}
+	return runsWhole
 }
 
 // recoverUpdate closes an update that stopped without finishing (the machine
@@ -501,6 +642,12 @@ func (k *Keeper) Round(ctx context.Context) (KeeperState, error) {
 	}
 	state.Activity = "kept"
 	k.repair(ctx, state, services, now)
+	if slices.ContainsFunc(services, func(service engine.ServiceState) bool {
+		return service.Service == "backend" && serviceView{ServiceState: service}.healthy()
+	}) {
+		k.followNodePortChange(now)
+		k.followAdminPortChange()
+	}
 	state.Recent = recentRepairs(state.Recent, now)
 	return *state, nil
 }
@@ -617,17 +764,31 @@ func (k *Keeper) repairStack(state *KeeperState, down []string, now time.Time) {
 // definition is what the release says of one service.
 type definition struct {
 	longRunning bool
-	dependsOn   []string
+	// onlyWith is the compose file's variable without which the service has no
+	// container (replicas: "0${NAME:+1}"); empty for a service that always runs.
+	onlyWith  string
+	dependsOn []string
 }
 
-// releaseServices reads the installed release's services: whether each runs
-// all the time (its restart policy is not "no") and what it depends on.
+// releaseServices reads the installed release's services that this machine's
+// settings switch on: whether each runs all the time (its restart policy is not
+// "no") and what it depends on.
 func (k *Keeper) releaseServices() (map[string]definition, error) {
 	content, err := k.Machine.ReadFile(k.Layout.ComposeFile())
 	if err != nil {
 		return nil, fmt.Errorf("could not read %s: %w", k.Layout.ComposeFile(), err)
 	}
-	return releaseDefinitions(string(content)), nil
+	environment, err := k.Machine.ReadEnvironment(k.Layout.EnvironmentFile())
+	if err != nil {
+		return nil, err
+	}
+	definitions := releaseDefinitions(string(content))
+	for name, definition := range definitions {
+		if definition.onlyWith != "" && environment[definition.onlyWith] == "" {
+			delete(definitions, name)
+		}
+	}
+	return definitions, nil
 }
 
 // longRunningServices are the services of a compose file that run all the
@@ -642,6 +803,10 @@ func longRunningServices(compose string) []string {
 	}
 	return names
 }
+
+// switchedOnPattern is a service that has one container when a variable has a
+// value, and none otherwise.
+var switchedOnPattern = regexp.MustCompile(`^      replicas: "0\$\{([A-Z_]+):\+1\}"$`)
 
 func serviceOrder(compose string) []string {
 	var names []string
@@ -662,8 +827,8 @@ func serviceOrder(compose string) []string {
 
 // releaseDefinitions reads the release's own layout, the one render-compose.sh
 // writes and its test checks: two-space service keys under services:,
-// four-space restart: and depends_on:, and depends_on as a list (six spaces,
-// "- name") or a map (six-space keys).
+// four-space restart:, deploy: and depends_on:, and depends_on as a list (six
+// spaces, "- name") or a map (six-space keys).
 func releaseDefinitions(compose string) map[string]definition {
 	definitions := map[string]definition{}
 	inServices, inDepends := false, false
@@ -693,6 +858,10 @@ func releaseDefinitions(compose string) map[string]definition {
 			inDepends = trimmed == "depends_on:"
 			if value, ok := strings.CutPrefix(trimmed, "restart:"); ok {
 				item.longRunning = strings.Trim(strings.TrimSpace(value), `"'`) != "no"
+			}
+		case !inDepends && strings.HasPrefix(line, "      replicas:"):
+			if match := switchedOnPattern.FindStringSubmatch(line); match != nil {
+				item.onlyWith = match[1]
 			}
 		case inDepends && strings.HasPrefix(line, "      ") && !strings.HasPrefix(line, "       "):
 			name := strings.TrimSuffix(strings.TrimPrefix(trimmed, "- "), ":")

@@ -21,11 +21,14 @@ import (
 // refusal reasons' lowercase spellings, and the failures the node finds
 // itself. Contract vocabulary shared with the control plane.
 const (
-	CodeJoinTokenUnknown                  = "join-token-unknown" //nolint:gosec // a failure code, contract vocabulary; not a credential
-	codeJoinTokenExpired                  = "join-token-expired" //nolint:gosec // a failure code, contract vocabulary; not a credential
-	codeJoinTokenWrongPurpose             = "join-token-wrong-purpose"
-	CodeJoinTokenUsed                     = "join-token-used"
-	CodePreviousInferenceNodeNotRemoved   = "previous-inference-node-not-removed"
+	CodeJoinTokenUnknown                = "join-token-unknown" //nolint:gosec // a failure code, contract vocabulary; not a credential
+	codeJoinTokenExpired                = "join-token-expired" //nolint:gosec // a failure code, contract vocabulary; not a credential
+	codeJoinTokenWrongPurpose           = "join-token-wrong-purpose"
+	CodeJoinTokenUsed                   = "join-token-used"
+	CodePreviousInferenceNodeNotRemoved = "previous-inference-node-not-removed"
+	// CodeInferenceNodeStillMember: the control plane still holds this node as
+	// an active member, so there is nothing to join; the join token stays unused.
+	CodeInferenceNodeStillMember          = "inference-node-still-a-member"
 	CodePreviousInferenceNodeProofInvalid = "previous-inference-node-proof-invalid"
 	CodeCertificateSigningRequestInvalid  = "certificate-signing-request-invalid"
 	codeServerCertificateRefused          = "server-certificate-refused"
@@ -252,8 +255,10 @@ func enrollmentRefusal(address, previousInferenceNodeID string, err error) *Fail
 	message := refusal.Message()
 	detail := redaction.RedactSensitiveText(message, redaction.DefaultTextLimit)
 	reason := Reason("")
+	stillMember := false
 	if refused, ok := RefusalOf(err); ok {
 		reason = refused.Reason
+		stillMember = refused.Metadata["administrative_state"] == "active"
 	}
 	switch reason {
 	case ReasonJoinTokenUnknown:
@@ -274,6 +279,13 @@ func enrollmentRefusal(address, previousInferenceNodeID string, err error) *Fail
 			"This join token was already used to add an inference node, and each token adds exactly one, so the "+
 				"control plane at %s refused it. Copy a fresh install command from Servers, Add Inference Node.", address)}
 	case ReasonPreviousInferenceNodeNotRemoved:
+		if stillMember {
+			return &Failure{Code: CodeInferenceNodeStillMember, Expected: true, Message: fmt.Sprintf(
+				"This machine is still inference node %s of the control plane at %s, so it needs no join. "+
+					"To connect it through another address, run sudo onprem-ai-node connect "+
+					"--control-plane-addresses HOST[:PORT]; it keeps its data. (Add Inference Node on "+
+					"Servers is for a machine that is no member.)", previousInferenceNodeID, address)}
+		}
 		return &Failure{Code: CodePreviousInferenceNodeNotRemoved, Expected: true, Message: fmt.Sprintf(
 			"The control plane at %s does not hold inference node %s as removed, so this machine cannot come back "+
 				"under that identity (%s). If the node is still listed on Servers, remove it there first (the node's "+

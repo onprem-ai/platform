@@ -34,11 +34,11 @@ from control_plane.error_reports.rings import (
 from control_plane.error_reports.scratch import scratch_directory_for
 from control_plane.error_reports.seed import configure_error_reports, drain_seed_tasks
 from control_plane.error_reports.store import get_error_report
+from control_plane.outbound_proxy import ALWAYS_ADDED_NO_PROXY_NAMES
 from control_plane.outbound_http import AsyncHttpClient, external_http_client
 from control_plane.package_store import MemoryPackageStore
 from control_plane.permissions import Role
 from control_plane.settings_api import (
-    _ALWAYS_ADDED_NO_PROXY_NAMES,
     config_router,
     outbound_destination_check_client,
 )
@@ -83,7 +83,7 @@ async def outbound_proxy_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         monkeypatch.delenv(name, raising=False)
     for name in ("NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(settings, "distribution_base_url", SOFTWARE_RELEASE_SERVER_URL)
+    monkeypatch.setattr(settings, "software_release_url", SOFTWARE_RELEASE_SERVER_URL)
     monkeypatch.setattr(settings, "license_server_entitlement_url", LICENSE_SERVER_URL)
     monkeypatch.setattr(settings, "model_storage_api_url", MODEL_STORAGE_URL)
     # The scratch directory the report packages are written into: the test's own,
@@ -173,7 +173,7 @@ async def test_the_view_shows_the_proxy_with_its_sign_in_redacted_and_the_operat
         "cp_backend_instance_id": str(settings.cp_backend_instance_id),
         "proxy_url": "http://[REDACTED]@10.0.0.9:3128",
         "proxy_exceptions": ["mirror.example.test", ".internal.example.test"],
-        "change_command": "sudo onprem-ai-ctl apply",
+        "change_command": "sudo onprem-ai-ctl config apply",
     }
     # The sign-in never reaches any surface: not in the answer, not in the log.
     assert "secret" not in response.text
@@ -188,7 +188,7 @@ async def test_the_view_without_a_proxy_answers_null_and_an_empty_list(
     body = response.json()
     assert body["proxy_url"] is None
     assert body["proxy_exceptions"] == []
-    assert body["change_command"] == "sudo onprem-ai-ctl apply"
+    assert body["change_command"] == "sudo onprem-ai-ctl config apply"
 
 
 async def test_the_view_redacts_a_proxy_address_written_without_a_scheme(
@@ -217,7 +217,7 @@ def test_the_stripped_names_are_the_names_the_compose_file_adds() -> None:
     )
     _setting, always_added = no_proxy_line.split("${NO_PROXY:-},", maxsplit=1)
 
-    assert set(always_added.strip().split(",")) == set(_ALWAYS_ADDED_NO_PROXY_NAMES)
+    assert set(always_added.strip().split(",")) == set(ALWAYS_ADDED_NO_PROXY_NAMES)
 
 
 async def test_the_check_answers_each_destination_on_its_own(outbound_proxy_api) -> None:
@@ -301,7 +301,7 @@ async def test_a_proxy_that_requires_a_sign_in_names_the_install_command(
         "write HTTPS_PROXY=http://user:password@<host>:<port> in "
         "/etc/onprem-ai/control-plane/config.env" in license_server["message"]
     )
-    assert "Run sudo onprem-ai-ctl apply" in license_server["message"]
+    assert "Run sudo onprem-ai-ctl config apply" in license_server["message"]
     assert "--outbound-proxy-url" not in license_server["message"]
     assert "Report:" not in license_server["message"]
     # The proxy's sign-in is never shown, not even in the reason it refused.

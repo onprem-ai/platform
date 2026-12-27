@@ -2,20 +2,23 @@
 # The edge proxy's entrypoint, in production (the frontend image) and in
 # development (planes/control/compose.yaml mounts this file).
 #
-#   edge-entrypoint.sh              render the two ports' listeners, then
+#   edge-entrypoint.sh              render the listeners, then
 #                                   run nginx, reloaded on new certificates
-#   edge-entrypoint.sh <command>    render the two ports' listeners, then
+#   edge-entrypoint.sh <command>    render the listeners, then
 #                                   run <command> instead (the gate runs
 #                                   `nginx -t` this way)
 #
-# Each port's listener (/tmp/edge/inference-port-listen.conf and
-# /tmp/edge/control-plane-port-listen.conf, included by nginx.conf) follows its
-# own setting: TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT for 443 and
-# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT for 3443, the addresses of a shared
-# router that forwards connections to that port still encrypted and announces
-# each client's address in a PROXY protocol header. One setting per port, because
-# a router may front one port and not the other; nginx cannot take the header
-# from some connections of a port and not from others.
+# The listeners (/tmp/edge/inference-port-listen.conf and
+# /tmp/edge/control-plane-port-listen.conf, included by nginx.conf) follow their
+# own setting: API_TRUSTED_PROXY_ADDRESSES for 443, 444 and 8080 (the API port,
+# the port of inference nodes and the API's plain HTTP port) and
+# ADMIN_TRUSTED_PROXY_ADDRESSES for 3443 and 3444 (the control plane port, and
+# the one before a change of it), the addresses of a shared router that forwards
+# connections to that port still encrypted and announces each client's address in
+# a PROXY protocol header. One setting per port, because a router may front one
+# port and not the other; nginx cannot take the header from some connections of a
+# port and not from others.
+# 8080 is without `ssl` in both cases:
 #   empty (the default)    `listen <port> ssl;`: clients connect directly, and
 #                          the client's address is the connection's
 #   IP addresses or CIDR   `listen <port> ssl proxy_protocol;`, believing the
@@ -27,6 +30,12 @@
 # every address; that is safe only when nothing but the router can reach the
 # port, because any client that can would then choose the address the control
 # plane records for it.
+#
+# EDGE_API_PORT_TAKES_INFERENCE_NODES=always makes 443 take inference node
+# connections whatever the certificate writer says: the service
+# edge-previous-node-connect-port, which keeps the port open that API clients and
+# inference nodes shared until every inference node has moved. Without it, the
+# writer's edge-api-port-inference-nodes.conf decides.
 #
 # The certificate writer (python -m control_plane.edge_certificate_writer)
 # writes the edge's certificates and keys, the trust bundle and the serials of
@@ -41,6 +50,7 @@ set -eu
 CERTIFICATE_DIRECTORY=/var/lib/onprem-ai/edge-certificates
 INFERENCE_PORT_LISTEN=/tmp/edge/inference-port-listen.conf
 CONTROL_PLANE_PORT_LISTEN=/tmp/edge/control-plane-port-listen.conf
+API_PORT_INFERENCE_NODES=/tmp/edge/api-port-inference-nodes.conf
 RESOLVER_CONF=/tmp/edge/resolver.conf
 
 # $1 the setting, $2 the value it names that is not an address or a network.
@@ -106,8 +116,9 @@ is_router_address() {
   fi
 }
 
-# $1 the listener file, $2 the port nginx listens on inside the container,
-# $3 the setting's name, $4 its value.
+# $1 the listener file, $2 the ports nginx listens on inside the container,
+# separated by spaces, PORT:ssl for one with TLS, $3 the setting's name, $4 its
+# value.
 render_port_listen() {
   mkdir -p "${1%/*}"
   addresses=$(printf '%s' "$4" | tr ',\t\n' '   ')
@@ -116,7 +127,7 @@ render_port_listen() {
   set -- "$1" "$2" "$3" $addresses
   set +f
   listen_file=$1
-  listen_port=$2
+  listen_ports=$2
   setting=$3
   shift 3
   for configured_address in "$@"; do
@@ -125,9 +136,9 @@ render_port_listen() {
   {
     printf '# Rendered by edge-entrypoint.sh from %s.\n' "$setting"
     if [ $# -eq 0 ]; then
-      printf 'listen %s ssl;\n' "$listen_port"
+      for listen_port in $listen_ports; do printf 'listen %s;\n' "$(printf '%s' "$listen_port" | tr ':' ' ')"; done
     else
-      printf 'listen %s ssl proxy_protocol;\n' "$listen_port"
+      for listen_port in $listen_ports; do printf 'listen %s proxy_protocol;\n' "$(printf '%s' "$listen_port" | tr ':' ' ')"; done
       for address in "$@"; do
         printf 'set_real_ip_from %s;\n' "$address"
       done
@@ -165,10 +176,18 @@ render_resolver() {
 }
 render_resolver
 
-render_port_listen "$INFERENCE_PORT_LISTEN" 443 \
-  TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT "${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}"
-render_port_listen "$CONTROL_PLANE_PORT_LISTEN" 3443 \
-  TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT "${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}"
+render_port_listen "$INFERENCE_PORT_LISTEN" "443:ssl 444:ssl 8080" \
+  API_TRUSTED_PROXY_ADDRESSES "${API_TRUSTED_PROXY_ADDRESSES:-}"
+render_port_listen "$CONTROL_PLANE_PORT_LISTEN" "3443:ssl 3444:ssl" \
+  ADMIN_TRUSTED_PROXY_ADDRESSES "${ADMIN_TRUSTED_PROXY_ADDRESSES:-}"
+
+# The pattern makes a missing file no error: a certificate writer that has not
+# written it yet (the first start after an update).
+if [ "${EDGE_API_PORT_TAKES_INFERENCE_NODES:-}" = always ]; then
+  printf '# Port 443 takes inference node connections.\n' >"$API_PORT_INFERENCE_NODES"
+else
+  printf 'include %s/edge-api-port-inference-nodes*.conf;\n' "$CERTIFICATE_DIRECTORY" >"$API_PORT_INFERENCE_NODES"
+fi
 
 if [ $# -gt 0 ]; then
   exec "$@"

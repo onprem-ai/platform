@@ -11,7 +11,6 @@ from control_plane.desired_state import (
 )
 from control_plane.deployment_plans import BASE_DEPLOYMENT_PLAN_FORMAT_VERSION
 from control_plane.models import (
-    ControlPlaneNodeRow,
     ControlPlaneSettingsRow,
     DesiredInferenceServiceReplicaRow,
     InferenceNodeRow,
@@ -34,14 +33,17 @@ from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 
 @pytest.mark.asyncio
-async def test_revision_advances_only_on_fingerprint_change_or_force(tmp_path) -> None:
+async def test_revision_advances_only_on_fingerprint_change_or_force(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The control-plane machine's address for inference nodes, which an administrator
+    # chose in its config file, switches the node's connections on.
+    monkeypatch.setattr(settings, "node_connect_address", "cp.example")
     engine, sessions = await create_sqlite_sessions(tmp_path / "builder.sqlite")
     inference_node_id = uuid.uuid4()
     async with sessions() as session:
         session.add(inference_node_row(inference_node_id, applied_desired_state_revision=4))
-        # The control-plane machine's address for inference nodes the operator stated
-        # (manual mode on the Configuration page) switches the node's connections on.
-        session.add(this_machine_row(mode="manual", address="cp.example"))
+        session.add(this_machine_row())
         await session.commit()
         # The migration initializes desired_state_revision from the applied revision;
         # mirror that here so the node never receives a lower revision.
@@ -58,8 +60,8 @@ async def test_revision_advances_only_on_fingerprint_change_or_force(tmp_path) -
     # state only switches the other connections on.
     assert first.connections.inference_api_tunnel_enabled is True
     assert first.connections.metrics_forwarding_enabled is True
-    # The admin address on the same host and the control plane port, the default
-    # address of `onprem-ai-ctl login`; the node never dials it.
+    # The machine's web UI, the default address of `onprem-ai-ctl login`; the node never
+    # dials it. With no other address, on the one the nodes use.
     assert first.connections.control_plane_api_url == "https://cp.example:3443"
     assert await builder.current_revision(inference_node_id) == 5
 
@@ -69,12 +71,8 @@ async def test_revision_advances_only_on_fingerprint_change_or_force(tmp_path) -
     forced = await builder.build(inference_node_id, force_new_revision=True)
     assert forced.desired_state_revision == 6
 
-    # An address the operator clears switches the connections off, not stale.
-    async with sessions() as session:
-        machine = await session.get(ControlPlaneNodeRow, settings.control_plane_node_id)
-        assert machine is not None
-        machine.control_plane_address = None
-        await session.commit()
+    # A machine with no address at all switches the connections off, not stale.
+    monkeypatch.setattr(settings, "node_connect_address", None)
     cleared = await builder.build(inference_node_id)
     assert cleared.desired_state_revision == 7
     assert cleared.connections.inference_api_tunnel_enabled is False

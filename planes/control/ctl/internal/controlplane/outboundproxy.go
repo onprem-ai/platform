@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -42,7 +43,7 @@ func savedOutboundProxyFixSteps() []string {
 	return []string{
 		"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, or remove the line to go without a proxy",
 		NewConfigFileHoldsEverySetting,
-		"Run sudo onprem-ai-ctl apply",
+		"Run sudo onprem-ai-ctl config apply",
 	}
 }
 
@@ -98,11 +99,7 @@ func NewOutboundProxy(httpsProxy, noProxy, settingSource string, fix []string) (
 	if httpsProxy == "" {
 		return &OutboundProxy{noProxy: noProxy}, nil
 	}
-	candidate := httpsProxy
-	if !strings.Contains(candidate, "://") {
-		candidate = "http://" + candidate
-	}
-	parsed, err := url.Parse(candidate)
+	parsed, err := parseProxyAddress(httpsProxy)
 	if err != nil || parsed.Host == "" || parsed.Hostname() == "" {
 		return nil, ExpectedLayout("outbound-proxy-url-invalid", OperatorMessage{
 			What: settingSource + " is not a proxy address.",
@@ -157,6 +154,87 @@ func (p *OutboundProxy) NoProxy() string {
 // not a proxy address names.
 func ResolveOutboundProxy(settings map[string]string, settingsFile string) (*OutboundProxy, error) {
 	return NewOutboundProxy(settings["HTTPS_PROXY"], settings["NO_PROXY"], "HTTPS_PROXY in "+settingsFile, savedOutboundProxyFixSteps())
+}
+
+// Describe is the line an install prints about the proxy it uses. source is
+// the place the settings were read from; savedIn is the config file the
+// settings of the operator's shell were just written into, empty when the
+// file or the machine already held them.
+func (p *OutboundProxy) Describe(source, savedIn string) string {
+	from := "from " + source
+	if savedIn != "" {
+		source, from = "your shell", "from your shell, saved in "+savedIn
+	}
+	switch {
+	case !p.InUse():
+		return fmt.Sprintf("Outbound proxy: none, every connection goes directly (HTTPS_PROXY is not set in %s)", source)
+	case p.noProxy != "":
+		return fmt.Sprintf("Outbound proxy: %s, not for %s (%s)", redactProxySetting(p.HTTPSProxySetting()), p.noProxy, from)
+	}
+	return fmt.Sprintf("Outbound proxy: %s (%s)", redactProxySetting(p.HTTPSProxySetting()), from)
+}
+
+// sameProxySetting says whether two values of the proxy variable name mean the
+// same: an address compared as an address (proxy:80, http://proxy and
+// http://PROXY:80/ are one), the exceptions as a set. The inference node
+// compares its own the same way (internal/outboundproxy).
+func sameProxySetting(name, first, second string) bool {
+	if name == "NO_PROXY" {
+		return maps.Equal(proxyExceptions(first), proxyExceptions(second))
+	}
+	first, second = strings.TrimSpace(first), strings.TrimSpace(second)
+	if first == second {
+		return true
+	}
+	one, oneErr := parseProxyAddress(first)
+	other, otherErr := parseProxyAddress(second)
+	if oneErr != nil || otherErr != nil || one.Host == "" || other.Host == "" {
+		return false
+	}
+	return strings.EqualFold(one.Scheme, other.Scheme) &&
+		strings.EqualFold(canonicalAddress(one), canonicalAddress(other)) &&
+		one.User.String() == other.User.String() &&
+		strings.TrimRight(one.Path, "/") == strings.TrimRight(other.Path, "/")
+}
+
+func parseProxyAddress(value string) (*url.URL, error) {
+	if !strings.Contains(value, "://") {
+		value = "http://" + value
+	}
+	return url.Parse(value)
+}
+
+func proxyExceptions(value string) map[string]bool {
+	named := map[string]bool{}
+	for destination := range strings.SplitSeq(value, ",") {
+		if destination = strings.ToLower(strings.TrimSpace(destination)); destination != "" {
+			named[destination] = true
+		}
+	}
+	return named
+}
+
+// RefuseTwoProxyVariables refuses a shell that sets the two spellings of one
+// proxy variable to two proxies or two lists: nothing says which one is meant.
+func RefuseTwoProxyVariables(lookup func(name string) (string, bool)) error {
+	for _, name := range proxyNames {
+		lower := strings.ToLower(name)
+		upperValue, _ := lookup(name)
+		lowerValue, _ := lookup(lower)
+		if strings.TrimSpace(upperValue) == "" || strings.TrimSpace(lowerValue) == "" || sameProxySetting(name, upperValue, lowerValue) {
+			continue
+		}
+		return ExpectedLayout("proxy-variables-differ", OperatorMessage{
+			What: fmt.Sprintf("%s and %s are both set in your shell, with different values.", name, lower),
+			Cause: []string{
+				fmt.Sprintf("%s is %s and %s is %s: the install cannot tell which one you mean.",
+					name, redactProxySetting(upperValue), lower, redactProxySetting(lowerValue)),
+				nothingWasChanged,
+			},
+			Fix: []string{"Remove one of them: unset " + lower, "Run the install again"},
+		})
+	}
+	return nil
 }
 
 // redactProxySetting is a proxy setting as written, with or without a

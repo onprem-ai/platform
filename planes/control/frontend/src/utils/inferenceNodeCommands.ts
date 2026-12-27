@@ -31,6 +31,9 @@ export interface InferenceNodeJoinToken {
    * them all, comma-separated, in this order. */
   management_addresses: JoinTokenMachineAddress[]
   install_command: string
+  /** The install command with the control plane's outbound proxy set in a line before it;
+   * a sign-in is a placeholder. Null when the control plane has no outbound proxy. */
+  install_command_with_outbound_proxy: string | null
   connect_command: string
 }
 

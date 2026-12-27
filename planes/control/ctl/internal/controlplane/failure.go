@@ -42,19 +42,22 @@ type Failure struct {
 // replaced. A start the engine said nothing more about keeps a note in its
 // report saying why it holds no service logs.
 func notHealthyFailure(message string, err error) *Failure {
-	diagnostics := startDiagnostics(err)
-	if len(diagnostics) == 0 {
-		diagnostics = []engine.DiagnosticFile{{
-			Name:        "services-not-read.txt",
-			Description: "Why this report holds no service logs.",
-			Text: fmt.Sprintf("The services' logs were not read: the container engine did not say which service is not healthy.\nThe start's error: %v\n",
-				err),
-		}}
-	}
 	return &Failure{
 		Code: "control-plane-not-healthy", Message: message, IsExpected: true,
-		AlsoReported: true, Diagnostics: diagnostics,
+		AlsoReported: true, Diagnostics: notHealthyDiagnostics(err),
 	}
+}
+
+func notHealthyDiagnostics(err error) []engine.DiagnosticFile {
+	if diagnostics := startDiagnostics(err); len(diagnostics) > 0 {
+		return diagnostics
+	}
+	return []engine.DiagnosticFile{{
+		Name:        "services-not-read.txt",
+		Description: "Why this report holds no service logs.",
+		Text: fmt.Sprintf("The services' logs were not read: the container engine did not say which service is not healthy.\nThe start's error: %v\n",
+			err),
+	}}
 }
 
 // startDiagnostics are the diagnostics a failed start's error carries, nil

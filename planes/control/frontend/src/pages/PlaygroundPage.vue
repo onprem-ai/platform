@@ -16,7 +16,7 @@
     </div>
 
     <PlaygroundGatewaySelector
-      v-model:selected-endpoint-type="selectedEndpointType"
+      v-model:selected-base-url="selectedBaseUrl"
       v-model:pasted-api-key="pastedApiKey"
       :endpoint-options="endpointOptions"
       :configuration-error="gatewayConfigurationError"
@@ -149,7 +149,6 @@ import PlaygroundGatewaySelector from '@/components/playground/PlaygroundGateway
 import {
   type PlaygroundGatewayContext,
   type PlaygroundGatewayEndpointOption,
-  type PlaygroundGatewayEndpointType,
 } from '@/components/playground/playground-gateway-context'
 import { usePlaygroundModels } from '@/composables/usePlaygroundModels'
 
@@ -162,10 +161,9 @@ const currentRoute = useRoute()
 
 const {
   playgroundModels,
-  gatewayLanBaseUrl,
-  gatewayPublicBaseUrl,
-  gatewayLanBaseUrlMode,
-  gatewayLanUrlDetection,
+  apiUrlForExamples,
+  apiUrlChoices,
+  noApiUrlReason,
   loading: modelsLoading,
   modelListError,
   endpointError,
@@ -178,38 +176,27 @@ const chatPlaygroundMode = ref<'chat' | 'decisions'>('chat')
 watch(selectedModelId, () => {
   chatPlaygroundMode.value = 'chat'
 })
-const selectedEndpointType = ref<PlaygroundGatewayEndpointType | null>(null)
+const selectedBaseUrl = ref<string | null>(null)
 const pastedApiKey = ref('')
 
-const endpointOptions = computed<PlaygroundGatewayEndpointOption[]>(() => {
-  const options: PlaygroundGatewayEndpointOption[] = []
-  if (gatewayPublicBaseUrl.value) {
-    options.push({ type: 'public', label: 'Gateway public endpoint', baseUrl: gatewayPublicBaseUrl.value })
-  }
-  if (gatewayLanBaseUrl.value) {
-    options.push({ type: 'lan', label: 'Gateway LAN endpoint', baseUrl: gatewayLanBaseUrl.value })
-  }
-  return options
-})
+const endpointOptions = computed<PlaygroundGatewayEndpointOption[]>(() =>
+  apiUrlChoices.value.map((choice) => ({ label: choice.label, baseUrl: choice.url })),
+)
 
-// A gateway takes its seat on its own: the first endpoint the control plane
-// answers (public before LAN, the order the options build in). The operator
-// can still switch; this only fills the empty seat, never a made choice.
+// A gateway takes its seat on its own: the first URL the control plane answers, the
+// one for examples. The operator can still switch; this only fills the empty seat,
+// never a made choice.
 watch(endpointOptions, (options) => {
-  if (selectedEndpointType.value === null && options.length > 0) {
-    selectedEndpointType.value = options[0].type
+  if (selectedBaseUrl.value === null && options.length > 0) {
+    selectedBaseUrl.value = options[0].baseUrl
   }
 }, { immediate: true })
 
-const codeExampleGatewayBaseUrl = computed<string | null>(() =>
-  gatewayPublicBaseUrl.value
-  ?? gatewayLanBaseUrl.value
-  ?? null,
-)
+const codeExampleGatewayBaseUrl = computed<string | null>(() => apiUrlForExamples.value)
 
 const gatewayContext = computed<PlaygroundGatewayContext | null>(() => {
   const endpoint = endpointOptions.value.find(
-    (option) => option.type === selectedEndpointType.value,
+    (option) => option.baseUrl === selectedBaseUrl.value,
   )
   const apiKey = pastedApiKey.value.trim()
   if (endpoint === undefined || apiKey === '') return null
@@ -224,27 +211,9 @@ const gatewayContext = computed<PlaygroundGatewayContext | null>(() => {
   }
 })
 
-const gatewayConfigurationError = computed<string | null>(() => {
-  if (endpointError.value) return endpointError.value
-  if (!gatewayPublicBaseUrl.value && !gatewayLanBaseUrl.value) {
-    // Detection that could not verify a URL carries its own actionable reason;
-    // everything else is genuinely unconfigured.
-    if (
-      gatewayLanBaseUrlMode.value === 'automatic'
-      && gatewayLanUrlDetection.value?.status === 'unavailable'
-    ) {
-      return gatewayLanUrlDetection.value.reason
-    }
-    return 'No API gateway endpoint is configured.'
-  }
-  return null
-})
-
-watch(endpointOptions, (options) => {
-  if (selectedEndpointType.value === null && options.length > 0) {
-    selectedEndpointType.value = options[0].type
-  }
-}, { immediate: true })
+const gatewayConfigurationError = computed<string | null>(
+  () => endpointError.value ?? noApiUrlReason.value,
+)
 
 const selectedModel = computed(
   () => playgroundModels.value.find((model) => model.aiModelId === selectedModelId.value) ?? null,

@@ -822,7 +822,7 @@ func harnessProxy(t *testing.T, proxy *connectproxy.Proxy) *outboundproxy.Proxy 
 	if proxy == nil {
 		return nil
 	}
-	outbound, err := outboundproxy.New(proxy.URL("", ""), "")
+	outbound, err := outboundproxy.New(outboundproxy.ConfigurationFile, proxy.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}

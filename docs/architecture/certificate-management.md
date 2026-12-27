@@ -92,13 +92,15 @@ One name per concept, the same in code, contracts, columns, UI and documents:
 
 ## Connections
 
-Each control-plane machine publishes two ports through its edge proxy, nginx
+Each control-plane machine publishes its ports through its edge proxy, nginx
 (`planes/control/frontend/edge/nginx.conf`), and nothing else
 (`network-requirements.md`, R2). The edge proxy decrypts the outer TLS of every
 connection and asks for no client certificate. On the inference port it passes every
 inference node connection, a WebSocket upgrade at `/inference-node/v1/connect/<connection>`,
 to the inference node transport endpoint, which runs the inner TLS and forwards each call
-to the internal listener in brackets, over plain HTTP/2 on the compose network only.
+to the internal listener in brackets, over plain HTTP/2 on the compose network only. On a
+machine with a port of its own for inference nodes (`NODE_CONNECT_HTTPS_PORT`), that port
+does the same with the same certificate, and carries no inference API.
 
 | Connection | Port | Server side | Client proves itself with | Server proves itself with |
 |---|---|---|---|---|
@@ -134,7 +136,7 @@ transport endpoint) is not encrypted: it never leaves the machine.
 
 **The edge proxy in development.** The development stack (`planes/control/compose.yaml`)
 runs the same edge proxy on the production edge's pinned nginx image, with the files
-mounted instead of baked in, and serves the control plane on the same two ports, so
+mounted instead of baked in, and serves the control plane on the same ports, so
 development exercises the same routing, headers, limits and TLS. `edge/nginx.conf` is
 the routing every deployment shares; the one part that differs is how the control plane
 port's `location /` answers: `control-plane-ui.production.conf` serves the built files,
@@ -151,8 +153,8 @@ inference node that is not removed reaches the new one and it is retired
 the `machine-address-detector` service, the one service with the machine's network
 (a process in a container on a bridge network cannot see them), and written to the
 `machine-addresses` volume; the certificates follow them when they change. The
-inference port's certificate also names the hosts of the API gateway's public and LAN
-base URLs; both name the **additional certificate names** (below), `localhost` and
+inference port's certificate also names the hosts of the API URLs (the API address and
+the LAN addresses); both name the **additional certificate names** (below), `localhost` and
 `127.0.0.1`. Never the process's own hostname: in a container
 it is the container's id, new at every start, so a certificate naming it would be
 replaced at every restart; a test fails when any stored certificate name is the test
@@ -216,23 +218,22 @@ days of expiry, when the expiry alerts start.
 
 ## Several control-plane machines
 
-The control plane runs on one or many machines, each with its own edge proxy on the
-same two ports and its own certificates naming its own addresses: each machine has its
-own control-plane address for inference nodes (`control_plane_nodes`, set per machine
-under Configuration, Network, Inference node endpoints, or its detected LAN address),
-and its certificates name that address and the addresses it still announces during a
-change, never another machine's. There is no virtual IP: the topology an inference node
-receives lists every machine's address with its inference port (`ControlPlaneEndpoint`,
-`control_plane_endpoints` rows, each machine writing only its own), and the
-inference node moves every connection (management stream, joining, inference API
-tunnel, metrics) to the machine it is connected to, sending that machine's host name as
-its outer TLS server name. Every machine's transport endpoint certificate names the same
-URI, so the inner TLS needs no address. An operator's uploaded or provisioned certificate
-is the one exception to "its own certificates": it is shared by every machine, so it
-must name every machine's address that someone set by hand. Several control planes may
-share one public address behind a router that forwards connections still encrypted by
-their server name (`network-requirements.md`, R12). An operator may add a virtual IP or
-a load balancer as one more address; nothing needs one.
+The control plane runs on one or many machines, each with its own edge proxy, its own
+ports and its own certificates naming its own addresses: each machine has its own
+control-plane address for inference nodes (`NODE_CONNECT_ADDRESS` in its config file, or
+its detected LAN address) on its own port, and its certificates name that address and the addresses it
+still announces during a change, never another machine's. There is no virtual IP: the
+topology an inference node receives lists every machine's address with its inference
+port (`ControlPlaneEndpoint`, `control_plane_endpoints` rows, each machine writing only
+its own), and the inference node moves every connection (management stream, joining,
+inference API tunnel, metrics) to the machine it is connected to, sending that machine's
+host name as its outer TLS server name. Every machine's transport endpoint certificate
+names the same URI, so the inner TLS needs no address. An operator's uploaded or
+provisioned certificate is the one exception to "its own certificates": it is shared by
+every machine, so it must name every machine's address that someone set by hand. Several
+control planes may share one public address behind a router that forwards connections
+still encrypted by their server name (`network-requirements.md`, R12). An operator may
+add a virtual IP or a load balancer as one more address; nothing needs one.
 
 The install command names every machine's address and pins this control plane's root.
 Before joining, the inference node checks each address against that root and refuses an
@@ -261,20 +262,19 @@ built with OpenSSL 3.5 (`nginx:1.30.7-alpine`, pinned by digest in
 
 Each port's lowest TLS version is an operator choice (Configuration, Security,
 Certificates, Minimum TLS version; `control_plane_settings`), or the deployment's when
-`MINIMUM_TLS_VERSION_INFERENCE_PORT` or `MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT` is set,
-which the page then shows read-only. The default is TLS 1.2 (Mozilla's intermediate
-profile without DHE): reverse proxies, older SDKs and corporate middleboxes that cannot
-speak TLS 1.3 connect, while every client that can still negotiates TLS 1.3 with the
-hybrid key exchange, and TLS 1.3's downgrade protection keeps it there. The certificate
-writer renders it into `edge-tls-policy-inference-port.conf` and
+`API_MINIMUM_TLS_VERSION` or `ADMIN_MINIMUM_TLS_VERSION` is set in `config.env`, which
+the page then shows read-only. The default is TLS 1.2 (Mozilla's intermediate profile
+without DHE): reverse proxies, older SDKs and corporate middleboxes that cannot speak
+TLS 1.3 connect, while every client that can still negotiates TLS 1.3 with the hybrid
+key exchange, and TLS 1.3's downgrade protection keeps it there. The certificate writer
+renders it into `edge-tls-policy-inference-port.conf` and
 `edge-tls-policy-control-plane-port.conf` beside the certificates
 (`control_plane/edge_tls_policy.py`), and the edge reloads on `certificates.ready`. The
 gate `dev/gates.sh control-plane-edge` checks the image's OpenSSL, that the hybrid key
 exchange is negotiated, that TLS 1.2 is accepted with a forward-secret AEAD suite and
 refused with a CBC one by default, and that TLS 1.3 only refuses TLS 1.2 on its port
-alone.
-Inference nodes (Go) refuse anything below TLS 1.3 on the outer TLS, whatever the edge
-allows; the inner TLS is TLS 1.3 only on both sides, with X25519MLKEM768 first. The
+alone. Inference nodes (Go) refuse anything below TLS 1.3 on the outer TLS, whatever the
+edge allows; the inner TLS is TLS 1.3 only on both sides, with X25519MLKEM768 first. The
 listeners behind the transport endpoint (8451, 8452, 8453) speak plain HTTP/2 on the
 compose network and are published by nothing.
 
@@ -289,19 +289,18 @@ identifier, and never outlive their root.
   each refusal an expected error naming the fix: the key matches the leaf (ECDSA P-256
   or P-384, or RSA of 2048 bits or more, no passphrase), the leaf is a server
   certificate, the chain is complete and in order (each certificate signed by the next;
-  the last a root, or signed by a public root the image's `ca-certificates` holds),
-  the leaf is valid now and for at least 7 more days, and its names cover every
-  control-plane machine's address for inference nodes that someone set by hand (manual
-  mode, set under Configuration, Network, Inference node endpoints or seeded at
-  install), for the inference API the hosts of the API gateway's public and LAN base
-  URLs, and for an upload the address the request reached the control plane on (an IP
-  address only by an IP SAN, R1). Loopback and `.invalid` names never count. A
-  machine's detected LAN address in automatic mode is not required: a certificate that
-  does not name it is accepted with a warning naming the machine, because inference
-  nodes cannot connect to that machine through it. This machine's addresses (detected
-  by the `machine-address-detector` service) that the certificate does not name are
-  named in the answer and on the card, not refused: `hostname -I` on a Docker host lists
-  the container bridges, which no certificate authority signs.
+  the last a root, or signed by a public root the image's `ca-certificates` holds), the
+  leaf is valid now and for at least 7 more days, and its names cover every
+  control-plane machine's `NODE_CONNECT_ADDRESS`, for the inference API every machine's
+  `API_ADDRESS`, for the admin surface every machine's `ADMIN_ADDRESS`, and for an
+  upload the address the request reached the control plane on (an IP address only by an
+  IP SAN, R1). Loopback and `.invalid` names never count. A machine's detected LAN
+  address is not required: a certificate that does not name it is accepted with a
+  warning naming the machine, because inference nodes cannot connect to that machine
+  through it. This machine's addresses (detected by the `machine-address-detector`
+  service) that the certificate does not name are named in the answer and on the card,
+  not refused: `hostname -I` on a Docker host lists the container bridges, which no
+  certificate authority signs.
 - **Storage**: an `issued_certificates` row with `source` `uploaded` or `provisioned`,
   the endpoint it serves, the chain the operator gave, and the key AES-GCM encrypted
   under the configuration encryption key bound to the row's id, as a server
@@ -319,21 +318,22 @@ identifier, and never outlive their root.
   within the last 10 minutes (`auth.confirm_own_identity`). An upload is also
   accepted from an administrator's control plane API key (a provisioner that renews
   through the API); choosing a source and rotating the root are browser only.
-- **Provisioned**: `onprem-ai-ctl install` reads the settings `TLS_CERTIFICATE_FILE`
-  and `TLS_PRIVATE_KEY_FILE` (paths only) from
-  `/etc/onprem-ai/control-plane/config.env` and copies the files into `<install directory>/tls/` (`certificate.pem`,
-  `private-key.pem`, uid 1000, 0400, directory 0700) beside `source-paths.env`, the two
-  paths it was given, and runs `python -m control_plane.edge_certificate_writer
-  check-provisioned` before the stack starts: a refused certificate stops the install
-  with the reason. The directory is mounted read-only into the certificate writer and
-  the control-plane backend. The writer reads it at every pass (30 seconds) and stores
-  a certificate whose fingerprint differs from the one last read, validated as an
-  upload: in use when Installer files is the source or no source was ever chosen,
-  otherwise stored already out of service, which the card shows as "changed and not
-  in use". A refused renewal leaves the last valid certificate in service and is
-  logged with the reason. Choosing Installer files reads and validates the current
-  files at once and uses them for both surfaces. The paths in `source-paths.env` stay
-  on the machine; PostgreSQL holds what was read.
+- **Provisioned**: `onprem-ai-ctl install`, and `config apply` or a start when the paths
+  changed, read the settings `TLS_CERTIFICATE_FILE` and `TLS_PRIVATE_KEY_FILE` (paths
+  only) from `/etc/onprem-ai/control-plane/config.env` and copies the files into
+  `<install directory>/tls/` (`certificate.pem`, `private-key.pem`, uid 1000, 0400,
+  directory 0700) beside `source-paths.env`, the two paths it was given, and runs
+  `python -m control_plane.edge_certificate_writer check-provisioned` before the stack
+  starts: a refused certificate stops the install with the reason, and `config apply`
+  puts the previous files back. The directory is mounted read-only into the certificate
+  writer and the control-plane backend. The writer reads it at every pass (30 seconds)
+  and stores a certificate whose fingerprint differs from the one last read, validated
+  as an upload: in use when Installer files is the source or no source was ever chosen,
+  otherwise stored already out of service, which the card shows as "changed and not in
+  use". A refused renewal leaves the last valid certificate in service and is logged
+  with the reason. Choosing Installer files reads and validates the current files at
+  once and uses them for both surfaces. The paths in `source-paths.env` stay on the
+  machine; PostgreSQL holds what was read.
 - **Why the settings carry paths and the directory is mounted.** A key in an
   environment variable shows up in `docker inspect` and process listings, so the
   settings name files, never PEM content. The directory, not each file, is mounted:

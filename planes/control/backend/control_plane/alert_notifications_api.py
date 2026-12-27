@@ -318,7 +318,6 @@ async def _settings_row(database_session: AsyncSession) -> ControlPlaneSettingsR
         row = ControlPlaneSettingsRow(
             singleton_key=_SETTINGS_KEY,
             timezone="UTC",
-            api_gateway_lan_base_url_mode="automatic",
         )
         database_session.add(row)
     return row

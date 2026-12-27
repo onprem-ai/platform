@@ -40,6 +40,7 @@ from control_plane.alert_notifications import (
     parse_alertmanager_dotenv,
     read_default_alertmanager_config,
     render_final_alertmanager_config,
+    send_notifications_through_the_outbound_proxy,
     sha256_of_text,
 )
 from control_plane.config import settings
@@ -143,7 +144,10 @@ def final_files_of(stored: StoredAlertNotifications) -> tuple[str, str | None]:
         stored.alertmanager_templates,
         f"{ALERTMANAGER_GENERATED_DIRECTORY}/{ALERTMANAGER_TEMPLATES_FILE_NAME}",
     )
-    return final_alertmanager_config, stored.alertmanager_templates
+    return (
+        send_notifications_through_the_outbound_proxy(final_alertmanager_config),
+        stored.alertmanager_templates,
+    )
 
 
 def alertmanager_config_directory() -> Path | None:

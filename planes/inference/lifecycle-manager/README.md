@@ -87,7 +87,7 @@ again with the command from Servers, Add Inference Node.
 - `onprem-ai-node install …` — the first install: fetch the release
   manifest, install beside the running version, and take over the node's
   service; `--if-installed restart|reinstall|reset` says what to do
-  when a node is already installed here. `--control-plane-gateway-address`
+  when a node is already installed here. `--control-plane-addresses`
   names one control-plane machine or several, comma-separated
   (`10.0.0.5,10.0.0.6:8443,[fd00::10]`); giving every machine's address is
   more robust when one machine is down at install time. Before the join,
@@ -99,15 +99,23 @@ again with the command from Servers, Add Inference Node.
   (`control-plane-address-not-this-control-plane`), an address that
   cannot be checked is kept with a warning, and the join goes through the
   first address that passes. All of them go into
-  `BOOTSTRAP_CONTROL_PLANE_ADDRESSES`, in the given order.
+  `CONTROL_PLANE_ADDRESSES`, in the given order.
 - `onprem-ai-node connect`, `disconnect`, `remove-data` — join a control
   plane again or another one, leave it, and remove the node's data while
   keeping its software and, unless `--reset-identity`, its identity
   (`connect --remove-data` and `disconnect --remove-data` take the same
-  removal). `connect --control-plane-gateway-address` takes the same list
+  removal). `connect --control-plane-addresses` takes the same list
   and runs the same check, and refuses before it changes anything.
+- `onprem-ai-node config apply | check | show` — the settings of the node's
+  config file. `apply` checks the file and restarts the service with it, and
+  restarts nothing when nothing changed; `check` shows what `apply` would
+  change; `show` lists every setting in effect, where it comes from, and the
+  edits that are not applied yet. The settings in effect are the ones the
+  running service started with (`/proc/<pid>/environ`; on macOS the service
+  definition), so no second record of them exists.
 - `onprem-ai-node stop | start` — stop everything the node runs and free the
-  GPUs, staying stopped after a reboot until `start`.
+  GPUs, staying stopped after a reboot until `start`. `start` refuses a config
+  file with a mistake and names the line.
 - `onprem-ai-node uninstall [--remove-data] [--dry-run] [--json]` — remove
   the software, and with `--remove-data` the data too.
 - `onprem-ai-node audit-log list [--filter-action ACTION] [--since TIME]
@@ -131,7 +139,7 @@ stored sign-in) are in the control plane's program, `onprem-ai-ctl`
 go run ./tests/fakecontrolplane --port 18443 --join-token ___probe___token
 # in another terminal:
 ./dev/run-dev.sh \
-  --inference-node-only --control-plane-gateway-address 127.0.0.1:18443
+  --inference-node-only --control-plane-addresses 127.0.0.1:18443
 ```
 
 The fake control plane speaks the real gRPC management contract over the
@@ -140,7 +148,7 @@ endpoint on its one port, as on a control-plane machine: the outer TLS 1.3,
 the WebSocket, the inner TLS 1.3 requiring the inference node certificate on
 every connection but the join, and each call routed by its path.
 It prints its root certificate's SHA-256; a node joins it with
-`onprem-ai-node connect --control-plane-gateway-address 127.0.0.1:18443
+`onprem-ai-node connect --control-plane-addresses 127.0.0.1:18443
 --join-token ___probe___token --control-plane-root-certificate-sha256
 <printed fingerprint>`. It logs every registration and is test
 infrastructure only.

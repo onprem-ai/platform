@@ -19,6 +19,12 @@
 # the containers read it through the SELinux type containers may read.
 /prepared/trusted-certificate-authorities 0:0 0755 container_file_t
 
+# The two folders through which the control plane asks onprem-ai-ctl to change
+# this machine's addresses and ports: the backend writes requests into the first
+# (nobody else reads it, but root), and only reads the answers in the second.
+/prepared/data/state/settings-request 1000:1000 0700 container_file_t
+/prepared/data/state/settings-answer 0:0 0755 container_file_t
+
 # The data of the services the release runs as uid 1000.
 /prepared/volumes/object-storage-data 1000:1000 0700 contents
 /prepared/volumes/garage-data 1000:1000 0700 contents

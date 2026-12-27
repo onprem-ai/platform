@@ -122,7 +122,7 @@ chown 1000:1000 secrets/oidc_client_secret.tmp && chmod 0400 secrets/oidc_client
 mv secrets/oidc_client_secret.tmp secrets/oidc_client_secret
 ```
 
-Then run `sudo onprem-ai-ctl apply` to apply them. While the file is still empty, a control plane whose config file names it does not start, and its log says to write the client secret into it.
+Then run `sudo onprem-ai-ctl config apply` to apply them. While that file is still empty, the new settings do not work: the control plane goes back to the settings it had before, and the command says so. Write the client secret into the file, then run the command again.
 
 Every instance of the control plane must receive the same values.
 
@@ -141,10 +141,10 @@ sudo onprem-ai-ctl recovery sign-in-link --create-administrator NAME
 A control plane installed before release 4.5.0 has no `onprem-ai-ctl`. In the control plane's folder, run `docker compose exec backend python -m control_plane.recovery --help` and use the commands it lists.
 
 - `show-sign-in` shows the sign-in settings in effect, where each one comes from, and the administrators.
-- `sign-in-link` prints a recovery link for the account you name. It works one time, for 15 minutes. For an account with a password while password sign-in is on, the link opens a page where you set a new password, and you then sign in with it. For a single sign-on account, or when password sign-in is off, the link signs you in once, with no identity provider and no password. Add `--control-plane-admin-address HOST:PORT` (the address you open the control plane on, for example `192.168.0.250:3443`) to get the whole link; without it, put the printed part after the address.
+- `sign-in-link` prints a recovery link for the account you name. It works one time, for 15 minutes. For an account with a password while password sign-in is on, the link opens a page where you set a new password, and you then sign in with it. For a single sign-on account, or when password sign-in is off, the link signs you in once, with no identity provider and no password. The link names the address in `ADMIN_ADDRESS` or `API_ADDRESS`, else this machine's own address. Add `--admin-address HOST` when you open the control plane on another address.
 - `--create-administrator NAME` first creates a new local administrator without a password. Use it when no administrator account exists that you can use.
 
-The audit trail records every link the command makes, and every password set or sign-in with one. Signed in, correct the settings under **Configuration → Access → Sign-in**; when the deployment sets them, change the environment and restart the control plane.
+The audit trail records every link the command makes, and every password set or sign-in with one. Signed in, correct the settings under **Configuration → Access → Sign-in**; when the config file sets them, edit it and run `sudo onprem-ai-ctl config apply`.
 
 `AUTH_FORCE_LOCAL_LOGIN=true` in the deployment is a second way: after a restart, every local account can sign in with its password again, whatever the login methods say, and single sign-on keeps working. Remove it once you are back in.
 

@@ -20,8 +20,11 @@ type Operator struct {
 	Stack   engine.Stack
 	Keeper  KeeperUnit
 	Engine  ContainerEngine
-	Say     func(format string, arguments ...any)
-	Output  io.Writer
+	// Firewall lets the published ports in where the engine does not; nil
+	// leaves the machine's firewall alone.
+	Firewall Firewall
+	Say      func(format string, arguments ...any)
+	Output   io.Writer
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
@@ -52,11 +55,14 @@ func (o Operator) lock(ctx context.Context, command string) (*Lock, error) {
 	return installer.lock(ctx, command)
 }
 
-// Start starts the installed release and keeps it running: it removes an
-// operator's stop, starts every service and waits until each is healthy, and
-// installs, enables and starts the keeper's unit. It downloads nothing but an
-// image the machine lacks, and writes the machine's certificate authorities
-// into the engine's certs.d before (registry_certificates.go).
+// Start starts the installed release with the settings of the config file and
+// keeps it running: it removes an operator's stop, starts every service and
+// waits until each is healthy, and installs, enables and starts the keeper's
+// unit. It downloads nothing but an image the machine lacks, and writes the
+// machine's certificate authorities into the engine's certs.d before
+// (registry_certificates.go). A config file that cannot be applied does not
+// keep the control plane from running: it runs with the settings it had
+// before, and the answer is the failure that says so.
 func (o Operator) Start(ctx context.Context) error {
 	if err := o.requireInstalled(); err != nil {
 		return err
@@ -64,7 +70,8 @@ func (o Operator) Start(ctx context.Context) error {
 	if err := CheckEngine(ctx, o.Stack); err != nil {
 		return err
 	}
-	if err := o.startUnderLock(ctx); err != nil {
+	notApplied, err := o.startUnderLock(ctx)
+	if err != nil {
 		return err
 	}
 	// The unit's own start runs after the lock is free: it takes the lock
@@ -80,17 +87,17 @@ func (o Operator) Start(ctx context.Context) error {
 				KeeperUnitName, err, KeeperUnitName))
 		}
 	}
-	return nil
+	return notApplied
 }
 
-func (o Operator) startUnderLock(ctx context.Context) error {
+func (o Operator) startUnderLock(ctx context.Context) (notApplied, err error) {
 	lock, err := o.lock(ctx, "onprem-ai-ctl start")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer lock.Release()
 	if err := o.Machine.RemoveOperatorStop(o.Layout); err != nil {
-		return err
+		return nil, err
 	}
 	release := "the installed release"
 	if record, err := InstalledRelease(o.Machine, o.Layout); err == nil && record.Release != "" {
@@ -99,7 +106,7 @@ func (o Operator) startUnderLock(ctx context.Context) error {
 	// An update that stopped without its outcome is closed first: the release
 	// before it is put back, with its database, before anything starts.
 	if recovered, err := RecoverInterruptedUpdate(ctx, o.Machine, o.Layout, o.Stack, o.now()); err != nil {
-		return err
+		return nil, err
 	} else if recovered.Closed {
 		o.say("%s", recovered.Message)
 		if record, err := InstalledRelease(o.Machine, o.Layout); err == nil && record.Release != "" {
@@ -110,10 +117,13 @@ func (o Operator) startUnderLock(ctx context.Context) error {
 	// A machine updated to this release by the program of the release before
 	// gets its generated files here, as at an install or an update.
 	if _, err := o.Machine.AdoptLegacyFiles(o.Layout); err != nil {
-		return err
+		return nil, err
 	}
 	if err := o.Machine.PrepareInstalledReleaseDirectory(o.Layout); err != nil {
-		return err
+		return nil, err
+	}
+	if err := o.Machine.PrepareSettingsRequestDirectories(o.Layout); err != nil {
+		return nil, err
 	}
 	// A start pulls an image the machine lacks, and a change to the
 	// machine's trusted-certificate-authorities folder applies from here on:
@@ -122,23 +132,28 @@ func (o Operator) startUnderLock(ctx context.Context) error {
 	// the install directory.
 	// The folder the compose file mounts exists first, as after an install.
 	if err := (Installer{Layout: o.Layout, Machine: o.Machine, Say: o.Say}).ensureTrustedCertificateAuthoritiesDirectory(); err != nil {
-		return err
+		return nil, err
 	}
-	// config.generated.env written whole for this machine as it is now (the
-	// machine's trust store after a system upgrade moved it, the folders of
-	// this release), with the settings in effect.
-	if _, err := o.Machine.WriteComposeEnvironment(o.Layout, true); err != nil {
-		return err
+	// The config file is applied, and config.generated.env is written whole
+	// for this machine as it is now (the machine's trust store after a system
+	// upgrade moved it, the folders of this release).
+	o.Machine.refreshConfigHelpFile(o.Layout, o.say)
+	generated, mistake, err := o.Machine.GenerateForStart(o.Layout, o.say)
+	if err != nil {
+		return nil, err
 	}
-	o.writeConfigHelpFile()
 	certificates := registryCertificates{Machine: o.Machine, Layout: o.Layout, Stack: o.Stack, Engine: o.Engine, Run: "start", Say: o.say}
 	if err := certificates.Sync(ctx, installed); err != nil {
-		return err
+		return nil, err
 	}
-	if err := o.Stack.StartAndWaitHealthy(ctx, installed, nil, HealthTimeout, o.Output); err != nil {
-		return notHealthyFailure(notHealthyMessage(release, err, o.Stack), err)
+	start := o.settingsStart()
+	if notApplied, err = start.run(ctx, generated); err != nil {
+		return nil, err
 	}
-	return o.recordKeeperActivity("kept", "started by onprem-ai-ctl start")
+	if notApplied == nil {
+		notApplied = start.installer.followPorts(ctx, generated)
+	}
+	return errors.Join(mistake, notApplied), o.recordKeeperActivity("kept", "started by onprem-ai-ctl start")
 }
 
 // notHealthyMessage says which services did not become healthy and how to
@@ -151,9 +166,13 @@ func notHealthyMessage(release string, err error, stack engine.Stack) string {
 		for _, name := range notHealthy.Names() {
 			hints = append(hints, stack.ServiceLogHint(name))
 		}
+		names := strings.Join(notHealthy.Names(), ", ")
+		if reason := engineReason(err); reason != "" {
+			names += " (" + errorreportsCrop(reason, 300) + ")"
+		}
 		return errorreportsCrop(fmt.Sprintf(
-			"The control plane %s did not become healthy within %s, because these services did not: %s. The other services keep running, and nothing was removed. Read why: %s. Fix the cause, then run sudo onprem-ai-ctl start again.",
-			release, words(HealthTimeout), strings.Join(notHealthy.Names(), ", "), strings.Join(hints, " ; ")), 1000)
+			"The control plane %s did not become healthy, because these services did not: %s. The other services keep running, and nothing was removed. Read why: %s. Fix the cause, then run sudo onprem-ai-ctl start again.",
+			release, names, strings.Join(hints, " ; ")), 1000)
 	}
 	text := err.Error()
 	if strings.Contains(text, "No such image") || strings.Contains(text, "image not known") || strings.Contains(text, "pull access denied") ||
@@ -237,10 +256,27 @@ type Status struct {
 	// OneTimeSteps are the release's services that run once and end (their
 	// restart policy is "no"); every other service runs all the time, so one
 	// that exited is stopped, not done.
-	OneTimeSteps   []string    `json:"one_time_steps"`
-	ServicesError  string      `json:"services_error,omitempty"`
-	LockHeldBy     *LockHolder `json:"running_command"`
-	ReadingProblem []string    `json:"reading_problems,omitempty"`
+	OneTimeSteps  []string         `json:"one_time_steps"`
+	ServicesError string           `json:"services_error,omitempty"`
+	LockHeldBy    *LockHolder      `json:"running_command"`
+	ConfigFile    ConfigFileStatus `json:"config_file"`
+	// NodePortChange is a change of the port inference nodes connect to that is
+	// not finished; nil when there is none.
+	NodePortChange *NodePortChange `json:"node_connect_port_change"`
+	ReadingProblem []string        `json:"reading_problems,omitempty"`
+}
+
+// ConfigFileStatus says whether the control plane runs with the settings of
+// the config file.
+type ConfigFileStatus struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+	// Mistakes are why the file cannot be applied; the control plane runs
+	// with the settings it had before.
+	Mistakes []string `json:"mistakes"`
+	// EditsNotApplied are the settings with another value in the file than
+	// the one in effect.
+	EditsNotApplied []string `json:"edits_not_applied"`
 }
 
 // Done answers whether a service is a one-time step that ended well: a
@@ -277,6 +313,12 @@ func (o Operator) ReadStatus(ctx context.Context) (Status, error) {
 	} else {
 		status.ReadingProblem = append(status.ReadingProblem, err.Error())
 	}
+	if report, err := o.Machine.ReadSettingsReport(o.Layout, true); err == nil {
+		status.ConfigFile = ConfigFileStatus{Path: report.ConfigFile, Exists: report.ConfigFileExists,
+			Mistakes: report.Mistakes, EditsNotApplied: report.NotAppliedNames()}
+	} else {
+		status.ReadingProblem = append(status.ReadingProblem, err.Error())
+	}
 	if held, err := o.Machine.LockHeld(o.Layout); err == nil && held {
 		holder := o.Machine.ReadLockHolder(o.Layout)
 		status.LockHeldBy = &holder
@@ -286,6 +328,11 @@ func (o Operator) ReadStatus(ctx context.Context) (Status, error) {
 		status.ServicesError = err.Error()
 	}
 	status.Services = services
+	if environment, err := o.Machine.ComposeEnvironmentFor(o.Layout, true); err != nil {
+		status.ReadingProblem = append(status.ReadingProblem, err.Error())
+	} else if stop == nil {
+		status.NodePortChange = readNodePortChange(ctx, o.Stack, environment)
+	}
 	if content, err := o.Machine.ReadFile(o.Layout.ComposeFile()); err == nil {
 		for name, definition := range releaseDefinitions(string(content)) {
 			if !definition.longRunning {

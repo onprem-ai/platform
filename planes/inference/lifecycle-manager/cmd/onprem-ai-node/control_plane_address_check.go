@@ -29,7 +29,7 @@ const (
 	codeControlPlaneAddressNotThisControlPlane   = "control-plane-address-not-this-control-plane"
 )
 
-// parseControlPlaneFlag reads --control-plane-gateway-address: one
+// parseControlPlaneFlag reads --control-plane-addresses: one
 // control-plane address or several, comma-separated, each host[:port] (the
 // port 443 when none is written, an IPv6 address bracketed), in the given
 // order. Empty stays empty (the command decides what that means); an
@@ -175,7 +175,7 @@ func (c controlPlaneAddressesCheck) foreignAddressesRefusal(checks []addressChec
 		}
 		return &installer.Failure{Code: code, Expected: true, Message: fmt.Sprintf(
 			"%s %s: its certificate is issued by another root (SHA-256 %s), not by the root this command pins (%s). %s "+
-				"Remove %s from --control-plane-gateway-address or correct it, or copy a fresh install command from "+
+				"Remove %s from --control-plane-addresses or correct it, or copy a fresh install command from "+
 				"Servers, Add Inference Node.",
 			foreign[0], what, roots[0].fingerprint, c.pinnedRootFingerprint, c.nothingChanged, foreign[0])}
 	}
@@ -190,7 +190,7 @@ func (c controlPlaneAddressesCheck) foreignAddressesRefusal(checks []addressChec
 	named := strings.Join(foreign[:len(foreign)-1], ", ") + " and " + foreign[len(foreign)-1]
 	return &installer.Failure{Code: code, Expected: true, Message: fmt.Sprintf(
 		"%s %s: their certificates are issued by another root (%s), not by the root this command pins (%s). %s "+
-			"Remove %s from --control-plane-gateway-address or correct them, or copy a fresh install command from "+
+			"Remove %s from --control-plane-addresses or correct them, or copy a fresh install command from "+
 			"Servers, Add Inference Node.",
 		named, what, strings.Join(issued, "; "), c.pinnedRootFingerprint, c.nothingChanged, named)}
 }

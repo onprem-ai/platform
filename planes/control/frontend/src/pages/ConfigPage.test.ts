@@ -35,6 +35,7 @@ vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ can: () => true }) }))
 
 const CARD_STUBS = {
   RouterLink: { props: ['to'], template: '<a><slot /></a>' },
+  ApiAddressesCard: { template: '<div data-testid="card-api-addresses" />' },
   InferenceNodeEndpointsCard: { template: '<div data-testid="card-inference-node-endpoints" />' },
   OutboundProxyCard: { template: '<div data-testid="card-outbound-proxy" />' },
   ReplicaRemovalSettingsCard: { template: '<div data-testid="card-replica-removal" />' },
@@ -94,7 +95,7 @@ describe('ConfigPage', () => {
 
   it.each([
     ['access', ['card-users', 'card-sign-in']],
-    ['network', ['card-inference-node-endpoints', 'card-outbound-proxy']],
+    ['network', ['card-api-addresses', 'card-inference-node-endpoints', 'card-outbound-proxy']],
     ['catalogs', ['catalogs-settings']],
     ['env-files', ['env-files-settings']],
     ['security', ['card-certificates']],

@@ -17,7 +17,7 @@ type removedFlags map[string]string
 // Every flag removed from more than one command says the same thing, so the
 // replacement of each is written once.
 const (
-	replacedByAdminAddress    = "use --control-plane-admin-address [HOST]:PORT"
+	replacedByAdminAddress    = "use --admin-address HOST"
 	replacedBySoftwareRelease = "use --software-release-url URL"
 )
 
@@ -35,27 +35,21 @@ var updateRemovedFlags = removedFlags{
 // update: the release server names it.
 const replacedByReleaseServer = "the release server names the next release: run onprem-ai-ctl update without it"
 
-// The install takes no setting and no release as an option
-// (docs/architecture/installation.md). A setting is a line of the config
-// file, which a new install writes from the variables of the same names; the
-// release is chosen in the one-line installer.
+// The release is chosen in the one-line installer, and the proxy is taken from
+// the standard variables (docs/architecture/installation.md). The addresses and
+// the ports are options of their own.
 const (
-	// settingsLocation says where a setting goes.
-	settingsLocation = newInstallSettingsLocation
-
 	replacedByOneLineInstaller = "this program installs only its own release; choose the release in the one-line installer: " +
 		"curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --release X.Y.Z"
-	replacedByProxySetting     = "set HTTPS_PROXY=URL, " + settingsLocation
-	replacedByProxyExceptions  = "set NO_PROXY=LIST, " + settingsLocation
-	replacedByDistributionURL  = "set DISTRIBUTION_BASE_URL=URL, " + settingsLocation
-	replacedByInferencePort    = "set INFERENCE_PORT=PORT, " + settingsLocation
-	replacedByControlPlanePort = "set CONTROL_PLANE_PORT=PORT, " + settingsLocation
-	replacedByGatewaySettings  = "for HOST[:PORT] set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT] and CONTROL_PLANE_ADDRESS=HOST, " +
-		"and INFERENCE_PORT=PORT for another port than 443, " + settingsLocation
-	replacedByCertificateFile   = "set TLS_CERTIFICATE_FILE=PATH, " + settingsLocation
-	replacedByPrivateKeyFile    = "set TLS_PRIVATE_KEY_FILE=PATH, " + settingsLocation
-	replacedByPublicBaseSetting = "set API_GATEWAY_PUBLIC_BASE_URL=https://HOST[:PORT], " + settingsLocation
-	replacedByAddressSetting    = "set CONTROL_PLANE_ADDRESS=HOST, " + settingsLocation
+	settingsLocation          = "before the command at a new install, or as a line in /etc/onprem-ai/control-plane/config.env"
+	replacedByProxySetting    = "set the variable HTTPS_PROXY=URL " + settingsLocation
+	replacedByProxyExceptions = "set the variable NO_PROXY=LIST " + settingsLocation
+	replacedByAPIPort         = "use --api-https-port PORT"
+	replacedByAdminPort       = "use --admin-https-port PORT"
+	replacedByGatewayOptions  = "use --api-address HOST, and --api-https-port PORT for another port than 443"
+	replacedByAdminOptions    = "use --admin-address HOST, and --admin-https-port PORT for another port than 3443"
+	replacedByNodeAddress     = "use --node-connect-address HOST"
+	replacedByAPIAddress      = "use --api-address HOST"
 )
 
 // installRemovedFlags are the flags install no longer takes.
@@ -63,26 +57,30 @@ var installRemovedFlags = removedFlags{
 	"release":                       replacedByOneLineInstaller,
 	"version":                       replacedByOneLineInstaller,
 	"manifest-sha256":               "use --release-manifest-sha256 DIGEST",
-	"software-release-url":          replacedByDistributionURL,
-	"base-url":                      replacedByDistributionURL,
+	"base-url":                      replacedBySoftwareRelease,
 	"outbound-proxy-url":            replacedByProxySetting,
 	"https-proxy":                   replacedByProxySetting,
 	"outbound-proxy-exceptions":     replacedByProxyExceptions,
 	"no-proxy":                      replacedByProxyExceptions,
-	"control-plane-gateway-address": replacedByGatewaySettings,
-	"control-plane-address":         replacedByAddressSetting,
-	"api-gateway-public-base-url":   replacedByPublicBaseSetting,
-	"inference-port":                replacedByInferencePort,
-	"control-plane-admin-address":   replacedByControlPlanePort,
-	"control-plane-port":            replacedByControlPlanePort,
-	"tls-certificate-file":          replacedByCertificateFile,
-	"tls-private-key-file":          replacedByPrivateKeyFile,
+	"control-plane-gateway-address": replacedByGatewayOptions,
+	"control-plane-address":         replacedByNodeAddress,
+	"api-gateway-public-base-url":   replacedByAPIAddress,
+	"inference-port":                replacedByAPIPort,
+	"control-plane-admin-address":   replacedByAdminOptions,
+	"control-plane-port":            replacedByAdminPort,
+}
+
+// configApplyRemovedFlags are the flags of config apply that are commands of
+// their own.
+var configApplyRemovedFlags = removedFlags{
+	"dry-run": "use onprem-ai-ctl config check",
 }
 
 // recoverySignInLinkRemovedFlags are the flags recovery sign-in-link no
 // longer takes.
 var recoverySignInLinkRemovedFlags = removedFlags{
-	"base-url": replacedByAdminAddress,
+	"base-url":                    replacedByAdminAddress,
+	"control-plane-admin-address": replacedByAdminAddress,
 }
 
 // refuseRemovedFlags prints the refusal of the first removed flag in args
@@ -111,6 +109,9 @@ func refuseRemovedFlags(command string, args []string, removed removedFlags, std
 // removedCommandRefusal is the message for a command this program no longer
 // has, or "" for a name it never had.
 func removedCommandRefusal(words []string) string {
+	if len(words) > 0 && words[0] == "apply" {
+		return "Error: onprem-ai-ctl apply is now onprem-ai-ctl config apply. Nothing was changed."
+	}
 	if len(words) < 2 || words[0] != "recovery" {
 		return ""
 	}

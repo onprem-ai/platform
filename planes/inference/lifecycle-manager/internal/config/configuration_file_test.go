@@ -20,12 +20,12 @@ func TestSystemServiceDataDirectoryIsTheInstalledLayout(t *testing.T) {
 	}
 }
 
-func TestReadConfigurationFileTakesTheFirstValueAndSkipsComments(t *testing.T) {
+func TestReadConfigurationFileTakesTheLastValueAndSkipsComments(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "inference-node.env")
 	content := "# INFERENCE_NODE_DATA_DIRECTORY=/commented\n" +
 		"INFERENCE_NODE_DATA_DIRECTORY=/data/node\n" +
 		"INFERENCE_NODE_DATA_DIRECTORY=/second\n" +
-		"BOOTSTRAP_CONTROL_PLANE_ADDRESSES=cp.example:8451=x\n" +
+		"CONTROL_PLANE_ADDRESSES=cp.example:8451=x\n" +
 		"not a setting\n"
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -34,16 +34,16 @@ func TestReadConfigurationFileTakesTheFirstValueAndSkipsComments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadConfigurationFile() error = %v", err)
 	}
-	if got := values["INFERENCE_NODE_DATA_DIRECTORY"]; got != "/data/node" {
-		t.Fatalf("data directory = %q, want the first value /data/node", got)
+	if got := values["INFERENCE_NODE_DATA_DIRECTORY"]; got != "/second" {
+		t.Fatalf("data directory = %q, want the last value /second, which the service manager takes", got)
 	}
-	if got := values["BOOTSTRAP_CONTROL_PLANE_ADDRESSES"]; got != "cp.example:8451=x" {
+	if got := values["CONTROL_PLANE_ADDRESSES"]; got != "cp.example:8451=x" {
 		t.Fatalf("address = %q, want everything after the first '='", got)
 	}
 }
 
 func TestAMissingConfigurationFileIsNoFallback(t *testing.T) {
-	getenv, err := withConfigurationFile(filepath.Join(t.TempDir(), "absent.env"), emptyEnv)
+	getenv, _, err := withConfigurationFile(filepath.Join(t.TempDir(), "absent.env"), emptyEnv)
 	if err != nil {
 		t.Fatalf("withConfigurationFile() error = %v, want nil for a missing file", err)
 	}
@@ -57,7 +57,7 @@ func TestTheEnvironmentWinsOverTheConfigurationFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("INFERENCE_NODE_DATA_DIRECTORY=/from/file\nINFERENCE_NODE_DISPLAY_NAME=___probe___-from-file\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	getenv, err := withConfigurationFile(path, func(name string) string {
+	getenv, _, err := withConfigurationFile(path, func(name string) string {
 		switch name {
 		case "INFERENCE_NODE_DATA_DIRECTORY":
 			return "/from/environment"
@@ -86,7 +86,7 @@ func TestTheConfigurationFileSuppliesTheInstalledDataDirectory(t *testing.T) {
 	if err := os.WriteFile(path, []byte("INFERENCE_NODE_DATA_DIRECTORY=/var/lib/onprem-ai/inference-node\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	getenv, err := withConfigurationFile(path, emptyEnv)
+	getenv, _, err := withConfigurationFile(path, emptyEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestAnUnreadableConfigurationFileIsRefusedWithThePathAndTheNextStep(t *test
 	if err := os.WriteFile(path, []byte("INFERENCE_NODE_DATA_DIRECTORY=/data\n"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	_, err := withConfigurationFile(path, emptyEnv)
+	_, _, err := withConfigurationFile(path, emptyEnv)
 	if err == nil {
 		t.Fatal("withConfigurationFile() error = nil, want a refusal: a silent skip would act on another node's state")
 	}

@@ -23,9 +23,11 @@ from control_plane.inference_nodes import (
     InferenceNodeJoinTokenResponse,
     JoinTokenMachineAddress,
 )
+from control_plane.outbound_proxy import operator_proxy_settings, through_the_outbound_proxy
 from control_plane.redaction import redact_text
 
 JOIN_TOKEN = "___probe___SeCrEtJoInToKeN0123456789abcdefghijk"
+PROXY_PASSWORD = "___probe___PrOxYpAsSwOrD"
 
 
 def _fail_while_holding_the_token() -> BaseException:
@@ -35,6 +37,8 @@ def _fail_while_holding_the_token() -> BaseException:
     command = install_command(
         "https://downloads.example", "10.0.0.1", created.ca_sha256, created.join_token
     )
+    proxy = operator_proxy_settings()
+    command_with_proxy = through_the_outbound_proxy(command, proxy)
     reconnect = connect_command("10.0.0.1", created.ca_sha256, created.join_token)
     # What the join-token handler holds when its answer fails to serialize.
     response = InferenceNodeJoinTokenResponse(
@@ -50,6 +54,7 @@ def _fail_while_holding_the_token() -> BaseException:
             )
         ],
         install_command=command,
+        install_command_with_outbound_proxy=command_with_proxy,
         connect_command=reconnect,
     )
     try:
@@ -61,10 +66,12 @@ def _fail_while_holding_the_token() -> BaseException:
         return error
 
 
-def test_the_join_token_never_reaches_an_error_reports_trace() -> None:
+def test_the_join_token_never_reaches_an_error_reports_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("https_proxy", f"http://operator:{PROXY_PASSWORD}@proxy.example.test:3128")
     trace = render_stack_frames_with_locals(_fail_while_holding_the_token())
 
     assert JOIN_TOKEN not in trace
+    assert PROXY_PASSWORD not in trace and "proxy = " in trace
     # The rest of the frame survives: the operator sees what failed and where.
     assert "answering the join token failed (machine-lan-address)" in trace
     assert "10.0.0.1" in trace
@@ -83,7 +90,7 @@ def test_the_join_token_never_reaches_a_redacted_log_line(
 
     assert JOIN_TOKEN not in caplog.text
     assert "--join-token [REDACTED]" in caplog.text
-    assert "--control-plane-gateway-address 10.0.0.1 " in caplog.text
+    assert "--control-plane-addresses 10.0.0.1 " in caplog.text
     assert "--control-plane-root-certificate-sha256 " + "ab" * 32 in caplog.text
 
 

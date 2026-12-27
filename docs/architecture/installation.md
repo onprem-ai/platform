@@ -100,8 +100,8 @@ path given), never replacing a file.
    `onprem-ai-ctl install` the digest of the release manifest it checked
    (`--release-manifest-sha256`), and no release.
 4. **The program installs itself, and only itself.** `onprem-ai-ctl install` takes no
-   release and no setting as an option: its options are `--container-engine` and
-   `--release-manifest-sha256`.
+   release as an option. Its options are settings of this machine (below, Settings at an
+   install), `--container-engine` and `--release-manifest-sha256`.
 
 The release is chosen in one place, `install.sh`: `--release X.Y.Z`, the release
 server's answer, or the installed release. The script then downloads the program of
@@ -151,33 +151,59 @@ failed answer of the release server stops the install with that answer.
 machine: `onprem-ai-ctl install`, then `onprem-ai-ctl join-token` (run as root, it
 prints a join token for this machine's inference node into a file written under
 `umask 077`), then `onprem-ai-node install` against `127.0.0.1` with that file
-(`--join-token-file`). `install.sh node` and `install.sh control-plane` install one
+(`--join-token-file`), on the port for inference nodes that
+`onprem-ai-ctl config show --json` names. `install.sh node` and `install.sh control-plane` install one
 plane. `onprem-ai-ctl` never installs an inference node.
+
+## Where a setting lives
+
+Each setting has exactly one home, so nobody has to know which of two values wins.
+
+| Question | Home |
+|---|---|
+| Is it needed to start or to reach the control plane, or does it differ between machines? For example addresses, ports, the proxy, certificate files | `/etc/onprem-ai/control-plane/config.env` on that machine. The web UI, the API and MCP change addresses and ports in this file ([control-plane-address.md](control-plane-address.md), Changing the settings through the web UI or MCP) |
+| Everything else. For example users, the license, alert settings | The database, through the pages, the API and MCP |
+
+- **Before anything runs.** The ports, the proxy and the certificates are needed before an
+  API can answer.
+- **Unattended installs.** A script writes one file and installs. It needs no running
+  control plane and no API key first.
+- **Recovery.** A wrong port or address can lock everyone out of the pages. The file can
+  still be corrected on the machine.
+- **One machine or all.** The file belongs to one machine; the database is shared by every
+  control-plane machine.
+
+Single sign-on, the session settings and the minimum TLS version of a port can be given in
+both: the file's value wins, and the page shows it read-only.
 
 ## Settings at an install
 
-`/etc/onprem-ai/control-plane/config.env` is the only source of the control plane's
-settings, and no setting is an option of `onprem-ai-ctl install`. At a new install
-with the one-line installer, a setting is an environment variable with the setting's
-own name, written before `sh`:
+How a setting is given depends on what it is, the same on both planes:
 
-```sh
-curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh
-```
+1. **The outbound proxy: only the standard variables** `HTTPS_PROXY`, `HTTP_PROXY`,
+   `NO_PROXY` and `ALL_PROXY`, which `curl` and every other program read too. There is no
+   option for it: a second way to give it would be a second value to compare.
+2. **What an install needs to get running: options.** Addresses, ports, the TLS certificate
+   files, and on an inference node the control plane's addresses, the join token and the
+   root certificate's fingerprint.
+3. **Every other setting: the config file.** For an unattended install, write the file
+   first and install without options.
 
-A new install writes those variables into `config.env`. On an installed machine a
-variable changes nothing: edit `config.env` and run `sudo onprem-ai-ctl apply`.
+A new control plane install writes the options into `config.env`, each as the setting of the
+same name (`--api-https-port 8443` is `API_HTTPS_PORT=8443`; `installSettingOptions`,
+`install.go`). A file that exists is read and never changed by an install: an option that
+gives another value than the file is refused (`install-option-differs-from-settings-file`;
+a line the file does not hold means the default). The one-line installer passes its options
+to the program it downloads and checks them there before it asks for `sudo`
+(`onprem-ai-ctl install --print-settings-from-environment`).
 
-`install.sh` has setting options of its own, which are the inference node's
-(`--outbound-proxy-url`, `--control-plane-gateway-address`, ...). Given for a control
-plane, each becomes the same setting, and the program that turns it into the setting
-(`install --print-settings-from-environment`) also says which settings came from an
-option. Two refusals keep one value for one setting: an option and a variable that
-give two values (`install-option-differs-from-variable`), and, on a machine where
-`config.env` exists, an option that gives another value than the file
-(`install-option-differs-from-settings-file`; a line the file does not hold means the
-default). An option that implies a default gives that value: a gateway address
-without a port is port 443.
+A variable with the name of a setting, in the environment of a new install, is written into
+the file too. No document offers it, because an option says in `--help` that it exists and a
+misspelled variable says nothing. An option and a variable that give two values are refused
+(`install-option-differs-from-variable`).
+
+`config.env` is applied by `sudo onprem-ai-ctl config apply` and by every start
+([keep-running.md](keep-running.md)). On an installed machine a variable changes nothing.
 
 A new install that fails removes the `config.env` it wrote only while no release is
 recorded. After the record, the machine is no new install any more and the next run

@@ -25,6 +25,7 @@ import (
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/installer"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
 )
 
@@ -167,7 +168,7 @@ func decideExistingNodeAction(stdout, stderr io.Writer, flagAction existingNodeA
 // health check, the same restart and gate the update uses.
 func restartExistingNode(ctx context.Context, install *installer.Installer, layout installer.Layout, stdout, stderr io.Writer) (int, error) {
 	_, _ = fmt.Fprintln(stdout, "==> Restarting the inference node service")
-	if err := install.RestartService(ctx); err != nil {
+	if err := install.RestartWithConfiguration(ctx); err != nil {
 		return installFailureExit(stderr, err)
 	}
 	_, _ = fmt.Fprintln(stdout, "==> Waiting for the inference node to answer its health endpoint")
@@ -176,7 +177,7 @@ func restartExistingNode(ctx context.Context, install *installer.Installer, layo
 		return 0, nil
 	}
 	_, _ = fmt.Fprintf(stderr, "Error: the inference node did not become healthy in time after the restart. The service log has the complete reason:\n%s", install.ServiceLogExcerpt(ctx))
-	_, _ = fmt.Fprintf(stderr, "Error: check the log, fix the configuration at %s if it names a setting, and restart the service: sudo %s\n", layout.EnvFile, layout.RestartCommand)
+	_, _ = fmt.Fprintf(stderr, "Error: check the log. If it names a setting, correct it in %s and run %s\n", layout.EnvFile, operatormessage.ConfigApplyCommand)
 	return 1, nil
 }
 

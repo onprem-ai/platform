@@ -1,7 +1,7 @@
 ---
 title: The command line (onprem-ai-ctl)
 order: 29
-description: Every command of onprem-ai-ctl, the control plane's command line: the commands on the control plane's machine (install, update, start, stop, status, doctor, apply, recovery), the commands from any machine (login, api), and the tool's own error reports and version.
+description: Every command of onprem-ai-ctl, the control plane's command line: the commands on the control plane's machine (install, update, start, stop, status, doctor, config, recovery), the commands from any machine (login, api), and the tool's own error reports and version.
 ---
 
 `onprem-ai-ctl` is the control plane's command line. It is installed and updated with the control plane, at `/usr/local/bin/onprem-ai-ctl`. It has three groups of commands, by where they run.
@@ -15,7 +15,7 @@ These commands work on the control plane installed on this machine. They work al
 | Command | What it does |
 |---|---|
 | `sudo onprem-ai-ctl status` | The installed release, whether it is kept running or stopped, every service's state, and the automatic repairs of the last 24 hours. `--json` for scripts |
-| `sudo onprem-ai-ctl start` | Starts the installed release and keeps it running, also after a reboot. Downloads nothing |
+| `sudo onprem-ai-ctl start` | Starts the installed release with the settings of the config file and keeps it running, also after a reboot. Downloads nothing |
 | `sudo onprem-ai-ctl stop` | Stops it and keeps it stopped, also after a reboot, until `start`. Removes nothing |
 | `sudo onprem-ai-ctl restart` | `stop`, then `start` |
 | `sudo onprem-ai-ctl doctor` | Checks the control plane here and names the next step for each finding: the release, the container engine, the secrets, whether it is kept running, and every service |
@@ -24,7 +24,9 @@ These commands work on the control plane installed on this machine. They work al
 | `sudo onprem-ai-ctl update --dry-run` | Says which release the next update would take and changes nothing (`--json` for a program) |
 | `sudo onprem-ai-ctl uninstall` | Removes it, keeping the data (below) |
 | `sudo onprem-ai-ctl uninstall --remove-data` | Removes it with all of its data. It cannot be undone (see [Installing and updating the control plane](../installation/control-plane-installation.md), Removing the control plane) |
-| `sudo onprem-ai-ctl apply` | Applies the config file `/etc/onprem-ai/control-plane/config.env` after you changed it. `--dry-run` shows what would change and changes nothing |
+| `sudo onprem-ai-ctl config apply` | Applies the config file `/etc/onprem-ai/control-plane/config.env` after you changed it: starts the services whose settings changed again, and goes back to the previous settings when the control plane does not become healthy |
+| `sudo onprem-ai-ctl config check` | Checks the config file and shows what `config apply` would change. Changes nothing (`--json` for a program) |
+| `sudo onprem-ai-ctl config show` | Every setting in effect, where it comes from, and the edits of the config file that are not applied yet. Changes nothing (`--json` for a program) |
 | `sudo onprem-ai-ctl join-token` | A join token for an inference node on this same machine |
 | `sudo onprem-ai-ctl recovery sign-in-link --username NAME` | A recovery link for a lost password or when nobody can sign in: it sets a new password, or signs in once (see **Single sign-on**, Getting back in) |
 | `sudo onprem-ai-ctl recovery show-sign-in` | Shows the sign-in settings in effect, where each one comes from, and the administrators (see [Single sign-on](../authentication/single-sign-on.md)) |

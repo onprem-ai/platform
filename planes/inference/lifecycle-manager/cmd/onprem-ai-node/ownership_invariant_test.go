@@ -25,7 +25,7 @@ func TestEveryRootCommandLeavesOneOwnerPerTree(t *testing.T) {
 		fake.AddJoinToken("___probe___join-token")
 		fixture := newInstallFixture(t, "3.2.0")
 		fixture.node.set(true, true)
-		if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+		if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 			"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint()); code != 0 {
 			t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
 		}
@@ -73,7 +73,7 @@ func TestEveryRootCommandLeavesOneOwnerPerTree(t *testing.T) {
 		other.AddJoinToken("___probe___token")
 		fixture.connected = true
 		if code := fixture.runCommand(t, runConnectCommandWith, "--remove-data", "--yes", "--join-token", "___probe___token",
-			"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-gateway-address", other.Address()); code != 0 {
+			"--control-plane-root-certificate-sha256", other.Authority().Fingerprint(), "--control-plane-addresses", other.Address()); code != 0 {
 			t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 		}
 		fixture.ownership.assertOneOwnerPerTree(t, fixture.ownershipRunner, "onprem-ai-node connect --remove-data")

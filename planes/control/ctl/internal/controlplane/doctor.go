@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -170,16 +169,13 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 	checks = append(checks, Check{Name: "container engine", OK: true, Detail: stack.Words() + " and Docker's compose program answer"})
 	checks = append(checks, secretChecks(machine, layout)...)
 	checks = append(checks, doctorConfigFile(machine, layout))
+	var portChange *NodePortChange
 	if environment, err := machine.ReadEnvironment(layout.EnvironmentFile()); err == nil {
 		engine, _, _ := RecordedContainerEngine(environment)
-		ports := []int{DefaultInferencePort, DefaultControlPlanePort}
-		if port, err := strconv.Atoi(environment["INFERENCE_PORT"]); err == nil {
-			ports[0] = port
+		if inEffect, err := machine.ComposeEnvironmentFor(layout, true); err == nil {
+			checks = append(checks, firewallChecks(ctx, firewall, engine, inEffect.PublishedPorts())...)
+			portChange = readNodePortChange(ctx, stack, inEffect)
 		}
-		if port, err := strconv.Atoi(environment["CONTROL_PLANE_PORT"]); err == nil {
-			ports[1] = port
-		}
-		checks = append(checks, firewallChecks(ctx, firewall, engine, ports)...)
 		checks = append(checks, doctorRegistryCertificates(machine, engine)...)
 		// The saved forward proxy (issue #348, E5), proved the way the
 		// install proves a new one (E2): one request to the software
@@ -223,6 +219,7 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 			Fix: "Start it with sudo onprem-ai-ctl start; the data is kept."})
 		return report
 	}
+	checks = append(checks, nodePortChangeChecks(portChange)...)
 	for _, service := range services {
 		check := Check{Name: "service " + service.Service, Detail: strings.TrimSpace(service.State + " " + service.Status)}
 		switch {
@@ -241,6 +238,31 @@ func Doctor(ctx context.Context, stack engine.Stack, machine Machine, layout Lay
 	}
 	report.Checks = checks
 	return report
+}
+
+// nodePortChangeChecks are doctor's findings on a change of the port inference
+// nodes connect to: one for each inference node that has not moved. None when no
+// change is under way.
+func nodePortChangeChecks(change *NodePortChange) []Check {
+	const name = "port for inference nodes"
+	switch {
+	case change == nil:
+		return nil
+	case change.ReadingProblem != "":
+		return []Check{{Name: name, Detail: change.Summary(),
+			Fix: "Run sudo onprem-ai-ctl doctor again in a few minutes, when the control plane has started."}}
+	case len(change.NotMoved) == 0:
+		return []Check{{Name: name, OK: true, Detail: change.Summary()}}
+	}
+	var checks []Check
+	for _, node := range change.NotMoved {
+		check := Check{Name: "inference node " + node.Name, OK: node.movesByItself(), Detail: fmt.Sprintf("has not moved from port %d to port %d: %s", change.PreviousPort, change.NewPort, node.Why())}
+		if !check.OK {
+			check.Fix = strings.Join(change.WhatToDo(), "\n")
+		}
+		checks = append(checks, check)
+	}
+	return checks
 }
 
 // doctorOutboundProxy is the saved forward proxy as the doctor reports it
@@ -322,14 +344,14 @@ func readDoctorOutboundProxy(ctx context.Context, machine Machine, layout Layout
 // the install's. It answers the check of the request and the failure it
 // answered, nil when the request was answered, whatever its status is.
 func doctorOutboundProxyRequest(ctx context.Context, machine Machine, layout Layout, environment map[string]string, proxy *OutboundProxy, installedRelease string) (Check, error) {
-	base := CurrentDistributionBaseURL(environment["DISTRIBUTION_BASE_URL"])
+	base := CurrentSoftwareReleaseURL(environment["SOFTWARE_RELEASE_URL"])
 	if base == "" {
-		base = DefaultDistributionBaseURL
+		base = DefaultSoftwareReleaseURL
 	}
 	target, err := url.Parse(Distribution{BaseURL: base}.url(releaseManifestKey(installedRelease)))
 	if err != nil {
 		return Check{Name: OutboundProxyCheckName, Detail: fmt.Sprintf("the saved software release URL %s cannot be used (%v)", base, err),
-			Fix: "Write a valid DISTRIBUTION_BASE_URL in /etc/onprem-ai/control-plane/config.env, or remove the line for the default, then run sudo onprem-ai-ctl apply. " + NewConfigFileHoldsEverySetting + "."}, nil
+			Fix: "Write a valid SOFTWARE_RELEASE_URL in /etc/onprem-ai/control-plane/config.env, or remove the line for the default, then run sudo onprem-ai-ctl config apply. " + NewConfigFileHoldsEverySetting + "."}, nil
 	}
 	if !proxy.carries(target) {
 		// A plain HTTP software release URL, or a destination the saved
@@ -472,6 +494,8 @@ func keeperCheck(ctx context.Context, keeper KeeperUnit) Check {
 			Fix: "Run sudo onprem-ai-ctl start after each restart of the machine or of Docker Desktop."}
 	case state.Enabled && state.Active:
 		return Check{Name: name, OK: true, Detail: KeeperUnitName + " is enabled and running: the control plane starts after a reboot, and a stopped service is started again"}
+	case state.Enabled && state.Starting:
+		return Check{Name: name, OK: true, Detail: KeeperUnitName + " is starting the control plane now: this lasts until every service is healthy"}
 	case !state.Installed:
 		return Check{Name: name, Detail: KeeperUnitName + " is not installed, so the control plane does not start after a reboot, and a stopped service is not started again",
 			Fix: "Run sudo onprem-ai-ctl start; it installs, enables and starts it."}

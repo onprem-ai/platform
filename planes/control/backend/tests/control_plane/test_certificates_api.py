@@ -93,6 +93,7 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addre
     secret.write_text("___probe___-encryption-secret", encoding="utf-8")
     monkeypatch.setattr(settings, "config_encryption_key_file", str(secret))
     machine_addresses_file.write(ADDRESS, [ADDRESS, "172.17.0.1"])
+    monkeypatch.setattr(settings, "node_connect_address", ADDRESS)
     monkeypatch.setattr(settings, "provisioned_certificate_directory", None)
     await ensure_root(sessions)
     async with sessions() as database_session:
@@ -103,7 +104,7 @@ async def harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addre
                 api_gateway_lan_base_url_mode="automatic",
             )
         )
-        database_session.add(this_machine_row(mode="manual", address=ADDRESS))
+        database_session.add(this_machine_row())
         await database_session.commit()
     application = _application(sessions)
     async with AsyncClient(
@@ -534,14 +535,14 @@ async def test_the_minimum_tls_version_defaults_to_1_2_on_both_ports(harness) ->
             "minimum_tls_version": "1.2",
             "source": "default",
             "stored_minimum_tls_version": None,
-            "deployment_variable": "MINIMUM_TLS_VERSION_INFERENCE_PORT",
+            "deployment_variable": "API_MINIMUM_TLS_VERSION",
         },
         {
             "port": "control_plane_port",
             "minimum_tls_version": "1.2",
             "source": "default",
             "stored_minimum_tls_version": None,
-            "deployment_variable": "MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT",
+            "deployment_variable": "ADMIN_MINIMUM_TLS_VERSION",
         },
     ]
 
@@ -577,7 +578,7 @@ async def test_the_minimum_tls_version_is_set_per_port_audited_and_reset(harness
         "minimum_tls_version": "1.2",
         "source": "default",
         "stored_minimum_tls_version": None,
-        "deployment_variable": "MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT",
+        "deployment_variable": "ADMIN_MINIMUM_TLS_VERSION",
     }
 
 
@@ -594,7 +595,7 @@ async def test_a_deployment_minimum_tls_version_is_shown_and_cannot_be_changed(
     harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     browser, _sessions, _application = harness
-    monkeypatch.setattr(settings, "minimum_tls_version_inference_port", "1.3")
+    monkeypatch.setattr(settings, "api_minimum_tls_version", "1.3")
     view = (await browser.get("/api/certificates/list")).json()
     by_port = {entry["port"]: entry for entry in view["minimum_tls_versions"]}
     assert by_port["inference_port"]["minimum_tls_version"] == "1.3"
@@ -606,8 +607,9 @@ async def test_a_deployment_minimum_tls_version_is_shown_and_cannot_be_changed(
     assert response.status_code == status.HTTP_409_CONFLICT
     detail = response.json()["detail"]
     # Names the variable, its value, and where to change it.
-    assert "MINIMUM_TLS_VERSION_INFERENCE_PORT=1.3" in detail
-    assert "settings.env" in detail
+    assert "API_MINIMUM_TLS_VERSION=1.3" in detail
+    assert "/etc/onprem-ai/control-plane/config.env" in detail
+    assert "sudo onprem-ai-ctl config apply" in detail
     # The other port is still the page's to change.
     other = await browser.post(
         "/api/certificates/set-minimum-tls-version",

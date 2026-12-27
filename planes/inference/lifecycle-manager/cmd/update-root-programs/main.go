@@ -65,12 +65,12 @@ func main() {
 	}
 
 	if *selfCheck {
-		distributionBaseURL, err := rootprograms.SelfCheck(deps)
+		softwareReleaseURL, err := rootprograms.SelfCheck(deps)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error: "+err.Error())
 			os.Exit(1)
 		}
-		fmt.Printf("the configuration reads; releases are installed from %s\n", distributionBaseURL)
+		fmt.Printf("the configuration reads; releases are installed from %s\n", softwareReleaseURL)
 		return
 	}
 

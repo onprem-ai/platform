@@ -11,15 +11,15 @@ import (
 // stays as the operator gave it.
 func TestTheRetiredDefaultDownloadAddressMovesAndAMirrorStays(t *testing.T) {
 	for stored, want := range map[string]string{
-		"https://license.api.onprem.ai":   DefaultDistributionBaseURL,
-		"https://license.api.onprem.ai/":  DefaultDistributionBaseURL,
-		" https://license.api.onprem.ai ": DefaultDistributionBaseURL,
+		"https://license.api.onprem.ai":   DefaultSoftwareReleaseURL,
+		"https://license.api.onprem.ai/":  DefaultSoftwareReleaseURL,
+		" https://license.api.onprem.ai ": DefaultSoftwareReleaseURL,
 		"https://get.onprem.ai":           "https://get.onprem.ai",
 		"https://mirror.example.internal": "https://mirror.example.internal",
 		"":                                "",
 	} {
-		if got := CurrentDistributionBaseURL(stored); got != want {
-			t.Fatalf("CurrentDistributionBaseURL(%q) = %q, want %q", stored, got, want)
+		if got := CurrentSoftwareReleaseURL(stored); got != want {
+			t.Fatalf("CurrentSoftwareReleaseURL(%q) = %q, want %q", stored, got, want)
 		}
 	}
 }

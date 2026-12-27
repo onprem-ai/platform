@@ -65,7 +65,7 @@ func (f *membershipFixture) runAsUser(t *testing.T, run func(config.Settings, []
 func TestStopAndStartRefuseWithoutRoot(t *testing.T) {
 	for name, run := range map[string]func(*testing.T, *membershipFixture) int{
 		"stop":  func(t *testing.T, f *membershipFixture) int { return f.runAsUser(t, runStopCommandWith) },
-		"start": func(t *testing.T, f *membershipFixture) int { return f.runAsUser(t, runStartCommandWith) },
+		"start": func(t *testing.T, f *membershipFixture) int { return f.runAsUser(t, startCommand) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newMembershipFixture(t)
@@ -83,11 +83,16 @@ func TestStopAndStartRefuseWithoutRoot(t *testing.T) {
 	}
 }
 
+// startCommand is start in the shape of the commands that take the settings.
+func startCommand(_ config.Settings, args []string, seams uninstallSeams) int {
+	return runStartCommandWith(args, seams)
+}
+
 // TestStartEnablesAndStartsTheServices: start undoes stop: the services are
 // enabled and started again and the node answers its health check.
 func TestStartEnablesAndStartsTheServices(t *testing.T) {
 	fixture := newMembershipFixture(t)
-	if code := fixture.runCommand(t, runStartCommandWith); code != 0 {
+	if code := fixture.runCommand(t, startCommand); code != 0 {
 		t.Fatalf("start: exit %d\n%s", code, fixture.stderr.String())
 	}
 	if !fixture.runner.has("systemctl enable --now " + fixture.layout.ServiceLabel) {
@@ -190,7 +195,7 @@ func TestTheRemovedMembershipFlagsAreRefused(t *testing.T) {
 		}, "--ca-sha256", "use --control-plane-root-certificate-sha256 HEX", "connect"},
 		{func(t *testing.T, f *membershipFixture) int {
 			return f.runCommand(t, runConnectCommandWith, "--control-plane-address", "10.0.0.1")
-		}, "--control-plane-address", "use --control-plane-gateway-address HOST[:PORT]", "connect"},
+		}, "--control-plane-address", "use --control-plane-addresses HOST[:PORT]", "connect"},
 	} {
 		t.Run(testCase.commandName+" "+testCase.flag, func(t *testing.T) {
 			fixture := newMembershipFixture(t)

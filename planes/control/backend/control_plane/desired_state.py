@@ -29,7 +29,7 @@ from onprem_ai.platform.v1 import inference_management_pb2 as pb
 
 logger = logging.getLogger("uvicorn.error")
 
-from control_plane.control_plane_addresses import control_plane_ui_url
+from control_plane.control_plane_addresses import admin_url
 from control_plane.env_files import decrypt_env_file_bytes
 from control_plane.model_weight_provider_access_tokens import read_huggingface_access_token
 from control_plane.model_weight_providers import (
@@ -43,8 +43,14 @@ from control_plane.smoke_test_failures import bounded_error_message
 from control_plane.certificate_authority import trusted_roots
 from control_plane.software_updates.compatibility import release_of_build
 from control_plane.build_version import installed_build_version
-from control_plane.control_plane_address import address_in_effect_of, every_machine
+from control_plane.control_plane_address import (
+    address_in_effect_of,
+    admin_address_in_effect_of,
+    config_file_addresses_of,
+    every_machine,
+)
 from control_plane.models import (
+    ControlPlaneNodeRow,
     ControlPlaneSettingsRow,
     DeploymentPlanFileRow,
     DeploymentPlanRow,
@@ -172,7 +178,7 @@ def desired_state_fingerprint(desired_state: pb.DesiredState) -> str:
 
 
 def _connection_spec(
-    address: str | None,
+    machine: ControlPlaneNodeRow | None,
     trust_bundle_pem: list[str],
 ) -> pb.ConnectionSpec:
     """The endpoints this control plane's services are reachable on, and the trust
@@ -183,29 +189,37 @@ def _connection_spec(
     stream is connected to, on the inference port, so the node needs no address here:
     the inference API tunnel and the metrics writes are switched on once a control-plane
     machine has an address for inference nodes in effect
-    (``control_plane.control_plane_address``), and stay off without one. ``address`` is
-    the first such machine's, by hostname (``_first_control_plane_address``), so every
+    (``control_plane.control_plane_address``), and stay off without one. ``machine`` is
+    the first such machine, by hostname (``_first_machine_with_an_address``), so every
     control-plane backend instance builds the same desired state.
     """
-    if address is None:
+    if machine is None:
         return pb.ConnectionSpec(trust_bundle_pem=trust_bundle_pem)
+    admin_address = admin_address_in_effect_of(machine) or address_in_effect_of(machine).address
+    admin_https_port = config_file_addresses_of(machine).admin_https_port
     return pb.ConnectionSpec(
         inference_api_tunnel_enabled=True,
         metrics_forwarding_enabled=True,
         trust_bundle_pem=trust_bundle_pem,
-        # The admin address on the same host: the default address of
-        # `onprem-ai-ctl login`. The node never dials it; it may not even be reachable from the node.
-        control_plane_api_url=control_plane_ui_url(address),
+        # That machine's web UI: the default address of `onprem-ai-ctl login`. The node
+        # never dials it; it may not even be reachable from the node. Empty while the
+        # machine has not reported its port.
+        control_plane_api_url=(
+            admin_url(admin_address, admin_https_port)
+            if admin_address is not None and admin_https_port is not None
+            else ""
+        ),
     )
 
 
-async def _first_control_plane_address(database_session: AsyncSession) -> str | None:
-    """The address in effect of the first control-plane machine, by hostname, that has
-    one; None when no machine has one."""
+async def _first_machine_with_an_address(
+    database_session: AsyncSession,
+) -> ControlPlaneNodeRow | None:
+    """The first control-plane machine, by hostname, that has an address for inference
+    nodes in effect; None when no machine has one."""
     for machine in await every_machine(database_session):
-        address = address_in_effect_of(machine).address
-        if address is not None:
-            return address
+        if address_in_effect_of(machine).address is not None:
+            return machine
     return None
 
 
@@ -854,7 +868,7 @@ class DesiredStateBuilder:
                 model_images=image_specs,
                 inference_service_replicas=replica_specs,
                 connections=_connection_spec(
-                    await _first_control_plane_address(database_session),
+                    await _first_machine_with_an_address(database_session),
                     [root.certificate_pem for root in await trusted_roots(database_session)],
                 ),
                 model_storage=model_storage,

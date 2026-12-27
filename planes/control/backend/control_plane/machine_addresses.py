@@ -23,6 +23,11 @@ default route, never a container bridge address), null when the machine has none
 first, then the machine's other interface addresses, and the hostname. Container bridge
 addresses are never among them: they come and go with every container network, and a
 change would replace the certificates.
+
+``api_http_port`` is the API's plain HTTP port, and is in the file only while that port is
+open (API_TLS_MODE=allow-http in the machine's config file). It comes this way because a
+setting in this process's environment would restart it at every change, and an inference
+node loses its connection for a moment at each restart.
 """
 
 import asyncio
@@ -47,6 +52,7 @@ class MachineAddresses(BaseModel):
 
     lan_address: str | None
     machine_addresses: list[str] = Field(max_length=256)
+    api_http_port: int | None = Field(default=None, ge=1, le=65535)
 
 
 class MachineAddressesUnavailable(Exception):

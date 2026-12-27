@@ -223,7 +223,7 @@ The inference node reaches Docker only through its container admission control, 
 
 The inference node is set up to reach Docker through its container admission control, but it resolved another socket, so its requests would go around the checks the admission control makes. A setting in `/etc/onprem-ai/inference-node/config.env` points elsewhere: `DOCKER_HOST` or `DOCKER_API_SOCKET_PATH`.
 
-**Fix:** remove that override from `/etc/onprem-ai/inference-node/config.env`, restart the inference node (`sudo systemctl restart onprem-ai-inference-node`), then run `onprem-ai-node doctor` again.
+**Fix:** remove that override from `/etc/onprem-ai/inference-node/config.env`, run `sudo onprem-ai-node config apply`, then run `onprem-ai-node doctor` again.
 
 ### `docker-probe-failed`
 

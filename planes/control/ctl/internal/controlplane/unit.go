@@ -41,6 +41,9 @@ type KeeperUnitState struct {
 	Installed bool
 	Enabled   bool
 	Active    bool
+	// Starting is true while systemd starts the units, which lasts until the
+	// control plane is healthy.
+	Starting bool
 }
 
 // SystemdKeeperUnit is the real unit, written under /etc/systemd/system.
@@ -107,7 +110,8 @@ func engineUnit(engine ContainerEngine) string {
 //   - Type=notify with a watchdog: ready once the stack is healthy; the keeper
 //     tells systemd it is alive between engine calls, each of which has its
 //     own deadline shorter than the watchdog.
-//   - It writes only the install directory and the data folder.
+//   - It writes only the install directory, the data folder and the folder of
+//     the config file.
 func UnitContent(layout Layout, engine ContainerEngine) string {
 	return fmt.Sprintf(`# Written by onprem-ai-ctl; onprem-ai-ctl uninstall removes it.
 [Unit]
@@ -125,13 +129,14 @@ WatchdogSec=%[5]d
 Restart=always
 RestartSec=10
 ProtectSystem=strict
-ReadWritePaths=%[3]s %[6]s
+ReadWritePaths=%[3]s %[6]s -%[7]s
 PrivateTmp=yes
 NoNewPrivileges=yes
 
 [Install]
 WantedBy=multi-user.target
-`, engineUnit(engine), layout.Program(), layout.Directory, ShutdownUnitName, int(WatchdogInterval.Seconds()), layout.DataDirectory())
+`, engineUnit(engine), layout.Program(), layout.Directory, ShutdownUnitName, int(WatchdogInterval.Seconds()), layout.DataDirectory(),
+		layout.AdministratorConfigDirectory())
 }
 
 // ShutdownUnitContent is the unit that stops the stack in order at shutdown:
@@ -170,6 +175,12 @@ const WatchdogInterval = 30 * time.Minute
 func (u SystemdKeeperUnit) Install(ctx context.Context, layout Layout, engine ContainerEngine) error {
 	if !u.available() {
 		return nil
+	}
+	// The unit may write the config file's folder only when it exists.
+	if folder := filepath.Join(u.Root, layout.AdministratorConfigDirectory()); layout.AdministratorConfigDirectory() != "" {
+		if err := os.MkdirAll(folder, 0o755); err != nil { //nolint:gosec // the folder is world-readable by design; the file in it is not
+			return fmt.Errorf("could not create %s: %w", folder, err)
+		}
 	}
 	changed := false
 	for _, unit := range []struct{ path, content string }{
@@ -283,6 +294,7 @@ func (u SystemdKeeperUnit) State(ctx context.Context) (KeeperUnitState, error) {
 	_, shutdownErr := os.Stat(u.ShutdownUnitFile())
 	state.Installed = keeperErr == nil && shutdownErr == nil
 	var problems []error
+	startingOrActive := true
 	for _, query := range []struct {
 		verb, want string
 		into       *bool
@@ -298,12 +310,16 @@ func (u SystemdKeeperUnit) State(ctx context.Context) (KeeperUnitState, error) {
 				continue
 			}
 			all = false
+			if query.verb == "is-active" && answer != "activating" {
+				startingOrActive = false
+			}
 			if err != nil && !knownNegativeAnswer(answer) {
 				problems = append(problems, err)
 			}
 		}
 		*query.into = all
 	}
+	state.Starting = !state.Active && startingOrActive
 	return state, errors.Join(problems...)
 }
 

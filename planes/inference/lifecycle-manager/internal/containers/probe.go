@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/redaction"
 )
 
@@ -609,7 +610,7 @@ func checkAPIVersion(ctx *probeContext) CheckResult {
 			Message: redaction.RedactSensitiveDetailLine(
 				fmt.Sprintf(
 					"this node's configured minimum Docker API version %q could not be read as a version; "+
-						"fix the DOCKER_API_MINIMUM_VERSION setting (for example 1.44) and restart the service",
+						"fix the DOCKER_API_MINIMUM_VERSION setting (for example 1.44) and run "+operatormessage.ConfigApplyCommand,
 					minimum),
 				redaction.DefaultDetailLineLimit,
 			),
@@ -975,8 +976,7 @@ func OperatorNextStep(reasonCode string) string {
 			"admission control's (CONTAINER_ADMISSION_CONTROL_SOCKET_PATH), which goes around the " +
 			"checks it makes; remove the DOCKER_HOST or DOCKER_API_SOCKET_PATH override from " +
 			"/etc/onprem-ai/inference-node/config.env (or from the older /etc/onprem-ai/inference-node.env, " +
-			"if it is set there), restart the inference node " +
-			"(`sudo systemctl restart onprem-ai-inference-node`), then run `onprem-ai-node doctor` again"
+			"if it is set there), run `" + operatormessage.ConfigApplyCommand + "`, then run `onprem-ai-node doctor` again"
 	default:
 		return "the container detection debug guide (this control plane's documentation) " +
 			"lists the fix for reason " + reasonCode

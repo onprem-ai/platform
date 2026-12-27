@@ -930,7 +930,7 @@ function minimumTlsDisabledReason(port: EdgePort): string | null {
   const current = minimumTlsOf(port)
   if (current === null) return 'The certificates could not be read; the message above says why.'
   if (current.source === 'deployment') {
-    return `Set by the deployment (${current.deployment_variable}=${current.minimum_tls_version} in settings.env); change it there.`
+    return `Set by the deployment (${current.deployment_variable}=${current.minimum_tls_version} in config.env); change it there, then run sudo onprem-ai-ctl config apply.`
   }
   return null
 }

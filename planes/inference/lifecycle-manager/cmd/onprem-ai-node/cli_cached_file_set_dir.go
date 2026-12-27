@@ -161,7 +161,7 @@ func openInitializedStore(ctx context.Context, settings config.Settings) (*state
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Initialize(ctx, settings.ConfiguredInferenceNodeID, settings.BootstrapControlPlaneAddresses); err != nil {
+	if _, err := store.Initialize(ctx, settings.ConfiguredInferenceNodeID, settings.ControlPlaneAddresses); err != nil {
 		_ = store.Close()
 		return nil, err
 	}

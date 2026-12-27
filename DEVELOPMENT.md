@@ -41,7 +41,8 @@ How CI spends its time (issue #465):
   pushed) and on a pull request that changes what an image is made of
   (`container-images.yml`). Main and a twice-weekly schedule keep the
   images' layers in the GitHub Actions cache the release reads.
-- The machine e2e test runs on every commit of main. A release candidate
+- The machine e2e tests of the tree (a fresh install, and both planes behind
+  an outbound proxy) run on every commit of main. A release candidate
   reuses the run of the commit its tree equals apart from the version lines
   a release bump writes (`release/e2e/machine-e2e-reuse.sh`); it waits for
   that run while it runs, and tests the tree itself only when no run of main

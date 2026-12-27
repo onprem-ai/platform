@@ -67,7 +67,7 @@ var ErrNoCertificate = errors.New("this inference node has no inference node cer
 // what it cannot do, and where the join command comes from.
 const NotJoinedMessage = "This inference node has not joined a control plane, so it cannot connect to one. " +
 	"Open the control plane, go to Servers, Add Inference Node, and run the command it shows on this machine " +
-	"(sudo onprem-ai-node connect --control-plane-gateway-address HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN)."
+	"(sudo onprem-ai-node connect --control-plane-addresses HOST[:PORT][,HOST[:PORT]...] --control-plane-root-certificate-sha256 HEX --join-token TOKEN)."
 
 // Directory is the membership material of one node: the node-identity
 // directory inside its data directory.

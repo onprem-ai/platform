@@ -524,7 +524,7 @@ func TestDoctorRefusesASavedProxyThatIsNotAnAddress(t *testing.T) {
 		"[REDACTED]@",
 		"Write HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 		"remove the line to go without a proxy",
-		"Run sudo onprem-ai-ctl apply",
+		"Run sudo onprem-ai-ctl config apply",
 		doctorAgainStep,
 	} {
 		if !strings.Contains(shown, want) {

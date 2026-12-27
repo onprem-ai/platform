@@ -31,32 +31,70 @@ On a new machine, the installer installs the release the release server names fo
 
 ### Through a proxy server (optional)
 
-Where the machine reaches the internet only through a proxy server, name the proxy as the variable `HTTPS_PROXY`. `curl` needs the proxy too, because `curl` downloads the installer before the installer runs. A variable that you export in the shell reaches both, `curl` and the installer:
+Where the machine reaches the internet only through a proxy server, set it in the usual variables first. `curl`, which downloads the installer, and the installer itself both take it from the shell:
 
 ```sh
 export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=10.0.0.0/8,.corp.example.com
 curl -fsSL https://get.onprem.ai/control-plane | sh
-```
-
-A variable that you write before `sh` reaches only the installer. Then give the proxy to `curl` with its own option:
-
-```sh
-curl -x http://proxy.example.com:3128 -fsSL https://get.onprem.ai/control-plane | HTTPS_PROXY=http://proxy.example.com:3128 NO_PROXY=10.0.0.0/8 sh
 ```
 
 `NO_PROXY` lists the destinations the machine reaches without the proxy.
 
-The install writes the proxy into `/etc/onprem-ai/control-plane/config.env`, and every later run and update reads it there. To change it later, edit `HTTPS_PROXY` and `NO_PROXY` in that file and run `sudo onprem-ai-ctl apply`. Docker or Podman needs its own proxy setting for the image downloads, and a proxy that inspects TLS needs its certificate authority on the machine before the install. The guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) shows every step in order, who does what, the checks, and what to do when a connection fails.
+The install writes the proxy into `/etc/onprem-ai/control-plane/config.env`, and every later run and update reads it there. To change it later, edit `HTTPS_PROXY` and `NO_PROXY` in that file and run `sudo onprem-ai-ctl config apply`. Docker or Podman needs its own proxy setting for the image downloads, and a proxy that inspects TLS needs its certificate authority on the machine before the install. The guide [Outbound proxy](../certificates-and-network/outbound-proxy.md) shows every step in order, who does what, the checks, and what to do when a connection fails.
 
 ### Settings at the install (optional)
 
-A new install takes a setting of the control plane's config file as a variable of the same name, and writes it into `/etc/onprem-ai/control-plane/config.env`. Put the variable before `sh`:
+The addresses, the ports and your own certificate files are options of the install. For example, the web pages on another port:
 
 ```sh
-curl -fsSL https://get.onprem.ai/control-plane | CONTROL_PLANE_PORT=8443 sh
+curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --admin-https-port 8443
 ```
 
-The install names each setting it wrote. This works at a new install only: on a machine where the control plane is installed, or where `config.env` exists, a variable changes nothing, and the install says so. To change a setting later, edit the file and run `sudo onprem-ai-ctl apply`. `/etc/onprem-ai/control-plane/config-help.env` lists every setting with its explanation and an example.
+| Option | Setting | What it is | Default |
+|---|---|---|---|
+| `--api-address HOST` | `API_ADDRESS` | The address API clients use: a host name or an IP address, without `https://` and without a port | This machine's own addresses, which are detected |
+| `--api-https-port PORT` | `API_HTTPS_PORT` | The port for API clients and inference nodes | 443 |
+| `--api-tls-mode allow-http` | `API_TLS_MODE` | The API answers over plain HTTP too, without encryption (see **Plain HTTP for API clients that cannot use HTTPS**) | `https-only` |
+| `--api-http-port PORT` | `API_HTTP_PORT` | The port for plain HTTP. It opens only with `--api-tls-mode allow-http` | 80 |
+| `--node-connect-address HOST` | `NODE_CONNECT_ADDRESS` | The address inference nodes connect to | This machine's own address, which is detected |
+| `--node-connect-https-port PORT` | `NODE_CONNECT_HTTPS_PORT` | A port of its own for inference nodes, for example to open it to another network than the API | The same port as the API |
+| `--admin-address HOST` | `ADMIN_ADDRESS` | The address of the user interface, the control plane's API and MCP, in every link the control plane makes | The API address, else this machine's own |
+| `--admin-https-port PORT` | `ADMIN_HTTPS_PORT` | The port of the user interface, the control plane's API and MCP | 3443 |
+| `--tls-certificate-file PATH`, `--tls-private-key-file PATH` | `TLS_CERTIFICATE_FILE`, `TLS_PRIVATE_KEY_FILE` | Your own certificate (see **Your own certificate from files on the machine**) | A certificate the control plane makes itself |
+
+A new install writes them into `/etc/onprem-ai/control-plane/config.env`, the only place where the settings of this machine are. A file that exists is read and never changed by an install, and an option that differs from it is refused.
+
+For an unattended install, write that file first, with every setting you want, and then run the install without options. `/etc/onprem-ai/control-plane/config-help.env`, which every install writes, lists every setting with its explanation and an example.
+
+### Changing a setting later
+
+The addresses and ports can be changed in the browser: open **Configuration → Network → Network settings** and choose **Change**. An agent does the same through MCP. See **Changing addresses and ports in the browser** below.
+
+Every setting can be changed on the machine. Edit `/etc/onprem-ai/control-plane/config.env`, then run:
+
+```sh
+sudo onprem-ai-ctl config apply
+```
+
+It checks the whole file first and names the line and the fix of a mistake. It then starts the services whose settings changed again and waits until they are healthy. When the control plane does not become healthy with the new settings, it runs again with the previous ones, and the command says why. `sudo onprem-ai-ctl config check` shows what would change and changes nothing; `sudo onprem-ai-ctl config show` shows every setting in effect, where it comes from, and the edits that are not applied yet.
+
+Every start of the control plane applies the file too: `sudo onprem-ai-ctl start`, `restart`, and the start after a reboot. A file with a mistake never keeps the control plane down: it starts with the last settings that worked, and `start` and `sudo onprem-ai-ctl status` show the mistake.
+
+### Changing addresses and ports in the browser
+
+**Configuration → Network → Network settings** shows the addresses and ports of each control plane machine. **Change** opens them for editing. The new values are saved in `/etc/onprem-ai/control-plane/config.env` on that machine, the same file you edit by hand, and applied at once.
+
+- **The control plane restarts** and is away for about a minute. The page waits and shows how the change ended.
+- **A change that does not work is taken back.** When the control plane does not become healthy with the new settings, it runs again with the ones before, and the page says why. A port that another program uses is refused before anything restarts.
+- **Inference nodes move to a new port by themselves** (see **Changing the port that inference nodes use**). API clients do not: give their users the new URL.
+- **After a change of the web UI's port, the previous port stays open** until somebody has signed in on the new one. So a firewall that blocks the new port does not lock you out. Give agents and scripts the new port before that.
+- **Edits of the file that nobody applied yet** are shown on the card. A change applies them too, so the page asks you first.
+- **With several machines,** choose which ones to change. They change one after the other. When one fails, the ones after it stay as they are.
+
+When a tool such as Ansible writes `config.env`, change the settings there: the tool writes over a change made in the browser. A Mac has no service that makes the change: edit the file and run `sudo onprem-ai-ctl config apply`.
+
+### What the installer does
 
 The installer downloads the release's command line, `onprem-ai-ctl`, checks it against the release's published record, and hands over to it: `onprem-ai-ctl install` checks every file it downloads the same way, generates the secrets on the first install (see **Secrets**), starts the control plane, waits until every part of it reports healthy, and places itself on the machine, linked as `onprem-ai-ctl`. It ends with the address to open; the first visit creates the first administrator.
 
@@ -77,7 +115,7 @@ The systemd unit `onprem-ai-control-plane.service` keeps the installed release r
 
 The first failed start of a part writes an error report. The report keeps what every part said at that moment: the list of the parts and each part's last log lines, with passwords and keys removed. `sudo onprem-ai-ctl start` and the install write the same report when the control plane does not become healthy. The first 5 reports of a part that keeps failing hold the logs; the later ones repeat the message without them. Only the newest 5 error reports on the machine keep their log files: an older report keeps its message, and its `files-left-out.txt` names each file it no longer holds. After 3 starts in 15 minutes, the part is started again only after 15 minutes, then once every hour, until it stays healthy. An update that stopped half way (the machine lost power, for example) is closed as failed, and the release that ran before it is put back before anything starts.
 
-It downloads nothing and changes no setting. It waits while an update, `install`, `start` or `stop` runs. After `sudo onprem-ai-ctl stop` it starts nothing until `sudo onprem-ai-ctl start`, also after a reboot. A part stopped by hand with `docker stop` is started again at the next check: stop the whole control plane with `onprem-ai-ctl stop` instead. At shutdown, the database gets its full shutdown time (60 seconds) to finish writing, on Docker and on Podman. On Docker a second unit, `onprem-ai-control-plane-shutdown.service`, also stops the parts in order, those that use the database first. On Podman, the system stops all parts at the same moment, each with its own shutdown time.
+It downloads nothing. When nothing of the control plane runs, as at a boot, it applies the config file, as every start does. When it repairs a part of a running control plane, it does not take your edits. It waits while an update, `install`, `start` or `stop` runs. After `sudo onprem-ai-ctl stop` it starts nothing until `sudo onprem-ai-ctl start`, also after a reboot. A part stopped by hand with `docker stop` is started again at the next check: stop the whole control plane with `onprem-ai-ctl stop` instead. At shutdown, the database gets its full shutdown time (60 seconds) to finish writing, on Docker and on Podman. On Docker a second unit, `onprem-ai-control-plane-shutdown.service`, also stops the parts in order, those that use the database first. On Podman, the system stops all parts at the same moment, each with its own shutdown time.
 
 Each part's log is limited to 150 MB on Docker (three files of 50 MB) and 50 MB on Podman, so no part fills the disk; `docker compose logs` shows it, not the system journal.
 
@@ -85,24 +123,75 @@ Each part's log is limited to 150 MB on Docker (three files of 50 MB) and 50 MB 
 
 ## What is on the machine
 
-Your settings are in `/etc/onprem-ai/control-plane/config.env`: edit it, then run `sudo onprem-ai-ctl apply`. Every other folder the control plane uses, who writes it and what it promises across releases is in [Files and folders on the machine](../machine-administration/files-and-folders.md), and what to back up is in [Backing up and restoring](../machine-administration/backup-and-restore.md). The control plane's certificates name this machine's network addresses and follow them when they change, so a new address needs no reinstall.
+Your settings are in `/etc/onprem-ai/control-plane/config.env`: edit it, then run `sudo onprem-ai-ctl config apply`. Every other folder the control plane uses, who writes it and what it promises across releases is in [Files and folders on the machine](../machine-administration/files-and-folders.md), and what to back up is in [Backing up and restoring](../machine-administration/backup-and-restore.md). The control plane's certificates name this machine's network addresses and follow them when they change, so a new address needs no reinstall.
 
-A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl doctor` names the files that hold them.
+A machine that was installed before `config.env` existed has no such file, and its settings are in the generated files. From the moment `config.env` exists, it is the only source of the settings: a setting that it does not name gets its default. So when you create the file on such a machine, write into it every setting in effect that you want to keep. `sudo onprem-ai-ctl config show` lists them.
 
 ## What is reachable from the network
 
-Two ports, and nothing else, both HTTPS (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
+Two ports, both HTTPS, and nothing else unless you open another one below (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
 
 | Port | What answers |
 |---|---|
-| 443 (the inference port) | The models' OpenAI- and Anthropic-compatible API at `https://<this machine>/v1/...`, and every inference node connection: joining, the connection to the control plane, model traffic and metrics |
-| 3443 (the control plane port) | The user interface, the control plane's API and MCP, at `https://<this machine>:3443` |
+| 443 (`API_HTTPS_PORT`, the inference port) | The models' OpenAI- and Anthropic-compatible API at `https://<this machine>/v1/...`, and every inference node connection: joining, the connection to the control plane, model traffic and metrics. With `NODE_CONNECT_HTTPS_PORT` set, inference nodes use that port instead, and this one refuses them |
+| 3443 (`ADMIN_HTTPS_PORT`, the control plane port) | The user interface, the control plane's API and MCP, at `https://<this machine>:3443` |
 
-Inference nodes need to reach port 443 only. The control plane port can be limited to the networks your administrators use. To use other port numbers, for example when another program uses 443 or 3443, name them in `/etc/onprem-ai/control-plane/config.env` with `INFERENCE_PORT` and `CONTROL_PLANE_PORT` (for example `INFERENCE_PORT=8443` and `CONTROL_PLANE_PORT=9443`), then run `sudo onprem-ai-ctl apply`. At a new install, write the same two settings as variables before `sh` (see **Settings at the install**). Inference nodes and API clients use this machine's own network address unless you name another one (see **The address inference nodes and API clients use**). This machine listens on these ports, so a router in front of it must forward each port unchanged.
+Inference nodes need to reach port 443 only (or the port in `NODE_CONNECT_HTTPS_PORT`). The control plane port can be limited to the networks your administrators use. To use other port numbers, for example when another program uses 443 or 3443, change them under **Configuration → Network → Network settings**, or name them in `/etc/onprem-ai/control-plane/config.env` (for example `API_HTTPS_PORT=8443` and `ADMIN_HTTPS_PORT=9443`) and run `sudo onprem-ai-ctl config apply`. At a new install, give them as options (see **Settings at the install**). Inference nodes and API clients use this machine's own network address unless you name another one (see **The address inference nodes and API clients use**). This machine listens on these ports, so a router in front of it must forward each port unchanged.
 
-Both ports present certificates from the control plane's own root certificate, naming every IP address of this machine and this machine's address for inference nodes from the Configuration page, so everything works with plain IP addresses. Inference nodes check that the certificate names the address in their install command: when you install them with a DNS name or an address the machine does not have itself, add it under Configuration → Security → Certificates, **Edit names** first. Your browser warns about the certificate until you install the root certificate (Configuration → Security → Certificates, Download Root CA; see the guide **Trusting the control plane in your browser**). The database, the object storage and the metrics store are not reachable from outside the machine.
+### Changing the port that inference nodes use
+
+Inference nodes use `API_HTTPS_PORT`, or `NODE_CONNECT_HTTPS_PORT` when it is set. Change either under **Configuration → Network → Network settings**, or in `config.env` with `sudo onprem-ai-ctl config apply`:
+
+- **Connected inference nodes move to the new port by themselves.** The previous port stays open until every inference node uses the new one, and then closes. Allow both ports in your firewall during that time.
+- **An inference node that is offline is waited for.** The command, `onprem-ai-ctl status` and **Configuration → Network → Inference node endpoints** name each one and why it has not moved. When one does not come back, remove it on the **Servers** page, or choose **Finish without them** on the Configuration page.
+- **An inference node that was left behind** needs the new address and port once, on its own machine: `sudo onprem-ai-node connect --control-plane-addresses <address>:<port>`. It keeps its models and its data. See **When the control plane has another address** in [Installing an inference node](inference-node-installation.md).
+- **API clients do not move by themselves.** When you change `API_HTTPS_PORT`, give their users the new URL.
+
+The same happens when you edit the file while the control plane is stopped and then start it.
+
+How long it takes when every inference node is connected:
+
+| Step | Time |
+|---|---|
+| The control plane restarts with the new port. Both ports are open then. | about a minute |
+| Every connected inference node checks the new port and moves to it. | about a minute |
+| The previous port closes. | 2 to 4 minutes after the last inference node moved |
+
+**Configuration → Network → Network settings** shows these steps under **In transition**: where each one is, its target, what it waits for, and what you must do, if anything. An agent reads the same over MCP: `config_read`, operation `network_settings`, field `transition`. When it is empty, the change is complete.
+
+So keep both ports open in your firewall for about 6 minutes. While an inference node is offline there is no limit: the previous port stays open until that inference node has moved, you remove it, or you choose **Finish without them**. The previous port then closes 2 to 4 minutes later.
+
+### Changing the IP address of the control plane's machine
+
+Inference nodes learn a new address from the control plane, so they must still reach it on the old one. Keep both addresses on the machine for a few minutes:
+
+1. Give the machine the new address and keep the old one.
+2. Set the address for inference nodes to the new one: `NODE_CONNECT_ADDRESS`, under **Configuration → Network → Network settings** or in `config.env`. The control plane is away for some seconds.
+3. Wait until **In transition** under **Configuration → Network → Network settings** says **Nothing**. That takes about a minute when every inference node is connected. An offline inference node is waited for.
+4. Remove the old address from the machine.
+5. Give the users of the API and of the web UI the new address. When `API_ADDRESS` or `ADMIN_ADDRESS` names the old one, change it too.
+
+**When the old address is gone at once,** the inference nodes lose the control plane and cannot learn the new address. The control plane finds its new address and names it in its certificates within about a minute. Then run this once on each inference node: `sudo onprem-ai-node connect --control-plane-addresses <new address>`. It keeps its models and its data.
+
+**With a DNS name** in `NODE_CONNECT_ADDRESS`, point the name to the new address. The inference nodes then connect again by themselves, within about a minute.
+
+Both ports present certificates from the control plane's own root certificate, naming every IP address of this machine and the addresses its config file names, so everything works with plain IP addresses. Inference nodes check that the certificate names the address in their install command: a DNS name, or an address the machine does not have itself, is in the certificate when `NODE_CONNECT_ADDRESS` names it, or when you add it under Configuration → Security → Certificates, **Edit names**. Your browser warns about the certificate until you install the root certificate (Configuration → Security → Certificates, Download Root CA; see the guide **Trusting the control plane in your browser**). The database, the object storage and the metrics store are not reachable from outside the machine.
 
 The user interface and the inference API can present your own certificate instead, from your company's or a public certificate authority: upload it under Configuration → Security → Certificates, or hand it to the installer as files (next section). Inference nodes connect to the inference port too, so the certificate there must name the address in every inference node's install command, and come from a certificate authority the inference node's machine trusts.
+
+### Plain HTTP for API clients that cannot use HTTPS
+
+Some API clients cannot use HTTPS, or cannot be told to trust the control plane's certificate. For them, the models' API can also answer over plain HTTP, on a port of its own. It is off by default.
+
+**Nothing on this port is encrypted.** Everyone on the network between the client and this machine can read the API keys, the prompts and the answers. Use it only in a network you trust. When the client can use HTTPS, install the root certificate on it instead (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)).
+
+1. In `/etc/onprem-ai/control-plane/config.env`, set `API_TLS_MODE=allow-http`. The port is 80. For another one, add it: `API_HTTP_PORT=8080`. The port alone opens nothing.
+2. Run `sudo onprem-ai-ctl config apply`.
+3. Give the API clients the address, for example `http://192.0.2.10:8080/v1`. The **APIs** page shows it under **Plain HTTP (not encrypted)**. The API keys are the same.
+
+The same two settings are under **Configuration → Network → Network settings**.
+
+HTTPS stays on, and nothing is redirected to it. The port serves the models' API only: no user interface, no control plane API, no MCP, and no inference node connects through it. When another program uses the port, the command names that program and changes nothing. To switch plain HTTP off, set `API_TLS_MODE=https-only` or remove the line, and run the command again. Switching it on or off, or changing its port, stops no model and disconnects no inference node.
 
 ### Minimum TLS version
 
@@ -110,30 +199,31 @@ Each port accepts TLS 1.2 and TLS 1.3 by default. Every client that can speak TL
 
 To refuse TLS 1.2 on a port, choose **TLS 1.3 only** under Configuration → Security → Certificates, **Minimum TLS version**, separately for the inference port and the control plane port. It takes effect within 30 seconds, without a restart. A reverse proxy in front of this control plane that answers its clients with `502 Bad Gateway` while the control plane runs is often one that cannot speak TLS 1.3 to it: keep that port at TLS 1.2.
 
-To fix the value from the deployment instead, set `MINIMUM_TLS_VERSION_INFERENCE_PORT` or `MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT` to `1.2` or `1.3` in `/etc/onprem-ai/control-plane/config.env` and run `sudo onprem-ai-ctl apply`. The page then shows that port's value read-only, with the variable that sets it. Any other value stops the control plane from starting, and its log names the variable and the value.
+To fix the value from the deployment instead, set `API_MINIMUM_TLS_VERSION` or `ADMIN_MINIMUM_TLS_VERSION` to `1.2` or `1.3` in `/etc/onprem-ai/control-plane/config.env` and run `sudo onprem-ai-ctl config apply`. The page then shows that port's value read-only, with the variable that sets it. Any other value is refused, and nothing changes.
 
 ### Behind a shared router
 
-Several control planes can share one public address behind a router that forwards each connection, still encrypted, by the name it was dialled with: each control plane has its own DNS name (add it under **Edit names**), and the router sends that name's connections to that control plane's ports. The control plane works behind such a router as it is. To see each client's and inference node's own address instead of the router's (in the audit log and on the **Servers** page), set the router to send the PROXY protocol header and name its addresses in `/etc/onprem-ai/control-plane/config.env`, one setting per port:
+Several control planes can share one public address behind a router that forwards each connection, still encrypted, by the name it was dialled with: each control plane has its own DNS name (add it under **Edit names**), and the router sends that name's connections to that control plane's ports. The control plane works behind such a router as it is. To see each client's and inference node's own address instead of the router's (in the audit log and on the **Servers** page), set the router to send the PROXY protocol header and name its addresses in `/etc/onprem-ai/control-plane/config.env`:
 
 ```sh
-TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=192.0.2.5,198.51.100.0/24
-TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT=192.0.2.5,198.51.100.0/24
+API_TRUSTED_PROXY_ADDRESSES=192.0.2.5,198.51.100.0/24
+ADMIN_TRUSTED_PROXY_ADDRESSES=192.0.2.5,198.51.100.0/24
 ```
 
-Set only the ports the router sends the header to. A router may front one port and not the other: for example the inference API public through the router, and the user interface reached directly from your administrators' network. A port cannot take both: once its setting is set, every connection to it must come through the router.
+`API_TRUSTED_PROXY_ADDRESSES` is for every port of the API and of inference nodes: `API_HTTPS_PORT`, `NODE_CONNECT_HTTPS_PORT` and the plain HTTP port. Set only the ports the router sends the header to. A router may front one port and not the other: for example the inference API public through the router, and the user interface reached directly from your administrators' network. A port cannot take both: once its setting is set, every connection to it must come through the router.
 
-IP addresses or ranges, separated by commas or spaces; empty by default. To trust any address, write `0.0.0.0/0,::/0`: then any machine that can reach that port directly can claim any client address, so use it only when nothing but the router can reach that port (a firewall that lets only the router in). Then run `sudo onprem-ai-ctl apply`. Once set, that port accepts connections only through the router (each must start with the PROXY protocol header), and the address in that header is believed only from the addresses you named. A value that is not an IP address or a range keeps the `edge` service from starting, and its log names the setting and the value (`docker compose --project-name onprem-ai-control-plane logs edge`). The port numbers stay the same.
+IP addresses or ranges, separated by commas or spaces; empty by default. To trust any address, write `0.0.0.0/0,::/0`: then any machine that can reach that port directly can claim any client address, so use it only when nothing but the router can reach that port (a firewall that lets only the router in). Then run `sudo onprem-ai-ctl config apply`. Once set, that port accepts connections only through the router (each must start with the PROXY protocol header), and the address in that header is believed only from the addresses you named. A value that is not an IP address or a range is refused, and nothing changes. The port numbers stay the same.
 
 ## Your own certificate from files on the machine
 
 A machine set up by a provisioner (Ansible, cloud-init, Terraform, a Vault agent, cert-manager on the host) often has its certificate as files already. Name them when you install:
 
 ```sh
-curl -fsSL https://get.onprem.ai/control-plane | TLS_CERTIFICATE_FILE=/etc/pki/onprem-ai/fullchain.pem TLS_PRIVATE_KEY_FILE=/etc/pki/onprem-ai/privkey.pem sh
+curl -fsSL https://get.onprem.ai/control-plane | sh -s -- \
+  --tls-certificate-file /etc/pki/onprem-ai/fullchain.pem --tls-private-key-file /etc/pki/onprem-ai/privkey.pem
 ```
 
-On a machine where the control plane is installed, set `TLS_CERTIFICATE_FILE` and `TLS_PRIVATE_KEY_FILE` in `/etc/onprem-ai/control-plane/config.env`, then run `sudo onprem-ai-ctl install`. The guide **Certificates from files on the machine** says what the files must hold, how the control plane follows renewals, and how to take over from the Configuration page.
+On a machine where the control plane is installed, set `TLS_CERTIFICATE_FILE` and `TLS_PRIVATE_KEY_FILE` in `/etc/onprem-ai/control-plane/config.env`, then run `sudo onprem-ai-ctl config apply`. The guide **Certificates from files on the machine** says what the files must hold, how the control plane follows renewals, and how to take over from the Configuration page.
 
 ## Your own certificate authorities
 
@@ -143,15 +233,20 @@ The guide [Trusting your own certificate authority](../certificates-and-network/
 
 ## The address inference nodes and API clients use
 
-Without a choice, the control plane detects this machine's own network address and gives it to inference nodes and API clients, on port 443. A machine reached through a router or a DNS name names that address when it installs, with two settings as variables before `sh`:
+Without a choice, the control plane detects this machine's own network addresses and gives them to inference nodes and API clients, on port 443. A machine reached through a router or a DNS name names that address when it installs:
 
 ```sh
-curl -fsSL https://get.onprem.ai/control-plane | API_GATEWAY_PUBLIC_BASE_URL=https://platform.example.com CONTROL_PLANE_ADDRESS=platform.example.com sh
+curl -fsSL https://get.onprem.ai/control-plane | sh -s -- \
+  --api-address platform.example.com --node-connect-address platform.example.com
 ```
 
-`CONTROL_PLANE_ADDRESS` is a hostname or an IP address. `API_GATEWAY_PUBLIC_BASE_URL` is `https://` and that address, with `:<port>` when the inference port is not 443; set `INFERENCE_PORT` to that port then. Inference nodes connect to this machine at this address, and the control plane shows `https://` and this address to API clients as the API gateway's public address. API clients write an IPv6 address in brackets: `https://[fd00::10]/v1`. The control plane takes the address when it first starts on this machine. After that the two change on their own: the address inference nodes use for each control-plane machine under **Configuration → Network → Inference node endpoints** (one section per machine), and the API clients' address under **Configuration → Network → API Gateway endpoints**. Changing the API clients' address moves no inference node.
+The settings are in `/etc/onprem-ai/control-plane/config.env` on that machine, and belong to that machine only: a control plane on several machines has them on each. To change one later, use **Configuration → Network → Network settings**, or edit the file and run `sudo onprem-ai-ctl config apply`.
 
-The user interface, the control plane's API and MCP answer on the control plane port of the same machine, 3443. The setting `CONTROL_PLANE_PORT` names another port.
+- `API_ADDRESS` is the address API clients use. Every example the control plane shows, on the **APIs** page and beside each model, uses `https://` and this address. Without it, they use this machine's own network address. The machine's own addresses are always shown too. API clients write an IPv6 address in brackets: `https://[fd00::10]/v1`.
+- `NODE_CONNECT_ADDRESS` is the address inference nodes connect to on this machine. Every connected inference node learns a changed address by itself. Changing the API clients' address moves no inference node.
+- `ADMIN_ADDRESS` is the address of the user interface, the control plane's API and MCP, on port 3443 (`ADMIN_HTTPS_PORT` names another). Sign-in links and other links to the pages use it. Without it, they use `API_ADDRESS`.
+
+**Configuration → Network** shows the addresses of every control plane machine, and changes them.
 
 ## Updating from the Updates page
 

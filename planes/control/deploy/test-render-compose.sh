@@ -217,15 +217,15 @@ else
 fi
 
 # The shared router switch, one per port: the edge reads
-# TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT
+# API_TRUSTED_PROXY_ADDRESSES and ADMIN_TRUSTED_PROXY_ADDRESSES
 # from .env, empty when unset, in production and in development alike, and its
 # health check sends the PROXY protocol header itself when the control plane
 # port requires one.
 for compose_file in "$rendered" "$CONTROL_PLANE_COMPOSE"; do
   edge_block="$(awk '/^  edge:/ { inside = 1; print; next } inside && /^  [a-z]/ { exit } inside { print }' "$compose_file")"
   # shellcheck disable=SC2016 # a literal compose interpolation, not a shell expansion
-  if grep -q 'TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}$' <<<"$edge_block" &&
-     grep -q 'TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}$' <<<"$edge_block" &&
+  if grep -q 'API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}$' <<<"$edge_block" &&
+     grep -q 'ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}$' <<<"$edge_block" &&
      grep -q '"edge-healthcheck.sh"' <<<"$edge_block" &&
      ! grep -q 'EDGE_TRUSTED_ROUTER_ADDRESSES' "$compose_file"; then
     pass "the edge in $(compose_label "$compose_file") takes one trusted proxy setting per port from .env, empty by default"
@@ -236,7 +236,7 @@ done
 
 # The install rewrites .env on every run and keeps the machine's own values (the
 # shared routers' addresses, the update job's extra hosts, and a v4.0.0 machine's
-# EDGE_TRUSTED_ROUTER_ADDRESSES moved to TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT):
+# EDGE_TRUSTED_ROUTER_ADDRESSES moved to API_TRUSTED_PROXY_ADDRESSES):
 # onprem-ai-ctl's own tests check it (planes/control/ctl/internal/controlplane,
 # TestARepairKeepsEverySecretTheSettingsAndTheMachinesOwnValues).
 
@@ -310,7 +310,7 @@ bundle_missing=""
 for service in $bundle_images_services; do
   block="$(awk -v s="  $service:" '$0 == s { inside = 1; next } inside && /^  [a-z]/ { exit } inside { print }' "$rendered")"
   if ! grep -q '^      - \*trusted-certificate-authorities-bundle-mount$' <<<"$block" ||
-     ! grep -A1 '^      trusted-certificate-authorities-bundle-writer:$' <<<"$block" | grep -q 'condition: service_completed_successfully'; then
+     ! grep -q 'condition: service_completed_successfully' <<<"$(grep -A1 '^      trusted-certificate-authorities-bundle-writer:$' <<<"$block")"; then
     bundle_missing+="$service "
   fi
 done
@@ -446,11 +446,13 @@ init_rule_case "init and the database itself are not asked to wait" 'services:
 # writes into config.generated.env. One block carries the eight spellings of
 # the four settings (the libraries the images hold read either case); the
 # services that
-# connect outside the machine take it; the container-admission-control, which
-# connects nowhere itself, takes only the two variables it hands to the
-# update-job it creates (updatejob.go writes the job's container description);
-# no other service carries a proxy setting, so nothing can send the stack's
-# internal traffic to the operator's proxy. NO_PROXY is the operator's
+# connect outside the machine take it, with the shared trust bundle that holds
+# the certificate authority of a proxy that inspects TLS; the
+# container-admission-control, which connects nowhere itself, takes only the
+# two variables it hands to the update-job it creates (updatejob.go writes the
+# job's container description); no other service carries a proxy setting, so
+# nothing can send the stack's internal traffic to the operator's proxy. A new
+# service must be added to one of the two lists below. NO_PROXY is the operator's
 # exceptions plus the loopback addresses and every service of this compose
 # file, written once in that block. Every rendering here happens with no .env
 # beside the compose file: with no proxy saved, HTTPS_PROXY resolves to the
@@ -475,28 +477,63 @@ else
   flunk "one block carries the eight spellings of the proxy settings, HTTPS_PROXY empty when no proxy is saved, NO_PROXY the operator's list plus the loopback and every service of the file" \
     "expected NO_PROXY entries: ${no_proxy_addresses}; block: $proxy_block"
 fi
-proxy_services="$(awk '
-  /^services:[[:space:]]*$/ { in_services = 1; next }
-  in_services && /^[a-z]/ { in_services = 0 }
-  in_services && /^  [a-z-]+:$/ { service = $1 }
-  in_services && /HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy/ { if (service != "") print service }
-' "$rendered" | sort -u | tr '\n' ' ')"
-if [[ "$proxy_services" == "api-gateway: backend: container-admission-control: update-sidecar: " ]]; then
-  pass "the proxy settings reach the control plane, the API gateway, the update-sidecar and the container-admission-control only"
+# The services that connect outside the machine.
+connects_outside="api-gateway backend catalog-git update-sidecar vmalertmanager"
+# The services that never do, and why. container-admission-control holds the
+# proxy for the update-job (checked below).
+internal_only="
+  postgres                    the control plane's database
+  redis                       the control plane's notification bus
+  object-storage              the control plane's object storage
+  object-storage-init         reaches object-storage
+  garage                      the earlier object storage, read once
+  object-storage-copy         reaches garage and object-storage
+  victoria-metrics            receives samples and scrapes this stack
+  vmalert                     reaches victoria-metrics and vmalertmanager
+  directory-preparation       has no network
+  trusted-certificate-authorities-bundle-writer   reads the machine's folder
+  init                        reaches PostgreSQL and object-storage
+  container-admission-control reaches the container engine's socket
+  machine-address-detector    sends nothing
+  edge-certificate-writer     reaches PostgreSQL
+  inference-node-transport-endpoint   reaches the services of this stack
+  edge                        reaches the services of this stack
+  edge-node-connect-port   reaches the services of this stack
+  edge-previous-node-connect-port   reaches the services of this stack
+  edge-api-http-port       reaches the services of this stack
+  edge-previous-admin-port   reaches the services of this stack
+"
+every_service="$(tr ',' '\n' <<<"${no_proxy_addresses#localhost,127.0.0.1,::1,}" | sort)"
+listed_services="$({ tr ' ' '\n' <<<"$connects_outside"; awk 'NF { print $1 }' <<<"$internal_only"; } | sort)"
+if [[ "$every_service" == "$listed_services" ]]; then
+  pass "every service is listed as connecting outside the machine or as internal only"
 else
-  flunk "the proxy settings reach the control plane, the API gateway, the update-sidecar and the container-admission-control only" "services: $proxy_services"
+  flunk "every service is listed as connecting outside the machine or as internal only" "$(diff <(echo "$listed_services") <(echo "$every_service") || true)"
 fi
-outbound_services="$(awk '
-  /^services:[[:space:]]*$/ { in_services = 1; next }
-  in_services && /^[a-z]/ { in_services = 0 }
-  in_services && /^  [a-z-]+:$/ { service = $1 }
-  in_services && (/^      <<: \*outbound-proxy-environment$/ || /^        - \*outbound-proxy-environment$/) { print service }
-' "$rendered" | sort | tr '\n' ' ')"
-if [[ "$outbound_services" == "api-gateway: backend: update-sidecar: " ]]; then
-  pass "the control plane, the API gateway and the update-sidecar take the whole proxy block, and only they"
+service_block() { awk -v service="  $1:" '$0 == service { inside = 1; next } inside && /^  [a-z]/ { exit } inside && /^[a-z]/ { exit } inside { print }' "$rendered"; }
+for service in $connects_outside; do
+  if grep -qE '^      <<: \*outbound-proxy-environment$|^        - \*outbound-proxy-environment$' <<<"$(service_block "$service")" &&
+     grep -qFx '      - *trusted-certificate-authorities-bundle-mount' <<<"$(service_block "$service")" &&
+     grep -qFx '      trusted-certificate-authorities-bundle-writer:' <<<"$(service_block "$service")"; then
+    pass "$service has the proxy settings and the machine's certificate authorities"
+  else
+    flunk "$service has the proxy settings and the machine's certificate authorities" "$(service_block "$service")"
+  fi
+done
+if grep -qF '      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem' <<<"$(service_block catalog-git)" &&
+   grep -qFx '      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file' <<<"$(service_block vmalertmanager)"; then
+  pass "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 else
-  flunk "the control plane, the API gateway and the update-sidecar take the whole proxy block, and only they" "services: $outbound_services"
+  flunk "catalog-git and vmalertmanager, whose images are not ours, read the trust bundle"
 fi
+for service in $(awk 'NF { print $1 }' <<<"$internal_only"); do
+  [[ "$service" != container-admission-control ]] || continue
+  if grep -qE 'HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy|outbound-proxy' <<<"$(service_block "$service")"; then
+    flunk "$service, which connects nowhere outside, carries no proxy setting" "$(service_block "$service")"
+  else
+    pass "$service, which connects nowhere outside, carries no proxy setting"
+  fi
+done
 admission_proxy_block="$(awk '/^  container-admission-control:/ { inside = 1; print; next } inside && /^  [a-z]/ { exit } inside { print }' "$rendered" | grep -E '^      (HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy):' | tr '\n' ' ')"
 if [[ "$admission_proxy_block" == '      HTTPS_PROXY: *outbound-proxy-url       NO_PROXY: *outbound-no-proxy ' ]]; then
   pass "the container-admission-control holds only the two proxy variables the update-job reads, from the same block"
@@ -561,16 +598,54 @@ fi
 printf '{"component": "backend"}' >"$SCRATCH/not-array.json"
 refuses "an image list that is not an array is refused" "$SCRATCH/not-array.json" "is not a JSON array"
 
-# Published ports: the edge proxy's two, on their installer variables, and
-# nothing else (docs/architecture/network-requirements.md, R2).
+# Published ports: the edge proxy's, on their variables, and nothing else
+# (docs/architecture/network-requirements.md, R2).
 published="$(awk '/^  [a-z-]+:$/ { service = $1 } /^    ports:$/ { in_ports = 1; next }
   in_ports && /^      - / { print service " " $2; next } { in_ports = 0 }' "$rendered")"
-expected_published='edge: "${INFERENCE_PORT:-443}:443"
-edge: "${CONTROL_PLANE_PORT:-3443}:3443"'
+expected_published='edge: "${API_HTTPS_PORT:-443}:443"
+edge: "${ADMIN_HTTPS_PORT:-3443}:3443"
+edge-node-connect-port: "${NODE_CONNECT_HTTPS_PORT:-444}:444"
+edge-previous-node-connect-port: "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"
+edge-api-http-port: "${API_HTTP_PORT:-80}:8080"
+edge-previous-admin-port: "${PREVIOUS_ADMIN_HTTPS_PORT:-3443}:3444"'
 if [[ "$published" == "$expected_published" ]]; then
-  pass "only the edge proxy publishes, the inference port and the control plane port"
+  pass "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes, the API's optional plain HTTP port and the control plane port before a change"
 else
-  flunk "only the edge proxy publishes, the inference port and the control plane port" "published: $published"
+  flunk "only the edge proxy publishes: the API port, the control plane port, the two optional ports of inference nodes, the API's optional plain HTTP port and the control plane port before a change" "published: $published"
+fi
+# The optional services run only while their variable is set, and carry the
+# edge's own settings, so a port behaves the same whichever of them publishes it.
+for pair in "edge-node-connect-port NODE_CONNECT_HTTPS_PORT" "edge-previous-node-connect-port PREVIOUS_NODE_CONNECT_PORT_LISTENER" \
+  "edge-api-http-port API_HTTP_PORT" "edge-previous-admin-port PREVIOUS_ADMIN_HTTPS_PORT"; do
+  service="${pair% *}" variable="${pair#* }"
+  service_text="$(awk -v name="  $service:" '$0 == name { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
+  edge_text="$(awk '$0 == "  edge:" { inside = 1; next } inside && /^  [a-z]|^[a-z]/ { exit } inside' "$rendered")"
+  if grep -qxF "      replicas: \"0\${$variable:+1}\"" <<<"$service_text"; then
+    pass "$service runs only while $variable is set"
+  else
+    flunk "$service runs only while $variable is set" "$service_text"
+  fi
+  missing=""
+  for line in "$(grep '^    image:' <<<"$edge_text")" "$(grep '^    user:' <<<"$edge_text")" \
+    "$(grep '^      API_TRUSTED_PROXY_ADDRESSES:' <<<"$edge_text")" "$(grep '^      ADMIN_TRUSTED_PROXY_ADDRESSES:' <<<"$edge_text")" \
+    "$(grep 'edge-certificates:' <<<"$edge_text")"; do
+    [[ -n "$line" ]] && grep -qxF "$line" <<<"$service_text" || missing+="$line; "
+  done
+  if [[ -z "$missing" ]]; then
+    pass "$service has the edge's image, user, trusted routers and certificates"
+  else
+    flunk "$service has the edge's image, user, trusted routers and certificates" "missing: $missing"
+  fi
+done
+
+# A change of the plain HTTP port must not restart a service that inference nodes
+# are connected through: only the port's own service and the address detector,
+# which tells the control plane, may read it.
+readers="$(awk '/^ *#/ { next } /^  [a-z-]+:$/ { service = $1 } /\$\{API_HTTP_PORT/ { print service }' "$rendered" | sort -u | tr '\n' ' ')"
+if [[ "$readers" == "edge-api-http-port: machine-address-detector: " ]]; then
+  pass "the plain HTTP port is read by its own service and the machine-address-detector alone"
+else
+  flunk "the plain HTTP port is read by its own service and the machine-address-detector alone" "read by: $readers"
 fi
 
 mkdir -p "$SCRATCH/control/deploy"
@@ -592,14 +667,14 @@ refuses_template() { # name sed-expression expected
 # Each port the services listen on behind the edge, published, is refused.
 for port in 8437 8428 8450 8451 8452 8453 80; do
   refuses_template "publishing $port is refused" \
-    "s/      - \"\${CONTROL_PLANE_PORT:-3443}:3443\"/&\n      - \"$port:$port\"/" "publishes '$port:$port'"
+    "s/      - \"\${ADMIN_HTTPS_PORT:-3443}:3443\"/&\n      - \"$port:$port\"/" "publishes '$port:$port'"
 done
 refuses_template "publishing on one host address is refused too" \
-  's/      - "${CONTROL_PLANE_PORT:-3443}:3443"/&\n      - "127.0.0.1:8451:8451"/' "publishes '127.0.0.1:8451:8451'"
+  's/      - "${ADMIN_HTTPS_PORT:-3443}:3443"/&\n      - "127.0.0.1:8451:8451"/' "publishes '127.0.0.1:8451:8451'"
 refuses_template "the inference port on a fixed number instead of its variable is refused" \
-  's/"${INFERENCE_PORT:-443}:443"/"443:443"/' "publishes '443:443'"
+  's/"${API_HTTPS_PORT:-443}:443"/"443:443"/' "publishes '443:443'"
 refuses_template "an edge without the control plane port is refused" \
-  '/"${CONTROL_PLANE_PORT:-3443}:3443"/d' "must publish the edge proxy's inference port (443) and control plane port (3443)"
+  '/"${ADMIN_HTTPS_PORT:-3443}:3443"/d' "must publish the edge proxy's inference port (443) and control plane port (3443)"
 
 # The machine's network: no other service, and the detector only hardened.
 refuses_template "host networking for another service is refused" \
@@ -687,7 +762,7 @@ if [[ -z "$outside" ]]; then
 else
   flunk "every directory the preparation list names is under /prepared" "$outside"
 fi
-prepared_mounts="$(grep -oE ':/prepared/(install|trusted-certificate-authorities|volumes/[a-z-]+)' <<<"$preparation_block" | sort -u)"
+prepared_mounts="$(grep -oE ':/prepared/(data|trusted-certificate-authorities|volumes/[a-z-]+)' <<<"$preparation_block" | sort -u)"
 for path in $(grep -vE '^[[:space:]]*(#|$)' "$DEPLOY_DIRECTORY/directory-preparation.list" | awk '{ print $1 }'); do
   under_mount=false
   while IFS= read -r mount; do
@@ -708,6 +783,20 @@ if grep -q '^      INSTALLED_RELEASE_FILE: /var/lib/onprem-ai/installed-release/
   pass "the backend reads the installed release's record, read-only"
 else
   flunk "the backend reads the installed release's record, read-only" "$backend_block"
+fi
+# The way the backend asks onprem-ai-ctl to change the addresses and ports: it
+# writes one folder and only reads the other, and onprem-ai-ctl names both.
+layout="$DEPLOY_DIRECTORY/../ctl/internal/controlplane/layout.go"
+if grep -qxF '      - ./state/settings-request:/var/lib/onprem-ai/settings-request' <<<"$backend_block" &&
+   grep -qxF '      - ./state/settings-answer:/var/lib/onprem-ai/settings-answer:ro' <<<"$backend_block" &&
+   [[ "$(grep -c 'state/settings-' "$rendered")" == 2 ]] &&
+   grep -qxF '/prepared/data/state/settings-request 1000:1000 0700 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qxF '/prepared/data/state/settings-answer 0:0 0755 container_file_t' "$DEPLOY_DIRECTORY/directory-preparation.list" &&
+   grep -qF 'filepath.Join(l.StateDirectory(), "settings-request")' "$layout" &&
+   grep -qF 'filepath.Join(l.StateDirectory(), "settings-answer")' "$layout"; then
+  pass "the backend alone writes requests to change the settings, and only reads the answers"
+else
+  flunk "the backend alone writes requests to change the settings, and only reads the answers" "$(grep 'state/settings-' "$rendered")"
 fi
 if grep -Eq '/state(/)?:' <<<"$backend_block"; then
   flunk "the backend does not mount the whole state directory" "$(grep -E '/state(/)?:' <<<"$backend_block")"

@@ -60,7 +60,7 @@ from control_plane.certificate_authority import (
     server_issuing_root,
     trusted_roots,
 )
-from control_plane.config import DEFAULT_DISTRIBUTION_BASE_URL
+from control_plane.config import DEFAULT_SOFTWARE_RELEASE_URL
 from control_plane.inference_node_administrative_state import (
     IDENTITY_ADOPTION_REQUESTED_BY,
     INFERENCE_NODE_REMOVED_CODE,
@@ -265,10 +265,10 @@ def _join_commands_tail(ca_sha256: str, join_token: SecretStr) -> str:
 
 #: The address the inference node's installer is served at: the one start
 #: every install command names. The script fetches everything after its start
-#: from the software release URL (``DISTRIBUTION_BASE_URL``), which the command
+#: from the software release URL (``SOFTWARE_RELEASE_URL``), which the command
 #: names only when it is not the default.
 INFERENCE_NODE_INSTALLER_URL = "https://get.onprem.ai/node"
-DEFAULT_SOFTWARE_RELEASE_URL = DEFAULT_DISTRIBUTION_BASE_URL
+DEFAULT_SOFTWARE_RELEASE_URL = DEFAULT_SOFTWARE_RELEASE_URL
 
 
 def install_command(
@@ -298,7 +298,7 @@ def install_command(
     )
     return (
         f"curl -fsSL {INFERENCE_NODE_INSTALLER_URL} | sh -s -- "
-        f"{release_option}{mirror}--control-plane-gateway-address {shlex.quote(management_address)} "
+        f"{release_option}{mirror}--control-plane-addresses {shlex.quote(management_address)} "
         f"{_join_commands_tail(ca_sha256, join_token)}"
     )
 
@@ -309,7 +309,7 @@ def connect_command(management_address: str, ca_sha256: str, join_token: SecretS
     shell-quoted: the command is pasted into a root shell."""
     return (
         "sudo onprem-ai-node connect "
-        f"--control-plane-gateway-address {shlex.quote(management_address)} "
+        f"--control-plane-addresses {shlex.quote(management_address)} "
         f"{_join_commands_tail(ca_sha256, join_token)}"
     )
 
@@ -416,9 +416,17 @@ async def _removed_inference_node(
             f"This machine asks to come back as inference node {previous_node.display_name} "
             f"({previous_inference_node_id}), which is still a member of this control "
             f"plane ({previous_node.administrative_state}), so it cannot join again. Only a "
-            "removed inference node can be added back: remove it under Servers first, or "
-            f"add this machine as a new inference node from {_ADD_INFERENCE_NODE}.",
-            {"inference_node_id": str(previous_inference_node_id)},
+            "removed inference node can be added back. When only the address of this control "
+            "plane changed, run on that machine: sudo onprem-ai-node connect "
+            "--control-plane-addresses <the new address>. It keeps its data. With "
+            "inference node software before release 5.11, set "
+            "BOOTSTRAP_CONTROL_PLANE_ADDRESSES to the new address in "
+            "/etc/onprem-ai/inference-node/config.env instead, then run: sudo systemctl "
+            "restart onprem-ai-inference-node.",
+            {
+                "inference_node_id": str(previous_inference_node_id),
+                "administrative_state": str(previous_node.administrative_state),
+            },
         )
     return previous_node
 

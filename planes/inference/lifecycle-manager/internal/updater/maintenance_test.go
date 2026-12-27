@@ -274,7 +274,7 @@ func TestAStopDuringTheDownloadIsNoUpdateFailure(t *testing.T) {
 	}))
 	defer gate.Close()
 	executor, installRoot, _ := newTestExecutor(t, fake)
-	executor.DistributionBaseURL = gate.URL
+	executor.SoftwareReleaseURL = gate.URL
 	installedRelease(t, installRoot, "3.1.0")
 	notices := &recordingNotices{}
 	maintenance := &fakeMaintenance{}

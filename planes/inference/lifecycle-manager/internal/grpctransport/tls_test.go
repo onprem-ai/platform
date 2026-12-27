@@ -4,7 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -163,7 +166,7 @@ func TestTheReachabilityCheckGoesThroughTheProxyAndNamesADecryptingOne(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(tunnel.Stop)
-	proxy, err := outboundproxy.New(tunnel.URL("", ""), "")
+	proxy, err := outboundproxy.New(outboundproxy.ConfigurationFile, tunnel.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +190,7 @@ func TestTheReachabilityCheckGoesThroughTheProxyAndNamesADecryptingOne(t *testin
 		t.Fatal(err)
 	}
 	t.Cleanup(decrypting.Stop)
-	inspected, err := outboundproxy.New(decrypting.URL("", ""), "")
+	inspected, err := outboundproxy.New(outboundproxy.ConfigurationFile, decrypting.URL("", ""), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,5 +198,54 @@ func TestTheReachabilityCheckGoesThroughTheProxyAndNamesADecryptingOne(t *testin
 	var named *outboundproxy.InspectedError
 	if !errors.As(err, &named) {
 		t.Fatalf("the check through a decrypting proxy = %v, want the decrypting proxy named", err)
+	}
+}
+
+// TestTheChecksNameThePortForInferenceNodes: a control plane with a port of its
+// own for inference nodes refuses them on the API's port. The certificate there is
+// the right one, so only the answer to a request says that the port is wrong.
+func TestTheChecksNameThePortForInferenceNodes(t *testing.T) {
+	own, err := testpki.NewAuthority("___probe___ own root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, err := own.ServerCertificate("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	material := ownMaterial(t, own)
+	const refusal = "This is the port for API clients. Inference nodes connect to port 9443 of this control plane machine."
+	for _, testCase := range []struct {
+		name    string
+		status  int
+		refused bool
+	}{
+		{"the API's port", http.StatusMisdirectedRequest, true},
+		{"the port for inference nodes", http.StatusBadRequest, false},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			edge := httptest.NewUnstartedServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+				if request.URL.Path != "/inference-node/v1/connect/enrollment" {
+					t.Errorf("the check asked for %s", request.URL.Path)
+				}
+				http.Error(writer, refusal, testCase.status)
+			}))
+			edge.TLS = own.ServerTLSConfig(certificate, false)
+			edge.StartTLS()
+			t.Cleanup(edge.Close)
+			address := edge.Listener.Addr().String()
+
+			for check, err := range map[string]error{
+				"CheckControlPlaneAgainstPinnedRoot": CheckControlPlaneAgainstPinnedRoot(context.Background(), address, own.Fingerprint(), nil),
+				"CheckControlPlaneReachable":         CheckControlPlaneReachable(context.Background(), material, address, nil),
+			} {
+				if (err != nil) != testCase.refused {
+					t.Errorf("%s = %v, want refused %v", check, err, testCase.refused)
+				}
+				if testCase.refused && !strings.Contains(fmt.Sprint(err), address+" takes no inference nodes on this port: "+refusal) {
+					t.Errorf("%s does not name the right port: %v", check, err)
+				}
+			}
+		})
 	}
 }

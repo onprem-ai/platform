@@ -205,7 +205,7 @@ func TestARollbackThatFailsTooSaysToReinstall(t *testing.T) {
 func TestAnUpdateMovesTheOldRouterSettingAndMakesNewSecretsKeepingTheRest(t *testing.T) {
 	updater, machine, _, sha := installedForUpdate(t)
 	layout := updater.Layout
-	environment := strings.Replace(machine.read(t, layout.EnvironmentFile()), "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=\n", "EDGE_TRUSTED_ROUTER_ADDRESSES=10.0.0.1\n", 1)
+	environment := strings.Replace(machine.read(t, layout.EnvironmentFile()), "API_TRUSTED_PROXY_ADDRESSES=\n", "EDGE_TRUSTED_ROUTER_ADDRESSES=10.0.0.1\n", 1)
 	if err := machine.WriteFile(layout.EnvironmentFile(), []byte(environment), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestAnUpdateMovesTheOldRouterSettingAndMakesNewSecretsKeepingTheRest(t *tes
 	}
 
 	after := machine.read(t, layout.EnvironmentFile())
-	if !strings.Contains(after, "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.1") || strings.Contains(after, "EDGE_TRUSTED_ROUTER_ADDRESSES") {
+	if !strings.Contains(after, "API_TRUSTED_PROXY_ADDRESSES=10.0.0.1") || strings.Contains(after, "EDGE_TRUSTED_ROUTER_ADDRESSES") {
 		t.Errorf("the router setting was not moved:\n%s", after)
 	}
 	if machine.read(t, layout.SecretsDirectory()+"/session_key") != session {
@@ -351,7 +351,7 @@ func TestTheDatabaseIsSavedBeforeTheMigrationsAndPutBackWhenGoingBack(t *testing
 		if strings.HasPrefix(operation, "exec postgres pg_dump") {
 			return "___probe___ dump bytes"
 		}
-		return ""
+		return addressesInConfigFile(operation)
 	}
 	ups := 0
 	var composeAtRestore string
@@ -601,7 +601,7 @@ func TestAnUpdateRefusesAMachineWithSettingsTheConfigFileDoesNotName(t *testing.
 	// place: the router's address and a sign-in setting are in effect from
 	// the generated files alone.
 	environment := strings.Replace(machine.read(t, layout.EnvironmentFile()),
-		"TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=\n", "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.10\n", 1)
+		"API_TRUSTED_PROXY_ADDRESSES=\n", "API_TRUSTED_PROXY_ADDRESSES=10.0.0.10\n", 1)
 	if err := machine.WriteFile(layout.EnvironmentFile(), []byte(environment), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -618,11 +618,11 @@ func TestAnUpdateRefusesAMachineWithSettingsTheConfigFileDoesNotName(t *testing.
 	if !errors.As(err, &failure) || failure.Phase != PhaseFailed || failure.Cause != CauseExpected {
 		t.Fatalf("want the expected refusal before anything changed, got %v", err)
 	}
-	if status := readStatus(t, machine, layout); status.Cause != CauseExpected || !strings.Contains(status.Message, "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT") {
+	if status := readStatus(t, machine, layout); status.Cause != CauseExpected || !strings.Contains(status.Message, "API_TRUSTED_PROXY_ADDRESSES") {
 		t.Errorf("the update's status does not carry the refusal: %+v", status)
 	}
-	for _, want := range []string{"LOGIN_METHODS, TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT", layout.AdministratorConfigFile(),
-		"Cause:", "Fix:", "sudo grep -hE '^(LOGIN_METHODS|TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT)='", "sudo onprem-ai-ctl apply"} {
+	for _, want := range []string{"API_TRUSTED_PROXY_ADDRESSES, LOGIN_METHODS", layout.AdministratorConfigFile(),
+		"Cause:", "Fix:", "sudo grep -hE '^(API_TRUSTED_PROXY_ADDRESSES|LOGIN_METHODS)='", "Run " + applyOnTheReleaseBefore} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the refusal lacks %q:\n%s", want, failure.Message)
 		}
@@ -645,7 +645,7 @@ func TestAnUpdateRefusesAMachineWithSettingsTheConfigFileDoesNotName(t *testing.
 	if err := updater.Update(context.Background(), UpdateRequest{Release: "4.5.1", ManifestSHA256: sha, UpdateRequestID: testRequestID}); err != nil {
 		t.Fatalf("the update with the settings in the config file: %v", err)
 	}
-	if after := machine.read(t, updater.Layout.EnvironmentFile()); !strings.Contains(after, "TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT=10.0.0.10\n") {
+	if after := machine.read(t, updater.Layout.EnvironmentFile()); !strings.Contains(after, "API_TRUSTED_PROXY_ADDRESSES=10.0.0.10\n") {
 		t.Errorf("the update lost the router's address:\n%s", after)
 	}
 }
@@ -655,7 +655,7 @@ func TestSettingsWithTheirDefaultsAndWaitingEditsAreNotOutsideTheConfigFile(t *t
 	layout := updater.Layout
 	// The config file names another port than the one in effect: an edit
 	// that waits for apply, not a setting from an earlier release.
-	file := machine.read(t, layout.AdministratorConfigFile()) + "CONTROL_PLANE_PORT=9443\n"
+	file := machine.read(t, layout.AdministratorConfigFile()) + "ADMIN_HTTPS_PORT=9443\n"
 	if err := machine.WriteFile(layout.AdministratorConfigFile(), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -667,7 +667,7 @@ func TestSettingsWithTheirDefaultsAndWaitingEditsAreNotOutsideTheConfigFile(t *t
 	// test's own release server is not a default, so it is one.
 	machine.withoutConfigFile(t, layout)
 	names, files, err := machine.SettingsOutsideTheConfigFile(layout)
-	if err != nil || len(names) != 1 || names[0] != "DISTRIBUTION_BASE_URL" || len(files) != 1 || files[0] != layout.EnvironmentFile() {
-		t.Fatalf("want only DISTRIBUTION_BASE_URL from %s, got %v %v %v", layout.EnvironmentFile(), names, files, err)
+	if err != nil || len(names) != 1 || names[0] != "SOFTWARE_RELEASE_URL" || len(files) != 1 || files[0] != layout.EnvironmentFile() {
+		t.Fatalf("want only SOFTWARE_RELEASE_URL from %s, got %v %v %v", layout.EnvironmentFile(), names, files, err)
 	}
 }

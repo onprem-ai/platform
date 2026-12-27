@@ -35,6 +35,26 @@ type RecoveredUpdate struct {
 	Message string
 }
 
+// interruptedUpdate answers the status of an update that stopped before its
+// outcome. The caller must hold the lock.
+func (m Machine) interruptedUpdate(layout Layout) (status UpdateStatus, interrupted bool, err error) {
+	content, err := m.ReadFile(layout.UpdateStatusFile())
+	if errors.Is(err, fs.ErrNotExist) {
+		return status, false, nil
+	}
+	if err != nil {
+		return status, false, fmt.Errorf("could not read %s: %w", layout.UpdateStatusFile(), err)
+	}
+	if err := json.Unmarshal(content, &status); err != nil {
+		return status, false, fmt.Errorf("%s is not readable: %w", layout.UpdateStatusFile(), err)
+	}
+	if !slices.Contains(InFlightPhases, status.Phase) {
+		return status, false, nil
+	}
+	runs, err := m.AnUpdateRuns(layout)
+	return status, err == nil && !runs, err
+}
+
 // RecoverInterruptedUpdate closes an update that stopped without its outcome:
 // its status file is in a phase of an update that has not ended (queued,
 // downloading, migrating, switching, verifying), and no update's process runs
@@ -71,21 +91,8 @@ type RecoveredUpdate struct {
 //
 // The caller must hold the lock; now stamps the status.
 func RecoverInterruptedUpdate(ctx context.Context, machine Machine, layout Layout, stack engine.Stack, now time.Time) (RecoveredUpdate, error) {
-	content, err := machine.ReadFile(layout.UpdateStatusFile())
-	if errors.Is(err, fs.ErrNotExist) {
-		return RecoveredUpdate{}, nil
-	}
-	if err != nil {
-		return RecoveredUpdate{}, fmt.Errorf("could not read %s: %w", layout.UpdateStatusFile(), err)
-	}
-	var status UpdateStatus
-	if err := json.Unmarshal(content, &status); err != nil {
-		return RecoveredUpdate{}, fmt.Errorf("%s is not readable: %w", layout.UpdateStatusFile(), err)
-	}
-	if !slices.Contains(InFlightPhases, status.Phase) {
-		return RecoveredUpdate{}, nil
-	}
-	if runs, err := machine.AnUpdateRuns(layout); err != nil || runs {
+	status, interrupted, err := machine.interruptedUpdate(layout)
+	if err != nil || !interrupted {
 		return RecoveredUpdate{}, err
 	}
 	result := RecoveredUpdate{Closed: true}

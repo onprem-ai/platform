@@ -4,7 +4,7 @@ order: 20
 description: The gateway surface: /v1 endpoints with one path per schema, passthrough APIs, auth, and the error envelope.
 ---
 
-Every deployed model is served through the API gateway. You call the gateway, not the engines. The examples in these API pages use the placeholder base URL `https://<platform-address>` and a placeholder key. The API gateway answers over HTTPS only, by default on port 443, with a certificate from the control plane's root CA (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)). Your platform's real endpoint, your API gateway keys, and per-model curl examples are shown on the **APIs** page (`/apis`) in this app. For interactive use, the **Playground** page (`/playground`) sends real requests through this same gateway.
+Every deployed model is served through the API gateway. You call the gateway, not the engines. The examples in these API pages use the placeholder base URL `https://<platform-address>` and a placeholder key. The API gateway answers over HTTPS, by default on port 443, with a certificate from the control plane's root CA (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)). For clients that cannot use HTTPS, an administrator can also allow plain HTTP, which is not encrypted (see **Plain HTTP for API clients that cannot use HTTPS** in [Installing and updating the control plane](../installation/control-plane-installation.md)). Your platform's real endpoint, your API gateway keys, and per-model curl examples are shown on the **APIs** page (`/apis`) in this app. For interactive use, the **Playground** page (`/playground`) sends real requests through this same gateway.
 
 ## Endpoints
 

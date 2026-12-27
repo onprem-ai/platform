@@ -1,6 +1,6 @@
 # CLI names: one clear name per concept
 
-Status: accepted (2026-10-21). Not implemented. This document owns the names and shapes of every flag and command of `install.sh`,
+Status: accepted (2026-10-21), built. The addresses, the ports and the outbound proxy follow https://github.com/onprem-ai/platform/issues/215. This document owns the names and shapes of every flag and command of `install.sh`,
 `onprem-ai-node` and `onprem-ai-ctl`. What each command does stays in the documents
 that own it: [`installation.md`](../architecture/installation.md),
 [`inference-node-operations-requirements.md`](../architecture/inference-node-operations-requirements.md),
@@ -8,19 +8,11 @@ that own it: [`installation.md`](../architecture/installation.md),
 
 ## Why
 
-- **One concept, many names.** The address inference nodes dial is
-  `--control-plane-address HOST` on the control plane, `HOST[:PORT]` on the node, and
-  `-cp host:port` in `install.sh`, which drops the port for the control plane without a
-  message. The ports are three more flags (`--inference-port`, `--control-plane-port`,
-  `--api-gateway-public-base-url`), although every inbound connection reaches one edge
-  proxy with two ports.
-- **Names that fresh readers misread.** In the cold reads below, `--base-url` was first
-  read as the control plane's API URL; `--host`/`--port` as the address to connect to;
-  `--https-proxy` as "HTTPS traffic only"; `--version` as "print the version";
-  `--takeover` has two meanings; four commands remove the same state under four words.
-- **The same flag means different things.** `--action` changes the node in `install`
-  and filters a list in `audit-log`; `--yes` answers every question in `catalog pull`
-  and two cases in `catalog push`; `error-reports` has two shapes.
+One concept has one name in every program, and a name says what it is to somebody who
+reads it for the first time. The cold reads at the end show what goes wrong otherwise:
+`--base-url` read as the control plane's API, `--host` and `--port` as the address to
+connect to, `--version` as "print the version", and four commands that remove the same
+state under four words.
 
 ## Rules
 
@@ -29,201 +21,158 @@ that own it: [`installation.md`](../architecture/installation.md),
 2. **An address flag says whose address it is**, and its help text says whether other
    machines dial it, this machine listens on it, or both, and which traffic it carries.
 3. **No aliases.** A renamed flag or command is refused under its old name, with the new
-   one in the message. Scripts break once, in one minor release.
+   one in the message and nothing changed. Scripts break once, in one minor release. Three
+   exceptions:
+   - `--version`, `-h` and `-y` work beside `version`, `--help` and `--yes`, because
+     everyone types them.
+   - `config.env` reads the setting names of earlier releases for good
+     ([`control-plane-configuration.md`](control-plane-configuration.md)): the file
+     outlives every release.
+   - `install.sh` is one file for every release. It takes
+     `--control-plane-gateway-address` and `--control-plane-admin-address` when it installs
+     a release before 5.11.0, whose control plane shows them in its install command, and
+     refuses them for a newer one.
 4. **Shared flags mean the same everywhere:** `--yes`, `--dry-run`, `--json`, `--limit`.
 5. **Every command that deletes something has `--dry-run`.**
 6. **Placeholders are uppercase** (`PATH`, `ID`), never `<path>`.
-7. **Configuration and environment names stay** where a library or the update job reads
-   them (`HTTPS_PROXY`, `NO_PROXY`, `DISTRIBUTION_BASE_URL`, `INFERENCE_PORT`,
-   `CONTROL_PLANE_PORT`). Only the operator-facing names change.
+7. **An option and its setting have the same name**: `--api-https-port` is
+   `API_HTTPS_PORT`. Nobody has to look up which option writes which line.
+8. **The outbound proxy has no option.** `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and
+   `ALL_PROXY` are the names every program reads, `curl` in the one-line install included.
+   An option beside them would be a second value to compare.
 
 ## Networking flags
 
+An address is a host name or an IP address, without a protocol and, on the control plane,
+without a port.
+
 | Flag | Where | What it sets | Default |
 |---|---|---|---|
-| `--control-plane-gateway-address HOST[:PORT]` | `install.sh`, `onprem-ai-ctl install`, `onprem-ai-node install`, `connect` | The address inference nodes and inference API clients (OpenAI-compatible) dial. On the control plane, this machine listens on its port, and it is also the API gateway's public base URL (`https://HOST[:PORT]`). | This machine's LAN address, port 443 |
-| `--control-plane-admin-address [HOST]:PORT` | `install.sh`, `onprem-ai-ctl install`, `recovery sign-in-link` | The admin UI, the control plane API and MCP. This machine listens on its port. | Same host, port 3443 |
-| `--software-release-url URL` | every installer, `update` | Where the platform's own programs and release manifests come from. Kept for updates. License checks, model weights and Docker images do not use it. | `https://get.onprem.ai` |
-| `--outbound-proxy-url URL` | `install.sh`, `onprem-ai-node install`, `onprem-ai-ctl install` | The forward proxy for every outbound connection of the control plane or the inference node. Docker image pulls do not use it (Docker has its own proxy settings). Written as `HTTPS_PROXY`. | None |
-| `--outbound-proxy-exceptions LIST` | `install.sh`, `onprem-ai-node install`, `onprem-ai-ctl install` | The destinations reached without the proxy, comma-separated: host names, `.domain` suffixes, IP addresses, CIDR ranges. Written as `NO_PROXY`. | None |
-| (none) | `onprem-ai-node run` | The node's local health and status endpoints need no address: they are served on the Unix socket `diagnostics.sock` in the node's data directory, which only root and the service account can open. `--node-diagnostics-address` is refused with that fact. | `/var/lib/onprem-ai/inference-node/diagnostics.sock` |
+| `--api-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address API clients use | This machine's own addresses, detected |
+| `--api-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | The port for API clients and inference nodes. This machine listens on it, so a router in front forwards it unchanged | 443 |
+| `--api-tls-mode https-only\|allow-http` | `install.sh`, `onprem-ai-ctl install` | Whether the API answers over plain HTTP too, on a port of its own and without encryption. HTTPS stays on | `https-only` |
+| `--api-http-port PORT` | `install.sh`, `onprem-ai-ctl install` | The port for plain HTTP. It opens nothing without `--api-tls-mode allow-http` | 80 |
+| `--node-connect-address HOST` | `install.sh`, `onprem-ai-ctl install` | The address inference nodes connect to on this machine | This machine's own address, detected |
+| `--node-connect-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | A port of its own for inference nodes. The API's port then takes none | The API's port |
+| `--admin-address HOST` | `install.sh`, `onprem-ai-ctl install`, `recovery sign-in-link` | The address of the web UI, the control plane API and MCP, in every link the platform makes | The API address, else this machine's own |
+| `--admin-https-port PORT` | `install.sh`, `onprem-ai-ctl install` | Their port | 3443 |
+| `--control-plane-addresses HOST[:PORT],...` | `install.sh`, `onprem-ai-node install`, `connect` | The control-plane machines an inference node connects to, one or several | Port 443 |
+| `--software-release-url URL` | every installer, `onprem-ai-ctl update` | Where the platform's own programs and release manifests come from. Kept for updates. License checks, model weights and Docker images do not use it | `https://get.onprem.ai` |
 
-`install.sh` without a word installs both planes on one machine and takes
-`--control-plane-gateway-address` once for both. The port inference nodes dial is the
-port this machine listens on, so a router in front must forward it unchanged; the help
-text says so.
+`install.sh` without a word installs both planes on one machine; its inference node connects
+to `127.0.0.1` on the control plane's port for inference nodes (`NODE_CONNECT_HTTPS_PORT`,
+else `API_HTTPS_PORT`).
 
 ## onprem-ai-node
 
 | Command | Flags and arguments |
 |---|---|
-| `install` | `--control-plane-gateway-address`, `--join-token TOKEN`, `--control-plane-root-certificate-sha256 HEX`, `--join-token-file PATH`, `--release X.Y.Z`, `--release-manifest-sha256 DIGEST`, `--software-release-url`, `--outbound-proxy-url`, `--outbound-proxy-exceptions`, `--if-installed update\|restart\|reinstall\|reset`, `--yes` |
+| `install` | `--control-plane-addresses`, `--join-token TOKEN`, `--control-plane-root-certificate-sha256 HEX`, `--join-token-file PATH`, `--release X.Y.Z`, `--release-manifest-sha256 DIGEST`, `--software-release-url`, `--container-engine`, `--if-installed restart\|reinstall\|reset`, `--yes` |
 | `run` | `--replace-running`, `--join-token-file` |
-| `update` | `--release`, `--release-manifest-sha256`, `--software-release-url`, `--rollback`, `--no-restart`, `--ignore-control-plane-pin` |
-| `connect` | the join flags of `install`, `--control-plane-gateway-address`, `--remove-data`, `--reset-identity`, `--dry-run`, `--yes` |
+| `connect` | the join flags of `install`, `--control-plane-addresses` (alone when only the control plane's address changed), `--remove-data`, `--reset-identity`, `--dry-run`, `--yes` |
 | `disconnect` | `--remove-data`, `--reset-identity`, `--dry-run`, `--yes` |
 | `remove-data` | `--reset-identity`, `--keep-model-weights`, `--keep-model-images`, `--dry-run`, `--yes` |
+| `config apply`, `config check`, `config show` | `--json` (`check`, `show`) |
 | `stop`, `start` | |
 | `uninstall` | `--remove-data`, `--dry-run`, `--yes`, `--json` |
 | `doctor` | `--verify-containers`, `--json` |
 | `error-reports list`, `error-reports export ID [DESTINATION]` | `--limit N` |
-| `audit-log` | `--filter-action ACTION`, `--since TIME`, `--limit N` |
-| `model-dir get`, `model-dir set PATH` | |
+| `audit-log list` | `--filter-action ACTION`, `--revision N`, `--since TIME`, `--limit N` |
+| `cached-file-set-dir get`, `cached-file-set-dir set PATH` | |
+| `maintenance start`, `maintenance end`, `maintenance status` | `--note TEXT`, `--grace-period` |
 | `version` | |
 
-What changes, and why:
+Why these names:
 
-- **`--ca-sha256` becomes `--control-plane-root-certificate-sha256`.** Readers knew it
-  pins a certificate but not which one or in what format; the help text states the
-  format (hexadecimal, colons optional).
+- **`--control-plane-root-certificate-sha256`** says which certificate is pinned; the help
+  text states the format (hexadecimal, colons optional).
 - **`--join-token-file`:** the help text says the file is deleted when read, before the
   join, so a failed join needs a new command from the control plane.
-- **`--version` becomes `--release`**, read first as "print the version".
-  **`--manifest-sha256` becomes `--release-manifest-sha256`**, and its help text says
-  the value is checked and the install stops when it differs (it was read as a way to
-  skip verification).
-- **`install --takeover` and `--action` merge into `--if-installed`**: what to do when a
-  node is already installed here. `reset` names what it removes (the same as
-  `remove-data`).
-- **`run --takeover` becomes `--replace-running`**: it stops another running node
-  process on this machine.
-- **`update --rollback`:** the help text says "go back to the version that ran before
-  the last update" and that it works also after the update finished: the node keeps
-  that one earlier version installed beside the running one. With no earlier version
-  kept, it refuses and names `--release` (the reader had read "pending switch" as
-  unusable after the restart).
-  **`--ignore-control-plane-pin`:** the help text says the pin is the version the
-  control plane chose for this node, and that the node switches back to it when it
-  reconnects. **`--install-root`** is removed: no operator needs it.
-- **Removing state has one word, `remove-data`.** `reset` becomes `remove-data`;
-  `connect --wipe` and `disconnect --wipe` become `--remove-data`. Its help text says
-  the software stays, the service stays stopped, and the control plane keeps listing
-  the node. `--reset-identity` says "keeps the identity unless this flag is set" (it
-  read as a contradiction beside "keeping its identity"). `--keep-model-weights` is
-  refused, with the reason, when the weights live inside the data directory, where it
-  cannot keep them. `connect` gets `--dry-run`.
-- **`stop` and `start`** (new): `stop` stops everything the node runs (the service, the
-  model containers, the engines started as processes, the GPU health monitoring
-  container), frees the GPUs, and keeps the node stopped after a reboot until `start`.
-  The Servers page shows it disconnected. Stopping only the service is not offered: it
-  leaves the models holding the GPUs without traffic.
-- **`doctor --json`** and **`uninstall --json`** (new); `doctor --verify-containers`
-  says whether it pulls an image.
-- **`error-reports`** takes the same shape as in `onprem-ai-ctl`: `list` and `export`.
-- **`audit-log --action` becomes `--filter-action`**, its values listed in the help
-  text; "ledger" is dropped as a second name for the audit log. `--since` states its
-  time zone (UTC unless the value names one).
-- **`model-dir show` becomes `get`.** The `set` help text says it never moves or
-  deletes model weights and refuses while the current directory holds any or a
-  download runs.
+- **`--release`**, not `--version`, which reads as "print the version".
+  **`--release-manifest-sha256`** is checked, and the install stops when it differs.
+- **`--if-installed`** says what to do when a node is already installed here. `reset`
+  removes the same as `remove-data`.
+- **`run --replace-running`** stops another running node process on this machine.
+- **Removing state has one word, `remove-data`.** The software stays, the service stays
+  stopped, and the control plane keeps listing the node. `--keep-model-weights` is refused,
+  with the reason, when the weights are inside the data directory.
+- **`stop`** stops everything the node runs, frees the GPUs, and keeps the node stopped
+  after a reboot until `start`. Stopping only the service is not offered: it leaves the
+  models holding the GPUs without traffic.
+- **`audit-log --filter-action`** filters; `--action` read as "do this". `--since` states
+  its time zone (UTC unless the value names one).
+- **`config apply`, `config check`, `config show`** are the same three on both programs.
+  `config` says what is applied; `check` is a command and not `--dry-run`, because it is
+  also the way to test a file before a script applies it.
 
 ## onprem-ai-ctl
 
 | Command | Flags and arguments |
 |---|---|
-| `install` | `--control-plane-gateway-address`, `--control-plane-admin-address`, `--software-release-url`, `--release`, `--release-manifest-sha256`, `--tls-certificate-file PATH`, `--tls-private-key-file PATH` |
-| `update` | `--release`, `--release-manifest-sha256`, `--software-release-url` |
-| `uninstall` | `--remove-data`, `--dry-run`, `--yes`, `--json` |
+| `install` | `--api-address`, `--api-https-port`, `--node-connect-address`, `--admin-address`, `--admin-https-port`, `--tls-certificate-file PATH`, `--tls-private-key-file PATH`, `--software-release-url`, `--container-engine`, `--release-manifest-sha256` |
+| `update` | `--dry-run`, `--json`, `--software-release-url` |
+| `start`, `stop`, `restart`, `status` | `--json` (`status`) |
+| `config apply`, `config check`, `config show` | `--json` (`check`, `show`) |
+| `uninstall` | `--remove-data`, `--dry-run`, `--yes` |
 | `doctor` | `--json` |
 | `join-token` | |
 | `login CONTROL_PLANE_ADMIN_ADDRESS` | `--control-plane-ca-file PATH` |
 | `logout` | |
 | `api METHOD PATH` | `--data JSON\|@FILE\|-` |
-| `api-key create --bypass-sign-in` | `--username NAME \| --create-administrator NAME`, `--name KEY_NAME`, `--lifetime-days N \| --never-expires` |
-| `catalog pull @CATALOG DIRECTORY` | `--revision R`, `--delete-local-extras`, `--yes` |
-| `catalog push DIRECTORY` | `--catalog @CATALOG`, `--create`, `--dry-run`, `--fail-on-error`, `--fail-on-warning`, `--allow-unreadable-profiles`, `--yes` |
+| `api-key create --bypass-sign-in` | `--username NAME \| --create-administrator NAME`, `--name KEY_NAME`, `--scope SCOPE`, `--lifetime-days N \| --never-expires` |
+| `api-key revoke` | `--username NAME --name KEY_NAME \| --id ID` |
 | `recovery show-sign-in` | |
-| `recovery sign-in-link` | `--username NAME \| --create-administrator NAME`, `--control-plane-admin-address` |
+| `recovery sign-in-link` | `--username NAME \| --create-administrator NAME`, `--admin-address` |
 | `error-reports list`, `error-reports export ID [DESTINATION]` | |
-| `version` | |
+| `version` | `--build` |
 
-What changes, and why:
+Why these names:
 
-- **`install --release` on an installed control plane with another release is
-  refused.** Today it installs that release over the running one, without the database
-  update and the automatic rollback `update` gives. The refusal names two paths and no
-  other: `onprem-ai-ctl update --release X` to move to another release, or
-  `onprem-ai-ctl uninstall --remove-data` then `onprem-ai-ctl install --release X` for a
-  specific release with no data, saying that this deletes all of the control plane's
-  data. An older release on a database a newer one updated is not offered: it can
-  misread records it does not know and bring back fixed vulnerabilities, and
-  established products refuse it the same way.
-- **`install`'s help text** says the certificate files serve both ports, and replaces
-  "release record", "repair" and "provisioner" with "release manifest", "running
-  install again" and the words of the task.
+- **`config apply`**, not `apply`: the word says what is applied. `apply` alone is refused
+  and names it.
+- **`install` takes no release.** The program installs its own
+  ([`installation.md`](../architecture/installation.md)).
 - **`uninstall --remove-data`** lists what it removes: the database, the object storage,
   the secrets and the certificates.
 - **`login`** names the admin address and the API key in its usage line. The certificate
-  authority file becomes the flag `--control-plane-ca-file`, stored with the sign-in and
-  read on every command (it was the variable `CONTROL_PLANE_CA_FILE`).
+  authority file is the flag `--control-plane-ca-file`, stored with the sign-in and read
+  on every command.
 - **`api`'s usage line** says PATH starts with `/api/`.
-- **`recovery api-key` becomes `api-key create --bypass-sign-in`.** Making a key is not
-  a recovery; the flag says why the command needs root on this machine: it skips
-  signing in. The help text says that the key is an ordinary control plane API key with
-  the account's rights, usable from anywhere that reaches the admin address, and that
-  an account made with `--create-administrator` has no password until one is set.
-- **`recovery status` becomes `show-sign-in`**; **`sign-in-link --base-url`** becomes
-  `--control-plane-admin-address` (it was read as where the link is sent). The help
-  text says `--create-administrator` refuses a name that exists and names
-  `--username` instead.
-- **`catalog pull` makes the directory match the pulled revision for the
-  revision's files.** A file of the revision that you changed is replaced by the
-  revision's version, and the pull prints each file it replaced; a file you deleted
-  comes back. A file the revision does not hold (a file you added) is kept unless
-  `--delete-local-extras` (`--delete` read as deleting the catalog); that deletion is
-  the one question a pull asks. `--overwrite` and `--overwrite-local-changes` are
-  refused with that reason. `--yes` means "confirm without asking" in both `pull` and
-  `push`.
-- **`catalog push`:** its help text says at the top that a push removes files on the
-  control plane that the directory does not hold. `--allow-invalid` becomes
-  `--allow-unreadable-profiles`: a profile that cannot be read and a checker error are
-  two concepts and keep two words. "Unreadable" is the checker's own term
-  (`readable_profile`, `UnreadableProfileError`), and the help text defines it: a
-  profile file that does not parse, two profile files in one directory, a profile file
-  at the catalog root, or two directories with one profile id. The help text names the catalog used without
-  `--catalog`.
+- **`api-key create --bypass-sign-in`**: the flag says why the command needs root on this
+  machine. The key is an ordinary control plane API key with the account's rights, and an
+  account made with `--create-administrator` has no password until one is set.
+- **`recovery sign-in-link`** prints a whole link, on `ADMIN_ADDRESS`, else `API_ADDRESS`,
+  else this machine's own address. `--admin-address HOST` is for another one; `--base-url`
+  read as where the link is sent. `--create-administrator` refuses a name that exists and
+  names `--username` instead.
 - **`error-reports`** keeps its name; its usage line says these are this program's own
   reports, not the control plane's.
 
 ## install.sh
 
-`node | control-plane | uninstall` (no word: both), `--release`,
-`--software-release-url`, `--control-plane-gateway-address`,
-`--control-plane-admin-address`, `--join-token`,
-`--control-plane-root-certificate-sha256`, `--outbound-proxy-url`,
-`--outbound-proxy-exceptions`, `--if-installed`, `--yes`; with `uninstall`:
-`--remove-data`, `--dry-run`, `--yes`.
-
-## Removed, without aliases
-
-`--control-plane-address`, `-cp`, `--inference-port`, `--control-plane-port`,
-`--api-gateway-public-base-url`, `--base-url`, `-v`, `--version` (as an option), `--manifest-sha256`,
-`--ca-sha256`, `--https-proxy`, `--no-proxy`, `--host`, `--port`, `--takeover`,
-`--action`, `--wipe`, `--install-root`, `--delete`, `--overwrite`,
-`--overwrite-local-changes`, `--allow-invalid`,
-`--base-url` of `recovery`, the commands `reset`, `recovery status`,
-`recovery api-key`, `model-dir show`, and the variable `CONTROL_PLANE_CA_FILE`.
+`node | control-plane | uninstall` (no word: both). For a control plane: the options of
+`onprem-ai-ctl install`. For an inference node: `--control-plane-addresses`,
+`--join-token`, `--control-plane-root-certificate-sha256`, `--if-installed`. For both:
+`--release`, `--software-release-url`, `--yes`; with `uninstall`: `--remove-data`,
+`--dry-run`, `--yes`.
 
 ## Decisions
 
 | Ref | Decision |
 |---|---|
-| G1 | The release URL's default stays `https://license.api.onprem.ai`; the help text says what does not use it. A default that does not read as the license server is decided separately. |
+| G1 | The release URL's default is `https://get.onprem.ai`; the help text says what does not use it. |
 | G2 | The node's observed public address check keeps asking the release URL. With a mirror the Servers page shows the address as not observed, with the reason. |
-| L1 | `onprem-ai-ctl install` refuses another release on an installed control plane and names exactly `update`, or `uninstall --remove-data` then `install --release`. |
+| L1 | `onprem-ai-ctl install` refuses another release on an installed control plane and names `update`. |
 | M2 | `recovery` keeps `sign-in-link` and `show-sign-in`; the key is `api-key create --bypass-sign-in`. |
 | O2 | `onprem-ai-ctl error-reports` keeps its name; the usage line says whose reports. |
-| K4 | `--allow-unreadable-profiles`. |
 | H4 | Nothing is built: removing a node's model weights stays the control plane's (its `model-weights/remove` route, one weight at a time, reachable with `onprem-ai-ctl api`). The control plane decides which weights a node keeps, so a weight the node removed on its own would come back with the next desired state. |
-| H5 | `stop` and `start` stop and start everything the node runs and free the GPUs; the node stays stopped after a restart of the machine until `start`. No maintenance mode. |
-| H6 | `update --rollback` goes back to the one older version the node keeps, also after a healthy update. The version directories in the install root are the record: no new file or table. |
+| H5 | `stop` and `start` stop and start everything the node runs and free the GPUs; the node stays stopped after a restart of the machine until `start`. Maintenance, which keeps the node connected and ends by itself, is a command of its own. |
 | D1 | The inference node listens on no TCP port of its own for its health and status endpoints: a Unix socket in its data directory. vmagent's own listener is off. The metrics relay stays on TCP 127.0.0.1:8430, because the pinned vmagent sends its metrics over TCP only. `onprem-ai-ctl login` therefore always takes the admin address. |
-| D2 | The settings keep their names (`api_gateway_public_base_url`, `api_gateway_lan_base_url` in `settings.env`, the database, the API and the Configuration page). They hold URLs with an optional path, which API clients put into their SDK; the installer's `--control-plane-gateway-address HOST[:PORT]` writes the public one as `https://HOST[:PORT]`. |
-| D3 | Moving either port after the install is decided separately. |
-| D4 | `catalog pull` replaces your changed copies of the catalog's files by default (the catalog is the source); files you added stay unless `--delete-local-extras`. |
+| D2 | An address has a setting and an option, never a URL: `API_ADDRESS` and `API_HTTPS_PORT`. The platform builds the URL API clients use from the two. |
+| D3 | A changed port keeps the inference nodes: https://github.com/onprem-ai/platform/issues/210. |
 | D5 | The stored sign-in keeps its field names, so nobody signs in again after an update. |
 | D6 | `stop` disables the service on macOS too, so it stays stopped after a restart; every path that starts it enables it again. |
-| D7 | `dev/run-dev.sh` takes `--control-plane-gateway-address` and `--node-replace-running`. |
+| D7 | `dev/run-dev.sh` takes `--control-plane-addresses` and `--node-replace-running`. |
 
 ## The cold reads
 
@@ -259,14 +208,10 @@ by a fresh agent shown only the excerpt.
 | `model-weights remove`, `remove --all`, `remove-all` | All read as this node only; none said whether running models stop | Fails on scope. Not built: the control plane owns which weights a node keeps (H4). |
 | `stop`, `start` | Read as stopping the service and probably the models; unsure whether it stays stopped after a reboot | Passes with gaps, closed in the help text. |
 | `--allow-unreadable-profiles`, `--allow-unparsable-profiles`, `--allow-profiles-with-syntax-errors` | All read as "profiles that do not parse"; unsure whether a file without read permission counts | `--allow-unreadable-profiles`, the checker's own term; the help text defines it. |
+| ctl `config apply`, `check`, `show`, and `start` | Every command chosen right; a typo, a stopped control plane and a reboot read right; asked how a start after a reboot reports settings it could not use | Passes with a gap, closed in the help text: such a start runs with the last settings that worked, and `status` names the mistake. |
+| node `config`, and `connect --control-plane-addresses` | Read right; asked whether `config apply` stops the models, and whether the list replaces the addresses the node has | Passes with gaps, closed in the help text: the models keep running; the addresses replace the ones before. |
+| `install.sh --help` with `--api-address`, `--api-https-port`, `--node-connect-address`, `--admin-address`, `--admin-https-port`, `--control-plane-addresses` | Every command line right; asked for the settings' names in the file, what "without options" leaves out, and what a second run with another port does | Passes with gaps, closed in the help text: each option names its setting, and an option that differs from an installed machine's file is refused. |
+| `recovery sign-in-link --admin-address HOST` | A link that starts with that address; no stored setting changes; no port in it | Passes. |
 
 Every final help text is read cold again before the change that ships it; the readings
 go into that change's description.
-
-## Phases
-
-One change, one minor release. The account server's install command and the install
-command the control plane shows (Servers, Add Inference Node) change in the same
-release. The release notes list every renamed and removed flag and command. Before the
-release candidate is cut, the install script asks for root only for the steps that need
-it.

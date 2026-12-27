@@ -22,7 +22,7 @@ func TestOperatorCommandsReadTheInstalledConfigurationFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(envFile, []byte(
-		"INFERENCE_NODE_DATA_DIRECTORY=/srv/node\nDISTRIBUTION_BASE_URL=https://mirror.example\n"), 0o600); err != nil {
+		"INFERENCE_NODE_DATA_DIRECTORY=/srv/node\nSOFTWARE_RELEASE_URL=https://mirror.example\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := loadCLISettingsFrom("linux", root, func(string) string { return "" }, io.Discard)
@@ -32,8 +32,8 @@ func TestOperatorCommandsReadTheInstalledConfigurationFile(t *testing.T) {
 	if settings.InferenceNodeDataDirectory != "/srv/node" {
 		t.Fatalf("data directory = %q, want the installed node's /srv/node", settings.InferenceNodeDataDirectory)
 	}
-	if settings.DistributionBaseURL != "https://mirror.example" {
-		t.Fatalf("distribution = %q, want the configured mirror", settings.DistributionBaseURL)
+	if settings.SoftwareReleaseURL != "https://mirror.example" {
+		t.Fatalf("distribution = %q, want the configured mirror", settings.SoftwareReleaseURL)
 	}
 }
 
@@ -131,5 +131,25 @@ func TestCommandsReadTheNewFileWithoutAWarningWhenBothExist(t *testing.T) {
 	if settings.InferenceNodeDataDirectory != "/srv/new" || warnings.Len() != 0 {
 		t.Fatalf("data directory = %q, warning = %q; want the new file's value and no warning",
 			settings.InferenceNodeDataDirectory, warnings.String())
+	}
+}
+
+// TestACommandNamesHowToFindAMistakeInTheConfigurationFile: every command reads
+// the settings first, so a mistake in the file is also the answer of a command
+// that has nothing to do with it.
+func TestACommandNamesHowToFindAMistakeInTheConfigurationFile(t *testing.T) {
+	_, err := loadCLISettingsFrom("linux", t.TempDir(), func(name string) string {
+		if name == "CONTROL_PLANE_ADDRESSES" {
+			return "https://___probe___"
+		}
+		return ""
+	}, io.Discard)
+	if err == nil {
+		t.Fatal("an address with a protocol was taken")
+	}
+	for _, want := range []string{"Nothing was changed", "Cause:", `"https://___probe___" is not usable`, "Fix:", "sudo onprem-ai-node config check"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q:\n%v", want, err)
+		}
 	}
 }

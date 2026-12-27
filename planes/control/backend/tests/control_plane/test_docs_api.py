@@ -588,7 +588,8 @@ class TestTheCommandLineGuideListsEveryCommand:
     PROGRAM = REPOSITORY_ROOT / "planes/control/ctl/cmd/onprem-ai-ctl/main.go"
     #: Commands the program answers to that are not an operator's: the steps its own
     #: service units and its update run, the help and version spellings, and the
-    #: removed catalog command, which only says where catalogs are changed now.
+    #: removed commands: catalog only says where catalogs are changed now, and apply
+    #: only names config apply.
     NOT_AN_OPERATORS_COMMAND = frozenset(
         {
             "help",
@@ -597,6 +598,7 @@ class TestTheCommandLineGuideListsEveryCommand:
             "--version",
             "-v",
             "catalog",
+            "apply",
             "update-job",
             "run",
             "keeper-unit",

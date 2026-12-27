@@ -2,7 +2,7 @@
  * Hot module replacement in development uses the page's own origin.
  *
  * The browser reaches the Vite dev server only through the edge proxy's control plane
- * port, and that port is published under any number (CONTROL_PLANE_PORT), or served
+ * port, and that port is published under any number (ADMIN_HTTPS_PORT), or served
  * behind a gateway on yet another one (443). Vite's client opens its websocket on the
  * page's own port and scheme only when the configuration names neither; a pinned
  * `clientPort`, `port` or `protocol` sends the websocket to that one port for every

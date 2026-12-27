@@ -193,13 +193,12 @@ export function usePlaygroundModels() {
   /** Endpoint config failure -- code snippets fall back to a placeholder base URL. */
   const endpointError: Ref<string | null> = ref(null)
 
-  // The endpoints view every page shares: the LAN URL is the manual statement or
-  // the verified detection, never a guess, and one fetch serves the whole app.
+  // The endpoints view every page shares: the control plane's URLs, one fetch for the
+  // whole app.
   const {
-    lanBaseUrl: gatewayLanBaseUrl,
-    publicBaseUrl: gatewayPublicBaseUrl,
-    lanBaseUrlMode: gatewayLanBaseUrlMode,
-    lanUrlDetection: gatewayLanUrlDetection,
+    apiUrlForExamples,
+    apiUrlChoices,
+    noApiUrlReason,
     error: gatewayEndpointsError,
     refresh: refreshGatewayEndpoints,
   } = useApiGatewayEndpoints()
@@ -271,10 +270,9 @@ export function usePlaygroundModels() {
 
   return {
     playgroundModels,
-    gatewayLanBaseUrl,
-    gatewayPublicBaseUrl,
-    gatewayLanBaseUrlMode,
-    gatewayLanUrlDetection,
+    apiUrlForExamples,
+    apiUrlChoices,
+    noApiUrlReason,
     loading,
     modelListError,
     endpointError,

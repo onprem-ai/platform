@@ -5,7 +5,7 @@
 #   ./dev/run-dev.sh
 #   ./dev/run-dev.sh --fresh                             (remove all data first: control-plane volumes + node data)
 #   ./dev/run-dev.sh --node-replace-running
-#   ./dev/run-dev.sh --inference-node-only --control-plane-gateway-address HOST[:PORT]
+#   ./dev/run-dev.sh --inference-node-only --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]
 #   ./dev/run-dev.sh --control-plane-only
 #   ./dev/run-dev.sh --status
 #   ./dev/run-dev.sh --stop
@@ -64,14 +64,11 @@ PROJECT_ID="$(printf '%s' "$PROJECT_ROOT" | cksum | awk '{print $1}')"
 TMUX_SESSION_NAME="platform-dev-$PROJECT_ID"
 COMPOSE_PROJECT_NAME="platform-dev-$PROJECT_ID"
 
-# The dev stack's seed of the control-plane address for inference nodes: the
-# control plane adopts it into its settings row at the row's creation, and never
-# reads it again. The dev layout runs the inference node natively on this host, so
-# the address is loopback, and every connection the node opens reaches the dev
-# edge proxy's inference port there. A deployment sets it the same way to carry a
-# first-boot value into the row; afterwards the Configuration page is the one
-# place it changes.
-export CONTROL_PLANE_ADDRESS="127.0.0.1"
+# The address inference nodes dial, NODE_CONNECT_ADDRESS of an installed control plane's
+# config file. The dev layout runs the inference node natively on this host, so it is
+# loopback, and every connection the node opens reaches the dev edge proxy's inference
+# port there.
+export NODE_CONNECT_ADDRESS="127.0.0.1"
 
 log() { printf '\n==> %s\n' "$*"; }
 fail() { printf '\nError: %s\n' "$*" >&2; exit 1; }
@@ -198,8 +195,8 @@ Usage:
   ./dev/run-dev.sh
   ./dev/run-dev.sh --fresh                             (remove all data first: control-plane volumes + node data)
   ./dev/run-dev.sh --node-replace-running              (the node stops a running node process it may stop, and names the exact stop command for one it may not -- an installed service under another user)
-  ./dev/run-dev.sh --inference-node-only --control-plane-gateway-address HOST[:PORT]
-                                                       (the control plane's gateway address the node dials; port 443 when omitted)
+  ./dev/run-dev.sh --inference-node-only --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]
+                                                       (the control plane machines the node connects to; port 443 when omitted)
   ./dev/run-dev.sh --control-plane-only
   ./dev/run-dev.sh --status
   ./dev/run-dev.sh --stop
@@ -471,12 +468,12 @@ start_tmux_session() {
 
   # tmux session creation is the atomic single-owner operation. If another
   # invocation wins the race, attach to its session instead of starting twice.
-  local runner_command quoted_script_path quoted_control_plane_gateway_address
+  local runner_command quoted_script_path quoted_control_plane_addresses
   printf -v quoted_script_path '%q' "$SCRIPT_PATH"
   runner_command="$quoted_script_path --run-session"
   if [[ "$start_control_plane" != true ]]; then
-    printf -v quoted_control_plane_gateway_address '%q' "$control_plane_gateway_address"
-    runner_command+=" --inference-node-only --control-plane-gateway-address $quoted_control_plane_gateway_address"
+    printf -v quoted_control_plane_addresses '%q' "$control_plane_addresses"
+    runner_command+=" --inference-node-only --control-plane-addresses $quoted_control_plane_addresses"
   fi
   if [[ "$start_inference_node" != true ]]; then
     runner_command+=" --control-plane-only"
@@ -1003,7 +1000,7 @@ run_session() {
     "INFERENCE_NODE_DATA_DIRECTORY=$INFERENCE_NODE_DATA_DIRECTORY"
     "INFERENCE_NODE_DATABASE_PATH=$INFERENCE_NODE_DATABASE_PATH"
     "INFERENCE_NODE_CACHE_DIRECTORY=$INFERENCE_NODE_CACHE_DIRECTORY"
-    "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=$control_plane_gateway_address"
+    "CONTROL_PLANE_ADDRESSES=$control_plane_addresses"
     "INFERENCE_NODE_DISPLAY_NAME=${INFERENCE_NODE_DISPLAY_NAME:-$inference_node_display_name}"
     "VMAGENT_EXECUTABLE=$vmagent_path"
     # This launcher is the one thing that knows the node runs from a
@@ -1050,7 +1047,7 @@ run_session() {
   # Inference Node instead.
   if [[ ! -f "$INFERENCE_NODE_DATA_DIRECTORY/node-identity/inference-node.pem" ]]; then
     if [[ "$start_control_plane" != true ]]; then
-      fail "This inference node has not joined a control plane yet. Copy the command from Servers, Add Inference Node in the control plane at $control_plane_gateway_address and run it, or start the whole development session (./dev/run-dev.sh) so this launcher joins it for you."
+      fail "This inference node has not joined a control plane yet. Copy the command from Servers, Add Inference Node in the control plane at $control_plane_addresses and run it, or start the whole development session (./dev/run-dev.sh) so this launcher joins it for you."
     fi
     local join_token_file="$DEV_RUNTIME_DIRECTORY/tmp/join-token"
     mkdir -p "$DEV_RUNTIME_DIRECTORY/tmp"
@@ -1109,7 +1106,7 @@ run_session() {
 
 start_control_plane=true
 start_inference_node=true
-control_plane_gateway_address="127.0.0.1"
+control_plane_addresses="127.0.0.1"
 node_replace_running=false
 action="start"
 internal_run_session=false
@@ -1123,17 +1120,17 @@ while (($# > 0)); do
     --inference-node-only) start_control_plane=false; shift ;;
     --control-plane-only) start_inference_node=false; shift ;;
     --node-replace-running) node_replace_running=true; shift ;;
-    --control-plane-gateway-address)
-      (($# >= 2)) || fail "--control-plane-gateway-address requires HOST[:PORT]"
-      control_plane_gateway_address=$2
+    --control-plane-addresses)
+      (($# >= 2)) || fail "--control-plane-addresses requires HOST[:PORT][,HOST[:PORT]...]"
+      control_plane_addresses=$2
       shift 2
       ;;
     # Renamed flags are refused, never accepted as a second spelling: the
     # refusal names the new flag, so a script breaks once with the fix in its
     # output (docs/proposals/cli-names.md, rule 3).
     --node-takeover) usage_error "./dev/run-dev.sh no longer takes --node-takeover: use --node-replace-running." ;;
-    --control-plane-address|--control-plane-address=*)
-      usage_error "./dev/run-dev.sh no longer takes --control-plane-address: use --control-plane-gateway-address HOST[:PORT]." ;;
+    --control-plane-address|--control-plane-address=*|--control-plane-gateway-address|--control-plane-gateway-address=*)
+      usage_error "./dev/run-dev.sh no longer takes ${1%%=*}: use --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]." ;;
     --fresh) fresh_start=true; shift ;;
     --stop) action="stop"; shift ;;
     --status) action="status"; shift ;;
@@ -1149,16 +1146,17 @@ fi
 if [[ "$start_inference_node" == false && "$node_replace_running" == true ]]; then
   fail "--node-replace-running serves the development inference node; --control-plane-only starts none, so there is nothing to replace."
 fi
-if [[ "$start_inference_node" == false && "$control_plane_gateway_address" != "127.0.0.1" ]]; then
-  fail "--control-plane-gateway-address serves the development inference node; --control-plane-only starts none, so it accepts no address."
+if [[ "$start_inference_node" == false && "$control_plane_addresses" != "127.0.0.1" ]]; then
+  fail "--control-plane-addresses serves the development inference node; --control-plane-only starts none, so it accepts no address."
 fi
-# HOST, or HOST:PORT when the control plane's gateway port is not 443 (an IPv6
-# address in brackets: [2001:db8::1] or [2001:db8::1]:3443).
-if [[ ! "$control_plane_gateway_address" =~ ^(\[[0-9A-Fa-f:.]+\]|[^]:[]+)(:[0-9]+)?$ ]]; then
-  fail "--control-plane-gateway-address must be HOST or HOST:PORT (the control plane's gateway address, port 443 when omitted), got '$control_plane_gateway_address'."
+# HOST, or HOST:PORT when the port is not 443 (an IPv6 address in brackets:
+# [2001:db8::1] or [2001:db8::1]:3443), comma-separated.
+one_address='(\[[0-9A-Fa-f:.]+\]|[^],:[]+)(:[0-9]+)?'
+if [[ ! "$control_plane_addresses" =~ ^$one_address(,$one_address)*$ ]]; then
+  fail "--control-plane-addresses must be HOST or HOST:PORT (port 443 when omitted), comma-separated for several control plane machines, got '$control_plane_addresses'."
 fi
-if [[ "$start_control_plane" == true && "$control_plane_gateway_address" != "127.0.0.1" ]]; then
-  fail "--control-plane-gateway-address requires --inference-node-only when it is not 127.0.0.1 (the dev control plane's gateway address on this machine)."
+if [[ "$start_control_plane" == true && "$control_plane_addresses" != "127.0.0.1" ]]; then
+  fail "--control-plane-addresses requires --inference-node-only when it is not 127.0.0.1 (the development control plane on this machine)."
 fi
 
 # A process keeps the groups it started with: a shell from before the

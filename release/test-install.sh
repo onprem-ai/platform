@@ -365,7 +365,7 @@ extract_function downloads_url
 extract_function sha256_of
 extract_function json_value
 extract_function redacted_arguments
-extract_function control_plane_program_takes_settings_as_options
+sed -n -e '/^[a-z_]*_takes_[a-z_]*_as_options() {/p' -e '/^takes_the_options_up_to_5_10() {/p' "$INSTALL_SH" >>"$FUNCTIONS"
 # The sourced helpers are defined by extract_function above, from
 # install.sh itself.
 # shellcheck disable=SC1090
@@ -626,7 +626,7 @@ for namespace in node control-plane; do
   check_succeeds "the $namespace copy parses as sh" sh -n "$copy"
   # The copy's mode decides the refusals before anything is downloaded.
   case "$namespace" in
-    node) expected="are the control plane's"; refused=$(sh "$copy" --control-plane-admin-address :3443 2>&1 || true) ;;
+    node) expected="is the control plane's"; refused=$(sh "$copy" --control-plane-admin-address :3443 2>&1 || true) ;;
     control-plane) expected="is the inference node's"; refused=$(sh "$copy" --if-installed restart 2>&1 || true) ;;
   esac
   case "$refused" in
@@ -652,7 +652,7 @@ programs="$TEST_WORK/programs"; mkdir -p "$programs"
 for program in onprem-ai-ctl onprem-ai-node; do
   # Each reads stdin, as a program that runs docker compose without -T would: in
   # both, the control plane's program must not take the node's input.
-  printf '#!/bin/sh\nprintf "%%s %%s%%s\\n" %s "$*" "${INFERENCE_PORT:+ with INFERENCE_PORT=$INFERENCE_PORT}${LOGIN_METHODS:+ LOGIN_METHODS=$LOGIN_METHODS}${HTTPS_PROXY:+ HTTPS_PROXY=$HTTPS_PROXY}" >>"%s/calls"\n[ "$1" != join-token ] || echo join_token=x\ncat >/dev/null\n' \
+  printf '#!/bin/sh\n[ "$1 $2" != "config show" ] || { cat "$CONFIG_SHOWN"; exit; }\nprintf "%%s %%s%%s\\n" %s "$*" "${INFERENCE_PORT:+ with INFERENCE_PORT=$INFERENCE_PORT}${LOGIN_METHODS:+ LOGIN_METHODS=$LOGIN_METHODS}${HTTPS_PROXY:+ HTTPS_PROXY=$HTTPS_PROXY}${https_proxy:+ https_proxy=$https_proxy}${NO_PROXY:+ NO_PROXY=$NO_PROXY}" >>"%s/calls"\n[ "$1" != join-token ] || echo join_token=x\ncat >/dev/null\n' \
     "$program" "$TEST_WORK" >"$programs/$program"
   chmod 0755 "$programs/$program"
 done
@@ -660,20 +660,24 @@ ctl_sha=$(sha256_of "$programs/onprem-ai-ctl"); node_sha=$(sha256_of "$programs/
 root_calls() { # RELEASE MODE CTL_SHA GATEWAY ADMIN NODE_FLAGS...: the programs' calls, one per line
   release=$1 mode=$2 ctl=$3 gateway=$4 admin=$5; shift 5
   # The hand-over word, decided as install.sh decides it: by the release.
-  handover=settings; if control_plane_program_takes_settings_as_options "$release"; then handover=options; fi
+  handover=settings-and-options
+  if control_plane_program_takes_settings_as_options "$release"; then handover=options
+  elif takes_the_options_up_to_5_10 "$release"; then handover=settings; fi
+  node_handover=variables; if new_node_takes_the_proxy_as_options "$release"; then node_handover=options; fi
   : >"$TEST_WORK/calls"
-  printf '' | sh -c "$(cat "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m u "$gateway" "$admin" "${CTL_FLAGS:-}" "${PROXY:-}" '' "${SETTINGS:-}" "$handover" "$@" >/dev/null 2>&1 || echo "exit $?"
+  printf '' | env -u HTTPS_PROXY -u HTTP_PROXY -u NO_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u no_proxy -u all_proxy \
+    sh -c "$(sed "s#/etc/onprem-ai#$TEST_WORK/etc-onprem-ai#g" "$root_steps")" install.sh "$mode" "$programs" "$ctl" "$node_sha" "$release" m u "$gateway" "$admin" "${CTL_FLAGS:-}" "${SETTINGS:-}" "$handover" "$node_handover" "$@" >/dev/null 2>&1 || echo "exit $?"
   sed -e 's#--join-token-file [^ ]*#--join-token-file F#' "$TEST_WORK/calls"
 }
 # A release up to 5.8.x: the control plane program gets its release and each
 # setting as an option, as every published program of those releases expects.
 check_equal '5.8.x both: the control plane, its join token, then the node dialling this machine' \
   "$(printf '%s\n' 'onprem-ai-ctl install --release 5.8.1 --release-manifest-sha256 m --software-release-url u' 'onprem-ai-ctl join-token' \
-    'onprem-ai-node install --if-installed restart --release 5.8.1 --release-manifest-sha256 m --join-token-file F --control-plane-gateway-address 127.0.0.1')" \
+    'onprem-ai-node install --if-installed restart --release 5.8.1 --release-manifest-sha256 m --control-plane-gateway-address 127.0.0.1 --join-token-file F')" \
   "$(root_calls 5.8.1 both "$ctl_sha" '' '' --if-installed restart)"
 check_equal '5.8.x both: the gateway address with its port reaches both programs, the admin address the control plane' \
   "$(printf '%s\n' 'onprem-ai-ctl install --release 5.8.1 --release-manifest-sha256 m --software-release-url u --control-plane-gateway-address [fd00::5]:8443 --control-plane-admin-address :9443' 'onprem-ai-ctl join-token' \
-    'onprem-ai-node install --release 5.8.1 --release-manifest-sha256 m --join-token-file F --control-plane-gateway-address [fd00::5]:8443')" \
+    'onprem-ai-node install --release 5.8.1 --release-manifest-sha256 m --control-plane-gateway-address [fd00::5]:8443 --join-token-file F')" \
   "$(root_calls 5.8.1 both "$ctl_sha" '[fd00::5]:8443' :9443)"
 check_equal 'node: the node alone, with its flags' \
   'onprem-ai-node install --control-plane-gateway-address 10.0.0.1:443 --release 5.8.1 --release-manifest-sha256 m' \
@@ -705,51 +709,122 @@ check_equal '5.9.0 control-plane: the container engine is the one option that st
   "$(CTL_FLAGS='--container-engine podman' root_calls 5.9.0 control-plane "$ctl_sha" '' '')"
 check_equal '5.9.0 both: the control plane installs itself, the node is called as for every release' \
   "$(printf '%s\n' 'onprem-ai-ctl install --release-manifest-sha256 m with INFERENCE_PORT=8443' 'onprem-ai-ctl join-token with INFERENCE_PORT=8443' \
-    'onprem-ai-node install --if-installed restart --outbound-proxy-url http://10.0.0.9:3128 --release 5.9.0 --release-manifest-sha256 m --join-token-file F --control-plane-gateway-address [fd00::5]:8443 with INFERENCE_PORT=8443')" \
-  "$(SETTINGS='INFERENCE_PORT=8443' root_calls 5.9.0 both "$ctl_sha" '[fd00::5]:8443' '' --if-installed restart --outbound-proxy-url http://10.0.0.9:3128)"
+    'onprem-ai-node install --if-installed restart --release 5.9.0 --release-manifest-sha256 m --control-plane-gateway-address [fd00::5]:8443 --join-token-file F with INFERENCE_PORT=8443')" \
+  "$(SETTINGS='INFERENCE_PORT=8443' root_calls 5.9.0 both "$ctl_sha" '[fd00::5]:8443' '' --if-installed restart)"
+# A release from 5.11.0 on: the control plane's program takes this script's
+# options as they are, and the node of this machine connects to the port the
+# control plane beside it has, which the program names.
+CONFIG_SHOWN="$TEST_WORK/config-shown.json"; export CONFIG_SHOWN
+cat >"$CONFIG_SHOWN" <<'SHOWN'
+{
+  "settings": [
+    {
+      "name": "ADMIN_HTTPS_PORT",
+      "value": "3443"
+    },
+    {
+      "name": "API_HTTPS_PORT",
+      "value": "443",
+      "source": "default"
+    },
+    {
+      "name": "NODE_CONNECT_HTTPS_PORT",
+      "value": "8443",
+      "source": "config-file"
+    }
+  ]
+}
+SHOWN
+check_equal '5.11.0 control-plane: the options reach the program as they are, the variables as its environment' \
+  'onprem-ai-ctl install --release-manifest-sha256 m --api-address ai.example.com --api-https-port 8443 with LOGIN_METHODS=oidc' \
+  "$(CTL_FLAGS=' --api-address ai.example.com --api-https-port 8443' SETTINGS='LOGIN_METHODS=oidc' root_calls 5.11.0 control-plane "$ctl_sha" '' '' | sed 's/ m  / m /; s/8443 LOGIN/8443 with LOGIN/')"
+check_equal '5.11.0 both: the node connects to the control plane beside it, on its port for inference nodes' \
+  "$(printf '%s\n' 'onprem-ai-ctl install --release-manifest-sha256 m --node-connect-https-port 8443' 'onprem-ai-ctl join-token' \
+    'onprem-ai-node install --if-installed restart --release 5.11.0 --release-manifest-sha256 m --control-plane-addresses 127.0.0.1:8443 --join-token-file F')" \
+  "$(CTL_FLAGS=' --node-connect-https-port 8443' root_calls 5.11.0 both "$ctl_sha" '' '' --if-installed restart)"
+check_equal '5.11.0 both: without the port the node is not installed' \
+  "$(printf '%s\n' 'exit 1' 'onprem-ai-ctl install --release-manifest-sha256 m' 'onprem-ai-ctl join-token')" \
+  "$(CONFIG_SHOWN=/dev/null root_calls 5.11.0 both "$ctl_sha" '' '')"
+check_equal '5.11.0 node: the addresses of the control plane reach the node unchanged' \
+  'onprem-ai-node install --control-plane-addresses 10.0.0.5,10.0.0.6:8443,[fd00::10] --release 5.11.0 --release-manifest-sha256 m' \
+  "$(root_calls 5.11.0 node - '' '' --control-plane-addresses '10.0.0.5,10.0.0.6:8443,[fd00::10]')"
+# The outbound proxy: every program gets its variables, as the caller spelled
+# them. A new node of a release up to 5.10 saves the proxy only from its
+# options, so it gets those too; an installed one keeps the proxy it saved.
+proxy_settings=$(printf '%s\n' 'https_proxy=http://10.0.0.9:3128' 'NO_PROXY=10.0.0.0/8, .corp.example')
+check_equal 'the proxy variables reach the node, and no option' \
+  'onprem-ai-node install --release 5.11.0 --release-manifest-sha256 m https_proxy=http://10.0.0.9:3128 NO_PROXY=10.0.0.0/8, .corp.example' \
+  "$(SETTINGS=$proxy_settings root_calls 5.11.0 node - '' '')"
+check_equal 'a new node of 5.10 gets the proxy as options too' \
+  'onprem-ai-node install --outbound-proxy-url http://10.0.0.9:3128 --outbound-proxy-exceptions 10.0.0.0/8, .corp.example --release 5.10.8 --release-manifest-sha256 m https_proxy=http://10.0.0.9:3128 NO_PROXY=10.0.0.0/8, .corp.example' \
+  "$(SETTINGS=$proxy_settings root_calls 5.10.8 node - '' '')"
+mkdir -p "$TEST_WORK/etc-onprem-ai/inference-node"; : >"$TEST_WORK/etc-onprem-ai/inference-node/config.env"
+check_equal 'an installed node of 5.10 keeps its saved proxy: no options' \
+  'onprem-ai-node install --release 5.10.8 --release-manifest-sha256 m https_proxy=http://10.0.0.9:3128 NO_PROXY=10.0.0.0/8, .corp.example' \
+  "$(SETTINGS=$proxy_settings root_calls 5.10.8 node - '' '')"
+rm -r "$TEST_WORK/etc-onprem-ai"
+for release in 5.6.0 5.7.10 5.8.2; do
+  check_succeeds "a new control plane of $release takes the proxy as options" new_control_plane_takes_the_proxy_as_options "$release"
+done
+for release in 5.5.9 5.9.0 5.11.0 6.6.0; do
+  check_fails "a new control plane of $release takes no proxy option" new_control_plane_takes_the_proxy_as_options "$release"
+done
+for release in 4.5.0 5.11.0 5.11.0-rc.1 6.1.0; do
+  check_fails "a node of $release takes no proxy option" new_node_takes_the_proxy_as_options "$release"
+done
+# The lines the root steps get, run as install.sh runs them: each proxy
+# variable that has a value, as it was spelled.
+proxy_lines="$TEST_WORK/proxy-lines.sh"
+sed -n '/^PROXY_VARIABLES=/,/^done$/p' "$INSTALL_SH" >"$proxy_lines"
+grep -q 'all_proxy' "$proxy_lines" || { printf 'Error: the proxy variables were not found in install.sh.\n' >&2; exit 1; }
+check_equal 'every proxy variable with a value becomes a line, as it was spelled' \
+  "$(printf '%s\n' 'HTTPS_PROXY=http://10.0.0.9:3128' 'https_proxy=http://10.0.0.9:3128/' 'no_proxy=a, b')" \
+  "$(env -i PATH="$PATH" HTTPS_PROXY=http://10.0.0.9:3128 HTTP_PROXY='' https_proxy=http://10.0.0.9:3128/ no_proxy='a, b' \
+    sh -c ". '$proxy_lines'; printf '%s' \"\$PROXY_VARIABLES\"")"
 check_equal 'a release candidate of 5.9.0 is called as 5.9.0 is' \
   'onprem-ai-ctl install --release-manifest-sha256 m' "$(root_calls 5.9.0-rc.1 control-plane "$ctl_sha" '' '')"
 # The unprivileged part hands a 5.9.0 program only the container engine as an
 # option, and every setting option of this script as a hand-over variable.
 # shellcheck disable=SC2016 # the needles are install.sh's literal text
 check_file_contains 'for a 5.9.0 program only the container engine stays an option' "$INSTALL_SH" 'CTL_HANDOVER=settings CTL_FLAGS=${CONTAINER_ENGINE:+--container-engine $CONTAINER_ENGINE}'
-for option in OUTBOUND_PROXY_URL OUTBOUND_PROXY_EXCEPTIONS SOFTWARE_RELEASE_URL TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE CONTROL_PLANE_GATEWAY_ADDRESS CONTROL_PLANE_ADMIN_ADDRESS; do
+for option in SOFTWARE_RELEASE_URL TLS_CERTIFICATE_FILE TLS_PRIVATE_KEY_FILE CONTROL_PLANE_GATEWAY_ADDRESS CONTROL_PLANE_ADMIN_ADDRESS; do
   check_file_contains "the option is handed over to the program as INSTALL_SCRIPT_OPTION_$option" "$INSTALL_SH" "INSTALL_SCRIPT_OPTION_$option="
-  check_file_contains "the program reads the option $option the script hands over" "$REPO_ROOT/planes/control/ctl/cmd/onprem-ai-ctl/install.go" \
-    "handedOver(\"$(printf '%s' "$option" | tr '[:upper:]_' '[:lower:]-')\")"
 done
+# Every option this script passes on is one that this release's program takes.
+for option in api-address api-https-port api-tls-mode api-http-port node-connect-address node-connect-https-port admin-address admin-https-port tls-certificate-file tls-private-key-file software-release-url; do
+  check_file_contains "the script takes --$option" "$INSTALL_SH" "--$option"
+  check_file_contains "the control plane's program takes --$option" "$REPO_ROOT/planes/control/ctl/cmd/onprem-ai-ctl/install.go" "{\"$option\", "
+done
+check_file_contains "the inference node's program takes --control-plane-addresses" "$REPO_ROOT/planes/inference/lifecycle-manager/cmd/onprem-ai-node/cli_install.go" '"control-plane-addresses"'
 # The hand-over itself, run as install.sh runs it, with a program that prints
 # what it was given: each option of the script arrives under its own name, and
-# the proxy variables arrive as the caller set them, not as the option
-# replaced them.
+# the proxy variables arrive as the caller set them.
 handover="$TEST_WORK/handover.sh"
-sed -n '/^    CTL_HANDOVER=settings /,/ || exit 1$/p' "$INSTALL_SH" >"$handover"
+sed -n '/^    CTL_HANDOVER=settings CTL_FLAGS=/,/ || exit 1$/p' "$INSTALL_SH" >"$handover"
 [ -s "$handover" ] || { printf 'Error: the hand-over of the settings was not found in install.sh.\n' >&2; exit 1; }
 mkdir -p "$TEST_WORK/handover-work"
 # shellcheck disable=SC2016 # the program's own text
-printf '#!/bin/sh\nprintf "%%s\\n" "$*"; env | grep -e "^INSTALL_SCRIPT_OPTION_" -e "^HTTPS_PROXY=" -e "^NO_PROXY=" | sort\n' >"$TEST_WORK/handover-work/onprem-ai-ctl"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*"; env | grep -e "^INSTALL_SCRIPT_OPTION_" -e "^DISTRIBUTION_BASE_URL=" -e "^HTTPS_PROXY=" -e "^NO_PROXY=" | sort\n' >"$TEST_WORK/handover-work/onprem-ai-ctl"
 chmod 0755 "$TEST_WORK/handover-work/onprem-ai-ctl"
 handed_over=$(
   # Read by the sourced hand-over.
   # shellcheck disable=SC2034
-  WORKDIR="$TEST_WORK/handover-work" CALLER_HTTPS_PROXY=http://caller:3128 CALLER_NO_PROXY='' HTTPS_PROXY=http://option:3128 NO_PROXY=10.0.0.1 \
-    PROXY_URL_OPTION=http://option:3128 PROXY_EXCEPTIONS_OPTION=10.0.0.1 SOFTWARE_RELEASE_URL_OPTION=https://mirror.example.test \
-    TLS_CERTIFICATE_OPTION=/c.pem TLS_PRIVATE_KEY_OPTION=/k.pem GATEWAY_ADDRESS='[fd00::5]:8443' ADMIN_ADDRESS=:9443 CONTAINER_ENGINE=podman
+  WORKDIR="$TEST_WORK/handover-work" HTTPS_PROXY=http://caller:3128 NO_PROXY='' \
+    SOFTWARE_RELEASE_URL_OPTION=https://mirror.example.test MIRROR_VARIABLE=https://mirror.example.test \
+    TLS_CERTIFICATE_OPTION=/c.pem TLS_PRIVATE_KEY_OPTION=/k.pem GATEWAY_ADDRESS='[fd00::5]:8443' GATEWAY_ADMIN_ADDRESS=:9443 CONTAINER_ENGINE=podman
   export HTTPS_PROXY NO_PROXY
   # shellcheck disable=SC1090
   . "$handover"
   printf '%s\n%s\n%s\n' "$SETTINGS" "handover=$CTL_HANDOVER" "flags=$CTL_FLAGS"
 )
 check_equal 'the hand-over gives the program each option under its name and the caller'"'"'s own proxy variables' \
-  "$(printf '%s\n' 'install --print-settings-from-environment' 'HTTPS_PROXY=http://caller:3128' \
+  "$(printf '%s\n' 'install --print-settings-from-environment' 'DISTRIBUTION_BASE_URL=https://mirror.example.test' 'HTTPS_PROXY=http://caller:3128' \
     'INSTALL_SCRIPT_OPTION_CONTROL_PLANE_ADMIN_ADDRESS=:9443' 'INSTALL_SCRIPT_OPTION_CONTROL_PLANE_GATEWAY_ADDRESS=[fd00::5]:8443' \
-    'INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_EXCEPTIONS=10.0.0.1' 'INSTALL_SCRIPT_OPTION_OUTBOUND_PROXY_URL=http://option:3128' \
     'INSTALL_SCRIPT_OPTION_SOFTWARE_RELEASE_URL=https://mirror.example.test' 'INSTALL_SCRIPT_OPTION_TLS_CERTIFICATE_FILE=/c.pem' \
     'INSTALL_SCRIPT_OPTION_TLS_PRIVATE_KEY_FILE=/k.pem' 'NO_PROXY=' 'handover=settings' 'flags=--container-engine podman')" \
   "$handed_over"
 # shellcheck disable=SC2016
-# shellcheck disable=SC2016
-check_file_contains 'the software release URL is handed over only when the option was given' "$INSTALL_SH" 'SOFTWARE_RELEASE_URL=$2; SOFTWARE_RELEASE_URL_OPTION=$2;'
+check_file_contains 'the control plane gets the software release URL as an option only when it was given as one' "$INSTALL_SH" '${SOFTWARE_RELEASE_URL_OPTION:+ --software-release-url $SOFTWARE_RELEASE_URL_OPTION}'
 # shellcheck disable=SC2016
 check_file_contains 'a refusal of the program stops the script before root' "$INSTALL_SH" '"$WORKDIR/onprem-ai-ctl" install --print-settings-from-environment) || exit 1'
 check_equal 'uninstall: the node removes itself with its flags' \
@@ -765,12 +840,16 @@ esac
 # script under every sh this machine has, so no line needs bash.
 for piped_shell in sh dash bash; do
   command -v "$piped_shell" >/dev/null 2>&1 || continue
-  piped=$("$piped_shell" -s -- --help <"$INSTALL_SH" 2>&1 || true)
-  case "$piped" in
-    *'Usage: install.sh'*) pass ;;
-    *) record_failure "install.sh piped into $piped_shell must print its usage for --help, got [$piped]" ;;
-  esac
+  for help_flag in --help -h; do
+    piped=$("$piped_shell" -s -- "$help_flag" <"$INSTALL_SH" 2>&1 || true)
+    case "$piped" in
+      *'Usage: install.sh'*) pass ;;
+      *) record_failure "install.sh piped into $piped_shell must print its usage for $help_flag, got [$piped]" ;;
+    esac
+  done
 done
+# shellcheck disable=SC2016 # the needle is install.sh's literal text
+check_file_contains '-y is --yes, passed on in the spelling every release knows' "$INSTALL_SH" '-y|--yes) UNINSTALL_FLAGS="$UNINSTALL_FLAGS --yes"; PASSTHROUGH="$PASSTHROUGH --yes"; shift ;;'
 # shellcheck disable=SC2016 # the needles are install.sh's literal text
 check_file_contains 'the root steps run as root once, with the programs just verified' "$INSTALL_SH" '$SUDO sh -c "$ROOT_STEPS" install.sh'
 check_file_lacks 'no sudo -E: the proxy and the settings reach the root steps as arguments' "$INSTALL_SH" 'sudo -E'
@@ -782,14 +861,20 @@ check_file_contains 'already root: no sudo' "$INSTALL_SH" 'if [ "$(id -u)" -ne 0
 
 printf '==> Flags of one program are refused for the other, naming the mode\n'
 refusal_of() { sh "$INSTALL_SH" "$@" 2>&1 || true; }
-case "$(refusal_of node --control-plane-admin-address :3443)" in
-  *"are the control plane's: use install.sh control-plane"*) pass ;;
-  *) record_failure "install.sh node --control-plane-admin-address must be refused naming the mode, got [$(refusal_of node --control-plane-admin-address :3443)]" ;;
-esac
-case "$(refusal_of uninstall --control-plane-admin-address :3443)" in
-  *"are the control plane's"*) pass ;;
-  *) record_failure "install.sh uninstall --control-plane-admin-address must be refused" ;;
-esac
+for option in --control-plane-admin-address --api-address --api-https-port --api-tls-mode --api-http-port --node-connect-address --node-connect-https-port --admin-address --admin-https-port; do
+  for mode in node uninstall; do
+    case "$(refusal_of "$mode" "$option" 3443)" in
+      *"$option is the control plane's: use install.sh control-plane"*) pass ;;
+      *) record_failure "install.sh $mode $option must be refused naming the mode, got [$(refusal_of "$mode" "$option" 3443)]" ;;
+    esac
+  done
+done
+for mode in control-plane --yes; do
+  case "$(refusal_of "$mode" --control-plane-addresses 10.0.0.5)" in
+    *"--control-plane-addresses is the inference node's: use install.sh node"*) pass ;;
+    *) record_failure "install.sh $mode --control-plane-addresses must be refused naming the mode" ;;
+  esac
+done
 case "$(refusal_of control-plane --if-installed restart)" in
   *"is the inference node's: use install.sh node"*) pass ;;
   *) record_failure "install.sh control-plane --if-installed must be refused naming the mode" ;;
@@ -802,18 +887,69 @@ case "$(refusal_of --join-token t --control-plane-root-certificate-sha256 c)" in
   *'use install.sh node'*) pass ;;
   *) record_failure "a join token without the node word must be refused naming the mode" ;;
 esac
-check_fails 'the gateway address without its value is a usage error' sh "$INSTALL_SH" control-plane --control-plane-gateway-address
+check_fails 'an address without its value is a usage error' sh "$INSTALL_SH" control-plane --api-address
+# The addresses of releases up to 5.10 have their own options, which the command
+# of such a control plane shows. Each release takes its own ones only. A release
+# server that nothing listens on: what is not refused fails at the first download.
+release_options() { SOFTWARE_RELEASE_URL=http://127.0.0.1:9 refusal_of "$@"; }
+for refused in \
+  'node --release 5.11.0 --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --control-plane-addresses.' \
+  'control-plane --release 5.11.0 --control-plane-gateway-address 10.0.0.5|--control-plane-gateway-address is renamed: use --api-address HOST, and --api-https-port PORT' \
+  'control-plane --release 6.0.0 --control-plane-admin-address :9443|--control-plane-admin-address is renamed: use --admin-address HOST, and --admin-https-port PORT' \
+  'control-plane --release 5.10.8 --api-address ai.example.com|--api-address is an option of release 5.11.0 and later, and this command installs 5.10.8' \
+  'node --release 5.10.8 --control-plane-addresses 10.0.0.5|For 5.10.8 use --control-plane-gateway-address HOST[:PORT]' \
+  'node --release 5.10.8 --control-plane-gateway-address 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
+  'node --release 5.11.0 --control-plane-addresses 10.0.0.5|could not read the release manifest at http://127.0.0.1:9/' \
+  'control-plane --release 5.9.2 --control-plane-gateway-address 10.0.0.5 --control-plane-admin-address :9443|could not read the release manifest'; do
+  # shellcheck disable=SC2086 # the arguments are deliberately word-split
+  answer=$(release_options ${refused%%|*})
+  case "$answer" in
+    *"${refused#*|}"*) pass ;;
+    *) record_failure "install.sh ${refused%%|*} must answer [${refused#*|}], got [$answer]" ;;
+  esac
+done
+
+printf '==> A mirror named as a variable\n'
+for name in SOFTWARE_RELEASE_URL DISTRIBUTION_BASE_URL; do
+  answer=$(env "$name=http://127.0.0.1:9" sh "$INSTALL_SH" node --release 5.11.0 2>&1 || true)
+  case "$answer" in
+    *'at http://127.0.0.1:9/v1/downloads/'*) pass ;;
+    *) record_failure "the variable $name must name the server to download from, got [$answer]" ;;
+  esac
+  answer=$(env "$name=http://127.0.0.1:9" sh "$INSTALL_SH" node --release 5.11.0 --software-release-url http://127.0.0.1:8 2>&1 || true)
+  case "$answer" in
+    *'name two servers'*) pass ;;
+    *) record_failure "the variable $name and --software-release-url with two servers must be refused, got [$answer]" ;;
+  esac
+done
+# What the script passes on to the node, for each way to name a mirror.
+mirror_lines="$TEST_WORK/mirror-lines.sh"
+sed -n -e '/^MIRROR_VARIABLE=/,/^SOFTWARE_RELEASE_URL=/p' -e '/^\[ -z "\$MIRROR_VARIABLE\$SOFTWARE_RELEASE_URL_OPTION" \]/p' "$INSTALL_SH" >"$mirror_lines"
+check_equal 'a mirror named as a variable reaches the node as its option' ' --software-release-url https://mirror.example.test' \
+  "$(env -i PATH="$PATH" SOFTWARE_RELEASE_URL=https://mirror.example.test sh -c "PASSTHROUGH=; . '$mirror_lines'; printf '%s' \"\$PASSTHROUGH\"")"
+check_equal 'without a mirror the node gets no option for it' '' \
+  "$(env -i PATH="$PATH" sh -c "PASSTHROUGH=; . '$mirror_lines'; printf '%s' \"\$PASSTHROUGH\"")"
 
 printf '==> Old flags are usage errors that name the new one, never aliases\n'
 for renamed_pair in -v:--release --version:--release --base-url:--software-release-url \
-  -cp:--control-plane-gateway-address --control-plane-address:--control-plane-gateway-address \
-  --api-gateway-public-base-url:--control-plane-gateway-address --ca-sha256:--control-plane-root-certificate-sha256 \
-  --https-proxy:--outbound-proxy-url --no-proxy:--outbound-proxy-exceptions --takeover:--if-installed --action:--if-installed; do
+  -cp:--control-plane-addresses --control-plane-address:--control-plane-addresses \
+  --api-gateway-public-base-url:--api-address --ca-sha256:--control-plane-root-certificate-sha256 \
+  --takeover:--if-installed --action:--if-installed; do
   old_flag=${renamed_pair%%:*}; new_flag=${renamed_pair#*:}
   set +e; old_output=$(sh "$INSTALL_SH" node "$old_flag" x 2>&1); old_status=$?; set -e
   case "$old_status:$old_output" in
     "2:"*"$old_flag is renamed: use $new_flag"*) pass ;;
     *) record_failure "install.sh node $old_flag must be a usage error naming $new_flag, got status $old_status [$old_output]" ;;
+  esac
+done
+# The proxy is given only in its usual variables: each option that once gave it
+# is refused with the variables' names, and a sign-in in its value is not shown.
+for proxy_option in --outbound-proxy-url --outbound-proxy-exceptions --https-proxy --no-proxy --outbound-proxy-url=http://u:___probe___SECRET@10.0.0.9:3128; do
+  set +e; old_output=$(sh "$INSTALL_SH" node "$proxy_option" http://u:___probe___SECRET@10.0.0.9:3128 2>&1); old_status=$?; set -e
+  case "$old_status:$old_output" in
+    *SECRET*) record_failure "the refusal of ${proxy_option%%=*} must not show the sign-in" ;;
+    "2:"*"${proxy_option%%=*} is not an option any more"*'export HTTPS_PROXY=http://HOST:PORT NO_PROXY='*) pass ;;
+    *) record_failure "install.sh node ${proxy_option%%=*} must be a usage error naming the variables, got status $old_status [$old_output]" ;;
   esac
 done
 check_file_lacks 'the script does not turn an address into settings itself: the program does' "$INSTALL_SH" 'API_GATEWAY_PUBLIC_BASE_URL'
@@ -843,23 +979,13 @@ check_file_contains 'the join token of both is made under umask 077 too, in the 
 check_file_lacks 'the join token is never passed as --join-token to the binary' "$INSTALL_SH" 'PASSTHROUGH --join-token $'
 check_file_lacks 'the header never prints the raw arguments' "$INSTALL_SH" 'ARGUMENTS=$*'
 check_equal 'the header redacts a space-separated join token' \
-  'node --control-plane-gateway-address 10.0.0.1 --join-token <join token> --control-plane-root-certificate-sha256 ab' \
-  "$(redacted_arguments node --control-plane-gateway-address 10.0.0.1 --join-token ___probe___SECRET --control-plane-root-certificate-sha256 ab)"
+  'node --control-plane-addresses 10.0.0.1 --join-token <join token> --control-plane-root-certificate-sha256 ab' \
+  "$(redacted_arguments node --control-plane-addresses 10.0.0.1 --join-token ___probe___SECRET --control-plane-root-certificate-sha256 ab)"
 check_equal 'the header redacts an equals-joined join token' \
   'node --join-token <join token>' "$(redacted_arguments node --join-token=___probe___SECRET)"
 check_equal 'the header keeps every other argument' \
-  'node --control-plane-gateway-address 10.0.0.1 --if-installed reinstall' "$(redacted_arguments node --control-plane-gateway-address 10.0.0.1 --if-installed reinstall)"
-check_equal 'the header redacts the proxy password, with or without a scheme' \
-  'node --outbound-proxy-url http://[REDACTED]@10.0.0.9:3128 --outbound-proxy-exceptions 10.0.0.1 --outbound-proxy-url=[REDACTED]@h:1' \
-  "$(redacted_arguments node --outbound-proxy-url http://u:___probe___SECRET@10.0.0.9:3128 --outbound-proxy-exceptions 10.0.0.1 --outbound-proxy-url=u:___probe___SECRET@h:1)"
-check_equal 'the header keeps a proxy without a sign-in' \
-  'node --outbound-proxy-url http://10.0.0.9:3128' "$(redacted_arguments node --outbound-proxy-url http://10.0.0.9:3128)"
-# shellcheck disable=SC2016
-check_file_contains 'the proxy reaches both programs and this script'"'"'s own downloads' "$INSTALL_SH" 'export HTTPS_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"'
-# shellcheck disable=SC2016
-check_file_contains 'NO_PROXY reaches both programs and this script'"'"'s own downloads' "$INSTALL_SH" 'export NO_PROXY="$2"; PASSTHROUGH="$PASSTHROUGH $1 $2"; [ "$MODE" = node ] || [ "$MODE" = uninstall ] || CTL_FLAGS="${CTL_FLAGS:-} $1 $2"'
-check_file_contains 'the usage names the control plane among the proxy'"'"'s users' "$INSTALL_SH" 'of the node, of the control plane and of this script'
-check_file_contains 'the usage names the proxy exceptions' "$INSTALL_SH" 'the destinations reached without the proxy, comma-separated'
+  'node --control-plane-addresses 10.0.0.1 --if-installed reinstall' "$(redacted_arguments node --control-plane-addresses 10.0.0.1 --if-installed reinstall)"
+check_file_contains 'the usage names the proxy variables' "$INSTALL_SH" 'export HTTPS_PROXY=http://proxy:3128 NO_PROXY='
 join_half=$(sh "$INSTALL_SH" node --join-token abc 2>&1 || true)
 case "$join_half" in
   *'come together'*) pass ;;

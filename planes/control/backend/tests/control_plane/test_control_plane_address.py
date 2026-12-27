@@ -1,7 +1,6 @@
-"""Each control-plane machine's address for inference nodes in effect, decided in one
-place: 'automatic' is the LAN address the machine's own detector reported into its row,
-'manual' is the operator's address for that machine. The API gateway's public base URL
-plays no part: it is one name for every machine, for API clients.
+"""Each control-plane machine's addresses in effect, decided in one place: the ones its
+config file gives, and the LAN addresses its own detector found. The address for inference
+nodes is 'manual' when the config file names one, else 'automatic'.
 
 control_plane/control_plane_address.py.
 """
@@ -17,7 +16,9 @@ from control_plane.control_plane_address import (
     ControlPlaneAddress,
     LanAddressDetection,
     address_in_effect_of,
+    admin_address_in_effect_of,
     detect_lan_address,
+    lan_addresses_of,
     record_lan_address_detection,
 )
 from control_plane.models import ControlPlaneNodeRow
@@ -95,43 +96,96 @@ def test_manual_with_an_address_is_that_address() -> None:
     )
 
 
-def test_manual_without_an_address_is_none_and_no_reason() -> None:
-    """Manual mode with nothing stored is the operator's choice: there is nothing for a
-    detection to explain."""
-    in_effect = address_in_effect_of(_machine(mode="manual", detected="192.0.2.70"))
-
-    assert in_effect == ControlPlaneAddress(
-        mode="manual", address=None, source=None, unavailable_reason=None
-    )
-
-
-@pytest.mark.parametrize("seed", [None, "192.0.2.80"])
-def test_an_unregistered_machine_is_its_seed_or_automatic(
-    monkeypatch: pytest.MonkeyPatch, seed: str | None
+def test_this_machine_uses_its_config_file_before_it_reported_it(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Before the machine registered (the installer's certificate check runs before the
-    first start), the address is the one its row will be created with."""
-    monkeypatch.setattr(settings, "control_plane_address", seed)
+    """The row still holds what the last start reported; the process already has the new
+    config file. Another machine is known by its row only."""
+    monkeypatch.setattr(settings, "node_connect_address", "198.51.100.9")
+    own = _machine(mode="manual", address="198.51.100.8", detected="192.0.2.70")
+    own.control_plane_node_id = settings.control_plane_node_id
+
+    assert address_in_effect_of(own).address == "198.51.100.9"
+    monkeypatch.setattr(settings, "node_connect_address", None)
+    assert address_in_effect_of(own).address == "192.0.2.70"
+
+
+@pytest.mark.parametrize("configured", [None, "192.0.2.80"])
+def test_a_machine_that_never_registered_uses_its_config_file(
+    monkeypatch: pytest.MonkeyPatch, configured: str | None
+) -> None:
+    """The installer's certificate check runs before the first start: the address is the
+    one the machine's row will be created with."""
+    monkeypatch.setattr(settings, "node_connect_address", configured)
 
     in_effect = address_in_effect_of(None)
 
-    if seed is None:
+    if configured is None:
         assert (in_effect.mode, in_effect.address) == ("automatic", None)
         assert in_effect.unavailable_reason is not None
     else:
         assert in_effect == ControlPlaneAddress(
-            mode="manual", address=seed, source="manual", unavailable_reason=None
+            mode="manual", address=configured, source="manual", unavailable_reason=None
         )
+
+
+@pytest.mark.parametrize(
+    ("admin_address", "api_address", "expected"),
+    [
+        ("admin.example.test", "ai.example.test", "admin.example.test"),
+        (None, "ai.example.test", "ai.example.test"),
+        (None, None, "192.0.2.70"),
+    ],
+)
+def test_links_to_the_web_ui_name_the_admin_address_else_the_api_address_else_the_lan_address(
+    admin_address: str | None, api_address: str | None, expected: str
+) -> None:
+    machine = _machine(mode="manual", address="10.8.0.1", detected="192.0.2.70")
+    machine.admin_address = admin_address
+    machine.api_address = api_address
+
+    # Never the address for inference nodes, which may be on a network of their own.
+    assert admin_address_in_effect_of(machine) == expected
+
+
+def test_the_lan_addresses_start_with_the_default_routes() -> None:
+    machine = _machine(detected="192.0.2.70")
+    assert lan_addresses_of(machine) == ["192.0.2.70"]
+    machine.other_lan_addresses_detected = ["10.9.0.4", "fd00::4"]
+    assert lan_addresses_of(machine) == ["192.0.2.70", "10.9.0.4", "fd00::4"]
 
 
 async def test_the_detection_reads_the_detectors_file(
     machine_addresses_file: MachineAddressesFile,
 ) -> None:
-    machine_addresses_file.write("192.0.2.70", ["192.0.2.70", "172.17.0.1"])
+    machine_addresses_file.write("192.0.2.70", ["192.0.2.70", "10.9.0.4", "cp-1"])
 
     assert await detect_lan_address() == LanAddressDetection(
-        lan_address="192.0.2.70", unavailable_reason=None
+        lan_address="192.0.2.70",
+        unavailable_reason=None,
+        other_lan_addresses=["10.9.0.4"],
+        hostname="cp-1",
     )
+
+
+def test_a_machine_is_named_by_its_own_name_never_by_its_containers() -> None:
+    machine = _machine(reported=False)
+    machine.hostname = "36d3d54e77cf"
+
+    # The detector has not answered: the name stays.
+    record_lan_address_detection(
+        machine,
+        LanAddressDetection(lan_address=None, unavailable_reason="x", detector_answered=False),
+        REPORTED_AT,
+    )
+    assert machine.hostname == "36d3d54e77cf"
+
+    record_lan_address_detection(
+        machine,
+        LanAddressDetection(lan_address="192.0.2.70", unavailable_reason=None, hostname="cp-1"),
+        REPORTED_AT,
+    )
+    assert machine.hostname == "cp-1"
 
 
 async def test_the_detection_without_a_default_route_names_the_way_out(
@@ -144,7 +198,8 @@ async def test_the_detection_without_a_default_route_names_the_way_out(
     assert detection.lan_address is None
     assert detection.unavailable_reason is not None
     assert "no default route" in detection.unavailable_reason
-    assert "Configuration → Network → Inference node endpoints" in detection.unavailable_reason
+    assert "NODE_CONNECT_ADDRESS" in detection.unavailable_reason
+    assert "sudo onprem-ai-ctl config apply" in detection.unavailable_reason
     # A bridge address is never offered in its place.
     assert "172.17.0.1" not in detection.unavailable_reason
 

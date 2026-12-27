@@ -24,7 +24,7 @@ func (r *testRoot) writeConfiguration(body string) {
 
 func TestSelfCheckReadsTheDownloadServiceTheMachinesRootNamed(t *testing.T) {
 	trial := newTestRoot(t)
-	trial.writeConfiguration("# the configuration the installer wrote\nDISTRIBUTION_BASE_URL=https://mirror.example.internal/releases\n")
+	trial.writeConfiguration("# the configuration the installer wrote\nSOFTWARE_RELEASE_URL=https://mirror.example.internal/releases\n")
 
 	got, err := SelfCheck(trial.deps)
 	if err != nil {
@@ -40,14 +40,14 @@ func TestSelfCheckFallsBackToThePublishedServiceOnlyWhenTheSettingIsAbsent(t *te
 	// The setting is the operator's to leave out, and leaving it out means the
 	// default; that is a different fact from having no configuration at all, which
 	// the next test covers.
-	trial.writeConfiguration("BOOTSTRAP_CONTROL_PLANE_ADDRESSES=192.0.2.7:9443\n")
+	trial.writeConfiguration("CONTROL_PLANE_ADDRESSES=192.0.2.7:9443\n")
 
 	got, err := SelfCheck(trial.deps)
 	if err != nil {
 		t.Fatalf("SelfCheck() error = %v", err)
 	}
-	if got != config.DefaultDistributionBaseURL {
-		t.Fatalf("download service = %q, want the node's default %q", got, config.DefaultDistributionBaseURL)
+	if got != config.DefaultSoftwareReleaseURL {
+		t.Fatalf("download service = %q, want the node's default %q", got, config.DefaultSoftwareReleaseURL)
 	}
 }
 
@@ -57,7 +57,7 @@ func TestSelfCheckReachesNothingOnTheNetwork(t *testing.T) {
 	// is for would hang instead of answering. The point of the flag is that it reads
 	// its configuration and nothing else.
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=http://192.0.2.1:9\n")
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=http://192.0.2.1:9\n")
 
 	got, err := SelfCheck(trial.deps)
 	if err != nil {
@@ -70,13 +70,13 @@ func TestSelfCheckReachesNothingOnTheNetwork(t *testing.T) {
 
 func TestSelfCheckRefusesADownloadServiceThatIsNotAnAddress(t *testing.T) {
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=mirror.example.internal\n")
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=mirror.example.internal\n")
 
 	_, err := SelfCheck(trial.deps)
 	if err == nil {
 		t.Fatal("SelfCheck() accepted a download service with no scheme")
 	}
-	for _, want := range []string{"DISTRIBUTION_BASE_URL", "mirror.example.internal"} {
+	for _, want := range []string{"SOFTWARE_RELEASE_URL", "mirror.example.internal"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Fatalf("err = %v, want it to name the setting and the value it refused", err)
 		}
@@ -100,7 +100,7 @@ func TestSelfCheckRefusesAConfigurationItCannotRead(t *testing.T) {
 		t.Skip("root reads any mode, so an unreadable file cannot be made to show here")
 	}
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=https://mirror.example.internal/releases\n")
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=https://mirror.example.internal/releases\n")
 	if err := os.Chmod(trial.path(trial.layout.EnvFile), 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestSelfCheckRefusesAConfigurationItCannotRead(t *testing.T) {
 
 func TestSelfCheckWritesNothingAtAll(t *testing.T) {
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=https://mirror.example.internal/releases\n")
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=https://mirror.example.internal/releases\n")
 	before := entriesUnder(trial.t, trial.path(""))
 	if before == nil {
 		t.Fatal("the test root could not be listed")
@@ -165,7 +165,7 @@ func entriesUnder(t *testing.T, root string) []string {
 // its root-run programs come from.
 func TestRootDownloadsTakeTheProxyRootsConfigurationNames(t *testing.T) {
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=https://mirror.example.internal/releases\n" +
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=https://mirror.example.internal/releases\n" +
 		"HTTPS_PROXY=http://proxy.example.internal:3128\nNO_PROXY=10.0.0.0/8\n")
 	baseURL, proxy, err := rootConfiguration(trial.deps)
 	if err != nil {
@@ -186,7 +186,7 @@ func TestRootDownloadsTakeTheProxyRootsConfigurationNames(t *testing.T) {
 // the downloads go straight to the download service.
 func TestRootDownloadsGoDirectWithoutAProxy(t *testing.T) {
 	trial := newTestRoot(t)
-	trial.writeConfiguration("DISTRIBUTION_BASE_URL=https://mirror.example.internal/releases\n")
+	trial.writeConfiguration("SOFTWARE_RELEASE_URL=https://mirror.example.internal/releases\n")
 	_, proxy, err := rootConfiguration(trial.deps)
 	if err != nil {
 		t.Fatalf("rootConfiguration: %v", err)

@@ -65,6 +65,8 @@ from control_plane.smoke_tests import (
     start_smoke_test_runner,
 )
 from control_plane.management import start_snapshot_request_runner
+from control_plane.network_settings_api import network_settings_router
+from control_plane.network_settings_change import NetworkSettingsFollower
 from control_plane.node_liveness_series import start_node_liveness_series_runner
 from control_plane.catalog_sources import (
     router as model_catalogs_router,
@@ -72,7 +74,7 @@ from control_plane.catalog_sources import (
 from control_plane.catalog_files_api import router as catalog_files_router
 from control_plane.catalog_drafts_api import router as catalog_drafts_router
 from control_plane.agent_skills import router as agent_skills_router
-from control_plane.catalog_import import prepare_model_catalogs_at_start
+from control_plane.catalog_import import prepare_model_catalogs_at_start, run_first_import_retries
 from control_plane.catalog_update_checks import run_model_catalog_update_checks
 from control_plane.hardware_catalog import seed_hardware_catalog
 from control_plane.compute_device_processes import (
@@ -497,6 +499,7 @@ async def lifespan(application: FastAPI):
     package_store: PackageStore | None = None
     document_object_store: DocumentObjectStore | None = None
     model_catalog_seeding_task: asyncio.Task | None = None
+    model_catalog_first_import_task: asyncio.Task | None = None
     model_weight_upgrade_task: asyncio.Task | None = None
     host_ram_booking_fill_task: asyncio.Task | None = None
     hardware_catalog_seeding_task: asyncio.Task | None = None
@@ -543,6 +546,7 @@ async def lifespan(application: FastAPI):
     operator_action_series_writer: OperatorActionSeriesWriter | None = None
     cp_backend_instance_lease_task: asyncio.Task | None = None
     management_address_follower_task: asyncio.Task | None = None
+    network_settings_follower_task: asyncio.Task | None = None
     desired_state_forwarding_task: asyncio.Task | None = None
     socketio_tasks_started = False
     # The log ring starts filling before anything else in this lifespan can fail, so a
@@ -712,6 +716,11 @@ async def lifespan(application: FastAPI):
         # the catalog's row, where Configuration → Catalogs shows it.
         model_catalog_seeding_task = asyncio.create_task(
             prepare_model_catalogs_at_start(document_object_store)
+        )
+
+        # The first import of a catalog that failed is tried again on its own.
+        model_catalog_first_import_task = asyncio.create_task(
+            run_first_import_retries(document_object_store)
         )
 
         # The hardware catalog, from the directory that ships in this image, the
@@ -911,6 +920,9 @@ async def lifespan(application: FastAPI):
                 _announce_moved_management_address
             )
         )
+        network_settings_follower = NetworkSettingsFollower(session_factory)
+        application.state.network_settings_follower = network_settings_follower
+        network_settings_follower_task = asyncio.create_task(network_settings_follower.run())
         node_liveness_series_task = start_node_liveness_series_runner(session_factory)
 
         async def _connected_inference_node_count() -> int:
@@ -1050,6 +1062,9 @@ async def lifespan(application: FastAPI):
             # digest, so the next instance to start redoes it for free.
             model_catalog_seeding_task.cancel()
             await asyncio.gather(model_catalog_seeding_task, return_exceptions=True)
+        if model_catalog_first_import_task is not None:
+            model_catalog_first_import_task.cancel()
+            await asyncio.gather(model_catalog_first_import_task, return_exceptions=True)
         if alert_acknowledgement_task is not None:
             alert_acknowledgement_task.cancel()
             await asyncio.gather(alert_acknowledgement_task, return_exceptions=True)
@@ -1270,6 +1285,9 @@ async def lifespan(application: FastAPI):
         if cp_backend_instance_lease_task is not None:
             cp_backend_instance_lease_task.cancel()
             await asyncio.gather(cp_backend_instance_lease_task, return_exceptions=True)
+        if network_settings_follower_task is not None:
+            network_settings_follower_task.cancel()
+            await asyncio.gather(network_settings_follower_task, return_exceptions=True)
         if management_address_follower_task is not None:
             management_address_follower_task.cancel()
             await asyncio.gather(management_address_follower_task, return_exceptions=True)
@@ -1343,6 +1361,7 @@ fastapi_app.include_router(agent_skills_router)
 fastapi_app.include_router(deploy_profile_checks_router)
 fastapi_app.include_router(license_keys_router)
 fastapi_app.include_router(config_router)
+fastapi_app.include_router(network_settings_router)
 fastapi_app.include_router(gateway_router)
 fastapi_app.include_router(inference_nodes_router)
 fastapi_app.include_router(locations_router)

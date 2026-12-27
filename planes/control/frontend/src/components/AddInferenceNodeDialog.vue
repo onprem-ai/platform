@@ -51,6 +51,33 @@
             <CodeBlock :value="commandText" :line-numbers="false" />
           </div>
 
+          <div class="flex items-start justify-between gap-4 rounded-md border p-3">
+            <div class="space-y-1">
+              <Label for="join-command-outbound-proxy" class="text-xs font-medium">
+                Use the control plane's outbound proxy
+              </Label>
+              <p class="text-xs leading-relaxed text-muted-foreground">
+                For a machine behind the same proxy: the first line sets the proxy, and the
+                installer saves it. Replace &lt;user&gt; and &lt;password&gt;, when the
+                proxy asks for them. For another proxy, change the line.
+              </p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <InfoHint
+                v-if="proxyDisabledReason !== null"
+                data-testid="join-command-outbound-proxy-why"
+                :text="proxyDisabledReason"
+              />
+              <Switch
+                id="join-command-outbound-proxy"
+                :model-value="throughProxy"
+                :disabled="proxyDisabledReason !== null"
+                data-testid="join-command-outbound-proxy"
+                @update:model-value="(chosen: boolean) => { proxyChosen = chosen }"
+              />
+            </div>
+          </div>
+
           <p class="text-xs leading-relaxed text-muted-foreground" data-testid="join-token-validity">
             {{ validityText }}
           </p>
@@ -99,6 +126,9 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Copy, Info, RefreshCw } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
+import InfoHint from '@/components/InfoHint.vue'
 import {
   Dialog,
   DialogContent,
@@ -154,13 +184,31 @@ const description = computed(() =>
       + 'page as soon as it is connected.',
 )
 
+// On by default where the control plane has a proxy: a machine in the same network
+// usually needs it too, and the plain command is one click away.
+const proxyChosen = ref(true)
+
+const proxyDisabledReason = computed<string | null>(() => {
+  if (addingBack.value) return 'This inference node keeps the outbound proxy saved on its machine.'
+  if (loading.value) return 'The join token is still being created.'
+  if (joinToken.value === null) return 'There is no command: the control plane did not create a join token.'
+  if (joinToken.value.install_command_with_outbound_proxy === null) {
+    return 'This control plane has no outbound proxy.'
+  }
+  return null
+})
+
+const throughProxy = computed(() => proxyDisabledReason.value === null && proxyChosen.value)
+
 const commandNoun = computed(() => (addingBack.value ? 'connect command' : 'install command'))
 const commandHeading = computed(() =>
   addingBack.value ? 'Connect the removed inference node' : 'Install on the new inference node',
 )
 const commandExplanation = computed(() =>
   addingBack.value
-    ? 'It needs root on that machine and uses the inference node software already installed there.'
+    ? 'It needs root on that machine and uses the inference node software already installed there. '
+      + 'Software before release 5.11 knows the first option as --control-plane-gateway-address: '
+      + 'write that name in its place.'
     : 'It asks for sudo once on that machine, for the steps that need root, and installs the latest release as a service.',
 )
 
@@ -174,7 +222,10 @@ const commandText = computed(() => {
     return `The join token in this ${commandNoun.value} expired at ${formatTime(joinToken.value.expires_at)}. `
       + 'Generate a new token to get a new command.'
   }
-  return addingBack.value ? joinToken.value.connect_command : joinToken.value.install_command
+  if (addingBack.value) return joinToken.value.connect_command
+  return throughProxy.value && joinToken.value.install_command_with_outbound_proxy !== null
+    ? joinToken.value.install_command_with_outbound_proxy
+    : joinToken.value.install_command
 })
 
 const validityText = computed(() => {

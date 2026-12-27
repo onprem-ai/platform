@@ -450,19 +450,14 @@ class ControlPlaneSettingsRow(Base):
     lifecycle_manager_offer_suffix: Mapped[str] = mapped_column(
         String(32), nullable=False, default=""
     )
-    # The two base URLs clients use to reach the API gateway. The public one is an
-    # operator statement, and stays one: an address behind DNS, TLS termination, or
-    # port forwarding is a decision, not a fact this control plane could measure.
+    # The three columns that control_plane_nodes.api_address replaced (migration 0141):
+    # the API's address is a setting of each machine's config file. They stay for two
+    # readers: the previous release, which can still serve during an update, and the
+    # update of each machine, which takes that machine's address from here into its
+    # config file (control_plane.addresses_for_config_file). No other code of this
+    # release reads or writes them, and a later release removes them.
     api_gateway_public_base_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
-    # The LAN one is that same manual statement when the mode below is 'manual'.
-    # In 'automatic' mode it is unused (kept NULL): the URL is the inference port on
-    # this machine's own network address, which the machine-address-detector service
-    # detects (control_plane.machine_addresses), verified against the API gateway's
-    # health check. Never the address a browser opened the page on: the admin UI may
-    # be reached under a public name that is no LAN address at all.
     api_gateway_lan_base_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
-    # How the LAN URL is determined: 'automatic' (detected from this machine's network
-    # address) or 'manual' (the stored statement above).
     api_gateway_lan_base_url_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="automatic"
     )
@@ -559,7 +554,7 @@ class ControlPlaneSettingsRow(Base):
     )
     # The lowest TLS version the edge accepts on each of its two ports, "1.2" or "1.3";
     # NULL means the default of 1.2. Inference nodes speak TLS 1.3 whatever this says.
-    # MINIMUM_TLS_VERSION_INFERENCE_PORT and MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT in
+    # API_MINIMUM_TLS_VERSION and ADMIN_MINIMUM_TLS_VERSION in
     # the deployment override them (control_plane.edge_tls_policy).
     inference_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
     control_plane_port_minimum_tls_version: Mapped[str | None] = mapped_column(String(3))
@@ -798,29 +793,51 @@ def machine_location_check_constraints(table_name: str) -> tuple[CheckConstraint
 
 
 class ControlPlaneNodeRow(MachineLocationColumns, Base):
-    """One control-plane machine: its identity, and the address inference nodes dial
-    it by.
+    """One control-plane machine: its identity, and its addresses and ports as the
+    machine itself reports them.
 
-    Each machine has its own control-plane address for inference nodes
-    (control_plane.control_plane_address): ``control_plane_address_mode`` says how it
-    is determined, 'automatic' (the LAN address this machine's
-    machine-address-detector service detected; ``control_plane_address`` stays NULL)
-    or 'manual' (the operator's address in ``control_plane_address``, edited under
-    Configuration → Network → Inference node endpoints, or the installation-time seed
-    CONTROL_PLANE_ADDRESS, adopted when the row is created). The address in effect
-    becomes this machine's endpoint row on the topology (``control_plane_endpoints``).
+    The home of a machine's addresses and ports is its config file
+    (/etc/onprem-ai/control-plane/config.env). The machine writes the ones it runs with
+    into this row at every start, so any control-plane backend instance can show every
+    machine's; nothing else writes them (control_plane.control_plane_address):
 
-    The ``lan_address_*`` columns are what this machine's own detector last answered,
-    reported by the machine itself at registration and every heartbeat, so any
-    control-plane backend instance can show every machine's detected address: the file
-    the detector writes is readable only on its own machine. They are a report echo,
-    never the address in effect by themselves.
+    - ``control_plane_address``: the address inference nodes dial the machine by, its
+      setting NODE_CONNECT_ADDRESS. ``control_plane_address_mode`` is 'manual' with it,
+      and 'automatic' without: the nodes then dial ``lan_address_detected``. The
+      address in effect becomes the machine's endpoint row on the topology
+      (``control_plane_endpoints``).
+    - ``api_address`` and ``admin_address``: its settings API_ADDRESS and ADMIN_ADDRESS,
+      NULL when they are not set.
+    - ``api_https_port`` and ``admin_https_port``: its published ports, and
+      ``node_connect_https_port``: the port inference nodes dial, the API port when they
+      have none of their own. NULL until the machine started with a release that reports
+      them.
+
+    ``lan_address_*`` and ``other_lan_addresses_detected`` are what the machine's own
+    detector last answered, reported at registration and at every heartbeat: the file
+    the detector writes is readable only on its own machine. ``api_http_port`` is
+    reported with them: the port the API answers on over plain HTTP, NULL while the
+    machine allows only HTTPS.
 
     ``observed_public_address`` is the address the license server saw for this
     machine's outbound traffic, asked by the machine's control-plane backend instances
     at start and every 15 minutes (``control_plane.public_address``), with the time the
     answer arrived: the same two columns ``inference_nodes`` has. Where the machine is
     (``MachineLocationColumns``) is looked up from it.
+
+    ``config_file_*`` and ``previous_admin_https_port`` are what onprem-ai-ctl on the
+    machine last said of the config file: the lines for the addresses and ports (NAME=value;
+    NULL without a file), its mistakes, and the names of the settings that somebody edited
+    and did not apply. They are only shown; nothing runs by them.
+
+    ``settings_change_*`` is the last change of the addresses and ports asked for in the UI,
+    the API or MCP, and what became of it (``control_plane.network_settings_change``). These
+    columns are the request and its outcome, never the settings in effect: the machine
+    writes the values into its config file. ``settings_change_state``: 'requested' = the
+    machine did not begin, 'applying' = its services restart, 'applied' = in effect,
+    'refused' = nothing was changed, 'taken-back' = the control plane was not healthy with
+    it, and settings and config file are as before, 'not-taken' = the machine did not react,
+    and nothing was changed.
     """
 
     __tablename__ = "control_plane_nodes"
@@ -834,6 +851,11 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
         CheckConstraint(
             "control_plane_address_mode = 'manual' OR control_plane_address IS NULL",
             name="ck_control_plane_nodes_cp_address_manual",
+        ),
+        CheckConstraint(
+            "settings_change_state IN ('requested', 'applying', 'applied', 'refused', "
+            "'taken-back', 'not-taken')",
+            name="ck_control_plane_nodes_settings_change_state",
         ),
         *machine_location_check_constraints("control_plane_nodes"),
     )
@@ -853,12 +875,55 @@ class ControlPlaneNodeRow(MachineLocationColumns, Base):
     lan_address_detection_unavailable_reason: Mapped[str | None] = mapped_column(Text)
     # When the machine last reported its detection; NULL before it ever did.
     lan_address_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The IP addresses of the machine's other network interfaces, beside
+    # lan_address_detected (the one of its default route); NULL until the machine
+    # reported with a release that knows them.
+    other_lan_addresses_detected: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    api_address: Mapped[str | None] = mapped_column(String(255))
+    api_https_port: Mapped[int | None] = mapped_column(Integer)
+    api_http_port: Mapped[int | None] = mapped_column(Integer)
+    node_connect_https_port: Mapped[int | None] = mapped_column(Integer)
+    admin_address: Mapped[str | None] = mapped_column(String(255))
+    admin_https_port: Mapped[int | None] = mapped_column(Integer)
     # The address the license server saw for this machine's outbound traffic, and when
     # the answer arrived; NULL until one did (an air-gapped machine never has one).
     observed_public_address: Mapped[str | None] = mapped_column(String(64))
     observed_public_address_observed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
     )
+    config_file_reported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    config_file_lines: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    config_file_mistakes: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    config_file_edits_not_applied: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    # Open beside admin_https_port until somebody signed in on that; NULL when none is.
+    previous_admin_https_port: Mapped[int | None] = mapped_column(Integer)
+    # Open until every inference node uses node_connect_https_port; NULL when none is.
+    previous_node_connect_https_port: Mapped[int | None] = mapped_column(Integer)
+    # The same id on every machine the change was asked for.
+    settings_change_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    settings_change_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    # NAME=value; no value gives the setting its default.
+    settings_change_lines: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    # The names of config_file_edits_not_applied that the user agreed to apply too.
+    settings_change_also_apply_edits: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text()).with_variant(JSON(none_as_null=True), "sqlite")
+    )
+    settings_change_state: Mapped[str | None] = mapped_column(String(16))
+    settings_change_message: Mapped[str | None] = mapped_column(Text)
+    settings_change_error_report_id: Mapped[str | None] = mapped_column(String(64))
+    settings_change_ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class ControlPlaneTopologyRow(Base):

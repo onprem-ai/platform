@@ -29,8 +29,8 @@ Two published ports, each changeable:
 
 | Setting | Default | Carries | The edge proxy (nginx) |
 |---|---|---|---|
-| Inference port | 443 | The LLM inference API (OpenAI and Anthropic compatible), and every inference node connection: joining, management stream, file transfer, leaving, inference API tunnel, metrics writes | Decrypts the outer TLS and routes by path (R5) |
-| Control plane port | 3443 | Admin UI, the control-plane API, MCP | Decrypts (HTTPS) |
+| Inference port (`API_HTTPS_PORT`) | 443 | The LLM inference API (OpenAI and Anthropic compatible), and, without a port of their own, every inference node connection: joining, management stream, file transfer, leaving, inference API tunnel, metrics writes | Decrypts the outer TLS and routes by path (R5) |
+| Control plane port (`ADMIN_HTTPS_PORT`) | 3443 | Admin UI, the control-plane API, MCP | Decrypts (HTTPS) |
 
 - Telling the connections on the inference port apart works with plain IPs (R1): the
   edge proxy decrypts every connection and routes each request by its path, which
@@ -40,9 +40,28 @@ Two published ports, each changeable:
   the inference API, and so it can be firewalled to admin networks alone.
 - Port 8450 is not reused: it is the inference API's port today, and reusing it for the
   control plane would silently change what existing client URLs reach.
+- **Inference nodes can have a port of their own** (`NODE_CONNECT_HTTPS_PORT`; without
+  it they use the inference port). It is a third published port that carries their
+  connections and no inference API, and the inference port then refuses them. An operator
+  can so open the two to different networks. It works with plain IPs like the inference
+  port (R1): the port tells them apart, never a name.
+- **While the control plane port changes through the web UI or MCP, the previous one stays
+  open** until somebody signed in on the new one, so a firewall that blocks the new port locks
+  nobody out.
+- **While the port for inference nodes changes, the previous one stays open** until every
+  inference node uses the new one
+  ([`control-plane-address.md`](control-plane-address.md), The previous port stays open
+  during the change).
+- **The API can answer over plain HTTP too** (`API_TLS_MODE=allow-http`, port
+  `API_HTTP_PORT`, 80 by default), for API clients that cannot use HTTPS. It is off by
+  default, and the port number alone never opens it. The port carries the inference API
+  and nothing else: no inference node connection (R8), nothing of the control plane port,
+  and no redirect to HTTPS, because a client has sent its key and its prompt before it
+  reads one. A service of its own publishes it, so that opening, changing or closing it
+  restarts nothing an inference node is connected through.
 - Nothing else is published.
 
-### Every connection on the two ports
+### Every connection on the ports
 
 | Port | Traffic | Path (prefix) | Goes to |
 |---|---|---|---|
@@ -53,8 +72,8 @@ Two published ports, each changeable:
 | 3443 | MCP | `/mcp` and `/mcp/flat` (exact, no trailing slash) | Control plane |
 | 3443 | Socket.IO | `/socket.io/` | Control plane |
 
-The edge proxy decrypts the outer TLS of every connection on both ports and asks for no
-client certificate on either. An inference node's identity travels inside its
+The edge proxy decrypts the outer TLS of every connection on these ports and asks for no
+client certificate on any of them. An inference node's identity travels inside its
 connection: the inference node transport ([inference-node-transport.md](inference-node-transport.md))
 carries a second, inner TLS 1.3 session from the node to the transport endpoint, with
 the node's certificate, which the edge proxy cannot see. The endpoint verifies that
@@ -82,7 +101,7 @@ and only the endpoint and the edge proxy reach the services.
 - Works through NAT, corporate firewalls that allow only outbound 443, 5G and satellite
   links.
 - Works through forward proxies: `HTTPS_PROXY` and `NO_PROXY` in the node's
-  configuration file (written by `onprem-ai-node install --outbound-proxy-url --outbound-proxy-exceptions`).
+  configuration file (a first install saves them from the shell).
 - Works through proxies that decrypt and inspect TLS and speak only HTTP/1.1, without
   the site exempting anything: the inference node transport carries every connection
   in a WebSocket with its own TLS inside, which such a proxy passes on but cannot read.
@@ -113,12 +132,12 @@ and only the endpoint and the edge proxy reach the services.
 - A virtual IP or an external load balancer is optional, added by an operator as one
   more address; nothing depends on it.
 - Each machine announces its own address for inference nodes: detected on the machine
-  (its LAN address) or set by the operator for that machine, under Configuration,
-  Network, Inference node endpoints. The topology therefore holds one address per
-  machine, and an inference node connects through any of them. The API gateway's public
-  base URL is for API clients and is never an address for inference nodes.
+  (its LAN address) or set by the operator in that machine's config file
+  (`NODE_CONNECT_ADDRESS`). The topology therefore holds one address per machine, and an
+  inference node connects through any of them. `API_ADDRESS` is for API clients and is
+  never an address for inference nodes.
 - The install command names every machine's address, comma-separated
-  (`--control-plane-gateway-address 10.0.0.5,10.0.0.6:8443,[fd00::10]`); one is enough
+  (`--control-plane-addresses 10.0.0.5,10.0.0.6:8443,[fd00::10]`); one is enough
   to join, every address is more robust when a machine is down at install time. The
   inference node checks each address against the root the command pins before it
   joins, and refuses an address of a different control plane.
@@ -153,8 +172,8 @@ and only the endpoint and the edge proxy reach the services.
   the lowest TLS version is a per-port setting: TLS 1.2 by default, so a proxy or SDK
   that cannot speak TLS 1.3 connects (TLS 1.2 limited to forward-secret AEAD suites),
   or TLS 1.3 only. A client that can speak TLS 1.3 negotiates it either way. Set under
-  Configuration, Security, or by `MINIMUM_TLS_VERSION_INFERENCE_PORT` and
-  `MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT` in the deployment; inference nodes refuse
+  Configuration, Security, or by `API_MINIMUM_TLS_VERSION` and
+  `ADMIN_MINIMUM_TLS_VERSION` in the config file; inference nodes refuse
   anything below TLS 1.3 themselves, so the setting never weakens their connections.
 
 ## R9. Joining with a join token
@@ -203,15 +222,14 @@ and only the endpoint and the edge proxy reach the services.
   each connection, still encrypted, by its TLS server name to the control plane that
   name belongs to. The router never decrypts; each control plane's edge proxy does
   (R5). Behind such a router every control plane is reached by its DNS name.
-- One setting per port in the operator's `.env`, both empty by default and passed
-  through by both compose files, names the router: `TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT`
-  for the inference port and `TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT` for the control
-  plane port (IP addresses or CIDR ranges). Set, every connection on that port must open
-  with a PROXY protocol header (so it must arrive through the router), and the original
-  client address in that header is believed only from the listed addresses; the control
-  plane and the API gateway then see the real client address. Empty, that port takes no
-  PROXY protocol header and the client address is the connection's. The ports stay the
-  same either way.
+- One setting per port in the config file, both empty by default, names the router:
+  `API_TRUSTED_PROXY_ADDRESSES` for the inference port and a separate port for inference
+  nodes, and `ADMIN_TRUSTED_PROXY_ADDRESSES` for the control plane port (IP addresses or CIDR
+  ranges). Set, every connection on that port must open with a PROXY protocol header (so
+  it must arrive through the router), and the original client address in that header is
+  believed only from the listed addresses; the control plane and the API gateway then
+  see the real client address. Empty, that port takes no PROXY protocol header and the
+  client address is the connection's. The ports stay the same either way.
 - One setting per port, because a router may front one port and not the other (the
   inference API public behind it, the admin UI reached directly). A port cannot take the
   header from some connections and not from others: nginx expects it on every connection
@@ -223,36 +241,39 @@ and only the endpoint and the edge proxy reach the services.
 
 ## Where each requirement stands
 
-- **Built on the control plane:** the two ports (R2; `INFERENCE_PORT`, `CONTROL_PLANE_PORT`,
-  settings of `/etc/onprem-ai/control-plane/config.env`, and the render
-  gate refuses any other published port), TLS termination and routing by path on the
-  inference port, the inference node transport endpoint and its certificate check (R2,
-  R5), the shared-router
-  switch (R12), one site per port (R3, asserted by `dev/gates.sh control-plane-edge` and the
-  frontend's `edgeRouting.test.ts`), TLS 1.3 with X25519MLKEM768 at the edge and each port's minimum TLS version (R8), and
-  certificates naming every IP address of the machine (R1): the `machine-address-detector`
-  service detects the machine's addresses at runtime, on the machine, and writes them to
-  the `machine-addresses` volume, and the certificate writer
-  (`control_plane/edge_certificate_writer.py`) issues the edge's certificates for them and
-  follows them when they change;
-  DNS names stay optional (R1): an administrator adds one, or a virtual IP, under
-  Configuration → Security → Certificates, Edit names. Each machine's address for
-  inference nodes is its own setting (`control_plane_nodes`), and each machine announces
-  its own address on its inference port in the topology (R6); the install command names
-  every machine's address, the port only when it is not 443, an IPv6 address bracketed.
-  A changed address is announced beside the previous one, and both are in that
-  machine's certificates, until every inference node that is not removed reports it
-  reaches the new one; with no inference node registered the previous one is retired at
-  once ([`control-plane-address.md`](control-plane-address.md)). The edge is
-  `planes/control/frontend/edge/nginx.conf`, the same in development and production (R7).
-  The control plane's own outbound connections take the forward proxy that the settings
-  `HTTPS_PROXY` and `NO_PROXY` of `/etc/onprem-ai/control-plane/config.env` name.
-  `onprem-ai-ctl install` saves them in `.env`, kept for every later run and update: the
-  compose file passes the settings to every service that connects outside the machine
-  (the control plane, the API gateway, the update-sidecar, every update-job container;
-  `x-outbound-proxy-environment` in `planes/control/deploy/compose.template.yaml`), and
-  `onprem-ai-ctl install` reads them from `config.env` for its own downloads (from
-  `.env` on a machine without that file), and `onprem-ai-ctl update` from `.env`. The
+- **Built on the control plane:** the ports (R2; `API_HTTPS_PORT`, `ADMIN_HTTPS_PORT` and
+  the optional `NODE_CONNECT_HTTPS_PORT`, settings of
+  `/etc/onprem-ai/control-plane/config.env`, and the render gate refuses any other
+  published port), TLS termination and routing by path on
+  the inference port, the inference node transport endpoint and its certificate check
+  (R2, R5), the shared-router switch (R12), one site per port (R3, asserted by
+  `dev/gates.sh control-plane-edge` and the frontend's `edgeRouting.test.ts`), TLS 1.3
+  with X25519MLKEM768 at the edge and each port's minimum TLS version (R8), and
+  certificates naming every IP address of the machine (R1): the
+  `machine-address-detector` service detects the machine's addresses at runtime, on the
+  machine, and writes them to the `machine-addresses` volume, and the certificate writer
+  (`control_plane/edge_certificate_writer.py`) issues the edge's certificates for them
+  and follows them when they change; DNS names stay optional (R1): an administrator adds
+  one, or a virtual IP, under Configuration → Security → Certificates, Edit names. Each
+  machine's address and port for inference nodes are its own settings
+  (`NODE_CONNECT_ADDRESS`, `NODE_CONNECT_HTTPS_PORT`), and each machine announces its own
+  in the topology (R6); the
+  install command names every machine's address, the port only when it is not 443, an
+  IPv6 address bracketed. A changed address or port is announced beside the previous one,
+  both addresses are in that machine's certificates and both ports are open, until every
+  inference node that is not
+  removed reports it reaches the new one; with no inference node registered the previous
+  one is retired at once ([`control-plane-address.md`](control-plane-address.md)). The
+  edge is `planes/control/frontend/edge/nginx.conf`, the same in development and
+  production (R7). The control plane's own outbound connections take the forward proxy
+  that the settings `HTTPS_PROXY` and `NO_PROXY` of
+  `/etc/onprem-ai/control-plane/config.env` name. Every install, start and
+  `onprem-ai-ctl config apply` writes them into the generated `config.generated.env`. The
+  compose file passes them to every service that connects outside the machine (the control
+  plane, the API gateway, the catalog git server, Alertmanager, the update-sidecar, every
+  update-job container; `x-outbound-proxy-environment` in
+  `planes/control/deploy/compose.template.yaml`), and `onprem-ai-ctl` takes them for its
+  own downloads: an install from `config.env`, an update from the settings in effect. The
   control-plane backend's outbound HTTP clients build through one factory
   (`control_plane/outbound_http.py`): `external_http_client` takes the proxy for
   destinations outside the machine, `internal_service_http_client` ignores it
@@ -261,13 +282,14 @@ and only the endpoint and the edge proxy reach the services.
   tested by one request to the software release URL before the install saves it, with
   the machine's own trust store and the operator's certificate authorities from
   `trusted-certificate-authorities/` trusted in addition to the public roots (every
-  control-plane container trusts the
-  same set through the shared bundle `trusted-certificate-authorities-bundle-writer`
-  publishes at each start, which the images' `SSL_CERT_FILE` names); the proxy's password is redacted in every
-  output and error report. The Configuration page's Outbound proxy card and
-  `onprem-ai-ctl doctor` show the saved settings and check the connections through
-  them. Container image pulls go through the container engine, whose own proxy settings
-  apply.
+  control-plane container trusts the same set through the shared bundle
+  `trusted-certificate-authorities-bundle-writer` publishes at each start, which the
+  images' `SSL_CERT_FILE` names); the proxy's password is redacted in every output and
+  error report. The Configuration page's Outbound proxy card and `onprem-ai-ctl doctor`
+  show the saved settings and check the connections through them. Container image pulls
+  go through the container engine, whose own proxy settings apply; both planes compare
+  them with the platform's before a first install downloads its images
+  (`planes/inference/container-admission-control/enginesetup`).
 - **Built on the inference node:** every connection (joining, management stream, file
   transfer, leaving, inference API tunnel, metrics writes) dials the control-plane machine
   the management stream is connected to, on its inference port, sending that machine's
@@ -281,7 +303,9 @@ and only the endpoint and the edge proxy reach the services.
   (`internal/telemetry`); both long-lived streams send the 3-second heartbeat (R5). Every
   outbound connection takes the forward proxy the node's configuration file names (R4;
   `HTTPS_PROXY` or `https_proxy`, `NO_PROXY` or `no_proxy`, read by Go's own rules, so
-  loopback addresses never take it; `internal/outboundproxy`): the transport dials
+  loopback addresses never take it; `internal/outboundproxy`). A first install saves the
+  shell's variables there; from then on the file alone counts, for the service and every
+  command. The transport dials
   through an HTTP CONNECT tunnel of the node's own dialer, with both TLS layers inside
   it; the HTTP downloads (software updates, model weights through signed URLs, the
   license server's address check) configure their transports with it. A proxy that

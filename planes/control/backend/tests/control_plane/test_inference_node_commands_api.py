@@ -23,7 +23,6 @@ from control_plane.models import (
     ControlPlaneAuditLogRow,
     ControlPlaneEndpointRow,
     ControlPlaneNodeRow,
-    ControlPlaneSettingsRow,
     InferenceNodeJoinTokenRow,
     InferenceNodeRow,
     IssuedCertificateRow,
@@ -182,6 +181,15 @@ async def _create_join_token(http_client: AsyncClient):
     )
 
 
+def _set_proxy(monkeypatch: pytest.MonkeyPatch, **variables: str) -> None:
+    """Exactly these proxy variables in this process's environment, in either case."""
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+
+
 async def _register_this_machine(join_token_sessions) -> None:
     """This machine registers as a control-plane backend instance does at start: it
     reports what its detector's file names into its own row."""
@@ -264,12 +272,52 @@ class TestJoinTokens:
         token, fingerprint = payload["join_token"], payload["ca_sha256"]
         assert payload["install_command"] == (
             "curl -fsSL https://get.onprem.ai/node | sh -s -- "
-            f"{_RELEASE_OPTION}--control-plane-gateway-address {address} "
+            f"{_RELEASE_OPTION}--control-plane-addresses {address} "
             f"--control-plane-root-certificate-sha256 {fingerprint} --join-token {token}"
         )
         assert payload["connect_command"] == (
-            f"sudo onprem-ai-node connect --control-plane-gateway-address {address} "
+            f"sudo onprem-ai-node connect --control-plane-addresses {address} "
             f"--control-plane-root-certificate-sha256 {fingerprint} --join-token {token}"
+        )
+
+    async def test_the_install_command_names_the_control_planes_outbound_proxy(
+        self,
+        client: tuple[AsyncClient, uuid.UUID, AsyncMock],
+        join_token_sessions,
+        machine_addresses_file,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The proxy and its exceptions are exported in a line before the command, so
+        curl and the installer both use them; the sign-in is a placeholder. The names the
+        stack adds to the exceptions stay out, and the plain command stays as it is."""
+        http_client, _node_id, _service = client
+        machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
+        await _register_this_machine(join_token_sessions)
+        _set_proxy(monkeypatch)
+
+        without_proxy = (await _create_join_token(http_client)).json()
+        assert without_proxy["install_command_with_outbound_proxy"] is None
+
+        _set_proxy(
+            monkeypatch,
+            HTTPS_PROXY="http://___probe___user:___probe___p@ss@proxy.example.test:3128",
+            NO_PROXY="192.0.2.0/24, .example.test,localhost,postgres",
+        )
+        response = await _create_join_token(http_client)
+        payload = response.json()
+        assert payload["install_command_with_outbound_proxy"] == (
+            "export HTTPS_PROXY='http://<user>:<password>@proxy.example.test:3128' "
+            "NO_PROXY=192.0.2.0/24,.example.test\n" + payload["install_command"]
+        )
+        assert "PROXY" not in payload["install_command"]
+        assert "PROXY" not in payload["connect_command"]
+        assert "___probe___" not in response.text
+
+        _set_proxy(monkeypatch, ALL_PROXY="http://proxy.example.test:3128")
+        payload = (await _create_join_token(http_client)).json()
+        assert payload["install_command_with_outbound_proxy"] == (
+            "export HTTPS_PROXY=http://proxy.example.test:3128 "
+            "HTTP_PROXY=http://proxy.example.test:3128\n" + payload["install_command"]
         )
 
     async def test_every_machines_address_is_named_this_machine_first(
@@ -295,28 +343,21 @@ class TestJoinTokens:
             for address in payload["management_addresses"]
         ] == [("cp-1", "192.0.2.240"), ("a-cp-0", "192.0.2.239"), ("cp-2", "[fd00::241]:8443")]
         dialled = "'192.0.2.240,192.0.2.239,[fd00::241]:8443'"
-        assert f"--control-plane-gateway-address {dialled} " in payload["install_command"]
-        assert f"--control-plane-gateway-address {dialled} " in payload["connect_command"]
+        assert f"--control-plane-addresses {dialled} " in payload["install_command"]
+        assert f"--control-plane-addresses {dialled} " in payload["connect_command"]
 
-    async def test_a_public_url_is_never_an_address_in_the_commands(
+    async def test_the_apis_address_is_never_an_address_in_the_commands(
         self,
         client: tuple[AsyncClient, uuid.UUID, AsyncMock],
         join_token_sessions,
+        monkeypatch: pytest.MonkeyPatch,
         machine_addresses_file,
     ) -> None:
+        """API_ADDRESS is for API clients; inference nodes have a setting of their own."""
         http_client, _node_id, _service = client
         machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
+        monkeypatch.setattr(settings, "api_address", "api.example.test")
         await _register_this_machine(join_token_sessions)
-        async with join_token_sessions() as database_session:
-            database_session.add(
-                ControlPlaneSettingsRow(
-                    singleton_key=1,
-                    timezone="UTC",
-                    api_gateway_lan_base_url_mode="automatic",
-                    api_gateway_public_base_url="https://api.example.test/gateway",
-                )
-            )
-            await database_session.commit()
 
         response = await _create_join_token(http_client)
 
@@ -324,23 +365,17 @@ class TestJoinTokens:
         assert "api.example.test" not in response.text
         assert response.json()["management_addresses"][0]["management_address"] == "192.0.2.240"
 
-    async def test_a_manual_address_wins_over_the_detected_one(
+    async def test_a_chosen_address_wins_over_the_detected_one(
         self,
         client: tuple[AsyncClient, uuid.UUID, AsyncMock],
         join_token_sessions,
+        monkeypatch: pytest.MonkeyPatch,
         machine_addresses_file,
     ) -> None:
         http_client, _node_id, _service = client
         machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
+        monkeypatch.setattr(settings, "node_connect_address", "cp.example.com")
         await _register_this_machine(join_token_sessions)
-
-        stored = await http_client.put(
-            "/api/config/inference-node-endpoints",
-            json=_this_machine_body(
-                control_plane_address_mode="manual", control_plane_address="cp.example.com"
-            ),
-        )
-        assert stored.status_code == 200, stored.text
 
         response = await _create_join_token(http_client)
 
@@ -427,31 +462,9 @@ class TestJoinTokens:
 
         assert response.status_code == 409, response.text
         detail = response.json()["detail"]
-        assert "Configuration → Network → Inference node endpoints" in detail
+        assert "NODE_CONNECT_ADDRESS" in detail
+        assert "sudo onprem-ai-ctl config apply" in detail
         assert BROWSER_HOST not in detail
-
-    async def test_manual_mode_without_an_address_refuses_with_the_way_out(
-        self,
-        client: tuple[AsyncClient, uuid.UUID, AsyncMock],
-        join_token_sessions,
-        machine_addresses_file,
-    ) -> None:
-        http_client, _node_id, _service = client
-        machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
-        await _register_this_machine(join_token_sessions)
-        switched = await http_client.put(
-            "/api/config/inference-node-endpoints",
-            json=_this_machine_body(control_plane_address_mode="manual"),
-        )
-        assert switched.status_code == 200, switched.text
-
-        response = await _create_join_token(http_client)
-
-        assert response.status_code == 409, response.text
-        detail = response.json()["detail"]
-        assert "Configuration → Network → Inference node endpoints" in detail
-        assert "address for inference nodes" in detail
-        assert "192.0.2.240" not in detail
 
     async def test_an_inference_port_other_than_443_is_named_in_the_commands(
         self,
@@ -461,7 +474,7 @@ class TestJoinTokens:
         machine_addresses_file,
     ) -> None:
         http_client, _node_id, _service = client
-        monkeypatch.setattr(settings, "inference_port", 8444)
+        monkeypatch.setattr(settings, "api_https_port", 8444)
         machine_addresses_file.write("fd00::10", ["fd00::10"])
         await _register_this_machine(join_token_sessions)
 
@@ -470,8 +483,8 @@ class TestJoinTokens:
         assert response.status_code == 200, response.text
         payload = response.json()
         assert payload["management_addresses"][0]["management_address"] == "[fd00::10]:8444"
-        assert "--control-plane-gateway-address '[fd00::10]:8444'" in payload["install_command"]
-        assert "--control-plane-gateway-address '[fd00::10]:8444'" in payload["connect_command"]
+        assert "--control-plane-addresses '[fd00::10]:8444'" in payload["install_command"]
+        assert "--control-plane-addresses '[fd00::10]:8444'" in payload["connect_command"]
 
     async def test_the_commands_quote_every_value(
         self,
@@ -483,7 +496,7 @@ class TestJoinTokens:
         http_client, _node_id, _service = client
         machine_addresses_file.write("192.0.2.240", ["192.0.2.240"])
         await _register_this_machine(join_token_sessions)
-        monkeypatch.setattr(settings, "distribution_base_url", "https://mirror.example/a b")
+        monkeypatch.setattr(settings, "software_release_url", "https://mirror.example/a b")
 
         payload = (await _create_join_token(http_client)).json()
 
@@ -491,7 +504,7 @@ class TestJoinTokens:
         # plane downloads from is named for every download after the start.
         assert payload["install_command"].startswith(
             "curl -fsSL https://get.onprem.ai/node | sh -s -- "
-            f"{_RELEASE_OPTION}--software-release-url 'https://mirror.example/a b' --control-plane-gateway-address "
+            f"{_RELEASE_OPTION}--software-release-url 'https://mirror.example/a b' --control-plane-addresses "
         )
 
 

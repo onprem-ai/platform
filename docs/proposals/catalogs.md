@@ -384,9 +384,7 @@ are valid today.
 ## The cold reads
 
 Run per [`CLAUDE.md`](../../CLAUDE.md) ("the cold-read test for every interface"), each
-by a fresh agent shown only the excerpt. The excerpts are quoted as they were read; the
-commands are now `onprem-ai-ctl catalog push` and `pull`, and their flags and parameters
-are named in [`cli-names.md`](cli-names.md).
+by a fresh agent shown only the excerpt. The excerpts are quoted as they were read.
 
 | Excerpt | Reading | Verdict and change |
 |---|---|---|

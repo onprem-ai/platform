@@ -5,14 +5,14 @@
       <select
         id="playground-endpoint"
         class="h-8 rounded-md border border-input bg-background px-2 text-sm"
-        :value="selectedEndpointType ?? ''"
+        :value="selectedBaseUrl ?? ''"
         @change="onEndpointChange"
       >
         <option v-if="options.length === 0" value="" disabled>
-          No gateway URL configured
+          No API address
         </option>
-        <option v-for="option in options" :key="option.type" :value="option.type">
-          {{ option.label }}
+        <option v-for="option in options" :key="option.baseUrl" :value="option.baseUrl">
+          {{ option.baseUrl }} ({{ option.label }})
         </option>
       </select>
       <!-- Only when no endpoint is reachable: the page's own reason, which
@@ -113,19 +113,16 @@ import { Label } from '@/components/ui/label'
 import { useApiKeys } from '@/composables/useApiKeys'
 import { useAuthStore } from '@/stores/auth'
 import { showFailureToast } from '@/utils/error'
-import type {
-  PlaygroundGatewayEndpointOption,
-  PlaygroundGatewayEndpointType,
-} from '@/components/playground/playground-gateway-context'
+import type { PlaygroundGatewayEndpointOption } from '@/components/playground/playground-gateway-context'
 
 const props = defineProps<{
-  selectedEndpointType: PlaygroundGatewayEndpointType | null
+  selectedBaseUrl: string | null
   endpointOptions: PlaygroundGatewayEndpointOption[]
   configurationError: string | null
 }>()
 
 const emit = defineEmits<{
-  'update:selectedEndpointType': [value: PlaygroundGatewayEndpointType | null]
+  'update:selectedBaseUrl': [value: string | null]
   'update:pastedApiKey': [value: string]
 }>()
 
@@ -166,7 +163,7 @@ onMounted(async () => {
 
 function onEndpointChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value
-  emit('update:selectedEndpointType', value === '' ? null : (value as PlaygroundGatewayEndpointType))
+  emit('update:selectedBaseUrl', value === '' ? null : value)
 }
 
 function onKeyInput(event: Event): void {

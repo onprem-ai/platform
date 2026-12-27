@@ -30,6 +30,8 @@ import (
 // lines, occupied uids) and a scripted launchd/systemd, and it logs every
 // call so tests assert the sequence, never the timing.
 type fakeRunner struct {
+	// mainPID is the service's process as systemd names it; empty is none.
+	mainPID  string
 	mu       sync.Mutex
 	calls    []string
 	records  map[string][]string // dscl record path -> attribute lines
@@ -279,6 +281,9 @@ func (r *fakeRunner) Run(_ context.Context, name string, args ...string) (string
 				return "", nil
 			}
 			return "", errors.New("exit status 3")
+		}
+		if args[0] == "show" {
+			return r.mainPID, nil
 		}
 		if r.systemctlRefuses {
 			return "Failed to enable unit: Unit onprem-ai-inference-node.service does not exist.", errors.New("exit status 1")
@@ -746,12 +751,12 @@ func TestOwnershipChangeCarriesChownsOwnReason(t *testing.T) {
 
 func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-	applied, err := install.WriteConfiguration([]string{"cp.example.com:8451"}, "", ForwardProxy{})
+	applied, err := install.WriteConfiguration([]string{"cp.example.com:8451"}, "", nil)
 	if err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want applied", applied, err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
-	for _, want := range []string{"BOOTSTRAP_CONTROL_PLANE_ADDRESSES=cp.example.com:8451", "CONTAINER_ADMISSION_CONTROL_SOCKET_PATH=", "VMAGENT_EXECUTABLE=/opt/onprem-ai/inference-node/vmagent", "systemctl restart onprem-ai-inference-node",
+	for _, want := range []string{"CONTROL_PLANE_ADDRESSES=cp.example.com:8451", "CONTAINER_ADMISSION_CONTROL_SOCKET_PATH=", "VMAGENT_EXECUTABLE=/opt/onprem-ai/inference-node/vmagent", "sudo onprem-ai-node config apply",
 		"INFERENCE_NODE_CACHE_DIRECTORY=/var/cache/onprem-ai/inference-node", "MACHINE_IDENTITY_FILE=/run/onprem-ai/machine-identity.json"} {
 		if !strings.Contains(string(content), want) {
 			t.Fatalf("the configuration lacks %q:\n%s", want, content)
@@ -761,7 +766,7 @@ func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("configuration mode = %o, want 0600", info.Mode().Perm())
 	}
-	applied, err = install.WriteConfiguration(nil, "", ForwardProxy{})
+	applied, err = install.WriteConfiguration(nil, "", nil)
 	if err != nil || applied {
 		t.Fatalf("a second install without an address must keep the file as it is: %v, %v", applied, err)
 	}
@@ -777,17 +782,17 @@ func TestConfigurationIsWrittenOnceThenKept(t *testing.T) {
 func TestANewConfigurationGetsEveryAddressInTheGivenOrder(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	addresses := []string{"10.0.0.6:8443", "10.0.0.5:443", "[fd00::10]:443"}
-	if applied, err := install.WriteConfiguration(addresses, "", ForwardProxy{}); err != nil || !applied {
+	if applied, err := install.WriteConfiguration(addresses, "", nil); err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want applied", applied, err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
-	if !strings.Contains(string(content), "\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.6:8443,10.0.0.5:443,[fd00::10]:443\n") {
+	if !strings.Contains(string(content), "\nCONTROL_PLANE_ADDRESSES=10.0.0.6:8443,10.0.0.5:443,[fd00::10]:443\n") {
 		t.Fatalf("the configuration lacks every address in the given order:\n%s", content)
 	}
 }
 
 // TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress: an operator
-// who passes --control-plane-gateway-address over an installed node states where
+// who passes --control-plane-addresses over an installed node states where
 // it connects; the address in the file is replaced, every other value
 // stays, and the run says once what changed (#124: the run claimed the
 // address was applied, then kept the stale one, and the node retried a
@@ -798,19 +803,19 @@ func TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	earlier := "# kept\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=192.168.0.245:8451\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
+	earlier := "# kept\nCONTROL_PLANE_ADDRESSES=192.168.0.245:8451\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
 	if err := os.WriteFile(path, []byte(earlier), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
 	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	applied, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", ForwardProxy{})
+	applied, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", nil)
 	if err != nil || !applied {
 		t.Fatalf("WriteConfiguration = %v, %v; want the address applied", applied, err)
 	}
 	content, _ := os.ReadFile(path)
 	text := string(content)
-	if !strings.Contains(text, "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=192.168.0.245:443\n") || strings.Contains(text, ":8451") {
+	if !strings.Contains(text, "CONTROL_PLANE_ADDRESSES=192.168.0.245:443\n") || strings.Contains(text, ":8451") {
 		t.Fatalf("the operator's address must replace the old one:\n%s", text)
 	}
 	if !strings.HasPrefix(text, "# kept\n") || !strings.Contains(text, "INFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n") {
@@ -825,7 +830,7 @@ func TestAnInstallOverAnInstalledNodeAppliesTheOperatorsAddress(t *testing.T) {
 	}
 
 	said.Reset()
-	if _, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"192.168.0.245:443"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(said.String(), "are already 192.168.0.245:443") {
@@ -844,12 +849,12 @@ func TestAnExistingConfigurationGetsTheSettingsItLacks(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	earlier := "# written by an earlier release\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
+	earlier := "# written by an earlier release\nCONTROL_PLANE_ADDRESSES=10.0.0.1\n" +
 		"INFERENCE_NODE_DATA_DIRECTORY=/data/inference-node\nCONTAINER_ADMISSION_CONTROL_SOCKET_PATH=/run/onprem-ai/container-admission-control.sock\n"
 	if err := os.WriteFile(path, []byte(earlier), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)
@@ -865,8 +870,8 @@ func TestAnExistingConfigurationGetsTheSettingsItLacks(t *testing.T) {
 	if strings.Count(text, "INFERENCE_NODE_DATA_DIRECTORY=") != 1 || strings.Contains(text, "INFERENCE_NODE_DATA_DIRECTORY=/var/lib") {
 		t.Fatalf("a setting the file already has must not be added again or changed:\n%s", text)
 	}
-	if !strings.Contains(text, "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n") {
-		t.Fatal("without --control-plane-gateway-address the existing address stays")
+	if !strings.Contains(text, "CONTROL_PLANE_ADDRESSES=10.0.0.1\n") {
+		t.Fatal("without --control-plane-addresses the existing address stays")
 	}
 }
 
@@ -886,18 +891,18 @@ func TestAMirrorIsWrittenSoLaterUpdatesUseIt(t *testing.T) {
 		{"", false},
 	} {
 		install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-		if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, tc.baseURL, ForwardProxy{}); err != nil {
+		if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, tc.baseURL, nil); err != nil {
 			t.Fatal(err)
 		}
 		content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
-		if got := strings.Contains(string(content), "DISTRIBUTION_BASE_URL="); got != tc.want {
-			t.Fatalf("base URL %q: DISTRIBUTION_BASE_URL written = %v, want %v:\n%s", tc.baseURL, got, tc.want, content)
+		if got := strings.Contains(string(content), "SOFTWARE_RELEASE_URL="); got != tc.want {
+			t.Fatalf("base URL %q: SOFTWARE_RELEASE_URL written = %v, want %v:\n%s", tc.baseURL, got, tc.want, content)
 		}
 	}
 }
 
 // TestAnUpdateDropsTheRetiredDefaultDownloadAddress: a configuration a
-// release before 5.0 wrote with DISTRIBUTION_BASE_URL naming its default
+// release before 5.0 wrote with SOFTWARE_RELEASE_URL naming its default
 // loses the line at the next install or update, so the node downloads from
 // the current default; a mirror stays.
 func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
@@ -905,20 +910,20 @@ func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
 		line string
 		kept bool
 	}{
-		{"DISTRIBUTION_BASE_URL=https://license.api.onprem.ai", false},
-		{"DISTRIBUTION_BASE_URL=https://license.api.onprem.ai/", false},
-		{"DISTRIBUTION_BASE_URL=https://mirror.example.internal", true},
+		{"SOFTWARE_RELEASE_URL=https://license.api.onprem.ai", false},
+		{"SOFTWARE_RELEASE_URL=https://license.api.onprem.ai/", false},
+		{"SOFTWARE_RELEASE_URL=https://mirror.example.internal", true},
 	} {
 		install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 		path := filepath.Join(root, layout.EnvFile)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		before := "# the operator's comment\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n" + tc.line + "\nHTTPS_PROXY=http://proxy.invalid:3128\n"
+		before := "# the operator's comment\nCONTROL_PLANE_ADDRESSES=10.0.0.1\n" + tc.line + "\nHTTPS_PROXY=http://proxy.invalid:3128\n"
 		if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+		if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 			t.Fatal(err)
 		}
 		content, _ := os.ReadFile(path)
@@ -926,7 +931,7 @@ func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
 		if got := strings.Contains(text, tc.line+"\n"); got != tc.kept {
 			t.Fatalf("%q kept = %v, want %v:\n%s", tc.line, got, tc.kept, text)
 		}
-		for _, operator := range []string{"# the operator's comment\n", "HTTPS_PROXY=http://proxy.invalid:3128\n", "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\n"} {
+		for _, operator := range []string{"# the operator's comment\n", "HTTPS_PROXY=http://proxy.invalid:3128\n", "CONTROL_PLANE_ADDRESSES=10.0.0.1\n"} {
 			if !strings.Contains(text, operator) {
 				t.Fatalf("the operator's line %q is gone:\n%s", operator, text)
 			}
@@ -936,15 +941,15 @@ func TestAnUpdateDropsTheRetiredDefaultDownloadAddress(t *testing.T) {
 
 func TestMacOSConfigurationCarriesNoAdmissionControlSocket(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "darwin", newFakeRunner())
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
 	if strings.Contains(string(content), "CONTAINER_ADMISSION_CONTROL") {
 		t.Fatalf("the macOS configuration names a proxy socket:\n%s", content)
 	}
-	if !strings.Contains(string(content), "launchctl kickstart -k system/ai.onprem.inference-node") {
-		t.Fatalf("the macOS configuration lacks its restart command:\n%s", content)
+	if !strings.Contains(string(content), "sudo onprem-ai-node config apply") {
+		t.Fatalf("the macOS configuration lacks its apply command:\n%s", content)
 	}
 }
 
@@ -954,10 +959,10 @@ func TestPlistEscapesAHostileAddressAndCarriesTheOperatorsMirror(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(envPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	env := "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=cp&one<two>\"three\":8451\n" +
+	env := "CONTROL_PLANE_ADDRESSES=cp&one<two>\"three\":8451\n" +
 		"INFERENCE_NODE_DATA_DIRECTORY=" + layout.DataDirectory + "\n" +
 		"VMAGENT_EXECUTABLE=" + layout.InstallRoot + "/vmagent\n" +
-		"DISTRIBUTION_BASE_URL=http://203.0.113.9/mirror\n"
+		"SOFTWARE_RELEASE_URL=http://203.0.113.9/mirror\n"
 	if err := os.WriteFile(envPath, []byte(env), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -968,8 +973,8 @@ func TestPlistEscapesAHostileAddressAndCarriesTheOperatorsMirror(t *testing.T) {
 	plist, _ := os.ReadFile(plistPath)
 	text := string(plist)
 	for _, want := range []string{
-		"<key>BOOTSTRAP_CONTROL_PLANE_ADDRESSES</key><string>cp&amp;one&lt;two&gt;&quot;three&quot;:8451</string>",
-		"<key>DISTRIBUTION_BASE_URL</key><string>http://203.0.113.9/mirror</string>",
+		"<key>CONTROL_PLANE_ADDRESSES</key><string>cp&amp;one&lt;two&gt;&quot;three&quot;:8451</string>",
+		"<key>SOFTWARE_RELEASE_URL</key><string>http://203.0.113.9/mirror</string>",
 		"<key>VMAGENT_EXECUTABLE</key>",
 		"<key>StandardOutPath</key>", "<key>StandardErrorPath</key>",
 		"<key>UserName</key><string>_onprem-ai</string>",
@@ -1642,8 +1647,8 @@ func TestRunHeaderNeverFailsAndNamesTheSystem(t *testing.T) {
 	runner := newFakeRunner()
 	install, _, _ := newTestInstaller(t, "darwin", runner)
 	var out bytes.Buffer
-	install.RunHeader(context.Background(), &out, Options{BaseURL: "https://get.onprem.ai", Arguments: "--control-plane-gateway-address backend:8451", Target: "darwin-arm64"}, "3.2.0")
-	for _, want := range []string{"onprem.ai inference-node installer", "onprem-ai-node install, version 3.2.0", "download source:  https://get.onprem.ai", "arguments:        --control-plane-gateway-address backend:8451", "macOS 26.4.1 (build 25E253)", "kernel 24.4.0", "build target:     darwin-arm64"} {
+	install.RunHeader(context.Background(), &out, Options{BaseURL: "https://get.onprem.ai", Arguments: "--control-plane-addresses backend:8451", Target: "darwin-arm64"}, "3.2.0")
+	for _, want := range []string{"onprem.ai inference-node installer", "onprem-ai-node install, version 3.2.0", "download source:  https://get.onprem.ai", "arguments:        --control-plane-addresses backend:8451", "macOS 26.4.1 (build 25E253)", "kernel 24.4.0", "build target:     darwin-arm64"} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("the run header lacks %q:\n%s", want, out.String())
 		}
@@ -1689,7 +1694,7 @@ func TestSetControlPlaneAddressesReplacesOnlyTheAddresses(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte("# a comment\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=old.example.com:8451\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("# a comment\nCONTROL_PLANE_ADDRESSES=old.example.com:8451\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := install.SetControlPlaneAddresses([]string{"new.example.com:8451", "[fd00::10]:443", "10.0.0.6:8443"}); err != nil {
@@ -1699,7 +1704,7 @@ func TestSetControlPlaneAddressesReplacesOnlyTheAddresses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "# a comment\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=new.example.com:8451,[fd00::10]:443,10.0.0.6:8443\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
+	want := "# a comment\nCONTROL_PLANE_ADDRESSES=new.example.com:8451,[fd00::10]:443,10.0.0.6:8443\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
 	if string(content) != want {
 		t.Fatalf("configuration =\n%s\nwant\n%s", content, want)
 	}
@@ -1732,66 +1737,46 @@ func TestRootProgramLabelsAreRestoredOnlyWithSELinux(t *testing.T) {
 	}
 }
 
-// TestAnInstallWritesTheOperatorsForwardProxy: --outbound-proxy-url and --outbound-proxy-exceptions
-// are written into a new configuration file, and over an existing one they
-// replace the file's values the way --control-plane-gateway-address does, every
-// other value kept; a flag not passed leaves the file's value as it is; the
-// run never prints the proxy's password.
-func TestAnInstallWritesTheOperatorsForwardProxy(t *testing.T) {
+// TestANewConfigurationHoldsTheProxyVariables: a new file gets the shell's
+// proxy variables as they were given; an existing file keeps its own, set or
+// not, because its proxy is the one in use.
+func TestANewConfigurationHoldsTheProxyVariables(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	path := filepath.Join(root, layout.EnvFile)
-	proxy := ForwardProxy{HTTPSProxy: "http://proxyuser:___probe___secret@10.0.0.9:3128", NoProxy: "10.0.0.0/8,.corp.example"}
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", proxy); err != nil {
+	var said bytes.Buffer
+	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
+	variables := map[string]string{
+		"HTTPS_PROXY": "http://proxyuser:___probe___secret@10.0.0.9:3128", "HTTP_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.0/8,.corp.example",
+	}
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", variables); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(path)
-	for _, want := range []string{"HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\n", "NO_PROXY=10.0.0.0/8,.corp.example\n"} {
-		if !strings.Contains(string(content), want) {
-			t.Fatalf("a new configuration lacks %q:\n%s", want, content)
+	want := "HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\nHTTP_PROXY=http://10.0.0.9:3128\nNO_PROXY=10.0.0.0/8,.corp.example\n"
+	if !strings.HasSuffix(string(content), want) {
+		t.Fatalf("a new configuration lacks the proxy variables:\n%s", content)
+	}
+
+	for _, existing := range []string{string(content), "CONTROL_PLANE_ADDRESSES=10.0.0.1\n"} {
+		if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := install.WriteConfiguration(nil, "", map[string]string{"HTTPS_PROXY": "http://10.0.0.8:3128"}); err != nil {
+			t.Fatal(err)
+		}
+		after, _ := os.ReadFile(path)
+		if strings.Contains(string(after), "10.0.0.8") {
+			t.Fatalf("an existing configuration took the shell's proxy:\n%s", after)
 		}
 	}
-
-	earlier := "# kept\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nHTTPS_PROXY=http://10.0.0.8:3128\nNO_PROXY=.corp.example\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
-	if err := os.WriteFile(path, []byte(earlier), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var said bytes.Buffer
-	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{HTTPSProxy: proxy.HTTPSProxy}); err != nil {
-		t.Fatal(err)
-	}
-	content, _ = os.ReadFile(path)
-	text := string(content)
-	if !strings.Contains(text, "HTTPS_PROXY=http://proxyuser:___probe___secret@10.0.0.9:3128\n") || strings.Contains(text, "10.0.0.8") {
-		t.Fatalf("the operator's proxy must replace the file's:\n%s", text)
-	}
-	if strings.Count(text, "HTTPS_PROXY=") != 1 {
-		t.Fatalf("the proxy must be replaced in place, not added again:\n%s", text)
-	}
-	if !strings.Contains(text, "NO_PROXY=.corp.example\n") || !strings.HasPrefix(text, "# kept\n") || !strings.Contains(text, "INFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n") {
-		t.Fatalf("every value the operator did not pass must stay:\n%s", text)
-	}
-	output := said.String()
-	if !strings.Contains(output, "Set HTTPS_PROXY in /etc/onprem-ai/inference-node/config.env to http://[REDACTED]@10.0.0.9:3128") {
-		t.Fatalf("the run must say what it set, redacted:\n%s", output)
-	}
-	if strings.Contains(output, "___probe___secret") {
-		t.Fatalf("the run printed the proxy password:\n%s", output)
-	}
-
-	said.Reset()
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
-		t.Fatal(err)
-	}
-	again, _ := os.ReadFile(path)
-	if !bytes.Equal(again, content) || strings.Contains(said.String(), "Set ") {
-		t.Fatalf("an install without the flags must change nothing:\n%s\n%s", again, said.String())
+	if strings.Contains(said.String(), "___probe___secret") {
+		t.Fatalf("the run printed the proxy password:\n%s", said.String())
 	}
 }
 
 func TestThePlistCarriesTheForwardProxy(t *testing.T) {
 	install, layout, root := newTestInstaller(t, "darwin", newFakeRunner())
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", ForwardProxy{HTTPSProxy: "http://10.0.0.9:3128", NoProxy: "10.0.0.1"}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", map[string]string{"HTTPS_PROXY": "http://10.0.0.9:3128", "NO_PROXY": "10.0.0.1"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := install.WriteServiceDefinitions(); err != nil {
@@ -1828,7 +1813,7 @@ func TestAPodmanMachineRunsTheNodeOnPodman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.1"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	configuration, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
@@ -2025,13 +2010,13 @@ func TestTheInstallWritesTheNewFileFromTheOlderOneAndLeavesTheOlderOne(t *testin
 	if err := os.MkdirAll(filepath.Dir(older), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	earlier := "# kept\nBOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
+	earlier := "# kept\nCONTROL_PLANE_ADDRESSES=10.0.0.1\nINFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n"
 	if err := os.WriteFile(older, []byte(earlier), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
 	install.deps.Say = func(format string, args ...any) { fmt.Fprintf(&said, format+"\n", args...) }
-	if _, err := install.WriteConfiguration([]string{"10.0.0.2:443"}, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration([]string{"10.0.0.2:443"}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	newPath := filepath.Join(root, layout.EnvFile)
@@ -2041,7 +2026,7 @@ func TestTheInstallWritesTheNewFileFromTheOlderOneAndLeavesTheOlderOne(t *testin
 	}
 	text := string(content)
 	if !strings.HasPrefix(text, "# kept\n") || !strings.Contains(text, "INFERENCE_NODE_DISPLAY_NAME=___probe___-gpu\n") ||
-		!strings.Contains(text, "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.2:443\n") || strings.Contains(text, "=10.0.0.1\n") {
+		!strings.Contains(text, "CONTROL_PLANE_ADDRESSES=10.0.0.2:443\n") || strings.Contains(text, "=10.0.0.1\n") {
 		t.Fatalf("the new file must start from the older values, with the operator's address:\n%s", text)
 	}
 	info, err := os.Stat(newPath)
@@ -2060,7 +2045,7 @@ func TestTheInstallLeavesAnExistingNewFileAloneWhenTheOlderOneExists(t *testing.
 	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
 	for path, content := range map[string]string{
 		layout.LegacyEnvFile: "INFERENCE_NODE_DISPLAY_NAME=older\n",
-		layout.EnvFile:       "BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nINFERENCE_NODE_DISPLAY_NAME=new\n",
+		layout.EnvFile:       "CONTROL_PLANE_ADDRESSES=10.0.0.1\nINFERENCE_NODE_DISPLAY_NAME=new\n",
 	} {
 		full := filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
@@ -2070,30 +2055,12 @@ func TestTheInstallLeavesAnExistingNewFileAloneWhenTheOlderOneExists(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{}); err != nil {
+	if _, err := install.WriteConfiguration(nil, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	content, _ := os.ReadFile(filepath.Join(root, layout.EnvFile))
 	if !strings.Contains(string(content), "INFERENCE_NODE_DISPLAY_NAME=new\n") || strings.Contains(string(content), "older") {
 		t.Fatalf("the new file must keep its own values and take nothing from the older one:\n%s", content)
-	}
-}
-
-func TestTheInstallReplacesALowerCaseProxyLineWhenTheOperatorPassesOne(t *testing.T) {
-	install, layout, root := newTestInstaller(t, "linux", newFakeRunner())
-	path := filepath.Join(root, layout.EnvFile)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("BOOTSTRAP_CONTROL_PLANE_ADDRESSES=10.0.0.1\nhttps_proxy=http://10.0.0.8:3128\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := install.WriteConfiguration(nil, "", ForwardProxy{HTTPSProxy: "http://10.0.0.9:3128"}); err != nil {
-		t.Fatal(err)
-	}
-	content, _ := os.ReadFile(path)
-	if strings.Contains(string(content), "https_proxy=") || !strings.Contains(string(content), "HTTPS_PROXY=http://10.0.0.9:3128\n") {
-		t.Fatalf("one spelling must be left, the operator's:\n%s", content)
 	}
 }
 

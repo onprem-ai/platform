@@ -153,6 +153,7 @@ def _tools(main, browser: AsyncClient) -> DevopsAgentTools:
         client=main.mcp_server.client,
         credential_headers=_cookie_header(browser),
         source_address=None,
+        origin=None,
     )
 
 
@@ -217,6 +218,7 @@ async def test_a_control_plane_tool_without_a_session_is_refused_with_the_reason
         client=main.mcp_server.client,
         credential_headers={"Cookie": ""},
         source_address=None,
+        origin=None,
     )
     tool = next(each for each in tools.langchain_tools() if each.name == "users_read")
 

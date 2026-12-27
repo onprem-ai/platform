@@ -13,13 +13,17 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/engine"
 	"github.com/onprem-ai/platform/planes/control/ctl/internal/errorreports"
 )
+
+// applyOnTheReleaseBefore applies the config file on a machine whose update did
+// not happen. The program there is the one before the update, and every release
+// with a config file knows this command; config apply is only in newer ones.
+const applyOnTheReleaseBefore = "sudo onprem-ai-ctl restart"
 
 // The phases the control plane reads from the update's status file: in flight,
 // then one terminal phase. Queued is the first: the update was accepted on the
@@ -107,6 +111,10 @@ type Updater struct {
 	// (savedGeneratedFiles), which going back puts back unchanged.
 	generatedBefore  savedGeneratedFiles
 	generatedPutBack bool
+	// movedAddresses are the addresses this update took from the database,
+	// NAME=value, and addressNotes what of them has no setting.
+	movedAddresses []string
+	addressNotes   []string
 	// Refusal, when set, is why this machine cannot take the update: the
 	// update writes it as its outcome, in the status the control plane
 	// reads, and changes nothing.
@@ -222,6 +230,9 @@ func (u *Updater) Update(ctx context.Context, request UpdateRequest) (err error)
 	if err := u.Machine.PrepareInstalledReleaseDirectory(u.Layout); err != nil {
 		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf("The update did not start: %v. Nothing was changed. Report this message.", err))
 	}
+	if err := u.Machine.PrepareSettingsRequestDirectories(u.Layout); err != nil {
+		return u.stop(PhaseFailed, CauseUnexpected, fmt.Sprintf("The update did not start: %v. Nothing was changed. Report this message.", err))
+	}
 	u.removeFinishedJobs(ctx)
 	return u.carryOut(ctx)
 }
@@ -330,6 +341,10 @@ func (u *Updater) carryOut(ctx context.Context) error {
 	} else if changed {
 		u.log("Wrote %s for this machine.", u.Layout.EnvironmentFile())
 	}
+	if err := u.Machine.addCurrentServiceNames(u.Layout); err != nil {
+		return u.stopBefore(Unexpected("environment-not-written", fmt.Sprintf(
+			"Could not write %s (%v). Nothing was changed. Report this message.", u.Layout.SettingsFile(), err)))
+	}
 	// The secrets a release added since this machine was installed: made the way
 	// the install makes them; an existing value is never replaced.
 	created, err := u.Machine.EnsureSecrets(u.Layout, false)
@@ -407,6 +422,9 @@ func (u *Updater) carryOut(ctx context.Context) error {
 			"The database update for %s failed, so the control plane was not switched and %s keeps serving. The database update said: %s",
 			release.Name, u.previousOr("the running release"), databaseUpdateReason(err))))
 	}
+	if err := u.takeAddressesFromDatabase(ctx, next); err != nil {
+		return u.stopBefore(err)
+	}
 
 	u.composeSHA256 = fmt.Sprintf("%x", sha256.Sum256(composeFile))
 	u.status(PhaseSwitching, "", fmt.Sprintf("Switching the control plane to %s; the page reconnects in a moment.", release.Name))
@@ -426,7 +444,12 @@ func (u *Updater) carryOut(ctx context.Context) error {
 		if u.previous != "" {
 			message += fmt.Sprintf(" (was %s)", u.previous)
 		}
-		u.status(PhaseHealthy, "", message+".")
+		message += "." + u.addressesMovedWords() + u.waitingEditsWords()
+		if !u.InJob {
+			u.Machine.writeWaitingAddresses(u.Layout, u.log)
+			u.Machine.refreshConfigHelpFile(u.Layout, u.log)
+		}
+		u.status(PhaseHealthy, "", message)
 		if removed, err := u.Machine.RemoveLegacyFiles(u.Layout); err != nil {
 			u.log("The control plane runs %s, but the files it no longer reads in %s were not all removed: %v.", release.Name, u.Layout.Directory, err)
 		} else if len(removed) > 0 {
@@ -794,22 +817,34 @@ func (u *Updater) removeUnusedImages(ctx context.Context) {
 	u.log("Removed %d image(s) of earlier releases that no release on this machine uses.", removed)
 }
 
+// waitingEditsWords is the sentence for the update's outcome that names the
+// edits of the config file it did not apply: an update changes the release and
+// no setting. Empty when none wait.
+func (u *Updater) waitingEditsWords() string {
+	report, err := u.Machine.ReadSettingsReport(u.Layout, !u.InJob)
+	if err != nil {
+		u.log("The config file was not compared with the settings in effect: %v", err)
+		return ""
+	}
+	if len(report.Mistakes) > 0 {
+		return fmt.Sprintf(" The config file %s has a mistake and was not applied; onprem-ai-ctl status names it.", report.ConfigFile)
+	}
+	if names := report.NotAppliedNames(); len(names) > 0 {
+		return fmt.Sprintf(" Edits of the config file %s are not applied yet: %s. To apply them, run sudo onprem-ai-ctl config apply on the control plane's machine.",
+			report.ConfigFile, strings.Join(names, ", "))
+	}
+	return ""
+}
+
 // openPublishedPorts opens the control plane's ports in firewalld on a Podman
 // machine, as the install does, for a machine installed before the install
 // opened them. The update itself has succeeded by then: a port that could not
 // be opened is said in the log with its fix, never a failed update.
 func (u *Updater) openPublishedPorts(ctx context.Context) {
-	environment, err := u.Machine.ReadEnvironment(u.Layout.EnvironmentFile())
+	environment, err := u.Machine.ComposeEnvironmentFor(u.Layout, false)
 	if err != nil {
 		u.log("The control plane's ports were not checked in firewalld: %v", err)
 		return
-	}
-	ports := []int{DefaultInferencePort, DefaultControlPlanePort}
-	if port, err := strconv.Atoi(environment["INFERENCE_PORT"]); err == nil {
-		ports[0] = port
-	}
-	if port, err := strconv.Atoi(environment["CONTROL_PLANE_PORT"]); err == nil {
-		ports[1] = port
 	}
 	say := u.Say
 	u.Say = func(format string, arguments ...any) {
@@ -819,7 +854,7 @@ func (u *Updater) openPublishedPorts(ctx context.Context) {
 		}
 	}
 	defer func() { u.Say = say }()
-	if err := u.OpenPublishedPorts(ctx, u.Firewall, ports); err != nil {
+	if err := u.OpenPublishedPorts(ctx, u.Firewall, environment.PublishedPorts()); err != nil {
 		u.log("%v", err)
 	}
 }
@@ -836,6 +871,9 @@ func (u *Updater) putBackGeneratedFiles() error {
 		return nil
 	}
 	if err := u.Machine.putBackGeneratedFiles(u.Layout, u.generatedBefore); err != nil {
+		return err
+	}
+	if err := u.Machine.removeAddressesFromUpdate(u.Layout); err != nil {
 		return err
 	}
 	u.generatedPutBack = true

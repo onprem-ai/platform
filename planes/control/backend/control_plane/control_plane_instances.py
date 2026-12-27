@@ -19,6 +19,7 @@ from control_plane.control_plane_address import (
     address_in_effect_of,
     detect_lan_address,
     record_lan_address_detection,
+    reported_config_file_addresses,
     stored_detection_reason,
 )
 from control_plane.inference_node_liveness import CP_BACKEND_INSTANCE_LEASE_RENEWAL_FAILED_CODE
@@ -36,21 +37,21 @@ logger = logging.getLogger("uvicorn.error")
 async def _reconcile_management_endpoint_rows(
     database_session: AsyncSession, management_address: str, current_time: datetime
 ) -> bool:
-    """Enable this machine's (address, inference port) endpoint row and report whether
+    """Enable this machine's (address, node connect port) endpoint row and report whether
     anything changed. This machine's other enabled rows stay enabled: they are retired
     only once every inference node that is not removed reaches the new address
     (``control_plane.control_plane_address_change``), so a node never loses the address
-    it uses before it has proven it can reach the new one. The port is the machine's
-    inference port (``INFERENCE_PORT``, default 443), where its edge proxy terminates
-    every inference node connection and routes it by path.
+    it uses before it has proven it can reach the new one. The port is the one inference
+    nodes dial this machine on: ``NODE_CONNECT_HTTPS_PORT``, or the API port.
     """
+    port = settings.node_connect_https_port_in_effect
     control_plane_endpoint = (
         await database_session.scalars(
             select(ControlPlaneEndpointRow).where(
                 ControlPlaneEndpointRow.control_plane_node_id
                 == settings.control_plane_node_id,
                 ControlPlaneEndpointRow.management_address == management_address,
-                ControlPlaneEndpointRow.management_port == settings.inference_port,
+                ControlPlaneEndpointRow.management_port == port,
             )
         )
     ).one_or_none()
@@ -59,7 +60,7 @@ async def _reconcile_management_endpoint_rows(
             ControlPlaneEndpointRow(
                 control_plane_node_id=settings.control_plane_node_id,
                 management_address=management_address,
-                management_port=settings.inference_port,
+                management_port=port,
                 enabled=True,
                 updated_at=current_time,
             )
@@ -73,42 +74,27 @@ async def _reconcile_management_endpoint_rows(
 
 
 async def set_control_plane_address_endpoint(
-    database_session: AsyncSession, management_address: str | None
+    database_session: AsyncSession, management_address: str
 ) -> bool:
     """Record the control-plane address for inference nodes in effect on the topology.
 
-    Called when the address in effect may have changed (the operator saved the
-    Configuration page, or this machine's detected network address moved): an address
-    enables this machine's (address, inference port) endpoint row beside the ones the
-    nodes use now, which are retired once every inference node that is not removed reaches it
-    (``control_plane.control_plane_address_change``); no address retires them all (a
-    manual choice, made on purpose). Either way the topology revision advances when
-    anything changed, and connected nodes learn the new endpoints on their next
-    reconnect or push. Returns whether anything changed.
+    Called when the address in effect may have changed (this machine's detected network
+    address moved): it enables this machine's (address, node connect port) endpoint row
+    beside the ones the nodes use now, which are retired once every inference node that
+    is not removed reaches it (``control_plane.control_plane_address_change``). The
+    topology revision advances when anything changed, and connected nodes learn the new
+    endpoints on their next reconnect or push. Returns whether anything changed.
     """
     current_time = datetime.now(UTC)
-    if management_address is not None:
-        # The endpoint row points at this machine's control-plane node row; the
-        # row exists once the instance has registered, but the store must not
-        # depend on that ordering, so it is created here if it is missing.
-        await insert_if_absent(
-            database_session, ControlPlaneNodeRow, new_machine_row_values(current_time)
-        )
-        changed = await _reconcile_management_endpoint_rows(
-            database_session, management_address, current_time
-        )
-    else:
-        retired = await database_session.execute(
-            update(ControlPlaneEndpointRow)
-            .where(
-                ControlPlaneEndpointRow.control_plane_node_id
-                == settings.control_plane_node_id,
-                ControlPlaneEndpointRow.enabled.is_(True),
-            )
-            .values(enabled=False, updated_at=current_time)
-        )
-        changed = rowcount_of(retired) > 0
-    if not changed:
+    # The endpoint row points at this machine's control-plane node row; the
+    # row exists once the instance has registered, but the store must not
+    # depend on that ordering, so it is created here if it is missing.
+    await insert_if_absent(
+        database_session, ControlPlaneNodeRow, new_machine_row_values(current_time)
+    )
+    if not await _reconcile_management_endpoint_rows(
+        database_session, management_address, current_time
+    ):
         return False
     control_plane_topology = await database_session.get(ControlPlaneTopologyRow, 1)
     if control_plane_topology is None:
@@ -230,17 +216,14 @@ def process_architecture() -> str | None:
 
 
 def new_machine_row_values(current_time: datetime) -> dict[str, object]:
-    """The row of this machine when it registers for the first time: its setting
-    starts from the installation-time seed (CONTROL_PLANE_ADDRESS, a manual address),
-    or automatic without one."""
-    seed = settings.control_plane_address
+    """The row of this machine when it registers for the first time. Its detector's answer
+    replaces the hostname, which is this process's container's here."""
     return {
         "control_plane_node_id": settings.control_plane_node_id,
         "hostname": socket.gethostname(),
         "first_registered_at": current_time,
         "last_registered_at": current_time,
-        "control_plane_address_mode": "manual" if seed is not None else "automatic",
-        "control_plane_address": seed,
+        **reported_config_file_addresses(),
     }
 
 
@@ -250,8 +233,11 @@ def _detection_changed(machine: ControlPlaneNodeRow, detection: LanAddressDetect
     return (
         machine.lan_address_reported_at is None
         or machine.lan_address_detected != detection.lan_address
+        or machine.other_lan_addresses_detected != detection.other_lan_addresses
+        or (detection.hostname is not None and machine.hostname != detection.hostname)
         or machine.lan_address_detection_unavailable_reason
         != stored_detection_reason(detection)
+        or (detection.detector_answered and machine.api_http_port != detection.api_http_port)
     )
 
 
@@ -272,15 +258,17 @@ class ControlPlaneInstanceRegistry:
                 control_plane_node = ControlPlaneNodeRow(**new_machine_row_values(current_time))
                 database_session.add(control_plane_node)
             else:
-                control_plane_node.hostname = socket.gethostname()
                 control_plane_node.last_registered_at = current_time
+                # The config file is the one home of the machine's addresses and
+                # ports: every start reports the ones it gives now.
+                for column, value in reported_config_file_addresses().items():
+                    setattr(control_plane_node, column, value)
             record_lan_address_detection(control_plane_node, detection, current_time)
             await database_session.flush()
 
             # This machine's control-plane address for inference nodes in effect
-            # (stated on the Configuration page, or this machine's detected network
-            # address). Without one no endpoint row is recorded: nodes dial the
-            # addresses they know.
+            # (its config file's, or its detected network address). Without one no
+            # endpoint row is recorded: nodes dial the addresses they know.
             management_address = address_in_effect_of(control_plane_node).address
             topology_changed = False
             if management_address is not None:
@@ -431,7 +419,7 @@ class ControlPlaneInstanceRegistry:
     ) -> None:
         """Keep this machine's endpoint row on the address in effect while it runs.
 
-        In 'automatic' mode with no public URL the address is this machine's own network
+        Without a NODE_CONNECT_ADDRESS the address is this machine's own network
         address, which the machine-address-detector service re-detects on its own: a
         machine that moves to another address (a new DHCP lease, a changed network) gets
         an endpoint row for it here, beside the address the nodes use, and

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/container-admission-control/trustedauthorities"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 )
@@ -85,8 +86,17 @@ func IsCertificateRefusal(text string) bool {
 // the container engine refused for the registry's certificate, in the
 // message layout: the folder fixes it at the next pull (the container
 // admission control writes the engine's certs.d from it), except for Docker
-// Hub on Docker, which only the machine's trust store fixes.
-func ImagePullCertificateRefusal(image, detail string) string {
+// Hub on Docker, which only the machine's trust store fixes. unread is that
+// store when it changed after Docker started: then Docker only has to be
+// restarted. nil otherwise.
+func ImagePullCertificateRefusal(image, detail string, unread *enginesetup.UnreadTrustStore) string {
+	if unread != nil {
+		return operatormessage.Message{
+			What:  "Could not download the container image \"" + image + "\".",
+			Cause: []string{unread.Cause(), detail},
+			Fix:   []string{enginesetup.RestartDockerStep, "Retry the download under Downloads"},
+		}.String()
+	}
 	steps := []string{
 		"Copy the certificate authority of the registry, or of the proxy that inspects TLS, into " +
 			trustedauthorities.LinuxDirectory + "/ on this inference node (PEM, ending in .crt or .pem): it is used at the next pull",

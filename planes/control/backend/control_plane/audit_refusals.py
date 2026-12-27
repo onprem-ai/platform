@@ -62,7 +62,10 @@ _TARGET_KINDS_BY_BODY_KEY = {
 }
 
 #: Request body keys that name several of one thing, and the key each id is filed under.
-_LIST_BODY_KEYS = {"inference_service_replica_ids": "inference_service_replica_id"}
+_LIST_BODY_KEYS = {
+    "inference_service_replica_ids": "inference_service_replica_id",
+    "leave_behind_inference_node_ids": "inference_node_id",
+}
 
 
 def audited(action: str) -> dict[str, Any]:

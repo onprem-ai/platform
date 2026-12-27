@@ -31,7 +31,7 @@ function model(): PlaygroundModel {
 }
 
 const gatewayContext: PlaygroundGatewayContext = {
-  endpoint: { type: 'public', label: 'Gateway public endpoint', baseUrl: 'https://gateway.invalid/' },
+  endpoint: { label: 'API address', baseUrl: 'https://gateway.invalid/' },
   apiKey: { name: 'pasted (___probe___…)', key: '___probe___-key' },
 }
 

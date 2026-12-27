@@ -16,7 +16,7 @@
     </CardHeader>
     <CardContent class="space-y-4">
       <div v-if="loading" data-testid="inference-node-endpoints-loading" class="flex items-center text-muted-foreground">
-        <Loader2 class="h-4 w-4 animate-spin" />
+        <Loader2 class="h-4 w-4 animate-spin" aria-label="Loading" />
       </div>
       <!-- The control plane's refusal, complete and selectable. -->
       <ApiFailureMessage
@@ -37,7 +37,7 @@
           v-for="machine in endpoints.control_plane_machines"
           :key="machine.control_plane_node_id"
           :machine="machine"
-          @saved="endpoints = $event"
+          @finish-change="machineToFinish = machine"
         />
         <p class="text-xs text-muted-foreground">
           Every inference node connection goes to a machine's address and port: joining,
@@ -45,44 +45,92 @@
           metrics.
         </p>
       </template>
+      <ConfigFileChangeHint
+        settings="NODE_CONNECT_ADDRESS or NODE_CONNECT_HTTPS_PORT (without it, inference nodes use API_HTTPS_PORT)"
+        test-id="inference-node-endpoints-change-command"
+      />
     </CardContent>
   </Card>
+  <FinishEndpointChangeDialog
+    :machine="machineToFinish"
+    @close="machineToFinish = null"
+    @finished="load"
+  />
 </template>
 
 <script setup lang="ts">
 /**
  * The Configuration page's "Inference node endpoints" section: every control-plane
  * machine with its own address for inference nodes, as the control plane sends them.
- * Each machine is edited and saved on its own (ControlPlaneMachineEndpoint); this card
- * loads the list and shows the control plane's answer to a save.
+ * The address is a setting of the machine, in its config file, so the card shows it and
+ * names the file. A change that waits for inference nodes can be finished here without
+ * them. The card reads again by itself, more often while a change waits.
  */
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import axios from 'axios'
 import { Loader2, Network } from 'lucide-vue-next'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import ApiFailureMessage from '@/components/ApiFailureMessage.vue'
+import ConfigFileChangeHint from '@/components/ConfigFileChangeHint.vue'
 import ControlPlaneMachineEndpoint from '@/components/ControlPlaneMachineEndpoint.vue'
-import { apiFailureOf, type ApiFailure } from '@/utils/error'
+import FinishEndpointChangeDialog from '@/components/FinishEndpointChangeDialog.vue'
+import { apiFailureOf, controlPlaneDidNotAnswer, type ApiFailure } from '@/utils/error'
 import {
   INFERENCE_NODE_ENDPOINTS_PATH,
+  type ControlPlaneMachineEndpoint as MachineEndpoint,
   type InferenceNodeEndpoints,
 } from '@/utils/inferenceNodeEndpoints'
+
+const POLL_DURING_A_CHANGE_MILLISECONDS = 5000
+const POLL_MILLISECONDS = 30000
+/** A control plane that restarts with new settings is away for about a minute; the Network
+ * settings card says so. Until then the card keeps what it has. */
+const SILENCE_GRACE_MILLISECONDS = 2 * 60 * 1000
 
 const loading = ref(true)
 const loadFailure = ref<ApiFailure | null>(null)
 const endpoints = ref<InferenceNodeEndpoints | null>(null)
+const machineToFinish = ref<MachineEndpoint | null>(null)
+let silentSince: number | null = null
+let pollHandle: number | null = null
+let unmounted = false
 
-onMounted(async () => {
+async function load(): Promise<void> {
   try {
     const response = await axios.get<InferenceNodeEndpoints>(INFERENCE_NODE_ENDPOINTS_PATH)
     endpoints.value = response.data
+    loadFailure.value = null
+    silentSince = null
   } catch (error: unknown) {
-    loadFailure.value = apiFailureOf(
-      error,
-      'The control plane did not return the inference node endpoints',
-    )
+    const now = Date.now()
+    silentSince ??= now
+    const mayRestart =
+      endpoints.value !== null && controlPlaneDidNotAnswer(error) && now - silentSince < SILENCE_GRACE_MILLISECONDS
+    if (!mayRestart) {
+      loadFailure.value = apiFailureOf(
+        error,
+        'The control plane did not return the inference node endpoints',
+      )
+    }
   } finally {
     loading.value = false
   }
+  schedule()
+}
+
+function schedule(): void {
+  if (unmounted) return
+  if (pollHandle !== null) window.clearTimeout(pollHandle)
+  const changing = endpoints.value?.control_plane_machines.some((machine) => machine.address_change !== null)
+  pollHandle = window.setTimeout(
+    () => void load(),
+    changing ? POLL_DURING_A_CHANGE_MILLISECONDS : POLL_MILLISECONDS,
+  )
+}
+
+onMounted(load)
+onBeforeUnmount(() => {
+  unmounted = true
+  if (pollHandle !== null) window.clearTimeout(pollHandle)
 })
 </script>

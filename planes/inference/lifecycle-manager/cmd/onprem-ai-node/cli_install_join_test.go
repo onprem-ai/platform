@@ -29,7 +29,7 @@ func startJoinFake(t *testing.T, options ...fakecontrolplane.Option) *fakecontro
 }
 
 func (f *installFixture) joinSettings() config.Settings {
-	return config.Settings{DistributionBaseURL: f.distribution.URL, Version: "0.0.0-test"}
+	return config.Settings{SoftwareReleaseURL: f.distribution.URL, Version: "0.0.0-test"}
 }
 
 // TestInstallJoinsBeforeItDownloads: the join token is traded for the
@@ -41,7 +41,7 @@ func TestInstallJoinsBeforeItDownloads(t *testing.T) {
 	fake.AddJoinToken("___probe___join-token")
 	fixture := newInstallFixture(t, "3.2.0")
 	fixture.node.set(true, true)
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint())
 	if code != 0 {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, fixture.stdout.String(), fixture.stderr.String())
@@ -90,7 +90,7 @@ func TestInstallJoinsBeforeItDownloads(t *testing.T) {
 func TestInstallWithAnUnknownTokenDownloadsNothing(t *testing.T) {
 	fake := startJoinFake(t)
 	fixture := newInstallFixture(t, "3.2.0")
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 		"--join-token", "___probe___not-a-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint())
 	if code != 1 {
 		t.Fatalf("exit %d, want 1\n%s", code, fixture.stderr.String())
@@ -117,7 +117,7 @@ func TestInstallStopsBeforeSendingTheTokenWhenTheRootDiffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := newInstallFixture(t, "3.2.0")
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", other.Fingerprint())
 	if code != 1 {
 		t.Fatalf("exit %d, want 1", code)
@@ -145,7 +145,7 @@ func TestInstallStopsBeforeSendingTheTokenWhenTheRootDiffers(t *testing.T) {
 // the command comes from.
 func TestInstallWithoutAJoinTokenNamesTheDialog(t *testing.T) {
 	fixture := newInstallFixture(t, "3.2.0")
-	if code := fixture.run(t, "--control-plane-gateway-address", "cp.example.com:8451"); code != 1 {
+	if code := fixture.run(t, "--control-plane-addresses", "cp.example.com:8451"); code != 1 {
 		t.Fatalf("exit %d, want 1", code)
 	}
 	if !strings.Contains(fixture.stderr.String(), "Servers, Add Inference Node") {
@@ -167,10 +167,10 @@ func TestInstallReadsTheJoinTokenFile(t *testing.T) {
 	if err := os.WriteFile(file, []byte("join_token=___probe___join-token\nca_sha256="+fake.Authority().Fingerprint()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(), "--join-token", "x", "--join-token-file", file); code != 2 {
+	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(), "--join-token", "x", "--join-token-file", file); code != 2 {
 		t.Fatalf("file and flag together: exit %d, want 2", code)
 	}
-	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(), "--join-token-file", file); code != 0 {
+	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(), "--join-token-file", file); code != 0 {
 		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 	}
 	if len(fake.Enrollments()) != 1 {
@@ -188,7 +188,7 @@ func TestTheJoinNegotiatesTLS13WithTheHybridKeyExchangeAndNoClientCertificate(t 
 	fake.AddJoinToken("___probe___join-token")
 	fixture := newInstallFixture(t, "3.2.0")
 	fixture.node.set(true, true)
-	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint()); code != 0 {
 		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 	}
@@ -216,7 +216,7 @@ func TestTheJoinSendsTheDialledHostName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", net.JoinHostPort("localhost", port),
+	if code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", net.JoinHostPort("localhost", port),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", fake.Authority().Fingerprint()); code != 0 {
 		t.Fatalf("exit %d\n%s", code, fixture.stderr.String())
 	}
@@ -235,9 +235,9 @@ func TestNodeRunJoinsFromAJoinTokenFileOnlyWithoutACertificate(t *testing.T) {
 	fake.AddJoinToken("___probe___join-token")
 	dataDirectory := t.TempDir()
 	settings := config.Settings{
-		InferenceNodeDataDirectory:     dataDirectory,
-		InferenceNodeDatabasePath:      filepath.Join(dataDirectory, "inference-node.sqlite"),
-		BootstrapControlPlaneAddresses: []string{fake.Address()},
+		InferenceNodeDataDirectory: dataDirectory,
+		InferenceNodeDatabasePath:  filepath.Join(dataDirectory, "inference-node.sqlite"),
+		ControlPlaneAddresses:      []string{fake.Address()},
 	}
 	file := filepath.Join(t.TempDir(), "join-token")
 	write := func() {
@@ -294,7 +294,7 @@ func TestInstallWithAnotherControlPlanesIdentityRefusesBeforeDownloading(t *test
 	if fake.Authority().Fingerprint() == otherRoot {
 		t.Fatal("the fixture's root happens to be the other root")
 	}
-	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-gateway-address", fake.Address(),
+	code := fixture.runWith(t, fixture.joinSettings(), "--control-plane-addresses", fake.Address(),
 		"--join-token", "___probe___join-token", "--control-plane-root-certificate-sha256", otherRoot)
 	if code == 0 {
 		t.Fatalf("the install succeeded over another control plane's identity:\n%s", fixture.stdout.String())

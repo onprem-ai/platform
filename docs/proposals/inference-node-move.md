@@ -145,7 +145,7 @@ that Enter alone hands the machine over completely, which is the choice that
 erases; the readings match the design; nothing in the block names an internal
 component or leaves the reader guessing which choice erases data. Given only
 `sudo onprem-ai-node connect --keep-cached-file-sets --keep-model-images
---control-plane-gateway-address HOST --control-plane-root-certificate-sha256
+--control-plane-addresses HOST --control-plane-root-certificate-sha256
 HEX --join-token TOKEN`, the reader said "it re-points my node at that control
 plane and keeps the downloaded model files", and asked whether the old plane is
 told — which the command's own output answers; the flag names carry the choice,

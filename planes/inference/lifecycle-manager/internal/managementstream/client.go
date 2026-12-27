@@ -1380,7 +1380,7 @@ func (s *outboundFlushState) flushed(
 // recently successful one is tried first — and the others follow in random
 // order. Only when every announced endpoint failed does the cycle go on to
 // the recovery endpoints, each once: addresses this node connected through
-// before, then bootstrap addresses it never connected through. A completed
+// before, then configured addresses it never connected through. A completed
 // connection (one that
 // passed the handshake and later lost its stream) restarts the cycle so the
 // same endpoint is retried first, and every cycle ends with a wait drawn

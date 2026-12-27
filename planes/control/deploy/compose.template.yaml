@@ -20,27 +20,28 @@
 # the data belongs in), which container-admission-control hands to the update
 # job. The administrator's settings are in
 # /etc/onprem-ai/control-plane/config.env; onprem-ai-ctl generates the files
-# below from it and from the machine's own facts, at install, apply, restart
-# and update. Every file it generates has ".generated" in its name; none is
-# edited by hand.
+# below from it and from the machine's own facts, at install, at every start,
+# at config apply and at update. Every file it generates has ".generated" in
+# its name; none is edited by hand.
 #   config.generated.env  the compose file's own variables (--env-file): the
-#                  install directory, the distribution service's address,
-#                  the two published ports (INFERENCE_PORT,
-#                  CONTROL_PLANE_PORT), the shared router's addresses per
-#                  port (TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT,
-#                  TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, empty by
-#                  default), the forward proxy (HTTPS_PROXY, HTTP_PROXY,
-#                  NO_PROXY, ALL_PROXY, read by the services that connect
-#                  outside the machine) and the update job's extra hosts
+#                  install directory, the software release server's address
+#                  (SOFTWARE_RELEASE_URL), the published ports
+#                  (API_HTTPS_PORT, ADMIN_HTTPS_PORT, NODE_CONNECT_HTTPS_PORT,
+#                  PREVIOUS_NODE_CONNECT_HTTPS_PORT, API_HTTP_PORT,
+#                  PREVIOUS_ADMIN_HTTPS_PORT), the shared router's
+#                  addresses per port (API_TRUSTED_PROXY_ADDRESSES,
+#                  ADMIN_TRUSTED_PROXY_ADDRESSES, empty by default), the
+#                  forward proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY,
+#                  ALL_PROXY, read by the services that connect outside the
+#                  machine) and the update job's extra hosts
 #                  (UPDATE_JOB_EXTRA_HOSTS)
 #   backend.generated.env  DATABASE_URL (it carries the generated database
-#                  owner's password), the API gateway public base URL the
-#                  first start adopts into its settings
-#                  (API_GATEWAY_PUBLIC_BASE_URL, from the installer's gateway
-#                  address), and the administrator's settings the control
-#                  plane's services read (single sign-on, sessions, the
-#                  minimum TLS versions, the provisioned API key, catalogs,
-#                  object storage). Only init and backend read it: the API
+#                  owner's password), and the administrator's settings the
+#                  control plane's services read (this machine's API_ADDRESS,
+#                  NODE_CONNECT_ADDRESS and ADMIN_ADDRESS, single sign-on,
+#                  sessions, the minimum TLS versions, the provisioned API
+#                  key, catalogs, object storage). Only init, backend and the
+#                  edge certificate writer read it: the API
 #                  gateway connects as its own read-only role with the
 #                  password in secrets/api_gateway_database_password, and
 #                  never receives the owner's credentials.
@@ -59,17 +60,31 @@
 #                  account and name), for a provisioning system that operates
 #                  the control plane with nobody signing in.
 #   state/         what the update-job writes and the update-sidecar reads:
-#                  the installed release, the update's status and logs
+#                  the installed release, the update's status and logs; and the
+#                  two folders through which the backend asks onprem-ai-ctl to
+#                  change this machine's addresses and ports
 #
-# Published ports: the edge proxy's two, nothing else
+# Published ports: the edge proxy's, nothing else
 # (docs/architecture/network-requirements.md, R2):
-#   ${INFERENCE_PORT:-443}        the inference port: the inference API, and every
+#   ${API_HTTPS_PORT:-443}       the API port: the inference API, and every
 #                                 inference node connection (joining, the
 #                                 management stream, file transfer, leaving, the
 #                                 inference API tunnel, metrics writes); the edge
 #                                 terminates TLS and routes by path
-#   ${CONTROL_PLANE_PORT:-3443}   the control plane port: the admin UI, the control
+#   ${NODE_CONNECT_HTTPS_PORT}   only when it is set: every inference node
+#                                 connection, and no API; the API port then
+#                                 refuses them
+#   ${PREVIOUS_NODE_CONNECT_HTTPS_PORT}  only after a change of the port that
+#                                 inference nodes use: the port before, until
+#                                 every inference node has moved
+#   ${API_HTTP_PORT}             only while the config file allows plain HTTP
+#                                 (API_TLS_MODE=allow-http): the inference API
+#                                 alone, not encrypted
+#   ${ADMIN_HTTPS_PORT:-3443}    the control plane port: the admin UI, the control
 #                                 plane's API and MCP, over HTTPS
+#   ${PREVIOUS_ADMIN_HTTPS_PORT}  only after a change of the control plane port in
+#                                 the web UI or through MCP: the port before, until
+#                                 somebody has signed in on the new one
 # The services' own ports (the backend's 8437 and its plain gRPC 8451 and 8453,
 # the API gateway's 8450 and its plain gRPC 8452, VictoriaMetrics' 8428) and the
 # state components stay on the compose network.
@@ -108,9 +123,8 @@
 # Behind a shared router that forwards connections to this machine still
 # encrypted and announces each client's address in a PROXY protocol header,
 # one setting per port in the config file names the router:
-# TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
-# TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, IP addresses or CIDR networks
-# separated by commas or spaces. A port with the setting accepts only
+# API_TRUSTED_PROXY_ADDRESSES and ADMIN_TRUSTED_PROXY_ADDRESSES, IP addresses
+# or CIDR networks separated by commas or spaces. A port with the setting accepts only
 # connections that start with that header, and the address the router
 # announces is the client's. `0.0.0.0/0,::/0` trusts every address, which is
 # safe only when nothing but the router can reach that port. Empty (the
@@ -150,25 +164,29 @@ x-control-plane-environment: &control-plane-environment
   # Browsers reach the control plane over HTTPS only (the edge's control plane
   # port), so the session cookie is never sent over plain HTTP.
   SECURE_COOKIES: "true"
-  # The machine's two published ports, as clients dial them: the control plane
+  # The machine's published ports, as clients dial them: the control plane
   # builds the addresses it shows and sends (the inference node install command,
   # the inference API's URL) with them.
-  INFERENCE_PORT: ${INFERENCE_PORT:-443}
-  CONTROL_PLANE_PORT: ${CONTROL_PLANE_PORT:-3443}
+  API_HTTPS_PORT: ${API_HTTPS_PORT:-443}
+  ADMIN_HTTPS_PORT: ${ADMIN_HTTPS_PORT:-3443}
+  # The port of inference nodes when it is not the API port.
+  NODE_CONNECT_HTTPS_PORT: ${NODE_CONNECT_HTTPS_PORT:-}
   UPDATE_SIDECAR_URL: http://update-sidecar:8460
-  DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+  SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
 
 # The operator's forward proxy, from config.generated.env (issue #348): the
 # HTTPS_PROXY, HTTP_PROXY, NO_PROXY and ALL_PROXY of the administrator's
 # config file, in whichever case it wrote them (onprem-ai-ctl reads both and
 # writes one). The services that connect outside the
 # machine read both spellings of each setting from this one block (the
-# libraries in their images read either case). The services that never
-# connect outside the machine carry none of them: the state components, the
-# catalog git server (its one endpoint is this stack's object storage), the
-# edge, the one-shot steps and the machine-address-detector, which sends
-# nothing. None of them can send the stack's internal traffic to the
-# operator's proxy by accident.
+# libraries in their images read either case), and they trust the shared trust
+# bundle below, which holds the certificate authority of a proxy that inspects
+# TLS. The services that never connect outside the machine carry none of them:
+# the state components, the edge, the certificate writer (it reaches
+# PostgreSQL only), the one-shot steps and the machine-address-detector, which
+# sends nothing. None of them can send the stack's internal traffic to the
+# operator's proxy by accident. deploy/test-render-compose.sh refuses a
+# service that is in neither group.
 #
 # NO_PROXY is the operator's exceptions plus, always, the loopback addresses
 # and every service of this compose file, written once here, so a library
@@ -181,7 +199,8 @@ x-control-plane-environment: &control-plane-environment
 # trusted-certificate-authorities-bundle-writer. Every service that runs the
 # backend, API gateway or update-sidecar image mounts it read-only where the
 # image's SSL_CERT_FILE and the other TLS variables point, and starts only after
-# the writer exited cleanly.
+# the writer exited cleanly. The catalog git server and Alertmanager run other
+# images, so their TLS variables are set here.
 x-trusted-certificate-authorities-bundle-mount: &trusted-certificate-authorities-bundle-mount trusted-certificate-authorities-bundle:/var/lib/onprem-ai/trusted-certificate-authorities-bundle:ro
 
 x-outbound-proxy-environment: &outbound-proxy-environment
@@ -191,7 +210,7 @@ x-outbound-proxy-environment: &outbound-proxy-environment
   http_proxy: *outbound-plain-proxy-url
   ALL_PROXY: &outbound-all-proxy-url ${ALL_PROXY:-}
   all_proxy: *outbound-all-proxy-url
-  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,postgres,redis,object-storage,object-storage-init,garage,object-storage-copy,catalog-git,victoria-metrics,vmalert,vmalertmanager,directory-preparation,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,update-sidecar,container-admission-control,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge
+  NO_PROXY: &outbound-no-proxy ${NO_PROXY:-},localhost,127.0.0.1,::1,postgres,redis,object-storage,object-storage-init,garage,object-storage-copy,catalog-git,victoria-metrics,vmalert,vmalertmanager,directory-preparation,trusted-certificate-authorities-bundle-writer,init,backend,api-gateway,update-sidecar,container-admission-control,machine-address-detector,edge-certificate-writer,inference-node-transport-endpoint,edge,edge-node-connect-port,edge-previous-node-connect-port,edge-api-http-port,edge-previous-admin-port
   no_proxy: *outbound-no-proxy
 
 services:
@@ -379,6 +398,10 @@ services:
     # The image's own user.
     user: "1000:1000"
     entrypoint: ["sh", "/usr/local/bin/start-catalog-git.sh"]
+    # It copies the catalogs that follow an upstream repository, with git.
+    environment:
+      <<: *outbound-proxy-environment
+      GIT_SSL_CAINFO: &trusted-certificate-authorities-bundle-file /var/lib/onprem-ai/trusted-certificate-authorities-bundle/ca-bundle.pem
     secrets:
       - object_storage_access_key
       - object_storage_secret_key
@@ -394,7 +417,10 @@ services:
       retries: 30
     volumes:
       - catalog-git-cache:/var/lib/walgit
+      - *trusted-certificate-authorities-bundle-mount
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       object-storage-init:
         condition: service_completed_successfully
     restart: on-failure
@@ -455,10 +481,18 @@ services:
       - --config.file=/etc/alertmanager/generated/alertmanager.yaml
       - --storage.path=/var/lib/alertmanager
       - --web.listen-address=:9093
+    # It sends the notifications (Teams, webhooks). It reads the proxy variables
+    # because the configuration the control plane writes tells it to.
+    environment:
+      <<: *outbound-proxy-environment
+      SSL_CERT_FILE: *trusted-certificate-authorities-bundle-file
     volumes:
       - vmalertmanager-data:/var/lib/alertmanager
       - alertmanager-config:/etc/alertmanager/generated:ro
+      - *trusted-certificate-authorities-bundle-mount
     depends_on:
+      trusted-certificate-authorities-bundle-writer:
+        condition: service_completed_successfully
       directory-preparation:
         condition: service_completed_successfully
       backend:
@@ -589,6 +623,12 @@ services:
       # The installed release's record, the exact release this control plane
       # reports (control_plane/build_version.py).
       INSTALLED_RELEASE_FILE: /var/lib/onprem-ai/installed-release/release.json
+      # A change of this machine's addresses and ports from the web UI, the API or
+      # MCP (control_plane/network_settings_change.py): the request goes into the
+      # first folder, onprem-ai-ctl's answer comes in the second. The backend
+      # never sees the config file.
+      SETTINGS_REQUEST_DIRECTORY: /var/lib/onprem-ai/settings-request
+      SETTINGS_ANSWER_DIRECTORY: /var/lib/onprem-ai/settings-answer
       # The operator's own certificate authorities (mounted below), read for
       # the Configuration page's Certificates card and its restart notice;
       # outbound connections trust the shared bundle instead.
@@ -612,6 +652,8 @@ services:
       # rest of state/ (the lock, update logs, the keeper's records) is not
       # mounted into a service that answers the network.
       - ./state/installed-release:/var/lib/onprem-ai/installed-release:ro
+      - ./state/settings-request:/var/lib/onprem-ai/settings-request
+      - ./state/settings-answer:/var/lib/onprem-ai/settings-answer:ro
       # The operator's own certificate authorities as the machine's folder
       # holds them now, read-only, and the shared bundle every outbound
       # connection trusts.
@@ -736,7 +778,7 @@ services:
       <<: *outbound-proxy-environment
       CONTROL_PLANE_STATE_DIRECTORY: /state
       CONTAINER_ADMISSION_CONTROL_ADDRESS: container-admission-control:2375
-      DISTRIBUTION_BASE_URL: ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+      SOFTWARE_RELEASE_URL: ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
     volumes:
       - ./state:/state:ro
       # The shared trust bundle the release manifest's download reads (issue
@@ -768,8 +810,8 @@ services:
       - ${CONTROL_PLANE_DATA_DIRECTORY:?the data folder of the control plane is not set, install or update it with onprem-ai-ctl}
       - -update-job-repository
       - "@@UPDATE_JOB_REPOSITORY@@"
-      - -distribution-base-url
-      - ${DISTRIBUTION_BASE_URL:-https://get.onprem.ai}
+      - -software-release-url
+      - ${SOFTWARE_RELEASE_URL:-https://get.onprem.ai}
       - -update-job-extra-hosts
       - ${UPDATE_JOB_EXTRA_HOSTS:-}
       # The container engine's socket on the host, which the update job is
@@ -816,6 +858,10 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    environment:
+      # The API's plain HTTP port while it is open, written into the file beside
+      # the addresses (edge-api-http-port below says why not the backend's).
+      API_HTTP_PORT: ${API_HTTP_PORT:-}
     volumes:
       - machine-addresses:/var/lib/onprem-ai/machine-addresses
     healthcheck:
@@ -851,6 +897,9 @@ services:
     environment:
       CONFIG_ENCRYPTION_KEY_FILE: /run/secrets/config_encryption_key
       EDGE_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/edge-certificates
+      # Whether the API port takes inference node connections (edge/nginx.conf).
+      API_HTTPS_PORT: ${API_HTTPS_PORT:-443}
+      NODE_CONNECT_HTTPS_PORT: ${NODE_CONNECT_HTTPS_PORT:-}
       MACHINE_ADDRESSES_FILE: /var/lib/onprem-ai/machine-addresses/machine-addresses.json
       PROVISIONED_CERTIFICATE_DIRECTORY: /var/lib/onprem-ai/provisioned-certificate
     secrets:
@@ -919,8 +968,8 @@ services:
     environment:
       # The shared router's addresses, per port (see the top of this file);
       # empty by default.
-      TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT: ${TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT:-}
-      TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT: ${TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT:-}
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
     volumes:
       - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
     healthcheck:
@@ -931,8 +980,8 @@ services:
       timeout: 3s
       retries: 20
     ports:
-      - "${INFERENCE_PORT:-443}:443"
-      - "${CONTROL_PLANE_PORT:-3443}:3443"
+      - "${API_HTTPS_PORT:-443}:443"
+      - "${ADMIN_HTTPS_PORT:-3443}:3443"
     depends_on:
       edge-certificate-writer:
         condition: service_healthy
@@ -941,6 +990,146 @@ services:
       api-gateway:
         condition: service_healthy
       inference-node-transport-endpoint:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The port for inference nodes alone (NODE_CONNECT_HTTPS_PORT), only while the
+  # config file gives them one of their own (replicas is 01 then, else 0). The
+  # edge's image and routing, published on the listener that carries no API. A
+  # service of its own, so that opening, changing or closing the port restarts
+  # neither the API port nor the web UI.
+  edge-node-connect-port:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    user: "1000:1000"
+    deploy:
+      replicas: "0${NODE_CONNECT_HTTPS_PORT:+1}"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${NODE_CONNECT_HTTPS_PORT:-444}:444"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      inference-node-transport-endpoint:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The port inference nodes used before the last change of their port, open
+  # until every one of them has moved (docs/architecture/control-plane-address.md).
+  # onprem-ai-ctl sets PREVIOUS_NODE_CONNECT_PORT_LISTENER while this service has
+  # to keep it open: 443 when API clients shared the port, 444 when it was the
+  # inference nodes' own. Its keeper closes the port again.
+  edge-previous-node-connect-port:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    user: "1000:1000"
+    deploy:
+      replicas: "0${PREVIOUS_NODE_CONNECT_PORT_LISTENER:+1}"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
+      EDGE_API_PORT_TAKES_INFERENCE_NODES: always
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${PREVIOUS_NODE_CONNECT_HTTPS_PORT:-443}:${PREVIOUS_NODE_CONNECT_PORT_LISTENER:-443}"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      api-gateway:
+        condition: service_healthy
+      inference-node-transport-endpoint:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The API's plain HTTP port (API_HTTP_PORT), only while the config file allows
+  # HTTP: onprem-ai-ctl writes the variable only with API_TLS_MODE=allow-http.
+  # The edge's image and routing, published on the listener without TLS, which
+  # carries the inference API alone. A service of its own, so that opening,
+  # changing or closing the port restarts nothing an inference node is connected
+  # through. For the same reason the control plane does not read the variable: the
+  # machine-address-detector tells it the port.
+  edge-api-http-port:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    user: "1000:1000"
+    deploy:
+      replicas: "0${API_HTTP_PORT:+1}"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${API_HTTP_PORT:-80}:8080"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      api-gateway:
+        condition: service_healthy
+    restart: on-failure
+    labels:
+      ai.onprem.keep-running: restart-when-unhealthy
+
+  # The port the web UI had before a change of ADMIN_HTTPS_PORT made in the web UI
+  # or through MCP: a firewall may let nobody in on the new one. Open until somebody
+  # has signed in to the web UI on the new port; onprem-ai-ctl's keeper closes it
+  # then (docs/architecture/control-plane-address.md).
+  edge-previous-admin-port:
+    logging: *logging
+    image: "@@IMAGE_FRONTEND@@"
+    user: "1000:1000"
+    deploy:
+      replicas: "0${PREVIOUS_ADMIN_HTTPS_PORT:+1}"
+    sysctls:
+      net.ipv4.ip_unprivileged_port_start: "0"
+    environment:
+      API_TRUSTED_PROXY_ADDRESSES: ${API_TRUSTED_PROXY_ADDRESSES:-}
+      ADMIN_TRUSTED_PROXY_ADDRESSES: ${ADMIN_TRUSTED_PROXY_ADDRESSES:-}
+    volumes:
+      - edge-certificates:/var/lib/onprem-ai/edge-certificates:ro
+    healthcheck:
+      test: ["CMD", "edge-healthcheck.sh"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    ports:
+      - "${PREVIOUS_ADMIN_HTTPS_PORT:-3443}:3444"
+    depends_on:
+      edge-certificate-writer:
+        condition: service_healthy
+      backend:
         condition: service_healthy
     restart: on-failure
     labels:

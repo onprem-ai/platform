@@ -24,10 +24,10 @@ import (
 // so the run can say which service this machine's root pointed it at; it is never
 // invented.
 func SelfCheck(deps Dependencies) (string, error) {
-	return distributionBaseURL(deps)
+	return softwareReleaseURL(deps)
 }
 
-// distributionBaseURL resolves the download service out of the configuration file
+// softwareReleaseURL resolves the download service out of the configuration file
 // alone. The process environment is deliberately not consulted: this program runs
 // as root, and the file is the one place root records where its downloads come
 // from, so a second source would be a second place to point root at.
@@ -50,7 +50,7 @@ func rootConfiguration(deps Dependencies) (string, *outboundproxy.Proxy, error) 
 		return "", nil, err
 	}
 	getenv := func(name string) string { return values[name] }
-	baseURL, err := config.ResolveDistributionBaseURL(getenv)
+	baseURL, err := config.ResolveSoftwareReleaseURL(getenv)
 	if err != nil {
 		return "", nil, err
 	}
@@ -61,7 +61,7 @@ func rootConfiguration(deps Dependencies) (string, *outboundproxy.Proxy, error) 
 	return baseURL, proxy, nil
 }
 
-func distributionBaseURL(deps Dependencies) (string, error) {
+func softwareReleaseURL(deps Dependencies) (string, error) {
 	baseURL, _, err := rootConfiguration(deps)
 	return baseURL, err
 }
@@ -82,7 +82,7 @@ func readRootConfigurationFile(deps Dependencies) (map[string]string, error) {
 		return nil, fmt.Errorf(
 			"this inference node has no configuration file at %s, so no download service is recorded for its "+
 				"root-run programs to be installed from. Install the inference node, or write that file with "+
-				"DISTRIBUTION_BASE_URL set to the service this machine downloads from", deps.Layout.EnvFile)
+				"SOFTWARE_RELEASE_URL set to the service this machine downloads from", deps.Layout.EnvFile)
 	} else if err != nil {
 		return nil, fmt.Errorf("could not reach this inference node's configuration file at %s: %w", deps.Layout.EnvFile, err)
 	}

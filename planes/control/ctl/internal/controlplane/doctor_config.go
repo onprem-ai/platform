@@ -10,92 +10,49 @@ import (
 
 // doctorConfigFile reports the administrator's config file: missing (the
 // machine runs with the settings in effect), a mistake or a warning with its
-// line, and the edits that wait for onprem-ai-ctl apply.
+// line, and the edits that wait for onprem-ai-ctl config apply.
 func doctorConfigFile(machine Machine, layout Layout) Check {
 	check := Check{Name: "config file"}
-	settings, found, err := machine.ReadAdministratorConfig(layout)
-	if !found && err == nil {
-		check.OK = true
-		check.Detail = fmt.Sprintf("%s does not exist; the control plane runs with the settings in %s and %s",
-			settings.Path, layout.EnvironmentFile(), layout.SettingsFile())
-		return check
-	}
-	if err == nil {
-		err = settings.ApplyToCompose(&ComposeEnvironment{}, DefaultDistributionBaseURL)
-	}
-	if refusal, isRefusal := err.(*ConfigFileError); isRefusal {
-		check.Detail = fmt.Sprintf("%s cannot be applied: %s", settings.Path, strings.Join(refusal.Mistakes, "; "))
-		check.Fix = fmt.Sprintf("Correct the lines in %s, then run sudo onprem-ai-ctl apply.", settings.Path)
-		return check
-	}
+	report, err := machine.ReadSettingsReport(layout, true)
 	if err != nil {
 		check.Detail = err.Error()
-		check.Fix = fmt.Sprintf("Check %s, then run onprem-ai-ctl doctor again.", settings.Path)
+		check.Fix = fmt.Sprintf("Check %s, then run onprem-ai-ctl doctor again.", layout.AdministratorConfigFile())
 		return check
 	}
-	waiting := configWaiting(machine, layout, settings)
-	check.OK = len(settings.Warnings) == 0 && len(waiting) == 0
-	check.Detail = fmt.Sprintf("%s, %d settings set", settings.Path, len(settings.Values))
+	if !report.ConfigFileExists {
+		check.OK = true
+		check.Detail = fmt.Sprintf("%s does not exist; the control plane runs with the settings in %s and %s",
+			report.ConfigFile, layout.EnvironmentFile(), layout.SettingsFile())
+		return check
+	}
+	if len(report.Mistakes) > 0 {
+		check.Detail = fmt.Sprintf("%s cannot be applied: %s", report.ConfigFile, strings.Join(report.Mistakes, "; "))
+		check.Fix = fmt.Sprintf("Correct the lines in %s, then run sudo onprem-ai-ctl config apply.", report.ConfigFile)
+		return check
+	}
+	waiting := report.NotAppliedNames()
+	check.OK = len(report.SkippedLines) == 0 && len(waiting) == 0
+	set := 0
+	for _, setting := range report.Settings {
+		if setting.Source == SettingFromConfigFile {
+			set++
+		}
+	}
+	check.Detail = fmt.Sprintf("%s, %d settings in effect", report.ConfigFile, set)
+	for _, note := range append(append([]string{}, report.RenamedLines...), report.LinesWithoutEffect...) {
+		check.Detail += "; " + note
+	}
 	var fixes []string
-	if len(settings.Warnings) > 0 {
-		check.Detail += "; skipped: " + strings.Join(settings.Warnings, "; ")
-		fixes = append(fixes, fmt.Sprintf("Correct or remove the skipped lines in %s.", settings.Path))
+	if len(report.SkippedLines) > 0 {
+		check.Detail += "; skipped: " + strings.Join(report.SkippedLines, "; ")
+		fixes = append(fixes, fmt.Sprintf("Correct or remove the skipped lines in %s.", report.ConfigFile))
 	}
 	if len(waiting) > 0 {
 		check.Detail += "; edits not applied yet: " + strings.Join(waiting, ", ")
-		fixes = append(fixes, "Run sudo onprem-ai-ctl apply to apply them.")
+		fixes = append(fixes, "Run sudo onprem-ai-ctl config apply to apply them.")
 	}
 	check.Fix = strings.Join(fixes, " ")
 	return check
-}
-
-// configWaiting are the names whose value in the config file differs from
-// the value in effect.
-func configWaiting(machine Machine, layout Layout, settings AdministratorConfig) []string {
-	compose, _ := machine.ReadEnvironment(layout.EnvironmentFile())
-	services, _ := machine.ReadEnvironment(layout.SettingsFile())
-	wanted := settings.OverlayCompose(map[string]string{})
-	var waiting []string
-	for _, name := range sortedSettingNames() {
-		switch AdministratorConfigNames[name] {
-		case ScopeCompose:
-			want, have := wanted[name], compose[name]
-			if name == "INFERENCE_PORT" || name == "CONTROL_PLANE_PORT" || name == "DISTRIBUTION_BASE_URL" {
-				if want == "" {
-					continue // the default; compared when set
-				}
-			}
-			if strings.TrimRight(want, "/") != strings.TrimRight(have, "/") {
-				waiting = append(waiting, name)
-			}
-		case ScopeServices:
-			want, set := settings.Values[name]
-			if !set && contains(firstStartSettings, name) {
-				continue
-			}
-			if want != services[name] {
-				waiting = append(waiting, name)
-			}
-		}
-	}
-	return waiting
-}
-
-func sortedSettingNames() []string {
-	names := map[string]string{}
-	for name := range AdministratorConfigNames {
-		names[name] = ""
-	}
-	return SortedNames(names)
-}
-
-func contains(values []string, value string) bool {
-	for _, candidate := range values {
-		if candidate == value {
-			return true
-		}
-	}
-	return false
 }
 
 // doctorEngineProxy compares the container engine's own proxy, which it

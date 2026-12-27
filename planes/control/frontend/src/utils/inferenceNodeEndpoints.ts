@@ -1,10 +1,21 @@
 /**
  * Each control-plane machine's address for inference nodes, as the control plane
- * answers it (`GET /api/config/inference-node-endpoints`) and takes a change of one
- * machine (`PUT` on the same path). Field names exactly as sent.
+ * answers it (`GET /api/config/inference-node-endpoints`). Field names exactly as sent.
  */
 
 export const INFERENCE_NODE_ENDPOINTS_PATH = '/api/config/inference-node-endpoints'
+
+/** Ends a machine's change now, without the inference nodes that are still waited for. */
+export const FINISH_ENDPOINT_CHANGE_PATH = '/api/config/inference-node-endpoints/finish-change'
+
+/** The answer of FINISH_ENDPOINT_CHANGE_PATH. */
+export interface FinishedInferenceNodeEndpointChange {
+  control_plane_endpoint: string
+  retired_endpoints: string[]
+  inference_nodes_left_behind: InferenceNodeAddressCheck[]
+  /** To run on the machine of each inference node that stays disconnected. */
+  reconnect_command: string
+}
 
 export type ControlPlaneAddressMode = 'automatic' | 'manual'
 
@@ -45,9 +56,10 @@ export interface ControlPlaneMachineEndpoint {
   control_plane_node_id: string
   hostname: string
   control_plane_address_mode: ControlPlaneAddressMode
-  /** The operator's manual address; always null in automatic mode. */
+  /** NODE_CONNECT_ADDRESS of the machine's config file; always null in automatic mode. */
   control_plane_address: string | null
-  /** Automatic mode's address; null in manual mode, or when none was detected. */
+  /** Automatic mode's address, the machine's own network address; null in manual mode,
+   * or when none was detected. */
   control_plane_address_detected: string | null
   /** Automatic mode only, when no address was detected: the reason, in operator words. */
   control_plane_address_detection_unavailable_reason: string | null
@@ -60,15 +72,11 @@ export interface ControlPlaneMachineEndpoint {
   control_plane_endpoint: string | null
   /** An address change in progress; null when only the address in effect is used. */
   address_change: ControlPlaneAddressChange | null
+  /** Why no other machine reaches the address in effect; null when nothing says so. */
+  control_plane_address_warning: string | null
 }
 
 export interface InferenceNodeEndpoints {
   /** Every control-plane machine, by hostname. */
   control_plane_machines: ControlPlaneMachineEndpoint[]
-}
-
-export interface InferenceNodeEndpointsUpdate {
-  control_plane_node_id: string
-  control_plane_address_mode: ControlPlaneAddressMode
-  control_plane_address?: string | null
 }

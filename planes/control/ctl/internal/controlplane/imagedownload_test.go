@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +134,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},
@@ -222,7 +225,7 @@ func TestTheFailedImageDownloadAnswersItsClassInCauseAndFixLines(t *testing.T) {
 			wantSetting:  "Docker has no proxy setting. No outbound proxy is saved.",
 			wantFix: []string{
 				"Allow outbound HTTPS from this machine to r:443",
-				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env, then sudo onprem-ai-ctl apply",
+				"Or set a proxy: HTTPS_PROXY=http://<host>:<port> in /etc/onprem-ai/control-plane/config.env",
 				"And set the same proxy in /etc/systemd/system/docker.service.d/http-proxy.conf (HTTPS_PROXY=http://<host>:<port>)",
 				"Run the install again.",
 			},
@@ -411,5 +414,128 @@ func TestAFailedImageDownloadWritesItsDiagnosisIntoTheUpdatesStatus(t *testing.T
 	// The failed download changed nothing: the running release keeps serving.
 	if !strings.Contains(machine.read(t, updater.Layout.ComposeFile()), "4.5.0") || machine.Exists(updater.Layout.NextComposeFile()) {
 		t.Error("the failed download changed the installed release or left the staged one")
+	}
+}
+
+// An update whose download failed leaves the release before, whose program may
+// not know config apply: 5.10.8 answers "Unknown command".
+func TestTheFixOfAFailedUpdateNamesACommandTheReleaseBeforeHas(t *testing.T) {
+	steps := strings.Join(imagePullDiagnosis{words: "Docker", registry: "r"}.fixSteps("update"), "\n")
+	if !strings.Contains(steps, "config.env, then sudo onprem-ai-ctl restart\n") || strings.Contains(steps, "config apply") {
+		t.Errorf("the steps:\n%s", steps)
+	}
+}
+
+// TestAFirstInstallThroughAProxyChecksTheEnginesOwnBeforeItDownloads: the
+// engine downloads the images itself. Without a proxy of its own the install
+// stops before the download, with the setting to paste; another proxy is said
+// and tried; an engine that does not say is tried.
+func TestAFirstInstallThroughAProxyChecksTheEnginesOwnBeforeItDownloads(t *testing.T) {
+	for _, scenario := range []struct {
+		name        string
+		setting     engine.EngineProxySetting
+		exceptions  string
+		system      string
+		wantRefused bool
+		wantSaid    string
+	}{
+		{name: "the engine has none", setting: engine.EngineProxySetting{Reported: true}, wantRefused: true},
+		{name: "the engine has the same", setting: engine.EngineProxySetting{Reported: true, HTTPSProxy: "http://xxxxx:xxxxx@proxy.example.com:3128"}},
+		{name: "the engine has another", setting: engine.EngineProxySetting{Reported: true, HTTPSProxy: engineProxyAddress},
+			wantSaid: "Docker downloads the images through its own proxy, " + engineProxyDisplay + ". This install uses " + savedProxyDisplay + ". Both must reach the internet."},
+		{name: "the engine does not say", setting: engine.EngineProxySetting{}},
+		{name: "the registry is reached without the proxy", setting: engine.EngineProxySetting{Reported: true}, exceptions: "r"},
+		{name: "a Mac", setting: engine.EngineProxySetting{Reported: true}, system: "darwin"},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			installer, machine, docker, distribution := newTestInstaller(t)
+			sha := distribution.publish(t, "4.5.0")
+			docker.ProxySetting = scenario.setting
+			installer.Machine.OperatingSystem = "linux"
+			if scenario.system != "" {
+				installer.Machine.OperatingSystem = scenario.system
+			}
+			var said []string
+			installer.Say = func(format string, arguments ...any) { said = append(said, fmt.Sprintf(format, arguments...)) }
+			options := InstallOptions{Release: "4.5.0", ManifestSHA256: sha,
+				OutboundProxy: proxyForInstall(t, savedProxyAddress, scenario.exceptions)}
+
+			_, err := installer.Install(context.Background(), options)
+
+			if !scenario.wantRefused {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario.wantSaid != "" && !slices.Contains(said, scenario.wantSaid) {
+					t.Fatalf("the install did not say %q:\n%s", scenario.wantSaid, strings.Join(said, "\n"))
+				}
+				// Installed: the next run asks nothing before its download.
+				docker.Reset()
+				docker.ProxySetting = engine.EngineProxySetting{Reported: true}
+				if _, err := installer.Install(context.Background(), options); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var failure *Failure
+			if !errors.As(err, &failure) || failure.Code != "engine-has-no-proxy" || !failure.IsExpected || !failure.AlsoReported {
+				t.Fatalf("want the expected, reported engine-has-no-proxy, got %v", err)
+			}
+			engineProxyPasswordsAreAbsent(t, failure.Message)
+			if !strings.HasPrefix(failure.Message, "Docker has no outbound proxy, so it cannot download the images.\n") ||
+				!strings.Contains(failure.Message, "sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf") ||
+				len(failure.Message) > 1000 {
+				t.Fatalf("message (%d characters):\n%s", len(failure.Message), failure.Message)
+			}
+			if docker.Ran("pull") || machine.Exists(installer.Layout.ComposeFile()) || machine.Exists(installer.Layout.NextComposeFile()) {
+				t.Fatalf("the refused install went on: %v", docker.Calls)
+			}
+			// The proxy set as the message says, the same command goes through.
+			docker.ProxySetting.HTTPSProxy = savedProxyAddress
+			if _, err := installer.Install(context.Background(), options); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// TestAnUntrustedCertificateSaysThatDockerWasNotRestarted: the certificate
+// authority is in the machine's trust store, and Docker started before it was.
+func TestAnUntrustedCertificateSaysThatDockerWasNotRestarted(t *testing.T) {
+	installer, machine, docker, distribution := newTestInstaller(t)
+	sha := distribution.publish(t, "4.5.0")
+	started := time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)
+	for path, at := range map[string]time.Time{"/run/docker.pid": started, "/etc/ssl/certs/ca-certificates.crt": started.Add(time.Hour)} {
+		path = machine.Path(path)
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docker.Fail = func(operation string) error {
+		if strings.HasPrefix(operation, "pull") {
+			return errors.New("tls: failed to verify certificate: x509: certificate signed by unknown authority")
+		}
+		return nil
+	}
+
+	_, err := installer.Install(context.Background(), InstallOptions{Release: "4.5.0", ManifestSHA256: sha})
+
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != "images-not-downloaded" {
+		t.Fatalf("want images-not-downloaded, got %v", err)
+	}
+	for _, want := range []string{
+		"Docker was not restarted after a certificate authority was added",
+		"Fix:     1. sudo systemctl restart docker (this restarts every container on this machine)\n         2. Run the install again.",
+	} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the message lacks %q:\n%s", want, failure.Message)
+		}
 	}
 }

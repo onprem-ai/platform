@@ -17,25 +17,26 @@ type removedFlags map[string]string
 // Every flag removed from more than one command says the same thing, so the
 // replacement of each is written once.
 const (
-	replacedByGatewayAddress    = "use --control-plane-gateway-address HOST[:PORT]"
-	replacedBySoftwareRelease   = "use --software-release-url URL"
-	replacedByRootCertificate   = "use --control-plane-root-certificate-sha256 HEX"
-	replacedByRelease           = "use --release X.Y.Z"
-	replacedByReleaseManifest   = "use --release-manifest-sha256 DIGEST"
-	replacedByOutboundProxy     = "use --outbound-proxy-url URL"
-	replacedByProxyExceptions   = "use --outbound-proxy-exceptions LIST"
-	replacedByRemoveData        = "use --remove-data"
-	replacedByDiagnosticsSocket = "it is removed: no address is needed any more; the node serves its health and status endpoints on the Unix socket diagnostics.sock in its data directory"
-	replacedByIfInstalled       = "use --if-installed restart|reinstall|reset"
-	replacedByIfInstalledAgain  = "use --if-installed reinstall"
+	replacedByControlPlaneAddresses = "use --control-plane-addresses HOST[:PORT][,HOST[:PORT]...]"
+	replacedBySoftwareRelease       = "use --software-release-url URL"
+	replacedByRootCertificate       = "use --control-plane-root-certificate-sha256 HEX"
+	replacedByRelease               = "use --release X.Y.Z"
+	replacedByReleaseManifest       = "use --release-manifest-sha256 DIGEST"
+	replacedByProxyVariable         = "set the variable HTTPS_PROXY=http://HOST:PORT for the install command"
+	replacedByNoProxyVariable       = "set the variable NO_PROXY=LIST for the install command"
+	replacedByRemoveData            = "use --remove-data"
+	replacedByDiagnosticsSocket     = "it is removed: no address is needed any more; the node serves its health and status endpoints on the Unix socket diagnostics.sock in its data directory"
+	replacedByIfInstalled           = "use --if-installed restart|reinstall|reset"
+	replacedByIfInstalledAgain      = "use --if-installed reinstall"
 )
 
 // joinRemovedFlags are the removed flags of every command that joins a
 // control plane.
 var joinRemovedFlags = removedFlags{
-	"ca-sha256":             replacedByRootCertificate,
-	"control-plane-address": replacedByGatewayAddress,
-	"cp":                    replacedByGatewayAddress,
+	"ca-sha256":                     replacedByRootCertificate,
+	"control-plane-gateway-address": replacedByControlPlaneAddresses,
+	"control-plane-address":         replacedByControlPlaneAddresses,
+	"cp":                            replacedByControlPlaneAddresses,
 }
 
 // with is the set extended by more removed flags.

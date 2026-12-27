@@ -69,18 +69,17 @@ type updateJobConfiguration struct {
 	// compose through (Docker's, or Podman's Docker-compatible one); mounted
 	// at /var/run/docker.sock in the job, where its docker CLI looks.
 	DockerSocket string
-	// DistributionBaseURL is where the job reads the release it installs:
+	// SoftwareReleaseURL is where the job reads the release it installs:
 	// the same distribution service the control plane reads its offer from.
-	DistributionBaseURL string
+	SoftwareReleaseURL string
 	// ExtraHosts are host entries the machine gives the control plane's
 	// services (its compose.override.yaml, e.g. a DNS name its resolver does
 	// not know), given to the update-job too so it reaches what they reach.
 	// Each is "name:address", validated at startup.
 	ExtraHosts []string
 	// HTTPSProxy and NoProxy are the operator's forward proxy, the HTTPS_PROXY
-	// and NO_PROXY settings the compose stack read from .env (onprem-ai-ctl
-	// install's --outbound-proxy-url and --outbound-proxy-exceptions, issue
-	// #348) into this service's own environment, handed on to the update-job:
+	// and NO_PROXY settings of the control plane's config file, which compose
+	// gives this service in its own environment, handed on to the update-job:
 	// the job is no compose service, so its environment is the description
 	// this proxy writes. NO_PROXY arrives with the loopback addresses and
 	// every compose service already in it. An empty HTTPS_PROXY is no proxy.
@@ -165,7 +164,7 @@ func (c updateJobConfiguration) containerCreateBody(request UpdateJobRequest) ([
 			// SSL_CERT_FILE, so every connection the job makes trusts the
 			// system roots plus the operator's own certificate authorities.
 			"SSL_CERT_FILE=" + trustedCertificateAuthoritiesBundleMount + "/ca-bundle.pem",
-			"DISTRIBUTION_BASE_URL=" + c.DistributionBaseURL,
+			"SOFTWARE_RELEASE_URL=" + c.SoftwareReleaseURL,
 			// The operator's forward proxy, the same HTTPS_PROXY and NO_PROXY
 			// settings the compose services read from .env, handed on from
 			// this service's own environment: the job's program reads the

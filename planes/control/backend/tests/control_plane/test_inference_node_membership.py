@@ -654,9 +654,14 @@ async def test_an_active_nodes_id_cannot_be_taken_over(endpoint: Endpoint) -> No
         ),
         grpc.StatusCode.FAILED_PRECONDITION,
         "PREVIOUS_INFERENCE_NODE_NOT_REMOVED",
-        {"inference_node_id": str(active.inference_node_id)},
+        {"inference_node_id": str(active.inference_node_id), "administrative_state": "active"},
     )
-    assert "Servers" in details
+    # The next step keeps the machine's data.
+    assert "--control-plane-addresses" in details
+    assert "remove" not in details.split("When only")[1]
+    # The machine that asks can run a release that connects only with a join token.
+    assert "BOOTSTRAP_CONTROL_PLANE_ADDRESSES" in details
+    assert len(details) < 1000
 
 
 async def test_an_unknown_previous_id_is_refused(endpoint: Endpoint) -> None:

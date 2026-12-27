@@ -58,7 +58,7 @@ func wiringTestSettings(t *testing.T) config.Settings {
 	dataDirectory := t.TempDir()
 	t.Setenv("INFERENCE_NODE_DATA_DIRECTORY", dataDirectory)
 	t.Setenv("INFERENCE_NODE_DATABASE_PATH", filepath.Join(dataDirectory, "inference-node.sqlite"))
-	t.Setenv("BOOTSTRAP_CONTROL_PLANE_ADDRESSES", "127.0.0.1:1")
+	t.Setenv("CONTROL_PLANE_ADDRESSES", "127.0.0.1:1")
 	settings, err := config.Load(os.Getenv)
 	if err != nil {
 		t.Fatalf("loading the test configuration: %v", err)
@@ -96,7 +96,7 @@ func newWiredNode(t *testing.T) *wiredNode {
 	if err != nil {
 		t.Fatalf("opening the node's database: %v", err)
 	}
-	inferenceNodeID, err := store.Initialize(ctx, "", settings.BootstrapControlPlaneAddresses)
+	inferenceNodeID, err := store.Initialize(ctx, "", settings.ControlPlaneAddresses)
 	if err != nil {
 		t.Fatalf("initializing the node's identity: %v", err)
 	}

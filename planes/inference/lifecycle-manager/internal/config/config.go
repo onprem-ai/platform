@@ -19,25 +19,26 @@ import (
 
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/controlplaneaddress"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/machineroots"
+	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/operatormessage"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/outboundproxy"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/platform"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/version"
 )
 
-// defaultBootstrapControlPlaneAddress is the default bootstrap control-plane
-// address: a control plane on the Docker host, on its inference port.
-const defaultBootstrapControlPlaneAddress = "host.docker.internal"
+// defaultControlPlaneAddress is the default control plane address: a control
+// plane on the Docker host.
+const defaultControlPlaneAddress = "host.docker.internal"
 
-// DefaultDistributionBaseURL is the license server's download service: the
+// DefaultSoftwareReleaseURL is the license server's download service: the
 // one place the distribution endpoint is named, overridable with
-// DISTRIBUTION_BASE_URL for a mirror.
-const DefaultDistributionBaseURL = "https://get.onprem.ai"
+// SOFTWARE_RELEASE_URL for a mirror.
+const DefaultSoftwareReleaseURL = "https://get.onprem.ai"
 
-// RetiredDistributionBaseURL is the download address releases before 5.0
+// RetiredSoftwareReleaseURL is the download address releases before 5.0
 // named as their default. It serves the same files; a configuration that
-// names it is read as DefaultDistributionBaseURL, and the next install or
+// names it is read as DefaultSoftwareReleaseURL, and the next install or
 // update removes the line, as it never writes the default.
-const RetiredDistributionBaseURL = "https://license.api.onprem.ai"
+const RetiredSoftwareReleaseURL = "https://license.api.onprem.ai"
 
 // defaultDockerVerificationImage is the default: the smallest pinned busybox,
 // so full Docker verification pulls by digest exactly as it will for a
@@ -75,10 +76,10 @@ type Settings struct {
 	InferenceNodeDisplayName string
 	// BootID identifies the current boot of this host.
 	BootID string
-	// BootstrapControlPlaneAddresses lists the control-plane machines, as
+	// ControlPlaneAddresses lists the control-plane machines, as
 	// dialable host:port on their inference port (443 when an address names
 	// none), tried before any discovered topology exists.
-	BootstrapControlPlaneAddresses []string
+	ControlPlaneAddresses []string
 	// Version is the version this process reports about itself: the
 	// compiled-in release identity, overridable for development trees through
 	// APP_VERSION.
@@ -116,10 +117,10 @@ type Settings struct {
 	// means the node cannot start metrics forwarding and says so when remote
 	// write is first requested.
 	VmagentExecutablePath string
-	// DistributionBaseURL is the license server's download service the
+	// SoftwareReleaseURL is the license server's download service the
 	// updater resolves releases from. Configuration, never a hardcoded
 	// artifact path: overridable for a mirror, and every error names it.
-	DistributionBaseURL string
+	SoftwareReleaseURL string
 	// DevelopmentCheckout is set only by the development launcher
 	// (dev/run-dev.sh), which is the one thing that knows it runs this
 	// node from a checkout: nothing starts such a node again after it
@@ -187,6 +188,13 @@ type Settings struct {
 // path is refused because this node's service, its error report collector,
 // and an operator's command line would each resolve it differently.
 func Load(getenv func(string) string) (Settings, error) {
+	return LoadWithProxyFrom(getenv, outboundproxy.ConfigurationFile)
+}
+
+// LoadWithProxyFrom is Load for a configuration whose proxy variables were
+// read from proxySource, which every refusal of one names.
+func LoadWithProxyFrom(getenv func(string) string, proxySource outboundproxy.Source) (Settings, error) {
+	getenv = withEarlierNames(getenv)
 	settings := Settings{
 		Getenv:                   getenv,
 		InferenceNodeDisplayName: hostnameOrDefault(),
@@ -271,18 +279,18 @@ func Load(getenv func(string) string) (Settings, error) {
 	}
 	settings.BootID = bootID
 
-	bootstrapAddresses := strings.TrimSpace(getenv("BOOTSTRAP_CONTROL_PLANE_ADDRESSES"))
-	if bootstrapAddresses == "" {
-		bootstrapAddresses = defaultBootstrapControlPlaneAddress
+	controlPlaneAddresses := strings.TrimSpace(getenv("CONTROL_PLANE_ADDRESSES"))
+	if controlPlaneAddresses == "" {
+		controlPlaneAddresses = defaultControlPlaneAddress
 	}
-	parsedAddresses, err := controlplaneaddress.ParseList(bootstrapAddresses)
+	parsedAddresses, err := controlplaneaddress.ParseList(controlPlaneAddresses)
 	if err != nil {
-		return settings, fmt.Errorf("BOOTSTRAP_CONTROL_PLANE_ADDRESSES: %w", err)
+		return settings, fmt.Errorf("CONTROL_PLANE_ADDRESSES: %w", err)
 	}
 	if len(parsedAddresses) == 0 {
-		return settings, fmt.Errorf("BOOTSTRAP_CONTROL_PLANE_ADDRESSES must not be empty")
+		return settings, fmt.Errorf("CONTROL_PLANE_ADDRESSES must not be empty")
 	}
-	settings.BootstrapControlPlaneAddresses = parsedAddresses
+	settings.ControlPlaneAddresses = parsedAddresses
 
 	if versionOverride := strings.TrimSpace(getenv("APP_VERSION")); versionOverride != "" {
 		settings.Version = versionOverride
@@ -336,7 +344,7 @@ func Load(getenv func(string) string) (Settings, error) {
 
 	settings.VmagentExecutablePath = strings.TrimSpace(getenv("VMAGENT_EXECUTABLE"))
 
-	settings.DistributionBaseURL, err = ResolveDistributionBaseURL(getenv)
+	settings.SoftwareReleaseURL, err = ResolveSoftwareReleaseURL(getenv)
 	if err != nil {
 		return settings, err
 	}
@@ -349,7 +357,7 @@ func Load(getenv func(string) string) (Settings, error) {
 	default:
 		return settings, fmt.Errorf(
 			"INFERENCE_NODE_DEVELOPMENT_CHECKOUT must be 1 or unset (got %q); only the development launcher sets it. "+
-				"On an installed inference node, remove it from the service configuration and restart the service",
+				"On an installed inference node, remove it from the configuration file and run "+operatormessage.ConfigApplyCommand,
 			developmentCheckout)
 	}
 
@@ -444,7 +452,7 @@ func Load(getenv func(string) string) (Settings, error) {
 		)
 	}
 
-	outboundProxy, err := ResolveOutboundProxy(getenv)
+	outboundProxy, err := ResolveOutboundProxyFrom(proxySource, getenv)
 	if err != nil {
 		return settings, err
 	}
@@ -453,21 +461,21 @@ func Load(getenv func(string) string) (Settings, error) {
 	return settings, nil
 }
 
-// ResolveDistributionBaseURL is the download service one configuration
-// names: DISTRIBUTION_BASE_URL, or DefaultDistributionBaseURL when the
+// ResolveSoftwareReleaseURL is the download service one configuration
+// names: SOFTWARE_RELEASE_URL, or DefaultSoftwareReleaseURL when the
 // configuration leaves it blank or names the retired default. It is the whole of the setting's rule, so
 // the inference node's service and the root updater resolve the same address
 // out of the same file: the second one must never hold a looser rule that
 // lets what the machine's root downloads go somewhere the operator did not
 // name. The caller decides where the value comes from (the process
 // environment, the configuration file, or both).
-func ResolveDistributionBaseURL(getenv func(string) string) (string, error) {
-	baseURL := strings.TrimSpace(getenv("DISTRIBUTION_BASE_URL"))
-	if baseURL == "" || strings.TrimRight(baseURL, "/") == RetiredDistributionBaseURL {
-		baseURL = DefaultDistributionBaseURL
+func ResolveSoftwareReleaseURL(getenv func(string) string) (string, error) {
+	baseURL := strings.TrimSpace(withEarlierNames(getenv)("SOFTWARE_RELEASE_URL"))
+	if baseURL == "" || strings.TrimRight(baseURL, "/") == RetiredSoftwareReleaseURL {
+		baseURL = DefaultSoftwareReleaseURL
 	}
 	if _, err := url.Parse(baseURL); err != nil || !strings.HasPrefix(baseURL, "http") {
-		return baseURL, fmt.Errorf("DISTRIBUTION_BASE_URL must be an http(s) URL an inference node can download its software updates from (got %q); point it at the license server or a mirror and restart the service", baseURL)
+		return baseURL, fmt.Errorf("SOFTWARE_RELEASE_URL must be an http(s) URL an inference node can download its software updates from (got %q); point it at the license server or a mirror and run %s", baseURL, operatormessage.ConfigApplyCommand)
 	}
 	return baseURL, nil
 }
@@ -481,16 +489,18 @@ func ResolveDistributionBaseURL(getenv func(string) string) (string, error) {
 // reads it; the node's connections are all HTTPS, so HTTP_PROXY is checked
 // but never used. A SOCKS address in any of them is refused.
 func ResolveOutboundProxy(getenv func(string) string) (*outboundproxy.Proxy, error) {
-	values := map[string]string{}
-	for _, variable := range proxyVariables {
-		value, err := proxyVariableValue(getenv, variable)
-		if err != nil {
-			return nil, err
-		}
-		values[variable] = value
+	return ResolveOutboundProxyFrom(outboundproxy.ConfigurationFile, getenv)
+}
+
+// ResolveOutboundProxyFrom is ResolveOutboundProxy over the variables of
+// source: the configuration file, or the shell of a first install.
+func ResolveOutboundProxyFrom(source outboundproxy.Source, getenv func(string) string) (*outboundproxy.Proxy, error) {
+	values, err := proxyVariableValues(source, getenv)
+	if err != nil {
+		return nil, err
 	}
 	if values["HTTP_PROXY"] != "" {
-		if _, err := outboundproxy.ParseSetting("HTTP_PROXY", values["HTTP_PROXY"]); err != nil {
+		if _, err := outboundproxy.ParseSetting(source, "HTTP_PROXY", values["HTTP_PROXY"]); err != nil {
 			return nil, err
 		}
 	}
@@ -500,35 +510,68 @@ func ResolveOutboundProxy(getenv func(string) string) (*outboundproxy.Proxy, err
 	} else if values["ALL_PROXY"] != "" {
 		// Validated even though HTTPS_PROXY wins: a SOCKS address left in the
 		// file is refused now, not when the other line is removed.
-		if _, err := outboundproxy.ParseSetting("ALL_PROXY", values["ALL_PROXY"]); err != nil {
+		if _, err := outboundproxy.ParseSetting(source, "ALL_PROXY", values["ALL_PROXY"]); err != nil {
 			return nil, err
 		}
 	}
-	proxy, err := outboundproxy.NewNamed(httpsName, httpsAddress, values["NO_PROXY"])
+	proxy, err := outboundproxy.NewNamed(source, httpsName, httpsAddress, values["NO_PROXY"])
 	if err != nil {
 		return nil, err
 	}
-	return proxy.TrustingRoots(machineroots.Machine().Pool), nil
+	return proxy.WithVariables(values).TrustingRoots(machineroots.Machine().Pool), nil
 }
 
 // proxyVariables are the proxy variables the node reads; each also has its
 // lower-case spelling.
 var proxyVariables = []string{"HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "ALL_PROXY"}
 
+// isProxyVariable says whether name is one of the proxy variables, in either
+// spelling.
+func isProxyVariable(name string) bool {
+	return slices.Contains(proxyVariables, strings.ToUpper(name))
+}
+
+// proxyVariableValues are the proxy variables source sets, by their upper-case
+// name; one that is not set is absent. Two spellings of one variable may name
+// the same proxy or the same destinations in different words; two different
+// ones are refused.
+func proxyVariableValues(source outboundproxy.Source, getenv func(string) string) (map[string]string, error) {
+	values := map[string]string{}
+	for _, variable := range proxyVariables {
+		value, err := proxyVariableValue(source, getenv, variable)
+		if err != nil {
+			return nil, err
+		}
+		if value != "" {
+			values[variable] = value
+		}
+	}
+	return values, nil
+}
+
 // proxyVariableValue is the value of one proxy variable across its two
 // spellings: the one that is set, or the shared value when both are set
 // alike. Two different values are refused, naming both spellings.
-func proxyVariableValue(getenv func(string) string, variable string) (string, error) {
+func proxyVariableValue(source outboundproxy.Source, getenv func(string) string, variable string) (string, error) {
 	lower := strings.ToLower(variable)
 	upperValue, lowerValue := strings.TrimSpace(getenv(variable)), strings.TrimSpace(getenv(lower))
-	if upperValue != "" && lowerValue != "" && upperValue != lowerValue {
+	same := outboundproxy.SameAddress
+	if variable == "NO_PROXY" {
+		same = outboundproxy.SameExceptions
+	}
+	if upperValue != "" && lowerValue != "" && !same(upperValue, lowerValue) {
+		where := "in this inference node's configuration"
+		fix := fmt.Sprintf("  1. Keep one of them in %s and delete the other, or give both the same value.\n"+
+			"  2. Apply it: %s", LinuxConfigFile, operatormessage.ConfigApplyCommand)
+		if source == outboundproxy.Shell {
+			where = "in your shell"
+			fix = fmt.Sprintf("  1. Remove one of them: unset %s\n  2. Run the command again.", lower)
+		}
 		return "", fmt.Errorf(
-			"%[1]s and %[2]s are both set in this inference node's configuration, with different values.\n"+
+			"%[1]s and %[2]s are both set %[5]s, with different values.\n"+
 				"Cause: %[1]s is %[3]s and %[2]s is %[4]s; the node cannot tell which one you mean.\n"+
-				"Fix:\n"+
-				"  1. Keep one of them in %[5]s and delete the other, or give both the same value.\n"+
-				"  2. Restart the inference node: sudo systemctl restart onprem-ai-inference-node",
-			variable, lower, redactProxyValue(variable, upperValue), redactProxyValue(variable, lowerValue), LinuxConfigFile)
+				"Fix:\n%[6]s",
+			variable, lower, redactProxyValue(variable, upperValue), redactProxyValue(variable, lowerValue), where, fix)
 	}
 	if upperValue != "" {
 		return upperValue, nil
@@ -545,12 +588,13 @@ func redactProxyValue(variable, value string) string {
 	return outboundproxy.RedactSetting(value)
 }
 
-// NewOutboundProxy is the forward proxy of the two settings (outboundproxy.New),
-// trusting this machine's roots in every HTTP transport it configures: the
-// system roots plus the trusted certificate authorities folder, read once per
-// process (machineroots.Machine).
-func NewOutboundProxy(httpsProxy, noProxy string) (*outboundproxy.Proxy, error) {
-	proxy, err := outboundproxy.New(httpsProxy, noProxy)
+// NewOutboundProxy is the forward proxy of two settings another process of
+// this node resolved (outboundproxy.New), trusting this machine's roots in
+// every HTTP transport it configures: the system roots plus the trusted
+// certificate authorities folder, read once per process
+// (machineroots.Machine).
+func NewOutboundProxy(source outboundproxy.Source, httpsProxy, noProxy string) (*outboundproxy.Proxy, error) {
+	proxy, err := outboundproxy.New(source, httpsProxy, noProxy)
 	if err != nil {
 		return nil, err
 	}

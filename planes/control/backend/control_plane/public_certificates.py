@@ -48,7 +48,6 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlsplit
 
 from cryptography import x509
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -66,9 +65,8 @@ from control_plane.certificate_authority import (
     public_certificate_in_use,
     sha256_fingerprint_of,
 )
-from control_plane.config import settings
-from control_plane.control_plane_address import every_machine_address_in_effect
-from control_plane.models import ControlPlaneSettingsRow, IssuedCertificateRow
+from control_plane.control_plane_address import every_machine_address_in_effect, where_to_set
+from control_plane.models import IssuedCertificateRow
 
 #: The two client-facing surfaces, by endpoint. Contract vocabulary shared with the edge
 #: certificate writer (``edge_certificate_writer.EDGE_*_ENDPOINT``).
@@ -138,15 +136,6 @@ def _as_utc(value: datetime) -> datetime:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-def _host_of(url: str | None) -> str | None:
-    if not url:
-        return None
-    try:
-        return urlsplit(url).hostname
-    except ValueError:
-        return None
-
-
 def is_loopback_or_internal(name: str) -> bool:
     """A name only the machine itself or the containers use: never a reason to refuse
     an operator's certificate."""
@@ -201,13 +190,12 @@ def name_is_covered(name: str, covered: Sequence[str]) -> bool:
 async def required_names(
     database_session: AsyncSession, endpoint: str, *, browser_address: str | None = None
 ) -> list[RequiredName]:
-    """The names an operator's certificate for ``endpoint`` must cover: every
-    control-plane machine's address for inference nodes when it was chosen (both
-    surfaces: set on the Configuration page or at install; never the LAN address a
-    machine detected), for the inference API also the API gateway's public and LAN
-    base URLs' hosts, and for an upload the address the
-    administrator's browser reached the control plane on. Loopback names never count."""
-    control_plane_settings = await database_session.get(ControlPlaneSettingsRow, 1)
+    """The names an operator's certificate for ``endpoint`` must cover, for every
+    control-plane machine: its address for inference nodes when it was chosen (both
+    surfaces; never the LAN address a machine detected), for the inference API its
+    API_ADDRESS, for the control plane its ADMIN_ADDRESS, and for an upload the address
+    the administrator's browser reached the control plane on. Loopback names never
+    count."""
     candidates: list[RequiredName] = []
     if browser_address:
         candidates.append(
@@ -217,8 +205,8 @@ async def required_names(
             )
         )
     # One operator certificate serves every control-plane machine, so it must name
-    # each machine's address when someone chose it: set by hand (or seeded at
-    # install). The LAN address a machine detected on its own is not required: it is a
+    # each machine's address when someone chose it: set in its config file. The LAN
+    # address a machine detected on its own is not required: it is a
     # guess nobody made, and a certificate from a public authority cannot name a
     # private address. A certificate that does not name it is accepted with a warning
     # that names the consequence (``uncovered_detected_address``).
@@ -229,34 +217,21 @@ async def required_names(
             candidates.append(
                 RequiredName(
                     name=machine.in_effect.address,
-                    set_where=(
-                        f"the control-plane address for inference nodes of {machine.hostname}, "
-                        "under Configuration → Network → Inference node endpoints"
-                    ),
+                    set_where=f"NODE_CONNECT_ADDRESS in the config file of {machine.hostname}",
                 )
             )
-    if endpoint == EDGE_INFERENCE_API_ENDPOINT:
-        # Before the first start (the installer's certificate check) the row does not
-        # exist yet: the public base URL is then the installer's seed
-        # (API_GATEWAY_PUBLIC_BASE_URL), the one the row will be created with.
-        gateway_urls = (
-            (
-                (control_plane_settings.api_gateway_public_base_url, "public base URL"),
-                (control_plane_settings.api_gateway_lan_base_url, "LAN base URL"),
-            )
-            if control_plane_settings is not None
-            else ((settings.api_gateway_public_base_url, "public base URL"),)
+        chosen, setting = (
+            (machine.api_address, "API_ADDRESS")
+            if endpoint == EDGE_INFERENCE_API_ENDPOINT
+            else (machine.admin_address, "ADMIN_ADDRESS")
         )
-        for url, where in gateway_urls:
-            host = _host_of(url)
-            if host:
-                candidates.append(
-                    RequiredName(
-                        name=host,
-                        set_where=f"the host of the API gateway's {where} under "
-                        "Configuration → Network → API Gateway endpoints",
-                    )
+        if chosen is not None:
+            candidates.append(
+                RequiredName(
+                    name=chosen,
+                    set_where=f"{setting} in the config file of {machine.hostname}",
                 )
+            )
     unique: list[RequiredName] = []
     for candidate in candidates:
         if is_loopback_or_internal(candidate.name):
@@ -275,7 +250,7 @@ async def uncovered_detected_address_warning(
     connect to that machine through this certificate. None when every such address is
     named, or chosen."""
     uncovered = [
-        f"{machine.in_effect.address} ({machine.hostname})"
+        (machine.in_effect.address, machine.hostname)
         for machine in await every_machine_address_in_effect(
             database_session, including_unregistered_self=True
         )
@@ -286,10 +261,11 @@ async def uncovered_detected_address_warning(
     if not uncovered:
         return None
     return (
-        f"Inference nodes connect to {', '.join(uncovered)}, the network address of a "
-        "control-plane machine detected automatically, and this certificate does not name "
-        "it, so they cannot connect there. Set an address it names for that machine under "
-        "Configuration → Network → Inference node endpoints."
+        "Inference nodes connect to "
+        f"{', '.join(f'{address} ({hostname})' for address, hostname in uncovered)}, the "
+        "network address of a control-plane machine detected automatically, and this "
+        "certificate does not name it, so they cannot connect there. Set an address it "
+        f"names: {where_to_set('NODE_CONNECT_ADDRESS', uncovered[0][1])}."
     )
 
 

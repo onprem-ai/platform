@@ -85,7 +85,7 @@ class _RenewalScript:
 @pytest.fixture
 async def registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine_addresses_file):
     engine, sessions = await create_sqlite_sessions(tmp_path / "lease.sqlite")
-    monkeypatch.setattr(settings, "control_plane_address", None)
+    monkeypatch.setattr(settings, "node_connect_address", None)
     machine_addresses_file.write("192.0.2.50", ["192.0.2.50"])
     monkeypatch.setattr(settings, "cp_backend_instance_heartbeat_seconds", 0)
     registry = ControlPlaneInstanceRegistry(sessions)

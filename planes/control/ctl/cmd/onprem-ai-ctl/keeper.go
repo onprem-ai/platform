@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -26,14 +27,24 @@ const startUsage = `Usage: onprem-ai-ctl start
   Start the control plane installed on this machine, as root, and keep it
   running: after a reboot, and when one of its services stops or is removed,
   the systemd unit onprem-ai-control-plane.service starts it again. start
-  enables that unit, starts every service of the installed release, and waits
-  until each is healthy; it names the one that is not, with the command that
-  shows its log. Running it on a running control plane changes nothing.
+  applies the config file /etc/onprem-ai/control-plane/config.env, enables
+  that unit, starts every service of the installed release, and waits until
+  each is healthy; it names the one that is not, with the command that shows
+  its log. On a running control plane it starts again only the services whose
+  settings changed.
 
-  It downloads nothing and changes no setting, secret or data: it runs the
-  release that is installed. A release whose images are missing on this machine
-  is refused with the reason; run sudo onprem-ai-ctl install to download them.
-  After onprem-ai-ctl stop, start is the way back.
+  A config file with a mistake does not keep the control plane from running:
+  it starts with the settings it had before, and the command names the line
+  and the fix. The same holds when it does not become healthy with changed
+  settings.
+
+  It downloads nothing and changes no secret or data: it runs the release that
+  is installed. A release whose images are missing on this machine is refused
+  with the reason; run sudo onprem-ai-ctl install to download them. After
+  onprem-ai-ctl stop, start is the way back.
+
+  Exit status: 0 it runs with the settings of the config file; 1 it does not
+  run, or it runs with the settings it had before. The message says which.
 `
 
 const stopUsage = `Usage: onprem-ai-ctl stop
@@ -53,37 +64,24 @@ const stopUsage = `Usage: onprem-ai-ctl stop
 
 const restartUsage = `Usage: onprem-ai-ctl restart
 
-  Apply the config file /etc/onprem-ai/control-plane/config.env, then
-  onprem-ai-ctl stop and onprem-ai-ctl start, as root: every service of the
-  control plane stops cleanly and starts again with the settings of the file.
-  A file with a mistake stops nothing: the command names the line and the fix.
-  Nothing is downloaded or removed.
-`
-
-const applyUsage = `Usage: onprem-ai-ctl apply [--dry-run]
-
-  Apply the config file /etc/onprem-ai/control-plane/config.env, as root.
-  It checks the whole file first: a file with a mistake changes nothing, and
-  the command names the line and the fix. A name the file does not know is
-  skipped with a warning. Then it writes the generated files in
-  /opt/onprem-ai/control-plane from it, and starts again every service whose
-  settings changed, waiting until each is healthy. A file without changes
-  restarts nothing. When the control plane does not become healthy with the
-  new settings, it runs again with the previous ones, and the command says why.
-
-  --dry-run  only check the file; nothing is written or restarted.
-
-  Exit status: 0 applied (or nothing to apply), 1 not applied.
+  onprem-ai-ctl stop, then onprem-ai-ctl start, as root: every service of the
+  control plane stops cleanly and starts again with the settings of the config
+  file /etc/onprem-ai/control-plane/config.env. A file with a mistake stops
+  nothing: the command names the line and the fix. Nothing is downloaded or
+  removed. To apply an edit of the config file, use onprem-ai-ctl config apply
+  instead: it restarts only what needs it.
 `
 
 const statusUsage = `Usage: onprem-ai-ctl status [--json]
 
   Show the control plane on this machine, as root (only root reaches its
   container engine): the installed release, whether it is kept running or
-  stopped by an operator (onprem-ai-ctl stop), every service's state and
-  health, the automatic repairs of the last 24 hours, and an update or other
-  onprem-ai-ctl command that is running now, and when a service's next
-  automatic repair waits after repeated failures. Changes nothing.
+  stopped by an operator (onprem-ai-ctl stop), whether it runs with the
+  settings of the config file, the inference nodes that have not moved after a
+  change of their port, every service's state and health, the automatic repairs
+  of the last 24 hours, an update or other onprem-ai-ctl command that is running
+  now, and when a service's next automatic repair waits after repeated failures.
+  Changes nothing.
 
   Exits 0 when every service is healthy. Exits 1 when one is not, when the
   control plane is stopped by an operator, or when the status cannot be read;
@@ -98,21 +96,30 @@ const runUsage = `Usage: onprem-ai-ctl run
   unit onprem-ai-control-plane.service, which onprem-ai-ctl start and install
   enable; it refuses to run from a terminal.
 
-  At boot it starts the installed release, each service after the ones it needs.
+  At boot it applies the config file and starts the installed release, each
+  service after the ones it needs.
   Then, every 30 seconds:
   - a service that stopped, or whose container was removed, is started again;
     when several are down, the whole control plane is started once, in order;
   - a service that stays unhealthy for 3 minutes is restarted if it keeps no
     data; the database, object storage, the metrics store and Redis are
     reported instead, and a service whose dependency is unhealthy is left alone;
-  - a service that crashes again and again is reported.
+  - a service that crashes again and again is reported;
+  - after a change of the port inference nodes connect to, the port before is
+    closed once every inference node has moved (checked every 2 minutes);
+  - after a change of the web UI's port in the web UI or through MCP, the port
+    before is closed once somebody has signed in on the new one.
+  Every second it looks for a change of this machine's addresses and ports made
+  in the web UI or through MCP: it writes it into the config file and applies the
+  file. A change the control plane does not become healthy with is taken back.
+
   The first failed start of a service writes an error report (sudo onprem-ai-ctl
   error-reports list). After 3 starts in 15 minutes, it is started again only
   after 15 minutes, then once every hour, until it stays healthy.
 
-  It downloads nothing and changes no configuration. It does nothing while an
-  update, install, start or stop runs, or while the control plane is stopped by
-  an operator. Every action is in the journal (journalctl -u
+  It downloads nothing, and a repair applies no edit of the config file. It does
+  nothing while an update, install, start or stop runs, or while the control
+  plane is stopped by an operator. Every action is in the journal (journalctl -u
   onprem-ai-control-plane) and in sudo onprem-ai-ctl status.
 `
 
@@ -120,7 +127,7 @@ func newOperator(environment controlPlaneEnvironmentValues, stdout io.Writer) co
 	return controlplane.Operator{
 		Layout: environment.machine.layout, Machine: environment.machine.machine,
 		Stack: environment.machine.stackOn(false), Keeper: environment.machine.keeper(),
-		Engine: environment.machine.engine,
+		Engine: environment.machine.engine, Firewall: controlplane.FirewallCommand{},
 		Say:    func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, "==> "+format+"\n", arguments...) },
 		Output: stdout,
 	}
@@ -166,7 +173,7 @@ func runRestartCommand(ctx context.Context, args []string, environment controlPl
 	}
 	operator := newOperator(environment, stdout)
 	// The config file first: a file with a mistake stops nothing.
-	if code := machineResult(operator.ApplyConfigFile(ctx), "onprem-ai-ctl restart", environment, stderr); code != 0 {
+	if code := machineResult(operator.CheckConfigFile(), "onprem-ai-ctl restart", environment, stderr); code != 0 {
 		return code
 	}
 	if code := machineResult(operator.Stop(ctx), "onprem-ai-ctl restart", environment, stderr); code != 0 {
@@ -176,25 +183,6 @@ func runRestartCommand(ctx context.Context, args []string, environment controlPl
 		return code
 	}
 	_, _ = fmt.Fprintln(stdout, "==> The control plane runs again, and is kept running also after a reboot.")
-	return 0
-}
-
-func runApplyCommand(ctx context.Context, args []string, environment controlPlaneEnvironmentValues, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("onprem-ai-ctl apply", flag.ContinueOnError)
-	dryRun := flags.Bool("dry-run", false, "")
-	if code, proceed := parseFlags(flags, args, applyUsage, stdout, stderr); !proceed {
-		return code
-	}
-	if !requireMachine(environment, "apply", stderr) {
-		return 1
-	}
-	result, err := newOperator(environment, stdout).Apply(ctx, *dryRun)
-	if code := machineResult(err, "onprem-ai-ctl apply", environment, stderr); code != 0 {
-		return code
-	}
-	if result.Changed {
-		_, _ = fmt.Fprintln(stdout, "==> The settings are applied, and the control plane runs with them.")
-	}
 	return 0
 }
 
@@ -247,8 +235,14 @@ func printStatus(stdout io.Writer, status controlplane.Status) {
 		_, _ = fmt.Fprintln(stdout, "Kept running: no, this machine has no systemd; run sudo onprem-ai-ctl start after each restart of the machine or of Docker Desktop")
 	case status.Keeper.Enabled && status.Keeper.Active:
 		_, _ = fmt.Fprintf(stdout, "Kept running: yes, by %s: it starts the control plane after a reboot, and starts a stopped service again\n", controlplane.KeeperUnitName)
+	case status.Keeper.Enabled && status.Keeper.Starting:
+		_, _ = fmt.Fprintf(stdout, "Kept running: yes, by %s: it is starting the control plane now\n", controlplane.KeeperUnitName)
 	default:
 		_, _ = fmt.Fprintf(stdout, "Kept running: NO, %s is %s; run sudo onprem-ai-ctl start\n", controlplane.KeeperUnitName, unitWords(status.Keeper))
+	}
+	_, _ = fmt.Fprintf(stdout, "Config file:  %s\n", configFileWords(status.ConfigFile))
+	if status.NodePortChange != nil {
+		_, _ = fmt.Fprintf(stdout, "Node port:    %s\n", strings.Join(status.NodePortChange.Lines(len(status.NodePortChange.NotMoved)), "\n              "))
 	}
 	if status.LockHeldBy != nil {
 		_, _ = fmt.Fprintf(stdout, "Running now:  %s; do not stop it\n", status.LockHeldBy.Describe(time.Now()))
@@ -343,6 +337,24 @@ func actionWords(repair controlplane.Repair) string {
 	return repair.Action
 }
 
+// configFileWords says whether the control plane runs with the settings of the
+// config file, and what to do when it does not.
+func configFileWords(file controlplane.ConfigFileStatus) string {
+	switch {
+	case file.Path == "":
+		return "not read, see below"
+	case !file.Exists:
+		return fmt.Sprintf("%s does not exist; the control plane runs with the settings it has", file.Path)
+	case len(file.Mistakes) > 0:
+		return fmt.Sprintf("NOT APPLIED, %s has a mistake; the control plane runs with the settings it had before\n                - %s\n              Correct it, then run sudo onprem-ai-ctl config apply",
+			file.Path, strings.Join(file.Mistakes, "\n                - "))
+	case len(file.EditsNotApplied) > 0:
+		return fmt.Sprintf("edits not applied yet: %s; run sudo onprem-ai-ctl config apply", strings.Join(file.EditsNotApplied, ", "))
+	default:
+		return fmt.Sprintf("applied, %s", file.Path)
+	}
+}
+
 func unitWords(state controlplane.KeeperUnitState) string {
 	switch {
 	case !state.Installed:
@@ -371,7 +383,7 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 	defer cancel()
 	program, _ := os.Executable()
 	logLine := func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) }
-	if refreshKeeperUnit(ctx, environment.machine.layout, program, dataFolderWritable, runSystemdRun, logLine) {
+	if refreshKeeperUnit(ctx, environment.machine.layout, program, folderWritable, runSystemdRun, logLine) {
 		// systemd starts the keeper again (Restart=always), under the unit
 		// just written.
 		return 0
@@ -379,14 +391,20 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 	started := programFingerprint(program)
 	ticker := time.NewTicker(controlplane.KeeperRound)
 	defer ticker.Stop()
+	requests := time.NewTicker(controlplane.SettingsRequestInterval)
+	defer requests.Stop()
 	loop := keeperLoop{
 		keeper: &controlplane.Keeper{
 			Layout: environment.machine.layout, Machine: environment.machine.machine, Stack: environment.machine.stackOn(false),
-			Logger: func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) },
-			Report: func(failure controlplane.KeeperFailure) string { return keeperReport(environment, failure, stderr) },
-			Alive:  func() { notify("WATCHDOG=1") },
+			Firewall: controlplane.FirewallCommand{},
+			Logger:   func(format string, arguments ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", arguments...) },
+			Report:   func(failure controlplane.KeeperFailure) string { return keeperReport(environment, failure, stderr) },
+			Alive:    func() { notify("WATCHDOG=1") },
+			// The control plane looks for the record twice a second.
+			BeforeRequestedRestart: func() { time.Sleep(3 * time.Second) },
 		},
 		rounds:         ticker.C,
+		requests:       requests.C,
 		notify:         notify,
 		programChanged: func() bool { return programFingerprint(program) != started },
 	}
@@ -401,9 +419,10 @@ func runKeeperCommand(ctx context.Context, args []string, environment controlPla
 // exits, and systemd starts it again under the new unit. An update through
 // the update job places the new program but cannot reach systemd, so the
 // keeper's process (the same pid, reexec) keeps the old unit's sandbox, which
-// lets it write only the install directory (ProtectSystem=strict,
+// lets it write only the paths that release named (ProtectSystem=strict,
 // ReadWritePaths): with the data in the data folder it could take no lock and
-// record nothing. The sandbox makes the unit file read-only too, so the unit
+// record nothing, and without the config file's folder it could not move the
+// addresses there that an update hands over. The sandbox makes the unit file read-only too, so the unit
 // is written by this program outside it, as a transient unit of systemd
 // (systemd-run onprem-ai-ctl keeper-unit). The test is the write itself: once
 // the unit allows it, nothing is done, so the keeper never loops.
@@ -413,24 +432,33 @@ func refreshKeeperUnit(ctx context.Context, layout controlplane.Layout, program 
 	if layout.DataDirectory() == layout.Directory || program == "" {
 		return false
 	}
+	folder := layout.DataDirectory()
 	canWrite, err := writable(layout.StateDirectory())
+	if err == nil && canWrite {
+		folder = layout.AdministratorConfigDirectory()
+		canWrite, err = writable(folder)
+		if errors.Is(err, fs.ErrNotExist) {
+			// The new unit's own command makes the folder.
+			canWrite, err = false, nil
+		}
+	}
 	if err != nil || canWrite {
 		return false
 	}
-	log("The keeper runs under the unit of a release before, which may not write %s; onprem-ai-ctl writes the unit of this release, and systemd starts the keeper again under it.", layout.DataDirectory())
+	log("The keeper runs under the unit of a release before, which may not write %s; onprem-ai-ctl writes the unit of this release, and systemd starts the keeper again under it.", folder)
 	output, err := systemdRun(ctx, controlplane.KeeperUnitRefreshArguments(program)...)
 	if err != nil {
 		log("The keeper's unit could not be written (%v: %s); the keeper goes on without writing %s. Run sudo onprem-ai-ctl start on this machine to write it.",
-			err, strings.TrimSpace(output), layout.DataDirectory())
+			err, strings.TrimSpace(output), folder)
 		return false
 	}
 	return true
 }
 
-// dataFolderWritable answers whether a file can be created in directory, and
+// folderWritable answers whether a file can be created in directory, and
 // an error when the answer is not "read-only": only a read-only file system
 // says the unit forbids the write.
-func dataFolderWritable(directory string) (bool, error) {
+func folderWritable(directory string) (bool, error) {
 	file, err := os.CreateTemp(directory, ".keeper-write-check-*")
 	if err == nil {
 		name := file.Name()
@@ -479,6 +507,9 @@ type keeperLoop struct {
 	keeper *controlplane.Keeper
 	// rounds delivers one value per round.
 	rounds <-chan time.Time
+	// requests delivers one value each time the keeper looks for a change of
+	// the settings from the web UI or MCP.
+	requests <-chan time.Time
 	// notify sends a line of systemd's notify protocol.
 	notify func(state string)
 	// programChanged answers whether the program file was replaced (an
@@ -488,27 +519,38 @@ type keeperLoop struct {
 }
 
 func (l keeperLoop) run(ctx context.Context) loopEnd {
-	if err := l.keeper.Start(ctx); err != nil {
+	if err := l.keeper.Start(ctx); err != nil && ctx.Err() != nil {
+		l.keeper.Log("The start was not finished, because %s is being stopped: %v", controlplane.KeeperUnitName, err)
+	} else if err != nil {
 		// The keeper keeps going: a stack that did not come up is what its
 		// rounds repair. The report names the reason.
 		l.keeper.Fail(controlplane.KeeperFailure{Service: controlplane.StackService, Code: "control-plane-not-started",
 			Message: fmt.Sprintf("The control plane did not start when %s started (%v). It is checked again every %s; sudo onprem-ai-ctl status shows its services.",
 				controlplane.KeeperUnitName, err, "30 seconds")})
 	}
+	l.keeper.AnswerSettings()
 	l.notify("READY=1")
 	for {
+		requested := false
 		select {
 		case <-ctx.Done():
 			l.notify("STOPPING=1")
 			return loopStopped
+		case <-l.requests:
+			requested = true
 		case <-l.rounds:
 		}
 		if l.programChanged() {
 			l.keeper.Log("onprem-ai-ctl was replaced by an update; %s starts the new program.", controlplane.KeeperUnitName)
 			return loopProgramChanged
 		}
+		if requested {
+			l.keeper.TakeSettingsRequest(ctx)
+			continue
+		}
 		// Round reports its own failures; the error is only for the tests.
 		_, _ = l.keeper.Round(ctx)
+		l.keeper.AnswerSettings()
 		l.notify("WATCHDOG=1")
 	}
 }

@@ -20,11 +20,18 @@
 #     reaches the transport endpoint over HTTP/1.1 with its upgrade headers,
 #     without an identity header, with the connection's address; it is not the
 #     inference API and not served on the control plane port;
+#   - the port for inference nodes alone takes the same connections and no
+#     request of the API; once the certificate writer says that inference nodes
+#     have that port, the API port refuses their connections, names the port and
+#     still serves the API, without a restart of the edge; the edge that keeps a
+#     previous shared port open takes both whatever the writer says;
+#   - the plain HTTP port serves the API and nothing else: no inference node
+#     connection and nothing of the control plane;
 #   - no VictoriaMetrics path is reachable;
 #   - no service receives an identity header a client sent; X-Forwarded-For is
 #     the connection's address;
-#   - TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT and
-#     TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT, each for its own port:
+#   - API_TRUSTED_PROXY_ADDRESSES and
+#     ADMIN_TRUSTED_PROXY_ADDRESSES, each for its own port:
 #     unset, clients connect directly; set, that port takes the client's
 #     address from the PROXY protocol header of a trusted router, refuses a
 #     connection without the header, ignores the header from any other
@@ -180,8 +187,8 @@ cd - >/dev/null
 # Through the entrypoint, which renders both ports' listeners first.
 nginx_test() { # control-plane-ui-variant inference-port-addresses [control-plane-port-addresses]
   docker run "${MOUNTED[@]}" --rm --network none \
-    -e TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT="$2" \
-    -e TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT="${3:-}" \
+    -e API_TRUSTED_PROXY_ADDRESSES="$2" \
+    -e ADMIN_TRUSTED_PROXY_ADDRESSES="${3:-}" \
     -v "$CERTIFICATES:/var/lib/onprem-ai/edge-certificates:ro" \
     -v "$EDGE_DIRECTORY/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "$EDGE_DIRECTORY/control-plane-ui.$1.conf:/etc/nginx/edge/control-plane-ui.conf:ro" \
@@ -201,8 +208,8 @@ else
   flunk "nginx -t accepts the edge with both ports behind a shared router" "$output"
 fi
 for invalid in any '*' 192.0.2.256 192.0.2.0/33 2001:db8::/129 router.example.invalid; do
-  for setting in TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT; do
-    if [[ "$setting" == TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT ]]; then
+  for setting in API_TRUSTED_PROXY_ADDRESSES ADMIN_TRUSTED_PROXY_ADDRESSES; do
+    if [[ "$setting" == API_TRUSTED_PROXY_ADDRESSES ]]; then
       output="$(nginx_test production "192.0.2.10,$invalid" "")" && accepted=true || accepted=false
     else
       output="$(nginx_test production "" "192.0.2.10,$invalid")" && accepted=true || accepted=false
@@ -226,7 +233,7 @@ events {}
 http {
   access_log off;
   client_max_body_size 0;
-  server { listen 8437; location / { return 200 "stub control plane $request_method $uri from $http_x_forwarded_for\n"; } }
+  server { listen 8437; location / { return 200 "stub control plane $request_method $uri from $http_x_forwarded_for listener=[$http_x_edge_listener_port]\n"; } }
   server { listen 8450; location / { return 200 "stub api-gateway $request_method $uri from $http_x_forwarded_for identity=[$http_x_inference_node_certificate]\n"; } }
   server { listen 8428; location / { return 200 "stub victoria-metrics $request_method $uri identity=[$http_x_inference_node_certificate]\n"; } }
   # The inference node transport endpoint: answers a WebSocket upgrade with 101
@@ -257,10 +264,11 @@ docker run "${MOUNTED[@]}" -d --name "$RUN_ID-stub" --network "$NETWORK" \
   --network-alias inference-node-transport-endpoint \
   -v "$SCRATCH/stub:/stub:ro" --entrypoint nginx "$EDGE_IMAGE" -c /stub/nginx.conf -g 'daemon off;' >/dev/null ||
   fail "the stub services did not start."
-start_edge() { # container-name network-alias inference-port-addresses [control-plane-port-addresses]
+start_edge() { # container-name network-alias inference-port-addresses [control-plane-port-addresses] [EDGE_API_PORT_TAKES_INFERENCE_NODES]
   docker run "${MOUNTED[@]}" -d --name "$1" --network "$NETWORK" --network-alias "$2" \
-    -e TRUSTED_PROXY_ADDRESSES_INFERENCE_PORT="$3" \
-    -e TRUSTED_PROXY_ADDRESSES_CONTROL_PLANE_PORT="${4:-}" \
+    -e API_TRUSTED_PROXY_ADDRESSES="$3" \
+    -e ADMIN_TRUSTED_PROXY_ADDRESSES="${4:-}" \
+    -e EDGE_API_PORT_TAKES_INFERENCE_NODES="${5:-}" \
     -v "$CERTIFICATES:/var/lib/onprem-ai/edge-certificates:ro" \
     -v "$EDGE_DIRECTORY/nginx.conf:/etc/nginx/nginx.conf:ro" \
     -v "$EDGE_DIRECTORY/control-plane-ui.production.conf:/etc/nginx/edge/control-plane-ui.conf:ro" \
@@ -357,10 +365,97 @@ expect "a request without an upgrade is passed on and refused by the transport e
 refute "the inference node transport is not the inference API" "stub api-gateway" \
   "$(upgrade /inference-node/v1/connect/management)"
 
+# --- The port for inference nodes alone --------------------------------------------
+# api_port_conf renders edge-api-port-inference-nodes.conf with the backend's own
+# renderer, as tls_policy does.
+api_port_conf() { # True|False node-connect-port
+  python3 -I -c \
+    'import importlib.util, sys
+spec = importlib.util.spec_from_file_location("edge_node_connections_conf", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+sys.stdout.write(module.api_port_inference_nodes_conf(sys.argv[2] == "True", int(sys.argv[3])))' \
+    "$BACKEND_DIRECTORY/control_plane/edge_node_connections_conf.py" "$1" "$2"
+}
+deliver() { # file: written like the certificate writer writes it, then certificates.ready
+  cat >"$CERTIFICATES/$1.new"
+  chmod 0644 "$CERTIFICATES/$1.new"
+  mv "$CERTIFICATES/$1.new" "$CERTIFICATES/$1"
+  : >"$CERTIFICATES/certificates.ready.new"
+  mv "$CERTIFICATES/certificates.ready.new" "$CERTIFICATES/certificates.ready"
+}
+node_upgrade() { # network-alias port [curl arguments...]
+  local alias="$1" port="$2"; shift 2
+  client -k --http1.1 -w '\nstatus=%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+    -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "$@" \
+    "https://$alias:$port/inference-node/v1/connect/management"
+}
+start_edge "$RUN_ID-edge-previous" edge-previous "" "" always
+wait_for_edge edge-previous "$RUN_ID-edge-previous"
+expect "the port for inference nodes takes an inference node connection" \
+  "stub transport endpoint GET /inference-node/v1/connect/management" "$(node_upgrade edge 444)"
+expect "the port for inference nodes serves no API and says so" "This is the port for inference nodes." \
+  "$(client -k https://edge:444/v1/models)"
+refute "the port for inference nodes passes nothing to the API" "stub api-gateway" \
+  "$(client -k -X POST https://edge:444/v1/chat/completions)"
+api_port_conf False 8444 | deliver edge-api-port-inference-nodes.conf ||
+  fail "the backend's renderer did not run (python3, control_plane/edge_node_connections_conf.py)."
+# The one sanctioned poll: the edge is another process; it has reloaded once the
+# API port refuses the connection.
+for _attempt in $(seq 1 50); do
+  refused="$(node_upgrade edge 443)"
+  [[ "$refused" == *"status=421"* ]] && break
+  sleep 0.2
+done
+expect "with a port of their own, the API port refuses inference nodes and names their port, after a reload" \
+  "Inference nodes connect to port 8444 of this control plane machine." "$refused"
+expect "the refusal is the one a node knows as the wrong port" "status=421" "$refused"
+expect "the API port still serves the API then" "stub api-gateway GET /v1/models" \
+  "$(client -k https://edge/v1/models)"
+expect "the port for inference nodes still takes them then" "stub transport endpoint" "$(node_upgrade edge 444)"
+expect "the edge that keeps a previous shared port open still takes inference nodes" \
+  "stub transport endpoint" "$(node_upgrade edge-previous 443)"
+expect "the edge that keeps a previous shared port open still serves the API" "stub api-gateway GET /v1/models" \
+  "$(client -k https://edge-previous/v1/models)"
+api_port_conf True 443 | deliver edge-api-port-inference-nodes.conf
+for _attempt in $(seq 1 50); do
+  taken="$(node_upgrade edge 443)"
+  [[ "$taken" == *"stub transport endpoint"* ]] && break
+  sleep 0.2
+done
+expect "back on one shared port, the API port takes inference nodes again" "stub transport endpoint" "$taken"
+
+# --- The plain HTTP port of the API ------------------------------------------------
+expect "the plain HTTP port serves the inference API" "stub api-gateway POST /v1/chat/completions" \
+  "$(client -X POST http://edge:8080/v1/chat/completions)"
+expect "the plain HTTP port replaces the client's X-Forwarded-For with the connection's address" "from $NETWORK_PREFIX" \
+  "$(client -H 'X-Forwarded-For: 203.0.113.9' http://edge:8080/v1/models)"
+expect "the plain HTTP port passes on no identity header" "identity=[]" \
+  "$(client -H 'X-Inference-Node-Certificate: ___probe___forged' http://edge:8080/v1/models)"
+expect "the plain HTTP port redirects no client: its key and prompt are sent already" "status=200 location=[]" \
+  "$(client -o /dev/null -w 'status=%{http_code} location=[%{redirect_url}]' http://edge:8080/v1/models)"
+plain_node="$(client --http1.1 -w '\nstatus=%{http_code}' -H 'Connection: Upgrade' -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  http://edge:8080/inference-node/v1/connect/management)"
+expect "the plain HTTP port refuses an inference node connection and says why" "Inference nodes connect over HTTPS only." "$plain_node"
+refute "no inference node connection passes the plain HTTP port" "stub transport endpoint" "$plain_node"
+for path in /api/auth/status /mcp /llms.txt /socket.io/ /git/catalogs/x.git; do
+  refute "the plain HTTP port serves nothing of the control plane at $path" "stub control plane" \
+    "$(client "http://edge:8080$path")"
+done
+
 # --- The control plane port -----------------------------------------------------
 expect "plain http on the control plane port is redirected to https on the same address and port" \
   "status=301 location=https://edge:3443/servers?x=1" \
   "$(client -o /dev/null -w 'status=%{http_code} location=%{redirect_url}' 'http://edge:3443/servers?x=1')"
+expect "a browser that reached the control plane port through another port of the machine stays on that port" \
+  "location=https://192.0.2.10:9443/servers?x=1" \
+  "$(client -o /dev/null -w 'location=%{redirect_url}' -H 'Host: 192.0.2.10:9443' 'http://edge:3443/servers?x=1')"
+expect "the control plane port before a change serves the same site, and the control plane is told" \
+  "stub control plane GET /api/auth/status from $NETWORK_PREFIX" "$(client -k https://edge:3444/api/auth/status)"
+expect "a request on the port before a change says so, whatever the client claims" "listener=[3444]" \
+  "$(client -k -H 'X-Edge-Listener-Port: 3443' https://edge:3444/api/auth/status)"
+expect "a request on the control plane port says so" "listener=[3443]" "$(client -k https://edge:3443/api/auth/status)"
 expect "the control plane port serves the UI" "nginx" "$(client -k https://edge:3443/)"
 expect "the control plane port passes /api/ to the control plane" "stub control plane GET /api/auth/status" \
   "$(client -k https://edge:3443/api/auth/status)"
@@ -472,6 +567,10 @@ expect "behind a trusted router, the transport endpoint sees the address the rou
   "from 203.0.113.7" "$(client -k --http1.1 --haproxy-protocol --haproxy-clientip 203.0.113.7 -i -H 'Connection: Upgrade' \
     -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
     https://edge-router/inference-node/v1/connect/management)"
+expect "behind a trusted router, the port for inference nodes sees the address the router announces" \
+  "from 203.0.113.7" "$(node_upgrade edge-router 444 --haproxy-protocol --haproxy-clientip 203.0.113.7)"
+expect "behind a trusted router, the plain HTTP port sees the address the router announces" \
+  "from 203.0.113.7 " "$(client --haproxy-protocol --haproxy-clientip 203.0.113.7 http://edge-router:8080/v1/models)"
 if client -k -o /dev/null https://edge-router/v1/models >/dev/null; then
   flunk "behind a trusted router, a connection to the inference port without the PROXY protocol header is refused"
 else

@@ -80,7 +80,8 @@ from control_plane.edge_tls_policy import (
     effective_minimum_tls_version,
     read_minimum_tls_versions,
 )
-from control_plane.inference_nodes import is_hostname_or_ip_address, read_inference_nodes
+from control_plane.control_plane_addresses import is_hostname_or_ip_address
+from control_plane.inference_nodes import read_inference_nodes
 from control_plane.models import (
     CertificateAuthorityRow,
     ControlPlaneSettingsRow,
@@ -102,7 +103,7 @@ from control_plane.public_certificates import (
     uncovered_detected_address_warning,
     validate_public_certificate,
 )
-from control_plane.request_identity import AuthenticationMethod
+from control_plane.request_identity import AuthenticationMethod, origin_of
 from control_plane.schemas import User
 from control_plane.trusted_certificate_authorities import (
     TrustedCertificateAuthority,
@@ -1065,11 +1066,12 @@ class PublicCertificateChangeResponse(BaseModel):
 
 
 def browser_address(request: Request) -> str | None:
-    """The host the administrator's browser reached the control plane on, from the
-    request's Host header, without its port."""
-    host = request.headers.get("host")
-    if not host:
+    """The host the administrator's browser, or the agent, reached the control plane on,
+    without its port."""
+    origin = origin_of(request)
+    if origin is None:
         return None
+    host = origin.split("://", 1)[1]
     if host.startswith("["):
         return host[1:].split("]", 1)[0]
     return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
@@ -1365,7 +1367,7 @@ async def set_additional_certificate_names(
     control_plane_settings = await database_session.get(ControlPlaneSettingsRow, 1)
     if control_plane_settings is None:
         control_plane_settings = ControlPlaneSettingsRow(
-            singleton_key=1, timezone="UTC", api_gateway_lan_base_url_mode="automatic"
+            singleton_key=1, timezone="UTC"
         )
         database_session.add(control_plane_settings)
     previous = list(control_plane_settings.additional_certificate_names or [])
@@ -1459,13 +1461,14 @@ async def set_minimum_tls_version(
             detail=(
                 f"The lowest TLS version on {_PORT_LABEL[body.port]} is set by the "
                 f"deployment ({current.deployment_variable}={current.minimum_tls_version}), "
-                "so it cannot be changed here. Change it in settings.env in the control "
-                "plane's folder and run the installer again (or docker compose up -d)."
+                "so it cannot be changed here. Change that line in "
+                "/etc/onprem-ai/control-plane/config.env on the control plane's machine, "
+                "then run sudo onprem-ai-ctl config apply."
             ),
         )
     if control_plane_settings is None:
         control_plane_settings = ControlPlaneSettingsRow(
-            singleton_key=1, timezone="UTC", api_gateway_lan_base_url_mode="automatic"
+            singleton_key=1, timezone="UTC"
         )
         database_session.add(control_plane_settings)
     previous = current.stored_minimum_tls_version

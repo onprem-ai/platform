@@ -74,6 +74,7 @@ from control_plane.error_reports.seed import record_error_report
 from control_plane import database
 from control_plane.feature_flags import DEVOPS_AGENT, feature_disabled_message, feature_enabled
 from control_plane.permissions import Permission
+from control_plane.request_identity import origin_from_headers
 from control_plane.smoke_test_failures import operator_message
 from control_plane.socketio_server import (
     _socket_holds,
@@ -418,6 +419,11 @@ async def devops_agent_chat(socket_id: str, data: dict | None = None) -> None:
         routing_model_id=routing_model_id,
         credential_headers=credential_headers,
         source_address=environ.get("REMOTE_ADDR"),
+        origin=origin_from_headers(
+            environ.get("HTTP_HOST"),
+            environ.get("HTTP_X_FORWARDED_PROTO"),
+            environ.get("wsgi.url_scheme", "https"),
+        ),
         emit=emit,
         run_task=lambda run: asyncio.create_task(
             _run_to_end(socket_id, owner_user_id, thread_id, run),

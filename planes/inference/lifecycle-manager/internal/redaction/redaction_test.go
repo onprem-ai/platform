@@ -476,10 +476,10 @@ func TestRedactSensitiveDetailLineIsPinnedByteForByte(t *testing.T) {
 func TestRedactSensitiveTextRedactsTheJoinTokenInEverySpelling(t *testing.T) {
 	const secret = "___probe___SeCrEtJoInToKeN0123456789abcdefghijklmn"
 	for _, text := range []string{
-		"sudo onprem-ai-node connect --control-plane-gateway-address 10.0.0.1 --control-plane-root-certificate-sha256 ab --join-token " + secret,
+		"sudo onprem-ai-node connect --control-plane-addresses 10.0.0.1 --control-plane-root-certificate-sha256 ab --join-token " + secret,
 		"sudo onprem-ai-node connect --join-token " + secret + " --control-plane-root-certificate-sha256 ab",
 		"sudo onprem-ai-node connect --join-token=" + secret,
-		"sh -s -- node --control-plane-gateway-address 10.0.0.1:8451 --join-token\t" + secret,
+		"sh -s -- node --control-plane-addresses 10.0.0.1:8451 --join-token\t" + secret,
 		"JOIN_TOKEN=" + secret,
 		"join-token=" + secret,
 		"CreatedJoinToken(join_token='" + secret + "', expires_at=x)",
@@ -489,7 +489,7 @@ func TestRedactSensitiveTextRedactsTheJoinTokenInEverySpelling(t *testing.T) {
 			t.Fatalf("RedactSensitiveText(%q) = %q, want the join token redacted", text, redacted)
 		}
 	}
-	kept := "onprem-ai-node connect --join-token-file /tmp/onprem-ai.x/join-token --control-plane-gateway-address 10.0.0.1:8451"
+	kept := "onprem-ai-node connect --join-token-file /tmp/onprem-ai.x/join-token --control-plane-addresses 10.0.0.1:8451"
 	if redacted := RedactSensitiveText(kept, DefaultTextLimit); redacted != kept {
 		t.Fatalf("the join token file path is not a secret: %q", redacted)
 	}

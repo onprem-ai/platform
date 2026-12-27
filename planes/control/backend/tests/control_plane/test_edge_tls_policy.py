@@ -54,8 +54,8 @@ def _row(inference: str | None, control_plane: str | None) -> ControlPlaneSettin
 
 
 def test_the_default_then_the_page_then_the_deployment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "minimum_tls_version_inference_port", None)
-    monkeypatch.setattr(settings, "minimum_tls_version_control_plane_port", None)
+    monkeypatch.setattr(settings, "api_minimum_tls_version", None)
+    monkeypatch.setattr(settings, "admin_minimum_tls_version", None)
     assert effective_minimum_tls_version(None, "inference_port").source == "default"
     assert effective_minimum_tls_version(None, "inference_port").minimum_tls_version == "1.2"
 
@@ -65,7 +65,7 @@ def test_the_default_then_the_page_then_the_deployment(monkeypatch: pytest.Monke
     other = effective_minimum_tls_version(_row("1.3", None), "control_plane_port")
     assert (other.minimum_tls_version, other.source) == ("1.2", "default")
 
-    monkeypatch.setattr(settings, "minimum_tls_version_inference_port", "1.2")
+    monkeypatch.setattr(settings, "api_minimum_tls_version", "1.2")
     deployed = effective_minimum_tls_version(_row("1.3", None), "inference_port")
     assert (deployed.minimum_tls_version, deployed.source) == ("1.2", "deployment")
     # The page's value is still reported, so the page can show what it would be.
@@ -80,10 +80,10 @@ def test_a_value_the_database_should_have_refused_is_a_defect_not_a_choice() -> 
 def test_the_deployment_variables_accept_only_1_2_or_1_3_and_blank_is_unset() -> None:
     from control_plane.config import Settings
 
-    assert Settings.model_validate({"MINIMUM_TLS_VERSION_INFERENCE_PORT": " "}).minimum_tls_version_inference_port is None
+    assert Settings.model_validate({"API_MINIMUM_TLS_VERSION": " "}).api_minimum_tls_version is None
     assert (
-        Settings.model_validate({"MINIMUM_TLS_VERSION_CONTROL_PLANE_PORT": "1.3"}).minimum_tls_version_control_plane_port
+        Settings.model_validate({"ADMIN_MINIMUM_TLS_VERSION": "1.3"}).admin_minimum_tls_version
         == "1.3"
     )
-    with pytest.raises(ValueError, match="MINIMUM_TLS_VERSION_INFERENCE_PORT"):
-        Settings.model_validate({"MINIMUM_TLS_VERSION_INFERENCE_PORT": "1.1"})
+    with pytest.raises(ValueError, match="API_MINIMUM_TLS_VERSION"):
+        Settings.model_validate({"API_MINIMUM_TLS_VERSION": "1.1"})

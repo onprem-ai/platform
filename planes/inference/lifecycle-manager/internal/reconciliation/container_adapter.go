@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/enginesetup"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/containers"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/domain"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/modelimages"
@@ -219,7 +220,7 @@ func (a *ContainerExecutorAdapter) PullMissingImage(ctx context.Context, pinnedR
 	if err != nil {
 		// The model image loop's reading of a failed pull: the same words
 		// for the same failure, wherever the pull ran.
-		message := modelimages.PullFailureMessage(pinnedReference, err)
+		message := modelimages.PullFailureMessage(pinnedReference, err, enginesetup.TrustStoreDockerHasNotRead("/"))
 		return a.pullFailure(ctx, pinnedReference, tracker.Progress(), message, err)
 	}
 	held, err := a.executor.ImageHeld(ctx, pinnedReference)

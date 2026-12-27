@@ -364,6 +364,38 @@ async def test_an_address_for_inference_nodes_belongs_to_one_machine(
 
 
 @pytest.mark.asyncio
+async def test_a_change_gives_no_two_machines_the_same_address_and_port(
+    api, sessions, follower, ctl
+) -> None:
+    """Inference nodes refuse to be told an address twice."""
+    second = await _add_machine(
+        sessions, "cp-a", control_plane_address_mode="manual", control_plane_address="192.0.2.30",
+        api_https_port=443, node_connect_https_port=443,
+    )
+    await follower.follow_once(_now())
+
+    refused = await _change(api, settings={"node_connect_address": "192.0.2.30"})
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert "cp-a" in detail and "192.0.2.30, port 443" in detail and "Nothing was changed" in detail
+    assert ctl.request() is None
+
+    # One address with a port for each machine, as behind a port forward.
+    apart = {"node_connect_address": "192.0.2.30", "node_connect_https_port": 8444}
+    assert (await _change(api, settings=apart)).status_code == 200
+
+    # Two machines that share one already can still change something else.
+    await _set(sessions, second, lan_address_detected=None, config_file_lines=["NODE_CONNECT_ADDRESS=192.0.2.31"],
+               control_plane_address="192.0.2.31")
+    third = await _add_machine(
+        sessions, "cp-b", control_plane_address_mode="manual", control_plane_address="192.0.2.31",
+        api_https_port=443, node_connect_https_port=443,
+        config_file_lines=["NODE_CONNECT_ADDRESS=192.0.2.31"],
+    )
+    assert (await _change(api, [second, third], settings={"api_https_port": 9443})).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_the_first_machine_it_does_not_work_on_ends_the_change_for_the_rest(
     api, sessions, follower, ctl
 ) -> None:

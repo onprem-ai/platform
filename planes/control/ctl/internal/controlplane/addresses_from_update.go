@@ -55,7 +55,7 @@ func (s storedAddresses) settings(port int) (values map[string]string, notes []s
 	if source == "" {
 		source, sourceWords = s.APIGatewayManualLANURL, "LAN base URL"
 	} else if s.APIGatewayManualLANURL != "" {
-		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not kept: this machine's own addresses are detected and always shown", redactProxySetting(s.APIGatewayManualLANURL)))
+		notes = append(notes, fmt.Sprintf("the LAN base URL %s is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes", redactProxySetting(s.APIGatewayManualLANURL)))
 	}
 	host, urlPort := "", 0
 	if source != "" {

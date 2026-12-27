@@ -266,7 +266,7 @@ func TestTheStoredAddressesAsSettings(t *testing.T) {
 			stored: storedAddresses{APIGatewayManualLANURL: "https://10.0.4.10", ControlPlaneAddress: "10.0.4.10"}, port: 443, api: "10.0.4.10", node: "10.0.4.10"},
 		"both URLs": {
 			stored: storedAddresses{APIGatewayPublicURL: "https://ai.example.com", APIGatewayManualLANURL: "https://10.0.4.10"}, port: 443, api: "ai.example.com",
-			notes: "the LAN base URL https://10.0.4.10 is not kept: this machine's own addresses are detected and always shown"},
+			notes: "the LAN base URL https://10.0.4.10 is not shown any more: this machine's own addresses are detected and always shown. The certificate the control plane makes keeps its host name; with a certificate of your own, nothing changes"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			values, notes, err := scenario.stored.settings(scenario.port)

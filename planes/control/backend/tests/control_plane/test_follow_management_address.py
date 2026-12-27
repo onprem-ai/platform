@@ -29,7 +29,7 @@ from control_plane.models import (
     ControlPlaneNodeRow,
     ControlPlaneTopologyRow,
 )
-from tests.control_plane.machine_address_support import MachineAddressesFile
+from tests.control_plane.machine_address_support import MachineAddressesFile, this_machine_row
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 
 #: A failure watchdog only: a registry that never stops fails the test after this long
@@ -345,3 +345,35 @@ async def test_a_failed_announcement_stays_due_until_it_succeeds_and_reports_onc
     assert "___probe___ the notification bus did not answer" in error.message
     assert "RuntimeError" in error.message
     assert "tries again" in error.message
+
+
+@pytest.mark.asyncio
+async def test_two_machines_on_one_address_are_announced_as_one(registry) -> None:
+    """An inference node refuses a topology that names an address twice, and would drop its
+    connection for it. One entry is enough: it is the way to both."""
+    instance, sessions = registry
+    other = uuid.uuid4()
+    async with sessions() as database_session:
+        own = (await database_session.scalars(select(ControlPlaneEndpointRow))).one()
+        row = this_machine_row(lan_address_detected="192.0.2.50", hostname="cp-b")
+        row.control_plane_node_id = other
+        database_session.add(row)
+        await database_session.flush()
+        for port, enabled in ((own.management_port, True), (8444, False), (8444, True)):
+            database_session.add(
+                ControlPlaneEndpointRow(
+                    control_plane_node_id=other,
+                    management_address=own.management_address,
+                    management_port=port,
+                    enabled=enabled,
+                    updated_at=own.updated_at,
+                )
+            )
+        await database_session.commit()
+
+    topology = await instance.read_control_plane_topology()
+
+    assert [(e.address, e.management_port, e.enabled) for e in topology.endpoints] == [
+        ("192.0.2.50", own.management_port, True),
+        ("192.0.2.50", 8444, True),
+    ]

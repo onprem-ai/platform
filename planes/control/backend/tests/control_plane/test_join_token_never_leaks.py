@@ -105,6 +105,21 @@ def test_the_install_command_names_the_control_planes_own_release(monkeypatch) -
     assert "--release 5.7.1 " in command
 
 
+@pytest.mark.parametrize("release", ["5.11.0", "5.11.0-rc.2"])
+def test_the_install_command_starts_the_script_of_the_release_it_installs(
+    monkeypatch, release: str
+) -> None:
+    """The newest stable release's script can be older than this control plane, and then
+    refuses the options of the command."""
+    import control_plane.build_version as build_version
+
+    monkeypatch.setattr(build_version, "installed_build_version", lambda: release)
+    command = install_command(
+        "https://get.onprem.ai", "192.0.2.10:8443", "a" * 64, SecretStr("___probe___-token")
+    )
+    assert command.startswith(f"curl -fsSL https://get.onprem.ai/node/v{release} | sh -s -- ")
+
+
 def test_a_development_build_names_no_release(monkeypatch) -> None:
     import control_plane.build_version as build_version
 
@@ -113,3 +128,4 @@ def test_a_development_build_names_no_release(monkeypatch) -> None:
         "https://get.onprem.ai", "192.0.2.10:8443", "a" * 64, SecretStr("___probe___-token")
     )
     assert "--release" not in command
+    assert command.startswith("curl -fsSL https://get.onprem.ai/node | sh -s -- ")

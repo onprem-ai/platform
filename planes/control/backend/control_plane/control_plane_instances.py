@@ -305,6 +305,9 @@ class ControlPlaneInstanceRegistry:
             await database_session.commit()
 
     async def read_control_plane_topology(self) -> pb.ControlPlaneTopology:
+        """The topology as inference nodes take it: every address and port once. Two
+        machines can have the same one, by a mistake in a config file or while one replaces
+        the other, and a node refuses a topology that names an address twice."""
         async with self._database_sessions() as database_session:
             control_plane_topology = await database_session.get(ControlPlaneTopologyRow, 1)
             control_plane_endpoints = (
@@ -312,9 +315,14 @@ class ControlPlaneInstanceRegistry:
                     select(ControlPlaneEndpointRow).order_by(
                         ControlPlaneEndpointRow.management_address,
                         ControlPlaneEndpointRow.management_port,
+                        ControlPlaneEndpointRow.enabled.desc(),
+                        ControlPlaneEndpointRow.updated_at.desc(),
                     )
                 )
             ).all()
+        each_once: dict[tuple[str, int], ControlPlaneEndpointRow] = {}
+        for endpoint in control_plane_endpoints:
+            each_once.setdefault((endpoint.management_address, endpoint.management_port), endpoint)
         return pb.ControlPlaneTopology(
             topology_revision=(
                 control_plane_topology.topology_revision if control_plane_topology else 0
@@ -326,7 +334,7 @@ class ControlPlaneInstanceRegistry:
                     management_port=control_plane_endpoint.management_port,
                     enabled=control_plane_endpoint.enabled,
                 )
-                for control_plane_endpoint in control_plane_endpoints
+                for control_plane_endpoint in each_once.values()
             ],
         )
 

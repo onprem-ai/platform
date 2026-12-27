@@ -297,6 +297,16 @@ def in_config_file(machine: ControlPlaneNodeRow) -> NetworkSettings | None:
     )
 
 
+def node_address_with(
+    machine: ControlPlaneNodeRow, lines: dict[str, str]
+) -> tuple[str | None, int]:
+    """The address and port inference nodes dial ``machine`` on once ``lines`` are in its
+    config file and the file is applied."""
+    values = {**_by_name(machine.config_file_lines or []), **lines}
+    port = _port(values.get("NODE_CONNECT_HTTPS_PORT")) or _port(values.get("API_HTTPS_PORT"))
+    return values.get("NODE_CONNECT_ADDRESS") or machine.lan_address_detected, port or 443
+
+
 def changes_unavailable_reason(machine: ControlPlaneNodeRow, now: datetime) -> str | None:
     """Why this machine's settings cannot be changed here now, with the next step; None when
     they can."""

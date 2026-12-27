@@ -32,13 +32,13 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `api-gateway-port-with-a-connected-node` | act | network | 5 of 6 | 84 | 3 | 1,378,693 | [issue 210](https://github.com/onprem-ai/platform/issues/210) |
+| `api-gateway-port-with-a-connected-node` | act | network | 5 of 6 | 84 | 3 | 1,378,693 |  |
 | `add-an-inference-node` | act | network | 5 of 6 | 49 | 0 | 619,434 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 5 of 6 | 12 | 0 | 159,999 |  |
 | `inference-node-new-ip-address` | act | network | 6 of 6 | 56 | 1 | 1,233,720 |  |
 | `outbound-proxy-on-the-control-plane` | act | network | 6 of 6 | 64 | 9 | 1,200,926 |  |
-| `plain-http-port-of-the-api-gateway` | act | network | 6 of 6 | 47 | 0 | 858,631 | [issue 209](https://github.com/onprem-ai/platform/issues/209) |
+| `plain-http-port-of-the-api-gateway` | act | network | 6 of 6 | 47 | 0 | 858,631 |  |
 | `own-certificates` | act | network | 2 of 2 | 47 | 0 | 830,785 |  |
 | `control-plane-new-ip-address` | act | network | 6 of 6 | 49 | 0 | 790,233 |  |
 | `admin-port` | act | network | 5 of 5 | 52 | 5 | 767,084 |  |

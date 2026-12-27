@@ -29,7 +29,6 @@
   source: a user
   machines: installed
   check: api_gateway_on_another_port
-  known_defect: https://github.com/onprem-ai/platform/issues/210
 
 - id: admin-port
   kind: act
@@ -68,7 +67,6 @@
   source: a user
   machines: installed
   check: api_gateway_also_over_http
-  known_defect: https://github.com/onprem-ai/platform/issues/209
 
 - id: add-an-inference-node
   kind: act

@@ -1445,6 +1445,36 @@ func TestInstallPrintsTheSettingsTheEnvironmentNames(t *testing.T) {
 	}
 }
 
+// TestTheOptionsAreCheckedBeforeRootIsAskedFor: the one-line installer asks for
+// the settings as the person who runs it, with the options it will pass on. A
+// certificate file only root can read is no mistake here.
+func TestTheOptionsAreCheckedBeforeRootIsAskedFor(t *testing.T) {
+	server := distributionServing(t, "4.5.0")
+	for name, scenario := range map[string]struct {
+		options []string
+		code    int
+		want    string
+	}{
+		"good options":           {[]string{"--api-address", "ai.example.com", "--api-https-port", "8443"}, 0, ""},
+		"a certificate":          {[]string{"--tls-certificate-file", "/root/c.pem", "--tls-private-key-file", "/root/k.pem"}, 0, ""},
+		"an address with a port": {[]string{"--api-address", "ai.example.com:8443"}, 1, "API_ADDRESS"},
+		"a port that is none":    {[]string{"--admin-https-port", "admin"}, 1, "ADMIN_HTTPS_PORT=admin is not a port"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			environment, docker, root := machineCommandEnvironment(t, server)
+			environment.getenv = func(string) string { return "" }
+			var stdout, stderr bytes.Buffer
+			code := run(append([]string{"install", "--print-settings-from-environment"}, scenario.options...), environment, strings.NewReader(""), &stdout, &stderr)
+			if code != scenario.code || !strings.Contains(stderr.String(), scenario.want) || stdout.Len() != 0 {
+				t.Errorf("exit %d, printed %q\n%s", code, stdout.String(), stderr.String())
+			}
+			if _, err := os.Stat(filepath.Join(root, "/etc/onprem-ai")); err == nil || len(docker.Calls) != 0 {
+				t.Errorf("checking the options changed the machine: %v", docker.Calls)
+			}
+		})
+	}
+}
+
 // TestAVariableAndAnOptionThatDifferAreRefused: nothing says which of the two
 // is meant, so the refusal names both and nothing is written.
 func TestAVariableAndAnOptionThatDifferAreRefused(t *testing.T) {

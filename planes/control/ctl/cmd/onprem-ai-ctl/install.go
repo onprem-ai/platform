@@ -166,18 +166,24 @@ func runInstallCommand(ctx context.Context, args []string, environment controlPl
 	if err := refuseAnEarlierInstaller(getenv); err != nil {
 		return machineResult(err, "onprem-ai-ctl install", environment, stderr)
 	}
-	if *printSettingsFromEnvironment {
-		for _, name := range controlplane.SortedNames(fromEnvironment) {
-			_, _ = fmt.Fprintf(stdout, "%s=%s\n", name, fromEnvironment[name])
-		}
-		return 0
-	}
 	// The settings the options name, and the option of each.
 	fromOptions, optionOf := map[string]string{}, map[string]string{}
 	for _, one := range installSettingOptions {
 		if value := strings.TrimSpace(flags.Lookup(one.option).Value.String()); value != "" {
 			fromOptions[one.setting], optionOf[one.setting] = value, "--"+one.option
 		}
+	}
+	if *printSettingsFromEnvironment {
+		// A mistyped option is refused here too, before the installer asks for root.
+		if len(fromOptions) > 0 {
+			if _, err := newInstallSettings(fromEnvironment, fromOptions, ""); err != nil {
+				return machineResult(err, "onprem-ai-ctl install", environment, stderr)
+			}
+		}
+		for _, name := range controlplane.SortedNames(fromEnvironment) {
+			_, _ = fmt.Fprintf(stdout, "%s=%s\n", name, fromEnvironment[name])
+		}
+		return 0
 	}
 	if !requireMachine(environment, "install", stderr) {
 		return 1

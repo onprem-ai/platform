@@ -1161,12 +1161,12 @@ message NodeSnapshot {
   repeated string unreachable_announced_control_plane_endpoints = 20;
   google.protobuf.Timestamp announced_control_plane_endpoints_unreachable_since = 21;
   // The latest check of each announced address (`host:port`, as dialled), sorted by
-  // endpoint: whether this node can open a new connection to it. The address its
-  // management stream runs through is listed as passed while it is announced (the stream
-  // proves it; it is not checked again). Every other announced address is checked once
-  // per round: a connection through the outer TLS (the certificate must name the
-  // address), the WebSocket and the inner TLS, closed before any registration, so the
-  // stream in use is never replaced. Empty means no check has run yet, not that nothing
+  // endpoint: whether this node can open a new connection to it. Every announced address
+  // is checked once per round, the one its management stream runs through too (the stream
+  // proves only the moment it was opened): a connection through the outer TLS (the
+  // certificate must name the address), the WebSocket and the inner TLS, closed before
+  // any registration, so the stream in use is never replaced. Empty means no check has
+  // run yet, not that nothing
   // is reachable. The control plane retires an address it announced before only once
   // every inference node that is not removed reports the address that replaces it as
   // passed (docs/architecture/control-plane-address.md).

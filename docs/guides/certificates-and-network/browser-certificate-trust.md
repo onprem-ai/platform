@@ -16,7 +16,7 @@ On the Configuration page, in **Certificates**:
 
 1. Note the **SHA-256 fingerprint** of the Root CA.
 2. Click **Download Root CA**. The file is `onprem-ai-root-ca.crt`; it holds the public certificate only, never a key.
-3. Check the fingerprint of the downloaded file before you install it, through a channel you trust: run `openssl x509 -in onprem-ai-root-ca.crt -noout -fingerprint -sha256` on the control plane's machine or yours and compare it with the one on the page (the colons and the letter case do not matter).
+3. Check the fingerprint of the downloaded file before you install it, through a channel you trust: run `openssl x509 -in onprem-ai-root-ca.crt -outform DER | openssl dgst -sha256` on the control plane's machine or yours. It prints the fingerprint as the page shows it: compare the two.
 
 ## Installing it
 
@@ -54,7 +54,7 @@ Under **Certificates, Public certificate**, each of the two surfaces browsers an
 
 Every change asks for your password (an account that signs in with single sign-on signs in again instead, within 10 minutes) and is recorded in the audit log.
 
-Inference nodes connect to the inference port and see its certificate, whichever the source. They accept it when it names the address in their install command and comes from the control plane's root CA or from a certificate authority the machine already trusts (a public one, or your company's when it is installed on the machine). Before you choose **Uploaded** or **Installer files** for the inference API, check that the certificate names every address your inference nodes were installed with; an inference node whose address it does not name stops connecting and says so.
+Inference nodes connect to the inference port and see its certificate, whichever the source. They accept it when it names the address in their install command and comes from the control plane's root CA or from a certificate authority the machine already trusts (a public one, or your company's when it is installed on the machine). Before you choose **Uploaded** or **Installer files** for the inference API: when the certificate comes from your company's certificate authority, first add its root certificate on every inference node's machine (the guide [Trusting your own certificate authority](trusting-your-own-certificate-authority.md)), and check that the certificate names every address your inference nodes were installed with; an inference node that does not accept it stays connected until its next restart, then it is lost. Within 2 minutes it shows **Connection degraded** on the Servers page with what to do.
 
 ## When the root CA is rotated
 

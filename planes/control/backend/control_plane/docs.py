@@ -28,10 +28,10 @@ from control_plane.docs_content import (
     DocumentationSearch,
     DocumentContent,
     list_docs_groups,
+    places_of,
     read_document,
     read_download,
     search_documents,
-    topics_holding,
 )
 from control_plane.admin_ui import admin_ui
 from control_plane.text_sections import section_numbers, section_text
@@ -106,20 +106,17 @@ async def search_documentation(
     query: str = Query(
         min_length=1,
         max_length=200,
-        description="The words to find, for example 'maximum queue': two or three telling ones, "
-        "in any order. Case does not count, and a word also matches inside a longer one",
+        description="The words to find, for example 'maximum queue', in any order. Case and a "
+        "word's ending do not count: 'changed' finds 'changing'",
     ),
     limit: int = Query(
         default=10, ge=1, le=50, description="How many sections to answer at most; `total` counts all"
     ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> DocumentationSearch:
-    """The sections of the operator documentation that hold every one of the words, best
-    match first: sections with the words as a phrase, then sections with a word in the
-    heading. When no section holds every word, those that hold the most, each with its
-    ``missing_words``. Each match names its document and its section number, which `content` reads,
-    and shows the line that matches. An empty list: no section holds any of the words.
-    """
+    """Sections of the operator documentation that answer the words, best first.
+    `best_match_text` = the first one whole. Another one: `content` with its `file` and
+    `section`, not the whole guide. `missing_words` = what a section lacks."""
     try:
         # Reads every published document from disk.
         return await asyncio.to_thread(
@@ -129,57 +126,54 @@ async def search_documentation(
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
-def _where_to_look(group: str, file: str) -> str:
-    """The next step after a document that was not found: the topics that hold its name,
-    else the search and the index."""
-    topics = topics_holding(DOCUMENTATION_DIRECTORY, group, file)
-    if topics:
-        return f". It stands in the topic{'s' if len(topics) > 1 else ''} {', '.join(topics)}: name one in `topic`"
-    return (
-        "; /api/docs/search finds a document by the words in it, and /api/docs/index (over MCP: "
-        "overview) lists every document with its topic"
+def _place_of(file: str, group: str | None, topic: str | None) -> tuple[str, str | None]:
+    """The group and the topic of the document to read. Its file name is enough: a wrong
+    group or topic beside a name that only one document has is no reason to refuse it."""
+    places = places_of(DOCUMENTATION_DIRECTORY, file)
+    if len(places) == 1:
+        return places[0]
+    if group is not None and (group, topic) in places:
+        return group, topic
+    if places:
+        named = ", ".join("/".join(filter(None, place)) for place in places)
+        raise HTTPException(
+            status_code=404,
+            detail=f"Several documents {file!r}: {named}. Name `group` and `topic`.",
+        )
+    raise HTTPException(
+        status_code=404,
+        detail=f"No documentation document {file!r}. /api/docs/search (MCP: search) finds one by "
+        "its words, /api/docs/index (MCP: overview) lists all.",
     )
 
 
 @router.get("/content", **admin_ui(shared_with_agents()))
 async def get_documentation_content(
-    group: str = Query(description="The documentation group's directory name"),
-    file: str = Query(description="The document's file name, including .md"),
+    file: str = Query(description="File name with .md; enough alone"),
+    group: str | None = Query(
+        default=None, description="Its group; only when several documents have this name"
+    ),
     topic: str | None = Query(
-        default=None,
-        description="Optional. The directory name of the document's topic, as the index and the "
-        "search answer it; needed only when two topics of the group hold a document of this name",
+        default=None, description="Its topic; only when several documents have this name"
     ),
     section: int | None = Query(
         default=None,
         ge=0,
-        description="Optional. One section of the document, by its number in the answer's "
-        "table_of_contents; leave it out for the whole document",
+        description="One section, by its number in search or table_of_contents; without it the "
+        "whole document",
     ),
     _user: User = Depends(require_permission(Permission.DOCUMENTATION_READ)),
 ) -> DocumentContent:
-    """One document's frontmatter fields and its markdown body; with `section`, one
-    section of the body. A document longer than 1500 characters starts with its table
-    of contents: its length and its sections (its ## headings, each with what stands
-    under it), each with its number and the character it starts at in the body. A
-    section number the document does not have answers 404 with the ones it has.
-
-    README.md is group metadata, never a document. A name carrying path
-    separators is refused as a bad request; a well-formed name that names
-    no document is a plain 404. A file name that two topics of the group hold is a
-    404 that names the topics.
-    """
+    """One document, or one `section` of it. A long one starts with its table of contents:
+    its sections (## headings), each with number, start and what stands under it.
+    README.md is metadata, never a document."""
     try:
-        document = read_document(DOCUMENTATION_DIRECTORY, group, file, topic)
+        found_group, found_topic = _place_of(file, group, topic)
+        document = read_document(DOCUMENTATION_DIRECTORY, found_group, file, found_topic)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if document is None:
-        raise HTTPException(
-            status_code=404,
-            detail=f"No documentation document {file!r} in group {group!r}"
-            + (f", topic {topic!r}" if topic is not None else "")
-            + _where_to_look(group, file),
-        )
+        raise RuntimeError(f"the documentation index lists {file!r}, which cannot be read")
     if section is not None:
         text = section_text(document.content, section)
         if text is None:

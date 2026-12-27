@@ -21,6 +21,7 @@ from control_plane.config import settings
 from control_plane.control_plane_address_change import retire_previous_endpoints_when_reached
 from control_plane.control_plane_instances import set_control_plane_address_endpoint
 from control_plane.database import get_session
+from control_plane.inference_nodes import read_inference_nodes
 from control_plane.models import (
     ControlPlaneEndpointRow,
     ControlPlaneNodeRow,
@@ -183,8 +184,12 @@ async def test_a_changed_port_is_followed_until_the_port_before_is_closed(
     assert waits_for.startswith("gpu-b: not connected since ")
     assert (move["ends_by"], move["what_to_do"]) == (None, None)
     assert (close["state"], close["now"], close["target"], close["waits_for"]) == (
-        "waiting", "port 443 open", "port 443 closed", ["move-inference-nodes"],
+        "waiting", "port 443 open, closes by itself 2 to 4 minutes after the last move", "port 443 closed",
+        ["move-inference-nodes"],
     )
+
+    await _checked(sessions, offline, f"{ADDRESS}:8443", error="connection timed out")
+    assert (await _steps(api))["close-previous-node-port"]["now"] == "port 443 open"
 
     await _checked(sessions, offline, f"{ADDRESS}:8443")
     assert await _retire(sessions, ADDRESS) is True
@@ -229,6 +234,44 @@ async def test_a_node_that_cannot_move_is_named_with_its_reason_and_what_to_do(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("detected", "comes_back"),
+    [
+        ([NEW_ADDRESS], False),
+        ([NEW_ADDRESS, ADDRESS], True),
+        ([], True),
+    ],
+)
+async def test_a_node_that_lost_the_address_it_knows_needs_a_command_on_its_machine(
+    api, sessions, monkeypatch: pytest.MonkeyPatch, detected: list[str], comes_back: bool
+) -> None:
+    """It learns a new address only over one that it knows. So it comes back by itself while
+    the machine still has the address before, and when nobody can say which it has."""
+    node = await _node(sessions, "gpu-a")
+    monkeypatch.setattr(settings, "node_connect_address", NEW_ADDRESS)
+    await _announce(sessions, NEW_ADDRESS)
+    await _connection_lost(sessions, node)
+    await _machine_has(
+        sessions,
+        lan_address_detected=next(iter(detected), None),
+        other_lan_addresses_detected=detected[1:],
+    )
+
+    [move] = (await _steps(api)).values()
+    [reason] = move["waits_for"]
+    assert "moves by itself when it connects again" in reason if comes_back else (
+        f"{ADDRESS} is no address of this machine any more" in reason
+    )
+    command = f"sudo onprem-ai-node connect --control-plane-addresses {NEW_ADDRESS}."
+    assert (move["what_to_do"] is None) is comes_back
+    assert comes_back or command in move["what_to_do"]
+    # The node's own status, on the Servers page and for agents, says the same.
+    async with sessions() as database_session:
+        [listed] = await read_inference_nodes(database_session)
+    assert (command in listed.operator_connection_status.message) is not comes_back
+
+
+@pytest.mark.asyncio
 async def test_the_api_keeps_its_port_when_inference_nodes_get_one_of_their_own(
     api, sessions, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -239,7 +282,8 @@ async def test_the_api_keeps_its_port_when_inference_nodes_get_one_of_their_own(
 
     close = (await _steps(api))["close-previous-node-port"]
     assert (close["now"], close["target"]) == (
-        "port 443 open for inference nodes too", "port 443 open for the API only",
+        "port 443 open for inference nodes too, closes by itself 2 to 4 minutes after the last move",
+        "port 443 open for the API only",
     )
 
 

@@ -56,7 +56,7 @@ curl -fsSL https://get.onprem.ai/control-plane | sh -s -- --admin-https-port 844
 |---|---|---|---|
 | `--api-address HOST` | `API_ADDRESS` | The address API clients use: a host name or an IP address, without `https://` and without a port | This machine's own addresses, which are detected |
 | `--api-https-port PORT` | `API_HTTPS_PORT` | The port for API clients and inference nodes | 443 |
-| `--api-tls-mode allow-http` | `API_TLS_MODE` | The API answers over plain HTTP too, without encryption (see **Plain HTTP for API clients that cannot use HTTPS**) | `https-only` |
+| `--api-tls-mode allow-http` | `API_TLS_MODE` | The API answers over plain HTTP too, without encryption (see **Plain HTTP for API clients that cannot use HTTPS** in [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md)) | `https-only` |
 | `--api-http-port PORT` | `API_HTTP_PORT` | The port for plain HTTP. It opens only with `--api-tls-mode allow-http` | 80 |
 | `--node-connect-address HOST` | `NODE_CONNECT_ADDRESS` | The address inference nodes connect to | This machine's own address, which is detected |
 | `--node-connect-https-port PORT` | `NODE_CONNECT_HTTPS_PORT` | A port of its own for inference nodes, for example to open it to another network than the API | The same port as the API |
@@ -70,7 +70,7 @@ For an unattended install, write that file first, with every setting you want, a
 
 ### Changing a setting later
 
-The addresses and ports can be changed in the browser: open **Configuration → Network → Network settings** and choose **Change**. An agent does the same through MCP. See **Changing addresses and ports in the browser** below.
+The addresses and ports can be changed in the browser: open **Configuration → Network → Network settings** and choose **Change**. An agent does the same through MCP. [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md) says what happens to the inference nodes and the API clients, and what to do when the machine gets another IP address.
 
 Every setting can be changed on the machine. Edit `/etc/onprem-ai/control-plane/config.env`, then run:
 
@@ -81,19 +81,6 @@ sudo onprem-ai-ctl config apply
 It checks the whole file first and names the line and the fix of a mistake. It then starts the services whose settings changed again and waits until they are healthy. When the control plane does not become healthy with the new settings, it runs again with the previous ones, and the command says why. `sudo onprem-ai-ctl config check` shows what would change and changes nothing; `sudo onprem-ai-ctl config show` shows every setting in effect, where it comes from, and the edits that are not applied yet.
 
 Every start of the control plane applies the file too: `sudo onprem-ai-ctl start`, `restart`, and the start after a reboot. A file with a mistake never keeps the control plane down: it starts with the last settings that worked, and `start` and `sudo onprem-ai-ctl status` show the mistake.
-
-### Changing addresses and ports in the browser
-
-**Configuration → Network → Network settings** shows the addresses and ports of each control plane machine. **Change** opens them for editing. The new values are saved in `/etc/onprem-ai/control-plane/config.env` on that machine, the same file you edit by hand, and applied at once.
-
-- **The control plane restarts** and is away for about a minute. The page waits and shows how the change ended.
-- **A change that does not work is taken back.** When the control plane does not become healthy with the new settings, it runs again with the ones before, and the page says why. A port that another program uses is refused before anything restarts.
-- **Inference nodes move to a new port by themselves** (see **Changing the port that inference nodes use**). API clients do not: give their users the new URL.
-- **After a change of the web UI's port, the previous port stays open** until somebody has signed in on the new one. So a firewall that blocks the new port does not lock you out. Give agents and scripts the new port before that.
-- **Edits of the file that nobody applied yet** are shown on the card. A change applies them too, so the page asks you first.
-- **With several machines,** choose which ones to change. They change one after the other. When one fails, the ones after it stay as they are.
-
-When a tool such as Ansible writes `config.env`, change the settings there: the tool writes over a change made in the browser. A Mac has no service that makes the change: edit the file and run `sudo onprem-ai-ctl config apply`.
 
 ### What the installer does
 
@@ -130,69 +117,18 @@ A machine that was installed before `config.env` existed has no such file, and i
 
 ## What is reachable from the network
 
-Two ports, both HTTPS, and nothing else unless you open another one below (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
+Two ports, both HTTPS, and nothing else unless you switch on plain HTTP for the API or give the inference nodes a port of their own (TLS 1.2 and 1.3 by default; see **Minimum TLS version** below):
 
 | Port | What answers |
 |---|---|
 | 443 (`API_HTTPS_PORT`, the inference port) | The models' OpenAI- and Anthropic-compatible API at `https://<this machine>/v1/...`, and every inference node connection: joining, the connection to the control plane, model traffic and metrics. With `NODE_CONNECT_HTTPS_PORT` set, inference nodes use that port instead, and this one refuses them |
 | 3443 (`ADMIN_HTTPS_PORT`, the control plane port) | The user interface, the control plane's API and MCP, at `https://<this machine>:3443` |
 
-Inference nodes need to reach port 443 only (or the port in `NODE_CONNECT_HTTPS_PORT`). The control plane port can be limited to the networks your administrators use. To use other port numbers, for example when another program uses 443 or 3443, change them under **Configuration → Network → Network settings**, or name them in `/etc/onprem-ai/control-plane/config.env` (for example `API_HTTPS_PORT=8443` and `ADMIN_HTTPS_PORT=9443`) and run `sudo onprem-ai-ctl config apply`. At a new install, give them as options (see **Settings at the install**). Inference nodes and API clients use this machine's own network address unless you name another one (see **The address inference nodes and API clients use**). This machine listens on these ports, so a router in front of it must forward each port unchanged.
-
-### Changing the port that inference nodes use
-
-Inference nodes use `API_HTTPS_PORT`, or `NODE_CONNECT_HTTPS_PORT` when it is set. Change either under **Configuration → Network → Network settings**, or in `config.env` with `sudo onprem-ai-ctl config apply`:
-
-- **Connected inference nodes move to the new port by themselves.** The previous port stays open until every inference node uses the new one, and then closes. Allow both ports in your firewall during that time.
-- **An inference node that is offline is waited for.** The command, `onprem-ai-ctl status` and **Configuration → Network → Inference node endpoints** name each one and why it has not moved. When one does not come back, remove it on the **Servers** page, or choose **Finish without them** on the Configuration page.
-- **An inference node that was left behind** needs the new address and port once, on its own machine: `sudo onprem-ai-node connect --control-plane-addresses <address>:<port>`. It keeps its models and its data. See **When the control plane has another address** in [Installing an inference node](inference-node-installation.md).
-- **API clients do not move by themselves.** When you change `API_HTTPS_PORT`, give their users the new URL.
-
-The same happens when you edit the file while the control plane is stopped and then start it.
-
-How long it takes when every inference node is connected:
-
-| Step | Time |
-|---|---|
-| The control plane restarts with the new port. Both ports are open then. | about a minute |
-| Every connected inference node checks the new port and moves to it. | about a minute |
-| The previous port closes. | 2 to 4 minutes after the last inference node moved |
-
-**Configuration → Network → Network settings** shows these steps under **In transition**: where each one is, its target, what it waits for, and what you must do, if anything. An agent reads the same over MCP: `config_read`, operation `network_settings`, field `transition`. When it is empty, the change is complete.
-
-So keep both ports open in your firewall for about 6 minutes. While an inference node is offline there is no limit: the previous port stays open until that inference node has moved, you remove it, or you choose **Finish without them**. The previous port then closes 2 to 4 minutes later.
-
-### Changing the IP address of the control plane's machine
-
-Inference nodes learn a new address from the control plane, so they must still reach it on the old one. Keep both addresses on the machine for a few minutes:
-
-1. Give the machine the new address and keep the old one.
-2. Set the address for inference nodes to the new one: `NODE_CONNECT_ADDRESS`, under **Configuration → Network → Network settings** or in `config.env`. The control plane is away for some seconds.
-3. Wait until **In transition** under **Configuration → Network → Network settings** says **Nothing**. That takes about a minute when every inference node is connected. An offline inference node is waited for.
-4. Remove the old address from the machine.
-5. Give the users of the API and of the web UI the new address. When `API_ADDRESS` or `ADMIN_ADDRESS` names the old one, change it too.
-
-**When the old address is gone at once,** the inference nodes lose the control plane and cannot learn the new address. The control plane finds its new address and names it in its certificates within about a minute. Then run this once on each inference node: `sudo onprem-ai-node connect --control-plane-addresses <new address>`. It keeps its models and its data.
-
-**With a DNS name** in `NODE_CONNECT_ADDRESS`, point the name to the new address. The inference nodes then connect again by themselves, within about a minute.
+Inference nodes need to reach port 443 only (or the port in `NODE_CONNECT_HTTPS_PORT`). The control plane port can be limited to the networks your administrators use. To use other port numbers, for example when another program uses 443 or 3443, see [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md). At a new install, give them as options (see **Settings at the install**). Inference nodes and API clients use this machine's own network address unless you name another one (see **The address inference nodes and API clients use**). This machine listens on these ports, so a router in front of it must forward each port unchanged.
 
 Both ports present certificates from the control plane's own root certificate, naming every IP address of this machine and the addresses its config file names, so everything works with plain IP addresses. Inference nodes check that the certificate names the address in their install command: a DNS name, or an address the machine does not have itself, is in the certificate when `NODE_CONNECT_ADDRESS` names it, or when you add it under Configuration → Security → Certificates, **Edit names**. Your browser warns about the certificate until you install the root certificate (Configuration → Security → Certificates, Download Root CA; see the guide **Trusting the control plane in your browser**). The database, the object storage and the metrics store are not reachable from outside the machine.
 
 The user interface and the inference API can present your own certificate instead, from your company's or a public certificate authority: upload it under Configuration → Security → Certificates, or hand it to the installer as files (next section). Inference nodes connect to the inference port too, so the certificate there must name the address in every inference node's install command, and come from a certificate authority the inference node's machine trusts.
-
-### Plain HTTP for API clients that cannot use HTTPS
-
-Some API clients cannot use HTTPS, or cannot be told to trust the control plane's certificate. For them, the models' API can also answer over plain HTTP, on a port of its own. It is off by default.
-
-**Nothing on this port is encrypted.** Everyone on the network between the client and this machine can read the API keys, the prompts and the answers. Use it only in a network you trust. When the client can use HTTPS, install the root certificate on it instead (see [Trusting the control plane in your browser](../certificates-and-network/browser-certificate-trust.md)).
-
-1. In `/etc/onprem-ai/control-plane/config.env`, set `API_TLS_MODE=allow-http`. The port is 80. For another one, add it: `API_HTTP_PORT=8080`. The port alone opens nothing.
-2. Run `sudo onprem-ai-ctl config apply`.
-3. Give the API clients the address, for example `http://192.0.2.10:8080/v1`. The **APIs** page shows it under **Plain HTTP (not encrypted)**. The API keys are the same.
-
-The same two settings are under **Configuration → Network → Network settings**.
-
-HTTPS stays on, and nothing is redirected to it. The port serves the models' API only: no user interface, no control plane API, no MCP, and no inference node connects through it. When another program uses the port, the command names that program and changes nothing. To switch plain HTTP off, set `API_TLS_MODE=https-only` or remove the line, and run the command again. Switching it on or off, or changing its port, stops no model and disconnects no inference node.
 
 ### Minimum TLS version
 
@@ -241,7 +177,7 @@ curl -fsSL https://get.onprem.ai/control-plane | sh -s -- \
   --api-address platform.example.com --node-connect-address platform.example.com
 ```
 
-The settings are in `/etc/onprem-ai/control-plane/config.env` on that machine, and belong to that machine only: a control plane on several machines has them on each. To change one later, use **Configuration → Network → Network settings**, or edit the file and run `sudo onprem-ai-ctl config apply`.
+The settings are in `/etc/onprem-ai/control-plane/config.env` on that machine, and belong to that machine only: a control plane on several machines has them on each. To change one later, see [Changing addresses and ports](../certificates-and-network/changing-addresses-and-ports.md).
 
 - `API_ADDRESS` is the address API clients use. Every example the control plane shows, on the **APIs** page and beside each model, uses `https://` and this address. Without it, they use this machine's own network address. The machine's own addresses are always shown too. API clients write an IPv6 address in brackets: `https://[fd00::10]/v1`.
 - `NODE_CONNECT_ADDRESS` is the address inference nodes connect to on this machine. Every connected inference node learns a changed address by itself. Changing the API clients' address moves no inference node.

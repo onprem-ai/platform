@@ -1756,8 +1756,9 @@ func (c *Client) tryAnnouncedInBackground(ctx, connectionContext context.Context
 
 // checkAnnouncedReachability checks, while a stream on an announced address
 // serves, whether this node can open a new connection to each announced
-// address: the one its stream runs through counts as reachable, every other
-// one is checked once per round, on the reconnect cadence. A check opens the
+// address, once per round, on the reconnect cadence. The address its stream
+// runs through is checked like every other one: the stream proves the
+// certificate and the network of the moment it was opened, not of now. A check opens the
 // management connection's outer TLS (the certificate must name the
 // address), its WebSocket and its inner TLS, and closes it before any
 // registration, so the control plane never sees a second hello and the
@@ -1801,20 +1802,18 @@ func (c *Client) checkAnnouncedReachability(ctx, connectionContext context.Conte
 			checks := make([]*platformv1.AnnouncedControlPlaneEndpointCheck, 0, len(addresses))
 			for _, address := range addresses {
 				check := &platformv1.AnnouncedControlPlaneEndpointCheck{Endpoint: address}
-				if address != servingAddress {
-					if err := c.probeAddress(connectionContext, address); err != nil {
-						if connectionContext.Err() != nil {
-							return
-						}
-						message := redaction.RedactSensitiveText(fmt.Sprintf(
-							"This inference node could not open a new connection to the "+
-								"control-plane address %s: %v", address, err), redaction.DefaultTextLimit)
-						c.log.InfoContext(connectionContext,
-							"an announced control-plane address cannot be reached by a new connection",
-							"address", address, "error", message)
-						check.Error = &platformv1.ErrorDetail{
-							Code: codeAnnouncedEndpointUnreachable, Message: message, Retryable: true,
-						}
+				if err := c.probeAddress(connectionContext, address); err != nil {
+					if connectionContext.Err() != nil {
+						return
+					}
+					message := redaction.RedactSensitiveText(fmt.Sprintf(
+						"This inference node could not open a new connection to the "+
+							"control-plane address %s: %v", address, err), redaction.DefaultTextLimit)
+					c.log.InfoContext(connectionContext,
+						"an announced control-plane address cannot be reached by a new connection",
+						"address", address, "error", message)
+					check.Error = &platformv1.ErrorDetail{
+						Code: codeAnnouncedEndpointUnreachable, Message: message, Retryable: true,
 					}
 				}
 				check.CheckedAt = timestamppb.Now()

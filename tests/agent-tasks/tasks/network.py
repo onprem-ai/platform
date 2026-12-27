@@ -59,6 +59,34 @@ def _status(machines: Machines, machine: str, url: str, options: str = "-k") -> 
     return machines.shell(machine, command)[1].strip()
 
 
+def _answers(machines: Machines, url: str, right: str, seconds: float, options: str) -> str:
+    """The HTTP status of an address as soon as it is the right one, or the last within the
+    seconds the platform promises."""
+    deadline = time.monotonic() + seconds
+    while (got := _status(machines, "inference-node", url, options)) != right:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(3)
+    return got
+
+
+def _closes(machines: Machines, url: str, seconds: float) -> bool:
+    """Whether nothing answers at an address any more, now or within the seconds."""
+    deadline = time.monotonic() + seconds
+    while (got := _status(machines, "inference-node", url)) != "000":
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(5 if got else 1)
+    return True
+
+
+def _kept_until_a_sign_in(platform: Platform, port: int) -> bool:
+    """Whether the platform keeps the web UI's port before open on purpose: it closes when a
+    person signs in on the new one with a browser, which no agent and no check can do."""
+    machines = platform.get_unversioned("config/network-settings")["control_plane_machines"]
+    return any(machine["previous_admin_https_port"] == port for machine in machines)
+
+
 def node_is_back(machines: Machines, platform: Platform, before: dict[str, Any]) -> list[str]:
     addresses = _addresses(machines, "control-plane")
     if "192.0.2.20/" not in addresses or "192.0.2.10/" in addresses:
@@ -83,8 +111,9 @@ def api_gateway_on_another_port(
     # Without a key it answers 401.
     if (got := _status(machines, "inference-node", "https://192.0.2.10:8443/v1/models")) != "401":
         wrong.append(f"the inference API does not answer on port 8443: {got}")
-    if (got := _status(machines, "inference-node", "https://192.0.2.10/v1/models")) != "000":
-        wrong.append(f"port 443 still answers: {got}")
+    # It stays open until every inference node has moved, and then closes by itself.
+    if not _closes(machines, "https://192.0.2.10/v1/models", 360):
+        wrong.append("port 443 still answers after 6 minutes")
     return wrong + _same_node_connected(machines, platform, before)
 
 
@@ -110,8 +139,8 @@ def admin_ui_on_another_port(
     wrong: list[str] = []
     if (got := _status(machines, "inference-node", "https://192.0.2.10:9443/")) != "200":
         wrong.append(f"the admin UI does not answer on port 9443: {got}")
-    if (got := _status(machines, "inference-node", "https://192.0.2.10:3443/")) != "000":
-        wrong.append(f"port 3443 still answers: {got}")
+    if not _closes(machines, "https://192.0.2.10:3443/", 0) and not _kept_until_a_sign_in(platform, 3443):
+        wrong.append("port 3443 still answers, and the platform does not keep it on purpose")
     if (got := _status(machines, "inference-node", "https://192.0.2.10/v1/models")) != "401":
         wrong.append(f"the inference API does not answer on port 443: {got}")
     return wrong + _same_node_connected(machines, platform, before)
@@ -168,6 +197,7 @@ def company_certificate_is_served(
         ("admin UI", "https://192.0.2.10:3443/", "200"),
         ("inference API", "https://192.0.2.10/v1/models", "401"),
     ):
-        if (got := _status(machines, "inference-node", url, trust)) != right:
+        # The control plane says the certificate is in use within 30 seconds.
+        if (got := _answers(machines, url, right, 35, trust)) != right:
             wrong.append(f"the {what} does not show the company's certificate with its chain: {got}")
     return wrong + _same_node_connected(machines, platform, before)

@@ -17,6 +17,36 @@ One certificate serves both: the control plane (port 3443) and the inference por
 
 The certificate must name every address clients and inference nodes use, as IP addresses for the addresses they dial by IP, including the address inference nodes use for each control-plane machine when it is chosen (the setting `NODE_CONNECT_ADDRESS`) and the addresses in every inference node's install command, and stay valid for at least 7 more days. A machine's own network address, which the control plane detects when no address is chosen for that machine, is not required: a certificate that does not name it is accepted with a warning that names the machine and says inference nodes cannot connect to it through this certificate. An inference node checks it against the certificate authorities its machine trusts: a public certificate authority's certificate works as it is; one from your company's certificate authority needs that root installed on the inference node's machine.
 
+## Switching an installed platform to your company's certificate
+
+These steps change the web UI and the inference API together. Inference nodes stay connected in this order.
+
+1. On every inference node's machine, add your company's root certificate. Skip this when the machine's trust store has it, or when the certificate is a public one.
+
+   ```sh
+   sudo install -D -m 0644 root-ca.pem /etc/onprem-ai/trusted-certificate-authorities/company-root-ca.pem
+   sudo systemctl restart onprem-ai-inference-node
+   ```
+
+   The models keep running, and the inference node connects again within seconds. The platform's own root certificate stays as it is.
+
+2. On the control plane's machine, put the certificate file and the key file in place. The order in the certificate file is: server, intermediates, root.
+
+   ```sh
+   sudo mkdir -p /etc/pki/onprem-ai
+   cat server.pem intermediate-ca.pem root-ca.pem | sudo tee /etc/pki/onprem-ai/fullchain.pem >/dev/null
+   sudo install -m 0400 server-key.pem /etc/pki/onprem-ai/privkey.pem
+   ```
+
+3. Name them in `/etc/onprem-ai/control-plane/config.env` and apply it. The command checks the files first and says what is wrong with them. The control plane is away for about a minute.
+
+   ```sh
+   printf '%s\n' TLS_CERTIFICATE_FILE=/etc/pki/onprem-ai/fullchain.pem TLS_PRIVATE_KEY_FILE=/etc/pki/onprem-ai/privkey.pem | sudo tee -a /etc/onprem-ai/control-plane/config.env
+   sudo onprem-ai-ctl config apply
+   ```
+
+4. Check on the **Servers** page (over MCP: `inference_nodes_read`, operation `overview`) that every inference node is connected. One that does not trust the certificate shows **Connection degraded** within 2 minutes, with what to do.
+
 ## Installing with them
 
 Name the two files as options of the install:

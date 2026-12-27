@@ -78,12 +78,14 @@ func TestARefusedChainOfAnotherControlPlaneIsNamedAsSuch(t *testing.T) {
 		}},
 		{"the chain of another server with its own certificate authority", chainOf(privateAuthority, privateAuthority.Certificate),
 			privateAuthority.Fingerprint(), false, []string{
-				address + " is not this control plane (its certificate is issued by another root, " +
+				"This machine does not trust the certificate of " + address + " (it is issued by another root, " +
 					`"___probe___ router private certificate authority", SHA-256 ` + privateAuthority.Fingerprint() + ")",
-				"Remove or correct this address",
+				"If it is your company's certificate authority, add that root certificate to /etc/onprem-ai/trusted-certificate-authorities/",
+				"the address is not this control plane: copy a fresh connect command from Servers, Add Inference Node",
 			}},
 		{"a chain that presents no root", chainOf(foreign), "", false, []string{
 			"The certificate presented by " + address + " names it but is issued neither by a certificate authority this machine trusts",
+			"sudo systemctl restart onprem-ai-inference-node",
 		}},
 		{"a presented root that did not issue the chain", chainOf(foreign, third.Certificate), "", false, []string{
 			"The certificate presented by " + address + " names it but is issued neither by a certificate authority this machine trusts",

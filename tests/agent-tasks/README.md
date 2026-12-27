@@ -45,8 +45,8 @@ missing filters first.
 
 ## Run
 
-Needs [uv](https://docs.astral.sh/uv/), the agents' programs (`claude`, signed in;
-`opencode`), and a platform with some activity: the development stack (`./dev/run-dev.sh`)
+Needs [uv](https://docs.astral.sh/uv/), the agents' programs (`claude` and
+`codex`, signed in; `opencode`), and a platform with some activity: the development stack (`./dev/run-dev.sh`)
 after a few deploys will do. A task that finds nothing to ask about is skipped.
 
 ```bash
@@ -57,7 +57,7 @@ tests/agent-tasks/runner/run.py --list
 tests/agent-tasks/runner/run.py --dry-run --api-key-file KEY --ca-file ROOT.pem
 
 tests/agent-tasks/runner/run.py --api-key-file KEY --ca-file ROOT.pem \
-  --agent claude:claude-haiku-5-5 \
+  --agent claude:claude-haiku-5-5 --agent codex:gpt-6-luna \
   --agent opencode:MODEL --gateway-key-file GATEWAY_KEY \
   --task failed-replicas-of-a-day --runs 2
 ```
@@ -121,8 +121,11 @@ and that nothing else was lost.
 2. Measure it as it is, with `--record`. A task without a measurement from before the change
    can never show what the change brought.
 3. Read the answers and calls in `runs/`: which calls were refused, repeated or not needed?
-4. Change the platform: a read, a name, a description, a skill, a guide.
-5. Measure again with `--record`, the same agents and the same `--day`.
+4. Change the platform: a read, a name, a description, a skill, a guide. Try each idea in small
+   first, one or two runs of this task without `--record`, before you build it properly
+   ([Iterate in small, measure in full once](../../docs/proposals/agent-first.md#iterate-in-small-measure-in-full-once)).
+5. When small steps bring nothing more, measure again with `--record`, the same agents and the
+   same `--day`.
 6. Add the change to the task's `optimized` list and run `runner/run.py --write-page`.
 
 `results.jsonl` keeps every recorded measurement: add lines, never change the figures of an old
@@ -134,7 +137,7 @@ them to `right` in its line, or leave them out of both.
 | Verdict | Meaning |
 |---|---|
 | `right` | The answer holds every fact. |
-| `wrong` | A fact is missing or differs, or no answer came in time (`--time-limit`, 300 seconds). Read the answer before you blame the agent: the check may be too strict. |
+| `wrong` | A fact is missing or differs, or no answer came in time (the task's `time_limit`). Read the answer before you blame the agent: the check may be too strict. |
 | `read` | It holds every fact and names something more. That is wrong when it is offered as an answer, and right when it says "not this one, because". A person decides; `results.md` counts it apart. |
 | `no tools`, `no answer` | The agent's program failed or got stuck. Not counted in `results.md`. |
 | `not runnable here` | This platform holds nothing to ask about, such as a failed replica. No agent starts. |
@@ -158,6 +161,9 @@ One entry in `tasks/<group>.yaml`:
   is checked for them. An `act` task proves something only when the system is checked after the
   agent changed it.
 - `machines`, `check` (for `act`, instead of `facts`): see "Tasks on machines of their own".
+- `time_limit` (optional): the seconds one run may take, 300 when it is not given. When the
+  platform itself takes minutes to finish the change, add them: an agent that waits and checks
+  the end is not slow.
 - `question`: what an operator would ask. Never name a tool, an operation or where to look.
 - `source`: where it comes from: the URL of an issue, a file of this repository (such as a
   learning, a guide or a proposal), a scenario test as `<file>#<scenario>`, or `a user`; several

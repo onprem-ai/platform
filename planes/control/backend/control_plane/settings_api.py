@@ -453,14 +453,12 @@ async def get_inference_node_endpoints(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> InferenceNodeEndpointsView:
-    """Read every control-plane machine's address for inference nodes: how each is
-    determined, the address in effect, and an address change in progress.
+    """Per control-plane machine, where inference nodes connect: address in use, how it is
+    determined, change in progress.
 
-    In 'automatic' mode a machine's address is its own network address, detected on
-    the machine; with none, the reason is answered instead. In 'manual' mode it is
-    NODE_CONNECT_ADDRESS of the machine's config file, where it is changed. The address
-    this request reached the control plane on plays no part. Read only; any signed-in
-    user may call it.
+    'automatic' = the machine's own network address, detected there; with none, the reason.
+    'manual' = NODE_CONNECT_ADDRESS of the machine's config file. The address this request
+    came in on plays no part.
     """
     return await _inference_node_endpoints_view(session)
 
@@ -1234,10 +1232,8 @@ async def get_replica_benchmark_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ReplicaBenchmarkSettingsView:
-    """Read the load generator image a replica benchmark runs, and the OCR load generator
-    image an OCR benchmark runs: for each, the operator's setting (null: none), the
-    installed release's own, and the one in use. Change them with
-    PUT /api/config/replica-benchmark."""
+    """Load generator images of replica benchmarks and OCR benchmarks: the operator's
+    setting (null = none), the installed release's own, the one in use."""
     return _replica_benchmark_settings_view(await _read_settings(session))
 
 
@@ -1247,11 +1243,8 @@ async def update_replica_benchmark_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ReplicaBenchmarkSettingsView:
-    """Set the load generator image replica benchmarks run, the OCR load generator image
-    OCR benchmarks run, or both: each field in the body is stored (null returns to the
-    release's own), and a field left out stays as it is. A benchmark already running
-    keeps its image; the next one runs the stored one. Answers both images as they are
-    stored now."""
+    """Set the load generator image of replica benchmarks, OCR benchmarks or both. Field
+    left out stays, null = the release's own. A running benchmark keeps its image."""
     sets_image = "replica_benchmark_image" in body.model_fields_set
     sets_ocr_image = "replica_ocr_benchmark_image" in body.model_fields_set
     parameters: dict[str, str | None] = {}
@@ -1369,9 +1362,8 @@ async def get_replica_removal_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ReplicaRemovalSettingsView:
-    """Read how long a removed replica's running requests may take to finish before its
-    inference node stops it: the stored value (null: the default), the default, the
-    maximum and the value in use. Change it with PUT /api/config/replica-removal."""
+    """How long running requests of a removed replica may take before its inference node
+    stops it: stored value (null = default), default, maximum, value in use."""
     return _replica_removal_settings_view(await _read_settings(session))
 
 
@@ -1382,9 +1374,8 @@ async def update_replica_removal_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ReplicaRemovalSettingsView:
-    """Set how long a removed replica's running requests may take to finish, or null for
-    the default. Every inference node receives it in a new desired state at once; a
-    removal already under way keeps the value it started with. No replica restarts."""
+    """Set how long running requests of a removed replica may take, null = default. In use at
+    once; a removal under way keeps its value. No replica restarts."""
     await record_audit(
         session,
         action="settings.replica-removal.update",
@@ -1543,9 +1534,8 @@ async def get_api_gateway_retry_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ApiGatewayRetrySettingsView:
-    """Read when the API gateway sends a request again to another replica of the same
-    model: the stored values, the defaults, the bounds and what the gateway applies.
-    Change them with PUT /api/config/api-gateway-retries."""
+    """When the API gateway sends a request again to another replica of the same model:
+    stored values, defaults, bounds, values in use."""
     return _api_gateway_retry_settings_view(await _read_settings(session))
 
 
@@ -1555,14 +1545,14 @@ async def update_api_gateway_retry_settings(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_WRITE))],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ApiGatewayRetrySettingsView:
-    """Store the retry fields the request names and leave the others as they are; null
-    returns a field to its default. The API gateway reads them within about a second
-    (a read it could not make keeps the values it had, and writes an error report);
-    requests already running keep the values they started with. Every response carries
-    the X-Onprem-Ai-Inference-Attempts header naming each replica a request was sent to:
-    <replica id>=inference-service-replica-not-routable (it was being removed),
-    =inference-service-request-not-delivered (its engine refused the connection), or
-    =answered."""
+    """Set when the API gateway retries a request on another replica. Field left out stays,
+    null = default. In use within about a second, for new requests.
+
+    When the gateway cannot read them it keeps the values it had and writes an error
+    report. Every response carries X-Onprem-Ai-Inference-Attempts, one entry per replica the
+    request was sent to: <replica id>=inference-service-replica-not-routable (it was being
+    removed), =inference-service-request-not-delivered (its engine refused the connection),
+    or =answered."""
     named = body.model_dump(exclude_unset=True)
     await record_audit(
         session,
@@ -1997,13 +1987,12 @@ async def _unreachable_destination_check(
 async def get_outbound_proxy(
     _user: Annotated[User, Depends(require_permission(Permission.SETTINGS_READ))],
 ) -> OutboundProxyView:
-    """The forward proxy this control-plane backend instance's outbound connections
-    use, read-only: the address (its user name and password replaced by [REDACTED]),
-    the operator's own exceptions, and the command that changes them. The values come
-    from this process's environment, which onprem-ai-ctl install writes and the
-    control plane reads at start, so a change needs that command and a restart. Check
-    every destination through the proxy with
-    POST /api/config/outbound-proxy/check-destinations."""
+    """The outbound proxy the control plane uses: address (user name and password
+    [REDACTED]), exceptions, command that changes them. Read only.
+
+    The values come from this process's environment, read at start: a change needs that
+    command and a restart. outbound_proxy_check_destinations checks every destination through
+    the proxy."""
     proxy = operator_proxy_settings()
     return OutboundProxyView(
         cp_backend_instance_id=str(settings.cp_backend_instance_id),
@@ -2044,14 +2033,12 @@ async def check_outbound_proxy_destinations(
         ),
     ] = None,
 ) -> OutboundProxyDestinationsCheck:
-    """Check every outside destination the control plane itself reaches -- the
-    software release server, the license server and model storage, at the addresses
-    its settings name -- with one request each, in parallel, through the operator's
-    proxy. Any TLS-verified HTTP answer counts as reached, whatever its status. A
-    failed destination writes an error report and the answer carries its id with the
-    next step for the reason. Nothing is saved and nothing is changed; the write
-    permission is needed all the same, because the check sends the proxy's
-    credentials and traffic outside the machine."""
+    """Test every outside destination of the control plane (release server, license server,
+    model storage) through the outbound proxy, one request each. Changes nothing.
+
+    Any HTTP answer over verified TLS = reached, whatever its status. A failed destination
+    writes an error report; the answer has its id and the next step. Needs the write
+    permission: the proxy's credentials and traffic leave the machine."""
     proxy_url = operator_proxy_settings().proxy_url
     destinations = await asyncio.gather(
         *(

@@ -26,6 +26,7 @@ instance can take the next step.
 """
 
 import uuid
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -35,6 +36,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.atomicity import rowcount_of
 from control_plane.config import settings
+from control_plane.control_plane_address import (
+    address_in_effect_of,
+    every_machine,
+    inference_port_of,
+    is_ip_address,
+    lan_addresses_of,
+)
+from control_plane.control_plane_addresses import host_with_port
 from control_plane.inference_node_liveness import connection_status_of_inference_node
 from control_plane.models import (
     ControlPlaneEndpointRow,
@@ -313,6 +322,50 @@ async def read_address_change(
             database_session, new_endpoint, started_at, database_current_time
         ),
     )
+
+
+def previous_addresses_gone(
+    machine: ControlPlaneNodeRow, previous_endpoints: Iterable[str]
+) -> list[str]:
+    """The IP addresses of a change's previous endpoints when the machine has none of them
+    any more: an inference node that is not connected then learns the new endpoint nowhere.
+    Empty when one may still answer: an address the machine has, a DNS name, or a machine
+    whose addresses were not detected."""
+    detected = lan_addresses_of(machine)
+    hosts = {endpoint.rsplit(":", 1)[0] for endpoint in previous_endpoints}
+    if not detected or any(host in detected or not is_ip_address(host) for host in hosts):
+        return []
+    return sorted(hosts)
+
+
+async def addresses_to_connect_again(
+    database_session: AsyncSession, inference_node_id: uuid.UUID
+) -> str | None:
+    """What ``onprem-ai-node connect --control-plane-addresses`` takes for an inference node
+    that is not connected and knows no address of any control-plane machine any more. None
+    when it still knows one that may answer: it then connects again by itself."""
+    addresses: list[str] = []
+    for machine in await every_machine(database_session):
+        address = address_in_effect_of(machine).address
+        port = await inference_port_of(database_session, machine, address) if address else None
+        if address is None or port is None:
+            # It announces no address, so no inference node connects to it.
+            continue
+        change = await read_address_change(
+            database_session,
+            address,
+            control_plane_node_id=machine.control_plane_node_id,
+            management_port=port,
+        )
+        if (
+            change is None
+            or not previous_addresses_gone(machine, change.previous_endpoints)
+            or inference_node_id
+            not in {node.inference_node_id for node in change.waiting_for_inference_nodes}
+        ):
+            return None
+        addresses.append(host_with_port(address, port))
+    return ",".join(addresses) or None
 
 
 async def retire_previous_endpoints_when_reached(

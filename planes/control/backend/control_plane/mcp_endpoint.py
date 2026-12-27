@@ -333,7 +333,8 @@ def _input_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dic
     """The operation's input: the request body's schema, or the query parameters as
     the properties of one object -- closed either way, so an argument the route does
     not take is named as a mistake instead of being dropped."""
-    body = operation.get("requestBody", {}).get("content", {}).get("application/json")
+    request_body = operation.get("requestBody", {})
+    body = request_body.get("content", {}).get("application/json")
     if body is not None:
         schema = _resolve_references(body["schema"], definitions, frozenset())
         if schema.get("type") == "object":
@@ -341,7 +342,8 @@ def _input_schema(operation: dict[str, Any], definitions: dict[str, Any]) -> dic
         return {
             "type": "object",
             "properties": {"body": schema},
-            "required": ["body"],
+            # A route that also takes no body at all runs without one here too.
+            "required": ["body"] if request_body.get("required") else [],
             "additionalProperties": False,
         }
     properties: dict[str, Any] = {}
@@ -1566,6 +1568,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
     is one call away (issue #60)."""
     if hierarchical:
         read_skill_call = "agent_skills_read, operation get, argument name"
+        search = "docs_read, operation search"
         docs = "docs_read operation content (group guides, topic automation, file apis-and-cli.md)"
         tools = (
             "Tools: <area>_read, <area>_change; pass operation, arguments. "
@@ -1575,6 +1578,7 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
         )
     else:
         read_skill_call = "agent_skills_get, argument name"
+        search = "docs_search"
         docs = "docs_content (group guides, topic automation, file apis-and-cli.md)"
         tools = (
             "One tool per operation. describe_operation with tool answers one (arguments, "
@@ -1582,9 +1586,11 @@ def server_instructions(skills: list[SkillPlacement], *, hierarchical: bool) -> 
             "<area>_get; every read takes jmespath to keep only the fields you need."
         )
     return (
-        "onprem.ai control plane. Before a task below or any change: read its skill, "
-        f"follow it: {read_skill_call}. Tasks: {_task_map(skills)}. "
-        f"{tools} Destructive operation: user confirms first. Use these tools alone, no SSH. "
+        "onprem.ai control plane. Before a task below: read its skill, follow it: "
+        f"{read_skill_call}. Tasks: {_task_map(skills)}. Other tasks have no skill, read the "
+        f"guide: {search}. "
+        f"{tools} Destructive operation: user confirms first. These tools, not SSH. A guide "
+        "names a command for a machine: run it there; no shell = give it to the user. "
         f"Step impossible or calls wasted: tell user, offer issue at {IMPROVEMENT_ISSUES_URL} "
         "(tried, got, fix; no names, addresses or data of this installation). More (live "
         f"snapshots, HTTP API, OpenAPI): {docs}."
@@ -1754,6 +1760,15 @@ class ControlPlaneMcpServer:
                 arguments.pop(JMESPATH_ARGUMENT, None) if operation.kind == "read" else None
             )
             return await self._run(operation, arguments, credential_headers, expression)
+        area = name.rpartition("_")[0]
+        if tool_arguments.get("operation") == DESCRIBE_OPERATION_TOOL and area in self.catalog().by_area:
+            # Asked as an operation of the area's own tool: the same answer.
+            asked = tool_arguments.get("arguments") or {}
+            tool_arguments = {
+                "area": area,
+                **{key: asked[key] for key in ("operation", "section") if key in asked},
+            }
+            name = DESCRIBE_OPERATION_TOOL
         if name == DESCRIBE_OPERATION_TOOL:
             return self._describe(tool_arguments, await self._held_permissions(credential_headers))
         return await self._call_area_tool(name, tool_arguments, credential_headers)
@@ -2054,7 +2069,8 @@ class ControlPlaneMcpServer:
             )
         request_headers = dict(credential_headers)
         if operation.has_body:
-            body = arguments["body"] if set(arguments) == {"body"} else arguments
+            wrapped = set(operation.input_schema["properties"]) == {"body"}
+            body = arguments.get("body") if wrapped else arguments
             response = await self._client.request(
                 operation.method, operation.path, json=body, headers=request_headers
             )

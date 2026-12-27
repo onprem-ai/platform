@@ -919,12 +919,12 @@ async def test_single_sign_on_connection(
         ),
     ] = None,
 ) -> ConnectionTestResult:
-    """Check identity provider settings without signing anyone in and without saving
-    anything: fetch the discovery document and the signing keys, compare the issuer
-    the identity provider states with the tested one, and say whether sign-in asks for
-    the groups scope. The body's fields are tested instead of the stored ones; without
-    a body, or with ``{}``, the stored settings are tested. Settings the deployment manages cannot be
-    replaced by the body."""
+    """Test identity provider settings: signs nobody in, saves nothing. Without a body = the
+    stored settings; fields of the body replace them for the test.
+
+    Fetches the discovery document and the signing keys, compares the issuer the identity
+    provider states with the tested one, and says whether sign-in asks for the groups scope.
+    Settings the deployment manages cannot be replaced by the body."""
     named = body.model_dump(exclude_unset=True) if body is not None else {}
     current = await read_single_sign_on_settings_uncached(database_session)
     if named:

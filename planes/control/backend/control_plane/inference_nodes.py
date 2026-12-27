@@ -2051,6 +2051,7 @@ async def read_inference_nodes(
                     connection_status=connection_status,
                     database_current_time=database_current_time,
                     degraded_connections=degraded_connections_of(
+                        management_connection=inference_node.management_connection,
                         inference_gateway_connection=inference_node.inference_gateway_connection,
                         victoria_metrics_connection=inference_node.victoria_metrics_connection,
                         file_transfers_connection=inference_node.file_transfers_connection,

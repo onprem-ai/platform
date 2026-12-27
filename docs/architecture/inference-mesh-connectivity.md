@@ -82,7 +82,7 @@ A management stream connected through a recovery address is a fallback, not a de
 
 ### Changing the address
 
-A control-plane machine's address for inference nodes changes without losing an inference node, one machine at a time: the new address is announced and named in that machine's certificates beside the old one, every inference node checks each announced address it does not use (a connection up to the inner TLS, closed before any registration) and reports each check with its reason in its snapshots, and the old address is retired only when every inference node that is not removed reports the new one as reachable. An inference node whose stream still runs through a retired address then moves to an announced one. The complete design, from address detection to what the operator sees, is in [`control-plane-address.md`](control-plane-address.md).
+A control-plane machine's address for inference nodes changes without losing an inference node, one machine at a time: the new address is announced and named in that machine's certificates beside the old one, every inference node checks each announced address (a connection up to the inner TLS, closed before any registration) and reports each check with its reason in its snapshots, and the old address is retired only when every inference node that is not removed reports the new one as reachable. An inference node whose stream still runs through a retired address then moves to an announced one. The complete design, from address detection to what the operator sees, is in [`control-plane-address.md`](control-plane-address.md).
 
 ## Sessions and leases
 

@@ -106,7 +106,7 @@ class LanAddressDetection(BaseModel):
     hostname: str | None = None
 
 
-def _is_ip_address(name: str) -> bool:
+def is_ip_address(name: str) -> bool:
     try:
         ipaddress.ip_address(name)
     except ValueError:
@@ -127,7 +127,7 @@ async def detect_lan_address() -> LanAddressDetection:
     other = [
         address
         for address in detected.machine_addresses
-        if address != detected.lan_address and _is_ip_address(address)
+        if address != detected.lan_address and is_ip_address(address)
     ]
     return LanAddressDetection(
         lan_address=detected.lan_address,
@@ -135,7 +135,7 @@ async def detect_lan_address() -> LanAddressDetection:
         other_lan_addresses=other,
         api_http_port=detected.api_http_port,
         hostname=next(
-            (name for name in reversed(detected.machine_addresses) if not _is_ip_address(name)),
+            (name for name in reversed(detected.machine_addresses) if not is_ip_address(name)),
             None,
         ),
     )

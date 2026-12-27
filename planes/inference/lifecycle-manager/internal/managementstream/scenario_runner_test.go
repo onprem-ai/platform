@@ -274,11 +274,11 @@ type scriptedControlPlane struct {
 	attempts    []string
 	connections []*recordedConnection
 	live        *recordedConnection
-	// newestPipe is the node's side of the newest transport: one stream is
-	// live at a time, so break_stream fails this one under both sides.
-	newestPipe net.Conn
-	events     []string
-	renewals   int
+	// lines is the node's side of every connection it opened, the stream's
+	// and the checks': break_stream fails them all under both sides.
+	lines    []net.Conn
+	events   []string
+	renewals int
 }
 
 // recordedConnection is what one stream carried, and how to end it.
@@ -415,7 +415,7 @@ func (s scenarioIdentity) Certificate() (*tls.Certificate, error) { return s.cer
 func (s scenarioIdentity) InferenceNodeRoots() *x509.CertPool     { return s.roots }
 
 // dial is the node's dialer: a connection to an address that accepts
-// reaches its listener over an in-memory pipe, every other attempt fails
+// reaches its listener over an in-memory line, every other attempt fails
 // at once as a refused connection does.
 func (p *scriptedControlPlane) dial(ctx context.Context, target string) (net.Conn, error) {
 	address := strings.TrimPrefix(target, "passthrough:///")
@@ -431,10 +431,11 @@ func (p *scriptedControlPlane) dial(ctx context.Context, target string) (net.Con
 	if err := listener.offer(ctx, server); err != nil {
 		return nil, err
 	}
+	line := newBufferedLine(client)
 	p.mu.Lock()
-	p.newestPipe = client
+	p.lines = append(p.lines, line)
 	p.mu.Unlock()
-	return client, nil
+	return line, nil
 }
 
 type scriptedService struct {
@@ -613,6 +614,46 @@ func (p *scriptedControlPlane) stop() {
 	for _, listener := range listeners {
 		_ = listener.Close()
 	}
+}
+
+// bufferedLine is a pipe whose writes wait in a buffer, as a socket's do: on a
+// bare pipe, closing a connection waits for a peer that is writing itself.
+type bufferedLine struct {
+	net.Conn
+	writes chan []byte
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newBufferedLine(pipe net.Conn) *bufferedLine {
+	line := &bufferedLine{Conn: pipe, writes: make(chan []byte, 1024), closed: make(chan struct{})}
+	go func() {
+		for {
+			select {
+			case <-line.closed:
+				return
+			case data := <-line.writes:
+				if _, err := pipe.Write(data); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	return line
+}
+
+func (l *bufferedLine) Write(data []byte) (int, error) {
+	select {
+	case <-l.closed:
+		return 0, net.ErrClosed
+	case l.writes <- slices.Clone(data):
+		return len(data), nil
+	}
+}
+
+func (l *bufferedLine) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Conn.Close()
 }
 
 // memoryListener hands the server side of each pipe to the gRPC server.
@@ -846,9 +887,11 @@ func (h *streamHarness) step(number int, step streamScenarioStep) {
 	case step.BreakStream != nil:
 		if h.liveConnection(number) != nil {
 			h.plane.mu.Lock()
-			pipe := h.plane.newestPipe
+			lines := slices.Clone(h.plane.lines)
 			h.plane.mu.Unlock()
-			_ = pipe.Close()
+			for _, line := range lines {
+				_ = line.Close()
+			}
 		}
 	case step.Send != nil:
 		h.send(number, *step.Send)

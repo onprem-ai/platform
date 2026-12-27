@@ -573,6 +573,39 @@ async def test_a_tool_carries_the_routes_permissions_and_refusal_text(harness) -
     assert "Administrator" in refusal["detail"]
 
 
+async def test_an_operation_that_needs_no_body_takes_a_call_without_one(harness) -> None:
+    """Its description says "send {} or no body", and an agent that sent none was told that
+    'body' is required. Refused here by the route itself, for the account's role."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    call = {"operation": "outbound_proxy_check_destinations"}
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        for arguments in ({}, {"arguments": {}}, {"arguments": {"body": {}}}):
+            result = await client.call_tool("config_change", {**call, **arguments})
+            assert json.loads(_text_of(result))["status"] == 403, _text_of(result)
+
+
+async def test_an_areas_tool_answers_describe_operation_too(harness) -> None:
+    """An agent took the tool describe_operation for an operation of every area's tool, and was
+    refused in half of its tasks."""
+    main, _browser = harness
+    control_plane_api_key = await _create_control_plane_api_key(main)
+    named = {"operation": "upload"}
+
+    async with _mcp_client(main, control_plane_api_key) as client:
+        for arguments in (named, {"area": "certificates_change", **named}, {}):
+            asked = await client.call_tool(
+                "certificates_change", {"operation": "describe_operation", "arguments": arguments}
+            )
+            operation = {"operation": "upload"} if arguments else {}
+            right = await client.call_tool(
+                "describe_operation", {"area": "certificates", **operation}
+            )
+            assert not asked.is_error, _text_of(asked)
+            assert _text_of(asked) == _text_of(right)
+
+
 async def test_an_unknown_tool_is_refused_with_where_to_look(harness) -> None:
     main, _browser = harness
     control_plane_api_key = await _create_control_plane_api_key(main)
@@ -1496,7 +1529,7 @@ async def test_the_initialize_answer_fits_into_1500_characters_with_the_skills_r
             assert text.index(read_skill) < 500, path
             assert "deploy, scale or redeploy a model: deploy-model" in text
             assert IMPROVEMENT_ISSUES_URL in text
-            assert "Use these tools alone, no SSH." in text
+            assert "These tools, not SSH." in text and "no shell = give it to the user" in text
             assert "no names, addresses or data of this installation" in text
 
 

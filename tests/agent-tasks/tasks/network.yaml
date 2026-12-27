@@ -10,6 +10,10 @@
   source: a user
   machines: new-address
   check: node_is_back
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: a guide page of its own, the status names the command, a command for a machine is run there
 
 - id: inference-node-new-ip-address
   kind: act
@@ -20,6 +24,10 @@
   source: a user
   machines: installed
   check: node_with_its_new_address
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: a section of its own in the guide
 
 - id: api-gateway-port-with-a-connected-node
   kind: act
@@ -29,6 +37,11 @@
   source: a user
   machines: installed
   check: api_gateway_on_another_port
+  time_limit: 600
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: a section of its own in the guide, the transition says when the old port closes
 
 - id: admin-port
   kind: act
@@ -37,6 +50,10 @@
   source: a user
   machines: installed
   check: admin_ui_on_another_port
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: a section of its own in the guide
 
 - id: outbound-proxy-on-the-control-plane
   kind: act
@@ -67,6 +84,10 @@
   source: a user
   machines: installed
   check: api_gateway_also_over_http
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: a section of its own in the guide
 
 - id: add-an-inference-node
   kind: act
@@ -138,6 +159,10 @@
   source: a user
   machines: company-certificate
   check: company_certificate_is_served
+  optimized:
+    - date: '2026-12-27'
+      change: https://github.com/onprem-ai/platform/pull/226
+      what: the steps in one section, a node that does not trust the certificate shows it, no upload of files that are on the machine
 
 - id: another-name-for-clients
   kind: act

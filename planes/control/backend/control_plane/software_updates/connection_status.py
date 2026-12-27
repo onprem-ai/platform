@@ -22,7 +22,9 @@ reads, with the sentence every surface shows:
   removed, reads ``disconnected`` at once: connecting again does not resolve it.
 - ``degraded``: connected, but one of the node's other connections to the control
   plane does not work: it cannot reach the API gateway (its models answer no
-  requests), its metrics do not arrive, or a new connection (a file transfer) fails.
+  requests), its metrics do not arrive, a file transfer fails, or a new connection to
+  the address it is connected through fails (its machine does not trust a new
+  certificate, for example): the node is lost when the connection it holds ends.
   The message names each such connection with the node's own reason
   (``degraded_connections_of``).
 - ``updating``: the connection is down, an update to the pinned release is in
@@ -38,6 +40,9 @@ reads, with the sentence every surface shows:
   holding it could not renew its own lease. The message says the cause is the control
   plane, not the node, and names the instance's renewal failure report
   (``control_plane_not_recording_operator_connection_status``).
+- ``disconnected`` or ``lost`` with the command that brings the node back: the control
+  plane's address changed while the node was not connected, and the machine no longer has
+  the one the node knows (``address_changed_operator_connection_status``).
 - ``disconnected`` and ``lost``: the raw status, in every other case.
 
 The window is the control plane's existing liveness bound
@@ -56,6 +61,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from control_plane.config import settings
+from control_plane.control_plane_address_change import addresses_to_connect_again
 from control_plane.inference_node_liveness import (
     INFERENCE_NODE_CONNECTION_LOST_CODE,
     held_by_stale_cp_backend_instance,
@@ -182,9 +188,10 @@ def plain_operator_connection_status(
 
 
 #: The node's connections that make a connected node degraded when they fail, with
-#: what a failure costs, in the order the message names them. The connection to the
-#: control plane itself is the raw status; a file transfer connection the node never
-#: opened (``DISCONNECTED``) is not a failure.
+#: what a failure costs, in the order the message names them, after the node's next
+#: connection to the control plane (``_next_connection_failure``). The connection it holds
+#: is the raw status; a file transfer connection the node never opened (``DISCONNECTED``)
+#: is not a failure.
 _DEGRADING_CONNECTIONS: tuple[tuple[str, str], ...] = (
     ("API gateway", "its models answer no requests"),
     ("metrics", "its charts and alerts get no new data"),
@@ -225,8 +232,25 @@ def _reason_of(connection: dict) -> str | None:
     return message if isinstance(message, str) and message else None
 
 
+def _next_connection_failure(management_connection: dict | None) -> DegradedConnection | None:
+    """Why the node could not open a new connection to the address it is connected through,
+    by its latest check of that address; None when it could, or reported no check."""
+    connection = management_connection or {}
+    address = str(connection.get("endpoint") or "").removeprefix("grpcs://")
+    checks = (connection.get("recovery_fallback") or {}).get("announced_endpoint_checks") or []
+    for check in checks:
+        if check["endpoint"] == address and check["error"] is not None:
+            return DegradedConnection(
+                connection="next control plane",
+                consequence="it is lost when the one it holds ends, at a restart for example",
+                reason=_reason_of(check),
+            )
+    return None
+
+
 def degraded_connections_of(
     *,
+    management_connection: dict | None,
     inference_gateway_connection: dict | None,
     victoria_metrics_connection: dict | None,
     file_transfers_connection: dict | None,
@@ -234,7 +258,8 @@ def degraded_connections_of(
     """The connections of a connected node that do not work, read from the node's own
     connection reports."""
     reports = (inference_gateway_connection, victoria_metrics_connection, file_transfers_connection)
-    return [
+    next_connection = _next_connection_failure(management_connection)
+    return ([next_connection] if next_connection is not None else []) + [
         DegradedConnection(connection=name, consequence=consequence, reason=_reason_of(report))
         for (name, consequence), report in zip(_DEGRADING_CONNECTIONS, reports, strict=True)
         if report is not None and _failing(report)
@@ -288,6 +313,19 @@ def just_ended_operator_connection_status(display_name: str) -> OperatorConnecti
         f"The connection of inference node {display_name} to the control plane ended less "
         f"than {settings.inference_node_reconnecting_after_seconds:g} seconds ago. If the "
         "node does not connect again, this shows Reconnecting.",
+    )
+
+
+def address_changed_operator_connection_status(
+    display_name: str, connection_status: str, new_addresses: str
+) -> OperatorConnectionStatus:
+    """A node that lost the control plane when its address changed, and cannot find it."""
+    return _status(
+        "lost" if connection_status == "lost" else "disconnected",
+        f"Inference node {display_name} is not connected: the control plane's address changed "
+        "before the node learned the new one, and the address it knows is gone. Run on its "
+        f"machine: sudo onprem-ai-node connect --control-plane-addresses {new_addresses}. It "
+        "keeps its identity, models and data.",
     )
 
 
@@ -425,6 +463,11 @@ async def operator_connection_status_of_inference_node(
             return control_plane_not_recording_operator_connection_status(
                 display_name, held_by_stale.error_report_id
             )
+    new_addresses = await addresses_to_connect_again(database_session, inference_node_id)
+    if new_addresses is not None:
+        return address_changed_operator_connection_status(
+            display_name, connection_status, new_addresses
+        )
     now = as_utc(database_current_time)
     assert now is not None  # the database answered its clock; narrows for the type checker
     newest_session = (

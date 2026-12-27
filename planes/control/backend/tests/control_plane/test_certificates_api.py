@@ -427,6 +427,28 @@ async def test_additional_names_are_validated_stored_audited_and_named_by_the_ma
     assert "within 30 seconds" in response.json()["message"]
 
 
+async def test_a_certificate_inference_nodes_must_trust_first_is_said_to_be_one(harness) -> None:
+    """A connected inference node keeps its streams, so nothing else shows that it is lost at
+    its next restart."""
+    browser, _sessions, _application = harness
+    _leaf, chain, key = OperatorCertificateAuthority().server_certificate([ADDRESS])
+    note = "one that does not shows Connection degraded"
+
+    async def change(operation: str, endpoint: str, **body: str) -> str:
+        answer = await browser.post(
+            f"/api/certificates/{operation}",
+            json={"endpoint": endpoint, "password": ADMIN_PASSWORD, **body},
+        )
+        assert answer.status_code == status.HTTP_200_OK, answer.text
+        return answer.json()["message"]
+
+    pem = {"certificate_chain_pem": chain, "private_key_pem": key}
+    assert note in await change("upload", "edge-inference-api", **pem)
+    assert note not in await change("upload", "edge-control-plane", **pem)
+    assert note not in await change("set-source", "edge-inference-api", certificate_source="issued")
+    assert note in await change("set-source", "edge-inference-api", certificate_source="uploaded")
+
+
 async def test_too_many_additional_names_are_refused_with_the_limit(harness) -> None:
     browser, _sessions, _application = harness
     response = await browser.post(

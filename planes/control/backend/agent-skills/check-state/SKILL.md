@@ -24,6 +24,10 @@ explains a problem higher up. Every command below only reads.
 
 - Every inference node, its connection, its GPUs and its inference engines:
   `inference_nodes_read`, operation `overview`.
+- **Connected** proves only the connection a node holds. **Connection degraded**: its
+  message names what fails and the fix. "Next control plane connection": the node is lost
+  at its next restart, report it first. After a change of a certificate, an address or a
+  port, read the overview again 2 minutes later.
 - How busy they are now (CPU, memory, disk, each GPU, each model's containers):
   `inference_nodes_read`, operation `live_use`.
 - Whether a node's metrics arrive: `time_series_read`, operation

@@ -305,6 +305,27 @@ scenarios:
           reachable_announced: [192.0.2.10:443, 192.0.2.20:443]
           registrations: 1
 
+  # The stream was opened with the certificate before, so it stays up: only a
+  # new connection shows that the node is lost at its next restart.
+  - name: the-address-in-use-is-checked-with-a-new-connection-too
+    node:
+      addresses: [192.0.2.10:443]
+      reports_snapshots: true
+    control_plane:
+      addresses: {192.0.2.10:443: accept}
+    steps:
+      - send: {kind: topology, revision: 1, endpoints: [192.0.2.10:443]}
+      - address: {address: 192.0.2.10:443, behavior: certificate_omits_address}
+      - advance: 7.5
+      - send: {kind: snapshot_request}
+      - expect:
+          reachable_announced: []
+          unreachable_because: {192.0.2.10:443: "does not name 192.0.2.10 (it names 198.51.100.99)"}
+          registrations: 1
+      - observe:
+          connected: true
+          address: 192.0.2.10:443
+
   # The control plane retired the address the node's stream runs through,
   # after every node reported it reaches the new one. The stream still works,
   # but the certificate no longer names that address, so new connections there

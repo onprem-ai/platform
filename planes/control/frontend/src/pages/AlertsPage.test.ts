@@ -128,7 +128,7 @@ function firingRule(name: string, severity: string | null) {
     state: 'firing',
     severity,
     is_expected: false,
-    for_duration: '5m',
+    for_seconds: 300,
     description: '',
     summary: '',
     expression: '',

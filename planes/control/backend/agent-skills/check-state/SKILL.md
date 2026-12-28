@@ -59,7 +59,7 @@ explains a problem higher up. Every command below only reads.
   every client request is refused without one.
 - Requests and tokens per model now: `usage_read`, operation `live_traffic`.
 - Requests without a usable answer, by reason, model and API gateway key: `usage_read`, operation
-  `gateway_unsuccessful_requests_timeline`. What each reason means and who acts on it:
+  `gateway_unsuccessful_requests`. What each reason means and who acts on it:
   docs:guides/inference-api/api-overview.md ("Every request without a usable answer").
 
 ## 5. The control plane itself

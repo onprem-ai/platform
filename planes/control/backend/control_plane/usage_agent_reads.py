@@ -5,11 +5,15 @@ draw (tokens, requests, KV cache), per day, model and API gateway key;
 ``gpu_power_and_energy`` the GPUs' part, apart because an agent chooses by the operation's
 name. Both read what the page reads; a finer course over time is a ``time_series`` query.
 ``live_traffic`` answers the APIs page's live charts as rates.
+``gateway_unsuccessful_requests`` says which requests had no usable answer and when, to the
+minute, where the page draws segments.
 """
 
 from collections.abc import Iterable, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +27,12 @@ from control_plane.api_gateway_sparklines import (
 from control_plane.auth import require_permission
 from control_plane.database import get_session
 from control_plane.live_channels import SNAPSHOT_CHANNELS
+from control_plane.metrics_unsuccessful_requests import (
+    PASSTHROUGH_OPERATIONS,
+    UnsuccessfulRequestsFigures,
+    get_unsuccessful_requests_timeline,
+    unsuccessful_reason,
+)
 from control_plane.metrics_usage import (
     GpuPowerUsageResponse,
     KvCacheUtilizationResponse,
@@ -34,6 +44,7 @@ from control_plane.metrics_usage import (
     get_kv_cache_utilization,
     get_passthrough_request_usage,
     get_token_usage,
+    victoria_metrics_or_503,
 )
 from control_plane.permissions import Permission
 from control_plane.socketio_server import API_GATEWAY_SPARKLINES_CHANNEL
@@ -239,7 +250,7 @@ async def get_usage_overview(
     """Tokens and requests used, per day, per model and per API gateway key, and
     how full each model's KV cache was. The 10 most used models and keys.
 
-    Requests that failed, by reason: gateway_unsuccessful_requests_timeline.
+    Requests that failed, by reason and when: gateway_unsuccessful_requests.
     """
     if routing_model_id is not None and api_gateway_key_name is not None:
         raise HTTPException(
@@ -385,6 +396,169 @@ async def get_live_traffic(
         )
     snapshot = await SNAPSHOT_CHANNELS[API_GATEWAY_SPARKLINES_CHANNEL].snapshot(window)
     return live_traffic(ApiGatewaySparklinesSnapshot.model_validate(snapshot))
+
+
+#: Minutes without a failed request that end a period.
+QUIET_MINUTES = 2
+#: The newest periods a row carries.
+UNSUCCESSFUL_PERIODS = 5
+#: The metrics store answers at most 30,000 points per series: 20 days of minutes.
+_DAYS_PER_QUERY = 15
+
+
+class UnsuccessfulPeriod(BaseModel):
+    """Requests without a usable answer, at most ``QUIET_MINUTES`` apart. The API gateway's
+    counters are read once a minute, so both moments are exact to a minute."""
+
+    model_config = _STRICT
+
+    started_at: datetime
+    ended_at: datetime
+    unsuccessful_requests: int
+    reasons: list[str]
+
+
+class UnsuccessfulRequestsRow(UnsuccessfulRequestsFigures):
+    #: Newest first; ``period_count`` says how many there are.
+    periods: list[UnsuccessfulPeriod]
+    period_count: int
+
+
+class UnsuccessfulRequestsOfModel(UnsuccessfulRequestsRow):
+    routing_model_id: str
+
+
+class UnsuccessfulRequestsOfKey(UnsuccessfulRequestsFigures):
+    api_gateway_key_name: str
+
+
+class UnsuccessfulRequestsOfFamily(BaseModel):
+    model_config = _STRICT
+
+    #: Requests that name no model or no key are counted here only.
+    total: UnsuccessfulRequestsRow
+    by_routing_model_id: list[UnsuccessfulRequestsOfModel]
+    by_api_gateway_key_name: list[UnsuccessfulRequestsOfKey]
+
+
+class UnsuccessfulRequestsResponse(BaseModel):
+    model_config = _STRICT
+
+    #: The /v1 inference APIs, and requests for a path the API gateway does not have.
+    llm: UnsuccessfulRequestsOfFamily
+    #: A model's own APIs under its path prefix, and the debug paths.
+    passthrough: UnsuccessfulRequestsOfFamily
+
+
+def _unsuccessful_periods(series: Iterable[dict]) -> list[UnsuccessfulPeriod]:
+    """Newest first. A point stamped T counts the minute that ends at T."""
+    points = sorted(
+        (float(timestamp), float(value), reason)
+        for one in series
+        if (reason := unsuccessful_reason(one.get("metric", {}))) is not None
+        for timestamp, value in one.get("values", [])
+        if float(value) > 0
+    )
+    periods: list[UnsuccessfulPeriod] = []
+    requests = 0.0
+    for timestamp, value, reason in points:
+        ended_at = datetime.fromtimestamp(timestamp, tz=UTC)
+        started_at = ended_at - timedelta(minutes=1)
+        if not periods or started_at - periods[-1].ended_at > timedelta(minutes=QUIET_MINUTES):
+            requests = 0.0
+            periods.append(
+                UnsuccessfulPeriod(
+                    started_at=started_at, ended_at=ended_at, unsuccessful_requests=0, reasons=[]
+                )
+            )
+        period = periods[-1]
+        requests += value
+        period.ended_at = ended_at
+        period.unsuccessful_requests = round(requests)
+        if reason not in period.reasons:
+            period.reasons.append(reason)
+    return periods[::-1]
+
+
+async def _unsuccessful_minutes(request: Request, days: int) -> list[dict]:
+    """The requests without a usable answer, per minute, model, operation and reason."""
+    queries = victoria_metrics_or_503(request)
+    refusals = "increase_pure(onprem_ai_api_gateway_rejections_total[1m])"
+    failed = (
+        "increase_pure(onprem_ai_api_gateway_requests_total"
+        '{outcome=~"aborted|failed" or status_class=~"4xx|5xx"}[1m])'
+    )
+    now = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    series: list[dict] = []
+    for first_day in range(0, days, _DAYS_PER_QUERY):
+        end = now - timedelta(days=first_day)
+        start = max(end - timedelta(days=_DAYS_PER_QUERY), now - timedelta(days=days))
+        for query in (
+            f"sum by (routing_model_id, operation, reason) ({refusals}) > 0",
+            f"sum by (routing_model_id, operation, status_class, outcome) ({failed}) > 0",
+        ):
+            try:
+                series += await queries.query_range(
+                    query, start=start + timedelta(minutes=1), end=end, step="1m", timeout=30.0
+                )
+            except (RuntimeError, httpx.HTTPError) as error:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"The failed requests could not be read from the metrics store: {error}",
+                ) from error
+    return series
+
+
+@router.get("/gateway/unsuccessful-requests", **agents_only())
+async def get_unsuccessful_requests(
+    request: Request,
+    database_session: Annotated[AsyncSession, Depends(get_session)],
+    _user: None = Depends(require_permission(Permission.METRICS_READ)),
+    days: Annotated[int, Query(description="The window, ending now: 1, 3 or 30 days.")] = 3,
+) -> UnsuccessfulRequestsResponse:
+    """Every request to the API gateway that got no usable answer, by reason, and from when
+    until when, to the minute: refused (an unknown model name, a wrong key, no replica
+    available), left by its client, or failed in the engine. In total, by routing model and
+    by API gateway key, with the number of all requests and the percentage.
+
+    A request that never reached the API gateway is not counted. A request for a name
+    nobody deployed, or without a valid key, is in the total only.
+    """
+    page = await get_unsuccessful_requests_timeline(request, database_session, None, days)
+    minutes = await _unsuccessful_minutes(request, days)
+
+    def family(passthrough: bool) -> UnsuccessfulRequestsOfFamily:
+        lanes = page.passthrough if passthrough else page.llm
+        own = [
+            one
+            for one in minutes
+            if (one.get("metric", {}).get("operation") in PASSTHROUGH_OPERATIONS) is passthrough
+        ]
+
+        def periods(routing_model_id: str | None = None) -> dict:
+            found = _unsuccessful_periods(
+                one
+                for one in own
+                if routing_model_id is None
+                or one.get("metric", {}).get("routing_model_id") == routing_model_id
+            )
+            return {"periods": found[:UNSUCCESSFUL_PERIODS], "period_count": len(found)}
+
+        return UnsuccessfulRequestsOfFamily(
+            total=UnsuccessfulRequestsRow(**lanes.total.model_dump(exclude={"days"}), **periods()),
+            by_routing_model_id=[
+                UnsuccessfulRequestsOfModel(
+                    **each.model_dump(exclude={"days"}), **periods(each.routing_model_id)
+                )
+                for each in lanes.by_routing_model_id
+            ],
+            by_api_gateway_key_name=[
+                UnsuccessfulRequestsOfKey(**each.model_dump(exclude={"days"}))
+                for each in lanes.by_api_gateway_key_name
+            ],
+        )
+
+    return UnsuccessfulRequestsResponse(llm=family(False), passthrough=family(True))
 
 
 __all__ = ["gpu_power_and_energy", "live_traffic", "router", "usage_overview"]

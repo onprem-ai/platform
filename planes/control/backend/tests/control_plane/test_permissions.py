@@ -284,6 +284,7 @@ def test_the_operator_is_what_an_account_without_the_administrator_flag_could_do
         "/api/v1/usage/gateway/kv-cache-utilization",
         "/api/v1/usage/prefix-cache-hit-rate",
         "/api/v1/usage/overview",
+        "/api/v1/usage/gateway/unsuccessful-requests",
         "/api/v1/usage/gpu-power-and-energy",
         "/api/v1/usage/live-traffic",
         "/api/v1/inference-nodes/live-use",

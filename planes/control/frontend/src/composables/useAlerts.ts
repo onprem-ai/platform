@@ -32,7 +32,7 @@ export interface ActiveAlert {
 export interface AlertRule {
   name: string
   state: string
-  for_duration: string
+  for_seconds: number
   // The rule's severity label; null when the rule declares none (it still counts
   // as an error, never as expected).
   severity: string | null

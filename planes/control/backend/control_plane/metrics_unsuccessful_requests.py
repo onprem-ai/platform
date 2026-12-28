@@ -34,7 +34,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from control_plane.agent_reads import shared_with_agents
+from control_plane.agent_reads import replaced_for_agents
 from control_plane.auth import require_permission
 from control_plane.permissions import Permission
 from control_plane.database import get_session
@@ -110,7 +110,7 @@ class UnsuccessfulRequestsReasonTotal(BaseModel):
     total: int
 
 
-class UnsuccessfulRequestsSeries(BaseModel):
+class UnsuccessfulRequestsFigures(BaseModel):
     """All requests of one lane and those without a usable answer, over the window."""
 
     model_config = _STRICT
@@ -134,6 +134,11 @@ class UnsuccessfulRequestsSeries(BaseModel):
             "engine_answered_5xx: the engine answered with that status."
         )
     )
+
+
+class UnsuccessfulRequestsSeries(UnsuccessfulRequestsFigures):
+    """The figures of one lane, and the segments the Usage page draws."""
+
     days: list[UnsuccessfulRequestsDayData]
 
 
@@ -179,7 +184,7 @@ class UnsuccessfulRequestsTimelineResponse(BaseModel):
     timezone: str
 
 
-def _unsuccessful_reason(metric: dict[str, str]) -> str | None:
+def unsuccessful_reason(metric: dict[str, str]) -> str | None:
     """Why the requests of one series had no usable answer; None when they had one.
 
     A series of ``onprem_ai_api_gateway_rejections_total`` carries its reason. A series of
@@ -214,7 +219,7 @@ def _build_series(
     """One lane from its series of both counters, on its own copy of the grid."""
     days = copy_grid_with_empty_segments(grid_template_days, UnsuccessfulRequestsSegment)
     for series in request_series:
-        reason = _unsuccessful_reason(series.get("metric", {}))
+        reason = unsuccessful_reason(series.get("metric", {}))
 
         def add(
             segment: UnsuccessfulRequestsSegment, value: float, reason: str | None = reason
@@ -313,7 +318,7 @@ def _build_range_queries(segment_minutes: int) -> tuple[str, str, str, str]:
 @router.get(
     "/gateway/unsuccessful-requests-timeline",
     summary="Get requests without a usable answer, by reason, model and API gateway key",
-    **admin_ui(shared_with_agents()),
+    **admin_ui(replaced_for_agents("usage.gateway_unsuccessful_requests")),
 )
 async def get_unsuccessful_requests_timeline(
     request: Request,
@@ -322,22 +327,11 @@ async def get_unsuccessful_requests_timeline(
     days: Annotated[
         int, Query(ge=1, le=30, description="Time range in days (1, 3, or 30)")
     ] = 3,
-    include_segments: Annotated[
-        bool,
-        Query(
-            description=(
-                "true: every series also answers its segments, the grid the Usage page "
-                "draws (long). false: each series answers its totals only, with days "
-                "empty."
-            )
-        ),
-    ] = False,
 ) -> UnsuccessfulRequestsTimelineResponse:
     """Every request to the API gateway that got no usable answer, by reason: refused (an
     unknown model name, a wrong key, no replica available), left by its client, or failed
     in the engine. In total, by routing model and by API gateway key, with the number of
-    all requests and the percentage; with include_segments also over time, the Usage
-    page's grid (long).
+    all requests and the percentage, over the segments the Usage page draws.
 
     A request that never reached the API gateway is not counted. A request for a name
     nobody deployed, or without a valid key, is in the total only.
@@ -370,25 +364,10 @@ async def get_unsuccessful_requests_timeline(
         for is_passthrough in (False, True)
     )
     return UnsuccessfulRequestsTimelineResponse(
-        llm=llm if include_segments else _totals_only(llm),
-        passthrough=passthrough if include_segments else _totals_only(passthrough),
+        llm=llm,
+        passthrough=passthrough,
         segment_minutes=segment_minutes,
         timezone=local_tz.key,
-    )
-
-
-def _totals_only(family: TrafficFamilyUnsuccessfulRequests) -> TrafficFamilyUnsuccessfulRequests:
-    """The family without its segments: every series keeps its totals, its days empty. A
-    fresh agent read 29,000 characters of zero segments to learn that nothing was
-    refused; the totals answer that in a few hundred."""
-
-    def without_days[Series: BaseModel](series: Series) -> Series:
-        return series.model_copy(update={"days": []})
-
-    return TrafficFamilyUnsuccessfulRequests(
-        total=without_days(family.total),
-        by_routing_model_id=[without_days(each) for each in family.by_routing_model_id],
-        by_api_gateway_key_name=[without_days(each) for each in family.by_api_gateway_key_name],
     )
 
 

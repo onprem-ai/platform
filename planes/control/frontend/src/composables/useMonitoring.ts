@@ -268,7 +268,7 @@ export function useMonitoring() {
     try {
       const response = await axios.get<UnsuccessfulRequestsTimelineResponse>(
         `${API_BASE}/gateway/unsuccessful-requests-timeline`,
-        { params: { days, include_segments: true } },
+        { params: { days } },
       )
       unsuccessfulRequestsTimeline.value = response.data
     } catch (err: unknown) {

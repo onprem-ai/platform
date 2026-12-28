@@ -1140,13 +1140,15 @@ async def service_uptime_timeline(
 
 
 class GpuSensorReading(BaseModel):
-    """One sensor value at the moment, formatted for reading, and the verdict the
-    alert rules' thresholds give it (NULL when no rule judges this sensor)."""
+    """One sensor value at the moment, and the verdict the alert rules' thresholds give it
+    (NULL when no rule judges this sensor)."""
 
     model_config = _STRICT
 
     label: str
-    value: str | None
+    value: float | bool | None
+    #: "°C", "%" or "W"; None for a count, a code and a yes or no.
+    unit: str | None
     verdict: str | None
 
 
@@ -1161,25 +1163,33 @@ class GpuSensorsResponse(BaseModel):
 
 #: The GPU readings the dialog shows, in order: series, label, unit, and the
 #: (warning, critical) thresholds the alert rules use -- None where no rule judges it.
-_GPU_SENSORS: list[tuple[str, str, str, tuple[float | None, float | None]]] = [
+_GPU_SENSORS: list[tuple[str, str, str | None, tuple[float | None, float | None]]] = [
     ("onprem_ai_gpu_temperature_celsius", "GPU temperature", "°C", (90, 95)),
     ("onprem_ai_gpu_memory_temperature_celsius", "Memory temperature", "°C", (95, None)),
     ("onprem_ai_gpu_utilization_percent", "Utilization", "%", (None, None)),
     ("onprem_ai_gpu_power_usage_watts", "Power", "W", (None, None)),
-    ("onprem_ai_gpu_throttle_reasons_bitmask", "Throttle reasons (bitmask)", "", (1, None)),
-    ("onprem_ai_gpu_xid_error_code", "Last driver error code (Xid)", "", (1, None)),
+    ("onprem_ai_gpu_throttle_reasons_bitmask", "Throttle reasons (bitmask)", None, (1, None)),
+    ("onprem_ai_gpu_xid_error_code", "Last driver error code (Xid)", None, (1, None)),
     (
         "onprem_ai_gpu_ecc_uncorrected_aggregate_errors_total",
         "Uncorrectable memory errors",
-        "",
+        None,
         (None, 1),
     ),
-    ("onprem_ai_gpu_ecc_corrected_aggregate_errors_total", "Corrected memory errors", "", (None, None)),
-    ("onprem_ai_gpu_row_remapping_pending", "Memory row remap pending", "", (1, None)),
-    ("onprem_ai_gpu_row_remapping_failure", "Memory row remap failed", "", (None, 1)),
-    ("onprem_ai_gpu_pcie_replay_total", "PCIe replays", "", (None, None)),
-    ("onprem_ai_gpu_dcgm_reachable", "Health readings reachable", "", (None, None)),
+    ("onprem_ai_gpu_ecc_corrected_aggregate_errors_total", "Corrected memory errors", None, (None, None)),
+    ("onprem_ai_gpu_row_remapping_pending", "Memory row remap pending", None, (1, None)),
+    ("onprem_ai_gpu_row_remapping_failure", "Memory row remap failed", None, (None, 1)),
+    ("onprem_ai_gpu_pcie_replay_total", "PCIe replays", None, (None, None)),
+    ("onprem_ai_gpu_dcgm_reachable", "Health readings reachable", None, (None, None)),
 ]
+
+_YES_OR_NO_SENSORS = frozenset(
+    {
+        "onprem_ai_gpu_dcgm_reachable",
+        "onprem_ai_gpu_row_remapping_pending",
+        "onprem_ai_gpu_row_remapping_failure",
+    }
+)
 
 
 def _escape_label_value(value: str) -> str:
@@ -1197,13 +1207,8 @@ def _verdict(value: float, thresholds: tuple[float | None, float | None]) -> str
     return "normal"
 
 
-def _format_reading(series: str, value: float, unit: str) -> str:
-    if series == "onprem_ai_gpu_dcgm_reachable":
-        return "yes" if value >= 1 else "no"
-    if series in ("onprem_ai_gpu_row_remapping_pending", "onprem_ai_gpu_row_remapping_failure"):
-        return "yes" if value >= 1 else "no"
-    number = f"{value:.0f}" if float(value).is_integer() else f"{value:.1f}"
-    return f"{number} {unit}".strip()
+def _reading_value(series: str, value: float) -> float | bool:
+    return value >= 1 if series in _YES_OR_NO_SENSORS else value
 
 
 @router.get("/timeline/gpu-sensors", **admin_ui(shared_with_agents()))
@@ -1269,7 +1274,8 @@ async def service_uptime_gpu_sensors(
         readings.append(
             GpuSensorReading(
                 label=label,
-                value=None if value is None else _format_reading(series, value, unit),
+                value=None if value is None else _reading_value(series, value),
+                unit=unit,
                 verdict=None if value is None else _verdict(value, thresholds),
             )
         )

@@ -57,7 +57,7 @@ type stagedProgram struct {
 // directory, from bytes this run fetched and verified itself:
 //
 //  1. every program is staged under a temporary name beside the name it will have
-//     (L5: staged in the tree it ends up in, never carried in from another one);
+//     (so the rename stays on one file system);
 //  2. the staged new version of this program is started once with --self-check,
 //     because a version that cannot start would install nothing after itself;
 //  3. the programs no service is running yet are renamed into place, in name
@@ -65,7 +65,7 @@ type stagedProgram struct {
 //     update-root-programs.previous and the staged one takes its name. A rename
 //     replaces the destination atomically, and the running process keeps the file
 //     it was started from;
-//  4. the SELinux labels of the directory are restored (L4), which is the
+//  4. the SELinux labels of the directory are restored, which is the
 //     installer's rule: a file root wrote carries the label of the process that
 //     wrote it, and nothing systemd starts may carry another.
 //

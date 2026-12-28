@@ -518,7 +518,7 @@ func TestDoctorOutcomeLinesUseNoEngineeringVocabulary(t *testing.T) {
 		doctorTestReport(doctorStatusDegraded, doctorTestProbe(containers.NodeStatusAvailable),
 			&failedVerification, containers.ExecutionClassDirectProcess),
 	}
-	// The missing weights label line (L6) is operator wording too.
+	// The missing weights label line is operator wording too.
 	withMissingLabel := doctorTestReport(doctorStatusDegraded, doctorTestProbe(containers.NodeStatusAvailable),
 		nil, containers.ExecutionClassContainer)
 	withMissingLabel.CachedFileSetDirectoryLabel = doctorCachedFileSetDirectoryLabelRow{

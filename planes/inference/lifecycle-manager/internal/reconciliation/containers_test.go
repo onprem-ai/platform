@@ -580,7 +580,7 @@ func TestContainerReplicaReportsNotAvailableWithoutExecutor(t *testing.T) {
 }
 
 // TestAnEngineThatDeclaresItsOwnFailureFailsWithinOnePoll is one half of
-// the 2026-09-23 incident's regression (issue #79): the engine printed its
+// the 2026-09-23 incident's regression: the engine printed its
 // fatal line and the container followed it out moments later, and the
 // replica kept saying "model loading" for 29 minutes. The engine's own
 // line now fails the replica within one poll of being printed -- even

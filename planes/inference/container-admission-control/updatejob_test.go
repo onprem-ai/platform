@@ -143,7 +143,7 @@ func post(t *testing.T, url string, body any) (*http.Response, string) {
 // every control plane service: the folder of the install directory, mounted
 // read-only at the one path, with the one variable that names it, so the
 // job's program (its image has no shell, so it runs no entrypoint script)
-// merges them into the image's system roots itself (issue #350).
+// merges them into the image's system roots itself.
 func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 	docker := newFakeDocker()
 	proxy := newUpdateJobProxy(t, docker)
@@ -218,8 +218,8 @@ func TestAnUpdateJobIsCreatedFromTheProxysOwnDescription(t *testing.T) {
 	}
 }
 
-// TestTheSavedForwardProxyReachesTheUpdateJob pins the hand-over of issue
-// #348: the compose stack reads the proxy it saved in .env into this
+// TestTheSavedForwardProxyReachesTheUpdateJob checks proxy propagation:
+// the compose stack reads the proxy it saved in .env into this
 // service's environment (HTTPS_PROXY and NO_PROXY), and every update-job's
 // container receives both unchanged. The job is no compose service, so its
 // environment is the description this proxy writes; its own program reads

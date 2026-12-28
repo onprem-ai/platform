@@ -3,7 +3,7 @@
 // The DCGM exporter drift guard: the node's counters.csv against the pinned
 // exporter image, on a real Docker Engine and a real NVIDIA GPU. One counter
 // field the pinned exporter does not know stops the whole exporter at startup
-// with no alert and no error report (#105), and nothing else checks the two
+// with no alert and no error report, and nothing else checks the two
 // against each other: the pin and the file are maintained independently.
 // This is the check — it runs the manager's own Start (pull, create with the
 // GPUs attached, wait for the metrics port), so what it proves is exactly

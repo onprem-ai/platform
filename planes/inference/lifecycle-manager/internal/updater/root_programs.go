@@ -277,7 +277,7 @@ const rootProgramsFailedCode = "root-programs-failed"
 // (docs/architecture/inference-node-file-layout.md, L5). The request directory
 // comes with the request, created here and not only at install: it lives inside
 // the data directory, whose wipe `onprem-ai-node remove-data` also takes, and an account creates
-// the directories it writes inside its own tree (L2), so a node whose data
+// the directories it writes inside its own tree, so a node whose data
 // directory was wiped since the install writes its request as if it never was.
 func (c *Consumer) writeRootProgramsRequest(requestID string, release version.ReleaseVersion) error {
 	body, err := json.Marshal(map[string]string{

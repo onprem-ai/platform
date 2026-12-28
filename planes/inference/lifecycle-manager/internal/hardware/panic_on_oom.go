@@ -5,7 +5,7 @@
 // the kernel panics the whole machine instead; with kernel.panic set it
 // reboots, the inference node starts the same replicas again from its
 // desired state, and a model that does not fit in RAM reboots the machine in
-// a loop (#357: 809 reboots).
+// a loop.
 //
 // The inference node reports the setting and does not change it: the
 // machine's administrator may have chosen a panic on purpose (a kdump crash

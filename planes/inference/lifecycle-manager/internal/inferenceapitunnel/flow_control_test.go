@@ -36,7 +36,7 @@ func (e *engineThatNeverReads) RoundTrip(request *http.Request) (*http.Response,
 
 func (e *engineThatNeverReads) stop() { e.once.Do(func() { close(e.release) }) }
 
-// Heavy streaming load through the API gateway (issue 95, the first trigger):
+// Heavy streaming load through the API gateway:
 // many request bodies the engines have not read yet wait on the one tunnel
 // connection. The API gateway's heartbeats on the control stream must still
 // reach the node, so the node never ends the tunnel as silent. With HTTP/2's

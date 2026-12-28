@@ -20,7 +20,7 @@ func writeMachineFile(t *testing.T, root, path, content string) {
 	}
 }
 
-// TestThePanicSettingNamesEveryLineThatSetsIt is #357's machine: the
+// TestThePanicSettingNamesEveryLineThatSetsIt checks the source of the setting: the
 // setting is on, and the file that set it is named with its line.
 func TestThePanicSettingNamesEveryLineThatSetsIt(t *testing.T) {
 	root := t.TempDir()

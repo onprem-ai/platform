@@ -13,7 +13,7 @@ scenarios:
           results: [ACCEPTED 1]
       # The desired states keep their order: a newer one sent now is taken in
       # only after the application. The stream itself is not held: its
-      # receive loop only reads (issue 95).
+      # receive loop only reads.
       - send: {kind: desired_state, revision: 2}
       - expect:
           results: [ACCEPTED 1]
@@ -44,7 +44,7 @@ scenarios:
   # persisted, so a broken connection does not give it up: it runs to its
   # end. The reconnect does not wait for it: the application runs beside the
   # stream's receive loop, so an application that hangs never keeps the node
-  # away from the control plane (issue 95).
+  # away from the control plane.
   - name: a-broken-connection-does-not-give-up-an-application-in-flight
     steps:
       - hold: {operation: apply}

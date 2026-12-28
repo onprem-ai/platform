@@ -16,7 +16,7 @@ import (
 // and the kernel's memory cgroup path carries it.
 const killedContainerID = "3f1c2b9a8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a3928170f6e5d4c"
 
-// The kernel's and earlyoom's real lines of the incident in #349 (07:51 to
+// The kernel's and earlyoom's real lines of the incident (07:51 to
 // 07:52 UTC), as the node's journal reader writes them, and lines about other
 // processes around them.
 const (

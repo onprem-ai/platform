@@ -48,7 +48,7 @@ func Machine() Roots { return machine() }
 
 // DockerHubOnDocker is why an image from Docker Hub on Docker does not trust
 // the folder: Docker never reads certs.d for Docker Hub, only the machine's
-// trust store (decision D1-c of the design).
+// trust store.
 const DockerHubOnDocker = "Docker does not read certs.d for Docker Hub (docker.io): it trusts only this machine's trust store there"
 
 // DockerHubOnDockerFix are the steps that make Docker trust a certificate

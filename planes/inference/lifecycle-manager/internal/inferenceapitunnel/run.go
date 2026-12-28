@@ -200,7 +200,7 @@ const connectionStreakResetAfter = time.Minute
 // SetFailureRecorder attaches the writer of the connection's error reports:
 // one per streak of failed or dropped connections, naming the first
 // failure's cause, so support sees what kept the API gateway from this
-// node while it retried (issue 95). Call it before Run.
+// node while it retried. Call it before Run.
 func (c *TunnelClient) SetFailureRecorder(recorder func(ctx context.Context, err error, operation string) string) {
 	c.failureRecorder = recorder
 }

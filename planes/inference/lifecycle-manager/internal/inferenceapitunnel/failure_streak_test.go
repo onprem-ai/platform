@@ -9,7 +9,7 @@ import (
 
 // A tunnel that fails or drops again and again writes one error report for
 // the streak, naming its first cause; a connection that served long enough
-// ends the streak, so its later end is reported again (issue 95).
+// ends the streak, so its later end is reported again.
 func TestConnectionFailuresWriteOneReportPerStreak(t *testing.T) {
 	client := NewTunnelClient("node-1", "v1", nil, nil, nil)
 	var reports []string

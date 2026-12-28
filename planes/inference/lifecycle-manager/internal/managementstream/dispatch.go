@@ -16,7 +16,7 @@ import (
 // connection to the control plane once ended every ~18 s for an hour because
 // the loop applied a desired state inline (its reconcilers waited behind
 // locks held across SQLite and disk work), read no further message for 9 s,
-// and took the control plane's unread heartbeats for its silence (issue 95).
+// and took the control plane's unread heartbeats for its silence.
 //
 // Three paths leave the loop:
 //

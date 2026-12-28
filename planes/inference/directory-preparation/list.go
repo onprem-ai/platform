@@ -9,8 +9,8 @@
 // The list is a file, so the same program serves two callers. On the control
 // plane's machine the release ships the list and a one-shot container applies
 // it at every start, before the services that need the directories. On an
-// inference node a request file names the one directory an operator chose
-// (issue #290). Each caller fixes the area the program may act in; a path
+// inference node a request file names the one directory an operator chose.
+// Each caller fixes the area the program may act in; a path
 // outside it is refused before anything is changed.
 package directorypreparation
 

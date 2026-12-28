@@ -657,8 +657,7 @@ func TestAStaleCommandAnswersOnlyOnTheConnectionThatAsked(t *testing.T) {
 	}
 }
 
-// TestAReattachedHandlerAcceptsCommandsAgain pins the reconnect shape the
-// hand-rolled latch once broke (issue #78's founding case): a management
+// TestAReattachedHandlerAcceptsCommandsAgain checks that a management
 // stream drops, closeConnection drains and detaches the handler, the next
 // connection attaches again — and from that moment commands must run once
 // more. The live defect: the draining flag was set at connection end and

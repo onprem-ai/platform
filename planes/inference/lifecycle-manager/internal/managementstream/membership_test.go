@@ -385,7 +385,7 @@ func TestARefusedRenewalKeepsTheCertificateAndNamesTheErrorReport(t *testing.T) 
 
 // TestARefusedRenewalIsAskedForAgainOnlyAfterTheRetryDelay: a refused
 // renewal does not end the wait early. The node asks once, then once per
-// renewalRetryDelay, not in a loop on the refusal (#113); and it writes one
+// renewalRetryDelay, not in a loop on the refusal; and it writes one
 // report per refusal it received, not one per turn of a loop.
 func TestARefusedRenewalIsAskedForAgainOnlyAfterTheRetryDelay(t *testing.T) {
 	const delay = 300 * time.Millisecond

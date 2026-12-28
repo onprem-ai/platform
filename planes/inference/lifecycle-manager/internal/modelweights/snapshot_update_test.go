@@ -534,13 +534,13 @@ func TestUpdateC1C2AReplicaStartHoldsTheSwap(t *testing.T) {
 		t.Fatalf("the swap ran while a replica start held the directories: %v", err)
 	default:
 	}
-	h.assertOnDisk(old) // C2: a start during staging sees the current snapshot
+	h.assertOnDisk(old) // A start during staging sees the current snapshot
 	release()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	h.assertOnDisk(updated) // C3: a start after the swap sees the new one
-	// C1: the directory the replica holds is complete and unchanged.
+	h.assertOnDisk(updated) // A start after the swap sees the new one
+	// The directory the replica holds is complete and unchanged.
 	names, err := mounted.Readdirnames(-1)
 	if err != nil {
 		t.Fatal(err)
@@ -646,7 +646,7 @@ func TestUpdateD1D7D8TheContentStore(t *testing.T) {
 		t.Fatal("the verified config.json is not in the content store")
 	}
 
-	// D7: the store deleted by hand; the model is unchanged and the next
+	// The store deleted by hand; the model is unchanged and the next
 	// pull refills the store without downloading.
 	if err := os.RemoveAll(filepath.Join(h.root, blobDirectoryName)); err != nil {
 		t.Fatal(err)
@@ -661,7 +661,7 @@ func TestUpdateD1D7D8TheContentStore(t *testing.T) {
 		t.Fatal("the pull did not refill the content store")
 	}
 
-	// D8: a replaced config's blob goes once no directory names it.
+	// A replaced config's blob goes once no directory names it.
 	updated := copyFiles(files)
 	updated["config.json"] = []byte(`{"model_type":"v2"}`)
 	h.mustPull(updated)

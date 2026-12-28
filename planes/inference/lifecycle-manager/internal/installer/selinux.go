@@ -3,8 +3,8 @@
 // docs/architecture/inference-node-file-layout.md, L6. Only root may record
 // an SELinux rule or relabel files, so the installer (root) sets the rule up
 // and the uninstall takes it down; the control-plane operation that moves the
-// weights directory runs as the service account and cannot, which L6 leaves
-// to the doctor to name.
+// weights directory runs as the service account and cannot, so the doctor
+// reports a missing rule.
 
 package installer
 
@@ -145,7 +145,7 @@ func (e *semanageError) Unwrap() error { return e.err }
 // engine containers may read, and keeps it across relabels through a
 // persistent file-context rule. A machine without SELinux, and a machine
 // whose runtime does not confine containers, need no label and are left
-// untouched (L6): Docker CE's default is that machine.
+// untouched: Docker CE's default is that machine.
 //
 // The directory is created first, owned by the service account like every
 // directory of its own, so the rule finds a directory that exists from here

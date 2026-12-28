@@ -913,7 +913,7 @@ func (c *Client) recordDeliveryFailure(ctx context.Context, err error) {
 
 // connectionStreakResetAfter is how long a connection stays up before its
 // end starts a new streak of connection failures. Longer than the cycle of
-// a connection that is dropped again and again (issue 95: up 9 s, every
+// a connection that is dropped again and again (up 9 s, every
 // 18 s), so such a loop is one streak with one report.
 const connectionStreakResetAfter = time.Minute
 

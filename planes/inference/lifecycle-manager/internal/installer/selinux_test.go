@@ -60,7 +60,7 @@ func TestLabelCachedFileSetDirectoryEnforcingDockerAddsTheRuleAndRelabels(t *tes
 		t.Fatalf("the rule was not applied to the directory: %v", runner.calls)
 	}
 	// The directory itself is the service account's like every directory of
-	// its own (L1), and it exists so weights created later are labelled from
+	// its own, and it exists so weights created later are labelled from
 	// the rule too.
 	info, err := os.Stat(filepath.Join(root, layout.DataDirectory, "model-weights"))
 	if err != nil || !info.IsDir() {

@@ -62,8 +62,7 @@ func awaitServeEnd(t *testing.T, served <-chan error) error {
 }
 
 // A connection that is up but never gets its control stream ends at the
-// handshake deadline with a reason naming it, so the run loop connects again
-// (issue 95: the tunnel logged "retrying" once and then waited forever).
+// handshake deadline with a reason naming it, so the run loop connects again.
 func TestAConnectionWithoutAControlStreamEndsAtTheHandshakeDeadline(t *testing.T) {
 	shortHandshake(t, 50*time.Millisecond)
 	_, served := serveOverPipe(t, NewTunnelClient("node-1", "v1", nil, nil, nil))

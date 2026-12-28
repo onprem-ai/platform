@@ -401,7 +401,7 @@ func (i *Installer) linuxMachineIdentityHelper() string {
 }
 
 // linuxTmpfilesRule is the one rule that creates the runtime directory at
-// every boot: root's, readable by the service account's group (L3). The two
+// every boot: root's, readable by the service account's group. The two
 // root services that write it (the machine identity collection and the
 // container-admission-control) do not declare RuntimeDirectory= for it, so no two units
 // compete over one directory and stopping one never removes it.
@@ -473,7 +473,7 @@ WantedBy=multi-user.target
 	// The three units of the root updater. The request file is the only thing
 	// that starts a run: the inference node writes it and nothing else, so the
 	// account that writes it triggers an update by writing data in a directory it
-	// owns and never by asking root to run something (L1).
+	// owns and never by asking root to run something.
 	rootProgramsPath := fmt.Sprintf(`[Unit]
 Description=onprem.ai root-run program update request
 
@@ -589,7 +589,7 @@ ExecStart=%[1]s -policy inference-node -request %[2]s -result %[3]s -owner %[4]s
 // read when the node starts, whatever emptied or made it since (a removal of
 // the node's data, a directory made again by hand, an earlier release that
 // wrote the files for the account alone). A file the node writes into one
-// afterwards inherits the group and the label (L6).
+// afterwards inherits the group and the label.
 //
 // The node's own unit is never written by a software update, so this unit
 // pulls itself in: WantedBy= the node's unit, enabled by the install and by an
@@ -745,7 +745,7 @@ func (i *Installer) WriteRootServiceUnits() error {
 }
 
 // writeFile writes a root-owned file through a temporary name in its own
-// directory and renames it there (L5): a running program is replaced, never
+// directory and renames it there: a running program is replaced, never
 // truncated in place, and the file takes the label of the directory it is in.
 func writeFile(path string, content []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { //nolint:gosec // system service directories (/etc/systemd/system, /etc/tmpfiles.d, /Library/LaunchDaemons, /opt/onprem-ai/libexec) are world-traversable by convention
@@ -775,9 +775,9 @@ func writeFile(path string, content []byte, mode os.FileMode) error {
 }
 
 // InstallRootProgram installs one program that runs as root into the
-// directory only root may write (L1, L4), from bytes the caller already
+// directory only root may write, from bytes the caller already
 // verified. It is written under a temporary name in that directory and
-// renamed there (L5).
+// renamed there.
 func (i *Installer) InstallRootProgram(name string, body []byte) error {
 	if i.layout.LibexecDirectory == "" {
 		return defect("unsupported-operating-system", "no directory for programs that run as root exists for %s", i.layout.OS)

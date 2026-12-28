@@ -669,7 +669,7 @@ func (r *uninstallRun) stopService() (int, error) {
 // read, and the cache directory's. The data directory itself stays (or is
 // created again) owned by the service account, the directories its containers
 // read are made again with the label containers may read, as the install
-// makes them (L6), and a kept identity's id is recorded in a fresh database
+// makes them, and a kept identity's id is recorded in a fresh database
 // written as the service account, so the restarted node says hello as the
 // inference node its certificate names.
 func (r *uninstallRun) wipe() (int, error) {

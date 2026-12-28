@@ -133,7 +133,7 @@ func readRecord(deps Dependencies) (record, error) {
 // writeRecord records the release these programs were installed from, which is
 // what lets a later run refuse to put an older release back over them. It goes
 // where the layout says (root's state directory, not the service account's
-// tree), under a temporary name in that directory and renamed there (L5), so a
+// tree), under a temporary name in that directory and renamed there, so a
 // run interrupted halfway leaves the record it had rather than a half-written
 // one. The mode is 0600: this is root's own fact about root's own files, and an
 // inference node that wants to know the release it is on has the answer.

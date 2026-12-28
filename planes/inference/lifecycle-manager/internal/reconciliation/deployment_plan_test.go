@@ -223,7 +223,7 @@ services:
 	}
 }
 
-// The replica spec decides which ports the API gateway reaches (#214): a
+// The replica spec decides which ports the API gateway reaches: a
 // port it names for requests is GATEWAY, one it names for engine events
 // BYTE_STREAM, every other exposed port NONE; a name the plan cannot serve is
 // refused by name.

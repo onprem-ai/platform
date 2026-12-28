@@ -844,7 +844,7 @@ func TestNoPruneWhileTheSwitchIsUnproven(t *testing.T) {
 }
 
 // TestAnUpdateCacheTheNodeCannotWriteIsAnExpectedFailure: the first update of
-// a node whose update cache root owns (the failure #139 was found by) fails
+// a node whose update cache root owns fails
 // as an expected failure naming the path, its owner and mode, and the fix,
 // carried by the failed notice, and returns no error for an error report.
 func TestAnUpdateCacheTheNodeCannotWriteIsAnExpectedFailure(t *testing.T) {

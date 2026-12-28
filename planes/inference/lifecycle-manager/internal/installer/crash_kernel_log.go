@@ -10,7 +10,7 @@
 // when its previous process started, decides whether the copy belongs to the
 // restart it reports (internal/errorreports). The unit decides nothing and
 // reads no file the service account writes: it lists root's own crash
-// directory and writes only root's runtime directory (L1).
+// directory and writes only root's runtime directory.
 //
 // The program is /bin/sh with the script in the unit itself, not a file in
 // root's program directory: the unit is what every software update writes

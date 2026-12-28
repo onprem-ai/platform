@@ -497,7 +497,7 @@ func TestEveryHealthRuleFamilyIsEnabledInTheExportersCountersFile(t *testing.T) 
 	}
 }
 
-// TestUnconsumedFamiliesAreNotDegradations pins #127: a healthy exporter
+// TestUnconsumedFamiliesAreNotDegradations: a healthy exporter
 // states families this node does not read (the counters file keeps the
 // image's default set), and those well-formed lines are not degradations.
 // Counting them made the degradation warning fire on every scrape of a

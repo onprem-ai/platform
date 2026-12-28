@@ -336,10 +336,10 @@ func (i *Installer) AsServiceAccount(ctx context.Context, step string, input, ou
 
 // EnsureServiceDirectories creates the top-level directory of every tree
 // the service account owns and gives that one empty directory to the
-// account: never its contents, which are written by the account itself
-// (L1, L2). A directory that already exists keeps its contents as they are;
+// account: never its contents, which are written by the account itself.
+// A directory that already exists keeps its contents as they are;
 // only its own owner is set, and on Linux systemd repairs the data and
-// cache directories recursively at every start of the service (L3).
+// cache directories recursively at every start of the service.
 func (i *Installer) EnsureServiceDirectories(ctx context.Context) error {
 	for _, directory := range i.layout.ServiceOwnedTrees() {
 		if directory == "" {
@@ -373,7 +373,7 @@ func (i *Installer) EnsureServiceOwnedDirectory(ctx context.Context, path string
 // (docs/architecture/inference-node-root-program-updates.md, "The trigger: a path
 // unit" and "Decided", 2). The request directory is inside the data directory the
 // service account owns and is given to that account while it is still empty, like
-// every directory of its own (L1): the inference node writes the request into it
+// every directory of its own: the inference node writes the request into it
 // and root only reads it. The record directory holds root's own record of the
 // release its programs were installed from, which is what lets a later run refuse
 // a downgrade, so it stays root's: a file the service account could write there

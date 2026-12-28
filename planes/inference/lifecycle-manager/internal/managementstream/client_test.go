@@ -1676,7 +1676,7 @@ func TestAStableConnectionResetsTheReconnectBackoff(t *testing.T) {
 
 // TestStopHalfClosesTheStreamInsteadOfResettingIt: Stop ends the management
 // stream with a clean half-close the control plane reads as io.EOF, never a
-// reset, right after the drains queued their messages (#112). CloseSend only
+// reset, right after the drains queued their messages. CloseSend only
 // queues END_STREAM; a cancel that reached the transport first dropped it
 // and wrote RST_STREAM in about 4 of 10 stops. Every stop is repeated so the
 // race, when present, shows.

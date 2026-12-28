@@ -14,7 +14,7 @@ import (
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/testwait"
 )
 
-// The connection's liveness against work it carries (issue 95): nothing the
+// The connection's liveness against work it carries: nothing the
 // node does for a message, and nothing the control plane withholds during
 // the handshake, may hold the node's connection to the control plane
 // without a deadline.
@@ -74,10 +74,7 @@ func TestARegistrationNeverConfirmedEndsAtTheDeadlineAndIsTriedAgain(t *testing.
 }
 
 // A desired state whose reconcilers take far longer than three heartbeat
-// intervals keeps the node's connection to the control plane up (issue 95,
-// the second trigger: revision 75's reconcile held the receive loop, the
-// node read no message for 9 seconds and ended the connection, every ~18 s,
-// for an hour). The stall itself is reported once, naming the message it
+// intervals keeps the node's connection to the control plane up. The stall itself is reported once, naming the message it
 // waits on; the revision's RECONCILING result follows once the reconcile
 // ends.
 func TestADesiredStateThatTakesLongToApplyKeepsTheConnectionAndReportsTheStall(t *testing.T) {

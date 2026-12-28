@@ -95,7 +95,7 @@ func TestRemovalDismissesEverySettledJobIncludingPreTerminalOnes(t *testing.T) {
 // A removal takes each stopped download's staging directory with it: the
 // .<name>.<job_id>.partial a cancelled download leaves beside its destination
 // is outside every listing, so without this it held its bytes on the disk
-// forever (issue #154, item 17). A sibling weight's staging is untouched.
+// forever. A sibling weight's staging is untouched.
 func TestRemovalRemovesTheStagingDirectoriesOfTheJobsItDismisses(t *testing.T) {
 	reconciler, _, root := newTestReconciler(t)
 	ctx := context.Background()

@@ -182,7 +182,7 @@ def _anthropic_request_translation_mode() -> str:
     ``auto`` translates only when the selected route was not advertised to speak the
     Messages API itself; ``always`` and ``never`` exist because route advertisements are
     the node's claim rather than a measurement, and until they are derived from what the
-    engine actually serves (issue #7), an operator or a test needs to force the choice
+    engine actually serves, an operator or a test needs to force the choice
     rather than trust the claim.
     """
     mode = os.getenv("ANTHROPIC_REQUEST_TRANSLATION", "auto")
@@ -1180,9 +1180,8 @@ async def _translated_anthropic_request(
     async def translated_body() -> AsyncIterator[bytes]:
         yield response_bytes
 
-    # Through the accounting like every other response: this path used to return a bare
-    # JSONResponse and leave the request's books open -- one leaked in-flight entry per
-    # non-streaming translated request, and no bytes, tokens, or request counted.
+    # Send even a non-streaming response through accounting to close the in-flight
+    # entry and count the request, bytes and tokens.
     # The accounting feeds the scan the bytes it delivers; feeding it here as well would
     # hand it two JSON documents in a row, which read as none.
     return StreamingResponse(
@@ -1282,8 +1281,7 @@ async def lifespan(application: FastAPI):
     # The picker's first start is over before the tunnel listener below opens: the
     # gateway starts its child process while nothing else runs in it. Started later, with
     # an inference node already on the tunnel, the start of the child process could
-    # block the whole gateway, which then answered nothing, its health check included
-    # (platform issue 350). Only the start is awaited, not a serving picker: a picker
+    # block the whole gateway, including its health check. Only the start is awaited, not a serving picker: a picker
     # that cannot be started is reported, and requests are routed at random meanwhile.
     first_start = asyncio.ensure_future(picker_process.first_start_attempted())
     await asyncio.wait({first_start, picker_task}, return_when=asyncio.FIRST_COMPLETED)

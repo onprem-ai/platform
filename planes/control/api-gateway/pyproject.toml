@@ -53,10 +53,10 @@ line-length = 100
 [tool.ruff.lint]
 extend-select = ["TID251"]
 
-# Issue #350: one module builds every outbound HTTP client of the API gateway,
+# One module builds every outbound HTTP client of the API gateway,
 # api_gateway/outbound_http.py, so no client of the gateway's can differ from
 # the rest in the one setting that matters here: the control plane's own
-# services are never reached through the operator's proxy (issue #348). A
+# services are never reached through the operator's proxy. A
 # client built any other way takes the proxy when the operator sets one, and
 # fails where the rest of the gateway succeeds.
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
@@ -67,7 +67,7 @@ extend-select = ["TID251"]
 "requests" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(). Issue #350." }
 "aiohttp" = { msg = "Build the client with api_gateway.outbound_http: internal_service_http_client(). Issue #350." }
 
-# Where a banned API above is legitimate (issue #350). An entry lifts TID251
+# Where a banned API above is legitimate. An entry lifts TID251
 # for the whole file. The one api_gateway file below constructs the client
 # itself, and the tests build their clients against in-process transports.
 [tool.ruff.lint.per-file-ignores]

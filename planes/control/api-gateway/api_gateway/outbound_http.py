@@ -9,13 +9,13 @@ internal network), VictoriaMetrics the metrics go to
 (api_gateway/gateway_metrics.py, at VICTORIA_METRICS_IMPORT_URL). That traffic
 never leaves the machine, so the client ignores the proxy environment entirely
 (``trust_env=False``): an operator's proxy cannot capture it, and no operator
-has to list the service names in ``NO_PROXY`` (issue #348).
+has to list the service names in ``NO_PROXY``.
 
 The API gateway has no destination outside the machine, so it has no
 ``external_http_client()`` like the backend's control_plane/outbound_http.py
 (TLS verified with the system trust store, which the image's ``SSL_CERT_FILE``
 points at the shared trust bundle, and the operator's proxy taken from the
-environment, issue #350). A destination
+environment). A destination
 outside the machine would need that builder; no client this gateway sends
 anything on goes there today.
 
@@ -47,7 +47,7 @@ from typing import Any
 import httpx
 
 #: The client the builder returns, as a name the rest of the API gateway
-#: imports: ruff's TID251 (the banned-api list in pyproject.toml, issue #350)
+#: imports: ruff's TID251 (the banned-api list in pyproject.toml)
 #: bans every reference to ``httpx.AsyncClient`` outside this module, a type
 #: annotation included, so every other module annotates one of these clients
 #: with this alias.

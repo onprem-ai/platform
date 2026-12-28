@@ -616,8 +616,8 @@ async def test_the_first_start_is_over_when_the_picker_could_not_be_started(tmp_
 
 def test_the_gateway_starts_the_picker_before_it_opens_the_tunnel_listener() -> None:
     """The gateway starts its child process before an inference node can connect: started
-    with a node already on the tunnel, the start could block the whole gateway, which
-    then stayed unhealthy until it was killed (platform issue 350)."""
+    with a node already on the tunnel, the start could block the whole gateway,
+    including its health check."""
     import inspect
 
     from api_gateway import main

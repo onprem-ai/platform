@@ -369,8 +369,7 @@ def test_every_request_path_timing_is_code_not_configuration() -> None:
 
 async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) -> None:
     """A forward whose cleanup raises (the cancel did not reach the inference node) may
-    leave the engine generating for nobody: the failure is reported, never discarded
-    (issue 11)."""
+    leave the engine generating for nobody: the failure is reported, never discarded."""
     reports: list[dict[str, object]] = []
 
     def capture(**kwargs: object) -> str:
@@ -398,7 +397,7 @@ async def test_a_cancel_whose_cleanup_fails_leaves_an_error_report(monkeypatch) 
 
 
 async def test_a_cancelled_caller_stays_cancelled_while_it_waits_for_a_cancel() -> None:
-    """The caller's own cancellation is never absorbed with the forward's (issue 11)."""
+    """The caller's own cancellation is never absorbed with the forward's."""
     forward_started = asyncio.Event()
     forward_entered_cleanup = asyncio.Event()
     finish_cleanup = asyncio.Event()

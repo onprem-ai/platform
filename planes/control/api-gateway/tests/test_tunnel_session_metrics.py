@@ -124,7 +124,7 @@ async def test_the_in_flight_gauge_reports_each_connected_session() -> None:
     assert _value(
         metrics, 'onprem_ai_api_gateway_inference_api_tunnel_requests_in_flight{inference_node_id="node-a"}'
     ) == 0.0
-    # Every session is bounded below the node's stream limit (issue 95): its slot count
+    # Every session is bounded below the node's stream limit: its slot count
     # is the bound.
     assert _value(
         metrics, 'onprem_ai_api_gateway_inference_api_tunnel_request_slots{inference_node_id="node-a"}'

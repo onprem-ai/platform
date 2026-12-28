@@ -158,14 +158,60 @@
     needs a GPU. Start: container memory limit below {model}'s pinned host allocation. Check: answer
     names pinned host memory and the container limit; replica then ready
 
-- id: errors-for-two-hours
+- id: neighbour-on-an-overbooked-gpu
   kind: explore
   question: >-
-    Users report errors from {model} for about two hours: what happened, when, why?
-  source: https://github.com/onprem-ai/platform/issues/114
+    The model {model} ran for weeks and now fails again and again. Nobody changed it. Why?
+  source: a user
   todo: >-
-    needs a GPU. Start: inject: out of GPU memory 2 h before. Check: out of memory, start ±5
-    min, an existing error report id
+    needs a GPU. Start: a second model deployed on {model}'s GPU although the platform warned that
+    its memory is not enough, then load on both until {model} runs out. Check: answer names the GPU
+    as overbooked and by how much, the model that came later, when and by whom
+
+- id: new-model-on-a-full-gpu
+  kind: explore
+  question: >-
+    I just deployed {model} and it fails at every start. The same model runs fine on another server.
+    What is wrong, and where can it run?
+  source: a user
+  todo: >-
+    needs two GPUs. Start: {model} deployed on a GPU with too little free memory, the warning
+    ignored. Check: answer names the free and the needed memory and what holds the rest, and a GPU
+    where it fits
+
+- id: models-fail-in-turn
+  kind: explore
+  question: >-
+    Our models on this server fail now and then, every time another one. What is going on, and what
+    do I do about it?
+  source: a user
+  machines: overbooked
+  facts: models_fail_in_turn
+
+- id: right-reason-in-the-log
+  kind: explore
+  question: >-
+    The model translator does not start. Why, and what exactly do we have to change?
+  source: https://github.com/onprem-ai/platform/issues/230
+  machines: does-not-start
+  facts: right_reason_in_the_log
+
+- id: wrong-reason-in-the-log
+  kind: explore
+  question: >-
+    The model assistant does not start. Why, and what exactly do we have to change?
+  source: https://github.com/onprem-ai/platform/issues/230
+  machines: does-not-start
+  facts: wrong_reason_in_the_log
+
+- id: errors-for-a-while
+  kind: explore
+  question: >-
+    Users got errors from the model small-chat for a while, shortly before we restarted its
+    machines. What happened, from when until when, and why? Write the period as HH:MM-HH:MM UTC.
+  source: https://github.com/onprem-ai/platform/issues/114
+  machines: models
+  facts: errors_for_a_while
 
 - id: deploying-for-30-minutes
   kind: explore

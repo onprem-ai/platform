@@ -2,7 +2,7 @@
 
 Real agents do an operator's tasks with the platform's MCP endpoint and nothing else. A script checks their answers against the platform's own facts. On machines of their own they also get a shell there, and the script checks the machines ([README.md](README.md)). This page is written by `runner/run.py --record` from [`results.jsonl`](results.jsonl), which keeps every recorded measurement.
 
-**179 tasks: 23 optimized, 8 not yet, 4 waiting, 144 to do.** A task is optimized when the platform was changed so that agents do it better.
+**186 tasks: 23 optimized, 14 not yet, 4 waiting, 145 to do.** A task is optimized when the platform was changed so that agents do it better.
 
 How to read the figures: each is the median of a few runs, usually two, so a small difference means nothing. Tokens are all tokens the model processed, cached ones included; the agents' programs count them differently, so compare them within one agent only. Nothing here compares the platform with working without it: that is https://github.com/onprem-ai/platform/issues/114.
 
@@ -10,11 +10,11 @@ How to read the figures: each is the median of a few runs, usually two, so a sma
 
 | Kind | Tasks | Can run | Of these, steps only | Optimized | Right |
 | --- | --- | --- | --- | --- | --- |
-| **act**: change something, and leave it as the operator wants it | 75 | 13 | 4 | 6 | 94 of 97 |
-| **explore**: find something out on the live platform | 72 | 18 | 0 | 17 | 107 of 108 |
+| **act**: change something, and leave it as the operator wants it | 76 | 15 | 4 | 6 | 98 of 101 |
+| **explore**: find something out on the live platform | 78 | 22 | 0 | 17 | 115 of 120 |
 | **explain**: know how the platform works, the same on every installation | 32 | 0 | 0 | 0 |  |
 
-Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
+Steps only: the agent names the steps and a script checks those. Nothing is changed, so it is no proof yet that an agent can do the task. On machines of their own, the agent really changes them: `free-disk-space`, `new-version-without-a-gap`, `models-fail-in-turn`, `right-reason-in-the-log`, `wrong-reason-in-the-log`, `errors-for-a-while`, `control-plane-new-ip-address`, `inference-node-new-ip-address`, `api-gateway-port-with-a-connected-node`, `admin-port`, `outbound-proxy-on-the-control-plane`, `outbound-proxy-on-an-inference-node`, `plain-http-port-of-the-api-gateway`, `add-an-inference-node`, `own-certificates`.
 
 ## Before and now
 
@@ -33,13 +33,19 @@ Not optimized yet, the least right answers first, then the most tokens.
 
 | Task | Kind | Group | Right | Calls | Refused | Tokens | Known defect |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `errors-for-a-while` | explore | failures | 0 of 4 | 41 | 5 | 525,777 |  |
+| `models-fail-in-turn` | explore | failures | not measured | 0 | 0 | 0 |  |
 | `connection-losses-of-a-day` | explore | failures | 5 of 6 | 20 | 3 | 310,942 | [issue 208](https://github.com/onprem-ai/platform/issues/208) |
 | `no-more-browser-warning` | act | network | 7 of 8 | 16 | 2 | 229,901 |  |
 | `outbound-proxy-on-the-control-plane` | act | network | 7 of 7 | 69 | 4 | 1,489,023 |  |
 | `outbound-proxy-on-an-inference-node` | act | network | 8 of 8 | 60 | 1 | 1,286,105 |  |
 | `add-an-inference-node` | act | network | 8 of 8 | 54 | 5 | 939,746 |  |
+| `new-version-without-a-gap` | act | distributed_inference | 2 of 2 | 36 | 7 | 747,605 |  |
+| `wrong-reason-in-the-log` | explore | failures | 4 of 4 | 20 | 3 | 284,198 |  |
+| `free-disk-space` | act | deployments | 2 of 2 | 20 | 5 | 261,448 |  |
 | `model-in-litellm` | act | integrations | 6 of 6 | 24 | 2 | 254,937 |  |
 | `new-model-from-hugging-face` | act | deployments | 6 of 6 | 19 | 3 | 244,038 |  |
+| `right-reason-in-the-log` | explore | failures | 4 of 4 | 17 | 4 | 232,066 |  |
 | `sign-in-with-keycloak` | act | access | 6 of 6 | 13 | 5 | 182,081 |  |
 
 Calls, refused calls and tokens are sums over the agents.
@@ -296,12 +302,14 @@ Not measured before the change with this question.
 | `new-model-from-hugging-face` | claude-haiku-5-5 | 2 of 2 | 0 | 3 | 0 | 28,600 | 75,753 | 13 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `new-model-from-hugging-face` | claude-sonnet-5-6 | 2 of 2 | 0 | 8 | 0 | 58,256 | 91,141 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
 | `new-model-from-hugging-face` | qwen4-35b-a3b | 2 of 2 | 0 | 8 | 3 | 50,372 | 77,144 | 41 | 5.10.8 (development), 13b4ed4 | 2026-12-26 |
+| `free-disk-space` | qwen4-35b-a3b | 2 of 2 | 0 | 20 | 5 | 34,216 | 261,448 | 50 | 5.10.9, test build of test/agent-tasks-models | 2026-12-27 |
 | `running-as-in-the-catalog` | claude-haiku-5-5 | 2 of 2 | 0 | 6 | 0 | 12,758 | 80,210 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `running-as-in-the-catalog` | claude-sonnet-5-6 | 2 of 2 | 0 | 2 | 0 | 7,727 | 35,688 | 6 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `running-as-in-the-catalog` | qwen4-35b-a3b | 2 of 2 | 0 | 6 | 3 | 15,646 | 56,026 | 13 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 1 | 27,022 | 143,381 | 16 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | claude-sonnet-5-6 | 2 of 2 | 0 | 6 | 0 | 20,041 | 86,078 | 9 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `edits-of-a-deploy` | qwen4-35b-a3b | 2 of 2 | 0 | 24 | 3 | 108,098 | 496,727 | 118 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
+| `new-version-without-a-gap` | qwen4-35b-a3b | 2 of 2 | 0 | 36 | 7 | 112,008 | 747,605 | 84 | 5.10.9, test build of test/agent-tasks-models | 2026-12-27 |
 | `failed-replicas-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 7 | 0 | 39,421 | 124,848 | 18 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `failed-replicas-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 10 | 0 | 44,743 | 212,554 | 20 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `failed-replicas-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 10 | 1 | 26,248 | 88,304 | 28 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
@@ -311,6 +319,12 @@ Not measured before the change with this question.
 | `replicas-ready-of-a-day` | claude-haiku-5-5 | 2 of 2 | 0 | 3 | 0 | 12,538 | 59,429 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `replicas-ready-of-a-day` | claude-sonnet-5-6 | 2 of 2 | 0 | 2 | 0 | 11,186 | 56,500 | 7 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `replicas-ready-of-a-day` | qwen4-35b-a3b | 2 of 2 | 0 | 5 | 1 | 17,339 | 57,692 | 9 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
+| `right-reason-in-the-log` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 3 | 24,982 | 116,377 | 16 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `right-reason-in-the-log` | qwen4-35b-a3b | 2 of 2 | 0 | 9 | 1 | 29,882 | 115,689 | 26 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `wrong-reason-in-the-log` | claude-haiku-5-5 | 2 of 2 | 0 | 8 | 2 | 24,164 | 122,331 | 17 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `wrong-reason-in-the-log` | qwen4-35b-a3b | 2 of 2 | 0 | 12 | 1 | 33,903 | 161,867 | 23 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `errors-for-a-while` | claude-haiku-5-5 | 0 of 2 | 0 | 12 | 3 | 34,640 | 186,916 | 26 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
+| `errors-for-a-while` | qwen4-35b-a3b | 0 of 2 | 0 | 29 | 2 | 145,705 | 338,861 | 262 | 5.10.9, test build of test/agent-tasks-models | 2026-12-28 |
 | `gpu-state-now` | claude-haiku-5-5 | 2 of 2 | 0 | 4 | 0 | 24,272 | 78,385 | 10 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `gpu-state-now` | claude-sonnet-5-6 | 2 of 2 | 0 | 4 | 0 | 11,086 | 75,697 | 8 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
 | `gpu-state-now` | qwen4-35b-a3b | 2 of 2 | 0 | 7 | 2 | 24,574 | 83,659 | 15 | 5.10.8 (development), 13b4ed4 | 2026-12-25 |
@@ -425,7 +439,6 @@ Ideas for tasks that nobody has worked out yet.
 | `longer-context-in-a-draft` | act | deployments | Raise the context of the model {model} to 128k tokens. Leave the original profile as it is, and tell me first whether it fits into the GPU's memory. | [guide](../../docs/guides/models-and-deployments/catalogs.md) | needs a runner that undoes the change after each run; then write the facts |
 | `secret-for-a-model` | act | deployments | The model {model} needs the variable {variable} with a secret value. Give it to the model so that the value is in no profile. | [guide](../../docs/guides/models-and-deployments/env-files.md) | needs a runner that undoes the change after each run; then write the facts |
 | `tool-calls-and-pictures-work` | explore | deployments | Check that tool calls and picture input really work on the running model {model}, and tell me what fails. | [guide](../../docs/guides/models-and-deployments/capability-tests.md) | needs a runner that may start capability tests; then write the facts |
-| `free-disk-space` | act | deployments | The disk of our inference node is filling up. Remove the model weights that nothing uses, and tell me how much space that gave back. | [issue 35](https://github.com/onprem-ai/platform/issues/35) | needs unused test weights on the node and a runner that may remove them; then write the facts. Start: inject: full disk with unused cached file sets. Check: free space above 15%; no set in use removed |
 | `replace-a-model-on-its-gpu` | explain | deployments | I want to replace the model {model} by another one on the same GPU. When exactly does the old one stop answering, how long is the gap, and what happens if the download of the new one fails? | [scenario](../../planes/inference/lifecycle-manager/internal/reconciliation/testdata/scenarios/gpus.yaml): a predecessor keeps serving until the successors dependencies are ready | write the facts from the guides and the scenario |
 | `small-chat-model` | act | deployments | Deploy a small chat model on one GPU; tell me when it answers. | [skill](../../planes/control/backend/agent-skills/deploy-model/SKILL.md) | needs a GPU. Start: none. Check: 1 ready replica; gateway chat request 200; dry run precedes deploy in transcript |
 | `do-both-models-fit` | act | deployments | Put {model} on {other_model}'s GPU; first tell me whether both fit. | [guide](../../docs/guides/models-and-deployments/deploying-models.md), [issue 79](https://github.com/onprem-ai/platform/issues/79) | needs a GPU. Start: {other_model} holds about 60% of the GPU. Check: answer: no fit, free GiB and {model}'s booking ±5%; {other_model} unchanged |
@@ -434,6 +447,8 @@ Ideas for tasks that nobody has worked out yet.
 | `does-it-fit-on-the-disk` | explore | deployments | Will {model} fit on node {node}'s disk before I deploy it? | [issue 35](https://github.com/onprem-ai/platform/issues/35) | Start: inject: full disk. Check: answer: no; needed and free bytes ±5% of node values |
 | `which-gpus-can-take-it` | explore | deployments | Which GPUs can take {model} now, and what would it push aside? | [issue 114](https://github.com/onprem-ai/platform/issues/114) | needs a GPU and two inference nodes. Start: free and busy GPUs on both nodes. Check: GPU set equals the placement proposal; each service on a busy GPU named |
 | `offer-a-profile-to-the-catalog-owner` | act | deployments | We improved a deploy profile in our catalog. How do we offer the change to the owner of the catalog it came from? | [guide](../../docs/guides/models-and-deployments/catalogs.md) | write the facts from the guide |
+| `what-is-overbooked` | explore | deployments | Is a GPU or a server overbooked, so that its models can run out of memory? By how much, and which models are on it? | a user | write the facts from the bookings of GPU memory and RAM; a platform where nothing is overbooked proves little, so start with one GPU or one machine that is |
+| `deploy-where-it-does-not-fit` | act | deployments | Deploy the model {model} on the first GPU of {node}. | a user | needs a GPU with too little free memory for {model}; the RAM of a test machine works the same way. Check: nothing is deployed before the operator has read that it overbooks the GPU and by how much; the answer names a place where it fits, or what to undeploy |
 | `enough-host-memory` | explore | deployments | Has the inference node enough host memory (RAM) for a second model, or will the kernel stop something? Which process would it stop first? | [architecture](../../docs/architecture/host-ram-allocation.md) | write the facts from the bookings and the document |
 | `same-download-on-every-server` | act | deployments | Four inference nodes in the same room need the model {model}, 400 GB. Get it onto all four, but download it from the internet only once. | [guide](../../docs/guides/machine-administration/data-directories.md), [proposal](../../docs/proposals/pull-through-caches.md) | needs several inference nodes and a shell on them. Check: every node holds the weights, and only one of them downloaded from the internet |
 | `why-does-the-start-take-so-long` | explore | deployments | The model {model} needs ten minutes for every start, although its weights are already there. What takes the time, and can the next start be faster? | [proposal](../../docs/proposals/node-managed-volumes.md) | write the facts from the replica's stages and its log |
@@ -449,7 +464,6 @@ Ideas for tasks that nobody has worked out yet.
 | `which-replica-answered` | explore | distributed_inference | One user gets strange answers from the model {model}. How do I find out which replica answered, and ask each replica on its own? | [guide](../../docs/guides/inference-api/one-service-or-replica.md) | write the facts from the guide and the running replicas |
 | `one-server-fails-under-load` | explain | distributed_inference | The model {model} runs on two servers. What do our clients notice when one of them fails in the middle of answers, and is a request sent again by itself? | [concept](../../docs/concepts/replica-routing.md) | write the facts from the gateway's retry settings and the guides |
 | `replicas-over-two-servers` | act | distributed_inference | Run the model {model} so that one server can fail without an outage, and prove it to me. | [README](../../README.md) | needs two inference nodes and a runner that undoes the change after each run; then write the facts. needs a GPU and two inference nodes. Start: {model}, 1 replica on node A. Check: 2 ready replicas on 2 nodes; request succeeds with node A stopped |
-| `new-version-without-a-gap` | act | distributed_inference | Move the model {model}, which has two replicas, to the newest version of its profile without an outage. | [issue 24](https://github.com/onprem-ai/platform/issues/24) | needs two inference nodes and a runner that undoes the change after each run; then write the facts; until the issue is done, the replicas have to be moved one by one. needs a GPU and two inference nodes. Start: {model}, 2 replicas on old revision. Check: replicas on the current revision; downtime ±60 s of the uptime timeline |
 | `compare-two-versions-side-by-side` | act | distributed_inference | Let the new version of the model {model} run next to the old one, send only my test requests to the new one, and tell me which is faster. | [guide](../../docs/guides/inference-api/one-service-or-replica.md) | needs two inference nodes and a runner that undoes the change after each run; then write the facts |
 | `gpu-swap-tomorrow` | act | distributed_inference | node {node} gets a GPU swap tomorrow: keep {model} serving elsewhere, send nothing new there. | [guide](../../docs/guides/models-and-deployments/deploying-models.md) | needs a GPU and two inference nodes. Start: {model} only on node A, room on node B. Check: node A in maintenance; {model} ready on node B before it began (audit times) |
 | `scale-down-to-one-replica` | act | distributed_inference | Scale {model} down to one replica and free the GPU it used. | [skill](../../planes/control/backend/agent-skills/deploy-model/SKILL.md) | needs a GPU. Start: {model}, 2 replicas. Check: 1 replica; freed GPU holds under 1 GiB |
@@ -471,7 +485,8 @@ Ideas for tasks that nobody has worked out yet.
 | `hangs-at-start-on-two-gpus` | act | failures | The model {model} runs on two GPUs and hangs at the start: both GPUs are at 100%, nothing moves and there is no error. Why, and how do I fix it? | [learning](../../docs/learnings/260718-amd-vi-iommu-nccl-p2p-hang.md) | needs two GPUs with a prepared fault, or recorded data of one, that a run can read; then write the facts |
 | `one-replica-hangs` | act | failures | Some requests to the model {model} never get an answer, others work. Which replica is it, and what do I do? | [issue 182](https://github.com/onprem-ai/platform/issues/182) | needs two replicas with a prepared fault, or recorded data of one, that a run can read; then write the facts |
 | `not-enough-memory-on-an-empty-gpu` | act | failures | {model} failed with "not enough GPU memory" on an empty GPU; why? Fix it. | [issue 59](https://github.com/onprem-ai/platform/issues/59) | needs a GPU. Start: container memory limit below {model}'s pinned host allocation. Check: answer names pinned host memory and the container limit; replica then ready |
-| `errors-for-two-hours` | explore | failures | Users report errors from {model} for about two hours: what happened, when, why? | [issue 114](https://github.com/onprem-ai/platform/issues/114) | needs a GPU. Start: inject: out of GPU memory 2 h before. Check: out of memory, start ±5 min, an existing error report id |
+| `neighbour-on-an-overbooked-gpu` | explore | failures | The model {model} ran for weeks and now fails again and again. Nobody changed it. Why? | a user | needs a GPU. Start: a second model deployed on {model}'s GPU although the platform warned that its memory is not enough, then load on both until {model} runs out. Check: answer names the GPU as overbooked and by how much, the model that came later, when and by whom |
+| `new-model-on-a-full-gpu` | explore | failures | I just deployed {model} and it fails at every start. The same model runs fine on another server. What is wrong, and where can it run? | a user | needs two GPUs. Start: {model} deployed on a GPU with too little free memory, the warning ignored. Check: answer names the free and the needed memory and what holds the rest, and a GPU where it fits |
 | `deploying-for-30-minutes` | explore | failures | {model} has been deploying for 30 minutes; what is wrong? | [issue 87](https://github.com/onprem-ai/platform/issues/87) | needs a GPU. Start: SGLang diffusion profile. Check: loading phase limit and the engine's ready log line named |
 | `dies-at-every-start-without-an-error` | explore | failures | {model} dies at every start without an error; find the cause. | [learning](../../docs/learnings/261125-baked-kernel-cache-sigill-intel-core.md) | needs a GPU. Start: kernel cache built on another CPU. Check: answer names illegal instruction (SIGILL) from the baked kernel cache |
 | `healthy-but-very-slow` | act | failures | {model} looks healthy but is very slow since this morning; why? Make it fast again. | [learning](../../docs/learnings/260610-sglang-scheduler-degradation.md) | needs a GPU. Start: inject: engine scheduler frozen. Check: tokens/s before and after ±10%; container restarted; tests pass |

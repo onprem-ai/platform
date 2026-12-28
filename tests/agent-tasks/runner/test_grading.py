@@ -1,5 +1,6 @@
 """Run with: uv run --no-project --with pytest --with pyyaml --python 3.13 pytest tests/agent-tasks"""
 
+import dataclasses
 import inspect
 import re
 from pathlib import Path
@@ -105,14 +106,14 @@ def test_the_machines_of_a_task_have_a_state_that_is_built() -> None:
     for task in run.load_tasks():
         if task.machines:
             assert re.search(rf"(?m)^#   {task.machines} ", script), task.id
-            assert task.check, task.id
+            assert task.check or task.facts, task.id
 
 
 def test_every_check_belongs_to_a_task_of_its_group() -> None:
     tasks = run.load_tasks()
     for file in checks.TASKS.glob("*.py"):
         module = checks.load(file.stem)
-        named = {task.facts or task.check for task in tasks if task.group == file.stem}
+        named = {name for task in tasks if task.group == file.stem for name in (task.facts, task.check)}
         for name, function in inspect.getmembers(module, inspect.isfunction):
             if function.__module__ == f"checks_of_{file.stem}" and not name.startswith("_"):
                 assert name in named, f"{file.name}: no task uses {name}"
@@ -129,7 +130,7 @@ def test_a_check_is_another_one_when_its_code_changes(tmp_path: Path, monkeypatc
 
     def written(code: str) -> str:
         (tmp_path / "group.py").write_text(code)
-        return checks.check_id("group", "check", None)
+        return checks.check_id("group", ["check"], None)
 
     first = written("_LIMIT = 1\n\ndef check():\n    return _LIMIT\n")
     assert written("# Why.\n_LIMIT = 1\ndef check():\n\n    return _LIMIT  # here\n") == first
@@ -137,8 +138,17 @@ def test_a_check_is_another_one_when_its_code_changes(tmp_path: Path, monkeypatc
     assert written("_LIMIT = 2\ndef check():\n    return _LIMIT\n") != first
 
 
+def test_only_the_results_of_the_last_check_are_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = next(task for task in run.load_tasks() if task.check)
+    monkeypatch.setattr(results, "DATA", tmp_path / "results.jsonl")
+    one = results.Measurement("2026-01-31", "1.0.0", task.id, task.question_id, "", "model", 2, 2, 0, 0, 5, 100, 100, 10)
+    results.append([dataclasses.replace(one, check_id=check) for check in ("replaced", "last", "last")])
+    assert results.keep_results(task) == 2
+    assert [one.check_id for one in results.load()] == ["replaced", task.check_id, task.check_id]
+
+
 def test_a_check_changes_with_its_machines() -> None:
-    ids = {checks.check_id("network", "node_is_back", state) for state in ("installed", "new-address")}
+    ids = {checks.check_id("network", ["node_is_back"], state) for state in ("installed", "new-address")}
     assert len(ids) == 2
 
 

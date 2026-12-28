@@ -129,6 +129,11 @@ class Machines:
     def proxy_log(self) -> str:
         return self._script("proxy-log", self.name, seconds=30).stdout
 
+    def requests(self) -> list[tuple[str, str]]:
+        """The time and the HTTP status of each request to the model of the state models."""
+        lines = self._script("request-log", self.name, seconds=30).stdout.splitlines()
+        return [(at, status) for at, status in map(str.split, lines)]
+
     def _read(self, *command: str) -> str:
         done = subprocess.run(
             [*self.host, shlex.join(command)], capture_output=True, text=True, timeout=30, check=True

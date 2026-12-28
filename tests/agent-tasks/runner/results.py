@@ -102,11 +102,14 @@ def append(measurements: Iterable[Measurement]) -> None:
 
 def keep_results(task: Task) -> int:
     """Moves the results of the task's question to its check as it is now, for a change of the
-    check that changed nothing about what is right. Answers how many."""
+    check that changed nothing about what is right. Answers how many. Results of a check before
+    the last one stay: what was right had changed since."""
     kept = load()
+    asked = task.id, task.question_id
+    last = [one.check_id for one in kept if (one.task, one.question_id) == asked][-1:]
     moved = [
         dataclasses.replace(one, check_id=task.check_id)
-        if (one.task, one.question_id) == (task.id, task.question_id)
+        if (one.task, one.question_id) == asked and one.check_id in last
         else one
         for one in kept
     ]

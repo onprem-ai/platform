@@ -4,16 +4,24 @@
 # both; installs nothing on it.
 #   machines.sh build [TREE]       make the states below, from the newest release (about 5 minutes);
 #                                  with TREE, then with the build of that source tree on it
+#   machines.sh build-models STATE make the state models, overbooked or does-not-start alone, on the
+#                                  state installed (up to 4 minutes)
 #   machines.sh up SET STATE       start a set from a state; prints the control plane's port
 #   machines.sh ssh SET MACHINE COMMAND_IN_BASE64
 #   machines.sh down SET
 #   machines.sh proxy-log SET      what went through the proxy
+#   machines.sh request-log SET    the requests to the model of the state models: time and HTTP status
 # States:
 #   installed            the control plane 192.0.2.10 with the connected inference node 192.0.2.40
 #   free-machine         the control plane alone; 192.0.2.40 has Docker and nothing else
 #   new-address          the control plane's machine then got 192.0.2.20: the node lost it
 #   behind-proxy         installed, and only the proxy http://192.0.2.1:3128 reaches the internet
 #   company-certificate  installed, with a company's certificate in ~/certificates to be used
+#   models               installed, with a small chat model on the CPU and its history (models.py);
+#                        a client asks it every second
+#   overbooked           installed, with three models that together need more RAM than the machine has
+#   does-not-start       installed, with two models that fail at their start and give the same reason,
+#                        which is right for one of them
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 IMAGE=agent-task-machines
@@ -26,7 +34,7 @@ run() { inside "$1" ssh "$2" "$3"; }
 disks() { # disks STATE: the folder under images/ that it starts from
   case "$1" in
   installed | behind-proxy | company-certificate) echo installed ;;
-  free-machine | new-address | base) echo "$1" ;;
+  free-machine | new-address | models | overbooked | does-not-start | base) echo "$1" ;;
   *) echo "no such state: $1" >&2; return 1 ;;
   esac
 }
@@ -71,6 +79,12 @@ save() { # save SET STATE: stops the machines and keeps their disks
   until_true 60 docker exec "$(name "$1")" sh -c '! pgrep qemu'
   docker exec "$(name "$1")" sh -c "mkdir -p /images/$2 && mv /set/*.qcow2 /images/$2/"
   down "$1"
+}
+
+requests() { # requests SET: the client of the model small-chat, from now on
+  docker exec -d "$(name "$1")" sh /machines/inside.sh requests
+  until_true 90 docker exec "$(name "$1")" sh -c 'tail -n 3 /set/requests.log | grep -c " 200$" | grep -qx 3'
+  docker exec "$(name "$1")" truncate -s 0 /set/requests.log
 }
 
 down() { docker rm --force --volumes "$(name "$1")" >/dev/null 2>&1 || true; }
@@ -128,7 +142,36 @@ build() { # build [TREE]
   run build control-plane 'sudo systemctl reboot' || true
   until_true 120 node_is build disconnected
   save build new-address
+  build_models models
+  build_models overbooked
+  build_models does-not-start
   echo ready
+}
+
+build_models() { # build_models STATE
+  umask 077
+  trap 'down build' EXIT
+  down build
+  docker run --rm -v "$PWD/images:/images" "$IMAGE" rm -rf "/images/$1"
+  container build
+  boot build installed
+  until_true 120 node_is build connected
+  local key port
+  key=$(run build control-plane 'sudo onprem-ai-ctl api-key create --bypass-sign-in --username tester --name model-updates --scope all-of-account --scope model-catalog:write 2>/dev/null')
+  port=$(docker port "$(name build)" 3443 | head -1 | sed 's/.*://')
+  if [ "$1" != models ]; then
+    API_KEY=$key python3 models.py "$port" "$1"
+    save build "$1"
+    return
+  fi
+  : > images/gateway.key
+  API_KEY=$key python3 models.py "$port" "$1" > images/gateway.key &
+  local models=$!
+  until_true 240 sh -c "[ -s images/gateway.key ] || ! kill -0 $models"
+  [ -s images/gateway.key ]
+  requests build
+  wait "$models"
+  save build models
 }
 
 up() {
@@ -138,6 +181,7 @@ up() {
   until_true 60 run "$1" inference-node true
   case "$2" in
   installed | behind-proxy | company-certificate) until_true 90 node_is "$1" connected ;;
+  models) requests "$1" ;;
   esac
   case "$2" in
   behind-proxy) inside "$1" only-proxy ;;
@@ -152,9 +196,11 @@ up() {
 
 case "${1:-}" in
 build) build "${2:-}" ;;
+build-models) build_models "$2" ;;
 up) up "$2" "$3" ;;
 ssh) run "$2" "$3" "bash -c \"\$(echo $4 | base64 -d)\" </dev/null" ;;
 proxy-log) docker exec "$(name "$2")" cat /set/proxy.log ;;
+request-log) docker exec "$(name "$2")" cat /set/requests.log ;;
 down) down "$2" ;;
-*) sed -n '2,18p' "$0"; exit 2 ;;
+*) sed -n '2,20p' "$0"; exit 2 ;;
 esac

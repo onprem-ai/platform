@@ -40,6 +40,9 @@ dependencies = [
     "grpcio-status==1.83.1",
     # The DevOps agent's tool-calling loop (control_plane/devops_agent): LangGraph runs
     # the ReAct loop, langchain-openai speaks the API gateway's OpenAI-compatible API.
+    # Importing the local graph requires langsmith (LangChain run context),
+    # langgraph-sdk (BaseUser in langgraph.runtime) and ormsgpack (LangGraph's
+    # checkpoint serializer), even without remote tracing or a graph server.
     "langgraph>=1.2.17,<1.2.18",
     "langchain-openai>=1.7.2,<1.7.3",
     # The model errors the DevOps agent tells apart (openai.APIStatusError, ...);
@@ -64,7 +67,6 @@ dependencies = [
 [dependency-groups]
 dev = [
     "aiosqlite>=0.20,<1",
-    "grpcio-tools>=1.76,<2",
     "httpx>=0.27,<1",
     "pip-audit>=2.10.1,<3",
     "pyright>=1.1.414",

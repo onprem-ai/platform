@@ -133,7 +133,7 @@ OUTBOUND_TLS_PACKAGES: dict[str, str] = {
     ),
     "langgraph-sdk": (
         "the client for a LangGraph server: httpx (SSL_CERT_FILE) and websockets; locked "
-        "through langgraph, not used by the control plane"
+        "through langgraph, whose local runtime imports the SDK’s BaseUser"
     ),
     "tiktoken": (
         "downloads an encoding over HTTPS through requests (REQUESTS_CA_BUNDLE) when it "
@@ -197,12 +197,6 @@ OUTBOUND_TLS_PACKAGES: dict[str, str] = {
         "(SSL_CERT_FILE) (pyright/_mureq.py); a development tool, never in the control "
         "plane's images"
     ),
-    "setuptools": (
-        "its pyproject validation can download the classifier list from PyPI through "
-        "urllib.request (SSL_CERT_FILE) (setuptools/config/_validate_pyproject/"
-        "formats.py); a build tool locked through grpcio-tools, never in the control "
-        "plane's images"
-    ),
 }
 
 #: Why each remaining locked package was reviewed as opening no outbound TLS connection.
@@ -256,7 +250,6 @@ PACKAGES_WITHOUT_OUTBOUND_TLS: dict[str, str] = {
     ),
     "greenlet": "the coroutine bridge for sqlalchemy",
     "grpcio-status": "error detail protos for grpcio; the connection is grpcio's",
-    "grpcio-tools": "generates the grpcio stubs; a development tool",
     "h11": "HTTP/1.1 parsing for httpcore and httpcore2; the connections are theirs",
     "httptools": "HTTP parsing for uvicorn",
     "httpx2-jsfetch": (
@@ -396,7 +389,7 @@ def test_every_package_in_uv_lock_is_classified_for_outbound_tls() -> None:
         "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH or truststore's system store, the merged "
         "shared bundle every control-plane image's ENV names), and a "
         "package that cannot must say why it was reviewed as opening none. A connection "
-        "no variable covers is the defect this guard exists to catch (issue #350)."
+        "no variable covers is the defect this guard exists to catch."
     )
 
 

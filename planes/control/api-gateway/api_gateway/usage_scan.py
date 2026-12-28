@@ -28,10 +28,10 @@ honest, an estimated one is not.
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from api_gateway.api_translation.sse import SseParser
+from api_gateway.outside_json import InvalidJson, parse_outside_json
 
 #: The largest non-streaming response body scanned for a usage object. A response bigger
 #: than this is almost never a chat completion, and buffering unbounded model output to
@@ -185,8 +185,8 @@ class StreamingResponseUsageScan(ResponseUsageScan):
 
     def _absorb_payload(self, data: str) -> None:
         try:
-            payload = json.loads(data)
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            payload = parse_outside_json(data)
+        except InvalidJson:
             # A stream event that is not JSON is a stream event this scan cannot use;
             # the bytes still flow to the client unchanged.
             return
@@ -214,8 +214,8 @@ class JsonBufferingUsageScan(ResponseUsageScan):
         if self._overflowed or not self._buffer:
             return None
         try:
-            payload = json.loads(bytes(self._buffer))
-        except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            payload = parse_outside_json(bytes(self._buffer))
+        except InvalidJson:
             return None
         self._buffer.clear()
         if not isinstance(payload, dict):

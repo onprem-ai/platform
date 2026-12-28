@@ -93,6 +93,7 @@ from api_gateway.api_translation.openai_types import (
     OpenAiToolChoiceSpecific,
     OpenAiUsage,
 )
+from api_gateway.outside_json import InvalidJson, parse_outside_json
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -292,8 +293,8 @@ def _tool_call_arguments_as_object(
     response alive and the log line says exactly what was wrong.
     """
     try:
-        parsed = json.loads(arguments)
-    except (json.JSONDecodeError, ValueError) as error:
+        parsed = parse_outside_json(arguments)
+    except InvalidJson as error:
         excerpt = (
             arguments[:_TOOL_ARGUMENT_EXCERPT_CHARACTERS]
             if len(arguments) > _TOOL_ARGUMENT_EXCERPT_CHARACTERS
@@ -301,13 +302,12 @@ def _tool_call_arguments_as_object(
         )
         logger.warning(
             "Malformed tool-call arguments in OpenAI-to-Anthropic translation "
-            "(tool_call_id=%s tool_name=%s raw_arguments=%s%s error=%s: %s): the tool_use "
+            "(tool_call_id=%s tool_name=%s raw_arguments=%s%s error=%s): the tool_use "
             "block carries an empty input object",
             tool_call_id,
             tool_name,
             excerpt,
             "..." if len(arguments) > _TOOL_ARGUMENT_EXCERPT_CHARACTERS else "",
-            type(error).__name__,
             error,
         )
         return {}

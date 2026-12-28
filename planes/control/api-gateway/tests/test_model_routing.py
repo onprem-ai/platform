@@ -182,6 +182,7 @@ async def test_every_response_names_the_replica_that_answered(client) -> None:
     [
         (b"", "carries no request body"),
         (b"not json", "must carry a JSON request body"),
+        (b"[" * 100_000, "nested too deeply"),
         (b"[1,2]", "must be a JSON object"),
         (b'{"messages": []}', "has no `model` field"),
         (b'{"model": 7}', "must be a string"),

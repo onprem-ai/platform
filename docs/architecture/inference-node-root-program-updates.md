@@ -154,6 +154,11 @@ request has its answer already installs nothing, so the kept previous version st
 previous one. The request to `directory-preparation` is written a second time too;
 preparing a directory twice changes nothing.
 
+An inference node up to 5.10.8 writes its request only once. The control plane reloads
+systemd when it writes its own units, often seconds before the update of an inference node
+on the same machine, so it starts the root updater for a request that came during its
+reload (`planes/control/ctl/internal/controlplane/unit.go` `Install`).
+
 Considered and not chosen: a socket unit (a request/answer channel the service could
 hold open; more moving parts for one request per update), and a timer polling the
 request (latency, and a run with nothing to do).

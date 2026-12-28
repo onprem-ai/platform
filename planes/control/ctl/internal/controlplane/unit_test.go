@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -82,6 +84,58 @@ func TestBothUnitsAreWrittenEnabledAndRemoved(t *testing.T) {
 	}
 	if _, err := os.Stat(unit.ShutdownUnitFile()); !errors.Is(err, os.ErrNotExist) || len(calls) != 3 {
 		t.Fatalf("calls %v", calls)
+	}
+}
+
+func TestARequestOfTheInferenceNodeDuringAReloadStartsItsService(t *testing.T) {
+	refused := errors.New("___probe___ refused")
+	for name, trial := range map[string]struct {
+		before        bool
+		during, fails string
+		starts        bool
+		want          error
+	}{
+		"no inference node":                    {},
+		"an earlier request":                   {before: true},
+		"the first request, in daemon-reload":  {during: "daemon-reload", starts: true},
+		"another request, in daemon-reload":    {before: true, during: "daemon-reload", starts: true},
+		"another request, in enable":           {before: true, during: "enable", starts: true},
+		"a request, and enable fails":          {during: "daemon-reload", fails: "enable", starts: true, want: refused},
+		"a request, and its service is masked": {during: "enable", fails: "start", starts: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			request := filepath.Join(root, rootProgramsRequestFile)
+			ask := func() {
+				if err := errors.Join(os.MkdirAll(filepath.Dir(request), 0o755), os.WriteFile(request+".tmp", nil, 0o600), os.Rename(request+".tmp", request)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if trial.before {
+				ask()
+			}
+			var calls []string
+			unit := SystemdKeeperUnit{Root: root, Systemctl: func(_ context.Context, arguments ...string) (string, error) {
+				calls = append(calls, strings.Join(arguments, " "))
+				if arguments[0] == trial.during {
+					ask()
+				}
+				if arguments[0] == trial.fails {
+					return "", refused
+				}
+				return "", nil
+			}}
+			if err := unit.Install(context.Background(), Layout{Directory: testDirectory}, ContainerEngine{}); !errors.Is(err, trial.want) {
+				t.Fatalf("Install() error = %v, want %v", err, trial.want)
+			}
+			want := []string{"daemon-reload", "enable " + KeeperUnitName + " " + ShutdownUnitName}
+			if trial.starts {
+				want = append(want, "start --no-block onprem-ai-root-programs.service")
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("calls %q, want %q", calls, want)
+			}
+		})
 	}
 }
 

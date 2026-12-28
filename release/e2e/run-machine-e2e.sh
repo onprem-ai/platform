@@ -681,15 +681,6 @@ update_from_promoted_release() {
   [[ "$(catalog_profiles)" == "$profiles_before" ]] ||
     fail "the catalogs listed $profiles_before deploy profiles before the update from $starting_release and $(catalog_profiles) after it"
 
-  # A keeper whose unit may not write the config file's folder writes a new unit, and
-  # systemd reloads its units for it. An inference node up to 5.10.8 loses a request to its
-  # root programs that it writes in that moment, so the node comes after it.
-  keeper_may_write_the_config_folder() {
-    sudo grep -qF " /etc/onprem-ai/control-plane rw" \
-      "/proc/$(systemctl show --property MainPID --value onprem-ai-control-plane.service)/mountinfo"
-  }
-  wait_until 90 "the keeper to run under the unit of $candidate" keeper_may_write_the_config_folder
-
   log "4. The inference node updates to $candidate through the control plane"
   update_node "$candidate"
   systemctl is-active --quiet onprem-ai-inference-node || fail "the inference node service is not running on $candidate"

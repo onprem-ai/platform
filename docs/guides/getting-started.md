@@ -40,7 +40,7 @@ The control plane sends a small real test request through the gateway for every 
 - **Blue** segments are planned maintenance. After a deploy, restart, or undeploy, failed checks until the model answers again (at most 30 minutes) do not count against its uptime.
 - **Striped** segments are a model's first start, while it loads its weights.
 - The **response time** bar under each model shows how long the test request took (p50, p80, p95).
-- The **Events** rows line up with the bars: deploys, restarts, outages, model failures, and GPU and inference node alerts. Click a segment with dots to see what happened. A GPU event can show the GPU's readings at that moment.
+- The **Events** rows line up with the bars: deploys, redeploys, restarts, outages, model failures, and GPU and inference node alerts. Click a segment with dots to see what happened. A GPU event can show the GPU's readings at that moment.
 
 ## Where to Go Next
 

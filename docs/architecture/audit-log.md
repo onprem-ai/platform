@@ -202,7 +202,7 @@ under concurrent writers.
   "<user>, with <key name>" for a control plane API key, and "<user>, through MCP,
   with <key name>" for an agent's tool call. Its filter **Through** narrows by
   `trigger_kind`: API or browser (`api`), MCP (`mcp`), inference node (`grpc`), the
-  control plane itself (`internal`). The Status page's timeline shows deploys, restarts and undeploys on their
+  control plane itself (`internal`). The Status page's timeline shows deploys, redeploys, changes of the replicas, restarts and undeploys on their
   model's lane through `routing_model_id`.
 
 Records are kept indefinitely. The table holds one row per command; there is no

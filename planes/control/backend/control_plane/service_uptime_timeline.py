@@ -5,7 +5,7 @@ uptime bars use (``service_uptime.segment_grid``), so an outage segment and the
 restart that caused it sit in the same column. Every event comes from a record
 or a series that already exists; none is invented here:
 
-- Operator actions -- deploy, restart, undeploy, and the refused or failed attempts
+- Operator actions -- deploy, redeploy, restart, undeploy, and the refused or failed attempts
   at them -- from the audit trail (``control_plane_audit_log``, PostgreSQL), each with
   its record: who acted, from which address, the outcome and its reason, the deploy
   profile, and where the replicas run. A record that names no routing model has no
@@ -134,6 +134,21 @@ _AUDIT_ACTION_TITLES: dict[str, dict[str, str]] = {
         "succeeded": "Deployed",
         "refused": "Deploy refused",
         "failed": "Deploy failed",
+    },
+    "inference-service.redeploy": {
+        "succeeded": "Redeployed",
+        "refused": "Redeploy refused",
+        "failed": "Redeploy failed",
+    },
+    "inference-service.redeploy-renamed-model-weights": {
+        "succeeded": "Redeployed",
+        "refused": "Redeploy refused",
+        "failed": "Redeploy failed",
+    },
+    "inference-service.set-replicas": {
+        "succeeded": "Replicas changed",
+        "refused": "Change of replicas refused",
+        "failed": "Change of replicas failed",
     },
     "inference-service-replica.restart": {
         "succeeded": "Restarted",
@@ -377,7 +392,7 @@ class TimelineFailedReplica(BaseModel):
 class TimelineEvent(BaseModel):
     """One event, placed on the grid (``date``, ``segment_index``) and on its lanes.
 
-    ``audit`` is the audit record of an operator action (deploy, restart, undeploy);
+    ``audit`` is the audit record of an operator action (deploy, redeploy, restart, undeploy);
     NULL for every other kind of event."""
 
     model_config = _STRICT
@@ -439,13 +454,14 @@ def _replica_placements(
 ) -> list[TimelineReplicaPlacement]:
     """Where the action's replicas run, as the audit record states it.
 
-    A deploy lists every replica with its node and GPUs in its parameters; a restart or
-    an undeploy of one replica names it and its node in the record's targets.
+    A deploy lists every replica with its node and GPUs in its parameters, a redeploy
+    and a change of the replicas those they added; a restart or an undeploy of one
+    replica names it and its node in the record's targets.
     The record is displayed as written: a value it lacks stays NULL.
     """
     parameters = row.parameters if isinstance(row.parameters, dict) else {}
     placements: list[TimelineReplicaPlacement] = []
-    listed = parameters.get("replicas")
+    listed = parameters.get("replicas", parameters.get("added_replicas"))
     if isinstance(listed, list):
         for replica in listed:
             if not isinstance(replica, dict):
@@ -489,7 +505,7 @@ def _replica_placements(
 def audit_action_event(
     row: ControlPlaneAuditLogRow, node_names: dict[str, str]
 ) -> _Event | None:
-    """One audited deploy, restart, or undeploy as a timeline event, with its record.
+    """One audited action on a model as a timeline event, with its record.
 
     Only a record that names its routing model is drawn: the model's lane is where
     the event belongs, and a record without one has no lane to be placed on.
@@ -513,6 +529,10 @@ def audit_action_event(
     )
     actor = row.actor_username or "the control plane"
     message = f"{title}: model {routing_model_id}, by {actor}."
+    before = _text_or_none(parameters.get("previous_model_catalog_revision_id"))
+    after = _text_or_none(parameters.get("model_catalog_revision_id"))
+    if before and after and before != after:
+        message = f"{message} From revision {before[:12]} to {after[:12]}."
     if row.outcome_reason:
         message = f"{message} Reason: {row.outcome_reason}"
     return _Event(
@@ -545,7 +565,7 @@ def audit_action_event(
 async def _audit_action_events(
     database_session: AsyncSession, since: datetime, node_names: dict[str, str]
 ) -> list[_Event]:
-    """Every audited deploy, restart, and undeploy in the window that names its model."""
+    """Every audited action of ``_AUDIT_ACTION_TITLES`` in the window that names its model."""
     rows = (
         await database_session.scalars(
             sa.select(ControlPlaneAuditLogRow)

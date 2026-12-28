@@ -214,7 +214,7 @@ class TimelineEventsRequest(BaseModel):
         description="Words in the title or message, all of them, e.g. 'connection lost'.",
     )
     severity: Literal["critical", "warning", "recovered", "action", "info"] | None = Field(
-        default=None, description="action = an operator's deploy, restart, undeploy."
+        default=None, description="action = an operator's deploy, redeploy, restart, undeploy."
     )
     routing_model_id: str | None = Field(default=None, description="Only this model's.")
     inference_node_id: str | None = Field(default=None, description="Only this inference node's.")

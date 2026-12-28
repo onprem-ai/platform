@@ -48,6 +48,19 @@ How CI spends its time (issue #465):
   that run while it runs, and tests the tree itself only when no run of main
   did.
 
+## Tests
+
+Before adding a test, ask **which mistake in the system would make it fail?**
+Exercise the operation and check what its caller observes. A test that repeats
+a constant, searches for a spelling in the implementation or fixes a guide's
+position cannot tell whether the operation works.
+
+Git history records removals. A deleted route, class or field needs no test
+that it stays absent. Keep tests for current requirements such as a migration
+dropping a column, a path that must work through a privacy filter, or a guide
+that must list every secret the service reads. An independent inventory of
+permissions, tables or metrics makes a contract change a deliberate decision.
+
 ## Cross-language
 
 | Tool | What it catches | Gate | Goal |

@@ -451,7 +451,9 @@ class UnsuccessfulRequestsResponse(BaseModel):
 
 
 def _unsuccessful_periods(series: Iterable[dict]) -> list[UnsuccessfulPeriod]:
-    """Newest first. A point stamped T counts the minute that ends at T."""
+    """Newest first. A point stamped T counts the minute that ends at T; the current minute
+    has not ended yet."""
+    now = datetime.now(UTC)
     points = sorted(
         (float(timestamp), float(value), reason)
         for one in series
@@ -462,8 +464,8 @@ def _unsuccessful_periods(series: Iterable[dict]) -> list[UnsuccessfulPeriod]:
     periods: list[UnsuccessfulPeriod] = []
     requests = 0.0
     for timestamp, value, reason in points:
-        ended_at = datetime.fromtimestamp(timestamp, tz=UTC)
-        started_at = ended_at - timedelta(minutes=1)
+        minute_end = datetime.fromtimestamp(timestamp, tz=UTC)
+        started_at, ended_at = minute_end - timedelta(minutes=1), min(minute_end, now)
         if not periods or started_at - periods[-1].ended_at > timedelta(minutes=QUIET_MINUTES):
             requests = 0.0
             periods.append(

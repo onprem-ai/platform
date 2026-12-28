@@ -346,6 +346,25 @@ async def test_agents_read_from_when_until_when_requests_failed(unsuccessful_req
     assert "days" not in response.text
 
 
+async def test_a_failure_that_goes_on_does_not_end_in_the_future(unsuccessful_requests_api) -> None:
+    client, application, _sessions = unsuccessful_requests_api
+    this_minute = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            REFUSALS_BY_MINUTE: [
+                _series(
+                    {"operation": "chat_completions", "reason": "no_such_route"}, [(this_minute, 1)]
+                )
+            ]
+        }
+    )
+
+    response = await client.get("/api/v1/usage/gateway/unsuccessful-requests", params={"days": 1})
+
+    (period,) = response.json()["llm"]["total"]["periods"]
+    assert datetime.fromisoformat(period["ended_at"]) <= datetime.now(UTC)
+
+
 async def test_a_month_of_minutes_is_read_in_parts_the_metrics_store_answers(
     unsuccessful_requests_api,
 ) -> None:

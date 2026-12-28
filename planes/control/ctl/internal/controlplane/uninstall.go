@@ -36,6 +36,9 @@ type Uninstaller struct {
 	Say    func(format string, arguments ...any)
 	// Firewall closes the ports the install opened; nil leaves them.
 	Firewall Firewall
+	// Labels removes the SELinux label rules of the data folder with it; nil
+	// leaves them.
+	Labels ContainerLabels
 }
 
 func (u Uninstaller) say(format string, arguments ...any) {
@@ -135,7 +138,7 @@ func (u Uninstaller) Uninstall(ctx context.Context, plan UninstallPlan) error {
 			}
 		}
 		u.removeEmptyParent()
-		return nil
+		return u.removeContainerLabelRules(ctx)
 	}
 	u.say("Removing the release files (the data and the secrets stay)")
 	// The installed release's record stays with the data: it names the release that

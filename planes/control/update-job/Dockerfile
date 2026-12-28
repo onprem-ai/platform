@@ -17,10 +17,12 @@ ARG TARGETARCH
 # The one module of the repository it imports is the container admission
 # control (a replace directive, no download): its reader of the machine's
 # trusted-certificate-authorities folder, which every Go reader of the folder
-# shares, and its checks of the container engine's proxy and trust store.
+# shares, its checks of the container engine's proxy and trust store, and its
+# SELinux label rules.
 COPY planes/inference/container-admission-control/go.mod /src/planes/inference/container-admission-control/go.mod
 COPY planes/inference/container-admission-control/enginesetup/ /src/planes/inference/container-admission-control/enginesetup/
 COPY planes/inference/container-admission-control/trustedauthorities/ /src/planes/inference/container-admission-control/trustedauthorities/
+COPY planes/inference/container-admission-control/selinuxrules/ /src/planes/inference/container-admission-control/selinuxrules/
 WORKDIR /src/planes/control/ctl
 COPY planes/control/ctl/go.mod planes/control/ctl/go.sum ./
 RUN go mod download && go mod verify

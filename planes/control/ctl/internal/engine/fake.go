@@ -23,6 +23,8 @@ type Fake struct {
 	Fail func(operation string) error
 	// Answer is an operation's output (RunOnce, Exec).
 	Answer func(operation string) string
+	// SELinux is what ConfinesContainers answers.
+	SELinux bool
 	// Services is what ListServices answers.
 	Services []ServiceState
 	// Images is what ControlPlaneImages answers.
@@ -223,6 +225,21 @@ func (f *Fake) AfterFirewallReload(context.Context) error {
 		return nil
 	}
 	return f.record("after-firewall-reload", Release{})
+}
+func (f *Fake) ConfinesContainers(context.Context) (bool, error) {
+	return f.SELinux, f.record("confines-containers", Release{})
+}
+func (f *Fake) EnableEngine(context.Context) error {
+	if f.Name != Podman {
+		return nil
+	}
+	return f.record("enable-engine", Release{})
+}
+func (f *Fake) KeepNetworksAcrossFirewallReloads(context.Context) error {
+	if f.Name != Podman {
+		return nil
+	}
+	return f.record("keep-networks-across-firewall-reloads", Release{})
 }
 func (f *Fake) Words() string {
 	if f.Name == Podman {

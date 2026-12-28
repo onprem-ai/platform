@@ -6,4 +6,5 @@
 !planes/inference/container-admission-control/go.mod
 !planes/inference/container-admission-control/enginesetup/
 !planes/inference/container-admission-control/trustedauthorities/
+!planes/inference/container-admission-control/selinuxrules/
 **/*_test.go

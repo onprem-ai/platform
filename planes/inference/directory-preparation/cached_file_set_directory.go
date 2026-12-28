@@ -1,8 +1,6 @@
 package directorypreparation
 
 import (
-	"path/filepath"
-	"regexp"
 	"time"
 )
 
@@ -53,34 +51,6 @@ type CachedFileSetDirectoryResult struct {
 	Message string `json:"message"`
 	// FinishedAt is when root wrote the answer.
 	FinishedAt time.Time `json:"finished_at"`
-}
-
-// ContainerLabelType is the SELinux type an engine container may read when the
-// container runtime enforces SELinux on containers.
-const ContainerLabelType = "container_file_t"
-
-// ContainerFileContextSpec is the file-context rule that maps a directory and
-// everything below it to the container label, as semanage records it. The
-// spec is a regular expression, so every metacharacter of the path is escaped:
-// a path with "." or ".*" names that one directory, never a wider tree. The
-// installer records the rule for the default directory with this function and
-// this program records it for a moved one, so the uninstall finds either.
-func ContainerFileContextSpec(directory string) string {
-	return regexp.QuoteMeta(filepath.Clean(directory)) + "(/.*)?"
-}
-
-// ContainerFileContextSpecs are the specs a rule for directory may be recorded
-// under: the escaped one above, and the path as it is, which releases before
-// the escaping recorded. Looking a rule up, or deleting it, tries both, so a
-// rule an earlier release recorded is found; a new rule is always the escaped
-// one. A path without regular-expression characters has one spec.
-func ContainerFileContextSpecs(directory string) []string {
-	escaped := ContainerFileContextSpec(directory)
-	plain := filepath.Clean(directory) + "(/.*)?"
-	if plain == escaped {
-		return []string{escaped}
-	}
-	return []string{escaped, plain}
 }
 
 // The size a request file may have: a request is a path and an id.

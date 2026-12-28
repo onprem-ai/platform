@@ -27,17 +27,18 @@ func (r *recorder) run(_ context.Context, _ io.Writer, environment []string, pro
 	if !slices.ContainsFunc(environment, func(entry string) bool { return strings.HasPrefix(entry, "DOCKER_HOST=unix://") }) && program == "docker" {
 		return "", errors.New("docker ran without DOCKER_HOST")
 	}
+	answer := ""
+	for part, text := range r.answers {
+		if strings.Contains(line, part) {
+			answer = text
+		}
+	}
 	for part, err := range r.fails {
 		if strings.Contains(line, part) {
-			return "", err
+			return answer, err
 		}
 	}
-	for part, answer := range r.answers {
-		if strings.Contains(line, part) {
-			return answer, nil
-		}
-	}
-	return "", nil
+	return answer, nil
 }
 
 func newCommand(name, socket string, r *recorder) Command {
@@ -204,6 +205,95 @@ func TestOnlyPodmanReloadsItsNetworksAfterAFirewallReload(t *testing.T) {
 	_ = newCommand(Podman, "", r).AfterFirewallReload(context.Background())
 	if len(r.calls) != 1 || r.calls[0] != "systemd-run --quiet --wait --collect --pipe podman network reload --all" {
 		t.Fatalf("Podman ran %v", r.calls)
+	}
+}
+
+func TestPodmanOnTheHostKeepsItsNetworksAcrossFirewallReloads(t *testing.T) {
+	r := &recorder{answers: map[string]string{"show": "LoadState=loaded\nActiveState=active\n"}}
+	_ = newCommand(Docker, "", r).KeepNetworksAcrossFirewallReloads(context.Background())
+	inJob := newCommand(Podman, "", r)
+	inJob.InUpdateJob = true
+	_ = inJob.KeepNetworksAcrossFirewallReloads(context.Background())
+	if len(r.calls) != 0 {
+		t.Fatalf("Docker or the update job ran %v", r.calls)
+	}
+	if err := newCommand(Podman, "", r).KeepNetworksAcrossFirewallReloads(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"systemctl show --property=LoadState,ActiveState firewalld.service",
+		"systemctl enable netavark-firewalld-reload.service",
+		"systemctl start netavark-firewalld-reload.service",
+	}
+	if !slices.Equal(r.calls, want) {
+		t.Fatalf("Podman ran %v, want %v", r.calls, want)
+	}
+}
+
+// TestAStoppedFirewalldGetsTheUnitEnabledOnly: started without firewalld,
+// the unit would fail; enabled, it starts with firewalld.
+func TestAStoppedFirewalldGetsTheUnitEnabledOnly(t *testing.T) {
+	r := &recorder{answers: map[string]string{"show": "LoadState=loaded\nActiveState=inactive\n"}}
+	if err := newCommand(Podman, "", r).KeepNetworksAcrossFirewallReloads(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(r.calls, "systemctl enable netavark-firewalld-reload.service") ||
+		slices.Contains(r.calls, "systemctl start netavark-firewalld-reload.service") {
+		t.Fatalf("want the unit enabled and not started: %v", r.calls)
+	}
+}
+
+// TestAMachineWithoutFirewalldNeedsNoReloadUnit: some distributions ship
+// netavark without the unit, and no firewalld reload can drop the networks.
+func TestAMachineWithoutFirewalldNeedsNoReloadUnit(t *testing.T) {
+	r := &recorder{answers: map[string]string{"show": "LoadState=not-found\nActiveState=inactive\n"}}
+	if err := newCommand(Podman, "", r).KeepNetworksAcrossFirewallReloads(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 1 {
+		t.Fatalf("want only the question, got %v", r.calls)
+	}
+}
+
+// TestASystemdThatDoesNotAnswerIsAFailureNotAStoppedFirewalld: the failure
+// carries systemd's own words.
+func TestASystemdThatDoesNotAnswerIsAFailureNotAStoppedFirewalld(t *testing.T) {
+	r := &recorder{
+		answers: map[string]string{"show": "Failed to connect to bus: No such file or directory\n"},
+		fails:   map[string]error{"show": errors.New("exit status 1")},
+	}
+	err := newCommand(Podman, "", r).KeepNetworksAcrossFirewallReloads(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "Failed to connect to bus") {
+		t.Fatalf("want systemd's own words, got %v", err)
+	}
+}
+
+// TestOnlyPodmansOwnSocketIsEnabledAndOnlyOnTheHost: the check changes
+// nothing; enabling the socket is a step of its own, for Podman's socket for
+// root on the host only.
+func TestOnlyPodmansOwnSocketIsEnabledAndOnlyOnTheHost(t *testing.T) {
+	r := &recorder{}
+	inJob := newCommand(Podman, DockerSocketPath, r)
+	inJob.InUpdateJob = true
+	for _, command := range []Command{newCommand(Docker, "", r), inJob, newCommand(Podman, "/run/user/1000/podman/podman.sock", r)} {
+		if err := command.EnableEngine(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("Docker, the update job or a socket of the machine's own started %v", r.calls)
+	}
+	if err := newCommand(Podman, PodmanSocketPath, r).EnableEngine(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.calls, []string{"systemctl enable --now podman.socket"}) {
+		t.Fatalf("Podman ran %v", r.calls)
+	}
+	failing := &recorder{answers: map[string]string{"podman.socket": "Unit podman.socket not found."}, fails: map[string]error{"podman.socket": errors.New("exit status 1")}}
+	var refusal *CheckError
+	if err := newCommand(Podman, "", failing).EnableEngine(context.Background()); !errors.As(err, &refusal) ||
+		refusal.Code != "podman-socket-not-started" || !strings.Contains(refusal.Message, "Unit podman.socket not found.") {
+		t.Fatalf("want the refusal with systemd's reason, got %v", err)
 	}
 }
 
@@ -708,5 +798,25 @@ func TestAnImageDownloadsFailureNamesTheReasonWithoutTheProgress(t *testing.T) {
 	got := Reason(" a58ecd4f0c86 Downloading 1.049MB\n a58ecd4f0c86 Extracting 1B\n a58ecd4f0c86 Pull complete 0B\nError response from daemon: ___probe___ denied\n")
 	if got != "Error response from daemon: ___probe___ denied" {
 		t.Fatalf("Reason() = %q", got)
+	}
+}
+
+func TestTheEngineSaysWhetherItConfinesContainers(t *testing.T) {
+	for answer, want := range map[string]bool{"null\n[\"name=seccomp,profile=builtin\",\"name=selinux\"]\n": true, "null\n[\"name=seccomp,profile=builtin\"]\n": false} {
+		r := &recorder{answers: map[string]string{"SecurityOptions": answer}}
+		got, err := newCommand(Podman, PodmanSocketPath, r).ConfinesContainers(context.Background())
+		if err != nil || got != want {
+			t.Errorf("%s: got %v (%v), want %v", answer, got, err, want)
+		}
+	}
+}
+
+// TestAnEngineThatAnsweredItsInfoWithAnErrorIsNotReadAsUnconfined: the
+// docker command line exits with 0 and lists the error.
+func TestAnEngineThatAnsweredItsInfoWithAnErrorIsNotReadAsUnconfined(t *testing.T) {
+	r := &recorder{answers: map[string]string{"SecurityOptions": "[\"Error response from daemon: internal server error\"]\nnull\n"}}
+	_, err := newCommand(Podman, PodmanSocketPath, r).ConfinesContainers(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "internal server error") {
+		t.Fatalf("want the engine's error, got %v", err)
 	}
 }

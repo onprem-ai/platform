@@ -11,7 +11,7 @@ package installer
 import (
 	"context"
 	"errors"
-	directorypreparation "github.com/onprem-ai/platform/planes/inference/directory-preparation"
+	"github.com/onprem-ai/platform/planes/inference/container-admission-control/selinuxrules"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/config"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/dcgm"
 	"github.com/onprem-ai/platform/planes/inference/lifecycle-manager/internal/deploymentplans"
@@ -46,15 +46,6 @@ const (
 	// machine, because Podman enforces it there always.
 	selinuxSecurityOption = "name=selinux"
 )
-
-// containerFileContextSpec is the file-context rule that maps a directory
-// and everything below it to the container label. It is written to the
-// machine's SELinux policy with semanage and survives every later relabel.
-// directory-preparation records the rule for a moved directory, so both use
-// its one definition, the path escaped: the uninstall finds either rule.
-func containerFileContextSpec(directory string) string {
-	return directorypreparation.ContainerFileContextSpec(directory)
-}
 
 // containerRuntimeEnforcesSELinux says whether the container runtime on this
 // machine confines the containers it starts. Docker does only when its daemon
@@ -92,54 +83,6 @@ func (i *Installer) containerRuntimeEnforcesSELinux(ctx context.Context) (bool, 
 	}
 	return false, nil
 }
-
-// fileContextRule is one persistent file-context rule this machine's
-// administrator recorded, as `semanage fcontext -l -C -n` lists it.
-type fileContextRule struct {
-	// labelType is the type of the label the rule gives, container_file_t
-	// for the one this installer records.
-	labelType string
-}
-
-// localFileContextRule asks the machine's policy for the persistent rule
-// recorded for spec, and says whether there is one. The installer asks before
-// it adds and before it removes, rather than reading the answer of an add or
-// a delete: semanage answers an existing rule differently from one release to
-// the next (an add refused with "already defined" until 3.6, an add that
-// modifies the rule and succeeds from 3.7 on), and the list of local rules
-// reads the same in every release that ships the tool.
-//
-// The list prints one rule per line: the spec padded to a column, the file
-// type, and the label ("<spec>  all files  system_u:object_r:<type>:s0").
-func (i *Installer) localFileContextRule(ctx context.Context, spec string) (fileContextRule, bool, error) {
-	output, err := i.run(ctx, "semanage", "fcontext", "-l", "-C", "-n")
-	if err != nil {
-		return fileContextRule{}, false, &semanageError{output: output, err: err}
-	}
-	for _, line := range strings.Split(output, "\n") {
-		if !strings.HasPrefix(line, spec+" ") {
-			continue
-		}
-		fields := strings.Fields(line)
-		label := strings.Split(fields[len(fields)-1], ":")
-		rule := fileContextRule{}
-		if len(label) >= 3 {
-			rule.labelType = label[2]
-		}
-		return rule, true, nil
-	}
-	return fileContextRule{}, false, nil
-}
-
-// semanageError is a semanage run that did not answer, with its own words.
-type semanageError struct {
-	output string
-	err    error
-}
-
-func (e *semanageError) Error() string { return commandReason(e.output, e.err) }
-
-func (e *semanageError) Unwrap() error { return e.err }
 
 // LabelCachedFileSetDirectory gives the cached file set directory the label
 // engine containers may read, and keeps it across relabels through a
@@ -195,11 +138,6 @@ func (i *Installer) LabelCachedFileSetDirectory(ctx context.Context, directory s
 	return nil
 }
 
-// fileContextNotDefined is how semanage words the deletion of a rule that is
-// not recorded ("ValueError: File context for <spec> is not defined", exit
-// status 1), in every release from 2.9 on.
-const fileContextNotDefined = "is not defined"
-
 // EnsureCachedFileSetDirectoryRule records the persistent rule that maps the
 // cached file set directory and everything below it to the label containers
 // may read, and touches nothing else: no directory is created, no label is
@@ -236,42 +174,33 @@ func (i *Installer) containerLabelMatters(ctx context.Context) (bool, error) {
 	return enforces, nil
 }
 
+// labelRules are the machine's SELinux label rules, recorded through this
+// installer's runner.
+func (i *Installer) labelRules() selinuxrules.Rules {
+	return selinuxrules.Rules{Run: i.run}
+}
+
 // recordContainerLabelRule records the persistent rule for one directory,
-// answering whether it changed one. rerun names the command the operator
-// runs again once a missing semanage is installed.
+// answering whether it changed one; a rule an earlier release recorded without
+// escaping the path is kept, never doubled. rerun names the command the
+// operator runs again once a missing semanage is installed.
 func (i *Installer) recordContainerLabelRule(ctx context.Context, directory, rerun string) (bool, error) {
-	spec := containerFileContextSpec(directory)
-	// A rule an earlier release recorded without escaping the path is the
-	// directory's rule too: it is kept, never doubled by a second one.
-	for _, earlier := range directorypreparation.ContainerFileContextSpecs(directory)[1:] {
-		if rule, recorded, err := i.localFileContextRule(ctx, earlier); err == nil && recorded && rule.labelType == containerFileLabel {
-			return false, nil
-		}
-	}
-	rule, recorded, err := i.localFileContextRule(ctx, spec)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			return false, expected("semanage-missing",
-				"the container runtime on this machine enforces SELinux on containers, so the model weights need the "+
-					"label containers are allowed to read, and this distribution has no semanage to record that rule. "+
-					"Install the package policycoreutils-python-utils (python3-policycoreutils on Fedora), then run %s again.", rerun)
-		}
+	changed, err := i.labelRules().Record(ctx, directory)
+	switch {
+	case err == nil:
+		return changed, nil
+	case errors.Is(err, selinuxrules.ErrNoSemanage):
+		return false, expected("semanage-missing",
+			"the container runtime on this machine enforces SELinux on containers, so the model weights need the "+
+				"label containers are allowed to read, and this distribution has no semanage to record that rule. "+
+				"Install the package policycoreutils-python-utils (python3-policycoreutils on Fedora), then run %s again.", rerun)
+	case errors.Is(err, selinuxrules.ErrNotListed):
 		return false, defect("cached-file-set-directory-label-rules-not-listed",
 			"the label rules recorded on this machine could not be listed to look for the one for %s: %s.", directory, err)
-	}
-	if recorded && rule.labelType == containerFileLabel {
-		return false, nil
-	}
-	action := "-a"
-	if recorded {
-		// A rule for this directory with another label: change it.
-		action = "-m"
-	}
-	if output, err := i.run(ctx, "semanage", "fcontext", action, "-t", containerFileLabel, spec); err != nil {
+	default:
 		return false, defect("cached-file-set-directory-label-rule-not-added",
-			"the label rule for %s could not be recorded: %s.", directory, commandReason(output, err))
+			"the label rule for %s could not be recorded: %s.", directory, err)
 	}
-	return true, nil
 }
 
 // RemoveCachedFileSetFileContext removes the persistent label rule
@@ -292,49 +221,43 @@ func (i *Installer) RemoveCachedFileSetFileContext(ctx context.Context, director
 			continue
 		}
 		seen[directory] = true
-		for _, spec := range directorypreparation.ContainerFileContextSpecs(directory) {
-			if err := i.removeFileContextRule(ctx, directory, spec); err != nil {
-				return err
-			}
+		if err := i.removeFileContextRule(ctx, directory); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// removeFileContextRule deletes one spec's rule for directory, when the machine
-// has it recorded: the escaped spec, or the one an earlier release recorded
+// removeFileContextRule deletes the rule for directory when the machine has it
+// recorded, under the escaped spec or the one an earlier release recorded
 // without escaping the path.
-func (i *Installer) removeFileContextRule(ctx context.Context, directory, spec string) error {
-	_, recorded, err := i.localFileContextRule(ctx, spec)
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			// No semanage: no rule of ours can be here, because the
-			// install on a machine that needs one stops until the tool
-			// is installed.
-			i.say("semanage is not installed, so no container label rule for %s can need removing", directory)
-			return nil
-		}
+func (i *Installer) removeFileContextRule(ctx context.Context, directory string) error {
+	spec := selinuxrules.Spec(directory)
+	removed, err := i.labelRules().RemoveRule(ctx, directory)
+	switch {
+	case errors.Is(err, selinuxrules.ErrNoSemanage):
+		// No semanage: no rule of ours can be here, because the install on
+		// a machine that needs one stops until the tool is installed.
+		i.say("semanage is not installed, so no container label rule for %s can need removing", directory)
+		return nil
+	case errors.Is(err, selinuxrules.ErrNotListed):
 		return expected("cached-file-set-directory-label-rules-not-listed",
 			"the label rules recorded on this machine could not be listed to look for the one for %s: %s. "+
 				"List them by hand (sudo semanage fcontext -l -C), remove the rule for '%s' if it is there "+
 				"(sudo semanage fcontext -d '%s'), then run the command again.",
 			directory, err, spec, spec)
-	}
-	if !recorded {
-		return nil
-	}
-	output, err := i.run(ctx, "semanage", "fcontext", "-d", spec)
-	if err != nil {
-		if strings.Contains(output, fileContextNotDefined) {
-			// Gone between the list and the delete: the nothing this
-			// removal wants.
-			return nil
+	case err != nil:
+		var refused *selinuxrules.RemoveError
+		if errors.As(err, &refused) {
+			spec = refused.Spec
 		}
 		return expected("cached-file-set-directory-label-rule-not-removed",
 			"the container label rule for %s could not be removed: %s. Remove it by hand "+
 				"(sudo semanage fcontext -d '%s'), then run the command again.",
-			directory, commandReason(output, err), spec)
+			directory, err, spec)
 	}
-	i.say("Removed the container label rule for %s", directory)
+	if removed {
+		i.say("Removed the container label rule for %s", directory)
+	}
 	return nil
 }

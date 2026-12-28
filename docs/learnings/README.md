@@ -50,6 +50,7 @@ with the per-hardware coverage matrix in
 |---|---|
 | [261104-podman-update-blocked-by-selinux.md](261104-podman-update-blocked-by-selinux.md) | SELinux refused Podman's socket (`var_run_t`) to the container admission control, so an update from the UI on Podman failed at once. The case for testing every path a container takes to the engine, on each engine |
 | [261120-selinux-nnp-transition-noise-control-plane-keeper.md](261120-selinux-nnp-transition-noise-control-plane-keeper.md) | The keeper's `NoNewPrivileges=yes` made SELinux log a `docker` denial every 30 seconds, while every service was healthy. How to tell a harmless `nnp_transition` denial from a fault, by the `SYSCALL` record with the same serial |
+| [261228-control-plane-install-on-rocky-10-3-podman.md](261228-control-plane-install-on-rocky-10-3-podman.md) | The 5.10.8 install failed on Rocky Linux 10.3 with Podman and SELinux: the socket not started, secrets labelled `var_lib_t`, Rocky's own `/run/secrets` mount breaking read-only containers, health checks only in OCI images, and a firewalld reload cutting Podman's name server. Each fault hid the next |
 
 ## Releases and updates
 

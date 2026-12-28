@@ -55,6 +55,10 @@ type Command struct {
 	// RunAttached starts a program with the caller's streams and answers its
 	// exit code; nil runs it for real.
 	RunAttached func(ctx context.Context, environment []string, program string, arguments []string, stdin io.Reader, stdout, stderr io.Writer) (int, error)
+	// InUpdateJob is true in the update job's container: the engine's socket
+	// is mounted there, and the podman command and the host's systemd are out
+	// of reach.
+	InUpdateJob bool
 	// ConfigDirectory is the docker command line's own configuration
 	// directory (DOCKER_CONFIG); empty leaves the caller's. A systemd unit
 	// with ProtectSystem=strict cannot write root's ~/.docker, so the keeper
@@ -211,23 +215,56 @@ const PodmanComposeInstallHint = "Install the docker command line and Docker's c
 	"then dnf install -y docker-ce-cli docker-compose-plugin. They are only clients: they run no Docker daemon, and " +
 	"drive Podman through its socket. Then run the command again."
 
-func (c Command) checkPodman(ctx context.Context) error {
-	if _, err := exec.LookPath("podman"); err != nil && c.Socket == "" {
-		return &CheckError{Code: "podman-missing", Message: fmt.Sprintf("Podman is not installed on this machine (%v). Install it (dnf install podman) and run the command again.", err)}
+// selinuxSecurityOption is how an engine that confines its containers with
+// SELinux names itself in its info's security options: Docker only when its
+// daemon was started with --selinux-enabled, Podman's socket on every SELinux
+// machine.
+const selinuxSecurityOption = "name=selinux"
+
+// ConfinesContainers reads the engine's own answer: its security options. The
+// docker command line exits with 0 also when the engine answered its info
+// with an error, which it then lists in ServerErrors.
+func (c Command) ConfinesContainers(ctx context.Context) (bool, error) {
+	output, err := c.docker(ctx, nil, "info", "--format", "{{json .ServerErrors}}\n{{json .SecurityOptions}}")
+	if err != nil {
+		return false, fmt.Errorf("the container engine did not say whether it confines containers with SELinux (docker info): %w", err)
 	}
-	if c.Socket == "" {
-		// On the host the socket is systemd's; in the update job's container it
-		// is mounted, and the host started it.
-		if output, err := exec.CommandContext(ctx, "systemctl", "enable", "--now", "podman.socket").CombinedOutput(); err != nil { //nolint:gosec // a fixed command
-			return &CheckError{Code: "podman-socket-not-started", Message: fmt.Sprintf("Podman's API socket could not be started (systemctl enable --now podman.socket: %v: %s). "+
-				"Start it and run the command again.", err, strings.TrimSpace(string(output)))}
-		}
+	serverErrors, securityOptions, _ := strings.Cut(strings.TrimSpace(output), "\n")
+	if serverErrors != "null" && serverErrors != "[]" {
+		return false, fmt.Errorf("the container engine did not say whether it confines containers with SELinux (docker info): %s", serverErrors)
+	}
+	return strings.Contains(securityOptions, selinuxSecurityOption), nil
+}
+
+// EnableEngine enables Podman's API socket for root through systemd and
+// starts it: from then on systemd starts it at every boot, and the keeper's
+// unit wants it, so only the install takes this step and every other command
+// only checks. It changes nothing in the update job's container (the socket is
+// mounted there), on Docker, or when the machine names a socket of its own.
+func (c Command) EnableEngine(ctx context.Context) error {
+	if c.Name != Podman || c.InUpdateJob || c.SocketPath() != PodmanSocketPath {
+		return nil
+	}
+	run := c.Run
+	if run == nil {
+		run = runProgram
+	}
+	if output, err := run(ctx, nil, os.Environ(), "systemctl", "enable", "--now", "podman.socket"); err != nil {
+		return &CheckError{Code: "podman-socket-not-started", Message: fmt.Sprintf("Podman's API socket could not be started (%v: %s). "+
+			"Start it with sudo systemctl enable --now podman.socket and run the command again.", err, strings.TrimSpace(output))}
+	}
+	return nil
+}
+
+func (c Command) checkPodman(ctx context.Context) error {
+	if _, err := exec.LookPath("podman"); err != nil && !c.InUpdateJob {
+		return &CheckError{Code: "podman-missing", Message: fmt.Sprintf("Podman is not installed on this machine (%v). Install it (dnf install podman) and run the command again.", err)}
 	}
 	if _, err := c.docker(ctx, nil, "version", "--format", "{{.Client.Version}}"); err != nil && errors.Is(err, exec.ErrNotFound) {
 		return &CheckError{Code: "podman-docker-cli-missing", Message: "The docker command line is not on this machine. " + PodmanComposeInstallHint}
 	}
 	if _, err := c.docker(ctx, nil, "info", "--format", "{{.ServerVersion}}"); err != nil {
-		return &CheckError{Code: "podman-not-answering", Message: fmt.Sprintf("Podman does not answer on %s (%v). Check it with podman info and systemctl status podman.socket, and run the command again.", c.SocketPath(), err)}
+		return &CheckError{Code: "podman-not-answering", Message: fmt.Sprintf("Podman does not answer on %s (%v). Start its socket (sudo systemctl enable --now podman.socket), check it with podman info, and run the command again.", c.SocketPath(), err)}
 	}
 	if _, err := c.docker(ctx, nil, "compose", "version"); err != nil {
 		return &CheckError{Code: "podman-compose-missing", Message: fmt.Sprintf("Docker's compose program does not answer (%v). %s", err, PodmanComposeInstallHint)}
@@ -751,6 +788,66 @@ func (c Command) AfterFirewallReload(ctx context.Context) error {
 	}
 	_, err := run(ctx, nil, os.Environ(), "systemd-run", "--quiet", "--wait", "--collect", "--pipe", "podman", "network", "reload", "--all")
 	return err
+}
+
+// NetavarkFirewalldReloadUnit is netavark's own unit: on every firewalld
+// reload it writes Podman's network entries again. Without it, a reload the
+// operator runs drops them, and the containers can no longer reach Podman's
+// name server, so the edge stops forwarding the API.
+const NetavarkFirewalldReloadUnit = "netavark-firewalld-reload.service"
+
+// KeepNetworksAcrossFirewallReloads enables netavark's reload unit, which
+// firewalld then starts with itself, and starts it now when firewalld runs
+// (the unit only listens to firewalld; started without it, it would fail). A
+// machine without firewalld needs neither. The update job's container has no
+// systemd of the host: the keeper's start on the host does it, after every
+// update too.
+func (c Command) KeepNetworksAcrossFirewallReloads(ctx context.Context) error {
+	if c.Name != Podman || c.InUpdateJob {
+		return nil
+	}
+	run := c.Run
+	if run == nil {
+		run = runProgram
+	}
+	installed, running, err := firewalldState(ctx, run)
+	if err != nil || !installed {
+		return err
+	}
+	if output, err := run(ctx, nil, os.Environ(), "systemctl", "enable", NetavarkFirewalldReloadUnit); err != nil {
+		return fmt.Errorf("systemctl enable %s: %w: %s", NetavarkFirewalldReloadUnit, err, strings.TrimSpace(output))
+	}
+	if !running {
+		return nil
+	}
+	if output, err := run(ctx, nil, os.Environ(), "systemctl", "start", NetavarkFirewalldReloadUnit); err != nil {
+		return fmt.Errorf("systemctl start %s: %w: %s", NetavarkFirewalldReloadUnit, err, strings.TrimSpace(output))
+	}
+	return nil
+}
+
+// firewalldState reads from systemd whether firewalld is installed and
+// whether it runs. systemctl show answers every unit, one that is not
+// installed too (LoadState=not-found), and fails only when systemd does not
+// answer.
+func firewalldState(ctx context.Context, run func(context.Context, io.Writer, []string, string, ...string) (string, error)) (installed, running bool, err error) {
+	output, err := run(ctx, nil, os.Environ(), "systemctl", "show", "--property=LoadState,ActiveState", "firewalld.service")
+	if err != nil {
+		return false, false, fmt.Errorf("systemctl show firewalld.service: %w: %s", err, strings.TrimSpace(output))
+	}
+	state := map[string]string{}
+	for _, line := range strings.Split(output, "\n") {
+		if name, value, found := strings.Cut(strings.TrimSpace(line), "="); found {
+			state[name] = value
+		}
+	}
+	if state["LoadState"] == "" {
+		return false, false, fmt.Errorf("systemctl show firewalld.service answered no state: %s", strings.TrimSpace(output))
+	}
+	// activating counts as running: the unit starts after firewalld, which
+	// has started already then.
+	active := state["ActiveState"]
+	return state["LoadState"] != "not-found", active == "active" || active == "activating" || active == "reloading", nil
 }
 
 func runProgram(ctx context.Context, output io.Writer, environment []string, program string, arguments ...string) (string, error) {

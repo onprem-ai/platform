@@ -173,6 +173,12 @@ class TestJsonScan:
 
         assert scan.finish() is None
 
+    def test_an_answer_nested_too_deeply_reports_nothing(self) -> None:
+        scan = JsonBufferingUsageScan()
+        scan.feed(b"[" * 100_000)
+
+        assert scan.finish() is None
+
     def test_content_type_routing(self) -> None:
         assert isinstance(
             ResponseUsageScan.for_content_type("text/event-stream"), StreamingResponseUsageScan

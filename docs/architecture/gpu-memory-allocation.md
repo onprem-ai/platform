@@ -411,7 +411,7 @@ transaction as its audit record:
   replicas listed, with a reason that says how they go: when the node reconnects (its
   first snapshot leaves them out), or when the operator removes the node, which deletes
   everything desired on it.
-- Until then the replica's stage is Stopping ("Undeployed at 14:02; the inference node is
+- Until then the replica's stage is Stopping ("Undeployed at 2026-12-28 14:02 UTC; the inference node is
   stopping it"); Failed with the node's reason and error report when the node cannot stop
   it; Unavailable when a connected node has not confirmed the stop for 10 minutes. A
   model name all of whose replicas are removed is Not serving, "Undeploying".

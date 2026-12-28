@@ -163,11 +163,11 @@ the rest:
 |---|---|
 | `audit-log/list` | whole records, 100 a page |
 | `service-uptime/timeline` | the events, and the grid of lanes and segments |
+| `usage/gateway/unsuccessful-requests-timeline` | the grid of the Usage page |
 | `inference-services/replica-events/list` | 200 events a page |
 
 These stay short by default because agents share them, and each says what it left out and
-takes an argument for more: `logs/list`, `logs/read`, `time-series/list-names` and
-`usage/gateway/unsuccessful-requests-timeline`.
+takes an argument for more: `logs/list`, `logs/read` and `time-series/list-names`.
 
 ## The cold reads
 

@@ -20,6 +20,7 @@ from control_plane.metrics_unsuccessful_requests import (
     router as metrics_unsuccessful_requests_router,
 )
 from control_plane.metrics_usage import PASSTHROUGH_OPERATION_SELECTOR
+from control_plane.usage_agent_reads import router as usage_agent_reads_router
 
 from tests.control_plane.sqlite_test_engine import create_sqlite_sessions
 from tests.control_plane.test_metrics_usage import FakeVictoriaMetrics, _series
@@ -34,6 +35,7 @@ async def unsuccessful_requests_api(tmp_path: Path):
 
     application = FastAPI()
     application.include_router(metrics_unsuccessful_requests_router)
+    application.include_router(usage_agent_reads_router)
 
     async def override_session() -> AsyncSession:
         async with session_factory() as session:
@@ -87,8 +89,8 @@ def _by_reason(series: dict) -> dict[str, int]:
     return {each["reason"]: each["total"] for each in series["unsuccessful_requests_by_reason"]}
 
 
-async def _read(client: AsyncClient, *, include_segments: bool = True) -> dict:
-    response = await client.get(PATH, params={"days": 3, "include_segments": include_segments})
+async def _read(client: AsyncClient) -> dict:
+    response = await client.get(PATH, params={"days": 3})
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -109,22 +111,6 @@ async def test_an_empty_window_still_carries_both_totals_with_their_grid(unsucce
         assert family["total"]["unsuccessful_percent"] is None
         assert family["by_routing_model_id"] == []
         assert family["by_api_gateway_key_name"] == []
-
-
-async def test_without_segments_every_series_answers_its_totals_only(unsuccessful_requests_api) -> None:
-    """A fresh agent read 29,000 characters of zero segments to learn that nothing was
-    refused: the default answers the totals, and the page asks for its grid."""
-    client, application, _sessions = unsuccessful_requests_api
-    application.state.victoria_metrics_queries = FakeVictoriaMetrics()
-
-    totals = await client.get(PATH, params={"days": 3})
-    grid = await client.get(PATH, params={"days": 3, "include_segments": True})
-
-    assert totals.status_code == 200, totals.text
-    for family in ("llm", "passthrough"):
-        assert totals.json()[family]["total"]["days"] == []
-    assert len(totals.text) < 1000, len(totals.text)
-    assert len(grid.text) > 10 * len(totals.text)
 
 
 async def test_the_window_reads_both_counters_by_model_and_by_key(unsuccessful_requests_api) -> None:
@@ -165,7 +151,7 @@ async def test_every_reason_is_counted_the_most_frequent_first(unsuccessful_requ
         }
     )
 
-    total = (await _read(client, include_segments=False))["llm"]["total"]
+    total = (await _read(client))["llm"]["total"]
 
     assert total["unsuccessful_requests_by_reason"] == [
         {"reason": "model_not_available", "total": 30},
@@ -249,7 +235,7 @@ async def test_the_two_traffic_families_never_mix(unsuccessful_requests_api) -> 
         }
     )
 
-    body = await _read(client, include_segments=False)
+    body = await _read(client)
 
     llm, passthrough = body["llm"], body["passthrough"]
     assert _by_reason(llm["total"]) == {"no_such_route": 2, "ttft_deadline": 1}
@@ -304,3 +290,93 @@ async def test_a_victoria_metrics_failure_is_a_502_with_the_reason(unsuccessful_
 
     assert response.status_code == 502
     assert "Cannot reach VictoriaMetrics" in response.json()["detail"]
+
+
+REFUSALS_BY_MINUTE = (
+    "sum by (routing_model_id, operation, reason) "
+    "(increase_pure(onprem_ai_api_gateway_rejections_total[1m])) > 0"
+)
+FAILED_BY_MINUTE = (
+    "sum by (routing_model_id, operation, status_class, outcome) "
+    '(increase_pure(onprem_ai_api_gateway_requests_total{outcome=~"aborted|failed" or '
+    'status_class=~"4xx|5xx"}[1m])) > 0'
+)
+
+
+async def test_agents_read_from_when_until_when_requests_failed(unsuccessful_requests_api) -> None:
+    client, application, _sessions = unsuccessful_requests_api
+    noon = datetime.now(UTC).replace(hour=12, minute=0, second=0, microsecond=0) - timedelta(days=1)
+
+    def points(*minutes: tuple[int, float]) -> list[tuple[datetime, float]]:
+        return [(noon + timedelta(minutes=minute), value) for minute, value in minutes]
+
+    chat = {"operation": "chat_completions", "routing_model_id": "llama-3.1-8b"}
+    refused = {**chat, "reason": "model_not_available"}
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            REFUSALS_BY_MODEL: [_series(refused, points((30, 87)))],
+            ANSWERED_BY_MODEL: [_answered("2xx", "served", 13, routing_model_id="llama-3.1-8b")],
+            REFUSALS_BY_MINUTE: [
+                _series(refused, points((1, 40), (2, 45), (20, 2))),
+                _series({"operation": "chat_completions", "reason": "no_such_route"}, points((40, 1))),
+            ],
+            FAILED_BY_MINUTE: [
+                _series({**chat, "status_class": "5xx", "outcome": "served"}, points((3, 1))),
+            ],
+        }
+    )
+
+    response = await client.get("/api/v1/usage/gateway/unsuccessful-requests", params={"days": 3})
+
+    assert response.status_code == 200, response.text
+    llm = response.json()["llm"]
+    (model,) = llm["by_routing_model_id"]
+    assert (model["total_requests"], model["unsuccessful_requests"]) == (100, 87)
+    assert model["period_count"] == 2
+    newest, first = model["periods"]
+    assert [datetime.fromisoformat(first[name]) for name in ("started_at", "ended_at")] == [
+        noon, noon + timedelta(minutes=3),
+    ]
+    assert first["unsuccessful_requests"] == 86
+    assert first["reasons"] == ["model_not_available", "engine_answered_5xx"]
+    assert datetime.fromisoformat(newest["ended_at"]) == noon + timedelta(minutes=20)
+    # A request for a name nobody deployed belongs to no model.
+    assert llm["total"]["period_count"] == 3
+    assert response.json()["passthrough"]["total"]["periods"] == []
+    assert "days" not in response.text
+
+
+async def test_a_failure_that_goes_on_does_not_end_in_the_future(unsuccessful_requests_api) -> None:
+    client, application, _sessions = unsuccessful_requests_api
+    this_minute = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    application.state.victoria_metrics_queries = FakeVictoriaMetrics(
+        {
+            REFUSALS_BY_MINUTE: [
+                _series(
+                    {"operation": "chat_completions", "reason": "no_such_route"}, [(this_minute, 1)]
+                )
+            ]
+        }
+    )
+
+    response = await client.get("/api/v1/usage/gateway/unsuccessful-requests", params={"days": 1})
+
+    (period,) = response.json()["llm"]["total"]["periods"]
+    assert datetime.fromisoformat(period["ended_at"]) <= datetime.now(UTC)
+
+
+async def test_a_month_of_minutes_is_read_in_parts_the_metrics_store_answers(
+    unsuccessful_requests_api,
+) -> None:
+    client, application, _sessions = unsuccessful_requests_api
+    queries = FakeVictoriaMetrics()
+    application.state.victoria_metrics_queries = queries
+
+    response = await client.get("/api/v1/usage/gateway/unsuccessful-requests", params={"days": 30})
+
+    assert response.status_code == 200, response.text
+    assert len(response.text) < 1000
+    windows = sorted({(start, end) for start, end, step, _ in queries.windows_seen if step == "1m"})
+    assert len(windows) == 2
+    assert windows[0][1] + timedelta(minutes=1) == windows[1][0]
+    assert all(end - start < timedelta(minutes=30_000) for start, end in windows)

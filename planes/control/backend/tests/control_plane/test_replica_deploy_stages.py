@@ -463,7 +463,7 @@ REMOVED_AT = datetime(2026, 10, 24, 11, 58, tzinfo=UTC)
 def test_a_removed_replica_is_stopping_with_the_undeploy_moment(phase: str) -> None:
     verdict = _stage(_replica(phase=phase, removal_requested_at=REMOVED_AT))
     assert verdict.stage == "STOPPING"
-    assert verdict.reason == "Undeployed at 11:58; the inference node is stopping it"
+    assert verdict.reason == "Undeployed at 2026-10-24 11:58 UTC; the inference node is stopping it"
     assert verdict.removed is True
 
 
@@ -478,7 +478,7 @@ def test_a_removed_replica_whose_stop_failed_is_failed_with_the_reason() -> None
     )
     assert verdict.stage == "FAILED"
     assert verdict.reason == (
-        "Undeployed at 11:58, but the inference node could not stop it: The container "
+        "Undeployed at 2026-10-24 11:58 UTC, but the inference node could not stop it: The container "
         "runtime refused to stop the container: permission denied"
     )
 
@@ -491,7 +491,7 @@ def test_a_replica_that_failed_before_it_was_removed_is_stopping() -> None:
     )
     verdict = _stage(failed)
     assert verdict.stage == "STOPPING"
-    assert verdict.reason == "Undeployed at 11:58; the inference node is stopping it"
+    assert verdict.reason == "Undeployed at 2026-10-24 11:58 UTC; the inference node is stopping it"
     offline = NodeFacts(connection_status="lost", last_contact_at=NOW, gateway_connection_phase=None)
     assert _stage(failed, offline).stage == "STOPPING"
 
@@ -514,7 +514,7 @@ def test_a_stop_unconfirmed_for_ten_minutes_on_a_connected_node_is_unavailable()
     )
     assert late.stage == "UNAVAILABLE"
     assert late.reason is not None
-    assert "has not confirmed the stop for 11 minutes" in late.reason
+    assert "has not confirmed the stop since then" in late.reason
 
 
 def test_a_removed_replica_on_a_node_not_heard_from_says_what_happens_next() -> None:
@@ -529,7 +529,7 @@ def test_a_removed_replica_on_a_node_not_heard_from_says_what_happens_next() -> 
     # Never Unavailable for a node that cannot answer: the reason names the way out.
     assert verdict.stage == "STOPPING"
     assert verdict.reason == (
-        "Undeployed at 10:00. The inference node has not been heard from since "
+        "Undeployed at 2026-10-24 10:00 UTC. The inference node has not been heard from since "
         "2026-10-24 09:00 UTC, so it cannot confirm the stop. The replica is removed "
         "from this list when the node reconnects, or when you remove the node on the "
         "Servers page"
@@ -541,7 +541,7 @@ def _removed(node: str = "gpu-1") -> ModelReplicaStage:
         inference_node_display_name=node,
         verdict=ReplicaStageVerdict(
             stage=ReplicaDeployStage.STOPPING,
-            reason="Undeployed at 11:58; the inference node is stopping it",
+            reason="Undeployed at 2026-10-24 11:58 UTC; the inference node is stopping it",
             reason_rank=ReasonRank.PHASE,
             removed=True,
         ),

@@ -89,6 +89,11 @@ def classify_severity_as_expected(labels: dict[str, str]) -> bool:
     return labels.get("severity") in EXPECTED_SEVERITIES
 
 
+def _measured(value: str | None) -> float | None:
+    """vmalert writes an alert's value as text: "96", "9.6e+01"."""
+    return float(value) if value else None
+
+
 class ActiveAlert(BaseModel):
     """One active instance of a rule. A rule fires once per unique label set,
     so labels are what distinguish otherwise identical-looking instances."""
@@ -96,7 +101,7 @@ class ActiveAlert(BaseModel):
     model_config = _STRICT
 
     labels: dict[str, str]
-    value: str
+    value: float | None
     active_at: str
     # firing or pending -- the rule-level state only says "worst instance"
     state: str
@@ -115,7 +120,7 @@ class AlertRule(BaseModel):
 
     name: str
     state: str
-    for_duration: str
+    for_seconds: float
     # The rule's severity label as its author wrote it; None when the rule declares
     # none. A rule without one is never expected: it counts as an error.
     severity: str | None
@@ -167,7 +172,7 @@ class ActiveAlertInstance(BaseModel):
     summary: str
     labels: dict[str, str]
     active_at: str
-    value: str
+    value: float | None
     # See ActiveAlert.silence.
     silence: AlertSilence | None = None
 
@@ -242,26 +247,6 @@ def count_active_error_alerts(
         updated_at=updated_at,
         evaluation_reachable=evaluation_reachable,
     )
-
-
-def _format_duration(value: int | float | str) -> str:
-    """Convert a duration (seconds as int/float, or already a string) to a
-    compact human-readable form; vmalert reports `for` in both shapes."""
-    if isinstance(value, str):
-        return value
-    total_seconds = int(value)
-    if total_seconds == 0:
-        return "0s"
-    minutes, seconds = divmod(total_seconds, 60)
-    hours, minutes = divmod(minutes, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours}h")
-    if minutes:
-        parts.append(f"{minutes}m")
-    if seconds:
-        parts.append(f"{seconds}s")
-    return "".join(parts)
 
 
 class _NotificationServiceError(RuntimeError):
@@ -417,7 +402,7 @@ class AlertsRelay:
                 active_alerts = [
                     ActiveAlert(
                         labels=alert.get("labels", {}),
-                        value=str(alert.get("value", "")),
+                        value=_measured(alert.get("value")),
                         active_at=str(alert.get("activeAt", "")),
                         state=str(alert.get("state", "")),
                         annotations=alert.get("annotations", {}),
@@ -428,7 +413,7 @@ class AlertsRelay:
                     AlertRule(
                         name=str(raw_rule.get("name", "")),
                         state=str(raw_rule.get("state", "inactive")),
-                        for_duration=_format_duration(raw_rule.get("duration", 0)),
+                        for_seconds=float(raw_rule.get("duration", 0)),
                         severity=_declared_severity(labels),
                         is_expected=classify_severity_as_expected(labels),
                         summary=str(annotations.get("summary", "")),
@@ -458,7 +443,7 @@ class AlertsRelay:
                 summary=str(raw_alert.get("annotations", {}).get("summary", "")),
                 labels=raw_alert.get("labels", {}),
                 active_at=str(raw_alert.get("activeAt", "")),
-                value=str(raw_alert.get("value", "")),
+                value=_measured(raw_alert.get("value")),
             )
             for raw_alert in raw_alerts
         ]
@@ -692,7 +677,7 @@ class AlertRuleRow(BaseModel):
     state: str
     severity: str | None
     #: How long the condition holds before the rule fires.
-    for_duration: str
+    for_seconds: float
     summary: str
     active_alert_count: int
 
@@ -731,7 +716,7 @@ def search_alert_rules(
             group=group.name,
             state=rule.state,
             severity=rule.severity,
-            for_duration=rule.for_duration,
+            for_seconds=rule.for_seconds,
             summary=rule.summary,
             active_alert_count=len(rule.active_alerts),
             expression=rule.expression,
@@ -769,7 +754,7 @@ async def search_alert_rules_route(
     ] = None,
     state: Annotated[
         Literal["firing", "pending", "inactive"] | None,
-        Query(description="pending: the condition holds, not yet for for_duration."),
+        Query(description="pending: the condition holds, not yet for for_seconds."),
     ] = None,
     limit: Annotated[
         int, Query(ge=1, le=200, description="Rules to answer; total counts all.")

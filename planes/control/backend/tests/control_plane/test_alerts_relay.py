@@ -318,7 +318,7 @@ class TestRulesRead:
         ]
         critical = rules[0]
         assert critical["state"] == "firing"
-        assert critical["for_duration"] == "1m"
+        assert critical["for_seconds"] == 60
         assert critical["severity"] == "critical"
         assert critical["is_expected"] is False
         assert critical["summary"] == "GPU hot"
@@ -338,14 +338,14 @@ class TestRulesRead:
         ).json()
         [rule] = found["rules"]
         assert found["total"] == 1
-        for name in ("state", "severity", "for_duration", "summary", "expression", "description"):
+        for name in ("state", "severity", "for_seconds", "summary", "expression", "description"):
             assert rule[name] == shown["GpuTemperatureCritical"][name]
         assert rule["active_alert_count"] == len(shown["GpuTemperatureCritical"]["active_alerts"])
 
     def test_many_rules_stay_short_and_leave_their_expressions_out(self) -> None:
         rules = [
             AlertRule(
-                name=f"GpuTemperatureCritical{index:03}", state="firing", for_duration="15m",
+                name=f"GpuTemperatureCritical{index:03}", state="firing", for_seconds=900,
                 severity="critical", is_expected=False, summary="GPU temperature elevated " * 5,
                 active_alerts=[], expression="x" * 500, description="y" * 500,
             )
@@ -362,7 +362,7 @@ class TestRulesRead:
         watchdog = body["groups"][0]["rules"][1]
         assert watchdog["severity"] == "info"
         assert watchdog["is_expected"] is True
-        assert watchdog["for_duration"] == "0s"
+        assert watchdog["for_seconds"] == 0
 
     async def test_include_definitions_adds_expression_and_description(self, harness) -> None:
         client, _services = harness

@@ -243,8 +243,8 @@
                     >
                       {{ rule.severity ?? NO_SEVERITY }}
                     </Badge>
-                    <span v-if="rule.for_duration !== '0s'" class="text-[10px] text-muted-foreground">
-                      for {{ rule.for_duration }}
+                    <span v-if="rule.for_seconds > 0" class="text-[10px] text-muted-foreground">
+                      for {{ formatDuration(rule.for_seconds) }}
                     </span>
                   </div>
                   <div v-if="rule.description" class="text-sm text-muted-foreground mt-1">
@@ -266,7 +266,7 @@
                         >{{ alert.labels['inference_node'] }} ·</span>
                         {{ alert.state === 'pending' ? 'Pending' : 'Firing' }} since
                         {{ formatTimestamp(alert.active_at) }}
-                        <span v-if="alert.value">; value: {{ alert.value }}</span>
+                        <span v-if="alert.value !== null">; value: {{ alert.value }}</span>
                       </div>
                       <div v-if="instanceLabels(alert).length > 0" class="flex flex-wrap gap-1">
                         <span
@@ -433,6 +433,7 @@
 // The absence marker for a rule that declares no severity label: presentation only,
 // the API carries no value.
 const NO_SEVERITY = 'N/A'
+import { formatDuration } from '@/utils/formatDate'
 import { computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useControlPlaneFacts } from '@/composables/useControlPlaneFacts'
@@ -905,8 +906,8 @@ function buildAlertInvestigationPrompt(groupName: string, rule: AlertRule): stri
   if (rule.summary) promptLines.push(`- Summary: ${rule.summary}`)
   if (rule.description) promptLines.push(`- Description: ${rule.description}`)
   if (rule.expression) promptLines.push(`- PromQL expression: ${rule.expression}`)
-  if (rule.for_duration && rule.for_duration !== '0s') {
-    promptLines.push(`- For duration: ${rule.for_duration}`)
+  if (rule.for_seconds > 0) {
+    promptLines.push(`- For duration: ${formatDuration(rule.for_seconds)}`)
   }
   if (rule.active_alerts.length > 0) {
     promptLines.push('', 'Active instances:')

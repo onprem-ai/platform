@@ -97,7 +97,7 @@ operation `query`). An empty answer means the gateway refused nothing in that ho
 
 A request can also fail after a model took it. The **Usage** page shows both kinds in its
 "unsuccessful" lanes, by reason, by model and by API gateway key (MCP: `usage_read`, operation
-`gateway_unsuccessful_requests_timeline`; HTTP:
+`gateway_unsuccessful_requests`, also with the times; HTTP:
 `GET /api/v1/usage/gateway/unsuccessful-requests-timeline`):
 
 | Reason | What happened | Who acts |

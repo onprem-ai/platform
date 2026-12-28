@@ -719,7 +719,7 @@ async def test_a_connected_node_that_stopped_reporting_makes_a_ready_replica_una
     assert view.deploy_stage == "UNAVAILABLE"
     assert view.deploy_stage_reason is not None
     assert view.deploy_stage_reason.startswith(
-        "The inference node is connected but has not reported this replica for"
+        "The inference node is connected but has not reported this replica since "
     )
     await engine.dispose()
 
@@ -947,9 +947,9 @@ async def test_a_ready_replica_waits_for_its_first_test_request_then_times_out(
     assert view.deploy_stage == "UNAVAILABLE"
     assert view.deploy_stage_reason is not None
     assert view.deploy_stage_reason.startswith(
-        "No test request through the API gateway has passed in the 12 minutes since "
-        "this replica became ready (HTTP 503)"
+        "No test request through the API gateway has passed since this replica became ready at "
     )
+    assert "UTC (HTTP 503)" in view.deploy_stage_reason
     assert "Status page" in view.deploy_stage_reason
     await engine.dispose()
 
@@ -995,9 +995,9 @@ async def test_a_ready_replica_whose_route_registers_is_starting_until_the_limit
     assert view.deploy_stage == "UNAVAILABLE"
     assert view.deploy_stage_reason is not None
     assert view.deploy_stage_reason.startswith(
-        "The API gateway has not accepted this replica's route 6 minutes after it became "
-        "ready (registering)"
+        "The API gateway has not accepted this replica's route since it became ready at "
     )
+    assert "UTC (registering)" in view.deploy_stage_reason
     await engine.dispose()
 
 
@@ -1406,5 +1406,5 @@ async def test_a_removed_replica_unconfirmed_for_ten_minutes_is_unavailable(tmp_
     view = _view_of(snapshot, inference_node_id, replica)
     assert view.deploy_stage == "UNAVAILABLE"
     assert view.deploy_stage_reason is not None
-    assert "has not confirmed the stop for 12 minutes" in view.deploy_stage_reason
+    assert "has not confirmed the stop since then" in view.deploy_stage_reason
     await engine.dispose()

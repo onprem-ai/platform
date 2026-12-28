@@ -381,12 +381,12 @@ describe('InferenceServiceReplicaList', () => {
       phase: 'INFERENCE_SERVICE_REPLICA_PHASE_STOPPING',
       removal_requested_at: '2026-09-06T14:02:00Z',
       deploy_stage: 'STOPPING',
-      deploy_stage_reason: 'Undeployed at 14:02; the inference node is stopping it',
+      deploy_stage_reason: 'Undeployed at 2026-12-28 14:02 UTC; the inference node is stopping it',
     })
     const wrapper = mountList()
     expect(wrapper.get('[data-testid="replica-deploy-stage-replica-1"]').text()).toContain('Stopping')
     expect(wrapper.get('[data-testid="replica-deploy-stage-reason-replica-1"]').attributes('aria-label'))
-      .toBe('Undeployed at 14:02; the inference node is stopping it')
+      .toBe('Undeployed at 2026-12-28 14:02 UTC; the inference node is stopping it')
     await wrapper.get('[data-testid="replica-actions-replica-1"]').trigger('keydown', { key: 'Enter' })
     await settle()
     for (const action of ['restart', 'undeploy']) {

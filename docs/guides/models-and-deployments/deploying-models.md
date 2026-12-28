@@ -123,9 +123,9 @@ Over the API these are `POST /api/v1/inference-services/replicas/restart`, `.../
 
 | What you see | What it means | What to do |
 |---|---|---|
-| **Stopping**, "Undeployed at 14:02; the inference node is stopping it" | The inference node is stopping the replica. | Nothing. |
-| **Failed**, "Undeployed at 14:02, but the inference node could not stop it: ..." | The inference node could not stop the replica, and tries again. | Read the reason and open its error report. |
-| **Unavailable**, "... has not confirmed the stop for 10 minutes" | The inference node is connected, but the stop does not finish. | Check the replica's console log and the inference node's error reports; restart the inference node from the **Servers** page. |
+| **Stopping**, "Undeployed at 2026-12-28 14:02 UTC; the inference node is stopping it" | The inference node is stopping the replica. | Nothing. |
+| **Failed**, "Undeployed at 2026-12-28 14:02 UTC, but the inference node could not stop it: ..." | The inference node could not stop the replica, and tries again. | Read the reason and open its error report. |
+| **Unavailable**, "... has not confirmed the stop since then" | The inference node is connected, but the stop does not finish. | Check the replica's console log and the inference node's error reports; restart the inference node from the **Servers** page. |
 | **Stopping**, "The inference node has not been heard from since ..." | The inference node is not connected, so it cannot confirm the stop. | The replica leaves the list when the inference node reconnects, or when you remove the inference node on the **Servers** page. |
 
 A replica on an inference node that is lost when you undeploy leaves the list at once: that node can never confirm the stop.

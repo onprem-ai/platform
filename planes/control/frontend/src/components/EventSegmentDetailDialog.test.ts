@@ -133,8 +133,9 @@ describe('EventSegmentDetailDialog', () => {
         inference_node_id: INFERENCE_NODE_ID,
         gpu_uuid: GPU_UUID,
         readings: [
-          { label: 'Temperature', value: '94 °C', verdict: 'critical' },
-          { label: 'Power', value: null, verdict: null },
+          { label: 'Temperature', value: 94, unit: '°C', verdict: 'critical' },
+          { label: 'Memory row remap pending', value: false, unit: null, verdict: 'normal' },
+          { label: 'Power', value: null, unit: 'W', verdict: null },
         ],
       },
     })
@@ -148,6 +149,7 @@ describe('EventSegmentDetailDialog', () => {
     const grid = document.body.querySelector('[data-testid="timeline-event-gpu-readings-event-1"]')
     expect(grid?.textContent).toContain('94 °C')
     expect(grid?.textContent).toContain('N/A')
+    expect(grid?.textContent).toMatch(/remap pending\s*no/)
     expect(grid?.querySelector('.text-red-500')?.textContent).toBe('94 °C')
   })
 })

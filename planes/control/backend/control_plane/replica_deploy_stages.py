@@ -333,16 +333,6 @@ def _moment_words(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _age_words(age_seconds: float) -> str:
-    """One age in operator words: '40 seconds', '3 minutes', '2 hours'."""
-    if age_seconds < 90:
-        return f"{round(age_seconds)} seconds"
-    minutes = age_seconds / 60
-    if minutes < 90:
-        return f"{round(minutes)} minutes"
-    return f"{round(minutes / 60)} hours"
-
-
 def _size_words(size_bytes: int) -> str:
     gib = size_bytes / (1 << 30)
     if gib >= 1:
@@ -481,7 +471,7 @@ def _removed_replica_stage(
     """
     removed_at = replica.removal_requested_at
     assert removed_at is not None
-    undeployed = f"Undeployed at {removed_at.strftime('%H:%M')}"
+    undeployed = f"Undeployed at {_moment_words(removed_at)}"
     if replica.phase == FAILED and replica.stop_failed:
         return ReplicaStageVerdict(
             stage=ReplicaDeployStage.FAILED,
@@ -511,15 +501,13 @@ def _removed_replica_stage(
             reason_rank=ReasonRank.NODE,
             removed=True,
         )
-    waited = now - removed_at
-    if waited > STOP_CONFIRMATION_LIMIT:
+    if now - removed_at > STOP_CONFIRMATION_LIMIT:
         return ReplicaStageVerdict(
             stage=ReplicaDeployStage.UNAVAILABLE,
             reason=(
-                f"{undeployed}. The inference node has not confirmed the stop for "
-                f"{_age_words(waited.total_seconds())}. Check the replica's console log "
-                "and the inference node's error reports; restarting the inference node "
-                "from the Servers page stops what it no longer runs"
+                f"{undeployed}. The inference node has not confirmed the stop since then. "
+                "Check the replica's console log and the inference node's error reports; "
+                "restarting the inference node from the Servers page stops what it no longer runs"
             ),
             reason_rank=ReasonRank.PHASE,
             removed=True,
@@ -574,7 +562,7 @@ def _ready_stage(
                 stage=ReplicaDeployStage.UNAVAILABLE,
                 reason=(
                     "The inference node is connected but has not reported this replica "
-                    f"for {_age_words(age_seconds)}"
+                    f"since {_moment_words(replica.observed_at)}"
                 ),
                 reason_rank=ReasonRank.REPORT_AGE,
             )
@@ -589,7 +577,6 @@ def _ready_stage(
             reason_rank=ReasonRank.GATEWAY_CONNECTION,
         )
     ready_since = replica.ready_since
-    waited = (now - ready_since) if ready_since is not None else None
     route_phase = replica.route_phase or "INFERENCE_GATEWAY_ROUTE_PHASE_UNSPECIFIED"
     if route_phase != ROUTE_ROUTABLE:
         route_words = _enum_words(route_phase, _ROUTE_PHASE_PREFIX)
@@ -599,13 +586,12 @@ def _ready_stage(
                 reason=f"The API gateway has not accepted this replica's route ({route_words})",
                 reason_rank=ReasonRank.ROUTE,
             )
-        if waited is not None and waited > ROUTE_REGISTRATION_LIMIT:
+        if ready_since is not None and now - ready_since > ROUTE_REGISTRATION_LIMIT:
             return ReplicaStageVerdict(
                 stage=ReplicaDeployStage.UNAVAILABLE,
                 reason=(
-                    "The API gateway has not accepted this replica's route "
-                    f"{_age_words(waited.total_seconds())} after it became ready "
-                    f"({route_words}). Check the inference node's connection to the API "
+                    "The API gateway has not accepted this replica's route since it became "
+                    f"ready at {_moment_words(ready_since)} ({route_words}). Check the inference node's connection to the API "
                     "gateway on its Servers card; restarting the model registers the "
                     "route again"
                 ),
@@ -617,12 +603,12 @@ def _ready_stage(
             reason_rank=ReasonRank.ROUTE,
         )
     if test_requests is not None and _waits_for_first_pass(test_requests, ready_since):
-        if waited is not None and waited > FIRST_TEST_REQUEST_LIMIT:
+        if ready_since is not None and now - ready_since > FIRST_TEST_REQUEST_LIMIT:
             return ReplicaStageVerdict(
                 stage=ReplicaDeployStage.UNAVAILABLE,
                 reason=(
-                    "No test request through the API gateway has passed in the "
-                    f"{_age_words(waited.total_seconds())} since this replica became ready"
+                    "No test request through the API gateway has passed since this replica "
+                    f"became ready at {_moment_words(ready_since)}"
                     + _failed_answer_words(test_requests)
                     + ". The model's card on the Status page shows the reason of each "
                     "failed test request"

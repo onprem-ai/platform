@@ -183,7 +183,9 @@ export type GpuSensorVerdict = 'normal' | 'warning' | 'critical'
 
 export interface GpuSensorReading {
   label: string
-  value: string | null
+  value: number | boolean | null
+  /** "°C", "%" or "W"; null for a count, a code and a yes or no. */
+  unit: string | null
   verdict: GpuSensorVerdict | null
 }
 

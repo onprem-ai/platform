@@ -156,7 +156,7 @@
             >
               <template v-for="reading in gpuReadings[event.event_id]?.readings" :key="reading.label">
                 <span class="text-muted-foreground">{{ reading.label }}</span>
-                <span :class="verdictClass(reading.verdict)">{{ reading.value ?? 'N/A' }}</span>
+                <span :class="verdictClass(reading.verdict)">{{ readingText(reading) }}</span>
               </template>
             </div>
           </div>
@@ -236,6 +236,13 @@ const gpuReadings = reactive<Record<string, GpuReadingsState>>({})
 watch(() => props.events, () => {
   for (const key of Object.keys(gpuReadings)) delete gpuReadings[key]
 })
+
+function readingText({ value, unit }: GpuSensorReading): string {
+  if (value === null) return 'N/A'
+  if (typeof value === 'boolean') return value ? 'yes' : 'no'
+  const number = Number.isInteger(value) ? String(value) : value.toFixed(1)
+  return unit === null ? number : `${number} ${unit}`
+}
 
 async function loadGpuReadings(event: TimelineEvent): Promise<void> {
   if (event.gpu_uuid === null || event.inference_node_id === null) {

@@ -128,7 +128,7 @@ function firingRule(name: string, severity: string | null) {
     state: 'firing',
     severity,
     is_expected: false,
-    for_duration: '5m',
+    for_seconds: 300,
     description: '',
     summary: '',
     expression: '',
@@ -136,7 +136,7 @@ function firingRule(name: string, severity: string | null) {
       {
         state: 'firing',
         active_at: '2026-11-02T16:43:00Z',
-        value: '1',
+        value: 1,
         labels: severity === null ? {} : { severity },
         annotations: {},
       },

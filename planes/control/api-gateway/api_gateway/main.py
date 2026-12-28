@@ -79,6 +79,7 @@ from api_gateway.long_requests import (
     unless_client_disconnects,
     wait_briefly,
 )
+from api_gateway.outside_json import InvalidJson, parse_outside_json
 from api_gateway.replica_addresses import ReplicaAddressServer
 from api_gateway.replica_retries import ATTEMPTS_RESPONSE_HEADER, ReplicaRetrySettingsSource
 from api_gateway.request_timing import (
@@ -268,11 +269,11 @@ def _requested_model_name(body: bytes, *, path: str) -> str:
             "route to; send a JSON object with a `model` field"
         )
     try:
-        payload = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        payload = parse_outside_json(body)
+    except InvalidJson as error:
         raise ModelNameUnavailable(
             f"{path} must carry a JSON request body so the API gateway can read its `model` "
-            f"field ({type(error).__name__}): {error}"
+            f"field: {error}"
         ) from error
     if not isinstance(payload, dict):
         raise ModelNameUnavailable(
@@ -520,8 +521,8 @@ def _requests_a_stream(body: bytes) -> bool:
     response passed through as the engine answers it.
     """
     try:
-        payload = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        payload = parse_outside_json(body)
+    except InvalidJson:
         return False
     return isinstance(payload, dict) and payload.get("stream") is True
 
@@ -861,8 +862,8 @@ def _engine_error_detail(engine_body: bytes) -> str:
     buggy. The recognized message field is used when present; the raw body otherwise.
     """
     try:
-        payload = json.loads(engine_body)
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = parse_outside_json(engine_body)
+    except InvalidJson:
         payload = None
     if isinstance(payload, dict):
         error = payload.get("error")

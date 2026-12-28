@@ -302,13 +302,14 @@ async def test_gpu_readings_carry_values_and_verdicts(harness) -> None:
     )
     assert response.status_code == 200, response.text
     readings = {reading["label"]: reading for reading in response.json()["readings"]}
-    assert readings["GPU temperature"] == {"label": "GPU temperature", "value": "96 °C", "verdict": "critical"}
-    assert readings["Power"]["value"] == "312.5 W"
+    assert readings["GPU temperature"] == {"label": "GPU temperature", "value": 96.0, "unit": "°C", "verdict": "critical"}
+    assert (readings["Power"]["value"], readings["Power"]["unit"]) == (312.5, "W")
     assert readings["Power"]["verdict"] is None
     # A reading the GPU does not expose is absent, never zero.
     assert readings["Memory temperature"] == {
         "label": "Memory temperature",
         "value": None,
+        "unit": "°C",
         "verdict": None,
     }
     assert 'gpu_uuid="GPU-\\"x"' in fake.queries[0], "label values are escaped"

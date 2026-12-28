@@ -20,3 +20,13 @@ export function formatDateShort(dateStr: string): string {
   const date = new Date(dateStr + 'T00:00:00')
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
+
+/** A duration in whole seconds as people write it: 45s, 5m, 1h 30m. */
+export function formatDuration(totalSeconds: number): string {
+  const parts: [number, string][] = [
+    [Math.floor(totalSeconds / 3600), 'h'],
+    [Math.floor((totalSeconds % 3600) / 60), 'm'],
+    [Math.floor(totalSeconds % 60), 's'],
+  ]
+  return parts.filter(([value]) => value > 0).map(([value, unit]) => `${value}${unit}`).join(' ') || '0s'
+}

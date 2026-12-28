@@ -1,7 +1,6 @@
 """The checks of the tasks in monitoring.yaml."""
 
 import datetime as dt
-import re
 
 from checks import Asked, Platform, need
 from grading import Fact, Names, Number
@@ -14,6 +13,6 @@ def temperature_alert_rules(platform: Platform, _day: dt.date) -> Asked:
     ]
     facts: list[Fact] = [Names([rule["name"] for rule in need(watching, "no such rule")])]
     for rule in watching:
-        count = int(re.sub(r"\D", "", rule["for_duration"]))
-        facts.append(Number(f"{rule['name']}: waits {rule['for_duration']}", count, count))
+        minutes = rule["for_seconds"] / 60
+        facts.append(Number(f"{rule['name']}: waits {minutes:g} minutes", minutes, minutes))
     return Asked(facts)

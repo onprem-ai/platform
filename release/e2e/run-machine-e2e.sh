@@ -58,9 +58,9 @@
 #
 # Steps, each one failing the run with its reason:
 #   1. the starting release's published install script, piped into sudo sh,
-#      installs it for both planes; the machine runs its published compose
-#      file and images; the first administrator is created through the API,
-#      and the inference node connects;
+#      installs it for both planes, on ports other than the defaults; the
+#      machine runs its published compose file and images; the first
+#      administrator is created through the API, and the inference node connects;
 #   2. the control plane offers the candidate, and the update is taken;
 #   3. the machine runs the candidate as published (the release record, the
 #      compose file, the images, onprem-ai-ctl), onprem-ai-ctl doctor finds
@@ -99,8 +99,9 @@
 # the other way.
 #
 # Steps, each one failing the run with its reason:
-#   1. install A for both planes with install.sh piped into sudo sh; the
-#      control plane serves A, the inference node joins it and stays connected;
+#   1. install A for both planes with install.sh piped into sudo sh, on ports
+#      other than the defaults; the control plane serves A, the inference node
+#      joins it and stays connected;
 #      b. the control plane detects the machine's LAN address and follows a
 #         change;
 #   2. update the control plane to B through its own API; it serves B;
@@ -189,7 +190,14 @@ INSTALL_DIRECTORY=/opt/onprem-ai/control-plane
 # The data folder: the generated settings, secrets, certificate files and
 # state, and the compose project's directory.
 DATA_DIRECTORY=/var/lib/onprem-ai/control-plane
-CONTROL_PLANE_URL="https://127.0.0.1:3443"
+# Other ports than the defaults: this tests the settings, and some of GitHub's runners have
+# a program of their own on port 443 (https://github.com/actions/runner-images/issues/15496).
+# behind-an-outbound-proxy installs with the default ports.
+API_PORT=8443
+NODE_CONNECT_PORT=9443
+ADMIN_PORT=4443
+PORT_OPTIONS=(--api-https-port "$API_PORT" --node-connect-https-port "$NODE_CONNECT_PORT" --admin-https-port "$ADMIN_PORT")
+CONTROL_PLANE_URL="https://127.0.0.1:$ADMIN_PORT"
 COOKIES="$WORK/cookies"
 
 RELEASE_A="9.9.0-rc.1"
@@ -201,6 +209,8 @@ E2E_BROKEN_REVISION="9999_e2e_broken_release"
 E2E_BROKEN_TABLE="e2e_broken_release_probe"
 if [[ "$WAY" == behind-an-outbound-proxy ]]; then
   NAMED_REGISTRY="${PUBLISHED_REGISTRY%%/*}"
+  API_PORT=443
+  NODE_CONNECT_PORT=443
   CONTROL_PLANE_URL="https://198.51.100.10:3443"
 fi
 
@@ -324,7 +334,13 @@ wait_until() {
   printf '    %s s for %s\n' "$((SECONDS - started))" "$description"
 }
 
-node_connected_on() { [[ "$(node_field connection_status)" == connected && "$(node_field lifecycle_manager_version)" == "$1" ]]; }
+# On the release, and through the port for inference nodes.
+node_connected_on() {
+  [[ "$(node_field connection_status)" == connected && "$(node_field lifecycle_manager_version)" == "$1" &&
+    "$(node_field management_connection | jq -r .endpoint)" == *":$NODE_CONNECT_PORT" ]]
+}
+# A request without a key is refused with 401: the API answers on its port.
+api_answers() { [[ "$(curl -sSk --max-time 20 -o /dev/null -w '%{http_code}' "${CONTROL_PLANE_URL%:*}:$API_PORT/v1/models")" == 401 ]]; }
 
 compose_on_machine() {
   sudo docker compose --project-name onprem-ai-control-plane --project-directory "$DATA_DIRECTORY" --file "$INSTALL_DIRECTORY/compose.yaml" --env-file "$DATA_DIRECTORY/config.generated.env" "$@"
@@ -390,7 +406,8 @@ update_node() {
   api -X POST "$CONTROL_PLANE_URL/api/v1/inference-nodes/request-software-update" \
     -d "$(jq -cn --arg id "$(node_field inference_node_id)" --arg v "$release" --arg m "$manifest_sha" \
       '{inference_node_id: $id, version: $v, manifest_sha256: $m}')" >/dev/null
-  wait_until 600 "the inference node to reconnect on $release" node_connected_on "$release"
+  wait_until 600 "the inference node to reconnect on $release through port $NODE_CONNECT_PORT" node_connected_on "$release"
+  wait_until 60 "the API to answer on port $API_PORT" api_answers
 }
 
 root_record() { sudo jq -r '.release // empty' /var/lib/onprem-ai/root-programs.json 2>/dev/null || true; }
@@ -585,13 +602,22 @@ update_from_promoted_release() {
   # The release's own copy of the install script, which names its release: no
   # option names a release or a source, so everything comes from where a
   # customer's install takes it.
-  curl -fsSL "$PUBLISHED_RELEASE_SERVER/platform/v$starting_release" | sudo sh ||
+  # Before 5.10.9 the ports were part of the addresses, and inference nodes had no port of
+  # their own (release/install.sh, takes_the_options_before_5_10_9).
+  case "$starting_release" in
+    [0-4].* | 5.[0-9].* | 5.10.[0-8] | 5.10.[0-8]-*)
+      NODE_CONNECT_PORT="$API_PORT"
+      PORT_OPTIONS=(--control-plane-gateway-address "$MACHINE_ADDRESS:$API_PORT" --control-plane-admin-address "$MACHINE_ADDRESS:$ADMIN_PORT")
+      ;;
+  esac
+  curl -fsSL "$PUBLISHED_RELEASE_SERVER/platform/v$starting_release" | sudo sh -s -- "${PORT_OPTIONS[@]}" ||
     fail "the published install of $starting_release did not finish"
   systemctl is-active --quiet onprem-ai-inference-node ||
     fail "the inference node service is not running after the install of $starting_release"
   machine_runs_published_release "$starting_release"
   first_administrator "$starting_release" "$channel"
-  wait_until 180 "the inference node to connect on $starting_release" node_connected_on "$starting_release"
+  wait_until 180 "the inference node to connect on $starting_release through port $NODE_CONNECT_PORT" node_connected_on "$starting_release"
+  wait_until 60 "the API to answer on port $API_PORT" api_answers
   store_error_report "$starting_release"
   # A new install fetches the official catalog from its upstream in the
   # background: the count is taken once it is there, so the update is compared
@@ -1174,9 +1200,9 @@ publish_pointer "$RELEASE_A"
 
 # --- 1. The one-line install of both planes ----------------------------------
 
-log "1. install.sh, piped into sudo sh, installs $RELEASE_A for both planes"
+log "1. install.sh, piped into sudo sh, installs $RELEASE_A for both planes, on ports $API_PORT, $NODE_CONNECT_PORT and $ADMIN_PORT"
 curl -fsSL "$DISTRIBUTION_URL/v1/downloads/platform/install.sh" |
-  sudo sh -s -- --release "$RELEASE_A" --software-release-url "$DISTRIBUTION_URL" ||
+  sudo sh -s -- --release "$RELEASE_A" --software-release-url "$DISTRIBUTION_URL" "${PORT_OPTIONS[@]}" ||
   fail "the one-line install of $RELEASE_A did not finish"
 [[ "$(stat -c %a /opt/onprem-ai)" == 755 ]] ||
   fail "/opt/onprem-ai is $(stat -c %a /opt/onprem-ai), not 755: the inference node cannot reach its own directory"
@@ -1202,7 +1228,8 @@ sudo onprem-ai-ctl doctor >/dev/null || fail "onprem-ai-ctl doctor finds the fre
 
 first_administrator "$RELEASE_A" rc
 
-wait_until 180 "the inference node to connect on $RELEASE_A" node_connected_on "$RELEASE_A"
+wait_until 180 "the inference node to connect on $RELEASE_A through port $NODE_CONNECT_PORT" node_connected_on "$RELEASE_A"
+wait_until 60 "the API to answer on port $API_PORT" api_answers
 # A fresh install once dropped every stream right after it opened: step 1b
 # below checks the connection again and again over the next two minutes, so
 # no separate wait is needed here.
@@ -1231,14 +1258,14 @@ endpoints="$(api "$CONTROL_PLANE_URL/api/config/inference-node-endpoints")"
   fail "a fresh install of one machine does not list exactly one control-plane machine: $endpoints"
 [[ "$(jq -r '.control_plane_machines[0] | .control_plane_address_mode + " " + (.control_plane_address_in_effect // "")' <<<"$endpoints")" == "automatic $lan_address" ]] ||
   fail "a fresh install's address for inference nodes is not the detected LAN address $lan_address: $endpoints"
-# The certificate the inference port presents names the LAN address, and the
+# The certificate the port for inference nodes presents names the LAN address, and the
 # node's connection came through it.
 certificate_names() {
   # A handshake that is never answered must not outlast the poll that asks.
-  echo | timeout 20 openssl s_client -connect "$1:443" -servername "$1" 2>/dev/null | openssl x509 -noout -ext subjectAltName
+  echo | timeout 20 openssl s_client -connect "$1:$NODE_CONNECT_PORT" -servername "$1" 2>/dev/null | openssl x509 -noout -ext subjectAltName
 }
 certificate_names "$lan_address" | grep -qF "IP Address:$lan_address" ||
-  fail "the inference port's certificate does not name $lan_address: $(certificate_names "$lan_address")"
+  fail "the certificate on the port for inference nodes does not name $lan_address: $(certificate_names "$lan_address")"
 [[ "$(node_field observed_lan_address)" == "$lan_address" ]] ||
   fail "the inference node connected from $(node_field observed_lan_address), not through $lan_address"
 # A browser that opens the admin UI under another name changes nothing. curl
@@ -1248,8 +1275,8 @@ session_cookie="$(awk '$6 == "onprem_ai_session" { cookie = $6 "=" $7 } END { pr
 [[ -n "$session_cookie" ]] || fail "no session cookie in $COOKIES to open the admin UI under another name"
 for host in admin.example.test "$lan_address"; do
   answer="$(api -H "Host: $host" -H "Cookie: $session_cookie" "$CONTROL_PLANE_URL/api/gateway/endpoints")"
-  [[ "$(jq -r '.control_plane_machines[0].lan_api_urls[0]' <<<"$answer")" == "https://$lan_address" ]] ||
-    fail "the LAN URL opened as $host is not https://$lan_address: $answer"
+  [[ "$(jq -r '.control_plane_machines[0].lan_api_urls[0]' <<<"$answer")" == "https://$lan_address:$API_PORT" ]] ||
+    fail "the LAN URL opened as $host is not https://$lan_address:$API_PORT: $answer"
 done
 
 # A second address appears on the machine while everything runs: the detector
@@ -1522,7 +1549,7 @@ pusher_key="$(make_key '{"name": "e2e-git-pusher", "scopes": ["all-of-account", 
 added_catalog="$(api -X POST "$CONTROL_PLANE_URL/api/v1/model-catalog/catalogs/add" -d '{"name": "e2e-pushed"}')"
 catalog_id="$(jq -r '.model_catalog.model_catalog_id // empty' <<<"$added_catalog")"
 [[ -n "$catalog_id" ]] || fail "adding a catalog without an upstream answered: $added_catalog"
-git_url() { printf 'https://git:%s@127.0.0.1:3443/git/catalogs/%s.git' "$1" "$catalog_id"; }
+git_url() { printf 'https://git:%s@%s/git/catalogs/%s.git' "$1" "${CONTROL_PLANE_URL#https://}" "$catalog_id"; }
 git_work="$WORK/git-catalog"
 rm -rf "$git_work" && mkdir -p "$git_work/source"
 git -C "$git_work/source" init -q -b main

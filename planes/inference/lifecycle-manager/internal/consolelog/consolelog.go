@@ -1,7 +1,6 @@
 // Package consolelog produces one console log stream per operation run and
 // carries it on the management stream as ConsoleLogChunk payloads
-// (docs/proposals/console-log-streaming.md; the contract's "Console log
-// streams" section in contracts/management.md).
+// (contracts/management.md, "Console log streams").
 //
 // One Producer is one run of one operation: a fresh, node-minted
 // console_log_stream_id; lines redacted at emit, coalesced per the bounds

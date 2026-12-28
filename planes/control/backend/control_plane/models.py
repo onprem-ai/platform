@@ -2546,7 +2546,7 @@ class ControlPlaneAuditLogRow(Base):
 
 
 class ConsoleLogStreamRow(Base):
-    """One console log stream's authoritative record (docs/proposals/console-log-streaming.md).
+    """One console log stream's authoritative record (contracts/management.md).
 
     The row is lean and durable -- identity, source, timestamps, outcome, final
     sequence, archive reference. The chunk text never enters PostgreSQL: it lives
@@ -2598,7 +2598,7 @@ class ConsoleLogStreamRow(Base):
 
 class ConsoleLogFollowRow(Base):
     """One console log follow: a request to stream a replica's live output
-    (docs/proposals/console-log-follow.md).
+    (contracts/management.md).
 
     The authoritative record the instance holding the node's management stream reads
     before it sends the node ``ConsoleLogFollowRequest`` or ``ConsoleLogFollowStop``.

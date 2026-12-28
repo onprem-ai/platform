@@ -5022,7 +5022,7 @@ async def retry_inference_service_replicas(
 
 
 # ======================================================================
-# Live logs: console log follows (docs/proposals/console-log-follow.md)
+# Live logs: console log follows (contracts/management.md)
 # ======================================================================
 
 

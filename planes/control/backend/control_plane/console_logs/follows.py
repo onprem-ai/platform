@@ -1,7 +1,7 @@
 """Every database operation on ``console_log_follows``, and what a row means on the wire.
 
 A console log follow is carried by a PostgreSQL row and the notification bus
-(docs/proposals/console-log-follow.md): the command that opens, renews, or stops a
+(contracts/management.md): the command that opens, renews, or stops a
 follow writes the row and publishes ``inference_node.console_log_follow_changed``, and
 the control-plane backend instance holding the node's management stream re-reads the
 row and sends the node ``ConsoleLogFollowRequest`` -- or ``ConsoleLogFollowStop`` for a

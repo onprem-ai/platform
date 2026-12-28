@@ -1,5 +1,5 @@
 // The replica output sources: what one tracked replica runs, as a console
-// log follow reads it (docs/proposals/console-log-follow.md). The follow
+// log follow reads it (contracts/management.md). The follow
 // names a replica; the reconciler is the one place that knows whether the
 // replica runs containers or an engine process, and which ones.
 

@@ -1,4 +1,4 @@
-"""Console log follow and the archive routes (docs/proposals/console-log-follow.md).
+"""Console log follow and the archive routes (contracts/management.md).
 
 The commands write the ``console_log_follows`` row, publish
 ``inference_node.console_log_follow_changed``, and send locally when this instance holds

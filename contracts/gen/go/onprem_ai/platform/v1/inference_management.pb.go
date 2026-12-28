@@ -2938,7 +2938,7 @@ type InferenceNodeMessage_TerminateComputeDeviceProcessResult struct {
 
 type InferenceNodeMessage_ConsoleLogChunk struct {
 	// Console output of one operation running on this inference node, batched and
-	// sequenced (docs/proposals/console-log-streaming.md).
+	// sequenced (contracts/management.md).
 	ConsoleLogChunk *ConsoleLogChunk `protobuf:"bytes,21,opt,name=console_log_chunk,json=consoleLogChunk,proto3,oneof"`
 }
 
@@ -14331,7 +14331,7 @@ func (x *ContainerMount) GetFilesystemError() string {
 }
 
 // One batch of console output from one operation running on an inference node
-// (docs/proposals/console-log-streaming.md). One console log stream is one run of one
+// (contracts/management.md). One console log stream is one run of one
 // operation; `console_log_stream_id` is a node-minted UUID, fresh per run, so a new run
 // is a new stream and no side ever detects a rewritten log. `sequence` starts at 1 and
 // increases by exactly 1 per chunk; the node is the stream's only producer, so it
@@ -14470,7 +14470,7 @@ func (x *ConsoleLogChunk) GetOutputSource() string {
 }
 
 // Asks the inference node to follow a target's output as a console log stream
-// (docs/proposals/console-log-follow.md): the recent output of each of the target's
+// (contracts/management.md): the recent output of each of the target's
 // output sources, then new output while the follow lasts, as ConsoleLogChunk payloads
 // with source CONSOLE_LOG_SOURCE_INFERENCE_SERVICE_REPLICA_OUTPUT. The control plane
 // mints `console_log_stream_id`, so a browser subscribes before the first chunk. A

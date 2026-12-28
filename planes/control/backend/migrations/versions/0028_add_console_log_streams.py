@@ -1,7 +1,7 @@
 """The console log stream registry.
 
 One row per console log stream the control plane has ingested a chunk from
-(docs/proposals/console-log-streaming.md): identity, source, timestamps, outcome,
+(contracts/management.md): identity, source, timestamps, outcome,
 final sequence, and -- once the finished stream's upload completed -- the console log
 archive's object key, size, and digest. The chunk text itself never enters
 PostgreSQL; it lives minutes in the Redis replay window and forever in the archive.

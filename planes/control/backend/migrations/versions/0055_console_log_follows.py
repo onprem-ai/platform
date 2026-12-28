@@ -1,7 +1,7 @@
 """Console log follows, and why a finished console log has no archive.
 
 ``console_log_follows`` is the authoritative record of one console log follow
-(docs/proposals/console-log-follow.md): the followed stream's id (minted by the
+(contracts/management.md): the followed stream's id (minted by the
 control plane), the inference node, the followed replica, the requesting user, and
 the lease. The instance holding the node's management stream reads it before it sends
 the node a follow request or a stop.

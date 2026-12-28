@@ -1,4 +1,4 @@
-"""The console log stream, end to end (docs/proposals/console-log-streaming.md).
+"""The console log stream, end to end (contracts/management.md).
 
 One package owns the concept: the one record shape that crosses the bus, the buffer,
 and the browser; the registry store; the replay window; the notification bus; the

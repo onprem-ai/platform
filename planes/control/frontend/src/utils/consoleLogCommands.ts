@@ -1,7 +1,7 @@
 /**
  * The only module that knows the console log command URLs: reading and
  * downloading a finished stream's archive, and following an inference service
- * replica's output (docs/proposals/console-log-follow.md).
+ * replica's output (contracts/management.md).
  *
  * Live chunks never come from here: they arrive on the `console_log_stream`
  * Socket.IO channel. These calls read the durable archive and manage a

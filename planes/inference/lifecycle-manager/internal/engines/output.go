@@ -1,7 +1,6 @@
 // The engine output capture: a launched engine's standard output and
 // standard error, kept as a bounded ring of recent lines and fanned out to
-// followers (docs/proposals/console-log-follow.md, "Direct-process
-// replicas"). The engine process never waits on a follower: a follower that
+// followers (contracts/management.md, "Console log streams"). The engine process never waits on a follower: a follower that
 // falls behind loses lines, and the count of what it lost is handed to it so
 // the gap is said, never silent.
 
